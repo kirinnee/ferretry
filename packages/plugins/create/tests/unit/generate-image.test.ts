@@ -465,6 +465,22 @@ describe('a call over the one-call limit asks the owner first, through Asks', ()
     expect(w.fal.runs()).toBe(0);
   });
 
+  test('an ask that expired unanswered says so on retry instead of waiting, spends nothing, and stays closed', async () => {
+    const w = await world({ limits: { askAboveUsd: 0.01 } });
+    w.fal.price = { unit_price: 0.04, unit: 'megapixels' };
+    await ask(w, dear);
+    const [open] = await w.asks.open({});
+    await w.asks.close({ ferret: 'test-ferret', id: open!.id }, 'expired');
+    const answer = await ask(w, dear);
+    expect(answer.isError).toBe(true);
+    expect(answer.text).toContain('closed without an answer');
+    expect(answer.text).not.toContain('Not sent yet');
+    expect(answer.text).toContain(open!.id);
+    expect((await ask(w, dear)).text).toBe(answer.text);
+    expect(w.fal.runs()).toBe(0);
+    expect(await w.asks.open({})).toHaveLength(0);
+  });
+
   test('an agenda that cannot take the ask sends nothing', async () => {
     const w = await world({ limits: { askAboveUsd: 0.01 } });
     w.fal.price = { unit_price: 0.04, unit: 'megapixels' };

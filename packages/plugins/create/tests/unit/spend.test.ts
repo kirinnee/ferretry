@@ -106,12 +106,34 @@ describe('approvalFor goes through Asks, and only the owner’s answer approves'
     asks.answerAs({ ferret: 'f1', id: open!.id }, 'reject');
     expect(await approvalFor(asks, details)).toEqual({ kind: 'declined' });
   });
+  test('an ask that closed with no answer (expired) says so, and stays closed on every retry', async () => {
+    const asks = new FakeAsks();
+    const first = await approvalFor(asks, details);
+    expect(first.kind).toBe('waiting');
+    const [open] = await asks.open({});
+    await asks.close({ ferret: 'f1', id: open!.id }, 'expired');
+    const retry = await approvalFor(asks, details);
+    expect(retry).toEqual({ kind: 'expired', ask: open!.id });
+    expect(await approvalFor(asks, details)).toEqual(retry);
+    // nothing new was put in front of the owner
+    expect(await asks.open({})).toHaveLength(0);
+  });
+  test('an answered ask stays closed as it was answered: reject declines, approve approves', async () => {
+    const asks = new FakeAsks();
+    await approvalFor(asks, details);
+    const [open] = await asks.open({});
+    asks.answerAs({ ferret: 'f1', id: open!.id }, 'reject');
+    expect(await approvalFor(asks, details)).toEqual({ kind: 'declined' });
+    expect(await approvalFor(asks, details)).toEqual({ kind: 'declined' });
+    expect(await asks.open({})).toHaveLength(0);
+  });
   test('an agenda that cannot take the ask means nothing is sent', async () => {
     const broken = {
       raise: async () => {
         throw new Error('the board is full');
       },
       answers: async () => [],
+      get: async () => undefined,
     };
     const result = await approvalFor(broken, details);
     expect(result.kind).toBe('unavailable');

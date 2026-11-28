@@ -130,6 +130,12 @@ export async function paidCall<T extends object>(deps: PaidDeps, job: PaidJob<T>
           `Not sent: the owner declined to spend ${usdWords(job.cost)} on ${job.what}. ${job.cheaper} instead of the same request.`,
         ),
       );
+    if (approval.kind === 'expired')
+      return end(
+        refusal(
+          `Not sent: the owner's approval (${approval.ask}) for ${job.what} at ${usdWords(job.cost)} closed without an answer (it expired), so nothing was spent and this same request is not asked again. ${job.cheaper} instead of the same request.`,
+        ),
+      );
     if (approval.kind === 'waiting')
       return end({
         text: `Not sent yet: ${job.what} costs ${usdWords(job.cost)}, over the owner's limit for one call, so an ask (${approval.ask}) is waiting for their approval. Nothing was spent. When they answer, call ${job.tool} again with exactly the same arguments.`,

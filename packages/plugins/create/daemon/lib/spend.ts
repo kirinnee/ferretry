@@ -90,10 +90,12 @@ export type Approval =
   | { readonly kind: 'approved' }
   | { readonly kind: 'declined' }
   | { readonly kind: 'waiting'; readonly ask: string }
+  /** The ask closed with no answer (it expired or was dismissed): the decision stays closed, so it is never "waiting". */
+  | { readonly kind: 'expired'; readonly ask: string }
   | { readonly kind: 'unavailable'; readonly sentence: string };
 
 /** What this plugin asks of Asks. */
-export type SpendAsks = Pick<AsksApi, 'raise' | 'answers'>;
+export type SpendAsks = Pick<AsksApi, 'raise' | 'answers' | 'get'>;
 
 export interface AskDetails {
   readonly tool: SpendTool;
@@ -151,7 +153,12 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails): Promise
     if (covered) return { kind: 'approved' };
     const raised = await asks.raise(draft);
     const last = all.filter(answer => answer.ferret === raised.ferret && answer.ask === raised.id).at(-1);
-    if (last === undefined) return { kind: 'waiting', ask: raised.id };
+    if (last === undefined) {
+      // No answer: waiting only while the ask is still open. A closed one (expired) is never asked again, so waiting
+      // on it would be forever; the ask is kept closed and says why on every retry.
+      const now = await asks.get(raised);
+      return now?.state === 'closed' ? { kind: 'expired', ask: raised.id } : { kind: 'waiting', ask: raised.id };
+    }
     return last.effect === 'approve' ? { kind: 'approved' } : { kind: 'declined' };
   } catch (error) {
     return {
