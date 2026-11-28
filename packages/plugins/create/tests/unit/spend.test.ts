@@ -6,7 +6,7 @@ import { requestDigest } from '../../daemon/lib/paid-call.ts';
 import { approvalFor, dayOf, judgeSpend, SpendLedger } from '../../daemon/lib/spend.ts';
 
 const config = { ...CreateConfigSchema.parse({}), timeZone: 'UTC' };
-const facts = (spentToday: number) => ({ spentToday, earlierSpends: 0 });
+const facts = (spentToday: number) => ({ spentToday, receiptSequence: 0 });
 
 describe('judgeSpend: the day’s cap is a wall, the one-call limit is a question', () => {
   test('a call under the limit goes', () => {
@@ -67,7 +67,7 @@ describe('approvalFor goes through Asks, and only the owner’s answer approves'
     promptLabel: 'Prompt',
     ferret: 'f1',
     request: 'abcdef0123456789',
-    earlierSpends: 0,
+    receiptSequence: 0,
     cost: 1_200_000,
     model: 'flux-pro',
     threshold: 1_000_000,
@@ -86,7 +86,7 @@ describe('approvalFor goes through Asks, and only the owner’s answer approves'
     asks.answerAs({ ferret: 'f1', id: open!.id }, 'approve');
     expect(await approvalFor(asks, details, ledger)).toEqual({ kind: 'approved' });
     // a paid-for request is a NEW question the next time: the entry carries how many times it was spent
-    expect((await approvalFor(asks, { ...details, earlierSpends: 1 }, ledger)).kind).toBe('waiting');
+    expect((await approvalFor(asks, { ...details, receiptSequence: 1 }, ledger)).kind).toBe('waiting');
   });
   test('an approval holds up to the price it was asked at: a higher price asks again, an equal or lower one does not', async () => {
     const asks = new FakeAsks();
@@ -94,13 +94,13 @@ describe('approvalFor goes through Asks, and only the owner’s answer approves'
     await approvalFor(asks, details, ledger);
     const [open] = await asks.open({});
     // the price is part of the entry the ask is keyed by
-    expect(String(open?.entry)).toBe('abcdef0123456789-0-1200000');
+    expect(String(open?.entry)).toMatch(/^abcdef0123456789-[a-f0-9]{16}-0-1200000$/u);
     asks.answerAs({ ferret: 'f1', id: open!.id }, 'approve');
     expect(await approvalFor(asks, { ...details, cost: 1_100_000 }, ledger)).toEqual({ kind: 'approved' });
     const dearer = await approvalFor(asks, { ...details, cost: 1_300_000 }, ledger);
     expect(dearer.kind).toBe('waiting');
     expect(await asks.open({})).toHaveLength(1);
-    expect(String((await asks.open({}))[0]?.entry)).toBe('abcdef0123456789-0-1300000');
+    expect(String((await asks.open({}))[0]?.entry)).toMatch(/^abcdef0123456789-[a-f0-9]{16}-0-1300000$/u);
   });
   test('reject declines, and so does a dismissal', async () => {
     const asks = new FakeAsks();
@@ -172,6 +172,7 @@ describe('approvalFor goes through Asks, and only the owner’s answer approves'
       },
       answers: async () => [],
       get: async () => undefined,
+      snapshots: async () => [],
     };
     const result = await approvalFor(broken, details, new SpendLedger(new MemoryStateFolder().port([SPEND_DECISIONS])));
     expect(result.kind).toBe('unavailable');

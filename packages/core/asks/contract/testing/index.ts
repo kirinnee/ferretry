@@ -65,7 +65,9 @@ export class FakeAsks implements AsksApi {
   async snapshots(filter: { readonly ferret?: string } = {}): Promise<readonly AskBoardSnapshot[]> {
     const boards = filter.ferret === undefined ? [...this.#next.keys()] : [filter.ferret];
     return boards.map(ferret => {
-      const rows = [...this.#asks.values()].filter(ask => ask.ferret === ferret);
+      const rows = [...this.#asks.values()].filter(
+        ask => ask.ferret === ferret && !this.#archived.has(keyOf({ ferret, id: ask.id })),
+      );
       const item = (ask: AskSummary) => {
         const key = keyOf({ ferret, id: ask.id });
         const draft = this.#drafts.get(key);

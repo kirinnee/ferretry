@@ -119,7 +119,7 @@ const end = (answer: ToolAnswer): { readonly ok: false; readonly answer: ToolAns
 export async function paidCall<T extends object>(deps: PaidDeps, job: PaidJob<T>): Promise<Paid<T>> {
   const config = deps.config();
   const day = dayOf(deps.now(), config.timeZone);
-  const facts = await deps.ledger.facts(day, job.request);
+  const facts = await deps.ledger.facts(day, job.request, job.ferret);
   const verdict = judgeSpend(job.cost, facts, config);
   if (verdict.kind === 'refuse') return end(refusal(`Not sent: ${verdict.sentence}`));
   if (verdict.kind === 'ask') {
@@ -129,7 +129,7 @@ export async function paidCall<T extends object>(deps: PaidDeps, job: PaidJob<T>
         tool: job.tool,
         ferret: job.ferret,
         request: job.request,
-        earlierSpends: facts.earlierSpends,
+        receiptSequence: facts.receiptSequence,
         cost: job.cost,
         model: job.model,
         what: job.what,

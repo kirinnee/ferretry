@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 /** Approval receipts and renewals are not charges. No prompt or credential is kept here. */
 export const SpendDecisionSchema = z.strictObject({
+  ferret: z.string().min(1),
   entry: EntryIdSchema,
   attempt: z.number().int().nonnegative(),
   decision: z.enum(['pending', 'approved', 'declined', 'closed']),
