@@ -82,7 +82,7 @@ const LAYOUT = '3';
  * A cached title is replaced ONLY past one guard (`#scanComplete`, shared by every way a stale row is read): the read reached the
  * size the walk saw and the file still has that size and modified time. Otherwise the cached title stays and the row stays stale.
  */
-const TITLE_RULE = '1';
+const TITLE_RULE = '2';
 /** A row's `size` while its fallback title waits to be made again: no file can match it. */
 const STALE_SIZE = -1;
 const NAME_FALLBACK_MAX = 60;
