@@ -44,3 +44,43 @@ test('an empty prompt at the live cursor is ready; text, stale ink, dialogs and 
   ])
     expect(copilotScreen.read(screen).atPrompt).toBe(false);
 });
+
+// The filled frame is what composer-fill reads to prove a typed task landed; same synthetic shape as the empty one.
+test('a composer holding the typed task is read back with the cursor at its end', () => {
+  const visible = 'GitHub Copilot\n> open the pull request';
+  expect(copilotScreen.read({ visible, cursorX: 2 + 'open the pull request'.length, cursorY: 1 })).toEqual({
+    working: false,
+    atPrompt: true,
+    composer: { text: 'open the pull request', placeholder: false, pasted: false },
+  });
+  const wrapped = 'GitHub Copilot\n> first row\n  second row';
+  expect(copilotScreen.read({ visible: wrapped, cursorX: 2 + 'second row'.length, cursorY: 2 }).composer?.text).toBe(
+    'first row\nsecond row',
+  );
+});
+
+test('a typed task that mentions dialog words is still a composer, but a dialog above it is not', () => {
+  const task = 'allow the permission to select a model';
+  expect(
+    copilotScreen.read({ visible: `GitHub Copilot\n> ${task}`, cursorX: 2 + task.length, cursorY: 1 }).atPrompt,
+  ).toBe(true);
+  expect(copilotScreen.read({ visible: 'GitHub Copilot\nChoose a model\n> ', cursorX: 2, cursorY: 2 }).atPrompt).toBe(
+    false,
+  );
+});
+
+test('a filled composer whose cursor, rows below or banner do not agree is unreadable', () => {
+  for (const screen of [
+    { visible: 'GitHub Copilot\n> draft', cursorX: 4, cursorY: 1 },
+    { visible: 'GitHub Copilot\n> draft', cursorX: 20, cursorY: 1 },
+    { visible: 'GitHub Copilot\n> draft', cursorX: 7, cursorY: 0 },
+    { visible: 'GitHub Copilot\n> draft\nthinking…', cursorX: 7, cursorY: 1 },
+    { visible: 'Some other tool\n> draft', cursorX: 7, cursorY: 1 },
+    { visible: 'GitHub Copilot\nplain output\n  indented', cursorX: 10, cursorY: 2 },
+  ])
+    expect(copilotScreen.read(screen)).toEqual({ working: true, atPrompt: false, composer: null });
+  // Non-ASCII text is bounded to one or two cells a character, never exact.
+  expect(copilotScreen.read({ visible: 'GitHub Copilot\n> 日本語', cursorX: 8, cursorY: 1 }).composer?.text).toBe(
+    '日本語',
+  );
+});

@@ -7,7 +7,7 @@ import {
   type Runner,
   type RunSpec,
 } from '@ferretry/core-ferrets/contract';
-import { err, ok, seconds } from '@ferretry/std';
+import { ok, seconds } from '@ferretry/std';
 import { COPILOT_SESSION_ID, type HarnessConfig, HarnessConfigSchema } from '../contract/index.ts';
 import { isolatedCommand, isolatedEnvironment, COPILOT_HOME_ENV } from './lib/environment.ts';
 import { COPILOT_FACTS, copilotHomes } from './lib/home.ts';
@@ -18,6 +18,9 @@ import { sessionStore } from './adapters/session-store.ts';
 /** What a launch on an Anthropic subscription credential is refused with; Ferrets answers it as written. */
 const COPILOT_SUBSCRIPTION_REFUSAL =
   'GitHub Copilot refuses Anthropic subscription credentials; choose a GitHub Copilot token login';
+
+/** One sentence for a missing CLI, whether a person asks which runtimes exist or launches directly. */
+const COPILOT_MISSING = 'Install the GitHub Copilot CLI (@github/copilot)';
 
 const VERSION = /^(?:GitHub Copilot CLI\s+)?v?(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)\b/u;
 
@@ -63,7 +66,7 @@ export function copilotHarness(
     if (spec.model !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/u.test(spec.model))
       throw new LaunchRefusal('Choose a GitHub Copilot model by its plain id');
     const installed = await probe();
-    if (installed === undefined) return err('unavailable' as const);
+    if (installed === undefined) throw new LaunchRefusal(COPILOT_MISSING);
     discovered = installed;
     await homes.prepareHome(spec);
     if (resume !== undefined && !COPILOT_SESSION_ID.test(resume))
@@ -96,7 +99,7 @@ export function copilotHarness(
   const discover = async () => {
     discovered = await probe();
     return discovered === undefined
-      ? { found: false as const, reason: 'Install the GitHub Copilot CLI (@github/copilot)' }
+      ? { found: false as const, reason: COPILOT_MISSING }
       : { found: true as const, ...discovered };
   };
   return {

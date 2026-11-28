@@ -144,9 +144,13 @@ describe('Copilot private launches', () => {
         found: false,
         reason: 'Install the GitHub Copilot CLI (@github/copilot)',
       });
-      expect(await f.harness.start(f.spec, f.runner, emptyChildEnvironment())).toEqual({
-        ok: false,
-        error: 'unavailable',
+      // A direct launch says the same sentence a named runtime does, not "runner unavailable".
+      await expect(f.harness.start(f.spec, f.runner, emptyChildEnvironment())).rejects.toMatchObject({
+        name: 'LaunchRefusal',
+        message: 'Install the GitHub Copilot CLI (@github/copilot)',
+      });
+      await expect(f.harness.resume(f.spec, f.runner, emptyChildEnvironment(), SESSION)).rejects.toMatchObject({
+        message: 'Install the GitHub Copilot CLI (@github/copilot)',
       });
       expect(f.runner.starts).toBe(0);
     } finally {
@@ -189,9 +193,8 @@ describe('Copilot private launches', () => {
   test('an old or missing CLI is unavailable and nothing starts', async () => {
     const f = await fixture({ version: 'not-a-version' });
     expect(await f.harness.discover()).toMatchObject({ found: false });
-    expect(await f.harness.start(f.spec, f.runner, emptyChildEnvironment())).toEqual({
-      ok: false,
-      error: 'unavailable',
+    await expect(f.harness.start(f.spec, f.runner, emptyChildEnvironment())).rejects.toMatchObject({
+      name: 'LaunchRefusal',
     });
     expect(f.runner.starts).toBe(0);
   });
