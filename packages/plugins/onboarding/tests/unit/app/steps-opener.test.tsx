@@ -192,3 +192,43 @@ describe('m2 a just-paired machine opens its steps page by itself', () => {
     expect(went).toEqual([]);
   });
 });
+
+describe('V-B43 unlocking a known machine with unfinished setup reopens the setup rail', () => {
+  const unlockKnown = async (state: 'pending' | 'found', setUp = false) => {
+    const a = machineClient(A, state, setUp);
+    const { harness, went, replaced } = await open([A]);
+    // The machine is known and locked when the view draws: nothing may prompt, nothing is read.
+    await interact(() => harness.setRows([fakeReachRow({ daemon: A, client: a.client, locked: true })]));
+    await settle();
+    expect(a.calls).toEqual([]);
+    await interact(() => harness.setRows([fakeReachRow({ daemon: A, client: a.client })]));
+    await settle();
+    return { a, harness, went, replaced };
+  };
+
+  it('opens the steps page when a known machine is unlocked and its setup is unfinished, once', async () => {
+    const { a, harness, went, replaced } = await unlockKnown('pending');
+    expect(went).toEqual([`/d/${A}/onboarding/setup?phase=daemon&journey=add-daemon`]);
+    expect(replaced).toEqual([true]);
+    await interact(() => harness.setRows([fakeReachRow({ daemon: A, client: a.client })]));
+    await settle();
+    expect(went).toHaveLength(1);
+    expect(a.calls).toEqual(['GET /v1/onboarding']);
+  });
+
+  it('does not reopen when the known machine has finished its setup', async () => {
+    const { a, went } = await unlockKnown('found');
+    expect(a.calls).toEqual(['GET /v1/onboarding']);
+    expect(went).toEqual([]);
+  });
+
+  it('does not reopen a finished setup an upgrade gave a new Ready step', async () => {
+    const a = machineClient(A, 'finished-with-new-ready');
+    const { harness, went } = await open([A]);
+    await interact(() => harness.setRows([fakeReachRow({ daemon: A, client: a.client, locked: true })]));
+    await settle();
+    await interact(() => harness.setRows([fakeReachRow({ daemon: A, client: a.client })]));
+    await settle();
+    expect(went).toEqual([]);
+  });
+});

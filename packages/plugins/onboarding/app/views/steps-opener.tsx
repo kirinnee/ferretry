@@ -1,9 +1,11 @@
 /**
- * A JUST-PAIRED MACHINE WITH STEPS TO LOOK AT OPENS ITS STEPS PAGE BY ITSELF: Onboarding's device view (shell contract
- * S3), mounted once at the frame root. Onboarding owns this decision; the shell only mounts the view.
+ * A JUST-PAIRED OR JUST-UNLOCKED MACHINE WITH STEPS TO LOOK AT OPENS ITS STEPS PAGE BY ITSELF: Onboarding's device view
+ * (shell contract S3), mounted once at the frame root. Onboarding owns this decision; the shell only mounts the view.
  *
  * - "Just paired" is a machine that joins the paired list while this tab is open. The machines already paired when the
  *   view first draws were not paired just now and are never opened (a reload does not send anyone to a steps page).
+ * - A machine already paired that this view SAW locked and now sees unlocked was just unlocked (V-B43, E-34): it is read
+ *   and decided like a newly paired one, so unfinished setup reopens its rail and a finished one does not.
  * - It reads that machine's steps once, through Onboarding's own client there. Any step not looked at yet (`pending`)
  *   opens the page; a machine with nothing pending, a locked one (nothing may prompt) and a failed read open nothing.
  * - The first run owns the screen it draws: while the person is on `/onboarding` the journey's own last stage (Open
@@ -36,6 +38,8 @@ export function createStepsOpener() {
     const before = useRef<ReadonlySet<string> | null>(null);
     before.current ??= new Set(paired.map(machine => machine.daemon));
     const decided = useRef(new Set<string>());
+    // The machines this view has seen locked: when one of them opens, it was just unlocked.
+    const seenLocked = useRef(new Set<string>());
     const where = useRef(onFirstRun);
     where.current = onFirstRun;
     const go = useRef(navigate);
@@ -64,7 +68,8 @@ export function createStepsOpener() {
     }, [onFlow]);
     useEffect(() => {
       for (const row of rows) {
-        const fresh = !(before.current?.has(row.daemon) ?? true);
+        if (row.locked) seenLocked.current.add(row.daemon);
+        const fresh = !(before.current?.has(row.daemon) ?? true) || seenLocked.current.has(row.daemon);
         if (!fresh || decided.current.has(row.daemon) || row.locked || !row.online) continue;
         if (!paired.some(machine => machine.daemon === row.daemon)) continue;
         decided.current.add(row.daemon);
