@@ -1,0 +1,27 @@
+# GitHub Copilot CLI on a fine-grained GitHub token (the "Copilot Requests" permission); the token is only ever a Vault reference.
+label: GitHub Copilot token
+harness: codex
+summary: The GitHub Copilot CLI with a fine-grained GitHub token, on the Claude, GPT and Gemini models your Copilot plan includes.
+group: popular
+docs: https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli
+verified: '2026-11-28'
+unverified:
+  - 'A classic ghp_ token is refused by Copilot; use a fine-grained token with the Copilot Requests permission.'
+  - 'Which models the token can use depends on the Copilot plan and the organization policy.'
+catalog: github-copilot
+env:
+  COPILOT_GITHUB_TOKEN:
+    secretName: COPILOT_GITHUB_TOKEN
+    description: the fine-grained GitHub token, sent as a bearer token
+test:
+  kind: request
+  url: https://api.github.com/user
+  keyVariable: COPILOT_GITHUB_TOKEN
+  note: Reads who the token belongs to. Spends nothing.
+quota:
+  source: none
+  note: Copilot bills AI credits against the plan; this build shows no remaining allowance.
+detect:
+  hosts: [api.github.com, api.githubcopilot.com]
+  variables: [COPILOT_GITHUB_TOKEN]
+  keyPrefixes: [github_pat_]

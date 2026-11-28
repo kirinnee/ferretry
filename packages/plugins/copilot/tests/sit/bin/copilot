@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Strict, synthetic Copilot contract double. No real account, credential file or network is used.
+# --secret-env-vars models GitHub's documented filter, not proof of the upstream implementation.
+set -euo pipefail
+session="" model="" effort="" yolo=no secret_env=""
+while (($#)); do
+  case "$1" in
+  --version) echo "GitHub Copilot CLI 1.0.114."; exit 0 ;;
+  --session-id=* | --resume=*)
+    [[ -z $session ]] || { echo "session and resume are mutually exclusive" >&2; exit 2; }
+    session="${1#*=}" ;;
+  --no-auto-update | --no-ask-user) ;;
+  --yolo) yolo=yes ;;
+  --secret-env-vars=*) secret_env="${1#*=}" ;;
+  --model | --effort)
+    [[ $# -ge 2 && $2 != --* && -n $2 ]] || { echo "missing option value" >&2; exit 2; }
+    if [[ $1 == --model ]]; then model="$2"; else effort="$2"; fi
+    shift ;;
+  *) echo "error: unknown option" >&2; exit 2 ;;
+  esac
+  shift
+done
+[[ -n ${GH_TOKEN:-}${GITHUB_TOKEN:-}${GH_ENTERPRISE_TOKEN:-}${GITHUB_ENTERPRISE_TOKEN:-}${GH_CONFIG_DIR:-} ]] && { echo "host GitHub environment leaked" >&2; exit 3; }
+[[ ${COPILOT_GITHUB_TOKEN:-} == copilot-SYNTHETIC-vault-canary-2716 ]] || { echo "Authentication required" >&2; exit 4; }
+[[ -n ${COPILOT_HOME:-} && -n $session ]] || { echo "no home or session" >&2; exit 5; }
+dir="$COPILOT_HOME/session-state/$session"
+mkdir -p "$dir" "$COPILOT_HOME/logs"
+# Real child processes receive only the filtered environment, as the documented native option promises.
+for child in shell mcp; do
+  bash -c 'IFS=, read -ra names <<< "$1"; for name in "${names[@]}"; do unset "$name"; done; exec env' _ "$secret_env" > "$COPILOT_HOME/$child-child.env"
+done
+printf '{"lastSessionId":"%s"}\n' "$session" > "$COPILOT_HOME/config.json"
+printf 'synthetic-session:%s\0' "$session" > "$COPILOT_HOME/session-store.db"
+printf 'session started\n' > "$COPILOT_HOME/logs/session.log"
+cat >>"$dir/events.jsonl" <<JSON
+{"id":"s1","type":"session.start","timestamp":"2026-11-28T09:00:00.000Z","data":{"sessionId":"$session","context":{"cwd":"$PWD"}}}
+{"id":"s2","type":"user.message","timestamp":"2026-11-28T09:00:01.000Z","data":{"content":"say ok"}}
+{"id":"s3","type":"assistant.message","timestamp":"2026-11-28T09:00:02.000Z","data":{"content":"ok model=$model effort=$effort yolo=$yolo"}}
+{"id":"s4","type":"assistant.usage","timestamp":"2026-11-28T09:00:02.100Z","data":{"model":"$model","inputTokens":100,"outputTokens":3}}
+JSON
