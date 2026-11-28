@@ -3,12 +3,12 @@
  * but `zod`, `@ferretry/std`, `@ferretry/kernel/contract` and other contracts; a manifest imports anything but the
  * kernel's manifest SDK, the kernel contract and contracts. `./daemon`, `./app`, `./cli`, `./manifest` are imported
  * only by the generated registries, except Runtimes' public `@ferretry/plugin-runtimes/import-kit` (an app half may import exactly
- * that) and the build seam: the shell's `vite.config.ts` imports a plugin's
- * `app/vite-<name>.ts`. Type-only imports count: a type edge is still an edge.
+ * that) and the build seam: the shell's `vite.config.ts` imports a plugin's `app/vite-<name>.ts`. Type-only imports count: a type edge is still an edge.
  */
 import { dirname, resolve } from 'node:path';
 import { type Check, type Finding, runMain } from '../gen/lib/check.ts';
 import type { Area, ImportEdge } from '../gen/lib/imports.ts';
+import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
 
 /** The packages whose tests drive Onboarding's real setup flow (see the second exemption in `refusal`). */
 const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
@@ -279,26 +279,7 @@ export function refusal(edge: ImportEdge): string | undefined {
   )
     return undefined;
 
-  // ELEVENTH EXEMPTION: whether the Copilot screen reader's composer is the one the production tmux delivery can fill and
-  // submit exists only where the REAL reader meets the REAL controller and pane delivery over a modelled pane (a stand-in
-  // reader proved the delivery, never Copilot's own frames). Only the Kernel's one named SIT may import exactly these
-  // four files, by path; no glob.
-  if (
-    from === 'tests' &&
-    edge.fromPkg.id === 'kernel' &&
-    edge.from.slice(edge.fromPkg.dir.length + 1) === 'tests/sit/copilot-delivery.sit.test.ts' &&
-    [
-      ['@ferretry/plugin-terminals', 'daemon/adapters/tmux/pane-delivery.ts'],
-      ['@ferretry/plugin-terminals', 'daemon/lib/tmux/controller.ts'],
-      ['@ferretry/plugin-terminals', 'tests/integration/daemon/support/fake-tmux-server.ts'],
-      ['@ferretry/plugin-copilot', 'daemon/lib/screen.ts'],
-    ].some(
-      ([name, file]) =>
-        toPkg.name === name && resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file!),
-    )
-  )
-    return undefined;
-
+  if (copilotDeliveryExemption(edge)) return undefined; // the eleventh exemption, named in its own file
   // Another package.
   switch (to) {
     case 'kernel-contract':
