@@ -6,13 +6,25 @@
 export function livePort<T>(value: T, check: () => void): T {
   if ((typeof value !== 'object' || value === null) && typeof value !== 'function') return value;
   const cache = new WeakMap<object, unknown>();
+  const methods = new WeakMap<object, WeakMap<object, unknown>>();
+  const wrapValue = (field: unknown, receiver?: object): unknown =>
+    (typeof field === 'object' && field !== null) || typeof field === 'function' ? wrap(field, receiver) : field;
+  const denyMutation = (): false => {
+    check();
+    return false;
+  };
   const wrap = (source: object, receiver?: object): unknown => {
     const callable = typeof source === 'function';
-    // A function is wrapped for the object it was read from: one shared by many owners (`Array.prototype.values`) must not stay
-    // bound to the first, so only an object is remembered.
-    const existing = callable ? undefined : cache.get(source);
+    // Remember a method for each receiver: shared functions keep both their identity and the right owner.
+    let sourceCache = cache;
+    if (callable && receiver !== undefined) {
+      sourceCache = methods.get(receiver) ?? new WeakMap<object, unknown>();
+      methods.set(receiver, sourceCache);
+    }
+    const existing = sourceCache.get(source);
     if (existing !== undefined) return existing;
-    const proxy = new Proxy(callable ? () => {} : Array.isArray(source) ? [] : {}, {
+    // A bound constructor has no fixed own prototype property, but can serve as an array species constructor.
+    const proxy = new Proxy(callable ? class {}.bind(undefined) : Array.isArray(source) ? [] : {}, {
       get: (_target, key) => {
         check();
         if (callable && key === 'bind')
@@ -21,28 +33,68 @@ export function livePort<T>(value: T, check: () => void): T {
             return wrap(Reflect.apply(Function.prototype.bind, source, [receiver ?? thisArg, ...args]));
           };
         const field = Reflect.get(source, key, source);
-        return (typeof field === 'object' && field !== null) || typeof field === 'function'
-          ? wrap(field, source)
-          : field;
+        return wrapValue(field, source);
       },
       apply: (_target, _this, args) => {
         check();
         return Reflect.apply(source as (...args: unknown[]) => unknown, receiver, args);
       },
+      construct: (_target, args) => {
+        check();
+        return Reflect.construct(source as new (...args: unknown[]) => object, args);
+      },
       has: (_target, key) => {
         check();
         return Reflect.has(source, key);
       },
-      getPrototypeOf: () => Reflect.getPrototypeOf(source),
-      ownKeys: target => [...new Set([...Reflect.ownKeys(target), ...Reflect.ownKeys(source)])],
+      getPrototypeOf: () => {
+        check();
+        const prototype = Reflect.getPrototypeOf(source);
+        // Keep realm intrinsics recognizable (plain-object validation relies on this), but never expose a provider's
+        // mutable custom prototype. Its fields and constructor are capabilities too.
+        return prototype === null ||
+          prototype === Object.prototype ||
+          prototype === Array.prototype ||
+          prototype === Function.prototype
+          ? prototype
+          : (wrap(prototype) as object);
+      },
+      ownKeys: target => {
+        check();
+        return [...new Set([...Reflect.ownKeys(target), ...Reflect.ownKeys(source)])];
+      },
       getOwnPropertyDescriptor: (target, key) => {
+        check();
         const own = Reflect.getOwnPropertyDescriptor(target, key);
+        // An array's non-configurable length is writable, so reporting its live value respects the proxy invariant.
+        if (Array.isArray(source) && key === 'length') return { ...own, value: source.length };
         if (own?.configurable === false) return own;
         const descriptor = Reflect.getOwnPropertyDescriptor(source, key);
-        return descriptor === undefined ? own : { ...descriptor, configurable: true };
+        if (descriptor === undefined) return own;
+        if ('value' in descriptor)
+          return { ...descriptor, value: wrapValue(descriptor.value, source), configurable: true };
+        const getter = descriptor.get;
+        return {
+          ...descriptor,
+          get:
+            getter === undefined
+              ? undefined
+              : (wrap(() => wrapValue(Reflect.apply(getter, source, []), source)) as () => unknown),
+          set: descriptor.set === undefined ? undefined : (wrap(descriptor.set, source) as (value: unknown) => void),
+          configurable: true,
+        };
+      },
+      set: denyMutation,
+      defineProperty: denyMutation,
+      deleteProperty: denyMutation,
+      setPrototypeOf: denyMutation,
+      preventExtensions: denyMutation,
+      isExtensible: target => {
+        check();
+        return Reflect.isExtensible(target);
       },
     });
-    if (!callable) cache.set(source, proxy);
+    sourceCache.set(source, proxy);
     return proxy;
   };
   return wrap(value as object) as T;

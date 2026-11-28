@@ -108,6 +108,7 @@ export async function startFreshDaemon(options: FreshDaemonOptions = {}): Promis
       env: {
         PATH: `${bin}:/usr/bin:/bin`,
         HOME: userHome,
+        FERRETRY_TEST: process.env.FERRETRY_TEST ?? '1',
         FY_HOME: home,
         FY_PORT: String(port),
         FY_URL: url,
