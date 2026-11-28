@@ -53,3 +53,32 @@ test('the session folder and title come from the start and title events, the upd
   });
   expect(eventSession([])).toBeUndefined();
 });
+
+test('edge shapes: a string or empty tool result, a detailed result, a tool result with no call id and a session error', () => {
+  const line = (id: string, type: string, data: unknown) =>
+    JSON.stringify({ id, type, timestamp: '2026-11-28T08:00:00.000Z', data });
+  const events = decodeEvents(
+    [
+      line('a', 'tool.execution_complete', { toolCallId: 'c1', result: 'plain text' }),
+      line('b', 'tool.execution_complete', { toolCallId: 'c2', result: null, success: false }),
+      line('c', 'tool.execution_complete', { toolCallId: 'c3', result: { detailedContent: 'detail' } }),
+      line('d', 'tool.execution_complete', { result: 'no call id' }),
+      line('e', 'session.error', { message: 'rate limited' }),
+      line('f', 'session.error', {}),
+      line('g', 'assistant.message', { toolRequests: [{ name: 'no id' }, 7] }),
+    ].join('\n'),
+  );
+  const entries = eventEntries(events);
+  expect(entries.map(entry => [entry.id, entry.text])).toEqual([
+    ['a', 'plain text'],
+    ['b', ''],
+    ['c', 'detail'],
+    ['e', undefined],
+    ['f', undefined],
+    ['g', ''],
+  ]);
+  expect(entries[1]?.data).toEqual({ success: false });
+  expect(entries[3]?.data).toEqual({ error: 'rate limited' });
+  expect(entries[4]?.data).toEqual({ error: 'error' });
+  expect(entries[5]).not.toHaveProperty('tools');
+});
