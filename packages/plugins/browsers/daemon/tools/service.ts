@@ -1063,11 +1063,8 @@ export class BrowserTools {
     return { summary: `Done on ${reference}${at}.${notesOf(answer, surface.id, read)}` };
   }
 
-  /**
-   * WHO THE PAGE IS SIGNING IN (part b's `TypedIdentities`), from what the daemon saw this act do. Kept: the agent's
-   * type or fill into ONE identifier box, a click on an element that showed one email, or an act that cannot change who
-   * signs in (a read, a hover, Enter or Tab). CLEARED: all else, and any act by a person. Where the page is now goes to `landed`.
-   */
+  /** Keeps TypedIdentities for one identifier, a one-email chooser or a sign-in-preserving act; clears it otherwise.
+   * Only a live page lifetime can report a landing or restore typed facts. */
   private noted(
     caller: ToolCaller,
     surface: ResolvedSurface,

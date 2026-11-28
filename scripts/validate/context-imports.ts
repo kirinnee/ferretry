@@ -1,5 +1,4 @@
-/** `context-imports` (§2.1, §7.9, spine §4): cross-package code meets only through contracts; type-only edges count.
- * The generated registries and the named build, import-kit and test seams below are the only exceptions. */
+/** Cross-package code meets only through contracts (type edges too), except the registries and named seams below. */
 import { dirname, resolve } from 'node:path';
 import { type Check, type Finding, runMain } from '../gen/lib/check.ts';
 import type { Area, ImportEdge } from '../gen/lib/imports.ts';
@@ -266,8 +265,7 @@ export function refusal(edge: ImportEdge): string | undefined {
   )
     return undefined;
 
-  // This named Accounts journey exercises real Browsers and Vault delivery/masking.
-  const journey = 'tests/integration/daemon/identity-edges-chrome.test.ts';
+  const journey = 'tests/integration/daemon/identity-edges-chrome.test.ts'; // Real Browsers and Vault delivery/masking.
   const reaches =
     from === 'tests' &&
     edge.fromPkg.name === '@ferretry/plugin-accounts' &&
