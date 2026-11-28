@@ -271,18 +271,12 @@ export function refusal(edge: ImportEdge): string | undefined {
   )
     return undefined;
 
-  // TENTH EXEMPTION: W-124 U6's journey proves that a page of the REAL Browsers stack (a real Chrome per identity, the host trail the
-  // agent tools keep) and the REAL Accounts observer agree on which identity a sign-in lives in. Neither half can be a stand-in:
-  // a fake trail would prove only what the fake says. Only that one named Accounts test may reach Browsers' daemon half and
-  // its test support, and nothing else of Browsers.
-  if (
-    from === 'tests' &&
-    edge.fromPkg.name === '@ferretry/plugin-accounts' &&
-    edge.from.slice(edge.fromPkg.dir.length + 1) === 'tests/integration/daemon/identity-edges-chrome.test.ts' &&
-    toPkg.name === '@ferretry/plugin-browsers' &&
-    (to === 'daemon' || to === 'tests')
-  )
-    return undefined;
+  // TENTH EXEMPTION: W-124 U6's journey needs the REAL Browsers stack (a real Chrome, its host trail) beside the REAL Accounts
+  // observer; a fake trail would prove only what it says. Only that one named Accounts test may reach Browsers' daemon and tests.
+  const journey = 'tests/integration/daemon/identity-edges-chrome.test.ts';
+  const reaches =
+    from === 'tests' && edge.fromPkg.name === '@ferretry/plugin-accounts' && toPkg.name === '@ferretry/plugin-browsers';
+  if (reaches && edge.from.endsWith(journey) && (to === 'daemon' || to === 'tests')) return undefined;
 
   // Another package.
   switch (to) {
