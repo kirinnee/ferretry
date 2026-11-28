@@ -284,6 +284,17 @@ export function MoveMachine({
                 );
               })}
             </ol>
+            {phase.progress.resuming === undefined ? null : (
+              <p className="m-0 flex flex-col gap-xs text-meta" data-move-resuming="">
+                <strong className="font-semibold">The connection dropped. Picking up where it stopped.</strong>
+                <span className="text-muted">
+                  {phase.progress.chunk === undefined
+                    ? ''
+                    : `${String(phase.progress.chunk.done)} of ${String(phase.progress.chunk.of)} chunks are already across and will not be sent again. `}
+                  Try {phase.progress.resuming.attempt} of {phase.progress.resuming.of}.
+                </span>
+              </p>
+            )}
             {phase.progress.chunk === undefined ? null : (
               <div
                 aria-label="Chunks carried"

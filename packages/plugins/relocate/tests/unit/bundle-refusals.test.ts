@@ -67,7 +67,12 @@ async function fixtureWorld(options: TargetOptions = {}) {
 }
 
 /** Opens an offer on the target, seals `spec` to it, and uploads `upload` chunks (all of them by default). */
-async function craft(target: Awaited<ReturnType<typeof targetWorld>>, spec: Spec, upload?: number) {
+async function craft(
+  target: Awaited<ReturnType<typeof targetWorld>>,
+  spec: Spec,
+  upload?: number,
+  tweak?: (h: BundleHeader) => BundleHeader,
+) {
   const offer = await target.offers.open();
   const offerKey = fromBase64UrlFixed(offer.publicKey, X25519_PUBLIC_KEY_BYTES);
   if (offerKey === null) throw new Error('the offer carries no key');
@@ -113,11 +118,18 @@ async function craft(target: Awaited<ReturnType<typeof targetWorld>>, spec: Spec
     parts: spec.parts ?? [framed, ...entries.map(entry => entry.bytes)],
     chunkBytes: spec.chunkBytes ?? 1024 * 1024,
   });
-  for (const [index, chunk] of sealed.chunks.entries()) {
-    if (upload !== undefined && index >= upload) break;
-    target.importer.receive(offer.offerId, index, chunk);
-  }
-  return { offerId: offer.offerId, header: sealed.header, offer };
+  const header = tweak?.(sealed.header) ?? sealed.header;
+  // A header the target cannot trust is refused as the transfer BEGINS: no chunk is ever kept for it.
+  const begun = await target.importer.begin(offer.offerId, { header, sourceDaemonId }).then(
+    () => undefined,
+    (error: unknown) => error as Error,
+  );
+  if (begun === undefined)
+    for (const [index, chunk] of sealed.chunks.entries()) {
+      if (upload !== undefined && index >= upload) break;
+      await target.importer.receive(offer.offerId, index, chunk);
+    }
+  return { offerId: offer.offerId, header, offer, begun };
 }
 
 /** The target must be exactly as it was after a refusal. */
@@ -129,13 +141,12 @@ async function refused(
 ) {
   const { target } = await fixtureWorld(options);
   const before = target.shape();
-  const made = await craft(target, spec, upload);
-  const error = await refusal(
-    target.importer.import(made.offerId, {
-      header: tweak?.(made.header) ?? made.header,
-      sourceDaemonId: made.header.sourceDaemonId,
-    }),
-  );
+  const made = await craft(target, spec, upload, tweak);
+  const error =
+    made.begun ??
+    (await refusal(
+      target.importer.import(made.offerId, { header: made.header, sourceDaemonId: made.header.sourceDaemonId }),
+    ));
   expect(target.started).toEqual([]);
   expect(target.shape()).toEqual(before);
   return error;
@@ -152,9 +163,11 @@ describe('a bundle that cannot be trusted is refused, and nothing is written', (
     const { target } = await fixtureWorld();
     const before = target.shape();
     const made = await craft(target, { sourceDaemonId: target.daemonId });
-    const error = await refusal(
-      target.importer.import(made.offerId, { header: made.header, sourceDaemonId: made.header.sourceDaemonId }),
-    );
+    const error =
+      made.begun ??
+      (await refusal(
+        target.importer.import(made.offerId, { header: made.header, sourceDaemonId: made.header.sourceDaemonId }),
+      ));
     expect(error.message).toContain('from itself');
     expect(target.shape()).toEqual(before);
   });
@@ -373,10 +386,12 @@ describe('the offers this machine opens', () => {
     expect(lost).toMatchObject({ reason: { code: 'offer_busy' } });
   });
 
-  test('an empty chunk is refused', async () => {
+  test('a chunk before the transfer has begun is refused', async () => {
     const { target } = await fixtureWorld();
     const offer = await target.offers.open();
-    expect(() => target.importer.receive(offer.offerId, 0, new Uint8Array(0))).toThrow(/chunk size/u);
+    await expect(target.importer.receive(offer.offerId, 0, new Uint8Array(1))).rejects.toMatchObject({
+      code: 'transfer_not_begun',
+    });
   });
 });
 

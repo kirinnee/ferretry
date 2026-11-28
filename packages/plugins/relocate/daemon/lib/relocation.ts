@@ -10,12 +10,14 @@ import {
   type HeldMove,
   type PreflightResponse,
   RELOCATE_CHUNK_BYTES,
-  RELOCATE_EXPORT_TTL_MS,
   RELOCATE_MAX_OPEN_EXPORTS,
+  RELOCATE_TRANSFER_IDLE_MS,
+  RELOCATE_TRANSFER_MAX_MS,
   type RelocateOffer,
 } from '../../contract/index.ts';
 import type { WorkingTree } from './git-bundle.ts';
 import { Preparation } from './preparation.ts';
+import { HOST_HOLDER, type Holder } from './offer.ts';
 import { OfferRefused, sealBundle, verifiedOfferKey } from './seal.ts';
 import {
   assertSnapshotSize,
@@ -68,6 +70,10 @@ export interface RelocationDeps {
 
 interface OpenExport {
   readonly ferret: FerretId;
+  /** The device that exported: only it fetches the chunks and completes the move. */
+  readonly holder: Holder;
+  /** When the export is forgotten unless another chunk is fetched; each chunk renews it, never past the transfer ceiling. */
+  leaseEndsMs: number;
   readonly header: BundleHeader;
   readonly chunks: readonly Uint8Array[];
   readonly createdAtMs: number;
@@ -109,7 +115,7 @@ export class Relocation {
     return preflightView(await this.#planned(ferretId, inputs), inputs.summary);
   }
 
-  async export(ferretId: string, offer: RelocateOffer): Promise<ExportResponse> {
+  async export(ferretId: string, offer: RelocateOffer, holder: Holder = HOST_HOLDER): Promise<ExportResponse> {
     const nowMs = this.deps.clock.nowMs();
     await this.expire();
     let offerKey: Uint8Array;
@@ -195,11 +201,14 @@ export class Relocation {
         }),
       );
       const exportId = newId(this.deps.crypto, 'fy_relocate_export_');
+      const createdAtMs = this.deps.clock.nowMs();
       this.#exports.set(exportId, {
         ferret: id,
+        holder,
         header: sealed.header,
         chunks: sealed.chunks,
-        createdAtMs: this.deps.clock.nowMs(),
+        createdAtMs,
+        leaseEndsMs: createdAtMs + RELOCATE_TRANSFER_IDLE_MS,
         resumeOnExpiry: wasRunning,
       });
       this.#recovery.delete(id);
@@ -226,19 +235,24 @@ export class Relocation {
     }
   }
 
-  chunk(exportId: string, index: number): Uint8Array {
+  chunk(exportId: string, index: number, holder: Holder = HOST_HOLDER): Uint8Array {
     void this.expire();
     const open = this.#exports.get(exportId);
-    if (open === undefined || this.deps.clock.nowMs() - open.createdAtMs >= RELOCATE_EXPORT_TTL_MS)
+    if (open === undefined || this.deps.clock.nowMs() >= open.leaseEndsMs)
       throw new RelocateRefused(404, 'no such export here: it timed out or was completed', 'export_unknown');
+    if (open.holder !== holder) throw new RelocateRefused(403, 'this move belongs to another device', 'wrong_device');
     const chunk = open.chunks[index];
     if (chunk === undefined) throw new RelocateRefused(404, 'no such chunk in this export', 'chunk_unknown');
     // A lost reply can still reach B. Once bytes leave A, expiry must never resume it.
     open.handoff = true;
+    open.leaseEndsMs = Math.min(
+      this.deps.clock.nowMs() + RELOCATE_TRANSFER_IDLE_MS,
+      open.createdAtMs + RELOCATE_TRANSFER_MAX_MS,
+    );
     return chunk;
   }
 
-  async complete(exportId: string, request: CompleteRequest): Promise<CompleteResponse> {
+  async complete(exportId: string, request: CompleteRequest, holder: Holder = HOST_HOLDER): Promise<CompleteResponse> {
     const completed = await this.deps.moved.completed(exportId);
     if (completed !== undefined) {
       if (completed.movedTo.daemonId !== request.to.daemonId || completed.movedTo.ferretId !== request.to.ferretId)
@@ -249,8 +263,9 @@ export class Relocation {
     await this.expire();
     if (this.#releasing) throw new RelocateRefused(409, 'a move is being released', 'export_busy');
     const open = this.#exports.get(exportId);
-    if (open === undefined || (!open.handoff && this.deps.clock.nowMs() - open.createdAtMs >= RELOCATE_EXPORT_TTL_MS))
+    if (open === undefined || (!open.handoff && this.deps.clock.nowMs() >= open.leaseEndsMs))
       throw new RelocateRefused(404, 'no such export here: it timed out or was completed', 'export_unknown');
+    if (open.holder !== holder) throw new RelocateRefused(403, 'this move belongs to another device', 'wrong_device');
     if (request.to.daemonId !== open.header.targetDaemonId)
       throw new RelocateRefused(403, 'this export was sealed for another machine', 'wrong_target');
     if (open.completing === true) throw new RelocateRefused(409, 'this move is already being committed', 'export_busy');
@@ -382,7 +397,7 @@ export class Relocation {
     if (this.#releasing) return;
     const nowMs = this.deps.clock.nowMs();
     for (const [id, open] of this.#exports) {
-      if (open.completing === true || nowMs - open.createdAtMs < RELOCATE_EXPORT_TTL_MS) continue;
+      if (open.completing === true || nowMs < open.leaseEndsMs) continue;
       if (open.handoff) {
         if (!open.warned)
           this.deps.log.warn(

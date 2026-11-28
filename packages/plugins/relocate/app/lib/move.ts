@@ -9,6 +9,7 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { toBase64Url } from '@ferretry/std/sealing';
 import {
+  type ExportResponse,
   ExportResponseSchema,
   HeldMoveSchema,
   ImportResponseSchema,
@@ -20,6 +21,8 @@ import {
   RelocateOfferSchema,
   type TargetPreflightResponse,
   TargetPreflightResponseSchema,
+  type TransferStatus,
+  TransferStatusSchema,
 } from '../../contract/index.ts';
 
 /** One machine the app holds a session on: its id, its name, the plugin's own client there and the shell's `press`. */
@@ -37,6 +40,8 @@ export class MoveStopped extends Error {
     message: string,
     /** The machine whose answer stopped it, when one did. */
     readonly at?: string,
+    /** The call died on the carrier (a relayed session dropped), not with an answer from a machine: the move may resume. */
+    readonly carrier = false,
   ) {
     super(message);
     this.name = 'MoveStopped';
@@ -52,7 +57,11 @@ async function on<T>(machine: Machine, act: () => Promise<T>): Promise<T> {
   try {
     answer = await machine.press(act);
   } catch (error) {
-    throw new MoveStopped(`${machine.name}: ${sentenceOf(error)}`, machine.daemon);
+    throw new MoveStopped(
+      `${machine.name}: ${sentenceOf(error)}`,
+      machine.daemon,
+      (error as { readonly carrier?: unknown } | null)?.carrier === true,
+    );
   }
   if (answer === undefined)
     throw new MoveStopped(`The move stopped: ${machine.name} was not unlocked with your passkey.`, machine.daemon);
@@ -122,9 +131,27 @@ export type Step = 'sealing' | 'carrying' | 'receiving' | 'finishing' | 'done';
 
 export interface Progress {
   readonly step: Step;
-  /** Chunks carried so far and in all (only while `carrying`). */
+  /** Chunks the other machine holds and in all (only while `carrying`). */
   readonly chunk?: { readonly done: number; readonly of: number };
+  /** The carrier dropped and the move is waiting to pick up from the last good chunk: which try, of how many. */
+  readonly resuming?: { readonly attempt: number; readonly of: number };
 }
+
+/**
+ * How a carried move waits out a dropped session. A relayed session is bound to its sockets, so a reconnect is a NEW
+ * session and what was in flight is lost; the move asks the target which chunks it holds and carries the rest.
+ */
+export interface Resume {
+  readonly attempts: number;
+  /** Waits before try `attempt` (1-based); a test hands in an instant one. */
+  readonly wait: (attempt: number) => Promise<void>;
+}
+
+/** One second, doubling, never more than ten: the same shape the shell's own reconnect uses. */
+const defaultResume: Resume = {
+  attempts: 40,
+  wait: attempt => new Promise(done => setTimeout(done, Math.min(10_000, 1_000 * 2 ** Math.min(attempt - 1, 4)))),
+};
 
 export interface Moved {
   readonly received: ImportResponse;
@@ -149,7 +176,11 @@ export async function carry(
   from: Machine,
   to: Machine,
   reviewed: Review,
-  options: { readonly cloneInto?: string; readonly onProgress?: (progress: Progress) => void } = {},
+  options: {
+    readonly cloneInto?: string;
+    readonly onProgress?: (progress: Progress) => void;
+    readonly resume?: Resume;
+  } = {},
 ): Promise<Moved> {
   const say = (progress: Progress): void => options.onProgress?.(progress);
   if (!reviewed.ok) throw new MoveStopped('This move was refused, so nothing was sent.');
@@ -165,24 +196,15 @@ export async function carry(
       }),
     ),
   );
-  const total = sealed.header.chunks;
-  for (let index = 0; index < total; index += 1) {
-    say({ step: 'carrying', chunk: { done: index, of: total } });
-    const chunk = octets(
-      await on(from, () =>
-        from.client.call('GET /v1/relocate/exports/:exportId/chunks/:index', {
-          params: { exportId: sealed.exportId, index: String(index) },
-        }),
-      ),
-    );
+  try {
+    await carryChunks(from, to, sealed, reviewed.offer.offerId, say, options.resume ?? defaultResume);
+  } catch (error) {
+    // The transfer failed for good: the target forgets its key and chunks now rather than waiting out the lease.
     await on(to, () =>
-      to.client.call('PUT /v1/relocate/offers/:offerId/chunks/:index', {
-        params: { offerId: reviewed.offer.offerId, index: String(index) },
-        body: { chunk: toBase64Url(chunk) },
-      }),
-    );
+      to.client.call('POST /v1/relocate/offers/:offerId/cancel', { params: { offerId: reviewed.offer.offerId } }),
+    ).catch(() => undefined);
+    throw error;
   }
-  say({ step: 'carrying', chunk: { done: total, of: total } });
 
   say({ step: 'receiving' });
   const received = ImportResponseSchema.parse(
@@ -202,6 +224,69 @@ export async function carry(
   const moved = await finishMove(from, to, sealed.exportId, received);
   say({ step: 'done' });
   return moved;
+}
+
+/**
+ * Carries every chunk the target does not yet hold, source to target, one at a time. When the carrier drops it waits, asks the
+ * target which chunks it holds (each was authenticated on arrival) and carries on from the first gap. A refusal from a
+ * machine is not a drop and stops the move.
+ */
+async function carryChunks(
+  from: Machine,
+  to: Machine,
+  sealed: ExportResponse,
+  offerId: string,
+  say: (progress: Progress) => void,
+  resume: Resume,
+): Promise<void> {
+  const total = sealed.header.chunks;
+  let held: ReadonlySet<number> = new Set();
+  let begun = false;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const status: TransferStatus = TransferStatusSchema.parse(
+        await on(to, () =>
+          begun
+            ? to.client.call('GET /v1/relocate/offers/:offerId/chunks', { params: { offerId } })
+            : to.client.call('POST /v1/relocate/offers/:offerId/begin', {
+                params: { offerId },
+                body: { header: sealed.header, sourceDaemonId: from.daemon },
+              }),
+        ),
+      );
+      begun = true;
+      const have = new Set(status.have);
+      held = have;
+      for (let index = 0; index < total; index += 1) {
+        if (have.has(index)) continue;
+        say({ step: 'carrying', chunk: { done: have.size, of: total } });
+        const chunk = octets(
+          await on(from, () =>
+            from.client.call('GET /v1/relocate/exports/:exportId/chunks/:index', {
+              params: { exportId: sealed.exportId, index: String(index) },
+            }),
+          ),
+        );
+        await on(to, () =>
+          to.client.call('PUT /v1/relocate/offers/:offerId/chunks/:index', {
+            params: { offerId, index: String(index) },
+            body: { chunk: toBase64Url(chunk) },
+          }),
+        );
+        have.add(index);
+      }
+      say({ step: 'carrying', chunk: { done: total, of: total } });
+      return;
+    } catch (error) {
+      if (!(error instanceof MoveStopped) || !error.carrier || attempt >= resume.attempts) throw error;
+      say({
+        step: 'carrying',
+        chunk: { done: held.size, of: total },
+        resuming: { attempt: attempt + 1, of: resume.attempts },
+      });
+      await resume.wait(attempt + 1);
+    }
+  }
 }
 
 async function finishMove(from: Machine, to: Machine, exportId: string, imported: ImportResponse): Promise<Moved> {

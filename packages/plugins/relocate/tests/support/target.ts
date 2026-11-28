@@ -249,8 +249,13 @@ export async function targetWorld(options: TargetOptions = {}, remoteBare?: stri
       const chunks = Array.from({ length: exported.header.chunks }, (_, index) =>
         source.relocation.chunk(exported.exportId, index),
       );
-      if (carryOptions.upload !== false)
-        for (const [index, chunk] of chunks.entries()) importer.receive(offer.offerId, index, chunk);
+      if (carryOptions.upload !== false) {
+        await importer.begin(offer.offerId, {
+          header: exported.header,
+          sourceDaemonId: exported.header.sourceDaemonId,
+        });
+        for (const [index, chunk] of chunks.entries()) await importer.receive(offer.offerId, index, chunk);
+      }
       return { offerId: offer.offerId, header: exported.header, chunks };
     },
   }) as unknown as TargetWorld;

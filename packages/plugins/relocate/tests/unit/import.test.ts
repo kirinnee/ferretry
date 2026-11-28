@@ -289,7 +289,7 @@ describe('an offer opens one bundle, once', () => {
     const w = await world();
     const t = await targetWorld({}, w.fixture.remote);
     const { offerId, header } = await t.carry(w);
-    t.now += 6 * 60_000;
+    t.now += 11 * 60_000;
     expect(await refusal(t.importer.import(offerId, { header, sourceDaemonId: header.sourceDaemonId }))).toMatchObject({
       status: 404,
       code: 'offer_unknown',
@@ -315,11 +315,19 @@ describe('a bundle that cannot be trusted writes nothing', () => {
     const t = await targetWorld({}, w.fixture.remote);
     const before = t.shape();
     const { offerId, header, chunks } = await t.carry(w, { upload: false });
+    await t.importer.begin(offerId, { header, sourceDaemonId: header.sourceDaemonId });
     for (const [index, chunk] of chunks.entries()) {
       const copy = chunk.slice();
       if (index === 0) copy[copy.length - 1] = (copy[copy.length - 1] ?? 0) ^ 1;
-      t.importer.receive(offerId, index, copy);
+      // the altered chunk never authenticates, so it is refused as it arrives and never kept
+      if (index === 0)
+        expect(await refusal(t.importer.receive(offerId, index, copy))).toMatchObject({
+          status: 400,
+          code: 'chunk_refused',
+        });
+      else await t.importer.receive(offerId, index, copy);
     }
+    expect(t.importer.status(offerId).have).not.toContain(0);
     expect(await refusal(t.importer.import(offerId, { header, sourceDaemonId: header.sourceDaemonId }))).toMatchObject({
       status: 400,
       code: 'bundle_refused',
@@ -333,8 +341,12 @@ describe('a bundle that cannot be trusted writes nothing', () => {
     const t = await targetWorld({}, w.fixture.remote);
     const { offerId, header, chunks } = await t.carry(w, { upload: false });
     expect(header.chunks).toBeGreaterThan(0);
-    for (const [index, chunk] of chunks.entries()) if (index > 0) t.importer.receive(offerId, index, chunk);
-    if (header.chunks === 1) t.importer.receive(offerId, 5, chunks[0] ?? new Uint8Array(1));
+    await t.importer.begin(offerId, { header, sourceDaemonId: header.sourceDaemonId });
+    for (const [index, chunk] of chunks.entries()) if (index > 0) await t.importer.receive(offerId, index, chunk);
+    if (header.chunks === 1)
+      expect(await refusal(t.importer.receive(offerId, 5, chunks[0] ?? new Uint8Array(1)))).toMatchObject({
+        code: 'chunk_index',
+      });
     expect(await refusal(t.importer.import(offerId, { header, sourceDaemonId: header.sourceDaemonId }))).toMatchObject({
       code: 'bundle_refused',
     });

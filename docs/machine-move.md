@@ -11,19 +11,39 @@ against two real daemons is `packages/plugins/relocate/tests/sit/two-daemons.sit
 already has (the same precedent as the secrets clone, [cross-daemon.md](cross-daemon.md) §4). Nothing is paired by a move
 ([pairing.md](pairing.md) is untouched), no peer credential exists, and no bearer value is made.
 
-| Step | Machine | Route                                              | What it does                                                                                                    |
-| ---- | ------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| 1    | target  | `POST /v1/relocate/offers`                         | Opens a one-time X25519 key, signed with the target's daemon identity, good for five minutes, in memory only.   |
-| 2    | source  | `POST /v1/relocate/:ferretId/preflight`            | Says what would move, what stays, what the target must have, and why a move cannot start.                       |
-| 2    | target  | `POST /v1/relocate/offers/:offerId/preflight`      | Says whether it has the project, a login for the harness and the secret **names** the ferret needs.             |
-| 3    | source  | `POST /v1/relocate/:ferretId/export`               | Stops the ferret politely at its prompt, snapshots it and seals it to the target's offer.                       |
-| 3    | source  | `GET /v1/relocate/exports/:exportId/chunks/:index` | One sealed chunk (ciphertext).                                                                                  |
-| 3    | target  | `PUT /v1/relocate/offers/:offerId/chunks/:index`   | Receives the same chunk, in memory only.                                                                        |
-| 4    | target  | `POST /v1/relocate/offers/:offerId/import`         | Verifies every hash, builds the working tree and restores a stopped ferret.                                     |
-| 5    | source  | `POST /v1/relocate/exports/:exportId/complete`     | Durably fences the source read-only and records where the ferret went.                                          |
-| 6    | target  | `POST /v1/relocate/imports/:ferretId/start`        | Resumes the imported ferret on its own login, only after the app confirms step 5.                               |
-| —    | source  | `POST /v1/relocate/exports/release`                | Person-initiated reconciliation: confirms the named source is stopped or fenced, then discards its held export. |
-| —    | source  | `GET /v1/relocate/moved`                           | The stub ledger (ids and instants), so the fleet list can say "Moved to <machine>".                             |
+| Step | Machine | Route                                              | What it does                                                                                                           |
+| ---- | ------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| 1    | target  | `POST /v1/relocate/offers`                         | Opens a one-time X25519 key, signed with the target's daemon identity, good for five minutes to begin, in memory only. |
+| 2    | source  | `POST /v1/relocate/:ferretId/preflight`            | Says what would move, what stays, what the target must have, and why a move cannot start.                              |
+| 2    | target  | `POST /v1/relocate/offers/:offerId/preflight`      | Says whether it has the project, a login for the harness and the secret **names** the ferret needs.                    |
+| 3    | source  | `POST /v1/relocate/:ferretId/export`               | Stops the ferret politely at its prompt, snapshots it and seals it to the target's offer.                              |
+| 3    | source  | `GET /v1/relocate/exports/:exportId/chunks/:index` | One sealed chunk (ciphertext).                                                                                         |
+| 3    | target  | `POST /v1/relocate/offers/:offerId/begin`          | Checks the source's signed header against the offer and binds the transfer to this device. Safe to repeat.             |
+| 3    | target  | `PUT /v1/relocate/offers/:offerId/chunks/:index`   | Authenticates the chunk against that header and its place, then keeps it, in memory only.                              |
+| 3    | target  | `GET /v1/relocate/offers/:offerId/chunks`          | The numbers of the good chunks it holds: where an interrupted carrier resumes.                                         |
+| —    | target  | `POST /v1/relocate/offers/:offerId/cancel`         | Gives the transfer up: its key and ciphertext are forgotten and the offer is spent.                                    |
+| 4    | target  | `POST /v1/relocate/offers/:offerId/import`         | Verifies every hash, builds the working tree and restores a stopped ferret.                                            |
+| 5    | source  | `POST /v1/relocate/exports/:exportId/complete`     | Durably fences the source read-only and records where the ferret went.                                                 |
+| 6    | target  | `POST /v1/relocate/imports/:ferretId/start`        | Resumes the imported ferret on its own login, only after the app confirms step 5.                                      |
+| —    | source  | `POST /v1/relocate/exports/release`                | Person-initiated reconciliation: confirms the named source is stopped or fenced, then discards its held export.        |
+| —    | source  | `GET /v1/relocate/moved`                           | The stub ledger (ids and instants), so the fleet list can say "Moved to <machine>".                                    |
+
+### Over a relayed session, and resuming
+
+A phone reaches a machine through a carrier whose session is bound to its sockets ([relay-protocol.md](relay-protocol.md) §9): when one
+drops, what was in flight is lost and the next call is a NEW session. So a move does not trust the session; it resumes.
+
+- **A chunk is checked as it arrives.** `begin` verifies the source's signed header against the offer, then every `PUT` opens the chunk
+  under the bundle key with the header and its own index as associated data. A tampered chunk, a chunk of another transfer or one
+  moved to another place is refused at upload and never kept, so a chunk the target holds is a good one.
+- **A transfer belongs to the device that began it.** Both machines stamp the transfer with the session's own device id (never a name in
+  a body): another device cannot begin, feed, read, cancel or spend the offer, nor fetch an export's chunks or complete it.
+- **Resume from the last good chunk.** When a call dies on the carrier the app waits (one second, doubling, at most ten), asks the target
+  which chunks it holds and carries only the rest. A refusal from a machine is not a drop and is never retried.
+- **The lease lives as long as the transfer, not five minutes.** The offer's five minutes are the time to _begin_. After that each good
+  chunk (and each chunk the source hands out) renews a ten-minute idle lease, never past two hours in all. The offer ends when the
+  import spends it, when the person cancels (or the app gives up), or when it sits idle: its key is wiped first, then its chunks. A
+  source that has handed out a chunk still never resumes by itself (see §5); it waits for completion or an explicit release.
 
 The app's own flow is `app/lib/move.ts` (`review`, then `carry`); the dialog (`app/features/move-machine.tsx`) only draws it. The
 SIT drives the same two functions against two real daemons.
@@ -103,7 +123,8 @@ never move itself or another ([grants.md](grants.md)). Reading the stub ledger n
 
 - **The journal** (`history.jsonl`) is sealed and verified but is not replayed into the new ferret's own journal: it stays with
   the stub on the source, and the conversation carries the words.
-- **An interrupted move** restarts from the beginning; a chunked resume over the relay from a phone is a later unit.
+- **A restart forgets a transfer.** Offers and exports are in memory only: a daemon restart during a transfer ends it, and the move starts again (an interrupted source still needs the explicit release).
+- **No real relay server in the acceptance.** There is no rendezvous runtime on the test machines, so the resume is proved with a carrier that drops sessions (`tests/unit/app/resume-flow.test.ts`) and real daemons over the direct carrier (`tests/sit/import.sit.test.ts`); a relayed caller's grants are proved with `carried`-arrival callers (`tests/unit/resume-routes.test.ts`).
 - **Automatic Cancel across machines** is deferred: it would have to fence B before restoring A. Keep the receipt, confirm
   A's fence, then start B explicitly, or retry completion. If A restarts before completion, its in-memory export is lost and
   the stopped imports need explicit reconciliation; B is never started automatically without confirmation of A's fence.

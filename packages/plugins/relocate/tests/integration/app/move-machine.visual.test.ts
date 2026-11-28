@@ -254,6 +254,25 @@ async function states(width: number, scheme: string, style: string): Promise<voi
       'Turns and attachments could not be restored.',
     );
 
+    // The carrier drops after chunk 0: the dialog says so, how many chunks are already across, and which try it is on.
+    const resuming = await open('&resume=1');
+    await resuming.click('text=Check what would move');
+    await resuming.click('text=Move to Laptop');
+    await resuming.waitForSelector('[data-move-resuming]');
+    const waiting = (await resuming.textContent('[data-move-resuming]')) ?? '';
+    expect(waiting).toContain('The connection dropped');
+    expect(waiting).toContain('1 of 3 chunks are already across and will not be sent again');
+    expect(waiting).toContain('Try 1 of 40');
+    expect(await resuming.locator('[role="progressbar"]').getAttribute('aria-valuenow')).toBe('1');
+    await settle(resuming, 'resuming');
+    const back = await open('&resume=2');
+    await back.click('text=Check what would move');
+    await back.click('text=Move to Laptop');
+    await back.waitForSelector('[data-move-resuming]');
+    await back.waitForFunction(() => (window as unknown as { finishMove: () => boolean }).finishMove());
+    await back.waitForSelector('[data-move-step="done"]');
+    expect(await back.locator('[data-move-resuming]').count()).toBe(0);
+
     const refused = await open('&refuse=1');
     await refused.click('text=Check what would move');
     await refused.waitForSelector('[data-move-refusals]');
