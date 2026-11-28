@@ -406,9 +406,10 @@ export class Relocation {
     if (this.#releasing) return;
     const nowMs = this.deps.clock.nowMs();
     for (const [id, open] of this.#exports) {
-      if (open.completing === true || nowMs < open.leaseEndsMs) continue;
+      if (nowMs < open.leaseEndsMs) continue;
       // Keep the small handoff reservation for reconciliation, never its expired ciphertext.
       open.chunks = [];
+      if (open.completing === true) continue;
       if (open.handoff) {
         if (!open.warned)
           this.deps.log.warn(
