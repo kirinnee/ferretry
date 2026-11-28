@@ -247,6 +247,16 @@
         "react-test-renderer": "^19.0.0",
       },
     },
+    "packages/plugins/antigravity": {
+      "name": "@ferretry/plugin-antigravity",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "zod": "4.4.3",
+      },
+    },
     "packages/plugins/board": {
       "name": "@ferretry/plugin-board",
       "version": "5.0.0",
@@ -1058,6 +1068,8 @@
     "@ferretry/plugin-accounts": ["@ferretry/plugin-accounts@workspace:packages/plugins/accounts"],
 
     "@ferretry/plugin-agenda": ["@ferretry/plugin-agenda@workspace:packages/plugins/agenda"],
+
+    "@ferretry/plugin-antigravity": ["@ferretry/plugin-antigravity@workspace:packages/plugins/antigravity"],
 
     "@ferretry/plugin-board": ["@ferretry/plugin-board@workspace:packages/plugins/board"],
 

@@ -271,7 +271,15 @@ export function refusal(edge: ImportEdge): string | undefined {
   )
     return undefined;
 
-  // TENTH EXEMPTION: whether the Copilot screen reader's composer is the one the production tmux delivery can fill and
+  // TENTH EXEMPTION: Antigravity's one delivery test drives Terminals' REAL tmux delivery with its own screen reader.
+  if (
+    from === 'tests' &&
+    edge.from.endsWith('/antigravity/tests/unit/delivery.test.ts') &&
+    /\/terminals\/daemon\/(adapters|lib)\/tmux\/(pane-delivery|contracts|harness-screen)\.ts$/u.test(edge.specifier)
+  )
+    return undefined;
+
+  // ELEVENTH EXEMPTION: whether the Copilot screen reader's composer is the one the production tmux delivery can fill and
   // submit exists only where the REAL reader meets the REAL controller and pane delivery over a modelled pane (a stand-in
   // reader proved the delivery, never Copilot's own frames). Only the Kernel's one named SIT may import exactly these
   // four files, by path; no glob.

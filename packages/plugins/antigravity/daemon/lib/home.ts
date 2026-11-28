@@ -1,0 +1,89 @@
+import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
+import { LaunchRefusal, type LaunchSpec } from '@ferretry/core-ferrets/contract';
+import type { JsonValue } from '@ferretry/std';
+import { isolatedEnvironment } from './environment.ts';
+
+/** Where agy reads each thing, below the ferret's private HOME (`<home>/home`): its documented global paths. */
+const INSTRUCTIONS = '.gemini/GEMINI.md';
+const MCP_PROFILE = '.gemini/config/mcp_config.json';
+export const ANTIGRAVITY_FACTS = {
+  displayName: 'Google Antigravity',
+  // Plain names, as the contract wants: the folders above them are this file's own.
+  instructionFile: 'GEMINI.md',
+  skillsDir: 'skills',
+  mcp: { format: 'json' as const, file: 'mcp_config.json' },
+  // agy documents no transcript file, so no byte parser exists for this id.
+  transcriptFormat: 'antigravity-none',
+  catalogHalf: 'antigravity',
+};
+const SETTINGS_FILE = '.gemini/antigravity-cli/settings.json';
+
+const record = (value: JsonValue): value is Record<string, JsonValue> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Launch parts use the shared MCP shape; agy's profile names a remote server `serverUrl` and a local one `command`. */
+function mcpServer(value: JsonValue): JsonValue {
+  if (!record(value)) throw new LaunchRefusal('Antigravity received an unsupported MCP server');
+  const env = record(value.env ?? null) ? { env: value.env } : {};
+  if (typeof value.url === 'string')
+    return {
+      serverUrl: value.url,
+      ...(record(value.headers ?? null) ? { headers: value.headers } : {}),
+      ...env,
+    } as JsonValue;
+  if (typeof value.command !== 'string') throw new LaunchRefusal('Antigravity received an unsupported MCP command');
+  const args = Array.isArray(value.args) ? value.args : [];
+  if (!args.every(arg => typeof arg === 'string'))
+    throw new LaunchRefusal('Antigravity received an unsupported MCP command');
+  return { command: value.command, args, ...env } as JsonValue;
+}
+
+export function antigravityHomes(kernel: Pick<KernelPorts, 'roots'>) {
+  const root = (ferret: FerretId): RootHandle => {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(ferret))
+      throw new LaunchRefusal('Antigravity needs a plain ferret ID');
+    return kernel.roots.root('agent-homes', { ferret, subfolder: ferret });
+  };
+  const resolve = (home: RootHandle, relative: string): FencedPath => {
+    const at = home.resolve(relative);
+    if (!at.ok) throw new LaunchRefusal('The private Antigravity home could not be placed');
+    return at.value;
+  };
+  const homeFor = async (ferret: FerretId) => resolve(root(ferret), '');
+  return {
+    homeFor,
+    async prepareHome(spec: LaunchSpec) {
+      if (spec.home !== (await homeFor(spec.ferret)))
+        throw new LaunchRefusal('The launch home is not this ferret’s Antigravity home');
+      if (spec.credential !== undefined || spec.login !== undefined)
+        throw new LaunchRefusal(
+          'Antigravity signs in once on this machine through agy; no Ferretry login or sign-in file is used',
+        );
+      const home = root(spec.ferret);
+      const all = kernel.roots.root('agent-homes');
+      await all.ensurePrivateDirectory(resolve(all, spec.ferret));
+      for (const directory of Object.values(isolatedEnvironment(spec.home)))
+        await home.makeDirectory(resolve(home, directory.slice(spec.home.length + 1)), { mode: 0o700 });
+      for (const folder of ['.gemini', '.gemini/config', '.gemini/antigravity-cli'])
+        await home.makeDirectory(resolve(home, `home/${folder}`), { mode: 0o700 });
+      const instruction = resolve(home, `home/${INSTRUCTIONS}`);
+      const text = [
+        ...spec.instructions.map(item => item.text),
+        ...spec.parts.flatMap(part => (part.kind === 'instruction' ? [part.text] : [])),
+      ].join('\n\n');
+      await home.writeText(instruction, `${text}\n`);
+      const servers = Object.fromEntries(
+        spec.parts.flatMap(part => (part.kind === 'mcp' ? [[part.name, mcpServer(part.config)]] : [])),
+      );
+      const mcp = resolve(home, `home/${MCP_PROFILE}`);
+      await home.writeText(mcp, `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`);
+      // Quiet and predictable for a pane no person is watching: no tips or survey, and this work folder already trusted.
+      const settings = resolve(home, `home/${SETTINGS_FILE}`);
+      await home.writeText(
+        settings,
+        `${JSON.stringify({ showTips: false, showFeedbackSurvey: false, notifications: false, trustedWorkspaces: [spec.folder] }, null, 2)}\n`,
+      );
+      return { files: [instruction, mcp, settings], args: [] };
+    },
+  };
+}

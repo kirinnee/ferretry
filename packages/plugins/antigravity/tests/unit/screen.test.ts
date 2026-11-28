@@ -1,0 +1,59 @@
+import { expect, test } from 'bun:test';
+import { antigravityScreen } from '../../daemon/lib/screen.ts';
+
+const RULE = '─'.repeat(60);
+/** The documented prompt box (antigravity.google/docs/cli/prompting) with a status line under it. */
+const frame = (rows: string, above = 'Welcome to Antigravity') =>
+  `${above}\n\n${RULE}\n${rows}\n${RULE}\n READY  gemini-3.8-flash (high)\n`;
+const PLACEHOLDER = '> Describe your next engineering task here...';
+
+test('the documented empty prompt box reads as an idle prompt with its placeholder', () => {
+  const read = antigravityScreen.read({ visible: frame(PLACEHOLDER), cursorX: 2, cursorY: 3 });
+  expect(read).toEqual({
+    working: false,
+    atPrompt: true,
+    composer: { text: 'Describe your next engineering task here...', placeholder: true, pasted: false },
+  });
+  const auto = '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)';
+  expect(antigravityScreen.read({ visible: frame(auto), cursorX: 2, cursorY: 3 }).composer?.placeholder).toBe(true);
+});
+
+test('typed text, a multi-line draft, and the placeholder words typed by a person are drafts, never empty', () => {
+  const typed = antigravityScreen.read({ visible: frame('> fix the build'), cursorX: 17, cursorY: 3 });
+  expect(typed.composer).toEqual({ text: 'fix the build', placeholder: false, pasted: false });
+  const multi = antigravityScreen.read({ visible: frame('> first\n  second'), cursorX: 8, cursorY: 4 });
+  expect(multi.composer?.text).toBe('first\nsecond');
+  const same = antigravityScreen.read({ visible: frame(PLACEHOLDER), cursorX: 20, cursorY: 3 });
+  expect(same.composer?.placeholder).toBe(false);
+  const bare = antigravityScreen.read({ visible: frame('> '), cursorX: 2, cursorY: 3 });
+  expect(bare.composer).toEqual({ text: '', placeholder: false, pasted: false });
+});
+
+test('anything but the documented shape is unreadable: no panel, a question, a choice, a misplaced or unplaced cursor', () => {
+  const read = (visible: string, cursorX?: number, cursorY?: number) =>
+    antigravityScreen.read({
+      visible,
+      ...(cursorX === undefined ? {} : { cursorX }),
+      ...(cursorY === undefined ? {} : { cursorY }),
+    });
+  const unreadable = { working: true, atPrompt: false, composer: null };
+  // a sign-in screen, or any frame with no prompt panel
+  expect(read('Sign in to continue\nOpen the link in your browser', 2, 1)).toEqual(unreadable);
+  expect(read(`${RULE}\n> Describe your next engineering task here...\n`, 2, 1)).toEqual(unreadable);
+  // a question panel, drawn over or beside the box
+  expect(read(frame(PLACEHOLDER, 'Accept this file edit?'), 2, 3)).toEqual(unreadable);
+  expect(
+    read(frame(PLACEHOLDER, 'Allow creation of this file?\n> 1. Yes, allow creation\n  2. No, deny creation'), 2, 5),
+  ).toEqual(unreadable);
+  expect(read(frame('> 1. Yes, allow creation'), 2, 3)).toEqual(unreadable);
+  expect(read(frame('Run this command? (y/n)'), 2, 3)).toEqual(unreadable);
+  // a cursor that is not in the box, left of the text column, or absent
+  expect(read(frame(PLACEHOLDER), 2, 0)).toEqual(unreadable);
+  expect(read(frame(PLACEHOLDER), 2, 4)).toEqual(unreadable);
+  expect(read(frame(PLACEHOLDER), 1, 3)).toEqual(unreadable);
+  expect(read(frame(PLACEHOLDER))).toEqual(unreadable);
+  // ink that does not belong to this frame
+  expect(
+    antigravityScreen.read({ visible: frame(PLACEHOLDER), attributed: '\x1b[2mother frame', cursorX: 2, cursorY: 3 }),
+  ).toEqual(unreadable);
+});

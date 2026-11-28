@@ -1,0 +1,249 @@
+import { describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { definePort, type KernelPorts } from '@ferretry/kernel/contract';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { testHost, fixedClock } from '@ferretry/kernel/testing';
+import {
+  Harnesses,
+  StartDecide,
+  type Harness,
+  type StartDecideInput,
+  type RunSpec,
+} from '@ferretry/core-ferrets/contract';
+import {
+  FakeRunner,
+  sampleLaunchSpec,
+  emptyChildEnvironment,
+  harnessConformance,
+} from '@ferretry/core-ferrets/contract/testing';
+import daemon from '../../daemon/index.ts';
+import { ANTIGRAVITY_CONFIG } from '../../contract/index.ts';
+import { isolatedEnvironment } from '../../daemon/lib/environment.ts';
+import { antigravityScreen } from '../../daemon/lib/screen.ts';
+
+const FAKE_AGY = new URL('../fixtures/bin/agy', import.meta.url).pathname;
+
+const Probe = definePort<{
+  harness(): Harness;
+  decide(input: StartDecideInput): Promise<{ allow: boolean; reason?: string }>;
+  kernel(): KernelPorts;
+}>('harness-probe');
+const harnessOwner = implementDaemon(
+  definePlugin({
+    id: 'ferrets',
+    title: 'Harness test owner',
+    version: '5.0.0',
+    api: 5,
+    core: true,
+    kinds: [],
+    provides: { probe: Probe },
+    hooks: { offers: [{ hook: Harnesses }, { hook: StartDecide }] },
+  }),
+  {
+    build(ctx) {
+      return {
+        provides: {
+          probe: {
+            harness() {
+              const harness = ctx.hooks.providers(Harnesses).get('antigravity');
+              if (harness === undefined) throw new Error('Antigravity is not registered');
+              return harness;
+            },
+            decide: input => ctx.hooks.decide(StartDecide, input),
+            kernel: () => ctx.kernel,
+          },
+        },
+      };
+    },
+  },
+);
+
+async function fixture(options: { binary?: string | null } = {}) {
+  const calls: { program: string; args: readonly string[]; env: unknown }[] = [];
+  const host = await testHost({
+    plugins: [harnessOwner, daemon],
+    clock: fixedClock('2026-11-28T08:00:00Z'),
+    config: { 'harness-antigravity.yaml': options.binary === null ? {} : { binary: options.binary ?? FAKE_AGY } },
+    spawn(program, args, spawnOptions) {
+      calls.push({ program, args, env: spawnOptions?.env });
+      if (program === 'which')
+        return options.binary === null
+          ? { exitCode: 0, signal: null, stdout: `${FAKE_AGY}\n`, stderr: '' }
+          : { exitCode: 1, signal: null, stdout: '', stderr: '' };
+      const ran = spawnSync(program, [...args], { encoding: 'utf8' });
+      // The real spawn port throws when the program does not exist; so does this stand-in.
+      if (ran.error !== undefined) throw ran.error;
+      return { exitCode: ran.status ?? 1, signal: null, stdout: ran.stdout, stderr: ran.stderr };
+    },
+  });
+  const probe = host.provided(Probe);
+  const harness = probe.harness();
+  const { login: _none, ...base } = sampleLaunchSpec('antigravity');
+  const spec = { ...base, home: await harness.homeFor(sampleLaunchSpec().ferret), model: 'gemini-3.8-flash' };
+  return { host, probe, harness, spec, calls, runner: new FakeRunner() };
+}
+
+harnessConformance('registered Antigravity', async () => {
+  const f = await fixture();
+  return { harness: f.harness, runner: f.runner, spec: f.spec, deliveredCount: () => 0, deliversElsewhere: true };
+});
+
+async function launched(f: Awaited<ReturnType<typeof fixture>>, how: 'start' | 'resume', conversation = 'c-1') {
+  let run: RunSpec | undefined;
+  const wrap = (method: 'start' | 'resume') => {
+    const original = f.runner[method].bind(f.runner) as (spec: RunSpec, ...rest: string[]) => Promise<never>;
+    f.runner[method] = (async (spec: RunSpec, ...rest: string[]) => {
+      run = spec;
+      return original(spec, ...rest);
+    }) as never;
+  };
+  wrap('start');
+  wrap('resume');
+  const answer =
+    how === 'start'
+      ? await f.harness.start(f.spec, f.runner, emptyChildEnvironment())
+      : await f.harness.resume(f.spec, f.runner, emptyChildEnvironment(), conversation);
+  if (!answer.ok || run === undefined) throw new Error('launch did not run');
+  return { answer, run };
+}
+
+describe('Antigravity on one machine sign-in', () => {
+  test('it declares a machine sign-in, accepts no login kind, and discovers the binary by its version', async () => {
+    const f = await fixture();
+    expect(f.harness.runtime?.signIn).toBe('machine');
+    expect(f.harness.accepts).toEqual([]);
+    expect(f.harness.runtime?.binary).toBe(FAKE_AGY);
+    expect(await f.harness.discover()).toEqual({ found: true, binary: FAKE_AGY, version: '1.5.7' });
+    expect((await f.harness.runtime?.models('antigravity'))?.default).toBe('gemini-3.8-flash');
+    await f.host.stop();
+  });
+  test('a configured binary that no longer exists is "not installed" with the Install sentence, not a thrown ENOENT', async () => {
+    const f = await fixture({ binary: '/nonexistent/agy' });
+    expect(await f.harness.discover()).toEqual({
+      found: false,
+      reason: expect.stringContaining('Install the Antigravity CLI'),
+    });
+    expect(await f.harness.runtime?.detect()).toMatchObject({ found: false });
+    expect(await f.harness.start(f.spec, f.runner, emptyChildEnvironment())).toEqual({
+      ok: false,
+      error: 'unavailable',
+    });
+    await f.host.stop();
+  });
+  test('with no configured binary it is found on the PATH by name', async () => {
+    const f = await fixture({ binary: null });
+    expect(await f.harness.discover()).toEqual({ found: true, binary: FAKE_AGY, version: '1.5.7' });
+    expect(f.harness.runtime?.binary).toBe('agy');
+    await f.host.stop();
+  });
+  test('a home that is not a canonical absolute path, a ferret id that is not plain, and an MCP argument that is not text are refused', async () => {
+    expect(() => isolatedEnvironment('relative/home')).toThrow('canonical absolute private home');
+    expect(() => isolatedEnvironment('/a/../b')).toThrow('canonical absolute private home');
+    const f = await fixture();
+    await expect(f.harness.homeFor('../escape' as never)).rejects.toThrow('plain ferret ID');
+    await expect(
+      f.harness.prepareHome({
+        ...f.spec,
+        parts: [{ kind: 'mcp', name: 'bad', config: { command: 'bun', args: [1] } }],
+      }),
+    ).rejects.toThrow('unsupported MCP command');
+    await expect(
+      f.harness.prepareHome({ ...f.spec, parts: [{ kind: 'mcp', name: 'bad', config: 'text' }] }),
+    ).rejects.toThrow('unsupported MCP server');
+    expect(antigravityScreen.read({ visible: 'anything' })).toEqual({ working: true, atPrompt: false, composer: null });
+    await f.host.stop();
+  });
+  test('a missing binary says how to install and sign in, and a start is unavailable', async () => {
+    const f = await fixture({ binary: '/nonexistent/agy' });
+    expect(await f.harness.discover()).toMatchObject({ found: false, reason: expect.stringContaining('sign in') });
+    expect(await f.harness.start(f.spec, f.runner, emptyChildEnvironment())).toEqual({
+      ok: false,
+      error: 'unavailable',
+    });
+    expect(f.runner.starts).toBe(0);
+    await f.host.stop();
+  });
+  test('prepareHome writes the instructions, the MCP profile and quiet settings under the ferret’s own HOME only', async () => {
+    const f = await fixture();
+    await f.harness.prepareHome({
+      ...f.spec,
+      parts: [
+        { kind: 'instruction', id: 'test', text: 'Finish the task.' },
+        { kind: 'mcp', name: 'local', config: { command: 'bun', args: ['server.ts'], env: { TEST: 'yes' } } },
+        { kind: 'mcp', name: 'remote', config: { type: 'http', url: 'http://127.0.0.1:7488/mcp' } },
+      ],
+    });
+    expect(f.host.rootText('agent-homes', 'f1/home/.gemini/GEMINI.md')).toContain('Finish the task.');
+    const mcp = JSON.parse(f.host.rootText('agent-homes', 'f1/home/.gemini/config/mcp_config.json') ?? 'null');
+    expect(mcp.mcpServers.local).toEqual({ command: 'bun', args: ['server.ts'], env: { TEST: 'yes' } });
+    expect(mcp.mcpServers.remote).toEqual({ serverUrl: 'http://127.0.0.1:7488/mcp' });
+    const settings = JSON.parse(
+      f.host.rootText('agent-homes', 'f1/home/.gemini/antigravity-cli/settings.json') ?? 'null',
+    );
+    expect(settings).toMatchObject({ showFeedbackSurvey: false, trustedWorkspaces: [f.spec.folder] });
+    await expect(
+      f.harness.prepareHome({ ...f.spec, parts: [{ kind: 'mcp', name: 'broken', config: { command: 42 } }] }),
+    ).rejects.toThrow('unsupported MCP command');
+    await f.host.stop();
+  });
+  test('a Ferretry login or a sign-in file is refused: the sign-in is the machine’s own', async () => {
+    const f = await fixture();
+    await expect(f.harness.prepareHome({ ...f.spec, login: 'work' })).rejects.toThrow('signs in once on this machine');
+    await expect(f.harness.prepareHome({ ...f.spec, credential: {} as never })).rejects.toThrow('no Ferretry login');
+    expect(f.runner.starts).toBe(0);
+    await f.host.stop();
+  });
+  test('a start skips permission prompts, pins the model slug at the asked effort, and isolates HOME', async () => {
+    const f = await fixture();
+    f.spec = { ...f.spec, effort: 'high' } as typeof f.spec;
+    const { answer, run } = await launched(f, 'start');
+    expect(run.harness).toBe('antigravity');
+    expect(run.command).toContain('--dangerously-skip-permissions');
+    expect(run.command.join(' ')).toContain('--model gemini-3.8-flash-high');
+    expect(run.command).toContain(`HOME=${f.spec.home}/home`);
+    expect(run.command).toContain('GEMINI_API_KEY');
+    expect(run.command.some(part => part === 'DBUS_SESSION_BUS_ADDRESS')).toBe(false);
+    expect(run.command).not.toContain('--conversation');
+    expect(answer.ok && answer.value.harnessConversation).toBeUndefined();
+    await f.host.stop();
+  });
+  test('a resume of a recorded conversation names it; auto permission mode keeps the prompts', async () => {
+    const f = await fixture();
+    f.host.setConfig('harness-antigravity.yaml', { binary: FAKE_AGY, permissionMode: 'auto' });
+    const { run } = await launched(f, 'resume', 'c0ffee00-0000-4000-8000-000000000002');
+    expect(run.command.join(' ')).toContain('--conversation c0ffee00-0000-4000-8000-000000000002');
+    expect(run.command).not.toContain('--dangerously-skip-permissions');
+    await f.host.stop();
+  });
+  test('a named login or fast mode is refused before anything launches', async () => {
+    const f = await fixture();
+    const input = {
+      ferret: f.spec.ferret,
+      name: 'Fern',
+      role: 'lead',
+      harness: 'antigravity',
+      folder: '/work',
+      by: 'owner',
+    } as const;
+    expect((await f.probe.decide({ ...input, login: 'work' })).reason).toContain('signs in once on this machine');
+    expect((await f.probe.decide({ ...input, fast: true })).reason).toContain('fast mode');
+    expect(await f.probe.decide(input)).toEqual({ allow: true });
+    expect(await f.probe.decide({ ...input, harness: 'codex', login: 'x' })).toEqual({ allow: true });
+    await f.host.stop();
+  });
+  test('without a documented transcript or usage file it answers empty, not a guess', async () => {
+    const f = await fixture();
+    expect(await f.harness.transcript.read(f.spec.ferret)).toEqual([]);
+    expect(await f.harness.usage.turns(f.spec.ferret)).toEqual([]);
+    expect(await f.harness.conversations.list()).toEqual([]);
+    expect((await f.harness.deliver(f.spec.ferret, {} as never, { id: 'm1', text: 'hi' })).status).toBe('refused');
+    await f.host.stop();
+  });
+  test('loosening the binary or the permission mode is held; tightening is not', () => {
+    expect(ANTIGRAVITY_CONFIG.loosens({ permissionMode: 'auto' }, { permissionMode: 'skip' })).toHaveLength(1);
+    expect(ANTIGRAVITY_CONFIG.loosens({ permissionMode: 'skip' }, { permissionMode: 'auto' })).toHaveLength(0);
+    expect(
+      ANTIGRAVITY_CONFIG.loosens({ permissionMode: 'skip' }, { permissionMode: 'skip', binary: '/other' }),
+    ).toHaveLength(1);
+  });
+});

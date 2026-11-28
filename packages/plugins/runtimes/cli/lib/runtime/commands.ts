@@ -25,19 +25,37 @@ export async function runtimeLs(deps: AccountCommandDeps, invocation: VerbInvoca
   );
 }
 
-/** `runtime add <name> --login <id> --profile <name> [--add-another]`. */
+/** The installed-or-not tool this machine says signs in on the machine itself, by its key or label, else nothing. */
+async function machineSignInTool(deps: AccountCommandDeps, word: string) {
+  const wanted = word.trim().toLowerCase();
+  return (await deps.gateway.machine()).tools.find(
+    tool => tool.signIn === 'machine' && (tool.harness === wanted || tool.label.toLowerCase() === wanted),
+  );
+}
+
+/** `runtime add <name> (--login <id> | --harness <tool>) --profile <name> [--add-another]`. */
 export async function runtimeAdd(deps: AccountCommandDeps, invocation: VerbInvocation): Promise<void> {
   const { options } = invocation;
   const name = positional(invocation, 0, 'runtime to add');
   const login = flagText(options, 'login');
+  const tool = flagText(options, 'harness');
   const profile = flagText(options, 'profile');
-  if (login === undefined) throw new AccountCommandError('Say which login it uses: --login <id>.');
+  // A tool whose own CLI holds the machine's sign-in (the machine says so) takes no login; any other still needs one.
+  const machineTool = tool === undefined ? undefined : await machineSignInTool(deps, tool);
+  if (login === undefined && machineTool === undefined)
+    throw new AccountCommandError(
+      tool === undefined
+        ? 'Say which login it uses: --login <id>.'
+        : `${tool} is not a tool signed in on this machine itself: say which login it uses: --login <id>.`,
+    );
   if (profile === undefined) throw new AccountCommandError('Say which profile it uses: --profile <name>.');
   await runChange(deps, {
     change: {
       kind: 'runtime.put',
       name,
-      credential: login,
+      // The daemon spends no login record for a machine sign-in; its credential id is the tool's own key.
+      credential: machineTool?.harness ?? login ?? '',
+      ...(machineTool === undefined ? {} : { harness: machineTool.harness }),
       profile,
       create: true,
       namedByOwner: true,
