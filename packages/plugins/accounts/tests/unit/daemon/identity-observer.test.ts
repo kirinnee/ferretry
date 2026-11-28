@@ -112,6 +112,42 @@ describe('the observer', () => {
     });
     return { observer, recorded, clock };
   };
+  it('should discard a closed worker page’s delivery before the same identity reuses its page id', async () => {
+    const { observer, recorded, clock } = build();
+    await observer.noticed(fill());
+    await observer.noticed({ page: 'work-pg-1', identity: 'work', closed: true, at: AT });
+    clock.ms += 1_000;
+    await observer.noticed(notice('work', ['plain.test'], false, 'work-pg-1', clock.ms));
+    await observer.noticed(notice('work', ['plain.test', 'home.test'], true, 'work-pg-1', clock.ms));
+    should(recorded).eql([]);
+    // A new successful delivery into the replacement page can still be learned.
+    await observer.noticed(fill('PLAIN', 'work-pg-1', 'plain.test', clock.ms));
+    await observer.noticed(notice('work', ['plain.test', 'home.test'], true, 'work-pg-1', clock.ms));
+    should(recorded).eql([{ signIn: SI(3), identity: 'work', how: 'filled' }]);
+  });
+  it('should cancel an in-flight notice on close, without spending a replacement page’s delivery', async () => {
+    const recorded: unknown[] = [];
+    const read = Promise.withResolvers<void>();
+    const observer = new IdentityObserver({
+      links: { record: async edges => void recorded.push(...edges) },
+      accounts: {
+        list: async () => {
+          await read.promise;
+          return WORLD;
+        },
+      },
+      nowMs: () => START,
+    });
+    await observer.noticed(fill());
+    const old = observer.noticed(notice('work', ['plain.test'], true));
+    await observer.noticed({ page: 'work-pg-1', identity: 'work', closed: true, at: AT });
+    await observer.noticed(fill());
+    read.resolve();
+    await old;
+    should(recorded).eql([]);
+    await observer.noticed(notice('work', ['plain.test'], true));
+    should(recorded).eql([{ signIn: SI(3), identity: 'work', how: 'filled' }]);
+  });
   it('should bind a delayed saved fill to its work page despite another identity’s old host trail', async () => {
     const { observer, recorded, clock } = build();
     await observer.noticed(notice('home', ['plain.test']));
@@ -164,6 +200,8 @@ describe('the observer', () => {
       { ...fill(), value: 'SECRET-123' },
       { ...fill(), page: 'app' },
       { ...fill(), host: 'plain.test/login?code=SECRET-123' },
+      { page: 'work-pg-1', identity: 'home', closed: true, at: AT },
+      { page: 'work-pg-1', identity: 'work', closed: true, at: AT, value: 'SECRET-123' },
     ]) {
       const error = await observer.noticed(bad).catch((e: Error) => e);
       should((error as Error).message).equal('that is not a page notice Accounts reads');

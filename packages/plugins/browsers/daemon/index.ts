@@ -246,6 +246,7 @@ export function buildBrowsers(
   );
   // One service per identity (each its own Chrome, idle clock and page list), behind the one surface the rest of Browsers uses.
   const closedPages = forgetsClosedPages(control, (sessionId, pageId) => {
+    identities.closed(pageId);
     viewerScope.revoke(sessionId, pageId);
     kernel.events.publish(PageChanged, { ferret: sessionId, page: pageId, change: 'closed' });
   });

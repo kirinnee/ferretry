@@ -57,6 +57,12 @@ export class TypedIdentities {
     this.trail?.landed(pageId, url);
   }
 
+  /** The page closed, including when its worker exited: its host trail and pending delivery end too. */
+  closed(pageId: string): void {
+    this.trail?.closed(pageId);
+    for (const session of this.sessions()) this.cleared(session, pageId);
+  }
+
   /** The ferret typed `text` into an identifier field on page `pageId`, in a document on `host`. */
   typed(sessionId: string, pageId: string, host: string, text: string): void {
     const username = usernameOf(text);

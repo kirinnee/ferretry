@@ -49,8 +49,9 @@ export interface SavedLoginsProvider {
   observeSignIn(id: string, seen: unknown): Promise<void>;
   /**
    * WHAT THE DAEMON REPORTED OF A PAGE: Browsers (`VaultApi.pageNoticed`) reports its page id, identity, top-frame hosts
-   * and movement; the Vault reports a saved account/page/host/time only AFTER successful credential delivery. Never a value.
-   * Both reports are parsed by the provider at its own boundary. Accounts learns which identity a sign-in lives in. Optional and
+   * and movement or that a page closed; the Vault reports a saved account/page/host/time only AFTER successful credential delivery.
+   * Kind-tagged delivery reports cannot enter through `pageNoticed`. All reports are parsed by the provider at its own boundary.
+   * Accounts learns which identity a sign-in lives in. Optional and
    * additive: absent, nothing is learned. A provider that refuses it rejects; the Vault drops the report, never the page.
    */
   noticed?(report: unknown): Promise<void>;

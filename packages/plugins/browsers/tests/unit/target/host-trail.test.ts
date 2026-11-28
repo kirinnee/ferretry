@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { identityOfPageId } from '../../../daemon/pages/page-id.ts';
-import { HostTrail, type HostTrailReport } from '../../../daemon/target/sign-in/host-trail.ts';
+import { HostTrail, type HostLandingReport, type HostTrailReport } from '../../../daemon/target/sign-in/host-trail.ts';
 import { TypedIdentities } from '../../../daemon/target/sign-in/identities.ts';
 
 /** WHICH PAGE IS ON WHICH HOST (W-124 U6): the report is keys, hosts and a time, never an address's path, query or fragment. */
@@ -93,10 +93,11 @@ describe('the host trail', () => {
   it('should forget a page that closed, and bound the hosts kept', () => {
     const { told, trail } = build();
     for (let n = 0; n < 12; n += 1) trail.landed('pg-1', `https://h${String(n)}.test/`);
-    should((told.at(-1) as HostTrailReport).trail.length).equal(8);
+    should((told.at(-1) as HostLandingReport).trail.length).equal(8);
     trail.closed('pg-1');
+    should(told.at(-1)).eql({ page: 'pg-1', identity: 'agent', closed: true, at: AT });
     trail.landed('pg-1', 'https://z.test/');
-    should((told.at(-1) as HostTrailReport).trail).eql(['z.test']);
+    should((told.at(-1) as HostLandingReport).trail).eql(['z.test']);
   });
 });
 

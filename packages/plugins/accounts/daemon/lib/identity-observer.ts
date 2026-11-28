@@ -1,5 +1,6 @@
 import {
   type AccountList,
+  PageClosedNoticeSchema,
   PageNoticeSchema,
   type PageNotice,
   SavedFillNoticeSchema,
@@ -65,6 +66,11 @@ export class IdentityObserver {
   constructor(private readonly deps: IdentityObserverDeps) {}
 
   async noticed(report: unknown): Promise<void> {
+    const closed = PageClosedNoticeSchema.safeParse(report);
+    if (closed.success) {
+      this.#fills = this.#fills.filter(fill => fill.page !== closed.data.page);
+      return;
+    }
     const delivered = SavedFillNoticeSchema.safeParse(report);
     const parsed = delivered.success ? undefined : PageNoticeSchema.safeParse(report);
     if (!delivered.success && !parsed?.success) throw new Error('that is not a page notice Accounts reads');
@@ -79,10 +85,13 @@ export class IdentityObserver {
       return;
     }
     if (!parsed?.success || !fresh(parsed.data.at)) return;
+    const fills = this.#fills;
+    const list = await this.deps.accounts.list();
     const { edges, spent } = noticedEdges({
       notice: parsed.data,
-      fills: this.#fills,
-      list: await this.deps.accounts.list(),
+      // A close during the read cancels old evidence; a replacement delivery cannot belong to this earlier notice.
+      fills: fills.filter(fill => this.#fills.includes(fill)),
+      list,
     });
     this.#fills = this.#fills.filter(fill => !spent.includes(fill));
     await this.deps.links.record(edges);

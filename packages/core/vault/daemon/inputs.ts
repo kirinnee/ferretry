@@ -238,7 +238,7 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     identities,
     // What Browsers reported of a page, handed to the saved-logins provider if one is bound; a refusal drops the report only.
     noticed: async (report: unknown): Promise<void> =>
-      await savedLogins()
+      await (typeof report === 'object' && report !== null && 'kind' in report ? undefined : savedLogins())
         ?.noticed?.(report)
         .catch(() => undefined),
     observer,

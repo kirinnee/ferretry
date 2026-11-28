@@ -101,6 +101,11 @@ export const SavedFillNoticeSchema = z.strictObject({
 });
 export type SavedFillNotice = z.infer<typeof SavedFillNoticeSchema>;
 
+/** A page ended (including a worker exit): pending deliveries must not survive reuse of its worker-local id. */
+export const PageClosedNoticeSchema = z
+  .strictObject({ page: NoticePageSchema, identity: IdentityKeySchema, closed: z.literal(true), at: InstantSchema })
+  .refine(notice => noticePageIdentity(notice.page) === notice.identity);
+
 /**
  * WHAT BROWSERS REPORTS ABOUT ONE PAGE (the optional `noticed` member of `input.saved`): the identity's key, the host the
  * page's top frame is on, the hosts it passed through to get there (oldest first, the last is `host`) and whether the

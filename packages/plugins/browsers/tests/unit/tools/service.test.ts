@@ -636,7 +636,9 @@ describe('the browser tools — what a ferret did to a page, told to the Vault�
 
     // Assert — the page id's identity, the host, and nothing of the address after it.
     should(told.length).be.aboveOrEqual(1);
-    should(told.every(report => report.identity === 'agent' && report.host === 'accounts.example.test')).equal(true);
+    should(
+      told.every(report => report.identity === 'agent' && 'host' in report && report.host === 'accounts.example.test'),
+    ).equal(true);
     should(JSON.stringify(told)).not.containEql('SECRET-TOKEN');
   });
 });

@@ -15,7 +15,7 @@ const MAX_HOSTS = 8;
 const MAX_PAGES = 64;
 
 /** What is told on: the shape Accounts parses (`PageNoticeSchema`), spelled here because a plugin does not import another's contract. */
-export interface HostTrailReport {
+export interface HostLandingReport {
   readonly page: string;
   readonly identity: string;
   readonly host: string;
@@ -23,6 +23,16 @@ export interface HostTrailReport {
   readonly moved: boolean;
   readonly at: string;
 }
+
+/** A worker-local page id can be reused after exit. Its pending evidence ends with that page. */
+export type HostTrailReport =
+  | HostLandingReport
+  | {
+      readonly page: string;
+      readonly identity: string;
+      readonly closed: true;
+      readonly at: string;
+    };
 
 interface Seen {
   /** `origin + path`, never told on: only whether it changed. */
@@ -79,5 +89,6 @@ export class HostTrail {
   /** A page closed: its trail is gone with it. */
   closed(pageId: string): void {
     this.pages.delete(pageId);
+    this.tell({ page: pageId, identity: identityOfPageId(pageId), closed: true, at: this.now() });
   }
 }
