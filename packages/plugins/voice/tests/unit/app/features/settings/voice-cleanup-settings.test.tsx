@@ -202,6 +202,40 @@ describe('<VoiceCleanupSettings>', () => {
     expect(on.saved).toEqual([{ conversationMessages: 10 }]);
   });
 
+  it('keeps the last custom count after a preset is saved, and restores it when it is picked again (V-B44)', async () => {
+    const countRadios = (c: HTMLElement): HTMLInputElement[] => [
+      ...c.querySelectorAll<HTMLInputElement>('[role="radiogroup"][aria-label="Latest messages to include"] input'),
+    ];
+    const held = (count: number): VoiceCleanup => ({
+      ...DEFAULT_VOICE_CLEANUP,
+      useConversation: true,
+      conversationMessages: count,
+    });
+    const first = fakeState(held(6));
+    const c = await show(first.state);
+    expect(countRadios(c).map(radio => radio.value)).toEqual(['1', '2', '3', '5', '6', '10']);
+
+    // The person picks the preset 5; the machine now holds 5 — the 6 they had is still on offer.
+    await interact(() =>
+      countRadios(c)
+        .find(radio => radio.value === '5')
+        ?.click(),
+    );
+    expect(first.saved).toEqual([{ conversationMessages: 5 }]);
+    const second = fakeState(held(5));
+    await shown?.render(<VoiceCleanupSettings state={second.state} />);
+    expect(countRadios(c).map(radio => radio.value)).toEqual(['1', '2', '3', '5', '6', '10']);
+    expect(countRadios(c).find(radio => radio.checked)?.value).toBe('5');
+
+    // Going back to it saves the 6 again.
+    await interact(() =>
+      countRadios(c)
+        .find(radio => radio.value === '6')
+        ?.click(),
+    );
+    expect(second.saved).toEqual([{ conversationMessages: 6 }]);
+  });
+
   it('keeps a prompt being typed when the machine’s copy is read again, and offers the new one', async () => {
     const first = fakeState({ ...DEFAULT_VOICE_CLEANUP, prompts: { fix: 'before' } });
     const c = await show(first.state);

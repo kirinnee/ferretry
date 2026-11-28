@@ -63,22 +63,29 @@ export const CLEANUP_OFF_EXPLANATION =
 /** A prompt is saved trimmed, so a trailing newline the machine dropped is not an edit still open. */
 const samePrompt = (a: string, b: string): boolean => a.trim() === b.trim();
 
-/** The counts offered; a count the machine already holds (any whole number up to the limit) is shown too, never hidden. */
+/** The counts offered; the person's own count (any whole number up to the limit) is shown too, never hidden. */
 const MESSAGE_COUNTS = [1, 2, 3, 5, MAX_CONVERSATION_MESSAGES] as const;
+
+const isPresetCount = (count: number): boolean => (MESSAGE_COUNTS as readonly number[]).includes(count);
 
 /**
  * How many messages to include: a CHOICE, so it saves at once like the switch above it (never typed into a box that saves on blur).
+ * `custom` is the last count that was not one of the usual choices: it stays on offer after a usual choice is saved, so going back to it restores it.
  */
 function MessageCountField({
   saved,
+  custom,
   busy,
   onSave,
 }: {
   readonly saved: number;
+  readonly custom: number | null;
   readonly busy: boolean;
   onSave(patch: VoiceCleanupPatch): void;
 }) {
-  const counts = [...new Set<number>([...MESSAGE_COUNTS, saved])].sort((a, b) => a - b);
+  const counts = [...new Set<number>([...MESSAGE_COUNTS, ...(custom === null ? [] : [custom]), saved])].sort(
+    (a, b) => a - b,
+  );
   return (
     <SettingRow
       name="Latest messages to include"
@@ -202,6 +209,13 @@ type SavePlace = 'style' | 'prompt' | 'context';
 
 function VoiceCleanupView({ state }: { readonly state: MachineVoiceCleanup }) {
   const { cleanup, save } = state;
+  // The last count that was not one of the usual choices: kept while this page is open, so it stays on offer after a usual choice is saved.
+  const [customCount, setCustomCount] = useState<number | null>(
+    isPresetCount(cleanup.conversationMessages) ? null : cleanup.conversationMessages,
+  );
+  if (!isPresetCount(cleanup.conversationMessages) && cleanup.conversationMessages !== customCount) {
+    setCustomCount(cleanup.conversationMessages);
+  }
   const [busy, setBusy] = useState(false);
   // What the last save said, kept with the place that made it: a failure shows on THAT bar, not at the foot of the page.
   const [outcomes, setOutcomes] = useState<Readonly<Partial<Record<SavePlace, VoiceCleanupSave>>>>({});
@@ -313,7 +327,12 @@ function VoiceCleanupView({ state }: { readonly state: MachineVoiceCleanup }) {
           )}
         />
         {cleanup.useConversation && (
-          <MessageCountField saved={cleanup.conversationMessages} busy={busy} onSave={patch => void commit(patch)} />
+          <MessageCountField
+            saved={cleanup.conversationMessages}
+            custom={customCount}
+            busy={busy}
+            onSave={patch => void commit(patch)}
+          />
         )}
         {outcomeOf('context') === null || outcomeOf('context')?.kind === 'applied' ? null : (
           <OutcomeNote
