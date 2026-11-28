@@ -10,6 +10,8 @@ import type { BrowserActGuard } from '../../../daemon/pages/service.ts';
 import type { BrowserInputEvent } from '../../../contract/wire/browser.ts';
 import type { RecordedSurfaceEvent } from '../../../daemon/tools/types.ts';
 import type { DrivenClock } from '@ferretry/kernel/testing';
+import { HostTrail, type HostTrailReport } from '../../../daemon/target/sign-in/host-trail.ts';
+import { TypedIdentities } from '../../../daemon/target/sign-in/identities.ts';
 import { heldViewerHost } from '../../../daemon/stream/held-host.ts';
 import { nodeStagedFiles } from '../../../daemon/tools/adapters/staged-files.ts';
 import { agentControlPolicy } from '../../../daemon/tools/agent-control.ts';
@@ -222,6 +224,8 @@ async function harness(
     /** The owner's switches as core's AgentControlPort answers them (the real policy); `undefined` is an unbound port. */
     readonly control?: () => AgentControlReader | undefined;
     readonly vault?: FakeVault;
+    /** Who each page signs in and where it is (`TypedIdentities`), as the daemon half binds it. */
+    readonly typedIdentities?: TypedIdentities;
     /** The session's browser, when a test restarts the daemon over the same pages. */
     readonly browser?: FakeBrowser;
     /** The surface events an earlier daemon run journaled, replayed the first time a session is asked about. */
@@ -266,6 +270,7 @@ async function harness(
         : agentControlPolicy(options.control),
     files: rootFiles(workRoots(work, join(work, '.fy')), nodeStagedFiles(join(root, 'upload'), clock)),
     binaryName: 'fy',
+    ...(options.typedIdentities === undefined ? {} : { typedIdentities: options.typedIdentities }),
     // No credential is live in these worlds and no page is the app's (`pairing-screen*.test.ts` is where they are).
     protection: { now: () => clock.nowMs(), appOrigins: () => new Set(), liveSince: () => false },
     // Bound as the daemon half binds them: the Vault's sign-in lock hears scripts and page acts (I98–I100).
@@ -607,6 +612,32 @@ describe('the browser tools — what a ferret did to a page, told to the Vault�
     const acts = vault.pageActs.slice(told);
     should(acts).have.length(1);
     should(acts[0]?.placed).deepEqual({ id: 'p1', hosts: ['accounts.example.test'] });
+  });
+
+  it('W-124 U6 every act the agent tools answer tells the host trail where the page is, by its own page id and host only', async () => {
+    // Arrange
+    const told: HostTrailReport[] = [];
+    const identities = new TypedIdentities(
+      () => 0,
+      new HostTrail(
+        report => told.push(report),
+        () => '2026-11-27T09:00:00.000Z',
+      ),
+    );
+    const { tools } = await harness({ typedIdentities: identities });
+    await tools.call(agent, {
+      tool: 'browser.open',
+      name: 'app',
+      url: 'https://accounts.example.test/login?token=SECRET-TOKEN',
+    });
+
+    // Act
+    await tools.call(agent, { tool: 'browser.click', name: 'app', selector: '#next' });
+
+    // Assert — the page id's identity, the host, and nothing of the address after it.
+    should(told.length).be.aboveOrEqual(1);
+    should(told.every(report => report.identity === 'agent' && report.host === 'accounts.example.test')).equal(true);
+    should(JSON.stringify(told)).not.containEql('SECRET-TOKEN');
   });
 });
 

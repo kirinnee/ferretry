@@ -684,6 +684,15 @@ describe('secure copy’s reach through the Vault is by name', () => {
     for (const id of ['accounts', 'tenant']) expect(of(id).pageTakenOver).toBeUndefined();
   });
 
+  test('W-124 U6 only Browsers (and a core caller) is handed the page notice, and with no saved-logins provider it is dropped', async () => {
+    const { of, core } = await world({ accounts: NONE, browsers: NONE, tenant: NONE });
+
+    expect(typeof of('browsers').pageNoticed).toBe('function');
+    expect(typeof core.pageNoticed).toBe('function');
+    for (const id of ['accounts', 'tenant']) expect(of(id).pageNoticed).toBeUndefined();
+    await expect(of('browsers').pageNoticed?.({ identity: 'work' })).resolves.toBeUndefined();
+  });
+
   test('P1-2 starts a capture child sealed: no tool overlay, whatever the program is called', async () => {
     const { of, spawned } = await world({ accounts: NONE });
     const capture = of('accounts').captureCommand;

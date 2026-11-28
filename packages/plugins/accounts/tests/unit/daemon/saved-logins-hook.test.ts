@@ -6,11 +6,32 @@
 
 import { describe, it } from 'bun:test';
 import should from 'should';
+import type { IdentityLinksDocument } from '../../../contract/routes/index.ts';
+import { IdentityLinks } from '../../../daemon/lib/identity-links.ts';
+import { IdentityObserver } from '../../../daemon/lib/identity-observer.ts';
 import { AccountsSavedLogins } from '../../../daemon/lib/saved-logins-hook.ts';
 import { AccountVault, LoginDirectory } from './lib.ts';
 import { CLOCK, CountingSealed, FakeSecretCipher, MemoryLoginIndex } from './support.ts';
 
 const PASSWORD = 'synthetic-card-password-UNIQUE';
+
+/** The graph over memory, behind the same observer the daemon builds. */
+function graph(logins: LoginDirectory) {
+  let document: IdentityLinksDocument = { format: 1, links: [], proposals: [] };
+  const links = new IdentityLinks({
+    store: {
+      read: async () => document,
+      write: async next => {
+        document = next;
+      },
+    },
+    accounts: { listing: async () => await logins.accounts.list() },
+    clock: CLOCK,
+    redact: async text => text,
+  });
+  const identities = new IdentityObserver({ links, accounts: logins.accounts, nowMs: () => 0 });
+  return { identities, document: () => document };
+}
 
 function world(over: { readonly vault?: false } = {}) {
   const index = new MemoryLoginIndex();
@@ -18,8 +39,10 @@ function world(over: { readonly vault?: false } = {}) {
   const cipher = new FakeSecretCipher();
   const logins = new LoginDirectory(index, sealed, cipher, CLOCK);
   const asked: (string | undefined)[] = [];
+  const edges = graph(logins);
   const hook = new AccountsSavedLogins({
     logins,
+    identities: edges.identities,
     ...(over.vault === false ? {} : { vault: new AccountVault(index, sealed, cipher) }),
     choice: {
       of: async sessionId => {
@@ -28,12 +51,32 @@ function world(over: { readonly vault?: false } = {}) {
       },
     },
   });
-  return { index, hook, asked };
+  return { index, hook, asked, edges };
 }
 
 const refusal = async (work: Promise<unknown>) => (await work.catch((error: unknown) => error)) as Error;
 
 describe('the saved logins Accounts offers the Vault’s input card', () => {
+  it('should note a fill and, when Browsers reports the page moved on, record the sign-in in that identity, with no value', async () => {
+    const w = world();
+    await w.hook.save('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee', password: PASSWORD }, 'new');
+    const [signIn] = (await w.hook.listing()).signIns;
+    await w.hook.fill('GITHUB', 'password', 0);
+
+    await w.hook.noticed({
+      identity: 'work',
+      host: 'github.com',
+      trail: ['github.com'],
+      moved: true,
+      at: '2026-11-27T09:00:00.000Z',
+    });
+
+    const links = w.edges.document().links;
+    should(links.map(link => [link.signIn, link.identity, link.how])).eql([[signIn?.id, 'work', 'filled']]);
+    should(JSON.stringify(w.edges.document())).not.containEql(PASSWORD);
+    should(JSON.stringify(w.edges.document())).not.containEql('kirinnee');
+  });
+
   it('should list what "Save as" kept and answer each field’s value only to fill', async () => {
     const w = world();
 

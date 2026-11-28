@@ -123,6 +123,7 @@ export interface AgentControlPolicy {
 interface TypedIdentityLedger {
   typed(sessionId: string, pageId: string, host: string, text: string): void;
   seen(sessionId: string, pageId: string, host: string | undefined): void;
+  landed?(pageId: string, url: string | undefined): void;
   cleared(sessionId: string, pageId: string): void;
   forget(sessionId: string): void;
 }
@@ -1062,10 +1063,8 @@ export class BrowserTools {
 
   /**
    * WHO THE PAGE IS SIGNING IN (part b's `TypedIdentities`), from what the daemon saw this act do. Kept: the agent's
-   * type or fill into ONE identifier box (never beside a password field), or its click on an element that showed one
-   * email. Kept as it was: an act that cannot change who signs in (a read, a hover, Enter or Tab). CLEARED: everything
-   * else that could — a navigation, typing anything else, a key that types, raw mouse moves, a click at a bare point
-   * — and any act by a person. A missing record is the safe state.
+   * type or fill into ONE identifier box, a click on an element that showed one email, or an act that cannot change who
+   * signs in (a read, a hover, Enter or Tab). CLEARED: all else, and any act by a person. Where the page is now goes to `landed`.
    */
   private noted(
     caller: ToolCaller,
@@ -1076,6 +1075,7 @@ export class BrowserTools {
     const identities = this.ports.typedIdentities;
     if (identities === undefined || !('result' in answer)) return;
     const result = answer.result as Parameters<typeof identityAfter>[1] & { readonly url?: string };
+    identities.landed?.(surface.id, result.url);
     const next = identityAfter(call, result, caller.kind === 'agent');
     if (next === 'keep') identities.seen(caller.sessionId, surface.id, pageHostOf(result.url));
     else if (next === 'clear') identities.cleared(caller.sessionId, surface.id);

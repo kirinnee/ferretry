@@ -27,6 +27,8 @@ import { LOGIN_SECRETS } from '../contract/routes/sealed.ts';
 import { AccountDefaults } from './lib/account-defaults.ts';
 import { AccountVault, LoginStoreLock, narrowAccountVault } from './lib/accounts.ts';
 import { IdentityLinks } from './lib/identity-links.ts';
+import { IdentityObserver } from './lib/identity-observer.ts';
+import type { ProviderHosts } from './lib/provider-hosts.ts';
 import { LoginDirectory } from './lib/logins.ts';
 import type { AccountSealedStore } from './lib/seal.ts';
 import { SessionSignInContext } from './lib/sign-in-context.ts';
@@ -46,6 +48,8 @@ export interface AccountsCore {
   readonly lock: LoginStoreLock;
   /** The identity graph's edges and a ferret's "S lives in I" proposals (W-124). */
   readonly links: IdentityLinks;
+  /** Notices which browser identity a sign-in lives in, from fills and what Browsers reports of a page (W-124 U6). */
+  readonly identities: IdentityObserver;
   /** Who is asking, for the order of a sign-in card (`input.saved`). */
   readonly choice: SessionSignInContext;
 }
@@ -68,7 +72,11 @@ const stateFile = (ctx: AccountsContext, name: string): StateFileDef => {
  */
 export function buildAccounts(
   ctx: AccountsContext,
-  options: { readonly recipes?: () => RecipeMasking | undefined } = {},
+  options: {
+    readonly recipes?: () => RecipeMasking | undefined;
+    /** The provider login hosts a round trip is recognised by; tests inject theirs, production reads the real table. */
+    readonly providerHosts?: ProviderHosts;
+  } = {},
 ) {
   const { kernel } = ctx;
   const index = new StateAccountIndexStore(kernel.state, stateFile(ctx, 'accounts'));
@@ -210,7 +218,13 @@ export function buildAccounts(
     },
   };
 
-  const core: AccountsCore = { logins, lock, choice, links, ...(vault === undefined ? {} : { vault }) };
+  const identities = new IdentityObserver({
+    links,
+    accounts,
+    nowMs: () => kernel.clock.nowMs(),
+    ...(options.providerHosts === undefined ? {} : { providerHosts: options.providerHosts }),
+  });
+  const core: AccountsCore = { logins, lock, choice, links, identities, ...(vault === undefined ? {} : { vault }) };
   return {
     routes,
     tools: { account_hint: accountHintTool },

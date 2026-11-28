@@ -27,6 +27,7 @@ import { heldViewerHost } from './stream/held-host.ts';
 import { ViewerScope } from './stream/viewer-scope.ts';
 import { BrowserViewerStream } from './stream/viewer-stream.ts';
 import { pageTarget, TypedIdentities } from './target/index.ts';
+import { HostTrail } from './target/sign-in/host-trail.ts';
 import { VaultPageApprovals } from './target/tools/phone-approvals.ts';
 import { nodeStagedFiles } from './tools/adapters/staged-files.ts';
 import { forgetsClosedPages, SurfaceControl } from './tools/control.ts';
@@ -205,7 +206,16 @@ export function buildBrowsers(
     );
   // Who each page signs in, in memory only (I154): ONE ledger, cleared by the runtime whenever an act may have changed
   // it, whoever made it (I155), and read and written by every browser tool.
-  const identities = seams.identities ?? new TypedIdentities(() => kernel.clock.nowMs());
+  const identities =
+    seams.identities ??
+    new TypedIdentities(
+      () => kernel.clock.nowMs(),
+      // Which identity's page is on which host, told to Accounts through the Vault (W-124 U6): hosts and keys only.
+      new HostTrail(
+        report => void vault.pageNoticed?.(report).catch(() => undefined),
+        () => new Date(kernel.clock.nowMs()).toISOString(),
+      ),
+    );
 
   // Which page a ferret's viewer may still see: a permission whose withdrawal (a takeover, a page closing) is synchronous, so
   // a frame in flight or waiting in a congested socket is invalid the moment it happens. Asks THE rule, `ferretGuard` below.

@@ -65,6 +65,7 @@ export default implementDaemon(manifest, {
         'input.saved:saved': new AccountsSavedLogins({
           logins: a.core.logins,
           choice: a.core.choice,
+          identities: a.core.identities,
           grants: b.grants,
           ...(a.core.vault === undefined ? {} : { vault: a.core.vault }),
         }),

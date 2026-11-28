@@ -5,6 +5,7 @@ import {
   IdentityAnswerSchema,
   IdentityKeySchema,
   IdentityLinksDocumentSchema,
+  PageNoticeSchema,
 } from '../../../contract/routes/index.ts';
 
 /** Browsers owns an identity's key; Accounts' contract may not import it, so one test holds the two spellings together. */
@@ -50,5 +51,29 @@ describe('an identity answer on the wire', () => {
   it('should carry one identity under two or more accounts, and refuse one account alone', () => {
     expect(IdentityAnswerSchema.safeParse({ identity: 'work', ambiguousAccounts: ['A', 'B'] }).success).toBe(true);
     expect(IdentityAnswerSchema.safeParse({ identity: 'work', ambiguousAccounts: ['A'] }).success).toBe(false);
+  });
+});
+
+describe('a page notice on the wire', () => {
+  const notice = {
+    identity: 'work',
+    host: 'site.localhost:7481',
+    trail: ['site.localhost:7481', 'idp.localhost:7480', 'site.localhost:7481'],
+    moved: true,
+    at: '2026-11-27T09:00:00.000Z',
+  };
+
+  it('should hold a key, hosts, whether the address moved and a time, and nothing else', () => {
+    expect(PageNoticeSchema.safeParse(notice).success).toBe(true);
+    for (const extra of ['path', 'query', 'url', 'title', 'cookie', 'value', 'code'])
+      expect(PageNoticeSchema.safeParse({ ...notice, [extra]: 'x' }).success).toBe(false);
+  });
+
+  it('should refuse an address, a path or a query where a host goes, and a key Browsers would refuse', () => {
+    for (const host of ['https://site.test/', 'site.test/login', 'site.test?code=1', 'Site.Test', ''])
+      expect(PageNoticeSchema.safeParse({ ...notice, host, trail: [host] }).success).toBe(false);
+    expect(PageNoticeSchema.safeParse({ ...notice, identity: '../x' }).success).toBe(false);
+    expect(PageNoticeSchema.safeParse({ ...notice, trail: [] }).success).toBe(false);
+    expect(PageNoticeSchema.safeParse({ ...notice, trail: Array(9).fill('a.test') }).success).toBe(false);
   });
 });

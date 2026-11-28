@@ -1,3 +1,5 @@
+import type { HostTrail } from './host-trail.ts';
+
 /** The longest username a saved login keeps (today's `protocol/src/lib/login-entries.ts`; Accounts owns logins). */
 const LOGIN_USERNAME_MAX_LENGTH = 256;
 
@@ -44,7 +46,16 @@ export class TypedIdentities {
   /** Per session, per page id (the browser's own, never a name a closed page could hand on), what was typed there. */
   private readonly pages = new Map<string, Map<string, Typed>>();
 
-  constructor(private readonly now: () => number) {}
+  constructor(
+    private readonly now: () => number,
+    /** Told where each page is after an act (`./host-trail.ts`); absent, nothing is told. */
+    private readonly trail?: Pick<HostTrail, 'landed' | 'closed'>,
+  ) {}
+
+  /** The agent tools saw page `pageId` at `url` after an act: told on to the host trail. Never changes who a page signs in. */
+  landed(pageId: string, url: string | undefined): void {
+    this.trail?.landed(pageId, url);
+  }
 
   /** The ferret typed `text` into an identifier field on page `pageId`, in a document on `host`. */
   typed(sessionId: string, pageId: string, host: string, text: string): void {
