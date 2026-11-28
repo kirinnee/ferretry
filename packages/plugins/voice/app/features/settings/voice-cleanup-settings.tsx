@@ -327,7 +327,7 @@ function VoiceCleanupView({ state }: { readonly state: MachineVoiceCleanup }) {
         {cleanup.useConversation && (
           <MessageCountField
             saved={cleanup.conversationMessages}
-            custom={customCount}
+            custom={state.loaded ? customCount : null}
             busy={busy}
             onSave={patch => void commit(patch)}
           />

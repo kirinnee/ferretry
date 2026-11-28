@@ -270,6 +270,8 @@ describe('<VoiceCleanupSettings>', () => {
       await shown?.render(<VoiceCleanupSettings state={fakeState(held(5)).state} />);
       // The refresh fails: the fallback shows while unread, then the read recovers at 5.
       await shown?.render(<VoiceCleanupSettings state={unread()} />);
+      // Unread, the row shows only the usual choices and the fallback, never a seventh chip.
+      expect(countRadios(c).map(radio => radio.value)).toEqual(['1', '2', '3', '5', '8', '10']);
       const recovered = fakeState(held(5));
       await shown?.render(<VoiceCleanupSettings state={recovered.state} />);
       expect(countRadios(c).map(radio => radio.value)).toEqual(['1', '2', '3', '5', '6', '10']);
