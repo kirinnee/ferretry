@@ -16,6 +16,7 @@ const MAX_PAGES = 64;
 
 /** What is told on: the shape Accounts parses (`PageNoticeSchema`), spelled here because a plugin does not import another's contract. */
 export interface HostTrailReport {
+  readonly page: string;
   readonly identity: string;
   readonly host: string;
   readonly trail: readonly string[];
@@ -66,6 +67,7 @@ export class HostTrail {
     if (!hostMoved && !moved) return;
     // A first sight is told as it is (so another identity's page on this host is known), but it has not moved.
     this.tell({
+      page: pageId,
       identity: identityOfPageId(pageId),
       host: place.host,
       trail: this.pages.get(pageId)?.trail ?? [place.host],

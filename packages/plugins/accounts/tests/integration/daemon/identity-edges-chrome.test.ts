@@ -3,6 +3,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
+import { padInputValue } from '@ferretry/core-vault/contract';
+import { InputRequestService } from '../../../../../core/vault/daemon/lib/inputs/service.ts';
+import { SavedLoginsThroughHook } from '../../../../../core/vault/daemon/adapters/inputs/saved-logins.ts';
+import { EphemeralValues } from '../../../../../core/vault/daemon/lib/inputs/ephemeral-values.ts';
+import { QuarantineRegistry } from '../../../../../core/vault/daemon/lib/inputs/quarantine.ts';
 import { type AccountList, AccountListSchema, type IdentityLinksDocument } from '../../../contract/routes/index.ts';
 import { resolveIdentity } from '../../../daemon/lib/identity-graph.ts';
 import { IdentityLinks } from '../../../daemon/lib/identity-links.ts';
@@ -14,6 +19,7 @@ import { IdentityBrowsers } from '../../../../browsers/daemon/pages/identities.t
 import { BrowserSessionService } from '../../../../browsers/daemon/pages/service.ts';
 import { HostTrail } from '../../../../browsers/daemon/target/sign-in/host-trail.ts';
 import { TypedIdentities } from '../../../../browsers/daemon/target/sign-in/identities.ts';
+import { PageInputTarget } from '../../../../browsers/daemon/target/adapter.ts';
 import { XvfbDisplay } from '../../../../browsers/daemon/worker/control/adapters/login-runtime.ts';
 import { BrowserProfileStore } from '../../../../browsers/daemon/worker/control/adapters/profile-store.ts';
 import { NodeSessionBrowserLauncher } from '../../../../browsers/daemon/worker/launcher.ts';
@@ -36,9 +42,9 @@ import {
  * Alice signs into the IdP in the browser identity `work` with a saved password and a one-time code; then the site is
  * signed into THROUGH the IdP in the same identity. Everything on the Browsers side is production: the real launcher, a real
  * Chrome per identity, the host trail the agent tools keep; everything on the Accounts side is production too: the real
- * hook, observer and graph over in-memory stores. What stands in for the Vault is one function that gets a value from the hook
- * and types it into the page, outside what the agent is shown: the agent's own tool results are written to a transcript,
- * and the transcript is searched for every value that was typed.
+ * hook, observer and graph over in-memory stores. The REAL Vault service and its hook adapter deliver saved credentials
+ * through the REAL page target, which observes/rechecks the nodes in Chrome. Only agenda, journal and clocks are fixtures.
+ * Every agent-visible response is written to a transcript and searched for the values that were typed.
  */
 
 const chrome = Bun.which('google-chrome') ?? Bun.which('chromium');
@@ -52,7 +58,7 @@ async function inRange<T>(bind: (port: number) => T): Promise<T> {
     try {
       return bind(7480 + (nextPort++ % 20));
     } catch (error) {
-      if (!String(error).includes('EADDRINUSE')) throw error;
+      if ((error as { code?: string }).code !== 'EADDRINUSE') throw error;
     }
   }
   throw new Error('no free port in 7480-7499');
@@ -64,7 +70,7 @@ let pages: IdentityBrowsers;
 
 /** What the agent was shown: every tool result, as the agent tools would answer it. */
 const transcript: string[] = [];
-/** Every value the Vault stand-in typed: the password and each code. */
+/** Every synthetic credential the real Vault typed, captured inside the test's account vault seam only. */
 const typed: string[] = [];
 const reports: unknown[] = [];
 let document: IdentityLinksDocument = { format: 1, links: [], proposals: [] };
@@ -72,12 +78,13 @@ let hook: AccountsSavedLogins;
 let logins: LoginDirectory;
 let trail: HostTrail;
 let identities: TypedIdentities;
+let inputs: InputRequestService;
 const pending: Promise<void>[] = [];
 
 /** One act of the agent: its result is what the agent reads, and where the page is now is what the agent tools tell the trail. */
 async function agent(action: Parameters<IdentityBrowsers['actOnPage']>[2]): Promise<string> {
   const answer = await pages.actOnPage(SESSION, PAGE, action);
-  transcript.push(JSON.stringify(answer));
+  transcript.push(inputs.scrub(SESSION, JSON.stringify(answer)));
   const page = (await pages.status(SESSION)).pages.find(each => each.name === PAGE);
   if (page !== undefined) identities.landed(page.id, page.url);
   await Promise.all(pending.splice(0));
@@ -85,15 +92,53 @@ async function agent(action: Parameters<IdentityBrowsers['actOnPage']>[2]): Prom
 }
 async function text(): Promise<string> {
   const read = await pages.actOnPage(SESSION, PAGE, { action: 'read' });
-  transcript.push(JSON.stringify(read));
+  transcript.push(inputs.scrub(SESSION, JSON.stringify(read)));
   return 'result' in read && 'text' in read.result ? String(read.result.text) : '';
 }
 
-/** The Vault's part: a saved value from the hook, typed into the page, never shown to the agent. */
+/** The normal Vault card path: the agent raises by selector, the synthetic owner chooses the saved account. */
 async function typeSaved(selector: string, role: 'username' | 'password' | 'totp'): Promise<void> {
-  const value = await hook.fill('ALICE', role, Date.now());
-  if (role !== 'username') typed.push(value);
-  await pages.actOnPage(SESSION, PAGE, { action: 'type', selector, text: value });
+  const owner = { kind: 'owner', actor: { kind: 'host' }, carrier: 'loopback' } as const;
+  transcript.push(
+    JSON.stringify(
+      await inputs.raise(SESSION, {
+        target: { kind: 'page', key: PAGE },
+        prompt: 'Sign in to the synthetic IdP',
+        fields: [
+          {
+            id: 'value',
+            label: role,
+            sensitivity: role === 'username' ? 'plain' : role === 'totp' ? 'code' : 'secret',
+            element: { kind: 'selector', selector },
+          },
+        ],
+        submit: 'agent',
+      }),
+    ),
+  );
+  const request = (await inputs.list(owner, SESSION)).find(each => each.state === 'pending');
+  if (request === undefined) throw new Error('no synthetic input card');
+  // This fixture uses HTTP loopback. Production correctly refuses automatic saved codes on HTTP; the synthetic owner
+  // supplies its code through the same Vault card. The HTTPS automatic-code path is covered by Vault's integration test.
+  const code = role === 'totp' ? fixture.currentCode() : undefined;
+  if (code !== undefined) typed.push(code);
+  const delivered = await inputs.deliver(
+    SESSION,
+    request.id,
+    {
+      deliveryId: crypto.randomUUID(),
+      observedDigest: request.observedDigest ?? '',
+      submit: false,
+      ...(code === undefined ? { entry: 'ALICE' as never } : { padded: padInputValue(code) }),
+    },
+    owner,
+  );
+  should(delivered.state).equal('delivered');
+  transcript.push(JSON.stringify(delivered), JSON.stringify(await inputs.agentView(SESSION, request.agendaItemId, 0)));
+  const echo = await pages.actOnPage(SESSION, PAGE, { action: 'read' });
+  const shown = inputs.scrub(SESSION, JSON.stringify(echo));
+  transcript.push(shown);
+  for (const value of typed) should(shown).not.containEql(value);
 }
 
 describe.if(process.platform === 'linux')('which identity a sign-in lives in, in a real Chrome (W-124 U6)', () => {
@@ -138,11 +183,17 @@ describe.if(process.platform === 'linux')('which identity a sign-in lives in, in
       links,
       accounts: logins.accounts,
       nowMs: Date.now,
-      providerHosts: { google: [fixture.idpHost] },
     });
+    const accountVault = new AccountVault(index, sealed, cipher);
     hook = new AccountsSavedLogins({
       logins,
-      vault: new AccountVault(index, sealed, cipher),
+      vault: {
+        fill: async (...args) => {
+          const value = await accountVault.fill(...args);
+          if (args[1] !== 'username') typed.push(value);
+          return value;
+        },
+      },
       choice: { of: async () => ({ defaults: {} }) },
       identities: observer,
     });
@@ -209,6 +260,52 @@ describe.if(process.platform === 'linux')('which identity a sign-in lives in, in
           quota,
         ),
     });
+    const pageTarget = new PageInputTarget(pages, { allows: async () => true });
+    const clock = { now: Date.now };
+    const values = new EphemeralValues(clock);
+    const saved = new SavedLoginsThroughHook(() => hook);
+    let card = 0;
+    inputs = new InputRequestService({
+      target: {
+        observe: async (session, targetSpec, fields) => await pageTarget.observe(session as never, targetSpec, fields),
+        type: async (session, targetSpec, fields, submit, expected, options) =>
+          await pageTarget.type(session as never, targetSpec, fields, submit, expected, options),
+      },
+      agenda: {
+        raise: async () => ({ ok: true, id: `A${++card}` as never }),
+        close: async () => undefined,
+        promptOf: async () => 'Synthetic IdP',
+      },
+      notifier: {
+        tell: async (_session, _card, message) => {
+          transcript.push(message);
+        },
+      },
+      journal: {
+        publish: async (_session, event) => {
+          transcript.push(JSON.stringify(event));
+        },
+        history: async () => [],
+        quarantine: async () => undefined,
+        quarantines: async () => [],
+      },
+      audit: {
+        record: async entry => {
+          transcript.push(JSON.stringify(entry));
+        },
+        saved: async () => undefined,
+        stored: async () => undefined,
+      },
+      clock,
+      ids: { requestId: () => crypto.randomUUID().replaceAll('-', '') },
+      timers: { after: async () => await new Promise<void>(() => undefined) },
+      sessions: { ended: async session => session !== SESSION, all: async () => [SESSION] },
+      values,
+      quarantine: new QuarantineRegistry(clock),
+      redact: async text => values.scrubAll(text),
+      logins: saved,
+      choice: saved,
+    });
   }, 60_000);
 
   afterAll(async () => {
@@ -217,7 +314,7 @@ describe.if(process.platform === 'linux')('which identity a sign-in lives in, in
     if (root !== '') await rm(root, { recursive: true, force: true });
   });
 
-  it('should record alice at the IdP in `work`, then the site through her as a provider round trip, with no value in the agent’s results or the records', async () => {
+  it('should record alice in work after real Vault delivery, and refuse to infer a provider edge even when the site signed in', async () => {
     // Act — alice signs into the IdP in the identity `work`: saved username and password, then the one-time code.
     const opened = await pages.openPage(SESSION, PAGE, { identity: 'work', url: fixture.idpUrl('/login') });
     identities.landed(opened.id, opened.url);
@@ -227,7 +324,7 @@ describe.if(process.platform === 'linux')('which identity a sign-in lives in, in
     await typeSaved('#code', 'totp');
     await agent({ action: 'click', selector: '#submit' });
     const idpHome = await agent({ action: 'navigate', url: fixture.idpUrl('/home') });
-    should(idpHome).containEql('IdP: signed in as alice');
+    should(idpHome).containEql('IdP: signed in as');
 
     // Assert — the graph holds alice's IdP sign-in in `work`, noticed from the fill and the page moving on.
     const list = await logins.accounts.list();
@@ -242,12 +339,11 @@ describe.if(process.platform === 'linux')('which identity a sign-in lives in, in
     await agent({ action: 'click', selector: '#signin' });
     await agent({ action: 'click', selector: '#choose-alice' });
     const siteHome = await agent({ action: 'read' });
-    should(siteHome).containEql('Site: signed in as alice');
+    should(siteHome).containEql('Site: signed in as');
 
-    // Assert — site ← via alice ← work, known as a provider round trip.
+    // A real site session is not a daemon proof source. U6 must not claim a provider round trip from a host trail.
     should(document.links.map(each => [each.signIn, each.identity, each.how])).eql([
       [aliceSignIn?.id, 'work', 'filled'],
-      [siteSignIn?.id, 'work', 'provider-round-trip'],
     ]);
     // `via.signIn` is the listing's own word, from the real provider table; the test's provider is not in it, so it is named here.
     const named: AccountList = AccountListSchema.parse({

@@ -4,7 +4,7 @@ import type { SavedLoginsProvider } from '../../../../contract/index.ts';
 import { SavedLoginsThroughHook } from '../../../../daemon/adapters/inputs/saved-logins.ts';
 import type { SignInId } from '../../../../daemon/lib/inputs/borrowed.ts';
 import { padInputValue } from '../../../../daemon/lib/inputs/wire.ts';
-import { account, page, SESSION, site } from '../../../unit/daemon/inputs/grant-fixtures.ts';
+import { account, page, pageField, SESSION, site, terminal } from '../../../unit/daemon/inputs/grant-fixtures.ts';
 import { OWNER, PAGE_LOGIN, PASSWORD, refusal, USERNAME, world } from '../../../unit/daemon/inputs/world.ts';
 
 /**
@@ -42,6 +42,121 @@ async function card(current: () => SavedLoginsProvider | undefined) {
 }
 
 describe('saved logins on an input card, through the hook', () => {
+  it('should report the proved page only after a successful saved write, with no value in the report or transcript', async () => {
+    const reports: unknown[] = [];
+    const { w, request } = await card(() => provider({ noticed: async report => void reports.push(report) }));
+    should(reports).eql([]);
+    w.state.onType = () => {
+      should(reports).eql([]);
+    };
+    const delivered = await w.service.deliver(SESSION, request.id, w.send(request, { entry: 'GITHUB' }), OWNER);
+    should(reports).eql([
+      {
+        kind: 'filled',
+        account: 'GITHUB',
+        page: 'p1',
+        host: 'github.com',
+        at: new Date(w.clock.ms).toISOString(),
+      },
+    ]);
+    const transcript = [
+      delivered,
+      await w.service.agentView(SESSION, request.agendaItemId, 0),
+      await w.service.list(OWNER, SESSION),
+      w.events,
+      w.audits,
+      w.notes,
+      w.told,
+      w.cards,
+      reports,
+    ];
+    should(w.writes.map(write => write.values)).eql([[USERNAME, PASSWORD]]);
+    should(JSON.stringify(transcript)).not.containEql(PASSWORD);
+    should(w.values.scrubAll(`page text: ${PASSWORD}`)).not.containEql(PASSWORD);
+  });
+
+  for (const outcome of ['target_changed', 'target_gone', 'uncertain', 'reader_changed', 'guard_refused'] as const)
+    it(`should report no saved fill after ${outcome}`, async () => {
+      const reports: unknown[] = [];
+      const { w, request } = await card(() => provider({ noticed: async report => void reports.push(report) }));
+      w.state.typed = outcome;
+      await w.service.deliver(SESSION, request.id, w.send(request, { entry: 'GITHUB' }), OWNER).catch(() => undefined);
+      should(reports).eql([]);
+    });
+
+  it('should report nothing when only a username came from the saved account', async () => {
+    const reports: unknown[] = [];
+    const { w, request } = await card(() => provider({ noticed: async report => void reports.push(report) }));
+    await w.service.deliver(
+      SESSION,
+      request.id,
+      w.send(request, {
+        entry: 'GITHUB',
+        fields: [{ field: 'pass', padded: padInputValue(PASSWORD) }],
+      }),
+      OWNER,
+    );
+    should(w.writes.map(write => write.values)).eql([[USERNAME, PASSWORD]]);
+    should(reports).eql([]);
+  });
+
+  it('should keep a reporting failure from changing a successful delivery', async () => {
+    const { w, request } = await card(() =>
+      provider({
+        noticed: async () => {
+          throw new Error('observer unavailable');
+        },
+      }),
+    );
+    const delivered = await w.service.deliver(SESSION, request.id, w.send(request, { entry: 'GITHUB' }), OWNER);
+    should(delivered.state).equal('delivered');
+  });
+
+  it('should mask a synthetic saved TOTP in the real Vault agent transcript and reads', async () => {
+    const code = '846239';
+    const factor = {
+      id: 'tf_0000000000a1',
+      kind: 'totp',
+      label: 'App',
+      addedAt: '2026-10-01T00:00:00.000Z',
+      addedBy: 'owner',
+      automatic: true,
+      params: { algorithm: 'SHA1', digits: 6, period: 30 },
+    } as const;
+    const reports: unknown[] = [];
+    const hook = new SavedLoginsThroughHook(() =>
+      provider({
+        listing: async () => ({ ...github(), accounts: [account({ signIns: [SIGN_IN_ID], factors: [factor] })] }),
+        fill: async (_id, role) => (role === 'totp' ? code : PASSWORD),
+        noticed: async report => void reports.push(report),
+      }),
+    );
+    const w = world({ facts: page({}, [pageField('code')]), loginPort: hook, choicePort: hook });
+    const transcript: unknown[] = [
+      await w.service.raise(SESSION, {
+        target: { kind: 'page', key: 'app' },
+        prompt: 'Enter the synthetic IdP code',
+        fields: [{ id: 'code', label: 'Code', sensitivity: 'code', element: { kind: 'selector', selector: '#otp' } }],
+        submit: 'owner-default',
+      }),
+    ];
+    const request = await w.pending();
+    transcript.push(
+      await w.service.deliver(SESSION, request.id, w.send(request, { entry: 'GITHUB', factor: factor.id }), OWNER),
+      await w.service.agentView(SESSION, request.agendaItemId, 0),
+      await w.service.list(OWNER, SESSION),
+      w.events,
+      w.audits,
+      w.notes,
+      w.told,
+      w.cards,
+      reports,
+    );
+    should(w.writes.map(write => write.values)).eql([[code]]);
+    should(JSON.stringify(transcript)).not.containEql(code);
+    should(w.values.scrubAll(`page text: ${code}`)).not.containEql(code);
+  });
+
   it('should offer a saved login on the card and type what the account holds', async () => {
     const { w, request } = await card(() => provider());
 
@@ -168,6 +283,14 @@ describe('saved logins on an input card, through the hook', () => {
 });
 
 describe('the hook’s adapter', () => {
+  it('should never attribute a terminal or a cross-origin frame fill to the top-frame site', async () => {
+    const reports: unknown[] = [];
+    const hook = new SavedLoginsThroughHook(() => provider({ noticed: async report => void reports.push(report) }));
+    await hook.delivered('GITHUB' as never, terminal(), 0);
+    await hook.delivered('GITHUB' as never, page({}, [pageField('pass', { frameOrigin: 'https://other.test' })]), 0);
+    should(reports).eql([]);
+  });
+
   it('should answer cannot-tell, an empty order and no facts when Accounts provides nothing', async () => {
     const hook = new SavedLoginsThroughHook(() => undefined);
 

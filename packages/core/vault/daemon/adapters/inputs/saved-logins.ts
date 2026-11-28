@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { SavedLoginsProvider } from '../../../contract/index.ts';
+import type { InputTargetFacts, SavedLoginsProvider } from '../../../contract/index.ts';
 import {
   AccountListSchema,
   type AccountId,
@@ -38,6 +38,20 @@ const UNREADABLE_FILL = 'Accounts answered a value Ferretry cannot read.';
  */
 export class SavedLoginsThroughHook implements InputLoginPort, InputChoicePort, LoginFactSink {
   constructor(private readonly provider: SavedLoginsProviderLookup) {}
+
+  /** The write's own page, after `typed`; terminal and cross-origin frame fills prove no top-frame sign-in. */
+  async delivered(id: LoginEntryId, facts: InputTargetFacts, nowMs: number): Promise<void> {
+    if (facts.kind !== 'page' || facts.fields.some(field => field.frameOrigin !== facts.origin)) return;
+    const origin = new URL(facts.origin);
+    if (origin.protocol !== 'https:' && origin.protocol !== 'http:') return;
+    await this.provider()?.noticed?.({
+      kind: 'filled',
+      account: id,
+      page: facts.pageId,
+      host: origin.host.toLowerCase(),
+      at: new Date(nowMs).toISOString(),
+    });
+  }
 
   async listing(): Promise<Pick<AccountList, 'accounts' | 'signIns'>> {
     const parsed = ListingSchema.safeParse(await this.asked(provider => provider.listing()));

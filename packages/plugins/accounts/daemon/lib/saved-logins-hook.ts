@@ -46,7 +46,7 @@ export interface SavedLoginsDeps {
   /** What the owner approved in advance (plan lines and standing rules). Absent: no card is filled in advance. */
   readonly grants?: SignInGrantSource;
   /** Which browser identity a sign-in lives in: told of every fill, and what Browsers reports of a page (W-124 U6). */
-  readonly identities?: Pick<IdentityObserver, 'filled' | 'noticed'>;
+  readonly identities?: Pick<IdentityObserver, 'noticed'>;
 }
 
 export class AccountsSavedLogins implements SavedLoginsProvider {
@@ -65,15 +65,12 @@ export class AccountsSavedLogins implements SavedLoginsProvider {
     const { vault } = this.deps;
     if (vault === undefined) throw new Error('Accounts keeps no values, so nothing was typed.');
     const factor = options.factor === undefined ? undefined : TwoFactorIdSchema.parse(options.factor);
-    const value = await vault.fill(
+    return await vault.fill(
       LoginEntryIdSchema.parse(id),
       LoginFieldRoleSchema.parse(role),
       nowMs,
       factor === undefined ? {} : { factor },
     );
-    // Only the account and the moment are told on: a fill that did not type tells nothing.
-    this.deps.identities?.filled(AccountIdSchema.parse(id));
-    return value;
   }
 
   async save(

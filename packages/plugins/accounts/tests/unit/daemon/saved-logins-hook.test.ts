@@ -29,7 +29,11 @@ function graph(logins: LoginDirectory) {
     clock: CLOCK,
     redact: async text => text,
   });
-  const identities = new IdentityObserver({ links, accounts: logins.accounts, nowMs: () => 0 });
+  const identities = new IdentityObserver({
+    links,
+    accounts: logins.accounts,
+    nowMs: () => Date.parse('2026-11-27T09:00:00.000Z'),
+  });
   return { identities, document: () => document };
 }
 
@@ -57,6 +61,21 @@ function world(over: { readonly vault?: false } = {}) {
 const refusal = async (work: Promise<unknown>) => (await work.catch((error: unknown) => error)) as Error;
 
 describe('the saved logins Accounts offers the Vault’s input card', () => {
+  it('should not learn a browser identity from opening a value before delivery', async () => {
+    const w = world();
+    await w.hook.save('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee', password: PASSWORD }, 'new');
+    await w.hook.fill('GITHUB', 'password', 0);
+    await w.hook.noticed({
+      page: 'work-pg-1',
+      identity: 'work',
+      host: 'github.com',
+      trail: ['github.com'],
+      moved: true,
+      at: '2026-11-27T09:00:00.000Z',
+    });
+    should(w.edges.document().links).eql([]);
+  });
+
   it('should note a fill and, when Browsers reports the page moved on, record the sign-in in that identity, with no value', async () => {
     const w = world();
     await w.hook.save('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee', password: PASSWORD }, 'new');
@@ -64,6 +83,15 @@ describe('the saved logins Accounts offers the Vault’s input card', () => {
     await w.hook.fill('GITHUB', 'password', 0);
 
     await w.hook.noticed({
+      kind: 'filled',
+      account: 'GITHUB',
+      page: 'work-pg-1',
+      host: 'github.com',
+      at: '2026-11-27T09:00:00.000Z',
+    });
+
+    await w.hook.noticed({
+      page: 'work-pg-1',
       identity: 'work',
       host: 'github.com',
       trail: ['github.com'],

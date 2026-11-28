@@ -271,13 +271,13 @@ export function refusal(edge: ImportEdge): string | undefined {
   )
     return undefined;
 
-  // TENTH EXEMPTION: W-124 U6's journey needs the REAL Browsers stack (a real Chrome, its host trail) beside the REAL Accounts
-  // observer; a fake trail would prove only what it says. Only that one named Accounts test may reach Browsers' daemon and tests.
+  // Tenth exemption: this named Accounts journey exercises real Browsers and Vault delivery/masking.
   const journey = 'tests/integration/daemon/identity-edges-chrome.test.ts';
   const reaches =
-    from === 'tests' && edge.fromPkg.name === '@ferretry/plugin-accounts' && toPkg.name === '@ferretry/plugin-browsers';
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-accounts' &&
+    ['@ferretry/plugin-browsers', '@ferretry/core-vault'].includes(toPkg.name);
   if (reaches && edge.from.endsWith(journey) && (to === 'daemon' || to === 'tests')) return undefined;
-
   // Another package.
   switch (to) {
     case 'kernel-contract':

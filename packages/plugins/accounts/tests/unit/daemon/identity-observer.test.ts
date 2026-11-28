@@ -3,7 +3,6 @@ import should from 'should';
 import {
   type AccountList,
   AccountListSchema,
-  type IdentityLink,
   IdentityLinksDocumentSchema,
   type Place,
 } from '../../../contract/routes/index.ts';
@@ -45,137 +44,135 @@ const WORLD: AccountList = AccountListSchema.parse({
     signIn(3, 'PLAIN', site('plain.test')),
   ],
 });
-const PROVIDERS = { google: ['idp.test'] };
-const notice = (identity: string, trail: string[], moved = false) => ({
+const START = Date.parse(AT);
+const notice = (identity: string, trail: string[], moved = false, page = `${identity}-pg-1`, ms = START) => ({
+  page,
   identity,
   host: trail.at(-1) as string,
   trail,
   moved,
-  at: AT,
+  at: new Date(ms).toISOString(),
 });
-const fill = (account: string, atMs = 0) => ({ account: account as never, atMs });
-const run = (
-  over: Partial<Parameters<typeof noticedEdges>[0]> & { notice: ReturnType<typeof notice> },
-): ReturnType<typeof noticedEdges> =>
-  noticedEdges({
-    fills: [],
-    list: WORLD,
-    links: [],
-    taken: new Set(),
-    providerHosts: PROVIDERS,
-    ...over,
-  } as Parameters<typeof noticedEdges>[0]);
+const fill = (account = 'PLAIN', page = 'work-pg-1', host = 'plain.test', ms = START) => ({
+  kind: 'filled' as const,
+  account: account as never,
+  page,
+  host,
+  at: new Date(ms).toISOString(),
+});
+const run = (n: ReturnType<typeof notice>, fills: ReturnType<typeof fill>[] = []) =>
+  noticedEdges({ notice: n, fills, list: WORLD } as Parameters<typeof noticedEdges>[0]);
 
-describe('a saved fill, then a page that moved on (filled)', () => {
-  it('should record the sign-in in the identity when the page left its login host', () => {
-    const out = run({ notice: notice('work', ['plain.test', 'home.test']), fills: [fill('PLAIN')] });
+describe('a page-bound successful delivery, then a page that moved on', () => {
+  it('should record only the sign-in at the exact delivery host', () => {
+    const f = fill();
+    const out = run(notice('work', ['plain.test', 'home.test'], true), [f]);
     should(out.edges).eql([{ signIn: SI(3), identity: 'work', how: 'filled' }]);
-    should(out.spent).eql([fill('PLAIN')]);
+    should(out.spent).eql([f]);
   });
-
   it('should record it when the address changed on the same host', () => {
-    should(run({ notice: notice('work', ['plain.test'], true), fills: [fill('PLAIN')] }).edges).eql([
+    should(run(notice('work', ['plain.test'], true), [fill()]).edges).eql([
       { signIn: SI(3), identity: 'work', how: 'filled' },
     ]);
   });
-
-  it('should record nothing while the page is still on the login unmoved, or when nothing was filled', () => {
-    should(run({ notice: notice('work', ['plain.test']), fills: [fill('PLAIN')] }).edges).eql([]);
-    should(run({ notice: notice('work', ['plain.test', 'home.test']) }).edges).eql([]);
+  it('should refuse another identity and another page in the same identity', () => {
+    should(run(notice('home', ['plain.test', 'home.test'], true), [fill()]).edges).eql([]);
+    should(run(notice('work', ['plain.test', 'home.test'], true, 'work-pg-2'), [fill()]).edges).eql([]);
   });
-
-  it('should record nothing for an account whose sign-in is on another host', () => {
-    should(run({ notice: notice('work', ['other.test', 'home.test']), fills: [fill('PLAIN')] }).edges).eql([]);
+  it('should require movement after delivery, the delivery host in the trail and a matching sign-in', () => {
+    should(run(notice('work', ['plain.test']), [fill()]).edges).eql([]);
+    should(run(notice('work', ['other.test', 'home.test'], true), [fill()]).edges).eql([]);
+    should(run(notice('work', ['plain.test'], true), [fill('PLAIN', 'work-pg-1', 'other.test')]).edges).eql([]);
+    should(run(notice('work', ['plain.test'], true, 'work-pg-1', START - 1), [fill()]).edges).eql([]);
+    should(run(notice('work', ['plain.test'], true, 'work-pg-1', START + 300_001), [fill()]).edges).eql([]);
   });
-
-  it('should never pick between two identities that showed the same host', () => {
-    const out = run({
-      notice: notice('work', ['plain.test', 'home.test']),
-      fills: [fill('PLAIN')],
-      taken: new Set(['plain.test']),
-    });
-    should(out.edges).eql([]);
-  });
-});
-
-describe('a round trip through the provider (provider-round-trip)', () => {
-  const trail = ['site.test', 'idp.test', 'site.test'];
-  const live: IdentityLink = { signIn: SI(1) as never, identity: 'work', seenAt: AT as never, how: 'filled' };
-
-  it('should record the site sign-in when the provider account is live in that identity', () => {
-    should(run({ notice: notice('work', trail), links: [live] }).edges).eql([
-      { signIn: SI(2), identity: 'work', how: 'provider-round-trip' },
+  it('should never infer a provider edge, even from a fresh exact-provider fill and a round trip', () => {
+    const n = notice('work', ['site.test', 'idp.test', 'site.test'], true);
+    should(run(n).edges).eql([]);
+    should(run(n, [fill('IDP_A', 'work-pg-1', 'idp.test')]).edges).eql([
+      { signIn: SI(1), identity: 'work', how: 'filled' },
     ]);
-  });
-
-  it('should count the provider account filled in the same report as live', () => {
-    const out = run({ notice: notice('work', trail), fills: [fill('IDP_A')] });
-    should(out.edges.map(edge => [edge.signIn, edge.how])).eql([
-      [SI(1), 'filled'],
-      [SI(2), 'provider-round-trip'],
-    ]);
-  });
-
-  it('should record nothing when the provider account is live only in another identity', () => {
-    should(run({ notice: notice('home', trail), links: [live] }).edges).eql([]);
-  });
-
-  it('should record nothing when the middle host is not the provider login host, or the page never came back', () => {
-    should(run({ notice: notice('work', ['site.test', 'elsewhere.test', 'site.test']), links: [live] }).edges).eql([]);
-    should(run({ notice: notice('work', ['site.test', 'idp.test']), links: [live] }).edges).eql([]);
   });
 });
 
 describe('the observer', () => {
-  const build = (clock = { ms: 0 }, links: IdentityLink[] = []) => {
+  const build = () => {
+    const clock = { ms: START };
     const recorded: unknown[] = [];
-    const observer = new IdentityObserver({
-      links: {
-        links: async () => links,
-        record: async edges => {
-          recorded.push(...edges);
-        },
+    const links = {
+      links: async () => [{ signIn: SI(1), identity: 'work', seenAt: AT, how: 'filled' }],
+      record: async (edges: readonly unknown[]) => {
+        recorded.push(...edges);
       },
+    };
+    const observer = new IdentityObserver({
+      links,
       accounts: { list: async () => WORLD },
       nowMs: () => clock.ms,
-      providerHosts: PROVIDERS,
     });
     return { observer, recorded, clock };
   };
-
-  it('should turn a fill and a later report into one edge, and spend the fill', async () => {
-    const { observer, recorded } = build();
-    observer.filled('PLAIN' as never);
-    await observer.noticed(notice('work', ['plain.test', 'home.test']));
-    await observer.noticed(notice('work', ['plain.test', 'home.test']));
-    should(recorded).eql([{ signIn: SI(3), identity: 'work', how: 'filled' }]);
-  });
-
-  it('should forget a fill the page did not move on from within the window', async () => {
-    const { observer, recorded, clock } = build();
-    observer.filled('PLAIN' as never);
-    clock.ms = 6 * 60_000;
-    await observer.noticed(notice('work', ['plain.test', 'home.test']));
-    should(recorded).eql([]);
-  });
-
-  it('should refuse the host another identity showed, then record once that identity is quiet', async () => {
+  it('should bind a delayed saved fill to its work page despite another identity’s old host trail', async () => {
     const { observer, recorded, clock } = build();
     await observer.noticed(notice('home', ['plain.test']));
-    observer.filled('PLAIN' as never);
-    await observer.noticed(notice('work', ['plain.test', 'x.test']));
+    clock.ms += 10 * 60_000;
+    await observer.noticed(notice('work', ['plain.test'], false, 'work-pg-1', clock.ms));
+    clock.ms += 6 * 60_000;
+    await observer.noticed(fill('PLAIN', 'work-pg-1', 'plain.test', clock.ms));
+    await observer.noticed(notice('home', ['plain.test', 'x.test'], true, 'home-pg-1', clock.ms));
+    await observer.noticed(notice('work', ['plain.test', 'x.test'], true, 'work-pg-2', clock.ms));
     should(recorded).eql([]);
-    clock.ms = 6 * 60_000;
-    observer.filled('PLAIN' as never);
-    await observer.noticed(notice('work', ['plain.test', 'x.test']));
+    await observer.noticed(notice('work', ['plain.test', 'x.test'], true, 'work-pg-1', clock.ms));
     should(recorded).eql([{ signIn: SI(3), identity: 'work', how: 'filled' }]);
+    await observer.noticed(notice('work', ['plain.test', 'x.test'], true, 'work-pg-1', clock.ms));
+    should(recorded).have.length(1);
   });
-
-  it('should refuse a report that is not a notice, with a sentence that names none of it', async () => {
+  it('should expire a delivery, and refuse a stale or future report', async () => {
+    const { observer, recorded, clock } = build();
+    await observer.noticed(fill());
+    clock.ms += 300_001;
+    await observer.noticed(notice('work', ['plain.test'], true));
+    await observer.noticed(notice('work', ['plain.test'], true, 'work-pg-1', clock.ms));
+    await observer.noticed(fill('PLAIN', 'work-pg-1', 'plain.test', clock.ms + 1));
+    await observer.noticed(notice('work', ['plain.test'], true, 'work-pg-1', clock.ms + 1));
+    should(recorded).eql([]);
+  });
+  it('should keep simultaneous same-host deliveries in their own identities without picking between them', async () => {
+    const { observer, recorded } = build();
+    await observer.noticed(fill());
+    await observer.noticed(fill('PLAIN', 'home-pg-1'));
+    await observer.noticed(notice('home', ['plain.test', 'home.test'], true));
+    await observer.noticed(notice('work', ['plain.test', 'home.test'], true));
+    should(recorded).eql([
+      { signIn: SI(3), identity: 'home', how: 'filled' },
+      { signIn: SI(3), identity: 'work', how: 'filled' },
+    ]);
+  });
+  it('should keep the latest delivered account on a page, never infer the earlier account', async () => {
+    const { observer, recorded } = build();
+    await observer.noticed(fill());
+    await observer.noticed(fill('IDP_A', 'work-pg-1', 'idp.test'));
+    await observer.noticed(notice('work', ['plain.test', 'idp.test', 'home.test'], true));
+    should(recorded).eql([{ signIn: SI(1), identity: 'work', how: 'filled' }]);
+  });
+  it('should refuse unknown pages, mismatched identities and secret-bearing reports with a fixed sentence', async () => {
     const { observer } = build();
-    const bad = { ...notice('work', ['a.test']), path: '/token/SECRET-123' };
-    const error = await observer.noticed(bad).catch((e: Error) => e);
-    should((error as Error).message).equal('that is not a page notice Accounts reads');
+    for (const bad of [
+      { ...notice('work', ['plain.test']), path: '/token/SECRET-123' },
+      { ...notice('work', ['plain.test']), page: 'home-pg-1' },
+      { ...notice('work', ['plain.test']), page: 'app' },
+      { ...fill(), value: 'SECRET-123' },
+      { ...fill(), page: 'app' },
+      { ...fill(), host: 'plain.test/login?code=SECRET-123' },
+    ]) {
+      const error = await observer.noticed(bad).catch((e: Error) => e);
+      should((error as Error).message).equal('that is not a page notice Accounts reads');
+    }
+  });
+  it('should learn nothing from a provider visit with an identity-wide graph edge', async () => {
+    const { observer, recorded } = build();
+    await observer.noticed(notice('work', ['site.test', 'idp.test', 'site.test'], true));
+    should(recorded).eql([]);
   });
 });
 

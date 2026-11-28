@@ -31,7 +31,14 @@ describe('the host trail', () => {
     const { told, trail } = build();
     trail.landed('work-pg-1', 'https://site.localhost:7481/login?next=/a#frag');
     should(told).eql([
-      { identity: 'work', host: 'site.localhost:7481', trail: ['site.localhost:7481'], moved: false, at: AT },
+      {
+        page: 'work-pg-1',
+        identity: 'work',
+        host: 'site.localhost:7481',
+        trail: ['site.localhost:7481'],
+        moved: false,
+        at: AT,
+      },
     ]);
   });
 
@@ -41,6 +48,7 @@ describe('the host trail', () => {
     trail.landed('work-pg-1', 'https://idp.test/chooser?client=x');
     trail.landed('work-pg-1', 'https://site.test/cb?code=SECRET-CODE');
     should(told.at(-1)).eql({
+      page: 'work-pg-1',
       identity: 'work',
       host: 'site.test',
       trail: ['site.test', 'idp.test', 'site.test'],
@@ -55,7 +63,14 @@ describe('the host trail', () => {
     trail.landed('pg-1', 'https://a.test/login?error=1');
     should(told.length).equal(1);
     trail.landed('pg-1', 'https://a.test/home');
-    should(told.at(-1)).eql({ identity: 'agent', host: 'a.test', trail: ['a.test'], moved: true, at: AT });
+    should(told.at(-1)).eql({
+      page: 'pg-1',
+      identity: 'agent',
+      host: 'a.test',
+      trail: ['a.test'],
+      moved: true,
+      at: AT,
+    });
   });
 
   it('should keep each page its own and carry no address, query, fragment, code or title', () => {
@@ -65,7 +80,7 @@ describe('the host trail', () => {
     should(told.map(report => report.identity)).eql(['work', 'home']);
     should(JSON.stringify(told)).not.containEql('SECRET');
     should(JSON.stringify(told)).not.containEql('/x');
-    should(Object.keys(told[0] as object).sort()).eql(['at', 'host', 'identity', 'moved', 'trail']);
+    should(Object.keys(told[0] as object).sort()).eql(['at', 'host', 'identity', 'moved', 'page', 'trail']);
   });
 
   it('should ignore an address that is not a web page', () => {

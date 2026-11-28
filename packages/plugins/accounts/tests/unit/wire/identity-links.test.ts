@@ -6,6 +6,8 @@ import {
   IdentityKeySchema,
   IdentityLinksDocumentSchema,
   PageNoticeSchema,
+  SavedFillNoticeSchema,
+  noticePageIdentity,
 } from '../../../contract/routes/index.ts';
 
 /** Browsers owns an identity's key; Accounts' contract may not import it, so one test holds the two spellings together. */
@@ -56,6 +58,7 @@ describe('an identity answer on the wire', () => {
 
 describe('a page notice on the wire', () => {
   const notice = {
+    page: 'work-pg-1',
     identity: 'work',
     host: 'site.localhost:7481',
     trail: ['site.localhost:7481', 'idp.localhost:7480', 'site.localhost:7481'],
@@ -75,5 +78,23 @@ describe('a page notice on the wire', () => {
     expect(PageNoticeSchema.safeParse({ ...notice, identity: '../x' }).success).toBe(false);
     expect(PageNoticeSchema.safeParse({ ...notice, trail: [] }).success).toBe(false);
     expect(PageNoticeSchema.safeParse({ ...notice, trail: Array(9).fill('a.test') }).success).toBe(false);
+    expect(PageNoticeSchema.safeParse({ ...notice, page: 'home-pg-1' }).success).toBe(false);
+    expect(PageNoticeSchema.safeParse({ ...notice, page: 'app' }).success).toBe(false);
+    expect(PageNoticeSchema.safeParse({ ...notice, trail: ['other.test'] }).success).toBe(false);
+  });
+
+  it('should require exact page provenance in a strict successful-delivery notice, with no secret fields', () => {
+    const delivery = { kind: 'filled', account: 'ALICE', page: 'work-pg-1', host: 'idp.test', at: notice.at };
+    expect(SavedFillNoticeSchema.safeParse(delivery).success).toBe(true);
+    for (const page of ['app', '', '../work-pg-1', 'work-pg-0', 'work-pg-01'])
+      expect(SavedFillNoticeSchema.safeParse({ ...delivery, page }).success).toBe(false);
+    for (const extra of ['value', 'password', 'token', 'code', 'cookie', 'path', 'identity'])
+      expect(SavedFillNoticeSchema.safeParse({ ...delivery, [extra]: 'SECRET' }).success).toBe(false);
+    for (const [page, identity] of [
+      ['pg-1', 'agent'],
+      ['work-pg-a', 'work'],
+      ['my-work-pg-3', 'my-work'],
+    ] as const)
+      expect(noticePageIdentity(page)).toBe(identity);
   });
 });
