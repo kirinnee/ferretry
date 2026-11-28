@@ -30,12 +30,16 @@ export function antigravityHarness(kernel: KernelPorts, config: () => HarnessCon
     const at = root.resolve('probe');
     if (!at.ok) return undefined;
     await root.ensurePrivateDirectory(at.value);
-    const version = await kernel.spawn.run(binary, ['--version'], {
-      env: { HOME: `${at.value}`, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
-      cwd: at.value,
-      sealed: true,
-      timeout: seconds(5),
-    });
+    // A configured path that no longer exists makes the spawn throw (ENOENT): that is "not installed", not a failure.
+    const version = await kernel.spawn
+      .run(binary, ['--version'], {
+        env: { HOME: `${at.value}`, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
+        cwd: at.value,
+        sealed: true,
+        timeout: seconds(5),
+      })
+      .catch(() => undefined);
+    if (version === undefined) return undefined;
     const match = VERSION.exec(version.stdout);
     return version.exitCode === 0 && match?.[1] !== undefined ? { binary, version: match[1] } : undefined;
   };

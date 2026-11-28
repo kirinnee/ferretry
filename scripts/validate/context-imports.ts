@@ -271,6 +271,21 @@ export function refusal(edge: ImportEdge): string | undefined {
   )
     return undefined;
 
+  // TENTH EXEMPTION: whether a prompted start can hand a ferret its first task is decided by Terminals' REAL tmux delivery
+  // reading the harness's own screen reader; a stand-in delivery could not tell a reader that never says "ready" from one
+  // that does. Only the one named Antigravity test may import exactly these three Terminals files, by path.
+  if (
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-antigravity' &&
+    edge.from.slice(edge.fromPkg.dir.length + 1) === 'tests/unit/delivery.test.ts' &&
+    to === 'daemon' &&
+    toPkg.name === '@ferretry/plugin-terminals' &&
+    ['daemon/adapters/tmux/pane-delivery.ts', 'daemon/lib/tmux/contracts.ts', 'daemon/lib/tmux/harness-screen.ts'].some(
+      file => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file),
+    )
+  )
+    return undefined;
+
   // Another package.
   switch (to) {
     case 'kernel-contract':

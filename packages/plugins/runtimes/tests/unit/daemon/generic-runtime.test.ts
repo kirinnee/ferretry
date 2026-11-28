@@ -858,6 +858,11 @@ test('a harness that declares a machine sign-in runs a runtime with no login rec
     nativeModels?: { login: string; harness: string; models: string[] }[];
   }>();
   expect(offered.nativeModels).toContainEqual({ login: 'fourth', harness: 'fourth', models: ['provider/model'] });
+  // The machine view carries the fact itself, so a surface offers a no-login pick from it and never from a tool's name.
+  const viewed = (await machine.host.request('GET', '/v1/runtimes/machine')).json<{
+    tools: { harness: string; signIn?: string }[];
+  }>();
+  expect(viewed.tools.find(tool => tool.harness === 'fourth')?.signIn).toBe('machine');
 
   const unreadable = await fixture({ configured: false, files, signIn: 'machine', invalidState: RUNTIME_ITEMS });
   expect(await unreadable.source?.resolve('custom')).toMatchObject({
@@ -867,6 +872,11 @@ test('a harness that declares a machine sign-in runs a runtime with no login rec
 
   const plain = await fixture({ configured: false, files });
   const refused = await plain.source?.resolve('custom');
+  expect(
+    (await plain.host.request('GET', '/v1/runtimes/machine'))
+      .json<{ tools: { harness: string; signIn?: string }[] }>()
+      .tools.find(tool => tool.harness === 'fourth')?.signIn,
+  ).toBeUndefined();
   expect(refused).toMatchObject({ ok: false, sentence: expect.stringContaining('Login fourth does not exist') });
   expect(await plain.start()).toMatchObject({
     allow: false,
@@ -894,4 +904,43 @@ test('a machine sign-in harness allows ONE runtime: a second is refused by name,
   expect(JSON.stringify(second.body)).toContain('use runtime first instead');
   const same = await f.proposal(change('first', false));
   expect(same.status, JSON.stringify(same.body)).toBe(200);
+});
+
+test('two staged creates of a machine sign-in harness cannot both apply: the second is refused when it is applied', async () => {
+  const f = await fixture({ configured: false, signIn: 'machine' });
+  const stage = async (name: string) => {
+    const staged = await f.proposal({
+      kind: 'runtime.put',
+      name,
+      credential: 'whatever',
+      profile: 'plain',
+      harness: 'fourth',
+      create: true,
+    });
+    expect(staged.status, JSON.stringify(staged.body)).toBe(200);
+    return staged.json<{ id: string }>().id;
+  };
+  const first = await stage('first');
+  const second = await stage('second');
+  expect((await f.apply(first)).status).toBe(200);
+  const late = await f.apply(second);
+  expect(late.status).toBe(409);
+  expect(JSON.stringify(late.body)).toContain('use runtime first instead');
+  expect(f.kernel.config.collection(RUNTIME_ITEMS as never).has('second')).toBe(false);
+});
+
+test('a hand-written second runtime of a machine sign-in harness is refused where it is read and cannot start', async () => {
+  const f = await fixture({
+    configured: false,
+    signIn: 'machine',
+    files: {
+      alpha: { harness: 'fourth', login: 'fourth', profile: 'plain' },
+      beta: { harness: 'fourth', login: 'fourth', profile: 'plain' },
+    },
+  });
+  expect(await f.source?.resolve('alpha')).toMatchObject({ ok: true });
+  expect(await f.source?.resolve('beta')).toMatchObject({
+    ok: false,
+    sentence: expect.stringContaining('use runtime alpha instead'),
+  });
 });

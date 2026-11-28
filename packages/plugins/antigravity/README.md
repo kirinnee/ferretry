@@ -51,7 +51,11 @@ _unproven_ waits for that first real run.
    ferret's pane is not a `-p` run. `/usage` (5-hour and weekly limits per model group) is a TUI panel only.
 4. **Models are a documented fallback.** Only the Gemini rows `agy models` prints in the docs are offered. The Claude and GPT
    groups agy also serves have no documented slug. A live `agy models` read needs the sign-in.
-5. **No screen reader.** No TUI screen was captured, so every frame is unreadable and Ferrets sends no automatic keys.
+5. **The screen reader is read from the docs, not from a capture.** It reports ready from agy's _documented_ prompt box (a panel
+   between two horizontal rules whose first row is `> `, with the documented placeholder) so a prompted start can hand a
+   ferret its first task. No real frame was captured, so any other shape (no panel, a permission question, a numbered choice,
+   a cursor outside the box) stays unreadable and Ferrets sends no keys. It cannot tell a streaming turn from an idle one,
+   because agy keeps the panel while it works. It never reports "working"; a message then is queued by agy's own setting.
 6. **Remote MCP headers.** `serverUrl` and `env` are documented for `mcp_config.json`; `headers` is not, so a server that needs
    one (the Ferretry MCP server) is unproven.
 7. **Skills** are not written: agy's global skills folder is `~/.gemini/skills/` but the shared skill writer only fills a

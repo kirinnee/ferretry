@@ -71,6 +71,8 @@ async function fixture(options: { binary?: string | null } = {}) {
           ? { exitCode: 0, signal: null, stdout: `${FAKE_AGY}\n`, stderr: '' }
           : { exitCode: 1, signal: null, stdout: '', stderr: '' };
       const ran = spawnSync(program, [...args], { encoding: 'utf8' });
+      // The real spawn port throws when the program does not exist; so does this stand-in.
+      if (ran.error !== undefined) throw ran.error;
       return { exitCode: ran.status ?? 1, signal: null, stdout: ran.stdout, stderr: ran.stderr };
     },
   });
@@ -113,6 +115,19 @@ describe('Antigravity on one machine sign-in', () => {
     expect(f.harness.runtime?.binary).toBe(FAKE_AGY);
     expect(await f.harness.discover()).toEqual({ found: true, binary: FAKE_AGY, version: '1.5.7' });
     expect((await f.harness.runtime?.models('antigravity'))?.default).toBe('gemini-3.8-flash');
+    await f.host.stop();
+  });
+  test('a configured binary that no longer exists is "not installed" with the Install sentence, not a thrown ENOENT', async () => {
+    const f = await fixture({ binary: '/nonexistent/agy' });
+    expect(await f.harness.discover()).toEqual({
+      found: false,
+      reason: expect.stringContaining('Install the Antigravity CLI'),
+    });
+    expect(await f.harness.runtime?.detect()).toMatchObject({ found: false });
+    expect(await f.harness.start(f.spec, f.runner, emptyChildEnvironment())).toEqual({
+      ok: false,
+      error: 'unavailable',
+    });
     await f.host.stop();
   });
   test('with no configured binary it is found on the PATH by name', async () => {
