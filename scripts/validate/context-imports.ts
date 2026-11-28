@@ -271,17 +271,12 @@ export function refusal(edge: ImportEdge): string | undefined {
   )
     return undefined;
 
-  // TENTH EXEMPTION: V-B35's money gate must survive REAL Asks archival (100 later closes). A fake
-  // cannot prove its retained answers disappear. Only this Create regression may use the adapter and
-  // Asks' in-memory repository/service fixture; production imports and every other test stay fenced.
+  // V-B35: only this Create regression uses the real Asks adapter and its service fixture to prove archival.
   if (
-    from === 'tests' &&
     edge.fromPkg.id === 'create' &&
-    edge.from.slice(edge.fromPkg.dir.length + 1) === 'tests/unit/spend-renewal.test.ts' &&
+    edge.from === resolve(edge.fromPkg.dir, 'tests/unit/spend-renewal.test.ts') &&
     toPkg.id === 'asks' &&
-    ['daemon/adapters/asks-port.ts', 'tests/unit/daemon/routes/support.ts'].some(
-      file => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file),
-    )
+    /\/asks\/(daemon\/adapters\/asks-port|tests\/unit\/daemon\/routes\/support)\.ts$/u.test(edge.specifier)
   )
     return undefined;
 

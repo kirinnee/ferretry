@@ -155,6 +155,11 @@ describe('context-imports: Create’s real paid-approval archival regression', (
       expect(refusal(edge('create', 'tests/unit/spend-renewal.test.ts', path))).toBeUndefined();
       expect(refusal(edge('create', 'tests/unit/another.test.ts', path))).toBeDefined();
       expect(refusal(edge('agenda', 'tests/unit/spend-renewal.test.ts', path))).toBeDefined();
+      expect(
+        refusal(
+          edge('create', 'daemon/lib/tests/unit/spend-renewal.test.ts', join(ws.root, 'packages/core/asks', target)),
+        ),
+      ).toBeDefined();
     }
     expect(
       refusal(edge('create', 'tests/unit/spend-renewal.test.ts', '../../../../core/asks/daemon/index.ts')),
