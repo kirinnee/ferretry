@@ -76,6 +76,7 @@ async function fixture(
     noManagers?: boolean;
     invalidState?: object;
     files?: Readonly<Record<string, unknown>>;
+    signIn?: 'machine';
   } = {},
 ) {
   const key = options.key ?? 'fourth';
@@ -93,6 +94,7 @@ async function fixture(
   const spawns: string[] = [];
   const runtime: HarnessRuntimeDescriptor = {
     binary: 'fourth',
+    ...(options.signIn === undefined ? {} : { signIn: options.signIn }),
     homeEnv: { FOURTH_HOME: '' },
     ...(options.noInstall ? {} : { install: { npm: ['install', '-g', 'fixture-fourth'] } }),
     detect: async () => {
@@ -809,4 +811,70 @@ test('the machine view carries what a login with no runtime yet would offer, and
   expect(await seen()).toEqual([{ login: 'key', harness: 'fourth', models: ['provider/model'] }]);
   f.modelFailure(true);
   expect(await seen()).toBeUndefined();
+});
+
+test('a harness that declares a machine sign-in runs a runtime with no login record; one without the fact still refuses it', async () => {
+  const files = { custom: { harness: 'fourth', login: 'fourth', profile: 'plain' } };
+  const machine = await fixture({ configured: false, files, signIn: 'machine' });
+  const listed = await machine.host.request('GET', '/v1/runtimes');
+  expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+  const row = listed
+    .json<{
+      runtimes: { name: string; credential: { id: string; store: string; label?: string; status?: string } }[];
+    }>()
+    .runtimes.find(row => row.name === 'custom');
+  expect(row?.credential).toEqual({
+    id: 'fourth',
+    store: 'host',
+    label: 'Signed in on this machine through fourth',
+    status: 'checking',
+  });
+  expect(await machine.start()).toEqual({ allow: true });
+  // The start answer names the harness and a model and NO login, so nothing asks Logins for one.
+  expect(await machine.source?.resolve('custom')).toEqual({ ok: true, harness: 'fourth', model: 'provider/model' });
+  expect(await machine.source?.resolve('custom', 'codex')).toMatchObject({ ok: false });
+  expect(
+    await machine.generic.decide({
+      runtime: 'custom',
+      harness: 'fourth',
+      model: 'other/model',
+      ferret: 't',
+    } as StartDecideInput),
+  ).toMatchObject({
+    allow: false,
+  });
+  const offered = (await machine.host.request('GET', '/v1/runtimes/machine')).json<{
+    nativeModels?: { login: string; harness: string; models: string[] }[];
+  }>();
+  expect(offered.nativeModels).toContainEqual({ login: 'fourth', harness: 'fourth', models: ['provider/model'] });
+
+  const plain = await fixture({ configured: false, files });
+  const refused = await plain.source?.resolve('custom');
+  expect(refused).toMatchObject({ ok: false, sentence: expect.stringContaining('Login fourth does not exist') });
+  expect(await plain.start()).toMatchObject({
+    allow: false,
+    reason: expect.stringContaining('Login fourth does not exist'),
+  });
+});
+
+test('a machine sign-in harness allows ONE runtime: a second is refused by name, and the first can be changed', async () => {
+  const f = await fixture({
+    configured: false,
+    files: { first: { harness: 'fourth', login: 'fourth', profile: 'plain' } },
+    signIn: 'machine',
+  });
+  const change = (name: string, create: boolean) => ({
+    kind: 'runtime.put',
+    name,
+    credential: 'whatever',
+    profile: 'plain',
+    harness: 'fourth',
+    create,
+  });
+  const second = await f.proposal(change('second', true));
+  expect(second.status).toBe(409);
+  expect(JSON.stringify(second.body)).toContain('signs in once for the whole machine');
+  expect(JSON.stringify(second.body)).toContain('use runtime first instead');
+  const same = await f.proposal(change('first', false));
+  expect(same.status, JSON.stringify(same.body)).toBe(200);
 });

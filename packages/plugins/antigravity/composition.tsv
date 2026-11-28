@@ -1,0 +1,2 @@
+kind	path	limit	expires	reason
+composition	daemon/index.ts	-	-	the Antigravity daemon assembles its harness and its machine sign-in start guard

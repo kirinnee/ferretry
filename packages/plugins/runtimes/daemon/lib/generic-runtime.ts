@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { basename } from 'node:path';
 import {
   ApiError,
   type HookDecision,
@@ -180,6 +181,22 @@ export class GenericRuntimes {
     }
     return model;
   }
+  /** Whether the harness's own CLI holds its sign-in for the whole machine (`HarnessRuntimeDescriptor.signIn`): no login record. */
+  private machineSignIn(key: string | undefined): boolean {
+    return key !== undefined && this.registered(key)?.runtime.signIn === 'machine';
+  }
+  private machineFile(name: string): boolean {
+    return this.nativeFile(name) && this.machineSignIn(this.file(name)?.harness);
+  }
+  /** What a machine sign-in runtime says about its login: the harness's own CLI holds it, and Ferretry cannot read whether it is current. */
+  private machineCredential(item: Registered): RuntimeView['credential'] {
+    return {
+      id: item.key,
+      store: 'host',
+      label: `Signed in on this machine through ${basename(item.runtime.binary)}`,
+      status: 'checking',
+    };
+  }
   private async read(
     name: string,
     file: RuntimeFile = this.file(name) ?? refused(`Runtime ${name} does not exist`),
@@ -189,14 +206,18 @@ export class GenericRuntimes {
     if (this.deps.kernel.config.fileState(runtimeItems, name).state === 'invalid')
       return refused(`Runtime ${name} could not be read`);
     if (file.shell !== undefined) return unsupported(registered.label);
-    const loginId = LoginIdSchema.safeParse(file.login);
-    if (!loginId.success) return refused('A login id uses only lowercase letters, digits and dashes (at most 64)');
-    const compatibility = await this.deps.logins.launchRefusal(file.login, registered.key);
-    if (compatibility !== undefined) return refused(compatibility);
-    const login = await this.deps.logins.get(loginId.data).catch(() => undefined);
-    if (login === undefined) return refused(`Login ${file.login} does not exist`);
-    if (!login.harnesses.includes(registered.key))
-      return refused(`Login ${file.login} cannot be spent by ${registered.label}`);
+    const machine = registered.runtime.signIn === 'machine';
+    let login: Awaited<ReturnType<LoginsApi['get']>> | undefined;
+    if (!machine) {
+      const loginId = LoginIdSchema.safeParse(file.login);
+      if (!loginId.success) return refused('A login id uses only lowercase letters, digits and dashes (at most 64)');
+      const compatibility = await this.deps.logins.launchRefusal(file.login, registered.key);
+      if (compatibility !== undefined) return refused(compatibility);
+      login = await this.deps.logins.get(loginId.data).catch(() => undefined);
+      if (login === undefined) return refused(`Login ${file.login} does not exist`);
+      if (!login.harnesses.includes(registered.key))
+        return refused(`Login ${file.login} cannot be spent by ${registered.label}`);
+    }
     const pinned = plainProfile ? undefined : this.profile(file.profile, registered.label);
     let models: HarnessRuntimeModels;
     let installed: Awaited<ReturnType<HarnessRuntimeDescriptor['detect']>>;
@@ -219,12 +240,12 @@ export class GenericRuntimes {
     const preferred = pinned ?? (models.default !== undefined && ids.has(models.default) ? models.default : undefined);
     if (preferred !== undefined && !ids.has(preferred))
       return refused(`${registered.label} does not offer the chosen model`);
-    const off = file.disabled ?? login.disabled;
+    const off = file.disabled ?? login?.disabled;
     const activeOff =
       off !== undefined && (off.until === undefined || Date.parse(off.until) > this.deps.kernel.clock.nowMs());
     const reason = activeOff
       ? `${name} is switched off`
-      : login.status.word === 'needs_sign_in'
+      : login?.status.word === 'needs_sign_in'
         ? `Login ${file.login} needs sign-in`
         : models.choices.length === 0
           ? `${registered.label} has no models available`
@@ -256,7 +277,10 @@ export class GenericRuntimes {
       wrapper: name,
       harness: registered.key,
       harnessDisplayName: registered.label,
-      credential: { id: file.login, store: login.store, status: login.status.word },
+      credential:
+        login === undefined
+          ? this.machineCredential(registered)
+          : { id: file.login, store: login.store, status: login.status.word },
       profile: file.profile,
       stack: { harness: registered.key, available: launch, applied: [], skipped: [], conflicts: [], partial: [] },
       modelSet: { source: 'harness-default' },
@@ -277,16 +301,17 @@ export class GenericRuntimes {
     const { logins } = await this.deps.logins.list();
     const rows = await Promise.all(
       registrations.flatMap(item =>
-        logins
-          .filter(login => login.harnesses.includes(item.key))
-          .map(async login => {
-            try {
-              const { choices } = await item.runtime.models(login.id);
-              return [{ login: login.id, harness: item.key, models: choices.map(choice => choice.id) }];
-            } catch {
-              return [];
-            }
-          }),
+        [
+          ...(item.runtime.signIn === 'machine' ? [{ id: item.key }] : []),
+          ...logins.filter(login => login.harnesses.includes(item.key)),
+        ].map(async login => {
+          try {
+            const { choices } = await item.runtime.models(login.id);
+            return [{ login: login.id, harness: item.key, models: choices.map(choice => choice.id) }];
+          } catch {
+            return [];
+          }
+        }),
       ),
     );
     return rows.flat();
@@ -370,6 +395,24 @@ export class GenericRuntimes {
     return {
       ...base,
       resolve: async (name, harness, mode) => {
+        // A machine sign-in runtime spends no login record: Runtimes answers alone, and the answer names none.
+        if (this.machineFile(name)) {
+          try {
+            const row = await this.read(name);
+            if (!row.summary.launch.available)
+              return { ok: false, sentence: `runtime ${name} was not started: ${row.summary.launch.reason}` };
+            if (harness !== undefined && harness !== row.summary.harness)
+              return { ok: false, sentence: `runtime ${name} runs the ${row.summary.harness} harness, not ${harness}` };
+            return {
+              ok: true,
+              harness: row.summary.harness,
+              ...(row.models.default === undefined ? {} : { model: row.models.default }),
+            };
+          } catch (error) {
+            if (!(error instanceof ApiError)) throw error;
+            return { ok: false, sentence: error.message };
+          }
+        }
         const answer = await base.resolve(name, harness, mode);
         if (!answer.ok || !this.nativeFile(name)) return answer;
         try {
@@ -488,10 +531,19 @@ export class GenericRuntimes {
       if (change.create && current !== undefined) return refused(`Runtime ${change.name} already exists`);
       const registered = this.require(change.harness ?? current?.harness ?? '');
       if (current !== undefined && !this.nativeFile(change.name)) return unsupported(registered.label);
+      if (registered.runtime.signIn === 'machine') {
+        const other = [...config.collection(runtimeItems)].find(
+          ([name, file]) => name !== change.name && file.harness === registered.key,
+        );
+        if (other !== undefined)
+          return refused(
+            `${registered.label} signs in once for the whole machine, so a second ${registered.label} runtime would use the same account; use runtime ${other[0]} instead`,
+          );
+      }
       const value: RuntimeFile = {
         ...current,
         harness: registered.key,
-        login: change.credential,
+        login: registered.runtime.signIn === 'machine' ? registered.key : change.credential,
         profile: change.profile,
       };
       const profileEtag = await config.etag(profileItems, change.profile);
