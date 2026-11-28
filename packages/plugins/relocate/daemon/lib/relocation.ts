@@ -403,13 +403,12 @@ export class Relocation {
 
   /** Called by the daemon clock even when nobody asks for another chunk. Failed recovery retains its reservation. */
   async expire(): Promise<void> {
-    if (this.#releasing) return;
     const nowMs = this.deps.clock.nowMs();
+    // Ciphertext expires even while a fence or explicit release is waiting; only the small reservation must stay.
+    for (const open of this.#exports.values()) if (nowMs >= open.leaseEndsMs) open.chunks = [];
+    if (this.#releasing) return;
     for (const [id, open] of this.#exports) {
-      if (nowMs < open.leaseEndsMs) continue;
-      // Keep the small handoff reservation for reconciliation, never its expired ciphertext.
-      open.chunks = [];
-      if (open.completing === true) continue;
+      if (open.completing === true || nowMs < open.leaseEndsMs) continue;
       if (open.handoff) {
         if (!open.warned)
           this.deps.log.warn(
