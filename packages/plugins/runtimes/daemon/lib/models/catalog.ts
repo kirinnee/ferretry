@@ -11,13 +11,11 @@
 import type { LocalModels } from '@ferretry/plugin-logins/contract';
 import type { Credential } from '../account/schema.ts';
 import type { HarnessKind } from '../manifest.ts';
+import { signInCatalogOf, supportedKinds } from '../harness-kind.ts';
 import type { ModelCatalog } from './schema.ts';
 
-/** The catalog a SIGN-IN login reads: its CLI's maker. */
-const SIGN_IN_MODEL_CATALOGS: Readonly<Record<HarnessKind, string>> = { claude: 'anthropic', codex: 'openai' };
-
 /**
- * Which catalog a login reads: a sign-in login its CLI's maker's, an environment login its preset's.
+ * Which catalog a login reads: a sign-in login its CLI's maker's (`signInCatalogOf`), an environment login its preset's.
  * `undefined` for an environment login made by hand or from a preset that names none — its runtimes
  * offer what their profile's model set says, as before catalogs.
  */
@@ -26,7 +24,7 @@ function loginModelCatalogId(
   harness: HarnessKind,
   presets: readonly Pick<ModelSourcePreset, 'id' | 'catalog'>[],
 ): string | undefined {
-  if (credential.store !== 'environment') return SIGN_IN_MODEL_CATALOGS[harness];
+  if (credential.store !== 'environment') return signInCatalogOf(harness);
   if (credential.preset === undefined) return undefined;
   return presets.find(preset => preset.id === credential.preset)?.catalog;
 }
@@ -85,7 +83,8 @@ export const NO_STARTERS: StarterModels = {};
 export function starterModelsOf(sources: Pick<ModelCatalogSources, 'catalogs'> | undefined): StarterModels {
   if (sources === undefined) return NO_STARTERS;
   const starters: Partial<Record<HarnessKind, string>> = {};
-  for (const [harness, catalogId] of Object.entries(SIGN_IN_MODEL_CATALOGS) as [HarnessKind, string][]) {
+  for (const harness of supportedKinds()) {
+    const catalogId = signInCatalogOf(harness);
     const half = sources.catalogs[catalogId]?.[harness];
     const model = half?.models.find(candidate => candidate.default);
     if (model !== undefined) starters[harness] = model.id;

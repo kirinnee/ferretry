@@ -250,7 +250,7 @@ export class SearchService {
     if (!config.providers.some(entry => entry.provider === provider)) return { kind: 'failed', failure: 'not_set' };
 
     const reserved = await this.reserve(config.dailyCap, enforceCap);
-    if (reserved !== 'taken') return { kind: 'failed', failure: reserved };
+    if (reserved.kind !== 'taken') return { kind: 'failed', failure: reserved.kind };
 
     const adapter = SEARCH_ADAPTERS[provider];
     const request = adapter.request(query, count);
@@ -268,7 +268,7 @@ export class SearchService {
     );
     // One line per search: the provider and what came back. Never the query (it is the owner's words) or a body.
     this.parts.log.info('search.sent', { provider, outcome: sent.kind });
-    if (leftNothing(sent)) await this.giveBack();
+    if (leftNothing(sent)) await this.giveBack(reserved.day);
     if (sent.kind !== 'completion') return { kind: 'failed', failure: codeOf(sent) };
     const hits = adapter.read(sent.payload);
     return hits === undefined
@@ -276,8 +276,14 @@ export class SearchService {
       : { kind: 'results', hits: hits.slice(0, count) };
   }
 
-  /** Takes one call from today's ledger, or says why not. Atomic: the state file's own chain orders callers. */
-  private async reserve(cap: number, enforceCap: boolean): Promise<'taken' | 'cap' | 'ledger_damaged'> {
+  /**
+   * Takes one call from today's ledger, or says why not. Atomic: the state file's own chain orders callers. A taken
+   * call carries the day it was taken from, so a give-back long after midnight still finds that day and no other.
+   */
+  private async reserve(
+    cap: number,
+    enforceCap: boolean,
+  ): Promise<{ kind: 'taken'; day: string } | { kind: 'cap' | 'ledger_damaged' }> {
     const day = dayOf(this.parts.clock.nowMs());
     let capped = false;
     const written = await this.parts.state.update(SEARCH_LEDGER_STATE, (current): Ledger => {
@@ -288,15 +294,18 @@ export class SearchService {
       }
       return { ...base, calls: base.calls + 1 };
     });
-    if (!written.ok) return 'ledger_damaged';
-    return capped ? 'cap' : 'taken';
+    if (!written.ok) return { kind: 'ledger_damaged' };
+    return capped ? { kind: 'cap' } : { kind: 'taken', day };
   }
 
-  private async giveBack(): Promise<void> {
-    const day = dayOf(this.parts.clock.nowMs());
+  /**
+   * Gives one call back to the day it was taken from. The ledger holds one day: once it has moved on, the reserved
+   * day is gone with its count and there is nothing to give back, so the newer day's count is left alone.
+   */
+  private async giveBack(day: string): Promise<void> {
     await this.parts.state.update(SEARCH_LEDGER_STATE, (current): Ledger => {
-      const base = today(current, day);
-      return { ...base, calls: Math.max(0, base.calls - 1) };
+      if (current?.day !== day) return current ?? today(current, day);
+      return { ...current, calls: Math.max(0, current.calls - 1) };
     });
   }
 
