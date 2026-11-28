@@ -16,10 +16,8 @@ import {
   type OutboundHttpRequest,
   OutboundHttpRequestSchema,
   HoldsChanged,
-  InputSavedLogins,
   RedactionSources,
   ProfileSecrets,
-  SAVED_LOGINS_KEY,
   SecretsChanged,
   type SecretName,
   SecretUseRequestSchema,
@@ -296,10 +294,7 @@ export default implementDaemon(manifest, {
       // A person took a page over (Browsers): a paste still waiting for the owner into it is refused now (secure-clip-1 fix1, P2-5).
       pageTakenOver: async (ferret, keys) => await inputs.service.pageTakenOver(ferret, keys),
       // Which identity's page is on which host, told by Browsers: handed to the saved-logins provider (Accounts), if one is bound.
-      pageNoticed: async report => {
-        const saved = ctx.hooks.provider(InputSavedLogins, SAVED_LOGINS_KEY);
-        if (saved !== 'unavailable') await saved.noticed?.(report).catch(() => undefined);
-      },
+      pageNoticed: async report => await inputs.noticed(report),
       scriptedOn: host => {
         inputs.scripts.scriptedOn(host);
         inputs.grants.scriptedOn?.(host);

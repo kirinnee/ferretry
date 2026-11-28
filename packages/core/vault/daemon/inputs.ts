@@ -90,6 +90,8 @@ export interface Inputs {
   readonly phoneReach: PhoneApprovalReach;
   /** Where page scripts ran across the machine (`VaultApi.scriptRunning` / `scriptedOn`, I98). */
   readonly scripts: MachineScripts;
+  /** What Browsers reported of a page, handed to the saved-logins provider if one is bound (`VaultApi.pageNoticed`). */
+  readonly noticed: (report: unknown) => Promise<void>;
   /**
    * What the owner approved in advance (Accounts', through `input.saved`): told of every script Browsers runs, so no
    * standing rule fills while one runs and every rule pinned where one ran is stopped.
@@ -234,6 +236,11 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
   return {
     service,
     identities,
+    // What Browsers reported of a page, handed to the saved-logins provider if one is bound; a refusal drops the report only.
+    noticed: async (report: unknown): Promise<void> =>
+      await savedLogins()
+        ?.noticed?.(report)
+        .catch(() => undefined),
     observer,
     scripts,
     grants: accounts.grants,
