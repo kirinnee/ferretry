@@ -13,6 +13,7 @@ import {
   ExportResponseSchema,
   HeldMoveSchema,
   ImportResponseSchema,
+  ImportOutcomeSchema,
   type ImportResponse,
   type MoveRow,
   type PreflightResponse,
@@ -206,24 +207,64 @@ export async function carry(
     throw error;
   }
 
+  const resume = options.resume ?? defaultResume;
+  const importOnce = async (): Promise<ImportResponse> =>
+    ImportResponseSchema.parse(
+      await on(to, () =>
+        to.client.call('POST /v1/relocate/offers/:offerId/import', {
+          params: { offerId: reviewed.offer.offerId },
+          body: {
+            header: sealed.header,
+            sourceDaemonId: from.daemon,
+            ...(options.cloneInto === undefined ? {} : { cloneInto: options.cloneInto }),
+          },
+        }),
+      ),
+    );
   say({ step: 'receiving' });
-  const received = ImportResponseSchema.parse(
-    await on(to, () =>
-      to.client.call('POST /v1/relocate/offers/:offerId/import', {
-        params: { offerId: reviewed.offer.offerId },
-        body: {
-          header: sealed.header,
-          sourceDaemonId: from.daemon,
-          ...(options.cloneInto === undefined ? {} : { cloneInto: options.cloneInto }),
-        },
-      }),
-    ),
-  );
+  let received: ImportResponse;
+  try {
+    received = await importOnce();
+  } catch (error) {
+    if (!(error instanceof MoveStopped) || !error.carrier) throw error;
+    received = await reconcileImport(to, reviewed.offer.offerId, importOnce, say, resume);
+  }
 
   say({ step: 'finishing' });
   const moved = await finishMove(from, to, sealed.exportId, received);
   say({ step: 'done' });
   return moved;
+}
+
+/** A lost POST answer is ambiguous. Only an explicit not-started permits another POST; pending never does. */
+async function reconcileImport(
+  to: Machine,
+  offerId: string,
+  importOnce: () => Promise<ImportResponse>,
+  say: (progress: Progress) => void,
+  resume: Resume,
+): Promise<ImportResponse> {
+  for (let attempt = 1; attempt <= resume.attempts; attempt += 1) {
+    say({ step: 'receiving', resuming: { attempt, of: resume.attempts } });
+    await resume.wait(attempt);
+    try {
+      const outcome = ImportOutcomeSchema.parse(
+        await on(to, () => to.client.call('GET /v1/relocate/offers/:offerId/outcome', { params: { offerId } })),
+      );
+      if (outcome.state === 'imported') return outcome.received;
+      if (outcome.state === 'not-started') return await importOnce();
+    } catch (error) {
+      if (!(error instanceof MoveStopped) || !error.carrier)
+        throw new MoveStopped(
+          `${sentenceOf(error)}. The import outcome cannot be confirmed. Check both machines; the source stays held and any imported copy stays stopped. Release the interrupted move only after checking; do not resume both copies.`,
+          to.daemon,
+        );
+    }
+  }
+  throw new MoveStopped(
+    `${to.name}: the import outcome could not be confirmed. Check both machines; the source stays held and any imported copy stays stopped. Retry the connection or release the interrupted move; do not resume both copies.`,
+    to.daemon,
+  );
 }
 
 /**

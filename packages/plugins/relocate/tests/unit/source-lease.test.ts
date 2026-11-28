@@ -65,6 +65,10 @@ describe('an export belongs to the device that made it', () => {
     // the owner's own device still can: nothing above changed the export
     expect(w.relocation.chunk(result.exportId, 0, 'device:phone-a').length).toBeGreaterThan(0);
     expect((await w.relocation.complete(result.exportId, { to }, 'device:phone-a')).movedTo.ferretId).toBe('f-on-b');
+    expect(await refusal(() => w.relocation.complete(result.exportId, { to }, 'device:phone-b'))).toMatchObject({
+      code: 'wrong_device',
+    });
+    expect((await w.relocation.complete(result.exportId, { to }, 'device:phone-a')).movedTo.ferretId).toBe('f-on-b');
   });
 
   test('after the move completed its chunks are gone: a replay finds nothing', async () => {

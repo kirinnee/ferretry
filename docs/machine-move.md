@@ -23,6 +23,7 @@ already has (the same precedent as the secrets clone, [cross-daemon.md](cross-da
 | 3    | target  | `GET /v1/relocate/offers/:offerId/chunks`          | The numbers of the good chunks it holds: where an interrupted carrier resumes.                                         |
 | —    | target  | `POST /v1/relocate/offers/:offerId/cancel`         | Gives the transfer up: its key and ciphertext are forgotten and the offer is spent.                                    |
 | 4    | target  | `POST /v1/relocate/offers/:offerId/import`         | Verifies every hash, builds the working tree and restores a stopped ferret.                                            |
+| 4    | target  | `GET /v1/relocate/offers/:offerId/outcome`         | Looks up the original import's outcome for the same device after a lost answer; never imports again.                   |
 | 5    | source  | `POST /v1/relocate/exports/:exportId/complete`     | Durably fences the source read-only and records where the ferret went.                                                 |
 | 6    | target  | `POST /v1/relocate/imports/:ferretId/start`        | Resumes the imported ferret on its own login, only after the app confirms step 5.                                      |
 | —    | source  | `POST /v1/relocate/exports/release`                | Person-initiated reconciliation: confirms the named source is stopped or fenced, then discards its held export.        |
@@ -40,10 +41,16 @@ drops, what was in flight is lost and the next call is a NEW session. So a move 
   a body): another device cannot begin, feed, read, cancel or spend the offer, nor fetch an export's chunks or complete it.
 - **Resume from the last good chunk.** When a call dies on the carrier the app waits (one second, doubling, at most ten), asks the target
   which chunks it holds and carries only the rest. A refusal from a machine is not a drop and is never retried.
+- **A lost import answer is reconciled.** After reconnect the same device asks `outcome`: `pending` waits for the original import,
+  `imported` returns its original receipt and continues with A's fence then B's start, and only `not-started` permits retrying the
+  import. A spent/unknown offer is never permission to retry. Receipts contain no key or file content, are bounded to 128, and
+  expire two hours after import finishes; new imports refuse rather than evict a receipt in doubt. The import POST stays one-shot.
 - **The lease lives as long as the transfer, not five minutes.** The offer's five minutes are the time to _begin_. After that each good
   chunk (and each chunk the source hands out) renews a ten-minute idle lease, never past two hours in all. The offer ends when the
   import spends it, when the person cancels (or the app gives up), or when it sits idle: its key is wiped first, then its chunks. A
   source that has handed out a chunk still never resumes by itself (see §5); it waits for completion or an explicit release.
+  Expiry drops the source ciphertext too, retaining only the small held handoff record for completion/release. Completion's
+  idempotent receipt is bound to the original device even after a source restart.
 
 The app's own flow is `app/lib/move.ts` (`review`, then `carry`); the dialog (`app/features/move-machine.tsx`) only draws it. The
 SIT drives the same two functions against two real daemons.
@@ -123,8 +130,16 @@ never move itself or another ([grants.md](grants.md)). Reading the stub ledger n
 
 - **The journal** (`history.jsonl`) is sealed and verified but is not replayed into the new ferret's own journal: it stays with
   the stub on the source, and the conversation carries the words.
-- **A restart forgets a transfer.** Offers and exports are in memory only: a daemon restart during a transfer ends it, and the move starts again (an interrupted source still needs the explicit release).
-- **No real relay server in the acceptance.** There is no rendezvous runtime on the test machines, so the resume is proved with a carrier that drops sessions (`tests/unit/app/resume-flow.test.ts`) and real daemons over the direct carrier (`tests/sit/import.sit.test.ts`); a relayed caller's grants are proved with `carried`-arrival callers (`tests/unit/resume-routes.test.ts`).
+- **A restart forgets an unfinished transfer or import receipt.** Offers, exports and outcome receipts are in memory only. If B
+  restarts after committing but before the app learns its receipt, lookup refuses: A stays held, B's imported copy stays stopped,
+  and the app asks the person to check both machines and release explicitly. It never guesses a negative outcome or starts B.
+  The state-loss case is tested in `tests/unit/app/resume-flow.test.ts`. Do not resume both copies.
+- **The relay acceptance runs the real rendezvous in process.** `tests/integration/relay/resume.test.ts` carries a 2.5 MB move
+  through the browser's real connector/session, the production rendezvous Worker and daemon RelayLink/session layer. Real
+  session loss during upload and after import commit opens a fresh session, imports/starts once and preserves the file bytes.
+  Sockets and Workers runtime APIs are in-process test adapters; no Cloudflare deployment is claimed. The neighbours use the
+  same real git/import/export fixtures as the unit acceptance. Grants use the real relocate routes with `carried` arrival
+  (`tests/unit/resume-routes.test.ts`); two real daemons over the direct carrier remain in `tests/sit/import.sit.test.ts`.
 - **Automatic Cancel across machines** is deferred: it would have to fence B before restoring A. Keep the receipt, confirm
   A's fence, then start B explicitly, or retry completion. If A restarts before completion, its in-memory export is lost and
   the stopped imports need explicit reconciliation; B is never started automatically without confirmation of A's fence.

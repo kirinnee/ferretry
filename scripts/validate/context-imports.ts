@@ -271,6 +271,30 @@ export function refusal(edge: ImportEdge): string | undefined {
   )
     return undefined;
 
+  // TENTH EXEMPTION: Move's reconnect acceptance must cross the real rendezvous and session implementations, including
+  // a carrier lost while import commits. Only these two named test files may reach these exact Connections fixtures;
+  // no product half, other test or additional Connections module gains an edge.
+  if (
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-relocate' &&
+    toPkg.name === '@ferretry/plugin-connections' &&
+    (
+      {
+        'tests/support/relay-machine.ts': [
+          'app/carriers/router.ts',
+          'app/adapters/browser-relay-dial.ts',
+          'tests/support/browser-network.ts',
+          'tests/support/kernel-session.ts',
+          'tests/support/rendezvous-bridge.ts',
+        ],
+        'tests/integration/relay/resume.test.ts': ['tests/support/rendezvous-bridge.ts'],
+      } as Readonly<Record<string, readonly string[]>>
+    )[edge.from.slice(edge.fromPkg.dir.length + 1)]?.some(
+      file => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file),
+    ) === true
+  )
+    return undefined;
+
   // Another package.
   switch (to) {
     case 'kernel-contract':

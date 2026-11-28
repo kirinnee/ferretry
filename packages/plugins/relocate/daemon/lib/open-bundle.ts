@@ -132,7 +132,11 @@ export async function bindBundle(input: {
   const ephemeral = fromBase64UrlFixed(header.ephemeralKey, X25519_PUBLIC_KEY_BYTES);
   const shared = ephemeral === null ? null : await crypto.deriveSharedSecret(input.privateKey, ephemeral);
   if (shared === null) throw new BundleRefused('this bundle carries a key no machine could hold');
-  return await crypto.deriveKey(shared, utf8Bytes(offer.offerId), BUNDLE_KEY_LABEL, AEAD_KEY_BYTES);
+  try {
+    return await crypto.deriveKey(shared, utf8Bytes(offer.offerId), BUNDLE_KEY_LABEL, AEAD_KEY_BYTES);
+  } finally {
+    shared.fill(0);
+  }
 }
 
 /** One chunk opened under the bundle key: its tag covers the whole header and its own place, so a chunk of another offer, or moved, fails. */

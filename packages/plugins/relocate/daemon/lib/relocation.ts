@@ -43,13 +43,19 @@ export class RelocateRefused extends Error {
 
 /** The ferrets this machine has handed to another: the one thing Relocate keeps. */
 export interface MovedLedger {
-  completed(exportId: string): Promise<CompleteResponse | undefined>;
+  completed(exportId: string): Promise<(CompleteResponse & { readonly holder?: Holder }) | undefined>;
   get(
     ferret: string,
   ): Promise<{ readonly daemonId: string; readonly ferretId: string; readonly at: Instant } | undefined>;
   record(
     ferret: string,
-    entry: { readonly daemonId: string; readonly ferretId: string; readonly at: Instant; readonly exportId: string },
+    entry: {
+      readonly daemonId: string;
+      readonly ferretId: string;
+      readonly at: Instant;
+      readonly exportId: string;
+      readonly holder: Holder;
+    },
   ): Promise<void>;
 }
 
@@ -75,7 +81,7 @@ interface OpenExport {
   /** When the export is forgotten unless another chunk is fetched; each chunk renews it, never past the transfer ceiling. */
   leaseEndsMs: number;
   readonly header: BundleHeader;
-  readonly chunks: readonly Uint8Array[];
+  chunks: readonly Uint8Array[];
   readonly createdAtMs: number;
   readonly resumeOnExpiry: boolean;
   completing?: boolean;
@@ -255,9 +261,11 @@ export class Relocation {
   async complete(exportId: string, request: CompleteRequest, holder: Holder = HOST_HOLDER): Promise<CompleteResponse> {
     const completed = await this.deps.moved.completed(exportId);
     if (completed !== undefined) {
+      if (completed.holder !== holder)
+        throw new RelocateRefused(403, 'this move belongs to another device', 'wrong_device');
       if (completed.movedTo.daemonId !== request.to.daemonId || completed.movedTo.ferretId !== request.to.ferretId)
         throw new RelocateRefused(403, 'this export was completed for another destination', 'wrong_target');
-      return completed;
+      return { ferretId: completed.ferretId, movedTo: completed.movedTo };
     }
     if (this.#releasing) throw new RelocateRefused(409, 'a move is being released', 'export_busy');
     await this.expire();
@@ -276,6 +284,7 @@ export class Relocation {
       at,
       ...(request.to.machine === undefined ? {} : { machine: request.to.machine }),
       exportId,
+      holder,
     };
     open.completing = true;
     open.handoff = true;
@@ -398,6 +407,8 @@ export class Relocation {
     const nowMs = this.deps.clock.nowMs();
     for (const [id, open] of this.#exports) {
       if (open.completing === true || nowMs < open.leaseEndsMs) continue;
+      // Keep the small handoff reservation for reconciliation, never its expired ciphertext.
+      open.chunks = [];
       if (open.handoff) {
         if (!open.warned)
           this.deps.log.warn(

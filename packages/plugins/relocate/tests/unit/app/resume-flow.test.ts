@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 import { carry, type Machine, MoveStopped, type Progress, review } from '../../../app/lib/move.ts';
 import { FERRET } from '../../support/fake-ferrets.ts';
-import { targetWorld } from '../../support/target.ts';
+import { targetWorld, type TargetOptions } from '../../support/target.ts';
 import { world } from '../../support/world.ts';
 
 /** What a dropped session throws: the generated client marks a call that died on the carrier with `carrier: true`. */
@@ -21,15 +21,17 @@ type Drop = {
   readonly route: string;
   readonly index?: number;
   readonly nth?: number;
-  readonly when: 'before' | 'after';
+  readonly when: 'before' | 'after' | 'during';
 };
 
-async function rig(options: { readonly drops?: readonly Drop[]; readonly alwaysDrop?: string } = {}) {
+async function rig(
+  options: { readonly drops?: readonly Drop[]; readonly alwaysDrop?: string; readonly target?: TargetOptions } = {},
+) {
   const a = await world();
   a.now = Date.now();
   // ~2.5 MB of new, incompressible file: the bundle is several one-megabyte chunks.
   writeFileSync(join(a.fixture.folder, 'big.bin'), randomBytes(2_500_000));
-  const b = await targetWorld({ nowMs: a.now }, a.fixture.remote);
+  const b = await targetWorld({ ...options.target, nowMs: a.now }, a.fixture.remote);
   const seen: string[] = [];
   const seenCount = new Map<string, number>();
   let holder = 'device:phone';
@@ -56,7 +58,12 @@ async function rig(options: { readonly drops?: readonly Drop[]; readonly alwaysD
         const hit = pending.find(drop => drop.route === route && drop.index === index && (drop.nth ?? 1) === nth);
         if (options.alwaysDrop !== undefined && route.includes(options.alwaysDrop)) throw dropped();
         if (hit?.when === 'before') throw dropped();
-        const result = await run(route, { ...init, holder: who() });
+        const work = run(route, { ...init, holder: who() });
+        if (hit?.when === 'during') {
+          void work.catch(() => undefined);
+          throw dropped();
+        }
+        const result = await work;
         if (hit?.when === 'after') throw dropped();
         return result;
       }) as Machine['client']['call'],
@@ -87,6 +94,7 @@ async function rig(options: { readonly drops?: readonly Drop[]; readonly alwaysD
         await b.importer.receive(params.offerId, Number(params.index), Buffer.from(body.chunk, 'base64url'), who);
         return { index: Number(params.index) };
       }
+      if (route.endsWith('/outcome')) return b.importer.outcome(params.offerId, who);
       if (route.endsWith('/import')) return await b.importer.import(params.offerId, body, who);
       if (route.endsWith('/start')) return {};
       throw new Error(`unexpected target route ${route}`);
@@ -112,6 +120,75 @@ async function rig(options: { readonly drops?: readonly Drop[]; readonly alwaysD
 }
 
 describe('a carried move picks up from the last good chunk', () => {
+  test('a drop DURING import polls pending without replaying POST, then completes the original handoff', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(done => {
+      release = done;
+    });
+    const r = await rig({
+      drops: [{ route: 'POST /v1/relocate/offers/:offerId/import', when: 'during' }],
+      target: {
+        wrapCheckout: real => ({
+          ...real,
+          finish: async repo => {
+            await gate;
+            await real.finish(repo);
+          },
+        }),
+      },
+    });
+    let polls = 0;
+    const moved = await carry(FERRET, r.source, r.target, r.reviewed, {
+      resume: {
+        attempts: 100,
+        wait: async () => {
+          polls += 1;
+          if (polls === 3) release();
+          await new Promise(done => setTimeout(done, 10));
+        },
+      },
+    });
+    expect(moved.stub).toBe('marked');
+    expect(polls).toBeGreaterThanOrEqual(3);
+    expect(r.seen.filter(line => line.includes('POST offers/:offerId/import'))).toHaveLength(1);
+    expect(r.b.started).toHaveLength(1);
+    expect(r.a.movedLedger.size).toBe(1);
+  });
+
+  test('restart after commit loses the receipt safely: A remains held, B stopped, neither is started again', async () => {
+    const r = await rig({ drops: [{ route: 'POST /v1/relocate/offers/:offerId/import', when: 'after' }] });
+    const restarted = await targetWorld({ nowMs: r.a.now }, r.a.fixture.remote);
+    const original = r.target.client.call;
+    const to: Machine = {
+      ...r.target,
+      client: {
+        call: (async (route: string, init: any) =>
+          route.endsWith('/outcome')
+            ? restarted.importer.outcome(init.params.offerId, 'device:phone')
+            : await original(route as never, init)) as Machine['client']['call'],
+      },
+    };
+    await expect(carry(FERRET, r.source, to, r.reviewed, { resume: instant })).rejects.toBeInstanceOf(MoveStopped);
+    expect(r.a.movedLedger.size).toBe(0);
+    expect(await r.a.relocation.held(FERRET)).toMatchObject({ held: true });
+    expect(r.a.ferrets.calls).not.toContain('resume');
+    expect(r.b.started).toHaveLength(1);
+    expect(r.b.started[0]?.relocated?.pending).toBe(true);
+    expect(r.seen.filter(line => line.includes('POST imports/:ferretId/start'))).toHaveLength(0);
+  });
+
+  for (const when of ['before', 'after'] as const)
+    test(`a lost import ${when} commit is reconciled before fencing A and starting B`, async () => {
+      const r = await rig({ drops: [{ route: 'POST /v1/relocate/offers/:offerId/import', when }] });
+      const moved = await r.go();
+      expect(moved.stub).toBe('marked');
+      expect(r.b.started).toHaveLength(1);
+      expect(r.a.movedLedger.size).toBe(1);
+      expect(r.seen.filter(line => line.includes('GET offers/:offerId/outcome'))).toHaveLength(1);
+      expect(r.seen.filter(line => line.includes('POST imports/:ferretId/start'))).toHaveLength(1);
+      expect(r.a.ferrets.calls.filter(call => call === 'resume')).toHaveLength(0);
+    });
+
   test('a session that drops before a chunk reaches the target: that chunk is carried again, none before it', async () => {
     const r = await rig({
       drops: [{ route: 'PUT /v1/relocate/offers/:offerId/chunks/:index', index: 1, when: 'before' }],

@@ -252,6 +252,7 @@ export const MovedDocumentSchema = z.strictObject({
       at: InstantSchema,
       machine: z.string().min(1).max(256).optional(),
       exportId: z.string().optional(),
+      holder: z.string().optional(),
     }),
   ),
 });
@@ -362,6 +363,14 @@ export const ImportResponseSchema = z.strictObject({
     .optional(),
 });
 export type ImportResponse = z.infer<typeof ImportResponseSchema>;
+
+/** A lookup never imports again: pending waits, not-started alone permits retry, imported carries the original receipt. */
+export const ImportOutcomeSchema = z.discriminatedUnion('state', [
+  z.strictObject({ state: z.literal('not-started') }),
+  z.strictObject({ state: z.literal('pending') }),
+  z.strictObject({ state: z.literal('imported'), received: ImportResponseSchema }),
+]);
+export type ImportOutcome = z.infer<typeof ImportOutcomeSchema>;
 
 /** `state/relocate/received.json`: the ferrets this machine took from another, so each says where it came from. */
 export const ReceivedDocumentSchema = z.strictObject({

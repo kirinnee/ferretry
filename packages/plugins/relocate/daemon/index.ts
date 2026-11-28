@@ -54,7 +54,11 @@ export default implementDaemon(manifest, {
         const found = Object.entries(read.value?.moved ?? {}).find(([, entry]) => entry.exportId === exportId);
         if (found === undefined) return undefined;
         const [ferretId, entry] = found;
-        return { ferretId, movedTo: { daemonId: entry.daemonId, ferretId: entry.ferretId, at: entry.at } };
+        return {
+          ferretId,
+          holder: entry.holder,
+          movedTo: { daemonId: entry.daemonId, ferretId: entry.ferretId, at: entry.at },
+        };
       },
       get: async ferret => {
         const read = await kernel.state.read(MOVED_STATE);
@@ -129,6 +133,7 @@ export default implementDaemon(manifest, {
     const cancelExpiry = kernel.clock.every(milliseconds(1_000), () => {
       void relocation.expire();
       offers.expire();
+      importer.expire();
     });
     kernel.lifecycle.onStop(cancelExpiry);
 
@@ -281,6 +286,14 @@ export default implementDaemon(manifest, {
         const body = ImportRequestSchema.safeParse(await readJson(call));
         if (!body.success) throw new ApiError(400, 'import takes the header the source sealed with', 'bad_request');
         return jsonResponse(await importer.import(param(call, 'offerId'), body.data, holderOf(call)).catch(refused));
+      },
+      'GET /v1/relocate/offers/:offerId/outcome': async (call: CallContext) => {
+        mayReadTree(call);
+        try {
+          return jsonResponse(importer.outcome(param(call, 'offerId'), holderOf(call)));
+        } catch (error) {
+          return refused(error);
+        }
       },
       'POST /v1/relocate/imports/:ferretId/start': async (call: CallContext) => {
         mayReadTree(call);

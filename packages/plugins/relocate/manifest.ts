@@ -146,6 +146,14 @@ export default definePlugin({
         audit: { record: RELOCATE_AUDIT.imported },
         guard: { none: 'a header and a folder; every hash is verified before anything is written' },
       }),
+      route('GET /v1/relocate/offers/:offerId/outcome', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: { skip: 'reads the original import receipt after a lost carrier answer; changes nothing' },
+        guard: { none: 'only the same device may read the outcome and original receipt; no key or file content' },
+      }),
       route('POST /v1/relocate/imports/:ferretId/start', {
         minimum: 'operator',
         caller: 'person',

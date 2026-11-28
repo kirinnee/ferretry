@@ -162,15 +162,21 @@ export class OfferBook {
     } catch (error) {
       throw new OfferError(400, wordsOf(error, 'the header could not be checked'), 'bundle_refused');
     }
-    if (request.header.chunks > MAX_CHUNKS)
-      throw new OfferError(400, 'that is more chunks than a move can have', 'chunk_index');
-    // The key was derived across an await: the offer may have been cancelled or spent meanwhile.
-    const again = this.#find(offerId, holder);
-    if (again.transfer !== undefined) return this.begin(offerId, request, holder);
-    const now = this.deps.clock.nowMs();
-    again.transfer = { header: request.header, sourceDaemonId: request.sourceDaemonId, key, startedAtMs: now };
-    again.expiresAtMs = this.#lease(again.transfer, now);
-    return this.#status(again);
+    let retained = false;
+    try {
+      if (request.header.chunks > MAX_CHUNKS)
+        throw new OfferError(400, 'that is more chunks than a move can have', 'chunk_index');
+      // The key was derived across an await: the offer may have been cancelled, spent or bound meanwhile.
+      const again = this.#find(offerId, holder);
+      if (again.transfer !== undefined) return await this.begin(offerId, request, holder);
+      const now = this.deps.clock.nowMs();
+      again.transfer = { header: request.header, sourceDaemonId: request.sourceDaemonId, key, startedAtMs: now };
+      retained = true;
+      again.expiresAtMs = this.#lease(again.transfer, now);
+      return this.#status(again);
+    } finally {
+      if (!retained) key.fill(0);
+    }
   }
 
   /** The indices of the good chunks held, so an interrupted carrier resumes at the first gap. Does not renew the lease. */

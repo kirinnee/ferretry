@@ -11,6 +11,7 @@ import type {
   BeginRequest,
   ImportRequest,
   ImportResponse,
+  ImportOutcome,
   Needs,
   RelocateOffer,
   TargetPreflightRequest,
@@ -24,6 +25,7 @@ import { HOST_HOLDER, type Holder, type OfferBook, sameHeader } from './offer.ts
 import { BundleRefused, type OpenedBundle, openBundle } from './open-bundle.ts';
 import { RelocateRefused } from './relocation.ts';
 import { OfferError } from './offer.ts';
+import { ImportOutcomes } from './import-outcomes.ts';
 
 /** The ferrets this machine took from another: where each came from. The one thing the target keeps. */
 interface ReceivedLedger {
@@ -97,8 +99,23 @@ const sentence = (error: unknown, fallback: string): string =>
  */
 export class Importer {
   #busy = false;
+  readonly #outcomes: ImportOutcomes;
 
-  constructor(private readonly deps: ImporterDeps) {}
+  constructor(private readonly deps: ImporterDeps) {
+    this.#outcomes = new ImportOutcomes(() => Date.parse(deps.clock.now()));
+  }
+
+  expire(): void {
+    this.#outcomes.expire();
+  }
+
+  outcome(offerId: string, holder: Holder = HOST_HOLDER): ImportOutcome {
+    const found = this.#outcomes.get(offerId, holder);
+    if (found !== undefined) return found;
+    // Unknown/spent (including after restart) is NEVER permission to import again.
+    this.#guarded(() => this.deps.offers.check(offerId, holder));
+    return { state: 'not-started' };
+  }
 
   /** What this machine can take: nothing is written and the offer is not spent. */
   async preflight(
@@ -141,12 +158,15 @@ export class Importer {
     if (this.#busy) throw new RelocateRefused(409, 'another move is being received on this machine', 'import_busy');
     this.#busy = true;
     try {
-      // From here the offer is spent, whatever happens next: one offer opens one bundle.
-      const spent = this.#guarded(() => this.deps.offers.take(offerId, holder));
-      if (spent.header !== undefined && !sameHeader(spent.header, request.header))
-        throw new RelocateRefused(400, 'this is not the transfer the chunks were sent for', 'bundle_refused');
-      const bundle = await this.#open(spent, request);
-      return await this.#receive(bundle, request);
+      this.#guarded(() => this.deps.offers.check(offerId, holder));
+      return await this.#outcomes.run(offerId, holder, async () => {
+        // From here the offer is spent, whatever happens next: one offer opens one bundle.
+        const spent = this.#guarded(() => this.deps.offers.take(offerId, holder));
+        if (spent.header !== undefined && !sameHeader(spent.header, request.header))
+          throw new RelocateRefused(400, 'this is not the transfer the chunks were sent for', 'bundle_refused');
+        const bundle = await this.#open(spent, request);
+        return await this.#receive(bundle, request);
+      });
     } finally {
       this.#busy = false;
     }

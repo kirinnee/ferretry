@@ -10,6 +10,7 @@ import { fakeFerrets, fakeSource } from '../support/fake-ferrets.ts';
 const ROUTES = [
   ['POST', (id: string) => `/v1/relocate/offers/${id}/begin`, {}],
   ['GET', (id: string) => `/v1/relocate/offers/${id}/chunks`, undefined],
+  ['GET', (id: string) => `/v1/relocate/offers/${id}/outcome`, undefined],
   ['POST', (id: string) => `/v1/relocate/offers/${id}/cancel`, undefined],
 ] as const;
 

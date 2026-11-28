@@ -270,7 +270,7 @@ export function MoveMachine({
                     {state === 'done' ? (
                       <Check aria-hidden="true" size={14} />
                     ) : state === 'now' ? (
-                      <Spinner size={14} />
+                      <Spinner className="[--spinner-parts:none] [--spinner-ring:inline]" size={14} />
                     ) : (
                       <Circle aria-hidden="true" size={14} />
                     )}
@@ -290,8 +290,8 @@ export function MoveMachine({
                 <span className="text-muted">
                   {phase.progress.chunk === undefined
                     ? ''
-                    : `${String(phase.progress.chunk.done)} of ${String(phase.progress.chunk.of)} chunks are already across and will not be sent again. `}
-                  Try {phase.progress.resuming.attempt} of {phase.progress.resuming.of}.
+                    : `${String(phase.progress.chunk.done)} of ${String(phase.progress.chunk.of)} chunks ${phase.progress.chunk.done === 1 ? 'is' : 'are'} already across and will not be sent again. `}
+                  Reconnecting…
                 </span>
               </p>
             )}
