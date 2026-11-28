@@ -1,4 +1,5 @@
 import { BrowserIdentityKeySchema, type BrowserStateView, DEFAULT_BROWSER_IDENTITY } from '../../contract/index.ts';
+import type { PageLifetime } from './lifetime.ts';
 import type {
   BrowserAction,
   BrowserActionResult,
@@ -464,4 +465,3 @@ interface Screen {
   readonly caller: string;
   moving: Promise<void>;
 }
-import type { PageLifetime } from './lifetime.ts';

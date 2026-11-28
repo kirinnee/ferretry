@@ -3,6 +3,7 @@
 import { dirname, resolve } from 'node:path';
 import { type Check, type Finding, runMain } from '../gen/lib/check.ts';
 import type { Area, ImportEdge } from '../gen/lib/imports.ts';
+import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
 
 /** The packages whose tests drive Onboarding's real setup flow (see the second exemption in `refusal`). */
 const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
@@ -280,6 +281,7 @@ export function refusal(edge: ImportEdge): string | undefined {
   )
     return undefined;
 
+  if (copilotDeliveryExemption(edge)) return undefined; // the eleventh exemption, named in its own file
   // Another package.
   switch (to) {
     case 'kernel-contract':
