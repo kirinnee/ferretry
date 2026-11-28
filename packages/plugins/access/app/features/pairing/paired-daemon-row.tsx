@@ -1,5 +1,5 @@
 import { Check, ChevronRight, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { describeListedDaemon } from '@ferretry/plugin-connections/contract';
 import type { DaemonConnectionRecord, DaemonId } from '../../shell-pairing.ts';
 import { ConfirmStrip } from '../settings/access-kit.tsx';
@@ -16,10 +16,37 @@ interface PairedDaemonRowProps {
  *
  * FORGETTING ASKS FIRST. It deletes this browser's key for that machine, and the only way back is to pair again, so the
  * trash button opens a confirm step that names the machine, with Cancel focused. Only the step's own Forget button calls
- * `onRemove`. A list row never claims a path: it names the daemon, and shows its address only when that is not loopback.
+ * `onRemove`. Cancel and Escape close the step, keep the machine, and give focus back to that machine's trash button.
+ * A list row never claims a path: it names the daemon, and shows its address only when that is not loopback.
  */
 export function PairedDaemonRow({ connection, selected, onSelect, onRemove }: PairedDaemonRowProps) {
   const [confirming, setConfirming] = useState(false);
+  const forget = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
+  // The trash button is disabled while the step is open, so focus can only go back once the step has closed.
+  useEffect(() => {
+    if (confirming || !returnFocus.current) return;
+    returnFocus.current = false;
+    forget.current?.focus();
+  }, [confirming]);
+  const close = useCallback(() => {
+    returnFocus.current = true;
+    setConfirming(false);
+  }, []);
+  // Escape anywhere in the open step is "Cancel". Listened for on the step itself, and stopped there, so a dialog or sheet
+  // around this list does not also close on the same press.
+  const step = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = step.current;
+    if (!confirming || element === null) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      close();
+    };
+    element.addEventListener('keydown', onKeyDown);
+    return () => element.removeEventListener('keydown', onKeyDown);
+  }, [confirming, close]);
   const listed = describeListedDaemon({ address: connection.baseUrl, name: connection.daemonName });
   const name = listed.title;
   return (
@@ -46,7 +73,8 @@ export function PairedDaemonRow({ connection, selected, onSelect, onRemove }: Pa
       </button>
       <button
         type="button"
-        className="min-h-[44px] shrink-0 rounded-control px-2 text-ui font-semibold text-warn hover:bg-warn-bg focus-visible:outline-focus focus-visible:outline-offset-focus"
+        className="min-h-[44px] min-w-[44px] shrink-0 rounded-control px-2 text-ui font-semibold text-warn hover:bg-warn-bg focus-visible:outline-focus focus-visible:outline-offset-focus"
+        ref={forget}
         aria-label={`Forget ${name}`}
         aria-expanded={confirming}
         disabled={confirming}
@@ -56,13 +84,13 @@ export function PairedDaemonRow({ connection, selected, onSelect, onRemove }: Pa
         <span className="sr-only">Forget</span>
       </button>
       {confirming && (
-        <div className="w-full basis-full">
+        <div className="w-full basis-full" ref={step}>
           <ConfirmStrip
             question={`Forget ${name}?`}
             consequence="This browser stops using it and loses its key. To use it again, pair it again."
             confirmLabel="Forget"
             onConfirm={() => onRemove(connection.daemonId)}
-            onCancel={() => setConfirming(false)}
+            onCancel={close}
           />
         </div>
       )}
