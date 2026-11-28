@@ -169,9 +169,9 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
     ferret: details.ferret,
     blocking: true,
   };
-  const draftFor = (attempt: number): AskDraft => ({
+  const draftFor = (attempt: number, base: EntryId = entry.data): AskDraft => ({
     ...draft,
-    entry: EntryIdSchema.parse(attempt === 0 ? entry.data : `${entry.data}-r${attempt}`),
+    entry: EntryIdSchema.parse(attempt === 0 ? base : `${base}-r${attempt}`),
   });
   try {
     const decisions = new Map(await ledger.decisions());
@@ -185,7 +185,7 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
     // Learn answers BEFORE selecting a price: an unused lower-price approval must survive archival too.
     const all = await asks.answers({ source: SOURCE });
     for (const answer of all) {
-      if (answer.ferret !== details.ferret || !answer.entry.startsWith(prefix)) continue;
+      if (!answer.entry.startsWith(prefix)) continue;
       const parsed = /^(\d+)(?:-r(\d+))?$/u.exec(answer.entry.slice(prefix.length));
       if (parsed === null) continue;
       const base = EntryIdSchema.parse(prefix + parsed[1]);
@@ -193,17 +193,21 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
       const known = knownAt(base);
       // Once renewed, only the successor can authorize the call; late answers to its predecessor do not.
       if (attempt !== (known?.attempt ?? 0)) continue;
+      // A daemon ask about a child lands on its lineage home. Match BOTH parts of the returned
+      // ref, never the requester or the entry alone: another board can contain the same entry/id.
+      const landed = known?.ask ?? (await asks.raise(draftFor(attempt, base)));
+      if (answer.ferret !== landed.ferret || answer.ask !== landed.id) continue;
       await remember({
         ferret: details.ferret,
         entry: base,
         attempt,
+        ask: landed,
         decision: answer.effect === 'approve' ? 'approved' : 'declined',
       });
     }
     const current = knownAt(entry.data);
     if (current?.decision === 'declined') return { kind: 'declined' };
-    if (current?.decision === 'closed')
-      return { kind: 'closed', ask: (await asks.raise(draftFor(current.attempt))).id, why: current.why ?? 'unknown' };
+    if (current?.decision === 'closed') return { kind: 'closed', ask: current.ask!.id, why: current.why ?? 'unknown' };
     const covered = [...decisions.values()].some(
       record =>
         record.decision === 'approved' &&
@@ -213,7 +217,8 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
     );
     if (covered) return { kind: 'approved' };
     const attempt = current?.attempt ?? 0;
-    const raised = await asks.raise(draftFor(attempt));
+    const raised = current?.ask ?? (await asks.raise(draftFor(attempt)));
+    if (current?.decision === 'pending' && current.ask === undefined) await remember({ ...current, ask: raised });
     const now = await asks.get(raised);
     if (now === undefined) {
       // `get` also returns undefined on a failed read. Only an explicit, successful board read can
@@ -243,7 +248,7 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
       };
     const why = now?.closedAs ?? (now === undefined ? 'gone' : 'unknown');
     if (why === 'dismissed' || why === 'answered' || why === 'unknown') {
-      await remember({ ferret: details.ferret, entry: entry.data, attempt, decision: 'closed', why });
+      await remember({ ferret: details.ferret, entry: entry.data, attempt, ask: raised, decision: 'closed', why });
       return { kind: 'closed', ask: raised.id, why };
     }
     const successor: SpendDecision = {
@@ -251,11 +256,13 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
       entry: entry.data,
       attempt: attempt + 1,
       decision: 'pending',
+      predecessor: raised,
       why,
     };
     // Write the deterministic successor name BEFORE raising it: a crash/retry still raises the same ask.
     await remember(successor);
     const fresh = await asks.raise(draftFor(successor.attempt));
+    await remember({ ...successor, ask: fresh });
     return { kind: 'renewed', ask: fresh.id, why };
   } catch (error) {
     return {

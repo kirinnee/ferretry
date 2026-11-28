@@ -271,12 +271,16 @@ export function refusal(edge: ImportEdge): string | undefined {
   )
     return undefined;
 
-  // V-B35: only this Create regression uses the real Asks adapter and its service fixture to prove archival.
+  // V-B35: named Create regressions use the real Asks adapter, archival fixture and lineage service.
   if (
     edge.fromPkg.id === 'create' &&
-    edge.from === resolve(edge.fromPkg.dir, 'tests/unit/spend-renewal.test.ts') &&
     toPkg.id === 'asks' &&
-    /\/asks\/(daemon\/adapters\/asks-port|tests\/unit\/daemon\/routes\/support)\.ts$/u.test(edge.specifier)
+    ((edge.from === resolve(edge.fromPkg.dir, 'tests/unit/spend-renewal.test.ts') &&
+      /\/asks\/(daemon\/adapters\/asks-port|tests\/unit\/daemon\/routes\/support)\.ts$/u.test(edge.specifier)) ||
+      (edge.from === resolve(edge.fromPkg.dir, 'tests/unit/spend-subferret.test.ts') &&
+        /\/asks\/(daemon\/adapters\/asks-port|daemon\/lib\/agenda\/index|tests\/unit\/daemon\/routes\/support)\.ts$/u.test(
+          edge.specifier,
+        )))
   )
     return undefined;
 
