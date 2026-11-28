@@ -243,6 +243,24 @@ describe('a carried move picks up from the last good chunk', () => {
 });
 
 describe('a move that cannot be carried is given up cleanly', () => {
+  test('exhausting outcome reconnects leaves A held and the committed B copy stopped, without another import or start', async () => {
+    const r = await rig({
+      drops: [{ route: 'POST /v1/relocate/offers/:offerId/import', when: 'after' }],
+      alwaysDrop: '/outcome',
+    });
+    await expect(r.go()).rejects.toThrow('the import outcome could not be confirmed');
+    expect(r.progress.filter(step => step.step === 'receiving' && step.resuming !== undefined)).toHaveLength(
+      instant.attempts,
+    );
+    expect(r.seen.filter(line => line.includes('POST offers/:offerId/import'))).toHaveLength(1);
+    expect(r.seen.filter(line => line.includes('POST imports/:ferretId/start'))).toHaveLength(0);
+    expect(r.b.started).toHaveLength(1);
+    expect(r.b.started[0]?.relocated?.pending).toBe(true);
+    expect(r.a.movedLedger.size).toBe(0);
+    expect(await r.a.relocation.held(FERRET)).toMatchObject({ held: true });
+    expect(r.a.ferrets.calls).not.toContain('resume');
+  });
+
   test('when the carrier never comes back, the move stops, the target forgets its key and chunks, and A stays held for release', async () => {
     const gone = await rig({ alwaysDrop: 'chunks/:index' });
     await expect(gone.go()).rejects.toBeInstanceOf(MoveStopped);
