@@ -254,6 +254,35 @@ async function states(width: number, scheme: string, style: string): Promise<voi
       'Turns and attachments could not be restored.',
     );
 
+    // The carrier drops after chunk 0: the dialog says so, how many chunks are already across, and which try it is on.
+    const resuming = await open('&resume=1');
+    await resuming.click('text=Check what would move');
+    await resuming.click('text=Move to Laptop');
+    await resuming.waitForSelector('[data-move-resuming]');
+    const waiting = (await resuming.textContent('[data-move-resuming]')) ?? '';
+    expect(waiting).toContain('The connection dropped');
+    expect(waiting).toContain('1 of 3 chunks is already across and will not be sent again');
+    expect(waiting).toContain('Reconnecting…');
+    expect(waiting).not.toContain('Try 1 of 40');
+    expect(await resuming.textContent('[data-step="carrying"]')).toContain('(1 of 3)');
+    expect(
+      await resuming
+        .locator('[data-step="carrying"] .fy-spinner-ring')
+        .evaluate(node => getComputedStyle(node).display),
+    ).not.toBe('none');
+    expect(
+      await resuming.locator('[data-step="carrying"] .fy-spinner__p1').evaluate(node => getComputedStyle(node).display),
+    ).toBe('none');
+    expect(await resuming.locator('[role="progressbar"]').getAttribute('aria-valuenow')).toBe('1');
+    await settle(resuming, 'resuming');
+    const back = await open('&resume=2');
+    await back.click('text=Check what would move');
+    await back.click('text=Move to Laptop');
+    await back.waitForSelector('[data-move-resuming]');
+    await back.waitForFunction(() => (window as unknown as { finishMove: () => boolean }).finishMove());
+    await back.waitForSelector('[data-move-step="done"]');
+    expect(await back.locator('[data-move-resuming]').count()).toBe(0);
+
     const refused = await open('&refuse=1');
     await refused.click('text=Check what would move');
     await refused.waitForSelector('[data-move-refusals]');
@@ -313,7 +342,7 @@ describe('recovery from real Actions', () => {
                 );
                 const misses = await roundSafeMisses(tab);
                 expect(misses.length, describeRoundMisses(misses)).toBe(0);
-                if (shotsDir !== '')
+                if (shotsDir !== '' && shotStates.size === 0)
                   await tab.screenshot({ path: join(shotsDir, `${width}-${scheme}-${style}-${state}.png`) });
               };
               await shot(`${variant}-menu`);

@@ -71,8 +71,11 @@ describe('the built-in model catalogs', () => {
 
       // Assert — a catalog, and a half of it for every CLI the preset drives
       should(catalog).not.be.undefined();
-      for (const harness of presetHarnesses(preset as NonNullable<typeof preset>)) {
-        const half = catalog?.[harness] as CatalogHalf;
+      // The Copilot token preset is stored under a stored harness word Logins already has, but it drives Copilot: its half is `copilot`.
+      const halves: readonly string[] =
+        preset?.catalog === 'github-copilot' ? ['copilot'] : presetHarnesses(preset as NonNullable<typeof preset>);
+      for (const harness of halves) {
+        const half = (catalog as unknown as Record<string, CatalogHalf | undefined>)[harness] as CatalogHalf;
         should(half).not.be.undefined();
         should(half.models.length).be.above(0);
         should(half.models.filter(entry => entry.default)).have.length(1);

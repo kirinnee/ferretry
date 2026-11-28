@@ -61,8 +61,16 @@ const CREDENTIAL_CUE = new RegExp(
 export const hasCredentialCue = (text: string): boolean =>
   CREDENTIAL_CUE.test(text) || CREDENTIAL_CUE.test(matchViewOf(text).plain);
 
-/** The marks a vault leaves where a value was (`[redacted]`, `[redacted:NAME]`, `${secret:NAME}`): never words of a title. */
+/** The marks a vault leaves where a value was (`[redacted]`, `[redacted:NAME]`, `${secret:NAME}`), WHOLE, never words of a title. */
 const MASK_MARKS = /\[redacted(?::[^\]\s]*)?\]|\$\{secret:[^}\s]*\}/giu;
+
+/**
+ * The marks of a value the daemon just typed or copied, EXACTLY as the Vault writes them (`ephemeral-values.ts`): `[redacted:input <label>]`
+ * (the label is the agenda item, `!A7`, or a field's own words, so it may hold spaces but never a bracket or a line break) and a secure
+ * copy's `[sealed:<name>]` (a COPY_NAME: lowercase, so `[sealed:PACKAGING]` is not one). Case-sensitive on purpose: only the canonical
+ * mark goes, and an unclosed `[redacted:input` or a `[` before the closing bracket is ordinary text.
+ */
+const INPUT_MARKS = /\[redacted:input [^\][\n]+\]|\[sealed:[a-z][a-z0-9_-]{0,39}\]/gu;
 
 /** A private key or certificate block, from its BEGIN line to its END line, or to the end of the text when the END was cut off. */
 const KEY_BLOCK =
@@ -233,7 +241,9 @@ export function maskText(text: string, scrub: ScrubText, hole = ' '): string {
     source = rescrubbed;
     view = matchViewOf(source);
   }
-  return blank(source, view, credentialSpans(view.plain), hole).replaceAll(MASK_MARKS, hole);
+  return blank(source, view, credentialSpans(view.plain), hole)
+    .replaceAll(MASK_MARKS, hole)
+    .replaceAll(INPUT_MARKS, hole);
 }
 
 const NO_SCRUB: ScrubText = text => text;

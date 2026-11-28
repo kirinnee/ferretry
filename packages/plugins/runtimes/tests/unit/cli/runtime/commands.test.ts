@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import { instantFromEpochMs } from '@ferretry/std';
 import should from 'should';
 import { renderRuntime, renderRuntimeList } from '../../../../cli/lib/runtime/render.ts';
-import { fakeWorld, runtime, runVerb, stack } from '../fleet/account-fakes.ts';
+import { fakeWorld, machine, runtime, runVerb, stack } from '../fleet/account-fakes.ts';
 
 const agent = runtime({
   name: 'claude-agent',
@@ -116,6 +116,31 @@ describe('runtime verbs', () => {
     const plain = fakeWorld();
     await runVerb(plain, 'runtime add', ['x'], { login: 'c', profile: 'p' });
     should(plain.gateway.called('stage')[0]?.args[0]).match({ create: true, namedByOwner: true });
+  });
+
+  it('should add a runtime of a tool the machine says signs in on the machine itself with no login, and only that tool', async () => {
+    const tools = [
+      { harness: 'claude-code', label: 'Claude Code', installed: true },
+      { harness: 'antigravity', label: 'Antigravity', installed: true, signIn: 'machine' as const },
+    ];
+    const world = fakeWorld({ gateway: { machine: () => machine({ tools }) } });
+    await runVerb(world, 'runtime add', ['agy'], { harness: 'antigravity', profile: 'plain' });
+    should(world.gateway.called('stage')[0]?.args[0]).eql({
+      kind: 'runtime.put',
+      name: 'agy',
+      credential: 'antigravity',
+      harness: 'antigravity',
+      profile: 'plain',
+      create: true,
+      namedByOwner: true,
+    });
+    // Data-driven: a tool the machine does not mark still needs its login, whatever its name.
+    const other = fakeWorld({ gateway: { machine: () => machine({ tools }) } });
+    await should(runVerb(other, 'runtime add', ['x'], { harness: 'claude-code', profile: 'p' })).be.rejectedWith(
+      /--login/,
+    );
+    await should(runVerb(other, 'runtime add', ['x'], { harness: 'nope', profile: 'p' })).be.rejectedWith(/--login/);
+    should(other.gateway.called('stage')).be.empty();
   });
 
   it('should refuse an add that does not say which login and profile', async () => {

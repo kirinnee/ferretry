@@ -247,6 +247,16 @@
         "react-test-renderer": "^19.0.0",
       },
     },
+    "packages/plugins/antigravity": {
+      "name": "@ferretry/plugin-antigravity",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "zod": "4.4.3",
+      },
+    },
     "packages/plugins/board": {
       "name": "@ferretry/plugin-board",
       "version": "5.0.0",
@@ -460,6 +470,17 @@
         "@types/react-dom": "^19.0.0",
         "@types/react-test-renderer": "^19.0.0",
         "react-test-renderer": "^19.0.0",
+      },
+    },
+    "packages/plugins/copilot": {
+      "name": "@ferretry/plugin-copilot",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-logins": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "zod": "4.4.3",
       },
     },
     "packages/plugins/create": {
@@ -1048,6 +1069,8 @@
 
     "@ferretry/plugin-agenda": ["@ferretry/plugin-agenda@workspace:packages/plugins/agenda"],
 
+    "@ferretry/plugin-antigravity": ["@ferretry/plugin-antigravity@workspace:packages/plugins/antigravity"],
+
     "@ferretry/plugin-board": ["@ferretry/plugin-board@workspace:packages/plugins/board"],
 
     "@ferretry/plugin-browsers": ["@ferretry/plugin-browsers@workspace:packages/plugins/browsers"],
@@ -1063,6 +1086,8 @@
     "@ferretry/plugin-connector": ["@ferretry/plugin-connector@workspace:packages/plugins/connector"],
 
     "@ferretry/plugin-conversation": ["@ferretry/plugin-conversation@workspace:packages/plugins/conversation"],
+
+    "@ferretry/plugin-copilot": ["@ferretry/plugin-copilot@workspace:packages/plugins/copilot"],
 
     "@ferretry/plugin-create": ["@ferretry/plugin-create@workspace:packages/plugins/create"],
 

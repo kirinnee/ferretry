@@ -249,3 +249,29 @@ describe("the list is the registry's", () => {
       }
     });
 });
+
+describe('Google Antigravity is a real row once its harness is installed', () => {
+  for (const variant of VARIANTS)
+    it(`replaces the Coming placeholder with a pickable row, unticked, after Claude Code, ${variant.name}`, async () => {
+      const { tab, problems, close } = await open(variant, '&agy=1');
+      try {
+        const rows = await measure(tab);
+        expect(rows.rows.map(row => row.row)).toEqual(['claude-code', 'antigravity', 'codex', 'others']);
+        expect(rows.rows.filter(row => row.checked).map(row => row.row)).toEqual(['claude-code']);
+        expect(rows.rows.find(row => row.row === 'antigravity')?.disabled).toBe(false);
+        expect(await tab.locator('[data-agent-row="antigravity"]').textContent()).toContain('Google Antigravity');
+        expect(await tab.locator('[data-agent-coming]').count()).toBe(0);
+        expect(rows.overflow).toBeLessThanOrEqual(0);
+        for (const row of rows.rows) expect(row.height, `${row.row} is a 44px target`).toBeGreaterThanOrEqual(44);
+        await tab.locator('[data-agent-row="antigravity"] > label').click();
+        expect((await measure(tab)).rows.filter(row => row.checked).map(row => row.row)).toEqual([
+          'claude-code',
+          'antigravity',
+        ]);
+        await shot(tab, variant, 'antigravity-picker');
+        expect(problems).toEqual([]);
+      } finally {
+        await close();
+      }
+    });
+});

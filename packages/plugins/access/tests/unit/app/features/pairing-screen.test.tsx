@@ -149,7 +149,40 @@ describe('PairingScreen with daemons already paired', () => {
     await interact(() => (chosen as HTMLButtonElement).click());
     await interact(() => (forget as HTMLButtonElement).click());
     expect(selected).toEqual(['alpha']);
+    // One press only asks: nothing is forgotten until the confirm step's own Forget is pressed.
+    expect(removed).toEqual([]);
+    await interact(() =>
+      buttonNamed(must(screen.container.querySelector('fieldset'), 'the confirm step'), 'Forget').click(),
+    );
     expect(removed).toEqual(['beta']);
+    await screen.unmount();
+  });
+
+  it('asks before forgetting a machine: it names the machine, focuses Cancel, and Cancel keeps it', async () => {
+    const removed: string[] = [];
+    const screen = await screenWith({
+      connections: records,
+      selectedDaemonId: alpha.daemonId,
+      onRemove: id => removed.push(id),
+    });
+    expect(screen.container.querySelector('fieldset')).toBeNull();
+
+    await interact(() =>
+      must(
+        screen.container.querySelector<HTMLButtonElement>('button[aria-label="Forget beta-host"]'),
+        'forget',
+      ).click(),
+    );
+    const strip = must(screen.container.querySelector('fieldset'), 'the confirm step');
+    expect(strip.getAttribute('aria-label')).toBe('Forget beta-host?');
+    expect(strip.textContent).toContain('beta-host');
+    expect(document.activeElement).toBe(buttonNamed(strip, 'Cancel'));
+    expect(removed).toEqual([]);
+
+    await interact(() => buttonNamed(strip, 'Cancel').click());
+    expect(screen.container.querySelector('fieldset')).toBeNull();
+    expect(removed).toEqual([]);
+    expect(screen.container.textContent).toContain('beta-host');
     await screen.unmount();
   });
 });

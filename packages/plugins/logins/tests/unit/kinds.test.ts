@@ -77,7 +77,7 @@ describe('the five login kinds', () => {
         ALIBABA_CODING_PLAN_API_KEY: '${secret:FIXTURE_QWEN_KEY}',
       });
       expect(await kinds.endpoint.env('qwen', 'claude-code')).toEqual(env);
-      expect(await kinds.endpoint.env('qwen', 'codex')).toEqual(env);
+      await expect(kinds.endpoint.env('qwen', 'codex')).rejects.toThrow('cannot be spent');
     } finally {
       files.delete('qwen');
     }

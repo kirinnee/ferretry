@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { randomBytes } from 'node:crypto';
 import { mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -176,6 +177,8 @@ beforeAll(async () => {
   a = await machine('a');
   b = await machine('b');
   fixture = makeRepository();
+  // New, incompressible bulk: the sealed bundle is several one-megabyte chunks, so a transfer can be interrupted between them.
+  await writeFile(path.join(fixture.folder, 'bulk.dat'), randomBytes(2_500_000));
 
   // A: a stopped Claude Code ferret in the fixture's working tree, its conversation in A's own history pool, its turns.
   const folder = fixture.folder;
@@ -308,16 +311,41 @@ describe('a move between two real daemons (SIT)', () => {
     expect(sealed.status, JSON.stringify(sealed.json)).toBe(200);
     const exported = ExportResponseSchema.parse(sealed.json);
     expect(exported.header.targetDaemonId).toBe(b.daemonId);
-    for (let index = 0; index < exported.header.chunks; index += 1) {
+    const total = exported.header.chunks;
+    expect(total).toBeGreaterThan(2);
+    const carry = async (index: number) => {
       const chunk = await fetch(`${a.url}/v1/relocate/exports/${exported.exportId}/chunks/${String(index)}`, {
         headers: { authorization: `Bearer ${a.admin}` },
       });
       expect(chunk.status).toBe(200);
-      const put = await call(b, 'PUT', `/v1/relocate/offers/${offer.offerId}/chunks/${String(index)}`, {
-        chunk: toBase64Url(new Uint8Array(await chunk.arrayBuffer())),
-      });
-      expect(put.status, JSON.stringify(put.json)).toBe(200);
+      return new Uint8Array(await chunk.arrayBuffer());
+    };
+    const put = (index: number, bytes: Uint8Array) =>
+      call(b, 'PUT', `/v1/relocate/offers/${offer.offerId}/chunks/${String(index)}`, { chunk: toBase64Url(bytes) });
+    // Chunk 0 crosses, then the carrier is interrupted. A chunk before the transfer began is refused: nothing to check it against.
+    expect((await put(0, await carry(0))).json).toMatchObject({ code: 'transfer_not_begun' });
+    const status = (path: string) => call(b, 'GET', `/v1/relocate/offers/${offer.offerId}/${path}`);
+    expect((await status('chunks')).status).toBe(409);
+    const body = { header: exported.header, sourceDaemonId: exported.header.sourceDaemonId };
+    expect((await call(b, 'POST', `/v1/relocate/offers/${offer.offerId}/begin`, body)).status).toBe(200);
+    expect((await put(0, await carry(0))).status).toBe(200);
+    // A new session asks B what it holds and carries only the rest: the same header again is the same transfer.
+    expect((await call(b, 'POST', `/v1/relocate/offers/${offer.offerId}/begin`, body)).json).toMatchObject({
+      have: [0],
+      of: total,
+    });
+    expect((await status('chunks')).json).toMatchObject({ have: [0], of: total });
+    // A tampered chunk, and a chunk moved to another place, are refused at upload and never kept.
+    const tampered = await carry(1);
+    tampered[tampered.length - 1] = (tampered[tampered.length - 1] ?? 0) ^ 1;
+    expect((await put(1, tampered)).json).toMatchObject({ code: 'chunk_refused' });
+    expect((await put(2, await carry(1))).json).toMatchObject({ code: 'chunk_refused' });
+    expect((await status('chunks')).json).toMatchObject({ have: [0] });
+    for (let index = 1; index < total; index += 1) {
+      const sent = await put(index, await carry(index));
+      expect(sent.status, JSON.stringify(sent.json)).toBe(200);
     }
+    expect((await status('chunks')).json).toMatchObject({ have: Array.from({ length: total }, (_, index) => index) });
 
     const needs = PreflightResponseSchema.parse(
       (await call(a, 'POST', '/v1/relocate/f1/preflight', { to: b.daemonId })).json,

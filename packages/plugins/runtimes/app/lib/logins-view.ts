@@ -22,7 +22,8 @@ export const otherHarnessesShort = (harness: HarnessKind): string =>
     .join(' and ');
 
 /** Every CLI a login drives, Claude Code first: both for an environment login with a `claude-code:` and a `codex:` half, else its one. */
-export const credentialHarnesses = (credential: LoginView): readonly HarnessKind[] => credential.harnesses;
+export const credentialHarnesses = (credential: Pick<LoginView, 'harnesses'>): readonly HarnessKind[] =>
+  credential.harnesses;
 
 /** "Claude Code", or "Claude Code + Codex" for a login that drives both. */
 export const harnessesName = (harnesses: readonly HarnessKind[]): string =>

@@ -16,11 +16,13 @@ import {
   type ComponentCatalog,
   type ComponentView,
   type LayeredProfileView,
+  type LoginNameSource,
   type MachineView,
   type RuntimeView,
   modelDisplayName,
   runtimeDisplayName,
 } from '../../../../contract/index.ts';
+import type { LoginStatusWord } from '@ferretry/plugin-logins/contract';
 import { SCOPE_WORDS } from '../components/component-model.ts';
 import { type HarnessKind, otherHarnessesShort, plural } from '../../../lib/logins-view.ts';
 import {
@@ -175,6 +177,42 @@ export const profileSummary = (profile: LayeredProfileView, harness?: HarnessKin
 /** Whether this runtime's harness is installed here (R5, E29). */
 export const harnessInstalled = (machine: MachineView | null, harness: HarnessKind): boolean =>
   machine === null || machine.tools.some(tool => tool.harness === harness && tool.installed);
+
+/**
+ * What Add a runtime picks a runtime's sign-in from: a login record, or a tool signed in on the machine itself. A
+ * `LoginView` is one, as it is.
+ */
+export interface PickableLogin extends LoginNameSource {
+  readonly harnesses: readonly HarnessKind[];
+  readonly status: { readonly word: LoginStatusWord; readonly planType?: string | undefined };
+  /** The sign-in is the tool's own CLI's, once per machine: no login record is read or spent. */
+  readonly machine?: { readonly label: string; readonly signedIn: string };
+}
+
+/**
+ * The tools whose own CLI holds the machine's one sign-in (the machine's `signIn: 'machine'` fact, never a tool's name),
+ * installed here and with no runtime yet: each offered as a pick that needs no login record. The id is the tool's key,
+ * which is the login id the daemon reads its models under (`nativeModels`).
+ */
+export const machineSignInLogins = (
+  machine: MachineView | null,
+  runtimes: readonly Pick<RuntimeView, 'harness'>[],
+): readonly PickableLogin[] =>
+  (machine?.tools ?? [])
+    .filter(
+      tool => tool.signIn === 'machine' && tool.installed && !runtimes.some(item => item.harness === tool.harness),
+    )
+    .map(tool => ({
+      id: tool.harness,
+      harness: tool.harness,
+      harnesses: [tool.harness],
+      store: 'host' as const,
+      status: { word: 'checking' as const },
+      machine: {
+        label: tool.label,
+        signedIn: `Signed in on this machine through ${(tool.command ?? tool.harness).split('/').at(-1)}`,
+      },
+    }));
 
 /** The Launch button's words (R5): "Launch claude-default", or why it cannot. */
 export const launchLabel = (

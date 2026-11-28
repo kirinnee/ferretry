@@ -15,12 +15,17 @@ export const RELOCATE_CHUNK_BYTES = 1024 * 1024;
 export const RELOCATE_MAX_BUNDLE_BYTES = 500 * 1024 * 1024;
 /** One file over this is refused at preflight and named; the whole is read into memory a file at a time. */
 export const RELOCATE_MAX_FILE_BYTES = 64 * 1024 * 1024;
-/** How long an offer the target opened stays good: five minutes, spent on its first import (the source checks the same bound). */
+/** How long an offer the target opened stays good to BEGIN a transfer on: five minutes (the source checks the same bound). Once begun, the transfer's own lease ({@link RELOCATE_TRANSFER_IDLE_MS}) governs. */
 export const RELOCATE_OFFER_TTL_MS = 5 * 60 * 1000;
 /** A target keeps at most this many open offers: each can buffer a whole bundle. */
 export const RELOCATE_MAX_OPEN_OFFERS = 1;
-/** How long a sealed export waits to be fetched and completed before it is forgotten. */
-export const RELOCATE_EXPORT_TTL_MS = 15 * 60 * 1000;
+/**
+ * How long a transfer may sit idle before it is forgotten, on either machine. Each good chunk renews it, so the lease lives as
+ * long as the transfer does (up to {@link RELOCATE_TRANSFER_MAX_MS}), not five minutes from the offer.
+ */
+export const RELOCATE_TRANSFER_IDLE_MS = 10 * 60 * 1000;
+/** The longest one transfer may live, however many chunks keep renewing it: a phone on a poor link, not forever. */
+export const RELOCATE_TRANSFER_MAX_MS = 2 * 60 * 60 * 1000;
 /** The source never holds more than this many sealed exports at once: each one is a whole bundle in memory. */
 export const RELOCATE_MAX_OPEN_EXPORTS = 1;
 
@@ -247,6 +252,7 @@ export const MovedDocumentSchema = z.strictObject({
       at: InstantSchema,
       machine: z.string().min(1).max(256).optional(),
       exportId: z.string().optional(),
+      holder: z.string().optional(),
     }),
   ),
 });
@@ -306,6 +312,26 @@ export type ChunkUpload = z.infer<typeof ChunkUploadSchema>;
 /** The most base64url characters one chunk upload carries: a chunk plus its nonce and tag, encoded. */
 export const RELOCATE_MAX_CHUNK_TEXT = Math.ceil(((RELOCATE_CHUNK_BYTES + 64) * 4) / 3) + 64;
 
+/**
+ * `POST /v1/relocate/offers/:offerId/begin`: the target checks the source's signed header against its offer and binds the
+ * transfer to the device that sent it. From here every chunk is authenticated as it arrives, so a chunk it holds is a good one.
+ */
+export const BeginRequestSchema = z.strictObject({
+  header: BundleHeaderSchema,
+  /** The SOURCE chosen through the owner's paired-machine list, independently of the header. */
+  sourceDaemonId: DaemonIdSchema,
+});
+export type BeginRequest = z.infer<typeof BeginRequestSchema>;
+
+/** What a target holds of a transfer: the indices of its good chunks, so an interrupted carrier resumes at the first gap. */
+export const TransferStatusSchema = z.strictObject({
+  have: z.array(z.number().int().nonnegative()),
+  of: z.number().int().positive(),
+  /** When the transfer is forgotten unless another good chunk arrives. */
+  endsAt: InstantSchema,
+});
+export type TransferStatus = z.infer<typeof TransferStatusSchema>;
+
 export const ChunkReceivedSchema = z.strictObject({ index: z.number().int().nonnegative() });
 
 /** `POST /v1/relocate/offers/:offerId/import`: the header the source sealed with, and where a clone may go. */
@@ -337,6 +363,14 @@ export const ImportResponseSchema = z.strictObject({
     .optional(),
 });
 export type ImportResponse = z.infer<typeof ImportResponseSchema>;
+
+/** A lookup never imports again: pending waits, not-started alone permits retry, imported carries the original receipt. */
+export const ImportOutcomeSchema = z.discriminatedUnion('state', [
+  z.strictObject({ state: z.literal('not-started') }),
+  z.strictObject({ state: z.literal('pending') }),
+  z.strictObject({ state: z.literal('imported'), received: ImportResponseSchema }),
+]);
+export type ImportOutcome = z.infer<typeof ImportOutcomeSchema>;
 
 /** `state/relocate/received.json`: the ferrets this machine took from another, so each says where it came from. */
 export const ReceivedDocumentSchema = z.strictObject({

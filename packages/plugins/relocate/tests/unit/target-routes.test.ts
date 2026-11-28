@@ -106,12 +106,13 @@ describe('the target routes', () => {
     );
     const put = (index: string, body: unknown, id = offer.offerId) =>
       host.request('PUT', `/v1/relocate/offers/${id}/chunks/${index}`, { as: owner(), body });
-    expect((await put('0', { chunk: toBase64Url(new Uint8Array(100).fill(3)) })).status).toBe(200);
+    // nothing can be kept before the transfer has begun: there is no header to authenticate it against
+    expect((await put('0', { chunk: toBase64Url(new Uint8Array(100).fill(3)) })).status).toBe(409);
     expect((await put('0', { chunk: 'not base64!' })).status).toBe(400);
     expect((await put('x', { chunk: 'AAAA' })).status).toBe(400);
     expect((await put('0', { chunk: 'AAAA', extra: 1 })).status).toBe(400);
     expect((await put('0', { chunk: 'AAAA' }, 'fy_relocate_offer_unknownunknownunknown')).status).toBe(404);
-    expect((await put('999999', { chunk: 'AAAA' })).status).toBe(400);
+    expect((await put('999999', { chunk: 'AAAA' })).status).toBe(409);
     await host.stop();
   });
 

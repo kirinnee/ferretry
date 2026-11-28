@@ -53,8 +53,9 @@ for (const expireAt of ['receipt', 'import', 'fence', 'start'] as const)
       const target = machine(b.daemonId, 'B', async (route, { params, body }) => {
         if (route.endsWith('/offers')) return await b.offers.open();
         if (route.endsWith('/preflight')) return await b.importer.preflight(params.offerId, body);
+        if (route.endsWith('/begin')) return await b.importer.begin(params.offerId, body);
         if (route.startsWith('PUT ')) {
-          b.importer.receive(params.offerId, Number(params.index), Buffer.from(body.chunk, 'base64url'));
+          await b.importer.receive(params.offerId, Number(params.index), Buffer.from(body.chunk, 'base64url'));
           return { index: Number(params.index) };
         }
         if (route.endsWith('/import')) {

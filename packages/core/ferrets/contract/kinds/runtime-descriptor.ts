@@ -17,6 +17,11 @@ export interface HarnessRuntimeModels {
 /** An opt-in to Runtimes' generic path. It grants no import, settings, MCP, asset or history support. */
 export interface HarnessRuntimeDescriptor {
   readonly binary: string;
+  /**
+   * Who holds the harness's sign-in. `'machine'`: its own CLI, once per machine (the OS keyring), so Ferretry holds no credential:
+   * a runtime of it names no login record, spends none, and at most ONE exists. Absent: a login record is required, as always.
+   */
+  readonly signIn?: 'machine';
   /** Environment variable names and paths relative to a private runtime home; never credential values. */
   readonly homeEnv: Readonly<Record<string, string>>;
   readonly detect: () => Promise<HarnessInstall | HarnessMissing>;

@@ -653,10 +653,10 @@ const canonicalFolder = (path: string): boolean =>
 /** The harness and login a runtime launches with, as Runtimes resolved them. */
 type RuntimeAccount = Pick<Extract<RuntimeStartResolution, { ok: true }>, 'harness' | 'login' | 'model'>;
 
-/** The record signed in on `login`: the one login a launch reads. */
-function withLogin(record: FerretRecord, login: string): FerretRecord {
+/** The record signed in on `login` (none: a harness signed in on the machine itself): the one login a launch reads. */
+function withLogin(record: FerretRecord, login: string | undefined): FerretRecord {
   const { login: _before, ...rest } = record;
-  return { ...rest, login };
+  return login === undefined ? rest : { ...rest, login };
 }
 
 /** A valid ferret id that is never minted (minted ids are `<base36>-<8 hex>`): the harness is asked for its home. */
