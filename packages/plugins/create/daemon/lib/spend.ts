@@ -4,7 +4,14 @@
  * Reject by the owner); Create raises it as the `create-spend` source and reads the owner's answer back. Nothing here
  * can spend: it says go, ask or refuse, and the caller does the one thing it says.
  */
-import { type AskDraft, type AsksApi, type EntryId, EntryIdSchema, type SourceKey } from '@ferretry/core-asks/contract';
+import {
+  type AskDraft,
+  type AsksApi,
+  type CloseReason,
+  type EntryId,
+  EntryIdSchema,
+  type SourceKey,
+} from '@ferretry/core-asks/contract';
 import type { StatePort } from '@ferretry/kernel/contract';
 import {
   CREATE_SPEND_SOURCE,
@@ -90,9 +97,15 @@ export type Approval =
   | { readonly kind: 'approved' }
   | { readonly kind: 'declined' }
   | { readonly kind: 'waiting'; readonly ask: string }
-  /** The ask closed with no answer (it expired or was dismissed): the decision stays closed, so it is never "waiting". */
-  | { readonly kind: 'expired'; readonly ask: string }
+  /**
+   * The ask ended with no approval: it expired, was withdrawn, replaced, or its item left the board. The decision stays
+   * closed (nothing is spent, the same request is not asked again), so it is never "waiting" for an answer that cannot come.
+   */
+  | { readonly kind: 'closed'; readonly ask: string; readonly why: ClosedWhy }
   | { readonly kind: 'unavailable'; readonly sentence: string };
+
+/** Why an ask ended with no approval: the daemon's own close reasons, plus `gone` (its item left the board) and `unknown`. */
+export type ClosedWhy = CloseReason | 'gone' | 'unknown';
 
 /** What this plugin asks of Asks. */
 export type SpendAsks = Pick<AsksApi, 'raise' | 'answers' | 'get'>;
@@ -154,10 +167,14 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails): Promise
     const raised = await asks.raise(draft);
     const last = all.filter(answer => answer.ferret === raised.ferret && answer.ask === raised.id).at(-1);
     if (last === undefined) {
-      // No answer: waiting only while the ask is still open. A closed one (expired) is never asked again, so waiting
-      // on it would be forever; the ask is kept closed and says why on every retry.
+      // No answer: waiting only while the ask is still open. A closed one is never asked again, and an ask whose item
+      // the board archived (a raise names the same ask for life, but `get` no longer finds it) can never be answered,
+      // so waiting on either would be forever: both stay closed, say why on every retry, and never spend.
       const now = await asks.get(raised);
-      return now?.state === 'closed' ? { kind: 'expired', ask: raised.id } : { kind: 'waiting', ask: raised.id };
+      if (now === undefined) return { kind: 'closed', ask: raised.id, why: 'gone' };
+      return now.state === 'closed'
+        ? { kind: 'closed', ask: raised.id, why: now.closedAs ?? 'unknown' }
+        : { kind: 'waiting', ask: raised.id };
     }
     return last.effect === 'approve' ? { kind: 'approved' } : { kind: 'declined' };
   } catch (error) {

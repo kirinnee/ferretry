@@ -23,7 +23,19 @@ import {
 } from '../../contract/index.ts';
 import { type FalFailure, isFailure, readPrice } from './fal.ts';
 import type { LiveRate } from '../../contract/index.ts';
-import { approvalFor, dayOf, judgeSpend, type SpendAsks, type SpendLedger } from './spend.ts';
+import { approvalFor, type ClosedWhy, dayOf, judgeSpend, type SpendAsks, type SpendLedger } from './spend.ts';
+
+/** What happened to an ask that ended with no approval, in a sentence that completes "the owner's approval (A3) …". */
+const CLOSED_WORDS: Readonly<Record<ClosedWhy, string>> = {
+  expired: 'closed without an answer (it expired)',
+  withdrawn: 'was withdrawn before the owner answered it',
+  superseded: 'was replaced by a newer ask before the owner answered it',
+  'source-gone': 'was closed because Create’s spend approvals were switched off or are no longer registered',
+  dismissed: 'was dismissed without an answer',
+  answered: 'was closed by the system as answered, but holds no approval from the owner',
+  gone: 'is no longer on the board (it was closed and archived), so it can never be answered',
+  unknown: 'closed without an approval',
+};
 
 export interface ToolAnswer {
   readonly text: string;
@@ -130,10 +142,10 @@ export async function paidCall<T extends object>(deps: PaidDeps, job: PaidJob<T>
           `Not sent: the owner declined to spend ${usdWords(job.cost)} on ${job.what}. ${job.cheaper} instead of the same request.`,
         ),
       );
-    if (approval.kind === 'expired')
+    if (approval.kind === 'closed')
       return end(
         refusal(
-          `Not sent: the owner's approval (${approval.ask}) for ${job.what} at ${usdWords(job.cost)} closed without an answer (it expired), so nothing was spent and this same request is not asked again. ${job.cheaper} instead of the same request.`,
+          `Not sent: the owner's approval (${approval.ask}) for ${job.what} at ${usdWords(job.cost)} ${CLOSED_WORDS[approval.why]}, so nothing was spent and this same request is not asked again. ${job.cheaper} instead of the same request: a changed request asks the owner afresh.`,
         ),
       );
     if (approval.kind === 'waiting')

@@ -59,6 +59,7 @@ export class FakeAsks implements AsksApi {
   readonly #standing = new Set<string>();
   #writes = 0;
   readonly #parked = new Map<string, string>();
+  readonly #archived = new Set<string>();
   readonly #notes = new Map<string, string | undefined>();
 
   async snapshots(filter: { readonly ferret?: string } = {}): Promise<readonly AskBoardSnapshot[]> {
@@ -239,11 +240,15 @@ export class FakeAsks implements AsksApi {
         (since === undefined || a.at > since),
     );
   }
-  async close(ref: AskRef, _reason: CloseReason): Promise<void> {
+  async close(ref: AskRef, reason: CloseReason): Promise<void> {
     const ask = this.#asks.get(keyOf(ref));
     if (ask === undefined || ask.state === 'closed') return;
     this.#writes += 1;
-    this.#asks.set(keyOf(ref), { ...ask, state: 'closed' });
+    this.#asks.set(keyOf(ref), { ...ask, state: 'closed', closedAs: reason });
+  }
+  /** TEST ONLY: the board archived this ask's item. `get` no longer finds it; `raise` still names it, as the real port's ledger does. */
+  archive(ref: AskRef): void {
+    this.#archived.add(keyOf(ref));
   }
   async open(filter: AskFilter): Promise<readonly AskSummary[]> {
     return [...this.#asks.values()].filter(
@@ -255,7 +260,7 @@ export class FakeAsks implements AsksApi {
     );
   }
   async get(ref: AskRef) {
-    return this.#asks.get(keyOf(ref));
+    return this.#archived.has(keyOf(ref)) ? undefined : this.#asks.get(keyOf(ref));
   }
 }
 

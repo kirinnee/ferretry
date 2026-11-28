@@ -113,9 +113,32 @@ describe('approvalFor goes through Asks, and only the owner’s answer approves'
     const [open] = await asks.open({});
     await asks.close({ ferret: 'f1', id: open!.id }, 'expired');
     const retry = await approvalFor(asks, details);
-    expect(retry).toEqual({ kind: 'expired', ask: open!.id });
+    expect(retry).toEqual({ kind: 'closed', ask: open!.id, why: 'expired' });
     expect(await approvalFor(asks, details)).toEqual(retry);
     // nothing new was put in front of the owner
+    expect(await asks.open({})).toHaveLength(0);
+  });
+  test.each(['withdrawn', 'superseded', 'source-gone', 'dismissed', 'answered'] as const)(
+    'an ask the daemon closed as %s is closed for that reason, never expired and never waiting',
+    async reason => {
+      const asks = new FakeAsks();
+      await approvalFor(asks, details);
+      const [open] = await asks.open({});
+      await asks.close({ ferret: 'f1', id: open!.id }, reason);
+      expect(await approvalFor(asks, details)).toEqual({ kind: 'closed', ask: open!.id, why: reason });
+      expect(await asks.open({})).toHaveLength(0);
+    },
+  );
+  test('an ask whose item the board archived is closed, never waiting, and never raised again', async () => {
+    const asks = new FakeAsks();
+    await approvalFor(asks, details);
+    const [open] = await asks.open({});
+    await asks.close({ ferret: 'f1', id: open!.id }, 'expired');
+    asks.archive({ ferret: 'f1', id: open!.id });
+    expect(await asks.get({ ferret: 'f1', id: open!.id })).toBeUndefined();
+    const retry = await approvalFor(asks, details);
+    expect(retry).toEqual({ kind: 'closed', ask: open!.id, why: 'gone' });
+    expect(await approvalFor(asks, details)).toEqual(retry);
     expect(await asks.open({})).toHaveLength(0);
   });
   test('an answered ask stays closed as it was answered: reject declines, approve approves', async () => {
