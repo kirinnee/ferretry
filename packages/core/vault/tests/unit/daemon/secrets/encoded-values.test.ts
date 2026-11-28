@@ -31,11 +31,26 @@ test('encoded file verdict preserves latin1, mixed line endings, trailing CR at 
     'fixture-first\nfixture-second\nfixture-third',
     'fixture-eof\r',
     'fixture-\uFFFD-credential',
+    'fixture-\uFFFD-credential\r',
   ]) {
     const redaction = new VaultRedaction({ values: async () => new Map([['FIXTURE', value]]) });
     const content = value.includes('\uFFFD')
       ? Buffer.concat([Buffer.from('fixture-'), Buffer.from([0xff]), Buffer.from('-credential')])
       : Buffer.from(value.replace('\n', '\r\n').replace(/\r$/, ''), 'latin1');
     expect(await redaction.read(scope => scope.holdsEncodedValue?.(content, 8))).toBe(true);
+  }
+});
+
+test('encoded file verdict keeps CR-only matches and CRLF values found by the normalized LF look', async () => {
+  for (const [value, text] of [
+    ['\r', 'prefix\rsuffix'],
+    ['fixture-first\r\nfixture-second', 'fixture-first\r\r\nfixture-second'],
+  ] as const) {
+    const redaction = new VaultRedaction({ values: async () => new Map([['FIXTURE', value]]) });
+    for (const bigEndian of [false, true]) {
+      const bytes = Buffer.from(text, 'utf16le');
+      if (bigEndian) bytes.swap16();
+      expect(await redaction.read(scope => scope.holdsEncodedValue?.(bytes))).toBe(true);
+    }
   }
 });

@@ -7,7 +7,7 @@ export function encodedValuesIn(
 ): boolean {
   const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   for (const value of new Set(values)) {
-    if (!/[^\r\n]/u.test(value) || value.length < minimumValueLength) continue;
+    if (value === '' || value.length < minimumValueLength) continue;
     const encodings = wideOnly
       ? (['utf16le', 'utf16be'] as const)
       : (['utf8', 'latin1', 'utf16le', 'utf16be'] as const);
@@ -23,6 +23,7 @@ export function encodedValuesIn(
       // The line projection supplies a final line break even at EOF; preserve its trailing-CR/LF coverage.
       const content = value.replace(/\r?\n$|\r$/u, '');
       if (
+        content !== '' &&
         content !== value &&
         (buffer.indexOf(encode(content)) !== -1 || (content.includes('\n') && mixedBreaksIn(buffer, content, encode)))
       )
@@ -36,8 +37,8 @@ export function encodedValuesIn(
         for (const offset of encoding === 'utf8' ? [0] : [0, 1]) {
           const decoded = decoder.decode(bytes.subarray(offset));
           if (
-            [decoded, decoded.replace(/\r\n/g, '\n'), decoded.replace(/\r?\n/g, '\r\n')].some(text =>
-              text.includes(value),
+            [decoded, decoded.replace(/\r\n/g, '\n'), decoded.replace(/\r?\n/g, '\r\n')].some(
+              text => text.includes(value) || (content !== value && text.includes(content)),
             )
           )
             return true;
@@ -51,14 +52,22 @@ export function encodedValuesIn(
 /** Accept mixed LF/CRLF without exponentially many spellings or decoding the whole file. */
 function mixedBreaksIn(bytes: Buffer, value: string, encode: (text: string) => Buffer): boolean {
   const parts = value.split(/\r?\n/).map(encode);
+  const breaks = value.match(/\r?\n/g) ?? [];
   const first = parts[0] ?? Buffer.alloc(0);
   const lf = encode('\n');
   const crlf = encode('\r\n');
+  const doubled = encode('\r\r\n');
   for (let start = bytes.indexOf(first); start !== -1; start = bytes.indexOf(first, start + 1)) {
     let at = start + first.length;
     let matched = true;
-    for (const part of parts.slice(1)) {
-      const separator = bytes.subarray(at, at + crlf.length).equals(crlf) ? crlf : lf;
+    for (const [index, part] of parts.slice(1).entries()) {
+      // A stored CRLF can also match the LF look of a file containing CR CR LF.
+      const separator =
+        breaks[index] === '\r\n' && bytes.subarray(at, at + doubled.length).equals(doubled)
+          ? doubled
+          : bytes.subarray(at, at + crlf.length).equals(crlf)
+            ? crlf
+            : lf;
       if (!bytes.subarray(at, at + separator.length).equals(separator)) {
         matched = false;
         break;
