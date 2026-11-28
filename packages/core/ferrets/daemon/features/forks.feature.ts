@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Harnesses, type FerretsApi } from '../../contract/index.ts';
 import type { BuiltWorktrees } from '../modules/worktrees.ts';
+import type { SessionFiles } from '../modules/session-files.ts';
+import { parseSessionId } from '../lib/session-id.ts';
 import { ForkService, type ForkPorts, type ForkWorktrees } from '../lib/forks/fork-service.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
@@ -34,6 +36,38 @@ export function forkWorktrees(built: BuiltWorktrees | undefined): ForkWorktrees 
   };
 }
 
+/**
+ * What a fork's cut conversation points at that lives in the SOURCE ferret's session folder: its turn documents. A message
+ * the person sent as a file reads, in the conversation, as "Read the file …/turns/turn-001.md now…", and the chat shows the
+ * person's words by reading that document from the ferret's OWN folder, so the fork gets the source's documents under the
+ * same numbers. A number the fork already holds is never overwritten. The source is only read; a failure is logged (ids
+ * only) and the fork stands, its chat saying plainly that the file can no longer be read.
+ */
+export function forkInherit(
+  files: Pick<SessionFiles, 'turnStore'>,
+  log: {
+    readonly warn: (
+      message: string,
+      fields?: Readonly<Record<string, string | number | boolean | null | undefined>>,
+    ) => void;
+  },
+): ForkPorts['inherit'] {
+  return async (from, to) => {
+    try {
+      const [source, target] = [parseSessionId(from), parseSessionId(to)];
+      const held = new Set((await files.turnStore(target).list(target, { strict: false })).map(turn => turn.turn));
+      for (const turn of await files.turnStore(source).list(source, { strict: false }))
+        if (!held.has(turn.turn)) await files.turnStore(target).writeTurn(target, turn.turn, turn.text, turn.by);
+    } catch (error) {
+      log.warn('a fork could not take the turn documents of its source', {
+        from,
+        to,
+        error: error instanceof Error ? error.name : 'unknown',
+      });
+    }
+  };
+}
+
 /** Only Conversation forks; every other needer is handed the port without `forks`. */
 export function forkPortFor(needer: string, port: Partial<FerretsApi>): Partial<FerretsApi> {
   const { forks, ...rest } = port;
@@ -46,10 +80,11 @@ export function forkPortFor(needer: string, port: Partial<FerretsApi>): Partial<
  * the message selection, the attachments and the form, and calls this.
  */
 function register(f: FerretsContext): FeatureContribution | undefined {
-  const { registry, service, hooks, late } = f;
+  const { registry, service, hooks, late, sessionFiles, log } = f;
   const ports: ForkPorts = {
     source: ferret => {
       const record = registry.get(ferret);
+      const title = registry.detailsOf(ferret)?.title;
       return record === undefined
         ? undefined
         : {
@@ -58,6 +93,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
             ...(record.runtime === undefined ? {} : { runtime: record.runtime }),
             ...(record.login === undefined ? {} : { login: record.login }),
             folder: record.folder,
+            ...(title === undefined ? {} : { title }),
             running: record.state === 'starting' || record.state === 'working',
           };
     },
@@ -68,6 +104,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     },
     start: async (request, origin, admission) => await service.start(request, origin, admission),
     worktrees: () => forkWorktrees(late.worktrees),
+    inherit: forkInherit(sessionFiles, log),
     newId: () => randomUUID(),
   };
   const forks = new ForkService(ports);
