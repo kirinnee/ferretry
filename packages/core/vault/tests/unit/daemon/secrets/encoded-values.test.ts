@@ -19,10 +19,20 @@ test('encoded file verdict includes typed values, both alignments, newline varia
       for (const offset of [0, 1]) {
         const mixed = Buffer.concat([Buffer.alloc(offset, 0xff), bytes, Buffer.from([0xfe])]);
         expect(scope.holdsEncodedValue?.(mixed, 8)).toBe(true);
+        expect(scope.holdsEncodedValue?.(mixed, 8, true)).toBe(encoding !== 'utf8');
       }
     }
   });
   expect(escaped).toThrow();
+});
+
+test('a multiline prefix without a line break is not the registered credential', async () => {
+  const redaction = new VaultRedaction({
+    values: async () => new Map([['FIXTURE', 'fixture-first\nfixture-second']]),
+  });
+  expect(await redaction.read(scope => scope.holdsEncodedValue?.(Buffer.from('fixture-first!fixture-second'), 8))).toBe(
+    false,
+  );
 });
 
 test('encoded file verdict preserves latin1, mixed line endings, trailing CR at EOF, and malformed replacement coverage', async () => {

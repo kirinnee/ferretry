@@ -22,6 +22,34 @@ const mask = async (bytes: Buffer, value: string): Promise<Buffer> =>
   );
 
 describe('the outbound file projection, base64 (R-0151)', () => {
+  it('V-B37 binary previews carry the floor into the encoded provider and honor its refusal', async () => {
+    const redaction = new FakeRedaction(new Map([['SHORT' as never, 'y']]));
+    for (const holds of [false, true]) {
+      const bytes = Buffer.from('\0y');
+      let inspected = false;
+      const result = await redaction.read(scope =>
+        redactedFileBase64(
+          bytes.toString('base64'),
+          {
+            ...scope,
+            holdsEncodedValue: (input, minimum, wideOnly) => {
+              should(minimum).equal(8);
+              should(wideOnly).equal(true);
+              should(Buffer.from(input).equals(bytes)).be.true();
+              inspected = true;
+              return holds;
+            },
+          },
+          true,
+        ),
+      );
+      should(inspected).be.true();
+      should(result.withheld === true).equal(holds);
+      should(result.covered).equal(holds);
+      should(holds ? result.base64 === '' : Buffer.from(result.base64, 'base64').equals(bytes)).be.true();
+    }
+  });
+
   it('R-0151 a value inside a file with a NUL byte is masked in the base64 read', async () => {
     const bytes = Buffer.concat([Buffer.from(`${FIRST}\n${SECOND}\n`), Buffer.from([0])]);
     const out = await mask(bytes, `${FIRST}\n${SECOND}`);
