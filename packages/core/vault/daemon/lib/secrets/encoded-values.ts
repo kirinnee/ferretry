@@ -53,17 +53,23 @@ export function encodedValuesIn(
 function mixedBreaksIn(bytes: Buffer, value: string, encode: (text: string) => Buffer): boolean {
   const parts = value.split(/\r?\n/).map(encode);
   const breaks = value.match(/\r?\n/g) ?? [];
-  const first = parts[0] ?? Buffer.alloc(0);
   const lf = encode('\n');
   const crlf = encode('\r\n');
   const doubled = encode('\r\r\n');
+  const leadingBreak = parts[0]?.length === 0;
+  // A leading separator always ends in LF. Anchor there (and include its following content),
+  // rather than indexOf(empty), which visits every byte even in a file without any line breaks.
+  // Starting at LF also covers CRLF and CR CR LF: there is no preceding content to constrain them.
+  const first = leadingBreak ? Buffer.concat([lf, parts[1] ?? Buffer.alloc(0)]) : (parts[0] ?? lf);
+  const nextPart = leadingBreak ? 2 : 1;
   for (let start = bytes.indexOf(first); start !== -1; start = bytes.indexOf(first, start + 1)) {
     let at = start + first.length;
     let matched = true;
-    for (const [index, part] of parts.slice(1).entries()) {
+    for (let index = nextPart; index < parts.length; index++) {
+      const part = parts[index] as Buffer;
       // A stored CRLF can also match the LF look of a file containing CR CR LF.
       const separator =
-        breaks[index] === '\r\n' && bytes.subarray(at, at + doubled.length).equals(doubled)
+        breaks[index - 1] === '\r\n' && bytes.subarray(at, at + doubled.length).equals(doubled)
           ? doubled
           : bytes.subarray(at, at + crlf.length).equals(crlf)
             ? crlf
@@ -80,7 +86,6 @@ function mixedBreaksIn(bytes: Buffer, value: string, encode: (text: string) => B
       at += part.length;
     }
     if (matched) return true;
-    if (first.length === 0 && start === bytes.length) break;
   }
   return false;
 }

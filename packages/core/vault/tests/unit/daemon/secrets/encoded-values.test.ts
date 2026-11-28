@@ -64,3 +64,34 @@ test('encoded file verdict keeps CR-only matches and CRLF values found by the no
     }
   }
 });
+
+test('leading and trailing empty parts preserve mixed LF/CRLF matches in every encoding and alignment', async () => {
+  for (const [value, text] of [
+    ['\nfixture-first\nfixture-last', '\r\nfixture-first\r\nfixture-last'],
+    ['\r\nfixture-first\nfixture-last', '\r\r\nfixture-first\r\nfixture-last'],
+    ['\n\nfixture-last', '\r\n\nfixture-last'],
+    ['fixture-first\n', 'fixture-first'],
+    ['fixture-first\r\n', 'fixture-first'],
+    ['\n'.repeat(8), '\r\n'.repeat(8)],
+    ['\r\n'.repeat(4), '\n'.repeat(4)],
+  ] as const) {
+    const redaction = new VaultRedaction({ values: async () => new Map([['FIXTURE', value]]) });
+    for (const encoding of ['utf8', 'latin1', 'utf16le', 'utf16be'] as const) {
+      const encoded = Buffer.from(text, encoding === 'utf16be' ? 'utf16le' : encoding);
+      if (encoding === 'utf16be') encoded.swap16();
+      for (const offset of [0, 1]) {
+        const bytes = Buffer.concat([Buffer.alloc(offset, 0xff), encoded]);
+        expect(await redaction.read(scope => scope.holdsEncodedValue?.(bytes, 8))).toBe(true);
+      }
+    }
+  }
+});
+
+test('empty values and empty split parts never turn an absent credential into a match', async () => {
+  for (const value of ['', '\n', '\r\n', '\n\n', '\r\n\r\n', '\nfixture-first\nfixture-last']) {
+    const redaction = new VaultRedaction({ values: async () => new Map([['FIXTURE', value]]) });
+    for (const text of ['', 'innocent', '\rfixture-first!fixture-last']) {
+      expect(await redaction.read(scope => scope.holdsEncodedValue?.(Buffer.from(text)))).toBe(false);
+    }
+  }
+});
