@@ -236,6 +236,52 @@ describe('<VoiceCleanupSettings>', () => {
     expect(second.saved).toEqual([{ conversationMessages: 6 }]);
   });
 
+  describe('the remembered custom count comes only from what the machine held (V-B44)', () => {
+    const countRadios = (c: HTMLElement): HTMLInputElement[] => [
+      ...c.querySelectorAll<HTMLInputElement>('[role="radiogroup"][aria-label="Latest messages to include"] input'),
+    ];
+    const held = (count: number): VoiceCleanup => ({
+      ...DEFAULT_VOICE_CLEANUP,
+      useConversation: true,
+      conversationMessages: count,
+    });
+    /** The machine not read (or unreadable): the app shows the fallback defaults, as the hook does. */
+    const unread = (): MachineVoiceCleanup => ({
+      ...fakeState({ ...DEFAULT_VOICE_CLEANUP, useConversation: true }).state,
+      loaded: false,
+    });
+
+    it('offers no count the machine never held: a preset-only machine saved at 5 shows no fallback chip', async () => {
+      const c = await show(unread());
+      await shown?.render(<VoiceCleanupSettings state={fakeState(held(5)).state} />);
+      expect(countRadios(c).map(radio => radio.value)).toEqual(['1', '2', '3', '5', '10']);
+      expect(countRadios(c).find(radio => radio.checked)?.value).toBe('5');
+    });
+
+    it('keeps the remembered count through a failed read, and still offers it once the read recovers', async () => {
+      const first = fakeState(held(6));
+      const c = await show(first.state);
+      await interact(() =>
+        countRadios(c)
+          .find(radio => radio.value === '5')
+          ?.click(),
+      );
+      expect(first.saved).toEqual([{ conversationMessages: 5 }]);
+      await shown?.render(<VoiceCleanupSettings state={fakeState(held(5)).state} />);
+      // The refresh fails: the fallback shows while unread, then the read recovers at 5.
+      await shown?.render(<VoiceCleanupSettings state={unread()} />);
+      const recovered = fakeState(held(5));
+      await shown?.render(<VoiceCleanupSettings state={recovered.state} />);
+      expect(countRadios(c).map(radio => radio.value)).toEqual(['1', '2', '3', '5', '6', '10']);
+      await interact(() =>
+        countRadios(c)
+          .find(radio => radio.value === '6')
+          ?.click(),
+      );
+      expect(recovered.saved).toEqual([{ conversationMessages: 6 }]);
+    });
+  });
+
   it('keeps a prompt being typed when the machine’s copy is read again, and offers the new one', async () => {
     const first = fakeState({ ...DEFAULT_VOICE_CLEANUP, prompts: { fix: 'before' } });
     const c = await show(first.state);

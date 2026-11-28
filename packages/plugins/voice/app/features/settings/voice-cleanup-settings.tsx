@@ -209,13 +209,11 @@ type SavePlace = 'style' | 'prompt' | 'context';
 
 function VoiceCleanupView({ state }: { readonly state: MachineVoiceCleanup }) {
   const { cleanup, save } = state;
-  // The last count that was not one of the usual choices: kept while this page is open, so it stays on offer after a usual choice is saved.
-  const [customCount, setCustomCount] = useState<number | null>(
-    isPresetCount(cleanup.conversationMessages) ? null : cleanup.conversationMessages,
-  );
-  if (!isPresetCount(cleanup.conversationMessages) && cleanup.conversationMessages !== customCount) {
-    setCustomCount(cleanup.conversationMessages);
-  }
+  // The last count the MACHINE held that was not one of the usual choices: kept while this page is open, so it stays on offer after a
+  // usual choice is saved. Only a read machine counts: the fallback shown while it is unread or unreadable is nobody's choice.
+  const heldCustom = state.loaded && !isPresetCount(cleanup.conversationMessages) ? cleanup.conversationMessages : null;
+  const [customCount, setCustomCount] = useState<number | null>(heldCustom);
+  if (heldCustom !== null && heldCustom !== customCount) setCustomCount(heldCustom);
   const [busy, setBusy] = useState(false);
   // What the last save said, kept with the place that made it: a failure shows on THAT bar, not at the foot of the page.
   const [outcomes, setOutcomes] = useState<Readonly<Partial<Record<SavePlace, VoiceCleanupSave>>>>({});
