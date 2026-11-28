@@ -363,8 +363,13 @@ export function buildLoginsDaemon() {
       const api: Omit<LoginsApi, 'authorizeFetch'> = {
         launchRefusal: async (id, harness) => {
           const file = files().get(id);
-          if (supportedKindOfKey(harness) !== undefined) return undefined;
-          if (harness !== 'opencode') {
+          const fileKind = file === undefined ? undefined : supportedKindOfKey(file.harness);
+          const copilotOnly =
+            file !== undefined &&
+            fileKind !== undefined &&
+            credentialHarnessKeys({ ...file, harness: fileKind }).includes('copilot');
+          if (supportedKindOfKey(harness) !== undefined && !copilotOnly) return undefined;
+          if (harness !== 'opencode' || copilotOnly) {
             const kind = file === undefined ? undefined : supportedKindOfKey(file.harness);
             return file !== undefined &&
               kind !== undefined &&

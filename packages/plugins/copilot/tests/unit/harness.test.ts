@@ -1,0 +1,376 @@
+import { describe, expect, test } from 'bun:test';
+import { readFile } from 'node:fs/promises';
+import { definePort, type FerretId, type KernelPorts } from '@ferretry/kernel/contract';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { testHost, fixedClock } from '@ferretry/kernel/testing';
+import { ModelCatalogSourcesSchema } from '@ferretry/plugin-logins/contract';
+import {
+  Harnesses,
+  StartDecide,
+  type Harness,
+  type StartDecideInput,
+  type RunSpec,
+} from '@ferretry/core-ferrets/contract';
+import {
+  FakeRunner,
+  sampleLaunchSpec,
+  emptyChildEnvironment,
+  harnessConformance,
+} from '@ferretry/core-ferrets/contract/testing';
+import daemon from '../../daemon/index.ts';
+import { COPILOT_CONFIG, COPILOT_SESSIONS } from '../../contract/index.ts';
+
+const SESSION = '3f2b8c1e-9a4d-4e6f-8b7a-0c1d2e3f4a5b';
+const Probe = definePort<{
+  harness(): Harness;
+  decide(input: StartDecideInput): Promise<{ allow: boolean; reason?: string }>;
+  kernel(): KernelPorts;
+}>('harness-probe');
+const harnessOwner = implementDaemon(
+  definePlugin({
+    id: 'ferrets',
+    title: 'Harness test owner',
+    version: '5.0.0',
+    api: 5,
+    core: true,
+    kinds: [],
+    provides: { probe: Probe },
+    hooks: { offers: [{ hook: Harnesses }, { hook: StartDecide }] },
+  }),
+  {
+    build(ctx) {
+      return {
+        provides: {
+          probe: {
+            harness() {
+              const harness = ctx.hooks.providers(Harnesses).get('copilot');
+              if (harness === undefined) throw new Error('Copilot is not registered');
+              return harness;
+            },
+            decide: input => ctx.hooks.decide(StartDecide, input),
+            kernel: () => ctx.kernel,
+          },
+        },
+      };
+    },
+  },
+);
+
+async function fixture(options: { version?: string; subscription?: boolean; missing?: boolean } = {}) {
+  const calls: { program: string; args: readonly string[]; env: unknown; sealed?: boolean }[] = [];
+  const events = await readFile(new URL('../fixtures/events.jsonl', import.meta.url), 'utf8');
+  const host = await testHost({
+    plugins: [harnessOwner, daemon],
+    clock: fixedClock('2026-11-28T08:00:00Z'),
+    uses: {
+      logins: {
+        environmentTemplates: async () => [
+          {
+            id: 'token',
+            kind: 'templates',
+            harness: 'codex',
+            preset: 'github-copilot-api-key',
+            env: { COPILOT_GITHUB_TOKEN: '${secret:COPILOT_GITHUB_TOKEN}' },
+          },
+        ],
+        modelSources: async () =>
+          ModelCatalogSourcesSchema.parse({
+            catalogs: {
+              'github-copilot': {
+                id: 'github-copilot',
+                origin: 'file',
+                label: 'GitHub Copilot',
+                docs: 'https://docs.github.com/copilot',
+                verified: '2026-11-28',
+                copilot: {
+                  models: [
+                    {
+                      id: 'claude-sonnet-5.5',
+                      label: 'Claude Sonnet 5.5',
+                      tier: 'balanced',
+                      reasoning: true,
+                      default: true,
+                    },
+                    { id: 'gpt-6-luna', label: 'GPT-6 Luna', tier: 'fast' },
+                  ],
+                },
+              },
+            },
+            presets: [{ id: 'github-copilot-api-key', catalog: 'github-copilot', variables: {} }],
+          }),
+        launchRefusal: async () => (options.subscription ? 'Login subscription cannot be spent by copilot' : undefined),
+      },
+    },
+    config: { 'harness-copilot.yaml': { binary: '/fake/copilot' } },
+    spawn(program, args, spawnOptions) {
+      calls.push({ program, args, env: spawnOptions?.env, sealed: spawnOptions?.sealed });
+      if (options.missing) throw Object.assign(new Error('synthetic missing executable'), { code: 'ENOENT' });
+      if (args.includes('--version'))
+        return {
+          exitCode: 0,
+          signal: null,
+          stdout: `GitHub Copilot CLI ${options.version ?? '1.0.114'}.\n`,
+          stderr: '',
+        };
+      throw new Error('unexpected command');
+    },
+  });
+  const probe = host.provided(Probe);
+  const harness = probe.harness();
+  const spec = {
+    ...sampleLaunchSpec('copilot'),
+    home: await harness.homeFor(sampleLaunchSpec().ferret),
+    login: 'token',
+    model: 'claude-sonnet-5.5',
+  };
+  /** The session a launch bound for this ferret, and its events file planted as the CLI would write it. */
+  const seed = (session = SESSION) => {
+    host.state('copilot').plant(COPILOT_SESSIONS, JSON.stringify({ format: 1, session }), spec.ferret);
+    host.putRoot('agent-homes', `${spec.ferret}/session-state/${session}/events.jsonl`, events);
+  };
+  return { host, probe, harness, spec, calls, seed, runner: new FakeRunner() };
+}
+
+harnessConformance('registered GitHub Copilot', async () => {
+  const f = await fixture();
+  return { harness: f.harness, runner: f.runner, spec: f.spec, deliveredCount: () => 0, deliversElsewhere: true };
+});
+
+describe('Copilot private launches', () => {
+  test('a removed configured binary returns the install sentence and never starts a pane', async () => {
+    const f = await fixture({ missing: true });
+    try {
+      expect(await f.harness.discover()).toEqual({
+        found: false,
+        reason: 'Install the GitHub Copilot CLI (@github/copilot)',
+      });
+      // A direct launch says the same sentence a named runtime does, not "runner unavailable".
+      await expect(f.harness.start(f.spec, f.runner, emptyChildEnvironment())).rejects.toMatchObject({
+        name: 'LaunchRefusal',
+        message: 'Install the GitHub Copilot CLI (@github/copilot)',
+      });
+      await expect(f.harness.resume(f.spec, f.runner, emptyChildEnvironment(), SESSION)).rejects.toMatchObject({
+        message: 'Install the GitHub Copilot CLI (@github/copilot)',
+      });
+      expect(f.runner.starts).toBe(0);
+    } finally {
+      await f.host.stop();
+    }
+  });
+  test('it says it stages a relaunch, refuses an Anthropic subscription word for word and accepts only the token login', async () => {
+    const f = await fixture();
+    expect(f.harness.stagesRelaunch).toBe(true);
+    expect(f.harness.subscriptionRefusal).toBe(
+      'GitHub Copilot refuses Anthropic subscription credentials; choose a GitHub Copilot token login',
+    );
+    expect(f.harness.accepts).toEqual(['api-key']);
+    await f.host.stop();
+  });
+
+  test('the descriptor exposes private home names, the CLI version and the catalog copilot half with efforts for reasoning models', async () => {
+    const f = await fixture();
+    const runtime = f.harness.runtime;
+    if (runtime === undefined) throw new Error('the registered Copilot harness has no runtime descriptor');
+    expect(runtime.binary).toBe('/fake/copilot');
+    expect(runtime.homeEnv).toMatchObject({ COPILOT_HOME: '.', HOME: 'home', TMPDIR: 'tmp' });
+    expect(await runtime.detect()).toMatchObject({ found: true, version: '1.0.114' });
+    expect(await runtime.models('token')).toEqual({
+      choices: [
+        {
+          id: 'claude-sonnet-5.5',
+          label: 'Claude Sonnet 5.5',
+          reasoning: true,
+          variants: ['low', 'medium', 'high', 'xhigh', 'max'],
+        },
+        { id: 'gpt-6-luna', label: 'GPT-6 Luna' },
+      ],
+      default: 'claude-sonnet-5.5',
+    });
+    expect(await runtime.models('missing')).toEqual({ choices: [] });
+    await f.host.stop();
+  });
+
+  test('an old or missing CLI is unavailable and nothing starts', async () => {
+    const f = await fixture({ version: 'not-a-version' });
+    expect(await f.harness.discover()).toMatchObject({ found: false });
+    await expect(f.harness.start(f.spec, f.runner, emptyChildEnvironment())).rejects.toMatchObject({
+      name: 'LaunchRefusal',
+    });
+    expect(f.runner.starts).toBe(0);
+  });
+
+  test('writes instructions, skills folder and MCP servers only in the ferret home, and the next prepare drops them', async () => {
+    const f = await fixture();
+    await f.harness.prepareHome({
+      ...f.spec,
+      parts: [
+        { kind: 'instruction', id: 'test', text: 'Finish the task.' },
+        { kind: 'mcp', name: 'local', config: { command: 'bun', args: ['server.ts'], env: { TEST: 'yes' } } },
+        { kind: 'mcp', name: 'remote', config: { type: 'http', url: 'http://127.0.0.1:7488/mcp' } },
+      ],
+    });
+    const config = JSON.parse(f.host.rootText('agent-homes', 'f1/mcp-config.json') ?? 'null');
+    expect(config).toEqual({
+      mcpServers: {
+        local: { type: 'local', command: 'bun', args: ['server.ts'], tools: ['*'], env: { TEST: 'yes' } },
+        remote: { type: 'http', url: 'http://127.0.0.1:7488/mcp', tools: ['*'] },
+      },
+    });
+    expect(f.host.rootText('agent-homes', 'f1/copilot-instructions.md')).toContain('Finish the task.');
+    await f.harness.prepareHome(f.spec);
+    expect(f.host.rootText('agent-homes', 'f1/copilot-instructions.md')).not.toContain('Finish the task.');
+    await expect(
+      f.harness.prepareHome({ ...f.spec, parts: [{ kind: 'mcp', name: 'broken', config: { command: 42 } }] }),
+    ).rejects.toThrow('unsupported MCP command');
+    expect(f.runner.starts).toBe(0);
+  });
+
+  test('start names its session, skips prompts, isolates COPILOT_HOME and never unsets the Vault token', async () => {
+    const f = await fixture();
+    let run: RunSpec | undefined;
+    const start = f.runner.start.bind(f.runner);
+    f.runner.start = async spec => {
+      run = spec;
+      return start(spec);
+    };
+    const launched = await f.harness.start({ ...f.spec, effort: 'high' }, f.runner, emptyChildEnvironment());
+    expect(launched.ok).toBe(true);
+    if (!launched.ok || run === undefined) throw new Error('launch did not run');
+    const id = launched.value.harnessConversation;
+    expect(id).toMatch(/^[0-9a-f-]{36}$/u);
+    expect(run.harness).toBe('copilot');
+    expect(run.command).toContain(`--session-id=${id}`);
+    for (const flag of [
+      '--yolo',
+      '--no-ask-user',
+      '--no-auto-update',
+      '--effort',
+      'high',
+      '--model',
+      'claude-sonnet-5.5',
+    ])
+      expect(run.command).toContain(flag);
+    expect(run.command).toContain(`COPILOT_HOME=${f.spec.home}`);
+    expect(run.command).toContain(`HOME=${f.spec.home}/home`);
+    expect(run.command[run.command.indexOf('GH_TOKEN') - 1]).toBe('-u');
+    expect(run.command).not.toContain('COPILOT_GITHUB_TOKEN');
+    expect(run.command.slice(-8).join(' ')).not.toMatch(/ghp_|github_pat_/u);
+    expect(JSON.parse(f.host.state('copilot').raw(COPILOT_SESSIONS, f.spec.ferret) ?? 'null')).toEqual({
+      format: 1,
+      session: id,
+    });
+  });
+
+  test('resume names the session with --resume and only a real session id', async () => {
+    const f = await fixture();
+    let run: RunSpec | undefined;
+    const resume = f.runner.resume.bind(f.runner);
+    f.runner.resume = async spec => {
+      run = spec;
+      return resume(spec);
+    };
+    expect((await f.harness.resume(f.spec, f.runner, emptyChildEnvironment(), SESSION)).ok).toBe(true);
+    expect(run?.command).toContain(`--resume=${SESSION}`);
+    expect(run?.command.join(' ')).not.toContain('--session-id');
+    await expect(f.harness.resume(f.spec, f.runner, emptyChildEnvironment(), '../etc')).rejects.toThrow(
+      'valid session',
+    );
+    await expect(f.harness.start({ ...f.spec, effort: 'turbo' }, f.runner, emptyChildEnvironment())).rejects.toThrow(
+      'effort',
+    );
+    await expect(
+      f.harness.start({ ...f.spec, model: '--yolo; rm' }, f.runner, emptyChildEnvironment()),
+    ).rejects.toThrow('model');
+  });
+
+  test('hasConversation is proved from the events file in the ferret home: true when there, false when absent', async () => {
+    const f = await fixture();
+    expect(await f.harness.hasConversation?.(f.spec, SESSION)).toBe(false);
+    f.seed();
+    expect(await f.harness.hasConversation?.(f.spec, SESSION)).toBe(true);
+    expect(await f.harness.hasConversation?.(f.spec, 'not-a-session')).toBeUndefined();
+  });
+
+  test("transcript, usage and conversations come from the bound session's events.jsonl", async () => {
+    const f = await fixture();
+    f.seed();
+    const entries = await f.harness.transcript.read(f.spec.ferret);
+    expect(entries.map(entry => entry.id)).toEqual(['e2', 'e3', 'e5', 'e7']);
+    expect((await f.harness.transcript.read(f.spec.ferret, 'e3', 1)).map(entry => entry.id)).toEqual(['e5']);
+    expect((await f.harness.transcript.find(f.spec.ferret, 'e7'))?.text).toBe('Two files: a.txt and b.txt.');
+    expect(await f.harness.usage.turns(f.spec.ferret)).toHaveLength(2);
+    expect(await f.harness.conversations.list()).toMatchObject([
+      { id: SESSION, title: 'List files', folder: '/work/project' },
+    ]);
+    expect(await f.harness.conversations.list('/elsewhere' as never)).toEqual([]);
+    expect(f.calls.filter(call => !call.args.includes('--version'))).toEqual([]);
+  });
+
+  test("a ferret with no proved session reads nothing and another ferret's session is never reached", async () => {
+    const f = await fixture();
+    f.seed();
+    await expect(f.harness.transcript.read('other' as FerretId)).rejects.toThrow('no proved session');
+  });
+
+  test('a subscription credential and a login the Vault would refuse are named refusals before any spawn', async () => {
+    const f = await fixture({ subscription: true });
+    const answer = await f.probe.decide({
+      ferret: f.spec.ferret,
+      name: 'Fern',
+      role: 'lead',
+      harness: 'copilot',
+      login: 'subscription',
+      folder: '/work',
+      by: 'owner',
+    });
+    expect(answer.allow).toBe(false);
+    expect(answer.reason).toContain('cannot be spent');
+    expect(
+      (
+        await f.probe.decide({
+          ferret: f.spec.ferret,
+          name: 'F',
+          role: 'lead',
+          harness: 'copilot',
+          folder: '/work',
+          by: 'owner',
+        })
+      ).reason,
+    ).toContain('token login');
+    expect(
+      (
+        await f.probe.decide({
+          ferret: f.spec.ferret,
+          name: 'F',
+          role: 'lead',
+          harness: 'copilot',
+          login: 'x',
+          fast: true,
+          folder: '/work',
+          by: 'owner',
+        })
+      ).allow,
+    ).toBe(false);
+    expect(f.calls).toEqual([]);
+    await expect(f.harness.prepareHome({ ...f.spec, credential: {} as never })).rejects.toThrow('subscription');
+  });
+
+  test('prompting stays on in auto mode; loosening mode or binary is held', async () => {
+    expect(COPILOT_CONFIG.loosens({ permissionMode: 'auto' }, { permissionMode: 'skip' })).toHaveLength(1);
+    expect(COPILOT_CONFIG.loosens({ permissionMode: 'skip' }, { permissionMode: 'auto' })).toHaveLength(0);
+    expect(
+      COPILOT_CONFIG.loosens({ permissionMode: 'skip' }, { permissionMode: 'skip', binary: '/other' }),
+    ).toHaveLength(1);
+    const f = await fixture();
+    f.host.setConfig('harness-copilot.yaml', { binary: '/fake/copilot', permissionMode: 'auto' });
+    let argv: readonly string[] = [];
+    const start = f.runner.start.bind(f.runner);
+    f.runner.start = async spec => {
+      argv = spec.command;
+      return start(spec);
+    };
+    await f.harness.start(f.spec, f.runner, emptyChildEnvironment());
+    expect(argv).not.toContain('--yolo');
+    expect(argv).toContain('--no-ask-user');
+  });
+});
