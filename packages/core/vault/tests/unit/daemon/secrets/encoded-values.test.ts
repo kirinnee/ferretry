@@ -1,0 +1,41 @@
+import { expect, test } from 'bun:test';
+import { VaultRedaction } from '../../../../daemon/lib/secrets/read-scope.ts';
+import { EphemeralValues } from '../../../../daemon/lib/inputs/ephemeral-values.ts';
+
+test('encoded file verdict includes typed values, both alignments, newline variants, and revokes with the scope', async () => {
+  const values = new EphemeralValues({ now: () => 1000 });
+  const credential = 'fixture-é-🔐-credential-431432';
+  values.hold('synthetic', credential, 'fixture', 600);
+  values.hold('synthetic', 'y', 'short', 600);
+  const redaction = new VaultRedaction({ values: async () => new Map() }, scrub => values.compose(scrub));
+  let escaped: (() => boolean | undefined) | undefined;
+  await redaction.read(scope => {
+    escaped = () => scope.holdsEncodedValue?.(Buffer.from('innocent'));
+    expect(scope.holdsEncodedValue?.(Buffer.from('y'), 8)).toBe(false);
+    expect(scope.holdsEncodedValue?.(Buffer.from('y'))).toBe(true);
+    for (const encoding of ['utf8', 'utf16le', 'utf16be']) {
+      const bytes = Buffer.from(credential, encoding === 'utf8' ? 'utf8' : 'utf16le');
+      if (encoding === 'utf16be') bytes.swap16();
+      for (const offset of [0, 1]) {
+        const mixed = Buffer.concat([Buffer.alloc(offset, 0xff), bytes, Buffer.from([0xfe])]);
+        expect(scope.holdsEncodedValue?.(mixed, 8)).toBe(true);
+      }
+    }
+  });
+  expect(escaped).toThrow();
+});
+
+test('encoded file verdict preserves latin1, mixed line endings, trailing CR at EOF, and malformed replacement coverage', async () => {
+  for (const value of [
+    'fixture-é-credential',
+    'fixture-first\nfixture-second\nfixture-third',
+    'fixture-eof\r',
+    'fixture-\uFFFD-credential',
+  ]) {
+    const redaction = new VaultRedaction({ values: async () => new Map([['FIXTURE', value]]) });
+    const content = value.includes('\uFFFD')
+      ? Buffer.concat([Buffer.from('fixture-'), Buffer.from([0xff]), Buffer.from('-credential')])
+      : Buffer.from(value.replace('\n', '\r\n').replace(/\r$/, ''), 'latin1');
+    expect(await redaction.read(scope => scope.holdsEncodedValue?.(content, 8))).toBe(true);
+  }
+});

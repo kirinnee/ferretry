@@ -1,4 +1,5 @@
 import type { RedactionScope } from '@ferretry/kernel/contract';
+import { MIN_SECRET_VALUE_LENGTH } from '@ferretry/std/secret-reference';
 
 /**
  * A FILE AS IT LEAVES THE DAEMON, with every secret the read's scope knows masked.
@@ -78,8 +79,24 @@ function coverage(text: string, scope: RedactionScope): boolean[] {
 export function redactedFileBase64(
   base64: string,
   scope: RedactionScope,
+  media = false,
 ): { readonly base64: string; readonly covered: boolean; readonly withheld?: true } {
   const bytes = Buffer.from(base64, 'base64');
+  // Binary previews apply the media floor before every mask/encoding look. Keep the existing positional
+  // projection where it is safe, and withhold differently encoded matches as before.
+  if (media) {
+    const original = scope;
+    const inspect = original.holdsEncodedValue;
+    scope = {
+      ...original,
+      lines: lines => original.lines(lines, MIN_SECRET_VALUE_LENGTH),
+      ...(inspect === undefined
+        ? {}
+        : {
+            holdsEncodedValue: (bytes, _minimum, wideOnly) => inspect(bytes, MIN_SECRET_VALUE_LENGTH, wideOnly),
+          }),
+    };
+  }
   if (wideHoldsValue(bytes, scope)) return { base64: '', covered: true, withheld: true };
   let text: string;
   try {
@@ -104,6 +121,7 @@ export function redactedFileBase64(
  * masked and nothing is returned but the answer: it is what an agent refusal rests on.
  */
 export function fileHoldsValue(bytes: Uint8Array, scope: RedactionScope, minimumValueLength = 0): boolean {
+  if (scope.holdsEncodedValue !== undefined) return scope.holdsEncodedValue(bytes, minimumValueLength);
   const buffer = Buffer.from(bytes);
   return (
     covers(new TextDecoder('utf-8', { ignoreBOM: true }).decode(buffer), scope, minimumValueLength) ||
@@ -114,6 +132,7 @@ export function fileHoldsValue(bytes: Uint8Array, scope: RedactionScope, minimum
 
 /** No encoding guess: scan both UTF-16 byte orders, including values embedded at an odd byte offset in media. */
 function wideHoldsValue(bytes: Uint8Array, scope: RedactionScope, minimumValueLength = 0): boolean {
+  if (scope.holdsEncodedValue !== undefined) return scope.holdsEncodedValue(bytes, minimumValueLength, true);
   for (const encoding of ['utf-16le', 'utf-16be']) {
     for (const offset of [0, 1]) {
       if (

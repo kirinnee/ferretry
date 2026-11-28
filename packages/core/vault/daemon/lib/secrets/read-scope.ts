@@ -41,6 +41,8 @@ export class VaultRedaction implements Redaction {
     const scrub = this.compose(scrubValues(values));
     try {
       return await fn({
+        holdsEncodedValue: (bytes, minimumValueLength, wideOnly) =>
+          scrub.holdsEncodedValue(bytes, minimumValueLength, wideOnly),
         secretNamesIn: bytes => {
           const haystack = Buffer.from(bytes);
           return [...values()]

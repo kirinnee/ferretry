@@ -22,6 +22,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { secretMask, type SecretName } from '../../../contract/index.ts';
 import { mergeRanges, type TextRange } from './policy.ts';
+import { encodedValuesIn } from './encoded-values.ts';
 
 /**
  * Where the values to mask come from: the vault, the saved logins, or both. Each opens on every call, and a
@@ -54,6 +55,12 @@ export function combinedValues(...sources: readonly RedactionValueSource[]): Red
  * synchronous by design — an `await` inside it would end the batch before the scrubbing after it.
  */
 export interface Scrub {
+  holdsEncodedValue(
+    bytes: Uint8Array,
+    minimumValueLength?: number,
+    wideOnly?: boolean,
+    additional?: readonly MaskValue[],
+  ): boolean;
   text(text: string, cut?: boolean, additional?: readonly MaskValue[]): string;
   data(value: unknown, additional?: readonly MaskValue[]): unknown;
   /** WHERE `text` holds a known value: merged ranges of UTF-16 offsets, never the value. For masking by position. */
@@ -161,6 +168,13 @@ export function scrubValues(values: () => ReadonlyMap<string, string>): Scrub {
     return value;
   };
   return {
+    holdsEncodedValue: (bytes, minimumValueLength, wideOnly, additional) =>
+      encodedValuesIn(
+        bytes,
+        all(additional).map(entry => entry.value),
+        minimumValueLength,
+        wideOnly,
+      ),
     text: (text, cut = false, additional) => redactOutput(text, all(additional), cut),
     data: (value, additional) => data(value, all(additional)),
     cover: (text, additional, minimumValueLength) =>

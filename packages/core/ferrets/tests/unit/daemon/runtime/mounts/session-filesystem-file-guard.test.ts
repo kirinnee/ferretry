@@ -14,9 +14,9 @@ const VALUE = 'fixture-é-🔐-credential-431432';
 const FILE = 'GET /v1/ferrets/:ferretId/fs/file';
 const MEDIA = 'GET /v1/ferrets/:ferretId/fs/media';
 
-function fixture(bytes: Buffer, values: readonly string[], agent = false) {
+function fixture(bytes: Buffer, values: readonly string[], agent = false, name = 'sample.mp4') {
   const filesystem = new SessionFilesystem(
-    new FakeRootPinner({ tree: treeOf(['sample.mp4', { type: 'file', bytes }]) }),
+    new FakeRootPinner({ tree: treeOf([name, { type: 'file', bytes }]) }),
     new FakeSessionGit({ isTracked: () => true }),
   );
   const reach: FileBrowserDeps['reach'] = async () => ({
@@ -31,9 +31,9 @@ function fixture(bytes: Buffer, values: readonly string[], agent = false) {
     redaction: new FakeRedaction(new Map(values.map((value, at) => [`VALUE_${at}` as never, value]))),
   });
   return {
-    media: async () => await routes[MEDIA](requestOf({ query: { name: 'sample.mp4' } })),
+    media: async () => await routes[MEDIA](requestOf({ query: { name } })),
     file: async (base64 = true) =>
-      await routes[FILE](requestOf({ query: { path: 'sample.mp4', ...(base64 ? { format: 'base64' } : {}) } })),
+      await routes[FILE](requestOf({ query: { path: name, ...(base64 ? { format: 'base64' } : {}) } })),
   };
 }
 
@@ -43,6 +43,42 @@ function utf16(text: string, bigEndian: boolean, bom: boolean): Buffer {
 }
 
 describe('V-B37 workspace file guard', () => {
+  test('E-431 binary base64 previews ignore incidental short values but still refuse credentials', async () => {
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0x79, 0xff]);
+    for (const agent of [false, true]) {
+      const response = await fixture(bytes, ['y'], agent).file();
+      expect(response.status).toBe(200);
+      const body = jsonOf<{ base64: string; redacted?: boolean }>(response);
+      expect(Buffer.from(body.base64 ?? '', 'base64').equals(bytes)).toBe(true);
+      expect(body.redacted).toBeUndefined();
+      const withCredential = Buffer.concat([bytes, Buffer.from(VALUE)]);
+      expect(await refusalOf(fixture(withCredential, ['y', VALUE], agent).file())).toEqual({
+        code: 'holds_secret',
+        status: 403,
+      });
+    }
+  });
+
+  test('E-431 the preview floor follows binary content and media types, while ordinary base64 text keeps short masks', async () => {
+    for (const [name, bytes] of [
+      ['sample.bin', Buffer.from([0xff, 0x79])],
+      ['sample.bin', Buffer.from([0, 0x79])],
+      ['sample.mp4', Buffer.from('y')],
+    ] as const) {
+      const response = await fixture(bytes, ['y'], false, name).file();
+      expect(response.status).toBe(200);
+      expect(Buffer.from(jsonOf<{ base64: string }>(response).base64, 'base64').equals(bytes)).toBe(true);
+    }
+    const response = await fixture(Buffer.from('y'), ['y'], false, 'notes.txt').file();
+    const body = jsonOf<{ base64: string; redacted?: boolean }>(response);
+    expect(body.redacted).toBe(true);
+    expect(Buffer.from(body.base64, 'base64').toString()).toBe('*');
+    expect(await refusalOf(fixture(Buffer.from('y'), ['y'], true, 'notes.txt').file())).toEqual({
+      code: 'holds_secret',
+      status: 403,
+    });
+  });
+
   test('E-431 identical media stays byte-exact with an incidental one-byte vault match', async () => {
     const bytes = Buffer.from([0xff, 0x78, 0x00, 0x61, 0x78, 0x80]);
     const without = await fixture(bytes, []).media();

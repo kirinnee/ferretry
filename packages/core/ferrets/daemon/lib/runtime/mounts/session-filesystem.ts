@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import {
   ApiError,
   type ApiResponse,
@@ -37,6 +38,7 @@ import {
 } from '../../session/filesystem/index.ts';
 import { FS_ERROR_STATUS } from '../../ferrets/folder-listing.ts';
 import { type MediaVerdict, MediaScanCache } from './media-scan-cache.ts';
+import { looksBinary } from '../../session/filesystem/path-policy.ts';
 
 type RouteContext = CallContext;
 
@@ -252,7 +254,9 @@ async function file(
 /** The one place file bytes leave the daemon: text masked through the read's scope, character for character. */
 function fileResponse(view: FsFileView, scope: RedactionScope, agent: boolean): ApiResponse {
   const text = view.content === undefined ? undefined : redactedFile(view.content, scope);
-  const bytes = view.base64 === undefined ? undefined : redactedFileBase64(view.base64, scope);
+  const raw = view.base64 === undefined ? undefined : Buffer.from(view.base64, 'base64');
+  const media = raw !== undefined && (mediaTypeOf(view.path) !== undefined || looksBinary(raw) || !isUtf8(raw));
+  const bytes = view.base64 === undefined ? undefined : redactedFileBase64(view.base64, scope, media);
   if (text?.withheld === true || bytes?.withheld === true) throw holdsSecret(view.path, true);
   const content = text?.text;
   const base64 = bytes?.base64;
