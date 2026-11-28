@@ -83,10 +83,13 @@ export function redactedFileBase64(
   if (wideHoldsValue(bytes, scope)) return { base64: '', covered: true, withheld: true };
   let text: string;
   try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
     const masked = redactedBytes(bytes, base64, scope);
-    if (covers(new TextDecoder().decode(Buffer.from(masked.base64, 'base64')), scope))
+    // Compare both projections of the ORIGINAL bytes. Masking a short ASCII value first could otherwise break a
+    // longer UTF-8 match and make a second scan miss it, leaving most of that credential visible.
+    const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+    if (decoder.decode(Buffer.from(masked.base64, 'base64')) !== maskText(decoder.decode(bytes), scope).text)
       return { base64: '', covered: true, withheld: true };
     return masked;
   }
@@ -103,7 +106,7 @@ export function redactedFileBase64(
 export function fileHoldsValue(bytes: Uint8Array, scope: RedactionScope, minimumValueLength = 0): boolean {
   const buffer = Buffer.from(bytes);
   return (
-    covers(new TextDecoder().decode(buffer), scope, minimumValueLength) ||
+    covers(new TextDecoder('utf-8', { ignoreBOM: true }).decode(buffer), scope, minimumValueLength) ||
     covers(buffer.toString('latin1'), scope, minimumValueLength) ||
     wideHoldsValue(buffer, scope, minimumValueLength)
   );
@@ -113,7 +116,10 @@ export function fileHoldsValue(bytes: Uint8Array, scope: RedactionScope, minimum
 function wideHoldsValue(bytes: Uint8Array, scope: RedactionScope, minimumValueLength = 0): boolean {
   for (const encoding of ['utf-16le', 'utf-16be']) {
     for (const offset of [0, 1]) {
-      if (covers(new TextDecoder(encoding).decode(bytes.subarray(offset)), scope, minimumValueLength)) return true;
+      if (
+        covers(new TextDecoder(encoding, { ignoreBOM: true }).decode(bytes.subarray(offset)), scope, minimumValueLength)
+      )
+        return true;
     }
   }
   return false;

@@ -126,4 +126,18 @@ describe('V-B37 workspace file guard', () => {
       expect(await refusalOf(subject.file(false))).toEqual({ code: 'holds_secret', status: 403 });
     }
   });
+
+  test('a short ASCII match cannot hide a longer non-ASCII credential in invalid UTF-8', async () => {
+    const bytes = Buffer.concat([Buffer.from([0xff]), Buffer.from(VALUE)]);
+    expect(await refusalOf(fixture(bytes, ['x', VALUE]).file())).toEqual({ code: 'holds_secret', status: 403 });
+  });
+
+  test('UTF-16 decoding preserves a BOM that belongs to the registered value', async () => {
+    const value = `\uFEFF${VALUE}`;
+    for (const bigEndian of [false, true]) {
+      const subject = fixture(utf16(value, bigEndian, false), [value]);
+      expect(await refusalOf(subject.file())).toEqual({ code: 'holds_secret', status: 403 });
+      expect(await refusalOf(subject.media())).toEqual({ code: 'holds_secret', status: 403 });
+    }
+  });
 });
