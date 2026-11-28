@@ -271,6 +271,28 @@ describe('a start by runtime launches with the runtime’s login', () => {
     expect(f.loginsAsked).toEqual(['oauth']);
   });
 
+  test('a runtime whose harness signs in on the machine answers no login: the record holds none and no login is read for the launch', async () => {
+    const f = fixture(async runtime =>
+      runtime === 'agy'
+        ? { ok: true, harness: 'claude-code' }
+        : { ok: false, sentence: `no runtime ${runtime} exists` },
+    );
+
+    const started = await f.service.start({ folder: '/work', runtime: 'agy', by: 'owner' }, PERSON_ORIGIN);
+
+    expect(started.ok).toBe(true);
+    const record = f.registry.get(startedId(started));
+    expect(record?.runtime).toBe('agy');
+    expect(record?.login).toBeUndefined();
+    expect(f.loginsAsked).toEqual([]);
+    // Naming a login beside such a runtime is refused: it signs in with none.
+    const named = await f.service.start(
+      { folder: '/work', runtime: 'agy', login: 'oauth', by: 'owner' },
+      PERSON_ORIGIN,
+    );
+    expect(named.ok).toBe(false);
+  });
+
   test('the runtime is the account: its own login and its own harness may be named beside it, and they start', async () => {
     const f = fixture();
 

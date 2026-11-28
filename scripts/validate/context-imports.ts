@@ -271,6 +271,14 @@ export function refusal(edge: ImportEdge): string | undefined {
   )
     return undefined;
 
+  // TENTH EXEMPTION: Antigravity's one delivery test drives Terminals' REAL tmux delivery with its own screen reader.
+  if (
+    from === 'tests' &&
+    edge.from.endsWith('/antigravity/tests/unit/delivery.test.ts') &&
+    /\/terminals\/daemon\/(adapters|lib)\/tmux\/(pane-delivery|contracts|harness-screen)\.ts$/u.test(edge.specifier)
+  )
+    return undefined;
+
   // Another package.
   switch (to) {
     case 'kernel-contract':

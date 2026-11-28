@@ -221,6 +221,7 @@ export default definePlugin({
         args: [{ name: 'name', help: 'the runtime name' }],
         options: [
           { flag: '--login <id>', help: 'the login it uses' },
+          { flag: '--harness <tool>', help: 'a tool signed in on this machine itself (no login): antigravity' },
           { flag: '--profile <name>', help: 'the profile it uses' },
           { flag: '--add-another', help: 'add it even when another runtime already uses this login and profile' },
           { flag: '--dry-run', help: 'show what would change, and change nothing' },

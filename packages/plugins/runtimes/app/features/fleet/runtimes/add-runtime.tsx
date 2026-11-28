@@ -15,7 +15,6 @@
 import {
   type LayeredProfileView,
   type AccountChangeView,
-  type LoginNameSource,
   type MachineView,
   loginDisplayName,
   modelDisplayName,
@@ -37,6 +36,8 @@ import { AddLoginSlot, SignInSlot } from './add-runtime-login-slots.tsx';
 import type { MachineData } from './machine-data.ts';
 import {
   harnessInstalled,
+  machineSignInLogins,
+  type PickableLogin,
   profileFit,
   runsHarness,
   sameLoginAndProfile,
@@ -118,11 +119,13 @@ export function AddRuntime({ data, reload, changes, machine, machineName, online
   // Claude first, then Codex: the order the picker in New ferret groups them in.
   const ordered = HARNESSES.flatMap(candidate => data.credentials.logins.filter(item => item.harness === candidate));
   const registered = new Set(machine?.tools.map(tool => tool.harness) ?? HARNESSES);
-  const credentials = [
+  const credentials: readonly PickableLogin[] = [
     ...ordered,
     ...data.credentials.logins.filter(
       login => !ordered.includes(login) && login.harnesses.some(key => registered.has(key)),
     ),
+    // A tool whose own CLI holds the machine's sign-in has no login record: it is picked here by what the machine says of it.
+    ...machineSignInLogins(machine, runtimes),
   ];
   const credential = credentials.find(candidate => candidate.id === draft.credentialId) ?? credentials[0];
   // A login that drives both CLIs runs the one chosen under Runs, else the one its profile is scoped to.
@@ -157,7 +160,10 @@ export function AddRuntime({ data, reload, changes, machine, machineName, online
   const createPlainProfile = needsPlainProfile && draft.plainProfile;
   const profileName = chosenProfile?.name ?? (createPlainProfile ? (draft.plainName ?? 'plain') : undefined);
   const accounts = runtimeAccounts(data.credentials.logins);
-  const loginName = (item: LoginNameSource): string => loginDisplayName(item, data.credentials.logins, accounts);
+  const loginName = (item: PickableLogin): string =>
+    item.machine === undefined
+      ? loginDisplayName(item, data.credentials.logins, accounts)
+      : `${item.machine.label} · signed in on this machine`;
   const set = (patch: Partial<AddRuntimeDraft>): void => setDraft(current => ({ ...current, ...patch }));
   const pickLogin = (id: string): void =>
     setDraft(current => ({
@@ -192,7 +198,9 @@ export function AddRuntime({ data, reload, changes, machine, machineName, online
       </Button>
       <h3 className="m-0 mt-2 text-title font-semibold text-fg">Advanced: add a runtime</h3>
       <p className="m-0 mt-1 text-cell leading-base text-muted" data-add-runtime-intro="">
-        {native ? (
+        {credential?.machine !== undefined ? (
+          `${credential.machine.label} signs in once for the whole machine, through its own CLI. There is no login to add: choose a profile or create a plain one.`
+        ) : native ? (
           'Choose an API-key or endpoint login, then choose a profile or create a plain one.'
         ) : (
           <>
@@ -373,7 +381,11 @@ export function AddRuntime({ data, reload, changes, machine, machineName, online
                 <AccountStatus
                   word={credential.status.word}
                   showLabel
-                  {...(signInWords === undefined ? {} : { label: signInWords })}
+                  {...(credential.machine !== undefined
+                    ? { label: credential.machine.signedIn }
+                    : signInWords === undefined
+                      ? {}
+                      : { label: signInWords })}
                 />
                 {missing.length === 0 ? '' : ` · ${harnessesName(missing)} isn’t installed here`}
               </span>

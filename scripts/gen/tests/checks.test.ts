@@ -522,6 +522,45 @@ describe('context-imports', () => {
     expect(found).toContain('other/tests/page.test.ts:1: ../../../core/ferrets/app/lib/client.ts');
   });
 
+  test("only Antigravity's one delivery test may reach Terminals' pane delivery, its tmux contract and harness screen", async () => {
+    const f = ws([
+      {
+        id: 'antigravity',
+        files: {
+          'tests/unit/delivery.test.ts': `import '../../../terminals/daemon/adapters/tmux/pane-delivery.ts';\nimport '../../../terminals/daemon/lib/tmux/contracts.ts';\nimport '../../../terminals/daemon/lib/tmux/harness-screen.ts';\n`,
+          'tests/unit/other.test.ts': `import '../../../terminals/daemon/adapters/tmux/pane-delivery.ts';\n`,
+          'tests/unit/delivery-too.test.ts': `import '../../../terminals/daemon/index.ts';\n`,
+          'daemon/host.ts': `import '../../terminals/daemon/lib/tmux/harness-screen.ts';\n`,
+        },
+      },
+      {
+        id: 'terminals',
+        files: {
+          'daemon/index.ts': 'export {};\n',
+          'daemon/adapters/tmux/pane-delivery.ts': 'export {};\n',
+          'daemon/lib/tmux/contracts.ts': 'export {};\n',
+          'daemon/lib/tmux/harness-screen.ts': 'export {};\n',
+        },
+      },
+      {
+        id: 'other',
+        files: {
+          'tests/unit/delivery.test.ts': `import '../../../terminals/daemon/adapters/tmux/pane-delivery.ts';\n`,
+        },
+      },
+    ]);
+    const found = messages(await run(contextImports, f));
+    expect(found).not.toContain('antigravity/tests/unit/delivery.test.ts');
+    expect(found).toContain(
+      'antigravity/tests/unit/other.test.ts:1: ../../../terminals/daemon/adapters/tmux/pane-delivery.ts',
+    );
+    expect(found).toContain('antigravity/tests/unit/delivery-too.test.ts:1: ../../../terminals/daemon/index.ts');
+    expect(found).toContain('antigravity/daemon/host.ts:1: ../../terminals/daemon/lib/tmux/harness-screen.ts');
+    expect(found).toContain(
+      'other/tests/unit/delivery.test.ts:1: ../../../terminals/daemon/adapters/tmux/pane-delivery.ts',
+    );
+  });
+
   test('a cli half may import its own generated verb list and no other generated file', async () => {
     const f = ws([
       {
