@@ -95,7 +95,7 @@ test('a restart retries the remaining stale row after a committed batch', async 
   expect(sqlite.database.query('SELECT size, scanned FROM conv WHERE file_title = ?').all(oldTitle)).toEqual([
     { size: -1, scanned: 0 },
   ]);
-  expect(sqlite.database.query("SELECT v FROM meta WHERE k = 'title_rule'").get()).toEqual({ v: '1' });
+  expect(sqlite.database.query("SELECT v FROM meta WHERE k = 'title_rule'").get()).toEqual({ v: '2' });
   history.resetReads();
   const restarted = make();
   await restarted.refresh();

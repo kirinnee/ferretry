@@ -1032,6 +1032,19 @@ describe('an upgrade recomputes the fallback titles of the conversations already
     expect(index.query().conversations[0]?.row.title).toBe(written);
   });
 
+  test('a cached title an earlier build made from the Vault input mark is made again, clean, by the next refresh', async () => {
+    const dirty = 'Fix Checkout Redacted:input A7 Before';
+    const { fresh, sqlite } = await upgraded({ transcript: '' });
+    sqlite.database.run('UPDATE conv SET file_title = ?, title = ?', [dirty, dirty]);
+    sqlite.database.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('title_rule', '1')");
+    const index = fresh();
+    await index.refresh();
+    expect(index.query().conversations[0]?.row.title).toBe(NEW_FALLBACK);
+    expect(sqlite.database.query('SELECT file_title, title FROM conv').all()).toEqual([
+      { file_title: NEW_FALLBACK, title: NEW_FALLBACK },
+    ]);
+  });
+
   test("an owner's Rename on the ferret survives the recompute byte for byte", async () => {
     const renamed = 'My own words, here — v2';
     const { fresh, sqlite } = await upgraded({ names: () => ferretOf({ title: renamed, titleSource: 'owner' }) });
