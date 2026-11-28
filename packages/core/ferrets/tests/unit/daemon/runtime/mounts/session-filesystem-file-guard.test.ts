@@ -17,7 +17,7 @@ const MEDIA = 'GET /v1/ferrets/:ferretId/fs/media';
 function fixture(bytes: Buffer, values: readonly string[], agent = false, name = 'sample.mp4') {
   const filesystem = new SessionFilesystem(
     new FakeRootPinner({ tree: treeOf([name, { type: 'file', bytes }]) }),
-    new FakeSessionGit({ isTracked: () => true }),
+    new FakeSessionGit({ isTracked: () => true, readHeadBlob: () => ({ bytes, size: bytes.length }) }),
   );
   const reach: FileBrowserDeps['reach'] = async () => ({
     id: 'synthetic-file-guard',
@@ -32,8 +32,10 @@ function fixture(bytes: Buffer, values: readonly string[], agent = false, name =
   });
   return {
     media: async () => await routes[MEDIA](requestOf({ query: { name } })),
-    file: async (base64 = true) =>
-      await routes[FILE](requestOf({ query: { path: name, ...(base64 ? { format: 'base64' } : {}) } })),
+    file: async (base64 = true, head = false) =>
+      await routes[FILE](
+        requestOf({ query: { path: name, ...(base64 ? { format: 'base64' } : {}), ...(head ? { rev: 'head' } : {}) } }),
+      ),
   };
 }
 
@@ -43,6 +45,37 @@ function utf16(text: string, bigEndian: boolean, bom: boolean): Buffer {
 }
 
 describe('V-B37 workspace file guard', () => {
+  for (const agent of [false, true]) {
+    for (const head of [false, true]) {
+      test(`non-UTF-8 text is withheld before decoding, agent=${agent}, head=${head}`, async () => {
+        const value = 'fixture-é-credential-431432';
+        for (const bytes of [Buffer.from(value, 'latin1'), Buffer.concat([Buffer.from([0xff]), Buffer.from(value)])]) {
+          const response = await fixture(bytes, [value], agent, 'notes.txt').file(false, head);
+          expect(response.status).toBe(200);
+          const body = jsonOf<{ binary?: boolean; content?: string; base64?: string }>(response);
+          expect(body.binary).toBe(true);
+          expect(body.content).toBeUndefined();
+          expect(body.base64).toBeUndefined();
+        }
+      });
+
+      test(`a registered leading UTF-8 BOM is guarded before decoding, agent=${agent}, head=${head}`, async () => {
+        for (const value of [`\uFEFF${VALUE}`, '\uFEFFx']) {
+          const subject = fixture(Buffer.from(value), [value], agent, 'notes.txt');
+          if (agent) {
+            expect(await refusalOf(subject.file(false, head))).toEqual({ code: 'holds_secret', status: 403 });
+          } else {
+            const response = await subject.file(false, head);
+            expect(response.status).toBe(200);
+            const body = jsonOf<{ content: string; redacted?: boolean }>(response);
+            expect(body.redacted).toBe(true);
+            expect(body.content.includes(value.slice(1))).toBe(false);
+          }
+        }
+      });
+    }
+  }
+
   test('E-431 binary base64 previews ignore incidental short values but still refuse credentials', async () => {
     const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0x79, 0xff]);
     for (const agent of [false, true]) {
