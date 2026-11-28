@@ -61,8 +61,12 @@ const CREDENTIAL_CUE = new RegExp(
 export const hasCredentialCue = (text: string): boolean =>
   CREDENTIAL_CUE.test(text) || CREDENTIAL_CUE.test(matchViewOf(text).plain);
 
-/** The marks a vault leaves where a value was (`[redacted]`, `[redacted:NAME]`, `${secret:NAME}`): never words of a title. */
-const MASK_MARKS = /\[redacted(?::[^\]\s]*)?\]|\$\{secret:[^}\s]*\}/giu;
+/**
+ * The marks a vault leaves where a value was (`[redacted]`, `[redacted:NAME]`, `${secret:NAME}`), WHOLE, never words of a title.
+ * That includes the marks of a value the daemon just typed or copied: `[redacted:input <label>]` (the label is the agenda item,
+ * `!A7`, or a field's own words, so it may hold spaces) and a secure copy's `[sealed:<name>]`, as the Vault writes them.
+ */
+const MASK_MARKS = /\[redacted(?::input [^\]\n]+|:[^\]\s]*)?\]|\[sealed:[a-z][a-z0-9_-]*\]|\$\{secret:[^}\s]*\}/giu;
 
 /** A private key or certificate block, from its BEGIN line to its END line, or to the end of the text when the END was cut off. */
 const KEY_BLOCK =
