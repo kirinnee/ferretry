@@ -10,7 +10,7 @@ import { LivingBackground } from '@ferretry/app/ui';
 import { WithDeviceTheme } from '@ferretry/app/testing/settings-shell';
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { hostScan } from '../../../fixtures/host-scan.ts';
 import { createAgentsPanel } from '../../../../app/features/agents/agents-panel.tsx';
@@ -28,8 +28,10 @@ const installed = params.get('claude') !== 'absent';
 // Settings import's scan reader) and the picker can be swapped with `[data-scene-to-reader]` / `[data-scene-to-picker]`.
 const scanFails = params.get('scan') === 'fail';
 // `?third=1`: the machine's registry lists a third harness (a plugin this page has never heard of), registered FIRST.
+// `?agy=1`: the Google Antigravity harness plugin is installed (its registry label), so Google's "Coming" row is a real one.
 const HARNESSES = [
   ...(params.get('third') === '1' ? [{ key: 'fake-third', label: 'Fake Third' }] : []),
+  ...(params.get('agy') === '1' ? [{ key: 'antigravity', label: 'Google Antigravity' }] : []),
   { key: 'codex', label: 'Codex' },
   { key: 'claude-code', label: 'Claude Code' },
 ];
@@ -79,6 +81,18 @@ const noop = (): void => undefined;
 readSetupScanAhead(client);
 const Panel = createAgentsPanel(client);
 const mode = first.endsWith('dark') ? 'dark' : 'light';
+// `?theme=<style>-<mode>`: the style is the look's rounding (studio = default; genz and neumorphism are the roundest). The shell's
+// theme store paints the default look on mount, so the picked style is written over it a moment later.
+const style = first.replace(/-(light|dark)$/u, '');
+function PaintStyle(): null {
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      document.documentElement.dataset.style = style;
+    }, 100);
+    return () => clearTimeout(timer);
+  }, []);
+  return null;
+}
 
 /** Another reader of the machine's scan, as the real Claude import Settings page is (it reads the machine afresh). */
 function ScanReader(): ReactNode {
@@ -104,6 +118,7 @@ function Scene(): ReactNode {
           Open the import page
         </button>
       ) : null}
+      <PaintStyle />
       <Picker />
     </>
   );

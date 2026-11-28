@@ -1,11 +1,5 @@
-/**
- * `context-imports` (§2.1, §7.9, spine §4): a package imports another's non-contract files; a contract imports anything
- * but `zod`, `@ferretry/std`, `@ferretry/kernel/contract` and other contracts; a manifest imports anything but the
- * kernel's manifest SDK, the kernel contract and contracts. `./daemon`, `./app`, `./cli`, `./manifest` are imported
- * only by the generated registries, except Runtimes' public `@ferretry/plugin-runtimes/import-kit` (an app half may import exactly
- * that) and the build seam: the shell's `vite.config.ts` imports a plugin's
- * `app/vite-<name>.ts`. Type-only imports count: a type edge is still an edge.
- */
+/** `context-imports` (§2.1, §7.9, spine §4): cross-package code meets only through contracts; type-only edges count.
+ * The generated registries and the named build, import-kit and test seams below are the only exceptions. */
 import { dirname, resolve } from 'node:path';
 import { type Check, type Finding, runMain } from '../gen/lib/check.ts';
 import type { Area, ImportEdge } from '../gen/lib/imports.ts';
@@ -271,13 +265,21 @@ export function refusal(edge: ImportEdge): string | undefined {
   )
     return undefined;
 
-  // Tenth exemption: this named Accounts journey exercises real Browsers and Vault delivery/masking.
+  // This named Accounts journey exercises real Browsers and Vault delivery/masking.
   const journey = 'tests/integration/daemon/identity-edges-chrome.test.ts';
   const reaches =
     from === 'tests' &&
     edge.fromPkg.name === '@ferretry/plugin-accounts' &&
     ['@ferretry/plugin-browsers', '@ferretry/core-vault'].includes(toPkg.name);
   if (reaches && edge.from.endsWith(journey) && (to === 'daemon' || to === 'tests')) return undefined;
+  // Antigravity's one delivery test drives Terminals' REAL tmux delivery with its own screen reader.
+  if (
+    from === 'tests' &&
+    edge.from.endsWith('/antigravity/tests/unit/delivery.test.ts') &&
+    /\/terminals\/daemon\/(adapters|lib)\/tmux\/(pane-delivery|contracts|harness-screen)\.ts$/u.test(edge.specifier)
+  )
+    return undefined;
+
   // Another package.
   switch (to) {
     case 'kernel-contract':
