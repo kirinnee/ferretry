@@ -28,7 +28,8 @@ export { HARDENED_GIT_ARGUMENTS } from '@ferretry/kernel/contract';
  * `core.pager`, `diff.external`) is pinned by `-c` ({@link HARDENED_GIT_ARGUMENTS}), which outranks any config file, and
  * a repository's own config — the more hostile of the two — is read regardless. `-c` does NOT cover the
  * `filter.<name>.clean|smudge|process` drivers a repository names: on a READ pin the kernel's spawn lists them and switches each
- * off before Git starts (docs/grants.md, Writing through a pinned root).
+ * safely-named one off before Git starts (any other name refuses), and every recursing shape says `--ignore-submodules=all`
+ * (docs/grants.md, Writing through a pinned root).
  */
 export function gitEnvironment(
   inherited: Readonly<Record<string, string | undefined>>,

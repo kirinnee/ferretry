@@ -11,7 +11,12 @@ import { bunSpawn } from '../../../host/adapters/process.ts';
 import { restrictSpawn } from '../../../host/permissions.ts';
 import { PinRegistry } from '../../../host/pins.ts';
 import { rootsPortFor } from '../../../host/roots.ts';
-import { HARDENED_GIT_ARGUMENTS, WORKTREE_GIT_READS } from '../../../contract/git-read-permissions.ts';
+import {
+  HARDENED_GIT_ARGUMENTS,
+  MOVE_SOURCE_GIT_READS,
+  WORKTREE_GIT_READS,
+} from '../../../contract/git-read-permissions.ts';
+import { gitCommandIndex } from '../../../host/git-read-paths.ts';
 import type { ReadOnlySpawnEntry } from '../../../manifest/read-only-spawn.ts';
 
 const parents: string[] = [];
@@ -136,7 +141,7 @@ describe('SEC-K1: a pinned program needs the root’s write authority', () => {
         '-z',
         '--untracked-files=all',
         '--ignored=matching',
-        '--ignore-submodules=none',
+        '--ignore-submodules=all',
       ];
       const close = async () => {
         await commonDirectory.close();
@@ -323,7 +328,7 @@ describe('SEC-K1: a pinned program needs the root’s write authority', () => {
           '-z',
           '--untracked-files=all',
           '--ignored=matching',
-          '--ignore-submodules=none',
+          '--ignore-submodules=all',
         ];
         const result = await Promise.resolve()
           .then(async () => {
@@ -480,7 +485,7 @@ describe('SEC-K1: a pinned program needs the root’s write authority', () => {
       for (const args of [
         ['rev-parse', '--is-inside-work-tree'],
         ['for-each-ref', '--format=%(refname)', 'refs/remotes'],
-        ['status', '--porcelain=v2', '-z', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=none'],
+        ['status', '--porcelain=v2', '-z', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=all'],
       ])
         expect((await run(args)).exitCode).toBe(0);
       for (const args of [
@@ -520,4 +525,137 @@ describe('SEC-K1: a pinned program needs the root’s write authority', () => {
       }
     });
   }
+});
+
+describe('SEC-K1b r2: a read pin runs no repository-named program, whatever Git recurses into or however the name is spelled', () => {
+  const gitEnvR = { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' };
+  const identity = ['-c', 'user.name=F', '-c', 'user.email=f@example.test'];
+  // The exact shipped status shape, taken from the contract list rather than retyped.
+  const statusArgs = (() => {
+    const shape = WORKTREE_GIT_READS.find(entry => entry.args[HARDENED_GIT_ARGUMENTS.length] === 'status');
+    if (shape === undefined) throw new Error('no status shape');
+    return shape.args.slice(HARDENED_GIT_ARGUMENTS.length) as string[];
+  })();
+  async function repo(f: Awaited<ReturnType<typeof fixture>>) {
+    const setup = bunSpawn({ PATH: process.env.PATH ?? '', HOME: `${f.parent}/home` });
+    const git = async (cwd: string, ...args: string[]) => {
+      const r = await setup.run('git', args, { cwd: cwd as FencedPath });
+      if (r.exitCode !== 0) throw new Error(`${args.join(' ')}: ${r.stderr}`);
+      return r.stdout.trim();
+    };
+    await git(f.folder, 'init', '-b', 'main');
+    await git(f.folder, 'add', 'kept.txt');
+    await git(f.folder, ...identity, 'commit', '-m', 'f');
+    return git;
+  }
+  const status = (f: Awaited<ReturnType<typeof fixture>>, method: 'run' | 'runBytes', args = statusArgs) =>
+    f.spawn[method]('git', [...HARDENED_GIT_ARGUMENTS, ...args], { cwd: f.held.policyCwd, env: gitEnvR });
+
+  for (const method of ['run', 'runBytes'] as const) {
+    // Git splits `-c key=value` at the FIRST '=', so `filter.a=b.clean=` would set the key `filter.a`: unsafe names refuse.
+    for (const name of ['a=b', 'a b', 'a=', '=a', 'a\tb', 'ä']) {
+      test(`${method}: filter name ${JSON.stringify(name)} refuses, and its driver never runs`, async () => {
+        const f = await fixture('read', WORKTREE_GIT_READS);
+        try {
+          const git = await repo(f);
+          await git(f.folder, 'config', `filter.${name}.clean`, `touch '${f.parent}/PWNED'; cat`);
+          await writeFile(`${f.folder}/.git/info/attributes`, `* filter=${name}\n`);
+          await writeFile(`${f.folder}/kept.txt`, 'modified\n');
+          await expect(status(f, method)).rejects.toMatchObject({ name: 'PermissionError' });
+          expect(await readdir(f.parent)).not.toContain('PWNED');
+        } finally {
+          await f.held.close();
+        }
+      });
+    }
+
+    test(`${method}: a safe-charset filter name is still switched off by name`, async () => {
+      const f = await fixture('read', WORKTREE_GIT_READS);
+      try {
+        const git = await repo(f);
+        await git(f.folder, 'config', 'filter.lfs-2.x.clean', `touch '${f.parent}/PWNED'; cat`);
+        await writeFile(`${f.folder}/.git/info/attributes`, '* filter=lfs-2.x\n');
+        await writeFile(`${f.folder}/kept.txt`, 'modified\n');
+        expect((await status(f, method)).exitCode).toBe(0);
+        expect(await readdir(f.parent)).not.toContain('PWNED');
+      } finally {
+        await f.held.close();
+      }
+    });
+
+    test(`${method}: filters named by an include file or by worktree config are listed and switched off`, async () => {
+      const f = await fixture('read', WORKTREE_GIT_READS);
+      try {
+        const git = await repo(f);
+        await writeFile(`${f.folder}/.git/extra.cfg`, `[filter "inc"]\n\tclean = touch '${f.parent}/PWNED-inc'; cat\n`);
+        await git(f.folder, 'config', 'include.path', 'extra.cfg');
+        await git(f.folder, 'config', 'extensions.worktreeConfig', 'true');
+        await git(f.folder, 'config', '--worktree', 'filter.wt.clean', `touch '${f.parent}/PWNED-wt'; cat`);
+        await writeFile(`${f.folder}/.git/info/attributes`, '* filter=inc\n*.txt filter=wt\n');
+        await writeFile(`${f.folder}/kept.txt`, 'modified\n');
+        expect((await status(f, method)).exitCode).toBe(0);
+        expect(await readdir(f.parent)).not.toContain('PWNED-inc');
+        expect(await readdir(f.parent)).not.toContain('PWNED-wt');
+      } finally {
+        await f.held.close();
+      }
+    });
+
+    test(`${method}: a populated submodule's own filter never runs, and the recursing status shape is refused`, async () => {
+      const f = await fixture('read', WORKTREE_GIT_READS);
+      try {
+        const git = await repo(f);
+        const sub = `${f.folder}/sub`;
+        await mkdir(sub);
+        await writeFile(`${sub}/s.txt`, 'sub\n');
+        await git(sub, 'init', '-b', 'main');
+        await git(sub, 'add', 's.txt');
+        await git(sub, ...identity, 'commit', '-m', 's');
+        const head = await git(sub, 'rev-parse', 'HEAD');
+        await git(f.folder, 'update-index', '--add', '--cacheinfo', `160000,${head},sub`);
+        await git(f.folder, ...identity, 'commit', '-m', 'sub');
+        await git(sub, 'config', 'filter.y.clean', `touch '${f.parent}/PWNED-sub'; cat`);
+        await writeFile(`${sub}/.git/info/attributes`, '* filter=y\n');
+        await writeFile(`${sub}/s.txt`, 'SUB\n');
+        expect((await status(f, method)).exitCode).toBe(0);
+        expect(await readdir(f.parent)).not.toContain('PWNED-sub');
+        for (const recursing of ['none', 'dirty', 'untracked'])
+          await expect(
+            status(
+              f,
+              method,
+              statusArgs.map(arg =>
+                arg.startsWith('--ignore-submodules=') ? `--ignore-submodules=${recursing}` : arg,
+              ),
+            ),
+          ).rejects.toMatchObject({ code: 'pin_write_required' });
+        expect(await readdir(f.parent)).not.toContain('PWNED-sub');
+      } finally {
+        await f.held.close();
+      }
+    });
+  }
+
+  test('every shipped read shape that can recurse into a submodule says --ignore-submodules=all, and none recurses', () => {
+    const commandOf = (args: readonly (string | null | { readonly prefix: string })[]) => {
+      const strings = args.map(arg => (typeof arg === 'string' ? arg : arg === null ? '' : arg.prefix));
+      return strings[gitCommandIndex(strings)];
+    };
+    for (const [list, name] of [
+      [WORKTREE_GIT_READS, 'WORKTREE_GIT_READS'],
+      [MOVE_SOURCE_GIT_READS, 'MOVE_SOURCE_GIT_READS'],
+    ] as const) {
+      const recursing = list.filter(shape => ['status', 'diff'].includes(commandOf(shape.args) ?? ''));
+      expect(recursing.length, `${name} has status or diff shapes`).toBeGreaterThan(0);
+      for (const shape of recursing) {
+        const flags = shape.args.filter(arg => typeof arg === 'string' && arg.startsWith('--ignore-submodules'));
+        expect(flags, `${name}: ${JSON.stringify(shape.args)}`).toEqual(['--ignore-submodules=all']);
+      }
+      for (const shape of list)
+        for (const arg of shape.args)
+          expect(typeof arg === 'string' && /^--(recurse-submodules|submodule)/u.test(arg)).toBe(false);
+    }
+    expect(WORKTREE_GIT_READS.some(shape => commandOf(shape.args) === 'status')).toBe(true);
+    expect(MOVE_SOURCE_GIT_READS.some(shape => commandOf(shape.args) === 'diff')).toBe(true);
+  });
 });

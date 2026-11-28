@@ -160,12 +160,14 @@ export function pinnedSpawnOptions<O extends SpawnOptions | undefined>(
 }
 
 const FILTER_PREFLIGHT_LIMIT = 1024 * 1024;
+/** The only filter names the preflight will neutralise by name; anything else (an '=', a space, a control byte) refuses. */
+const SAFE_FILTER_NAME = /^[A-Za-z0-9_.-]+$/u;
 
 /**
  * A read pin may only ever READ. A repository's own config can name a clean/smudge/process driver, and Git runs it
  * for a plain `status`: a program, started by a read-only capability, free to write anywhere the user can. So before
  * a Git child starts on a read pin the kernel lists the repository's config keys (config reading runs nothing),
- * switches every named driver off on the command line, and refuses a bare repository found by search. Failing to
+ * switches every safely-named driver off on the command line (an unsafe name refuses), and refuses a bare repository found by search. Failing to
  * learn the names refuses the call: an unlisted driver would run.
  */
 export async function readGitArguments(
@@ -192,7 +194,14 @@ export async function readGitArguments(
   const names = new Set<string>();
   for (const key of new TextDecoder().decode(listed.stdout).split('\0')) {
     const match = /^filter\.(.+)\.[^.]+$/u.exec(key);
-    if (match !== null) names.add(match[1] as string);
+    if (match === null) continue;
+    const name = match[1] as string;
+    // Git splits `-c key=value` at the FIRST '=', so a name outside the safe charset cannot be switched off by name.
+    if (!SAFE_FILTER_NAME.test(name))
+      throw new PermissionError(
+        'the repository names a content filter that cannot be switched off safely, so Git was not started on a read-only pinned root.',
+      );
+    names.add(name);
   }
   return Object.freeze([
     '-c',
