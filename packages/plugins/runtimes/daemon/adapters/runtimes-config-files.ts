@@ -41,7 +41,7 @@ import {
   unreadableSentence,
 } from '../lib/service/catalog-service.ts';
 import { ownInstructionsSource } from './own-instructions-source.ts';
-import { type ComponentSourceLookup, readProfileComponents, type Within } from './profile-components.ts';
+import { type ComponentSourceLookup, harnessKits, readProfileComponents, type Within } from './profile-components.ts';
 import type { ConfigFilesPort } from './ports.ts';
 
 // The contract widens its config defs so `manifest.data.config` accepts them (`contract/config-def.ts`); these put the shapes back.
@@ -139,6 +139,8 @@ export function runtimesConfigFiles(sources: RuntimesConfigSources): RuntimesCon
     // The harness commands are looked up before the model is derived from them (a login that drives both CLIs runs the
     // first that is installed), so the very first read already agrees with every later one.
     if (sources.installed !== undefined) await sources.prime?.(undefined);
+    // What each harness's plugin gives, read with every evaluation like the components themselves.
+    const kits = harnessKits(sources.components);
     const [components, templates, catalogs, pinned] = await Promise.all([
       readProfileComponents(sources.components, ownInstructionsSource(sources.config), sources.within),
       loginTemplates(sources.logins),
@@ -159,6 +161,7 @@ export function runtimesConfigFiles(sources: RuntimesConfigSources): RuntimesCon
         ...(catalogs === undefined ? {} : { catalogs }),
         ...(pinned.state === 'read' ? { pins: pinned.pins } : { pinsUnreadable: pinned.file }),
         installed: sources.installed?.(),
+        kits,
       });
     } catch (error) {
       throw inconsistent(error);
