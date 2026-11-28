@@ -141,3 +141,45 @@ test('only the named Ferrets golden may import the two real harness facts files'
   expect(found).toContain('ferrets/tests/unit/golden/other.golden.test.ts:');
   expect(found).toContain('ferrets/tests/unit/golden/transcript-harness-private.test.ts:');
 });
+
+const SIT = 'tests/sit/copilot-delivery.sit.test.ts';
+const SIT_FILES = [
+  'plugins/terminals/daemon/adapters/tmux/pane-delivery.ts',
+  'plugins/terminals/daemon/lib/tmux/controller.ts',
+  'plugins/terminals/tests/integration/daemon/support/fake-tmux-server.ts',
+  'plugins/copilot/daemon/lib/screen.ts',
+];
+const sitImports = (path: string) =>
+  SIT_FILES.map(file => `import '${'../'.repeat(path.split('/').length + 1)}${file}';\n`).join('');
+const sit = fixture([
+  {
+    id: 'kernel',
+    core: true,
+    halves: false,
+    files: {
+      [SIT]: sitImports(SIT),
+      // Right folder, not the named SIT.
+      'tests/sit/other.sit.test.ts': sitImports('tests/sit/other.sit.test.ts'),
+      // The named SIT may not reach any other file of the plugins.
+      'tests/sit/copilot-delivery-private.sit.test.ts': "import '../../../../plugins/copilot/daemon/private.ts';\n",
+    },
+  },
+  {
+    id: 'terminals',
+    files: {
+      'daemon/adapters/tmux/pane-delivery.ts': 'export {};\n',
+      'daemon/lib/tmux/controller.ts': 'export {};\n',
+      'tests/integration/daemon/support/fake-tmux-server.ts': 'export {};\n',
+    },
+  },
+  { id: 'copilot', files: { 'daemon/lib/screen.ts': 'export {};\n', 'daemon/private.ts': 'export {};\n' } },
+]);
+afterAll(() => sit.dispose());
+
+test('only the named Kernel SIT may import the real Copilot reader beside the real tmux delivery', async () => {
+  const findings = await check.run(contextFor(sit.root, { base: 'file:/nonexistent/ports-pending.json' }));
+  const found = findings.map(finding => `${finding.where}: ${finding.message}`).join('\n');
+  expect(found).not.toContain(`kernel/${SIT}:`);
+  expect(found).toContain('kernel/tests/sit/other.sit.test.ts:');
+  expect(found).toContain('kernel/tests/sit/copilot-delivery-private.sit.test.ts:');
+});

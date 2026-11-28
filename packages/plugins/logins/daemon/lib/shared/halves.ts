@@ -69,11 +69,15 @@ export const credentialHarnesses = (credential: HalvedCredential): readonly Harn
   return ORDER.filter(harness => halves[harness] !== undefined);
 };
 
-/** Registered harnesses that can spend this login; OpenCode accepts environment logins only. */
-export const credentialHarnessKeys = (credential: HalvedCredential): readonly string[] => [
-  ...credentialHarnesses(credential).map(harnessKey),
-  ...(credential.store === 'environment' ? ['opencode'] : []),
-];
+/** GitHub Copilot's one token variable: a login that carries it is a Copilot login and drives Copilot alone. */
+const COPILOT_TOKEN = 'COPILOT_GITHUB_TOKEN';
+
+/** Registered harnesses that can spend this login; OpenCode accepts environment logins only, Copilot its token login only. */
+export const credentialHarnessKeys = (credential: HalvedCredential): readonly string[] =>
+  credential.store === 'environment' &&
+  [credential.env, credential.claude?.env, credential.codex?.env].some(env => env?.[COPILOT_TOKEN] !== undefined)
+    ? ['copilot']
+    : [...credentialHarnesses(credential).map(harnessKey), ...(credential.store === 'environment' ? ['opencode'] : [])];
 
 /** What `harness` is given by the login, or `undefined` when the login does not drive it. */
 export const credentialHalf = (credential: HalvedCredential, harness: HarnessKind): CredentialHalf | undefined =>
