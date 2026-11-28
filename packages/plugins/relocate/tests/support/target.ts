@@ -19,6 +19,7 @@ const NORMAL_REMOTE = normalizeRemote(REMOTE_URL) as string;
 export const NEW_FERRET = 'f-on-b' as FerretId;
 
 export interface TargetOptions {
+  readonly crypto?: typeof crypto;
   /** `false`: no registered project has the remote (so a clone, or a refusal, is what is left). */
   readonly project?: boolean;
   readonly accounts?: number;
@@ -52,6 +53,7 @@ interface Shape {
 }
 
 export interface TargetWorld {
+  readonly identity: import('@ferretry/std/sealing').DaemonIdentity;
   readonly importer: Importer;
   readonly offers: OfferBook;
   readonly started: StartRequest[];
@@ -105,7 +107,7 @@ export async function targetWorld(options: TargetOptions = {}, remoteBare?: stri
     nowMs: () => self.now,
   };
   const offers = new OfferBook({
-    crypto,
+    crypto: options.crypto ?? crypto,
     clock,
     signer: {
       signRelocateOffer: async request => {
@@ -130,7 +132,7 @@ export async function targetWorld(options: TargetOptions = {}, remoteBare?: stri
     realKernel(new Map([[REMOTE_URL.replace(/\.git$/u, ''), bare]]), join(machine, 'managed-worktrees')),
   );
   const deps: ImporterDeps = {
-    crypto,
+    crypto: options.crypto ?? crypto,
     ownDaemonId: identity.daemonId,
     clock,
     offers,
@@ -237,6 +239,7 @@ export async function targetWorld(options: TargetOptions = {}, remoteBare?: stri
     recorded,
     registered,
     removedProjects,
+    identity,
     daemonId: identity.daemonId,
     root: machine,
     repo,
@@ -249,8 +252,13 @@ export async function targetWorld(options: TargetOptions = {}, remoteBare?: stri
       const chunks = Array.from({ length: exported.header.chunks }, (_, index) =>
         source.relocation.chunk(exported.exportId, index),
       );
-      if (carryOptions.upload !== false)
-        for (const [index, chunk] of chunks.entries()) importer.receive(offer.offerId, index, chunk);
+      if (carryOptions.upload !== false) {
+        await importer.begin(offer.offerId, {
+          header: exported.header,
+          sourceDaemonId: exported.header.sourceDaemonId,
+        });
+        for (const [index, chunk] of chunks.entries()) await importer.receive(offer.offerId, index, chunk);
+      }
       return { offerId: offer.offerId, header: exported.header, chunks };
     },
   }) as unknown as TargetWorld;
