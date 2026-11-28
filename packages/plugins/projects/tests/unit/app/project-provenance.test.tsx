@@ -105,4 +105,27 @@ describe('ProjectProvenance long Path / Git folder', () => {
     expect(event.defaultPrevented).toBe(true);
     await mounted.unmount();
   });
+
+  it('shortens a long path that has exactly one folder to give up, and its .git path too', async () => {
+    const mounted = await show(
+      project(
+        '/home/sam/a-long-intermediate-folder-name/project',
+        '/home/sam/a-long-intermediate-folder-name/project/.git',
+      ),
+    );
+    expect(revealer(mounted, 'Path').textContent).toBe('/home/sam/…/project');
+    expect(revealer(mounted, 'Git').textContent).toContain('/home/sam/…/project/.git');
+    await interact(() => revealer(mounted, 'Path').dispatchEvent(clickEvent()));
+    expect(revealer(mounted, 'Path').textContent).toBe('/home/sam/a-long-intermediate-folder-name/project');
+    expect(revealer(mounted, 'Path').getAttribute('aria-label')).toBe(
+      '/home/sam/a-long-intermediate-folder-name/project',
+    );
+    await mounted.unmount();
+  });
+
+  it('ignores a trailing separator, so the last folder is never the thing that is hidden', async () => {
+    const mounted = await show(project(`${LONG_PATH}/`));
+    expect(revealer(mounted, 'Path').textContent).toBe('/home/kirin/…/vb45');
+    await mounted.unmount();
+  });
 });

@@ -47,10 +47,10 @@ const SHORTEN_ABOVE = 36;
 const shorten = (path: string): string => {
   if (path.length <= SHORTEN_ABOVE) return path;
   const separator = path.includes('/') ? '/' : '\\';
-  const parts = path.split(separator);
+  const parts = path.replace(/[\\/]+$/, '').split(separator);
   const tailLength = parts[parts.length - 1] === '.git' ? 2 : 1;
   const headLength = parts[0] === '' ? 3 : 2;
-  if (parts.length <= headLength + tailLength + 1) return path;
+  if (parts.length <= headLength + tailLength) return path;
   const shortened = [...parts.slice(0, headLength), '…', ...parts.slice(-tailLength)].join(separator);
   return shortened.length < path.length ? shortened : path;
 };
