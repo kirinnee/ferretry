@@ -160,15 +160,62 @@ export function pinnedSpawnOptions<O extends SpawnOptions | undefined>(
 }
 
 const FILTER_PREFLIGHT_LIMIT = 1024 * 1024;
-/** The only filter names the preflight will neutralise by name; anything else (an '=', a space, a control byte) refuses. */
-const SAFE_FILTER_NAME = /^[A-Za-z0-9_.-]+$/u;
+/** The ONLY shape of a config key naming a content-filter driver the preflight can switch off by name. */
+const SAFE_FILTER_KEY = /^filter\.([A-Za-z0-9_.-]+)\.[A-Za-z0-9-]+$/u;
+/** A key that Git might treat as a filter key under any case or Unicode folding: it must be the safe shape or refuse. */
+const FILTER_PREFIX = /^filter\./iu;
+
+/** What one listed config key means for a read pin: a driver to switch off by name, nothing to do, or a refusal. */
+type KeyVerdict =
+  | { readonly kind: 'driver'; readonly name: string }
+  | { readonly kind: 'other' }
+  | { readonly kind: 'refused' };
+
+/**
+ * Judge ONE listed config key. Total: every string gets exactly one verdict, there is no skip. Any key that is, or
+ * could fold into, a `filter.` key and is not fully the safe shape refuses (an empty name, a line terminator, an
+ * `=`, a quote, a control byte, any non-ASCII); an empty key refuses (a valid listing never has one). Everything
+ * else names no filter driver.
+ */
+export function judgeConfigKey(key: string): KeyVerdict {
+  if (key === '') return { kind: 'refused' };
+  const safe = SAFE_FILTER_KEY.exec(key);
+  if (safe !== null) return { kind: 'driver', name: safe[1] as string };
+  const folded = key.normalize('NFKC');
+  return FILTER_PREFIX.test(key) || FILTER_PREFIX.test(folded) || key.toLowerCase().startsWith('filter.')
+    ? { kind: 'refused' }
+    : { kind: 'other' };
+}
+
+/**
+ * Judge a whole NUL-terminated `git config --list --name-only -z` listing. Total and fail-closed: the stream must
+ * be well-formed UTF-8 that ends in a NUL, and every key is judged by {@link judgeConfigKey}; one refusal refuses all.
+ */
+export function judgeConfigListing(listing: Uint8Array): readonly string[] | undefined {
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(listing);
+  } catch {
+    return undefined;
+  }
+  if (text === '') return [];
+  if (!text.endsWith('\0')) return undefined;
+  const names = new Set<string>();
+  for (const key of text.slice(0, -1).split('\0')) {
+    const verdict = judgeConfigKey(key);
+    if (verdict.kind === 'refused') return undefined;
+    if (verdict.kind === 'driver') names.add(verdict.name);
+  }
+  return [...names];
+}
 
 /**
  * A read pin may only ever READ. A repository's own config can name a clean/smudge/process driver, and Git runs it
  * for a plain `status`: a program, started by a read-only capability, free to write anywhere the user can. So before
  * a Git child starts on a read pin the kernel lists the repository's config keys (config reading runs nothing),
- * switches every safely-named driver off on the command line (an unsafe name refuses), and refuses a bare repository found by search. Failing to
- * learn the names refuses the call: an unlisted driver would run.
+ * switches every safely-named driver off on the command line, and refuses a bare repository found by search. The
+ * listing is NUL-separated and judged by one total function: a key it cannot prove safe, or a listing it cannot
+ * read in full, refuses the call, because an unlisted driver would run.
  */
 export async function readGitArguments(
   base: Pick<SpawnPort, 'runBytes'>,
@@ -191,22 +238,15 @@ export async function readGitArguments(
     throw new PermissionError(
       'the repository configuration could not be listed, so Git was not started on a read-only pinned root.',
     );
-  const names = new Set<string>();
-  for (const key of new TextDecoder().decode(listed.stdout).split('\0')) {
-    const match = /^filter\.(.+)\.[^.]+$/u.exec(key);
-    if (match === null) continue;
-    const name = match[1] as string;
-    // Git splits `-c key=value` at the FIRST '=', so a name outside the safe charset cannot be switched off by name.
-    if (!SAFE_FILTER_NAME.test(name))
-      throw new PermissionError(
-        'the repository names a content filter that cannot be switched off safely, so Git was not started on a read-only pinned root.',
-      );
-    names.add(name);
-  }
+  const names = judgeConfigListing(listed.stdout);
+  if (names === undefined)
+    throw new PermissionError(
+      'the repository names a content filter that cannot be switched off safely, so Git was not started on a read-only pinned root.',
+    );
   return Object.freeze([
     '-c',
     'safe.bareRepository=explicit',
-    ...[...names].flatMap(name => [
+    ...names.flatMap(name => [
       '-c',
       `filter.${name}.clean=`,
       '-c',

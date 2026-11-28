@@ -569,6 +569,39 @@ describe('SEC-K1b r2: a read pin runs no repository-named program, whatever Git 
       });
     }
 
+    // Names the strict key shape cannot hold: written RAW into the config, because `git config` will not set them.
+    // Git still runs these drivers (the baseline below proves it), so the listing must refuse, never skip, the key.
+    for (const [label, name] of [
+      ['empty', ''],
+      ['LS (U+2028)', 'a\u2028b'],
+      ['PS (U+2029)', 'a\u2029b'],
+    ] as const) {
+      test(`${method}: a filter name that is ${label} refuses, though Git would run its driver`, async () => {
+        const f = await fixture('read', WORKTREE_GIT_READS);
+        try {
+          await repo(f);
+          const config = await readFile(`${f.folder}/.git/config`, 'utf8');
+          await writeFile(
+            `${f.folder}/.git/config`,
+            `${config}[filter "${name}"]\n\tclean = touch '${f.parent}/PWNED'; cat\n`,
+          );
+          await writeFile(`${f.folder}/.git/info/attributes`, `* filter=${name}\n`);
+          await writeFile(`${f.folder}/kept.txt`, 'modified\n');
+          // Baseline: plain Git, outside the pin, runs the driver; so the refusal below is what stops it.
+          const plain = bunSpawn({ PATH: process.env.PATH ?? '', HOME: `${f.parent}/home` });
+          await plain.run('git', ['-c', 'core.fsmonitor=false', 'status', '--porcelain'], {
+            cwd: f.folder as FencedPath,
+          });
+          expect(await readdir(f.parent)).toContain('PWNED');
+          await rm(`${f.parent}/PWNED`, { force: true });
+          await expect(status(f, method)).rejects.toMatchObject({ name: 'PermissionError' });
+          expect(await readdir(f.parent)).not.toContain('PWNED');
+        } finally {
+          await f.held.close();
+        }
+      });
+    }
+
     test(`${method}: a safe-charset filter name is still switched off by name`, async () => {
       const f = await fixture('read', WORKTREE_GIT_READS);
       try {

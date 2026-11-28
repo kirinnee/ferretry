@@ -63,11 +63,15 @@ Git on a READ pin gets further guards, because Git runs programs a repository's 
 switched off, and what is not:
 
 - **Content filters, by name.** Before the child starts, the kernel lists the repository's config keys with a separate
-  `git config --list --includes --name-only` (which runs nothing; include files and `config.worktree` are listed too),
+  `git config --list --includes --name-only -z` (which runs nothing; include files and `config.worktree` are listed too;
+  `-z` makes the listing NUL-separated, so a name holding a newline or any line terminator cannot split or hide a key),
   and switches every `filter.<name>.clean`/`smudge`/`process` driver it finds off on the command line
   (`-c filter.<name>.clean=` …, `required=false`). Git splits `-c key=value` at the FIRST `=`, so a name is only
-  switched off when it is spelled `[A-Za-z0-9_.-]+`; **any other listed name (an `=`, a space, a control byte, non-ASCII)
-  refuses the call** rather than being half-neutralised. A listing that fails or is cut off refuses too.
+  switched off when the WHOLE key is `filter.[A-Za-z0-9_.-]+.[A-Za-z0-9-]+`. The listing is judged by one total function
+  with no skip branch: **every listed key that begins `filter.` (any case, any Unicode folding) and is not fully that
+  shape refuses the call** (an empty name, an `=`, a space, a quote, a tab, a line terminator such as U+2028/U+2029,
+  a control byte, non-ASCII), as does an empty key, a listing that is not well-formed UTF-8 or does not end in its last
+  NUL, and a listing that fails, times out or is cut off. A property test over generated hostile names pins this.
 - **Submodules never recurse.** A populated submodule's own config names drivers the superproject's listing never saw,
   and `-c` overrides do not name them. So every shipped read shape that can recurse (`status`, and relocate's
   worktree `diff`) carries `--ignore-submodules=all`; a shape with any other value is not in the exact list and
