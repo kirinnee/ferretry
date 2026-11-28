@@ -74,7 +74,8 @@ const COPILOT_TOKEN = 'COPILOT_GITHUB_TOKEN';
 
 /** Registered harnesses that can spend this login; OpenCode accepts environment logins only, Copilot its token login only. */
 export const credentialHarnessKeys = (credential: HalvedCredential): readonly string[] =>
-  credential.store === 'environment' && credential.env?.[COPILOT_TOKEN] !== undefined
+  credential.store === 'environment' &&
+  [credential.env, credential.claude?.env, credential.codex?.env].some(env => env?.[COPILOT_TOKEN] !== undefined)
     ? ['copilot']
     : [...credentialHarnesses(credential).map(harnessKey), ...(credential.store === 'environment' ? ['opencode'] : [])];
 

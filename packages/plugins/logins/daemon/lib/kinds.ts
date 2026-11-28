@@ -21,6 +21,7 @@ import type { LOGIN_KINDS, LoginFile, LoginView } from '../../contract/index.ts'
 import type { HarnessLoginFlow } from '../../contract/index.ts';
 import type { LaunchStore } from './credentials/credentials-service.ts';
 import { byHarness, harnessKey, supportedKindOfKey, unsupportedHarnessSentence } from './shared/harness.ts';
+import { credentialHarnessKeys } from './shared/halves.ts';
 import { looksLikeRawSecret } from '../../contract/secret-shape.ts';
 
 type KindKey = (typeof LOGIN_KINDS)[number];
@@ -243,10 +244,15 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
       : {}),
     async env(login, harness) {
       const file = known(login, key);
+      const kind = supportedKindOfKey(file.harness);
+      if (harness !== 'opencode' && harness !== 'copilot' && supportedKindOfKey(harness) === undefined)
+        throw new Error(unsupportedHarnessSentence(harness));
       if (harness === 'opencode' && key === 'anthropic')
         throw new Error('OpenCode refuses an Anthropic subscription; choose an API key or endpoint login');
       if (harness === 'opencode' && file.store !== 'environment')
         throw new Error('OpenCode accepts API-key and endpoint logins only');
+      if (kind === undefined || !credentialHarnessKeys({ ...file, harness: kind }).includes(harness))
+        throw new Error(`Login ${login} cannot be spent by ${harness}`);
       const half =
         harness === 'opencode' || harness === 'copilot'
           ? { env: { ...file.claude?.env, ...file.codex?.env } }

@@ -1,18 +1,26 @@
+import { stripVTControlCharacters } from 'node:util';
 import type { HarnessScreenReader, HarnessScreenReading } from '@ferretry/core-ferrets/contract';
 
 /** Every screen this reader does not recognise is unreadable: no composer is guessed and no key is ever sent for it. */
 const UNKNOWN: HarnessScreenReading = { working: true, atPrompt: false, composer: null };
 
 /**
- * Copilot's composer has not been captured from a real session (the real sign-in is the owner's), so no screen is read as
- * ready. The one screen documented in GitHub's CLI reference is the folder-trust question; it is read as "waiting for
- * a person", never as a prompt, so nothing is typed into it.
+ * Best-effort empty-composer fallback until the owner captures a signed-in TUI. Require Copilot's banner,
+ * an empty prompt row and the cursor at its input column; never infer a placeholder from words.
+ * Trust/dialog screens stay unreadable. The real CLI's layout remains an owner-sign-in validation gap.
  */
 const TRUST = /confirm folder trust|do you trust the files in this folder/iu;
 export const copilotScreen: HarnessScreenReader = {
   key: 'copilot',
-  read({ visible }) {
-    return TRUST.test(visible) ? { working: false, atPrompt: false, composer: null } : UNKNOWN;
+  read({ visible, attributed, cursorX, cursorY }) {
+    if (TRUST.test(visible)) return { working: false, atPrompt: false, composer: null };
+    if (attributed !== undefined && stripVTControlCharacters(attributed) !== visible) return UNKNOWN;
+    if (!/GitHub Copilot/u.test(visible) || /choose|select|confirm|allow|permission|sign in|log in/iu.test(visible))
+      return UNKNOWN;
+    const lines = visible.replaceAll('\r\n', '\n').split('\n');
+    if (cursorY === undefined || cursorX !== 2 || !/^[>❯] $/u.test(lines[cursorY] ?? '')) return UNKNOWN;
+    if (lines.slice(cursorY + 1).some(line => line.trim() !== '')) return UNKNOWN;
+    return { working: false, atPrompt: true, composer: { text: '', placeholder: false, pasted: false } };
   },
 };
 

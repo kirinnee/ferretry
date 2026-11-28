@@ -40,12 +40,15 @@ export function copilotHarness(
     const at = root.resolve('probe');
     if (!at.ok) return undefined;
     await root.ensurePrivateDirectory(at.value);
-    const version = await kernel.spawn.run(binary, ['--version'], {
-      env: isolatedEnvironment(at.value),
-      cwd: at.value,
-      sealed: true,
-      timeout: seconds(5),
-    });
+    const version = await kernel.spawn
+      .run(binary, ['--version'], {
+        env: isolatedEnvironment(at.value),
+        cwd: at.value,
+        sealed: true,
+        timeout: seconds(5),
+      })
+      .catch(() => undefined);
+    if (version === undefined) return undefined;
     const match = VERSION.exec(version.stdout.trim());
     return version.exitCode === 0 && match?.[1] !== undefined ? { binary, version: match[1] } : undefined;
   };
@@ -70,6 +73,8 @@ export function copilotHarness(
     const args = [
       resume === undefined ? `--session-id=${session}` : `--resume=${session}`,
       '--no-auto-update',
+      // GitHub's documented child-env filter: shell tools and MCP servers must not inherit the login token.
+      '--secret-env-vars=COPILOT_GITHUB_TOKEN',
       '--no-ask-user',
       ...(config().permissionMode === 'skip' ? ['--yolo'] : []),
       ...(spec.model === undefined ? [] : ['--model', spec.model]),

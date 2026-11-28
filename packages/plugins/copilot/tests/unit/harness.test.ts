@@ -56,7 +56,7 @@ const harnessOwner = implementDaemon(
   },
 );
 
-async function fixture(options: { version?: string; subscription?: boolean } = {}) {
+async function fixture(options: { version?: string; subscription?: boolean; missing?: boolean } = {}) {
   const calls: { program: string; args: readonly string[]; env: unknown; sealed?: boolean }[] = [];
   const events = await readFile(new URL('../fixtures/events.jsonl', import.meta.url), 'utf8');
   const host = await testHost({
@@ -104,6 +104,7 @@ async function fixture(options: { version?: string; subscription?: boolean } = {
     config: { 'harness-copilot.yaml': { binary: '/fake/copilot' } },
     spawn(program, args, spawnOptions) {
       calls.push({ program, args, env: spawnOptions?.env, sealed: spawnOptions?.sealed });
+      if (options.missing) throw Object.assign(new Error('synthetic missing executable'), { code: 'ENOENT' });
       if (args.includes('--version'))
         return {
           exitCode: 0,
@@ -136,6 +137,22 @@ harnessConformance('registered GitHub Copilot', async () => {
 });
 
 describe('Copilot private launches', () => {
+  test('a removed configured binary returns the install sentence and never starts a pane', async () => {
+    const f = await fixture({ missing: true });
+    try {
+      expect(await f.harness.discover()).toEqual({
+        found: false,
+        reason: 'Install the GitHub Copilot CLI (@github/copilot)',
+      });
+      expect(await f.harness.start(f.spec, f.runner, emptyChildEnvironment())).toEqual({
+        ok: false,
+        error: 'unavailable',
+      });
+      expect(f.runner.starts).toBe(0);
+    } finally {
+      await f.host.stop();
+    }
+  });
   test('it says it stages a relaunch, refuses an Anthropic subscription word for word and accepts only the token login', async () => {
     const f = await fixture();
     expect(f.harness.stagesRelaunch).toBe(true);
@@ -232,7 +249,7 @@ describe('Copilot private launches', () => {
       expect(run.command).toContain(flag);
     expect(run.command).toContain(`COPILOT_HOME=${f.spec.home}`);
     expect(run.command).toContain(`HOME=${f.spec.home}/home`);
-    expect(run.command).toContain('GH_TOKEN');
+    expect(run.command[run.command.indexOf('GH_TOKEN') - 1]).toBe('-u');
     expect(run.command).not.toContain('COPILOT_GITHUB_TOKEN');
     expect(run.command.slice(-8).join(' ')).not.toMatch(/ghp_|github_pat_/u);
     expect(JSON.parse(f.host.state('copilot').raw(COPILOT_SESSIONS, f.spec.ferret) ?? 'null')).toEqual({

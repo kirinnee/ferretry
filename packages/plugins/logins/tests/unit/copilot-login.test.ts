@@ -1,3 +1,11 @@
+import { definePort } from '@ferretry/kernel/contract';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { testHost } from '@ferretry/kernel/testing';
+import { Logins, type LoginKind } from '@ferretry/core-ferrets/contract';
+import { FakeGate } from '@ferretry/core-gate/contract/testing';
+import { LoginsPort } from '../../contract/index.ts';
+import daemon from '../../daemon/index.ts';
+import { emptyVault } from '../support/fake-vault.ts';
 import { expect, test } from 'bun:test';
 import type { LoginFile } from '../../contract/index.ts';
 import { sampleLogin } from '../../contract/testing/index.ts';
@@ -57,4 +65,65 @@ test('a Copilot token login is spent by Copilot alone, and a DeepSeek key is nev
   expect(await kinds['api-key'].env('token', 'copilot')).toEqual({
     COPILOT_GITHUB_TOKEN: '${secret:COPILOT_GITHUB_TOKEN}',
   });
+});
+
+const Probe = definePort<{ kind(): LoginKind }>('copilot-login-probe');
+const owner = implementDaemon(
+  definePlugin({
+    id: 'ferrets',
+    title: 'Login owner',
+    version: '5.0.0',
+    api: 5,
+    core: true,
+    kinds: [],
+    provides: { probe: Probe },
+    hooks: { offers: [{ hook: Logins }] },
+  }),
+  { build: ctx => ({ provides: { probe: { kind: () => ctx.hooks.providers(Logins).get('api-key') as LoginKind } } }) },
+);
+
+test('the real Logins port refuses token launches and environments for every non-Copilot harness, in both directions', async () => {
+  const host = await testHost({
+    plugins: [owner, daemon],
+    fakes: { gate: new FakeGate(), vault: emptyVault() },
+    config: {
+      logins: {
+        token: files.get('token'),
+        openai: { harness: 'codex', store: 'ferretry' },
+        codexkey: {
+          harness: 'codex',
+          store: 'environment',
+          preset: 'openai-api-key',
+          env: { OPENAI_API_KEY: '${secret:OPENAI_API_KEY}' },
+        },
+        half: {
+          harness: 'codex',
+          store: 'environment',
+          preset: 'github-copilot-api-key',
+          codex: { env: { COPILOT_GITHUB_TOKEN: '${secret:COPILOT_GITHUB_TOKEN}' } },
+        },
+      },
+    },
+  });
+  try {
+    const api = host.provided(LoginsPort);
+    const kind = host.provided(Probe).kind();
+    for (const login of ['token', 'half']) {
+      for (const harness of ['codex', 'claude-code', 'opencode']) {
+        const refusal = await api.launchRefusal(login, harness);
+        const environment = await kind.env(login, harness).catch(error => (error as Error).message);
+        const sentence = `Login ${login} cannot be spent by ${harness}`;
+        expect({ refusal, environment }).toEqual({ refusal: sentence, environment: sentence });
+      }
+      expect(await api.launchRefusal(login, 'copilot')).toBeUndefined();
+      expect(await kind.env(login, 'copilot')).toEqual({ COPILOT_GITHUB_TOKEN: '${secret:COPILOT_GITHUB_TOKEN}' });
+    }
+    for (const login of ['openai', 'codexkey']) {
+      expect(await api.launchRefusal(login, 'copilot')).toContain('cannot be spent');
+    }
+    await expect(kind.env('codexkey', 'copilot')).rejects.toThrow('cannot be spent');
+    expect(await kind.env('codexkey', 'codex')).toEqual({ OPENAI_API_KEY: '${secret:OPENAI_API_KEY}' });
+  } finally {
+    await host.stop();
+  }
 });
