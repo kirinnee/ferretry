@@ -6,6 +6,8 @@
  * passkey step-up before a login is added, labelled, switched, signed out or removed.
  */
 import { ApiError, decodeParameter, jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
+import { openLooseningAct } from '@ferretry/core-gate/contract';
+import { holdsSecretReference } from '@ferretry/std/secret-reference';
 import { LoginChangeOutcomeSchema, LoginChangeSchema, LoginChangeViewSchema } from '../../../contract/index.ts';
 import { LoginChangeError, type LoginChangeService } from '../changes/service.ts';
 import { parseBody } from './body.ts';
@@ -43,10 +45,25 @@ export function changeRoutes(subsystem: LoginChangesSubsystem) {
         () => subsystem.view(changeId(call.params)),
         value => LoginChangeViewSchema.parse(value),
       )) satisfies RouteHandler,
-    'POST /v1/logins/changes/:changeId/apply': (async call =>
-      await answer(
-        async () => await subsystem.apply(changeId(call.params)),
-        value => LoginChangeOutcomeSchema.parse(value),
-      )) satisfies RouteHandler,
+    'POST /v1/logins/changes/:changeId/apply': (async call => {
+      try {
+        const id = changeId(call.params);
+        const { change } = subsystem.view(id);
+        // Ask before consuming the staged change or writing its secret reference. An unlock is not this proof.
+        const act =
+          change.kind === 'login.add' && Object.values(change.env ?? {}).some(holdsSecretReference)
+            ? openLooseningAct(call, 'add this API-key login')
+            : undefined;
+        if (act !== undefined && 'refused' in act) return act.refused;
+        try {
+          return jsonResponse(LoginChangeOutcomeSchema.parse(await subsystem.apply(id)));
+        } finally {
+          act?.end();
+        }
+      } catch (error) {
+        if (error instanceof LoginChangeError) throw refusal(error);
+        throw error;
+      }
+    }) satisfies RouteHandler,
   };
 }

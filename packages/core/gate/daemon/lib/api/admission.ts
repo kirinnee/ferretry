@@ -30,6 +30,7 @@ import {
   type SessionPrincipal,
 } from '@ferretry/kernel/contract';
 import { epochMs, type Instant } from '@ferretry/std';
+import { actCovers } from '../../../contract/claimed-standings.ts';
 import {
   type ApiActor,
   type AuditDraft,
@@ -302,11 +303,7 @@ export class GateAdmission implements Admission {
     return judgeLooseningWrite({ ...input, standing: this.#liveStanding(input.standing) });
   }
 
-  /**
-   * The call's standing re-read from the providers now (devices, step-ups, the policy), keeping the claim functions the
-   * admission minted so one proof is still one act. `undefined` (the judge then holds) for a device its provider no
-   * longer holds or cannot place, one that must unlock again, or a standing with no presentation.
-   */
+  /** Re-read live grants and unlock, retaining admission's claim functions so one proof remains one act. */
   #liveStanding(standing: CallStanding | undefined): CallStanding | undefined {
     const presentation = standing?.presentation;
     if (standing === undefined || presentation === undefined) return undefined;
@@ -331,7 +328,9 @@ export class GateAdmission implements Admission {
       return undefined;
     const live: CapabilityPresentation = {
       ...presentation,
-      stepUp: this.deps.stepUps.held(subject),
+      // A zero-minute window is spent at admission. The proof claimed for THIS open act still covers its write;
+      // grants, revocation and locking above remain live, and end() removes this coverage.
+      stepUp: actCovers(standing.claimFreshStepUp) || this.deps.stepUps.held(subject),
       freshStepUp: this.deps.stepUps.freshlyHeld(subject),
       useAsksStepUp: policy === undefined || policy.security.stepUpOnActions,
       deviceGrants: answer.standing.grants,

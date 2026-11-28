@@ -198,7 +198,7 @@ describe('changing a login from its page', () => {
     await click(view.container.querySelector('[data-login-sign-out] [data-change-submit]'), 'Sign out');
     await until(() => view.container.querySelector('[data-change-refusal]') !== null, 'the hold');
     expect(view.container.querySelector('[data-login-sign-out] [data-change-refusal]')?.textContent).toBe(
-      'Saved, but this loosens something, so the owner has to confirm it before it takes effect. The tighter version stays in effect until then: raises the budget; widens a model.',
+      'Waiting for your confirmation. Review the held change in Settings › Configuration files. It takes effect only after you confirm: raises the budget; widens a model.',
     );
     await view.unmount();
   });
