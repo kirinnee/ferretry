@@ -159,6 +159,15 @@ describe('a bundle that cannot be trusted is refused, and nothing is written', (
     expect(error.message).toContain('another offer');
   });
 
+  test('a header sealed for another machine', async () => {
+    const error = await refused({}, {}, undefined, header => ({
+      ...header,
+      targetDaemonId: `fy_daemon_${'z'.repeat(43)}`,
+    }));
+    expect(error).toMatchObject({ status: 400, code: 'bundle_refused' });
+    expect(error.message).toContain('another machine');
+  });
+
   test('a ferret sent by this very machine', async () => {
     const { target } = await fixtureWorld();
     const before = target.shape();

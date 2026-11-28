@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { RELOCATE_TRANSFER_IDLE_MS, RELOCATE_TRANSFER_MAX_MS } from '../../contract/index.ts';
+import {
+  RELOCATE_CHUNK_BYTES,
+  RELOCATE_MAX_BUNDLE_BYTES,
+  RELOCATE_TRANSFER_IDLE_MS,
+  RELOCATE_TRANSFER_MAX_MS,
+} from '../../contract/index.ts';
 import { RelocateRefused } from '../../daemon/lib/relocation.ts';
 import { git, makeRepository } from '../support/real-git.ts';
 import { hostile } from '../support/hostile.ts';
@@ -153,6 +158,30 @@ describe('a chunk is checked against the offer as it arrives', () => {
     ).toMatchObject({
       code: 'chunk_index',
     });
+  });
+
+  test('a chunk that is empty or larger than a chunk can be is refused before it is opened', async () => {
+    const { t, made, begin } = await sealedBundle();
+    await begin();
+    expect(await refusal(t.importer.receive(made.offerId, 0, new Uint8Array(0)))).toMatchObject({ code: 'chunk_size' });
+    expect(await refusal(t.importer.receive(made.offerId, 0, new Uint8Array(RELOCATE_CHUNK_BYTES + 65)))).toMatchObject(
+      {
+        code: 'chunk_size',
+      },
+    );
+    expect(t.importer.status(made.offerId).have).toEqual([]);
+  });
+
+  test('a signed header that claims more chunks than a move can have is refused when the transfer begins', async () => {
+    const fixture = makeRepository();
+    const t = await targetWorld({}, fixture.remote);
+    const head = git(t.repo, 'rev-parse', 'HEAD').trim();
+    // one byte per chunk: the (genuinely signed) bundle has far more chunks than the cap allows
+    const made = await hostile(t, { head, chunkBytes: 1, upload: false });
+    expect(made.chunks.length).toBeGreaterThan(Math.ceil(RELOCATE_MAX_BUNDLE_BYTES / RELOCATE_CHUNK_BYTES) + 1);
+    expect(
+      await refusal(t.importer.begin(made.offerId, { header: made.header, sourceDaemonId: made.sourceDaemonId })),
+    ).toMatchObject({ status: 400, code: 'chunk_index' });
   });
 
   test('a second, different header cannot take over a transfer that has begun', async () => {

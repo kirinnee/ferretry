@@ -48,6 +48,10 @@ const MAX_CHUNK_BYTES = RELOCATE_CHUNK_BYTES + 64;
 /** How long a spent offer is remembered after it would have expired, so a replay reads "already used", not "unknown". */
 const SPENT_GRACE_MS = 60_000;
 
+/** A refusal's own sentence when it is one, else the fallback: what a person reads is never a stack. */
+const wordsOf = (error: unknown, fallback: string): string =>
+  error instanceof BundleRefused ? error.message : fallback;
+
 /** The transfer an offer is bound to once the target has checked the source's header against it. */
 interface Transfer {
   readonly header: BundleHeader;
@@ -156,8 +160,7 @@ export class OfferBook {
         sourceDaemonId: request.sourceDaemonId,
       });
     } catch (error) {
-      if (error instanceof BundleRefused) throw new OfferError(400, error.message, 'bundle_refused');
-      throw error;
+      throw new OfferError(400, wordsOf(error, 'the header could not be checked'), 'bundle_refused');
     }
     if (request.header.chunks > MAX_CHUNKS)
       throw new OfferError(400, 'that is more chunks than a move can have', 'chunk_index');
@@ -195,8 +198,7 @@ export class OfferBook {
     try {
       await openChunk(this.deps.crypto, transfer.key, transfer.header, index, chunk);
     } catch (error) {
-      if (error instanceof BundleRefused) throw new OfferError(400, error.message, 'chunk_refused');
-      throw error;
+      throw new OfferError(400, wordsOf(error, 'the chunk could not be checked'), 'chunk_refused');
     }
     // Authenticating took an await: the offer may have been cancelled, spent or have timed out meanwhile.
     const still = this.#find(offerId, holder);
