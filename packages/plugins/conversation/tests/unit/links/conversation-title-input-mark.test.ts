@@ -60,6 +60,9 @@ describe('the Vault ephemeral-input mark is never part of a title', () => {
       'Support [sealed envelope] mail',
       'Array [input] length',
       'Why does [redacted:input fail',
+      'Explain [redacted:input syntax and [fixture] before shipping',
+      'Pack the [sealed:PACKAGING] list',
+      'Pack the [sealed:Packaging_List] list',
     ]) {
       expect(cleanTitle(text, NO_VAULT)).toBe(text);
     }

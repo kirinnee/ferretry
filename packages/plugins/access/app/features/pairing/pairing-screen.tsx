@@ -27,9 +27,9 @@
  * there is something in it.
  */
 import { ActionRow, SecretInput, useSecretField } from '@ferretry/app/ui';
-import { Check, ChevronRight, Link2, ShieldCheck, Trash2 } from 'lucide-react';
+import { Check, Link2, ShieldCheck } from 'lucide-react';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { type DaemonPath, describeDaemonPath, describeListedDaemon } from '@ferretry/plugin-connections/contract';
+import { type DaemonPath, describeDaemonPath } from '@ferretry/plugin-connections/contract';
 import {
   BrandMark,
   type DaemonConnectionRecord,
@@ -53,6 +53,7 @@ import {
 } from './first-passkey-offer.tsx';
 import type { DaemonConnection } from '../../shell-grants.ts';
 import { PairedNext } from './paired-next.tsx';
+import { PairedDaemonRow } from './paired-daemon-row.tsx';
 import { PairButton, PairingBack } from './pairing-back.tsx';
 import { PairingSky } from './pairing-sky.tsx';
 
@@ -356,51 +357,15 @@ export function PairingScreen({
 
       {connections.length > 0 && (
         <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label="Paired daemons">
-          {connections.map(connection => {
-            const selected = connection.daemonId === selectedDaemonId;
-            // A list row never claims a path: it names the daemon, and shows its address only when that is not loopback.
-            const listed = describeListedDaemon({
-              address: connection.baseUrl,
-              name: connection.daemonName,
-            });
-            const name = listed.title;
-            return (
-              <li
-                key={connection.daemonId}
-                className="flex min-h-[44px] flex-wrap items-center gap-2 rounded-control border border-border bg-surface-2 px-control-x py-2"
-              >
-                <button
-                  type="button"
-                  className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 text-left hover:text-accent focus-visible:outline-focus focus-visible:outline-offset-focus"
-                  aria-current={selected ? 'true' : undefined}
-                  onClick={() => onSelect(connection.daemonId)}
-                >
-                  <span
-                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${selected ? 'border-accent bg-accent text-accent-fg' : 'border-border-strong text-transparent'}`}
-                    aria-hidden="true"
-                  >
-                    <Check size={13} strokeWidth={3} />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block truncate text-ui font-semibold text-fg">{name}</span>
-                    {listed.address !== undefined && listed.address !== name && (
-                      <span className="block truncate font-mono text-meta text-faint">{listed.address}</span>
-                    )}
-                  </span>
-                  <ChevronRight size={16} className="shrink-0 text-faint" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className="min-h-[44px] rounded-control px-2 text-ui font-semibold text-warn hover:bg-warn-bg focus-visible:outline-focus focus-visible:outline-offset-focus"
-                  aria-label={`Forget ${name}`}
-                  onClick={() => onRemove(connection.daemonId)}
-                >
-                  <Trash2 size={16} aria-hidden="true" />
-                  <span className="sr-only">Forget</span>
-                </button>
-              </li>
-            );
-          })}
+          {connections.map(connection => (
+            <PairedDaemonRow
+              key={connection.daemonId}
+              connection={connection}
+              selected={connection.daemonId === selectedDaemonId}
+              onSelect={onSelect}
+              onRemove={onRemove}
+            />
+          ))}
         </ul>
       )}
 
