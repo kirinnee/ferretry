@@ -9,13 +9,6 @@ export const REAL_KITS = new Map([
   ['codex', codexRuntimesKit],
 ] as const);
 
-/** The catalog each real kit's sign-in reads, as the model catalog sources carry it. */
-export const REAL_SIGN_IN: ReadonlyMap<'claude' | 'codex', string> = new Map(
-  [...REAL_KITS].flatMap(([harness, kit]) =>
-    kit.signInCatalog === undefined ? [] : [[harness, kit.signInCatalog] as const],
-  ),
-);
-
 /** The owners of the two harnesses' settings, each giving its real kit and no component: what a daemon whose harness plugins are on hands Runtimes. */
 export const KIT_OWNERS: ComponentSourceLookup = hook => {
   const kind = supportedKinds().find(candidate => sourceHookFor('settings', candidate) === hook);

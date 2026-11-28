@@ -21,6 +21,7 @@ import {
   keepsSharedStateOf,
   kitDocumentsOf,
   neededKitMembers,
+  signInCatalogOf,
   supportedKinds,
 } from '../../../daemon/lib/harness-kind.ts';
 import { materialiseFleet } from '../../../daemon/lib/account/materialise.ts';
@@ -181,6 +182,7 @@ describe('the facts that hold with a plugin off', () => {
       const kit = REAL_KITS.get(kind) as RuntimesHarnessKit;
       expect(kit.keepsSharedState === true).toBe(keepsSharedStateOf(kind));
       expect(kit.comfortSettings !== undefined).toBe(hasComfortOf(kind));
+      expect(kit.signInCatalog).toBe(signInCatalogOf(kind));
       expect(kit.settingsFile).toMatchObject(kitDocumentsOf(kind).settings);
       expect(kit.importSetup?.instructionsName).toBe(kitDocumentsOf(kind).memory);
       for (const stage of ['planned', 'launched'] as const)

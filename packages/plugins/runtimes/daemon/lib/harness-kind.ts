@@ -85,7 +85,7 @@ type NeededMember = 'runtimeExtras' | 'fixedLayer' | 'ownedSkillEntries' | 'asse
 const CLAUDE_ALIASES: ReadonlySet<string> = new Set(['opus', 'sonnet', 'haiku', 'fable', 'opusplan']);
 
 /**
- * Three facts about a harness that hold WHETHER OR NOT its plugin is on, so a kit cannot be where they are read from: a runtime
+ * Four facts about a harness that hold WHETHER OR NOT its plugin is on, so a kit cannot be where they are read from: a runtime
  * whose plugin is off is still planned and refused by name, and the plan it makes is byte for byte what it always was. They are
  * rows of this table of words (not behaviour), and the plugins' own kits say the same: a drift test per kit pins
  * `keepsSharedState` and the members each kit gives against this table.
@@ -95,6 +95,8 @@ const CLAUDE_ALIASES: ReadonlySet<string> = new Set(['opus', 'sonnet', 'haiku', 
  *    whether or not its plugin is on, so the name is known (and its runtime refused by name) rather than unreadable.
  *  - `documents`: where its profile's settings and instructions land (`kit.settingsFile`, `kit.importSetup.instructionsName`), for a kit that
  *    does not say, so the plan of its runtime is what it always was.
+ *  - `signInCatalog`: the model catalog a SIGN-IN login of its CLI reads (its maker's; `kit.signInCatalog` says the same). Its starter model,
+ *    and so the built-in model set `ferretry-<harness>` a saved profile layers, comes from it, so the catalog stays known with the plugin off.
  *  - `ownsModel`: which model ids are its own, given an id in lower case without its context suffix. A harness whose plugin is off
  *    still owns them, so another harness's runtime never takes a model set that is not its own just because that plugin is off:
  *    a Claude id is `claude-…` or one of Claude Code's aliases; a Codex id is `gpt-…`, `codex-…` or an `o<n>…` reasoning model.
@@ -103,6 +105,7 @@ const KIT_FACTS = {
   claude: {
     keepsSharedState: false,
     comfort: true,
+    signInCatalog: 'anthropic',
     documents: { settings: { file: 'settings.json', format: 'json' }, memory: 'CLAUDE.md' },
     needs: { planned: [], launched: [] },
     ownsModel: (id: string) => id.startsWith('claude-') || CLAUDE_ALIASES.has(id),
@@ -110,6 +113,7 @@ const KIT_FACTS = {
   codex: {
     keepsSharedState: true,
     comfort: false,
+    signInCatalog: 'openai',
     documents: { settings: { file: 'config.toml', format: 'toml' }, memory: 'AGENTS.md' },
     ownsModel: (id: string) => id.startsWith('gpt-') || id.startsWith('codex-') || /^o\d/.test(id),
     needs: { planned: ['runtimeExtras', 'fixedLayer'], launched: ['ownedSkillEntries', 'assets'] },
@@ -120,6 +124,7 @@ const KIT_FACTS = {
     {
       readonly keepsSharedState: boolean;
       readonly comfort: boolean;
+      readonly signInCatalog: string;
       readonly documents: {
         readonly settings: { readonly file: string; readonly format: 'json' | 'toml' };
         readonly memory: string;
@@ -135,6 +140,9 @@ export const keepsSharedStateOf = (kind: HarnessKind): boolean => KIT_FACTS[kind
 
 /** Whether the built-in profile of `kind` layers comfort settings (its plugin's `kit.comfortSettings`), whether or not its plugin is on. */
 export const hasComfortOf = (kind: HarnessKind): boolean => KIT_FACTS[kind].comfort;
+
+/** The catalog a SIGN-IN login of `kind` reads: its CLI's maker's, whether or not its plugin is on (`kit.signInCatalog` says the same). */
+export const signInCatalogOf = (kind: HarnessKind): string => KIT_FACTS[kind].signInCatalog;
 
 /** Where a profile's settings and instructions land in a home of `kind`, for a kit that does not say (what the plugin's own words repeat). */
 export const kitDocumentsOf = (kind: HarnessKind): (typeof KIT_FACTS)[HarnessKind]['documents'] =>

@@ -34,7 +34,6 @@ import type { AccountModel } from '../lib/account/schema.ts';
 import { type ModelCatalogSources, starterModelsOf } from '../lib/models/catalog.ts';
 import { modelCatalogSourcesOf } from './model-sources.ts';
 import { loginOfPinKey } from '../lib/account/derived-runtimes.ts';
-import type { RuntimesHarnessKit } from '../../contract/harness-kit.ts';
 import type { HarnessKind } from '../lib/manifest.ts';
 import {
   FleetCatalogRefusal,
@@ -120,12 +119,9 @@ async function loginTemplates(
  * The catalogs Logins holds, asked on every evaluation: each harness's starter and each login's own default read through
  * them. `undefined` when Logins cannot say (the built-in profiles then hold no model set, and a pin still holds).
  */
-async function loginCatalogs(
-  logins: Pick<LoginsApi, 'modelSources'>,
-  kits: ReadonlyMap<HarnessKind, RuntimesHarnessKit>,
-): Promise<ModelCatalogSources | undefined> {
+async function loginCatalogs(logins: Pick<LoginsApi, 'modelSources'>): Promise<ModelCatalogSources | undefined> {
   try {
-    return modelCatalogSourcesOf(await logins.modelSources(), kits);
+    return modelCatalogSourcesOf(await logins.modelSources());
   } catch {
     return undefined;
   }
@@ -148,7 +144,7 @@ export function runtimesConfigFiles(sources: RuntimesConfigSources): RuntimesCon
     const [components, templates, catalogs, pinned] = await Promise.all([
       readProfileComponents(sources.components, ownInstructionsSource(sources.config), sources.within),
       loginTemplates(sources.logins),
-      loginCatalogs(sources.logins, kits),
+      loginCatalogs(sources.logins),
       sources.pins.read(),
     ]);
     const starters = catalogs === undefined ? undefined : starterModelsOf(catalogs);

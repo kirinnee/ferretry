@@ -360,7 +360,7 @@ export interface RuntimesHarnessKit {
     readonly nixpkgs: string;
     readonly label: string;
   };
-  /** The model catalog a sign-in lists models from. */
+  /** The model catalog a sign-in lists models from. Runtimes reads it from its table of plugin-off facts (`harness-kind.ts`), which a drift test pins to this. */
   readonly signInCatalog?: string;
   /** Whether every runtime of the harness keeps its state database in one directory they share (the shared history pool). */
   readonly keepsSharedState?: true;
