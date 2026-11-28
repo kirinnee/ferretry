@@ -93,6 +93,7 @@ describe('livePort reads like the owner’s value', () => {
     const prototype = Object.getPrototypeOf(port);
     const label = Object.getOwnPropertyDescriptor(port, 'label')?.value;
     expect(prototype).not.toBe(Menu.prototype);
+    expect(() => Reflect.construct(prototype.constructor, [])).toThrow(TypeError);
     expect(label).not.toBe(source.label);
     expect(label.text).toBe('original');
     expect(Reflect.set(prototype, 'changed', true)).toBe(false);

@@ -23,10 +23,12 @@ export function livePort<T>(value: T, check: () => void): T {
     }
     const existing = sourceCache.get(source);
     if (existing !== undefined) return existing;
-    // A bound constructor has no fixed own prototype property, but can serve as an array species constructor.
-    const proxy = new Proxy(callable ? class {}.bind(undefined) : Array.isArray(source) ? [] : {}, {
+    const proxy = new Proxy(callable ? () => {} : Array.isArray(source) ? [] : {}, {
       get: (_target, key) => {
         check();
+        // Borrowed array methods use their realm's Array when the default species is absent. Do not make provider
+        // constructors callable with `new`: a raw instance would expose the provider's custom prototype again.
+        if (source === Array && key === Symbol.species) return undefined;
         if (callable && key === 'bind')
           return (thisArg: unknown, ...args: unknown[]) => {
             check();
@@ -38,10 +40,6 @@ export function livePort<T>(value: T, check: () => void): T {
       apply: (_target, _this, args) => {
         check();
         return Reflect.apply(source as (...args: unknown[]) => unknown, receiver, args);
-      },
-      construct: (_target, args) => {
-        check();
-        return Reflect.construct(source as new (...args: unknown[]) => object, args);
       },
       has: (_target, key) => {
         check();
