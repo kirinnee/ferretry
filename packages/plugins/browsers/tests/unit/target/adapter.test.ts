@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import { PageLifetime } from '../../../daemon/pages/lifetime.ts';
 import type { InputTargetFacts } from '@ferretry/core-vault/contract';
 import type { FerretId } from '@ferretry/kernel/contract';
 import should from 'should';
@@ -56,6 +57,7 @@ const FIELDS = [{ id: 'password', element: { kind: 'ref', ref: 'e3' } }] as cons
 /** The browser host and its page, faked: what it was asked and what it answers. */
 function host(
   options: {
+    lifetime?: PageLifetime;
     pageId?: string;
     refuse?: boolean;
     hostless?: boolean;
@@ -141,7 +143,7 @@ function host(
       calls.push(`page:${sessionId}:${key}`);
       if (options.refuse === true) throw new Error('no such page in this session');
       options.onQueue?.();
-      return await work(port, options.pageId ?? 'page-1');
+      return await work(port, options.pageId ?? 'page-1', options.lifetime);
     },
   };
   return {
@@ -311,6 +313,22 @@ describe('the dummy probe through a page target', () => {
     const made = new Set(Array.from({ length: 20 }, () => throwawayValue()));
     for (const value of made) should(value).match(/^~[a-z0-9]{2}$/u);
     should(made.size).be.above(1);
+  });
+});
+
+describe('PageInputTarget page lifetime', () => {
+  it('should bind observed facts to the daemon lifetime and refuse the same worker id after restart', async () => {
+    const lifetime = new PageLifetime();
+    const first = host({ lifetime });
+    const observed = await first.target.observe(S1, APP, FIELDS);
+    should(observed.ok).equal(true);
+    if (!observed.ok) throw new Error('expected a page observation');
+    should(observed.facts).match({ pageLifetime: lifetime.id });
+    lifetime.end();
+    const replacement = host({ lifetime: new PageLifetime() });
+    should(await replacement.target.type(S1, APP, [], false, observed.facts)).equal('target_changed');
+    should(await replacement.target.refind(S1, APP, FIELDS, observed.facts)).eql({ ok: false, reason: 'target_gone' });
+    should(replacement.calls.some(call => call.startsWith('type:'))).equal(false);
   });
 });
 

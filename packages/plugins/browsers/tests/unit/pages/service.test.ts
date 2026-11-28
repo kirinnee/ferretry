@@ -827,7 +827,9 @@ describe('the machine agent browser — its life', () => {
       },
       () => Date.parse('2026-10-16T10:00:00.000Z'),
     );
-    await service.openPage('s1', 'app');
+    const original = await service.openPage('s1', 'app');
+    const lifetime = service.pageLifetime(original.id);
+    should(lifetime?.live).equal(true);
 
     // Act
     (launched[0] as Tabs).die();
@@ -837,6 +839,10 @@ describe('the machine agent browser — its life', () => {
 
     // Assert — stopped in between, then a second launch serves the page; the dead browser is never asked.
     should(stopped).match({ state: 'stopped' });
+    should(lifetime?.live).equal(false);
+    should(reopened.id).equal(original.id);
+    should(service.pageLifetime(reopened.id)?.live).equal(true);
+    should(service.pageLifetime(reopened.id)?.id).not.equal(lifetime?.id);
     should(launched).have.length(2);
     should(reopened).match({ name: 'app' });
     should((launched[1] as Tabs).calls.some(call => call.startsWith('new'))).be.true();

@@ -17,6 +17,7 @@ const MAX_PAGES = 64;
 /** What is told on: the shape Accounts parses (`PageNoticeSchema`), spelled here because a plugin does not import another's contract. */
 export interface HostLandingReport {
   readonly page: string;
+  readonly lifetime: string;
   readonly identity: string;
   readonly host: string;
   readonly trail: readonly string[];
@@ -29,12 +30,14 @@ export type HostTrailReport =
   | HostLandingReport
   | {
       readonly page: string;
+      readonly lifetime: string;
       readonly identity: string;
       readonly closed: true;
       readonly at: string;
     };
 
 interface Seen {
+  readonly lifetime: string;
   /** `origin + path`, never told on: only whether it changed. */
   address: string;
   trail: string[];
@@ -61,15 +64,17 @@ export class HostTrail {
   ) {}
 
   /** The agent tools saw page `pageId` at `url` after an act. Tells on only when the page moved. */
-  landed(pageId: string, url: string | undefined): void {
+  landed(pageId: string, url: string | undefined, lifetime: string): void {
     const place = placeOf(url);
     if (place === undefined) return;
-    const before = this.pages.get(pageId);
+    const previous = this.pages.get(pageId);
+    const before = previous?.lifetime === lifetime ? previous : undefined;
     const trail = before?.trail ?? [];
     const hostMoved = trail.at(-1) !== place.host;
     const moved = before !== undefined && (hostMoved || before.address !== place.address);
     this.pages.delete(pageId);
     this.pages.set(pageId, {
+      lifetime,
       address: place.address,
       trail: (hostMoved ? [...trail, place.host] : trail).slice(-MAX_HOSTS),
     });
@@ -78,6 +83,7 @@ export class HostTrail {
     // A first sight is told as it is (so another identity's page on this host is known), but it has not moved.
     this.tell({
       page: pageId,
+      lifetime,
       identity: identityOfPageId(pageId),
       host: place.host,
       trail: this.pages.get(pageId)?.trail ?? [place.host],
@@ -87,8 +93,9 @@ export class HostTrail {
   }
 
   /** A page closed: its trail is gone with it. */
-  closed(pageId: string): void {
-    this.pages.delete(pageId);
-    this.tell({ page: pageId, identity: identityOfPageId(pageId), closed: true, at: this.now() });
+  closed(pageId: string, lifetime = this.pages.get(pageId)?.lifetime): void {
+    if (this.pages.get(pageId)?.lifetime === lifetime) this.pages.delete(pageId);
+    if (lifetime === undefined) return;
+    this.tell({ page: pageId, lifetime, identity: identityOfPageId(pageId), closed: true, at: this.now() });
   }
 }

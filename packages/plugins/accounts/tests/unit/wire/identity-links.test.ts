@@ -59,6 +59,7 @@ describe('an identity answer on the wire', () => {
 describe('a page notice on the wire', () => {
   const notice = {
     page: 'work-pg-1',
+    lifetime: 'lifetime-1',
     identity: 'work',
     host: 'site.localhost:7481',
     trail: ['site.localhost:7481', 'idp.localhost:7480', 'site.localhost:7481'],
@@ -68,6 +69,7 @@ describe('a page notice on the wire', () => {
 
   it('should hold a key, hosts, whether the address moved and a time, and nothing else', () => {
     expect(PageNoticeSchema.safeParse(notice).success).toBe(true);
+    expect(PageNoticeSchema.safeParse({ ...notice, lifetime: undefined }).success).toBe(false);
     for (const extra of ['path', 'query', 'url', 'title', 'cookie', 'value', 'code'])
       expect(PageNoticeSchema.safeParse({ ...notice, [extra]: 'x' }).success).toBe(false);
   });
@@ -84,8 +86,16 @@ describe('a page notice on the wire', () => {
   });
 
   it('should require exact page provenance in a strict successful-delivery notice, with no secret fields', () => {
-    const delivery = { kind: 'filled', account: 'ALICE', page: 'work-pg-1', host: 'idp.test', at: notice.at };
+    const delivery = {
+      kind: 'filled',
+      account: 'ALICE',
+      page: 'work-pg-1',
+      lifetime: 'lifetime-1',
+      host: 'idp.test',
+      at: notice.at,
+    };
     expect(SavedFillNoticeSchema.safeParse(delivery).success).toBe(true);
+    expect(SavedFillNoticeSchema.safeParse({ ...delivery, lifetime: undefined }).success).toBe(false);
     for (const page of ['app', '', '../work-pg-1', 'work-pg-0', 'work-pg-01'])
       expect(SavedFillNoticeSchema.safeParse({ ...delivery, page }).success).toBe(false);
     for (const extra of ['value', 'password', 'token', 'code', 'cookie', 'path', 'identity'])

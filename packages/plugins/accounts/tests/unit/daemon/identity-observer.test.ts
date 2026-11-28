@@ -47,6 +47,7 @@ const WORLD: AccountList = AccountListSchema.parse({
 const START = Date.parse(AT);
 const notice = (identity: string, trail: string[], moved = false, page = `${identity}-pg-1`, ms = START) => ({
   page,
+  lifetime: 'lifetime-1',
   identity,
   host: trail.at(-1) as string,
   trail,
@@ -57,6 +58,7 @@ const fill = (account = 'PLAIN', page = 'work-pg-1', host = 'plain.test', ms = S
   kind: 'filled' as const,
   account: account as never,
   page,
+  lifetime: 'lifetime-1',
   host,
   at: new Date(ms).toISOString(),
 });
@@ -112,10 +114,27 @@ describe('the observer', () => {
     });
     return { observer, recorded, clock };
   };
+  it('should keep replacement evidence separate from delayed notices, deliveries and closes of an ended lifetime', async () => {
+    const { observer, recorded } = build();
+    await observer.noticed(fill());
+    await observer.noticed({ page: 'work-pg-1', lifetime: 'lifetime-1', identity: 'work', closed: true, at: AT });
+    const replacement = { ...notice('work', ['plain.test'], true), lifetime: 'lifetime-2' };
+    // Even a late post-write callback for the old page cannot be spent by the replacement.
+    await observer.noticed(fill());
+    await observer.noticed(replacement);
+    should(recorded).eql([]);
+    await observer.noticed({ ...fill(), lifetime: 'lifetime-2' });
+    // A stale delivery and close cannot replace or erase the replacement's own fill.
+    await observer.noticed(fill());
+    await observer.noticed({ page: 'work-pg-1', lifetime: 'lifetime-1', identity: 'work', closed: true, at: AT });
+    await observer.noticed(replacement);
+    should(recorded).eql([{ signIn: SI(3), identity: 'work', how: 'filled' }]);
+  });
+
   it('should discard a closed worker page’s delivery before the same identity reuses its page id', async () => {
     const { observer, recorded, clock } = build();
     await observer.noticed(fill());
-    await observer.noticed({ page: 'work-pg-1', identity: 'work', closed: true, at: AT });
+    await observer.noticed({ page: 'work-pg-1', lifetime: 'lifetime-1', identity: 'work', closed: true, at: AT });
     clock.ms += 1_000;
     await observer.noticed(notice('work', ['plain.test'], false, 'work-pg-1', clock.ms));
     await observer.noticed(notice('work', ['plain.test', 'home.test'], true, 'work-pg-1', clock.ms));
@@ -140,7 +159,7 @@ describe('the observer', () => {
     });
     await observer.noticed(fill());
     const old = observer.noticed(notice('work', ['plain.test'], true));
-    await observer.noticed({ page: 'work-pg-1', identity: 'work', closed: true, at: AT });
+    await observer.noticed({ page: 'work-pg-1', lifetime: 'lifetime-1', identity: 'work', closed: true, at: AT });
     await observer.noticed(fill());
     read.resolve();
     await old;
@@ -200,8 +219,8 @@ describe('the observer', () => {
       { ...fill(), value: 'SECRET-123' },
       { ...fill(), page: 'app' },
       { ...fill(), host: 'plain.test/login?code=SECRET-123' },
-      { page: 'work-pg-1', identity: 'home', closed: true, at: AT },
-      { page: 'work-pg-1', identity: 'work', closed: true, at: AT, value: 'SECRET-123' },
+      { page: 'work-pg-1', lifetime: 'lifetime-1', identity: 'home', closed: true, at: AT },
+      { page: 'work-pg-1', lifetime: 'lifetime-1', identity: 'work', closed: true, at: AT, value: 'SECRET-123' },
     ]) {
       const error = await observer.noticed(bad).catch((e: Error) => e);
       should((error as Error).message).equal('that is not a page notice Accounts reads');

@@ -140,6 +140,8 @@ export const PageChallengeProviderSchema = z.enum([
 export const PageFactsSchema = z.strictObject({
   kind: z.literal('page'),
   pageId: boundedLine(128),
+  /** Daemon-minted page lifetime; worker-local ids may repeat after a restart. */
+  pageLifetime: boundedLine(128).optional(),
   origin: boundedLine(256),
   secure: z.boolean(),
   navigationId: boundedLine(128),

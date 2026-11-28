@@ -173,6 +173,14 @@ export class IdentityBrowsers implements BrowserSubsystem {
     });
   }
 
+  pageLifetime(pageId: string): PageLifetime | undefined {
+    for (const service of this.services.values()) {
+      const lifetime = service.pageLifetime(pageId);
+      if (lifetime !== undefined) return lifetime;
+    }
+    return undefined;
+  }
+
   async actOnPage(
     sessionId: string,
     key: string,
@@ -220,7 +228,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
   async inputOnPage<T>(
     sessionId: string,
     key: string,
-    work: (fields: BrowserInputFieldsPort, pageId: string) => Promise<T>,
+    work: (fields: BrowserInputFieldsPort, pageId: string, lifetime?: PageLifetime) => Promise<T>,
   ): Promise<T> {
     return await this.pageService(sessionId, key).inputOnPage(sessionId, key, work);
   }
@@ -456,3 +464,4 @@ interface Screen {
   readonly caller: string;
   moving: Promise<void>;
 }
+import type { PageLifetime } from './lifetime.ts';

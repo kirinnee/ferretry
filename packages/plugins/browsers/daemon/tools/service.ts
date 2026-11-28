@@ -1,3 +1,4 @@
+import type { PageLifetime } from '../pages/lifetime.ts';
 import type { KernelPorts, Op, Picture, TargetRef } from '@ferretry/kernel/contract';
 import { agentControlRefusal, ApiError } from '@ferretry/kernel/contract';
 import { heldOrMasked, PageHeld } from '../holds/index.ts';
@@ -123,7 +124,7 @@ export interface AgentControlPolicy {
 interface TypedIdentityLedger {
   typed(sessionId: string, pageId: string, host: string, text: string): void;
   seen(sessionId: string, pageId: string, host: string | undefined): void;
-  landed?(pageId: string, url: string | undefined): void;
+  landed?(pageId: string, url: string | undefined, lifetime: string): void;
   cleared(sessionId: string, pageId: string): void;
   forget(sessionId: string): void;
 }
@@ -174,7 +175,7 @@ export interface BrowserToolPorts {
     'status' | 'openPage' | 'actOnPage' | 'filesOnPage' | 'scriptOnPage' | 'closePage' | 'lifecycleOnPage' | 'adoptPage'
   > &
     /** Which sites a page and its frames are on now, for a listing's metadata: without it the address alone is asked. */
-    Partial<Pick<BrowserSubsystem, 'pageHosts'>>;
+    Partial<Pick<BrowserSubsystem, 'pageHosts' | 'pageLifetime'>>;
   readonly control: SurfaceControl;
   readonly kernel: Pick<KernelPorts, 'act' | 'redaction' | 'clock'>;
   readonly policy: AgentControlPolicy;
@@ -990,6 +991,7 @@ export class BrowserTools {
     surface: ResolvedSurface,
     reference: string,
   ): Promise<BrowserToolAnswer> {
+    const lifetime = this.ports.browser.pageLifetime?.(surface.id);
     const op = TOOL_OPS[call.tool];
     const target = pageTarget(surface.id);
     const act = async (): Promise<BrowserActionResult> => {
@@ -1012,7 +1014,7 @@ export class BrowserTools {
         const answer = await act();
         return { out: answer, reading: readingOf(answer) };
       });
-      this.noted(caller, surface, call, answer);
+      this.noted(caller, surface, call, answer, lifetime);
       const at = read.url === undefined ? '' : ` (now at ${read.url})`;
       const check = notesOf(answer, surface.id, read);
       if (read.text === undefined || call.tool !== 'browser.read')
@@ -1041,7 +1043,7 @@ export class BrowserTools {
           };
         }),
       );
-      if (answer !== undefined) this.noted(caller, surface, call, answer);
+      if (answer !== undefined) this.noted(caller, surface, call, answer, lifetime);
       const read = answer === undefined ? undefined : await this.readBack(surface, readingOf(answer));
       const at = read?.url === undefined ? '' : ` (now at ${read.url})`;
       const check = answer === undefined || read === undefined ? '' : notesOf(answer, surface.id, read);
@@ -1054,7 +1056,7 @@ export class BrowserTools {
       answer = await act();
     });
     if (answer === undefined) return { summary: `Done on ${reference}.` };
-    this.noted(caller, surface, call, answer);
+    this.noted(caller, surface, call, answer, lifetime);
     const read = await this.readBack(surface, readingOf(answer));
     if (read === undefined) return { summary: `Done on ${reference}.` };
     const at = read.url === undefined ? '' : ` (now at ${read.url})`;
@@ -1071,11 +1073,12 @@ export class BrowserTools {
     surface: ResolvedSurface,
     call: Extract<BrowserToolCall, { readonly tool: PageToolName }>,
     answer: BrowserActionResult,
+    lifetime: PageLifetime | undefined,
   ): void {
     const identities = this.ports.typedIdentities;
-    if (identities === undefined || !('result' in answer)) return;
+    if (identities === undefined || lifetime?.live !== true || !('result' in answer)) return;
     const result = answer.result as Parameters<typeof identityAfter>[1] & { readonly url?: string };
-    identities.landed?.(surface.id, result.url);
+    identities.landed?.(surface.id, result.url, lifetime.id);
     const next = identityAfter(call, result, caller.kind === 'agent');
     if (next === 'keep') identities.seen(caller.sessionId, surface.id, pageHostOf(result.url));
     else if (next === 'clear') identities.cleared(caller.sessionId, surface.id);

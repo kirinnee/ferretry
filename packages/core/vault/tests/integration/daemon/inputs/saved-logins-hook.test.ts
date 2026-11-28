@@ -36,7 +36,7 @@ const typed = (user: string, pass: string) => [
 /** A page login card over the production adapter, looked up on every call from `current` (undefined: Accounts is off). */
 async function card(current: () => SavedLoginsProvider | undefined) {
   const hook = new SavedLoginsThroughHook(current);
-  const w = world({ facts: page(), loginPort: hook, choicePort: hook });
+  const w = world({ facts: page({ pageLifetime: 'lifetime-1' }), loginPort: hook, choicePort: hook });
   await w.service.raise(SESSION, PAGE_LOGIN);
   return { w, request: await w.pending() };
 }
@@ -55,6 +55,7 @@ describe('saved logins on an input card, through the hook', () => {
         kind: 'filled',
         account: 'GITHUB',
         page: 'p1',
+        lifetime: 'lifetime-1',
         host: 'github.com',
         at: new Date(w.clock.ms).toISOString(),
       },
@@ -287,6 +288,7 @@ describe('the hook’s adapter', () => {
     const reports: unknown[] = [];
     const hook = new SavedLoginsThroughHook(() => provider({ noticed: async report => void reports.push(report) }));
     await hook.delivered('GITHUB' as never, terminal(), 0);
+    await hook.delivered('GITHUB' as never, page(), 0);
     await hook.delivered('GITHUB' as never, page({}, [pageField('pass', { frameOrigin: 'https://other.test' })]), 0);
     should(reports).eql([]);
   });

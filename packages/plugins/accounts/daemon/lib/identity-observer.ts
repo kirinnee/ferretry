@@ -36,7 +36,12 @@ export function noticedEdges({ notice, fills, list }: NoticeInput): {
   const spent: Fill[] = [];
   if (!notice.moved) return { edges, spent };
   for (const fill of fills) {
-    if (fill.page !== notice.page || noticePageIdentity(fill.page) !== notice.identity) continue;
+    if (
+      fill.lifetime !== notice.lifetime ||
+      fill.page !== notice.page ||
+      noticePageIdentity(fill.page) !== notice.identity
+    )
+      continue;
     const age = Date.parse(notice.at) - Date.parse(fill.at);
     if (age < 0 || age > NOTICE_WINDOW_MS || !notice.trail.includes(fill.host)) continue;
     for (const signIn of list.signIns)
@@ -68,7 +73,9 @@ export class IdentityObserver {
   async noticed(report: unknown): Promise<void> {
     const closed = PageClosedNoticeSchema.safeParse(report);
     if (closed.success) {
-      this.#fills = this.#fills.filter(fill => fill.page !== closed.data.page);
+      this.#fills = this.#fills.filter(
+        fill => fill.page !== closed.data.page || fill.lifetime !== closed.data.lifetime,
+      );
       return;
     }
     const delivered = SavedFillNoticeSchema.safeParse(report);
@@ -79,9 +86,10 @@ export class IdentityObserver {
     this.#fills = this.#fills.filter(fill => fresh(fill.at));
     if (delivered.success) {
       if (fresh(delivered.data.at))
-        this.#fills = [...this.#fills.filter(fill => fill.page !== delivered.data.page), delivered.data].slice(
-          -MAX_FILLS,
-        );
+        this.#fills = [
+          ...this.#fills.filter(fill => fill.page !== delivered.data.page || fill.lifetime !== delivered.data.lifetime),
+          delivered.data,
+        ].slice(-MAX_FILLS);
       return;
     }
     if (!parsed?.success || !fresh(parsed.data.at)) return;

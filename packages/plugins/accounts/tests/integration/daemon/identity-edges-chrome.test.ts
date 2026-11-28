@@ -86,7 +86,10 @@ async function agent(action: Parameters<IdentityBrowsers['actOnPage']>[2]): Prom
   const answer = await pages.actOnPage(SESSION, PAGE, action);
   transcript.push(inputs.scrub(SESSION, JSON.stringify(answer)));
   const page = (await pages.status(SESSION)).pages.find(each => each.name === PAGE);
-  if (page !== undefined) identities.landed(page.id, page.url);
+  if (page !== undefined) {
+    const lifetime = pages.pageLifetime(page.id);
+    if (lifetime?.live === true) identities.landed(page.id, page.url, lifetime.id);
+  }
   await Promise.all(pending.splice(0));
   return await text();
 }
@@ -317,7 +320,9 @@ describe.if(process.platform === 'linux')('which identity a sign-in lives in, in
   it('should record alice in work after real Vault delivery, and refuse to infer a provider edge even when the site signed in', async () => {
     // Act — alice signs into the IdP in the identity `work`: saved username and password, then the one-time code.
     const opened = await pages.openPage(SESSION, PAGE, { identity: 'work', url: fixture.idpUrl('/login') });
-    identities.landed(opened.id, opened.url);
+    const lifetime = pages.pageLifetime(opened.id);
+    if (lifetime === undefined) throw new Error('expected the opened page lifetime');
+    identities.landed(opened.id, opened.url, lifetime.id);
     await typeSaved('#username', 'username');
     await typeSaved('#password', 'password');
     should(await agent({ action: 'click', selector: '#submit' })).not.containEql('did not work');

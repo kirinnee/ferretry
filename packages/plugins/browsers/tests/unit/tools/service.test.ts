@@ -1,3 +1,6 @@
+import { PageLifetime } from '../../../daemon/pages/lifetime.ts';
+import { BrowserSessionService } from '../../../daemon/pages/service.ts';
+import { Tabs } from '../../support/tabs.ts';
 import { afterEach, describe, it } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -57,6 +60,8 @@ interface FakePage {
  * the guard the tools hand it, and every act, upload path and input is recorded.
  */
 class FakeBrowser {
+  lifetime = new PageLifetime();
+  pageLifetime = (_page: string): PageLifetime => this.lifetime;
   readonly pages: FakePage[] = [];
   readonly uploads: (readonly string[])[] = [];
   readonly inputs: BrowserInputEvent[] = [];
@@ -228,6 +233,7 @@ async function harness(
     readonly typedIdentities?: TypedIdentities;
     /** The session's browser, when a test restarts the daemon over the same pages. */
     readonly browser?: FakeBrowser;
+    readonly runtime?: BrowserToolPorts['browser'];
     /** The surface events an earlier daemon run journaled, replayed the first time a session is asked about. */
     readonly journal?: readonly RecordedSurfaceEvent[];
     /** The clock the tools sleep on (a wait's slices). */
@@ -261,7 +267,7 @@ async function harness(
     { now: () => clock.nowMs() },
   );
   const tools = new BrowserTools({
-    browser: browser as unknown as BrowserToolPorts['browser'],
+    browser: options.runtime ?? (browser as unknown as BrowserToolPorts['browser']),
     control,
     kernel: kernel.kernel,
     policy:
@@ -612,6 +618,68 @@ describe('the browser tools â€” what a ferret did to a page, told to the Vaultâ€
     const acts = vault.pageActs.slice(told);
     should(acts).have.length(1);
     should(acts[0]?.placed).deepEqual({ id: 'p1', hosts: ['accounts.example.test'] });
+  });
+
+  it('should drop an old browser result whose redaction finishes after worker exit and page-id reuse', async () => {
+    const told: HostTrailReport[] = [];
+    const identities = new TypedIdentities(
+      () => 0,
+      new HostTrail(
+        report => told.push(report),
+        () => '2026-11-27T09:00:00.000Z',
+      ),
+    );
+    const launched: Tabs[] = [];
+    const runtime = new BrowserSessionService(
+      { get: async () => ({}) },
+      {
+        launch: async () => {
+          const tabs = new Tabs();
+          launched.push(tabs);
+          return tabs.automation;
+        },
+      },
+      () => 0,
+      undefined,
+      undefined,
+      { closed: (_session, page, lifetime) => identities.closed(page, lifetime) },
+    );
+    const { tools, kernel } = await harness({ typedIdentities: identities, runtime });
+    await tools.call(agent, { tool: 'browser.open', name: 'app', url: 'https://old.test/login' });
+    let entered!: () => void;
+    let finish!: () => void;
+    const waiting = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    const resumed = new Promise<void>(resolve => {
+      finish = resolve;
+    });
+    const read = kernel.kernel.redaction.read;
+    kernel.kernel.redaction.read = async work => {
+      entered();
+      await resumed;
+      return await read(work);
+    };
+    const stale = tools.call(agent, { tool: 'browser.read', name: 'app', mode: 'text' });
+    await waiting;
+    // The page's queue has answered. Vault redaction is still awaiting, outside that queue.
+    const original = (await runtime.status('s1')).pages.find(page => page.name === 'app');
+    if (original === undefined || launched[0] === undefined) throw new Error('expected an open page');
+    launched[0].die();
+    await runtime.status('s1');
+    const replacement = await runtime.openPage('s1', 'app', {
+      url: 'https://replacement.test/login',
+      openedBy: { by: 'agent', sessionId: 's1' },
+    });
+    should(replacement.id).equal(original.id);
+    const afterClose = told.length;
+    finish();
+    await stale;
+    should(told.slice(afterClose)).eql([]);
+    await tools.call(agent, { tool: 'browser.read', name: 'app', mode: 'text' });
+    const landing = told.at(-1);
+    should(landing && 'trail' in landing ? landing.trail : undefined).eql(['replacement.test']);
+    should(landing && 'moved' in landing ? landing.moved : undefined).equal(false);
   });
 
   it('W-124 U6 every act the agent tools answer tells the host trail where the page is, by its own page id and host only', async () => {

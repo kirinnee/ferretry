@@ -53,13 +53,13 @@ export class TypedIdentities {
   ) {}
 
   /** The agent tools saw page `pageId` at `url` after an act: told on to the host trail. Never changes who a page signs in. */
-  landed(pageId: string, url: string | undefined): void {
-    this.trail?.landed(pageId, url);
+  landed(pageId: string, url: string | undefined, lifetime: string): void {
+    this.trail?.landed(pageId, url, lifetime);
   }
 
   /** The page closed, including when its worker exited: its host trail and pending delivery end too. */
-  closed(pageId: string): void {
-    this.trail?.closed(pageId);
+  closed(pageId: string, lifetime?: string): void {
+    this.trail?.closed(pageId, lifetime);
     for (const session of this.sessions()) this.cleared(session, pageId);
   }
 

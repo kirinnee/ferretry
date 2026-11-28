@@ -41,13 +41,19 @@ export class SavedLoginsThroughHook implements InputLoginPort, InputChoicePort, 
 
   /** The write's own page, after `typed`; terminal and cross-origin frame fills prove no top-frame sign-in. */
   async delivered(id: LoginEntryId, facts: InputTargetFacts, nowMs: number): Promise<void> {
-    if (facts.kind !== 'page' || facts.fields.some(field => field.frameOrigin !== facts.origin)) return;
+    if (
+      facts.kind !== 'page' ||
+      facts.pageLifetime === undefined ||
+      facts.fields.some(field => field.frameOrigin !== facts.origin)
+    )
+      return;
     const origin = new URL(facts.origin);
     if (origin.protocol !== 'https:' && origin.protocol !== 'http:') return;
     await this.provider()?.noticed?.({
       kind: 'filled',
       account: id,
       page: facts.pageId,
+      lifetime: facts.pageLifetime,
       host: origin.host.toLowerCase(),
       at: new Date(nowMs).toISOString(),
     });

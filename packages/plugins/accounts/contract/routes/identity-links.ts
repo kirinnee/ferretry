@@ -91,11 +91,18 @@ export function noticePageIdentity(page: string): string {
   return tag === 0 ? 'agent' : page.slice(0, tag - 1);
 }
 
+const NoticeLifetimeSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[a-zA-Z0-9-]+$/u);
+
 /** Successful saved delivery, emitted by the Vault AFTER the target answered `typed`. Never a value lookup. */
 export const SavedFillNoticeSchema = z.strictObject({
   kind: z.literal('filled'),
   account: AccountIdSchema,
   page: NoticePageSchema,
+  lifetime: NoticeLifetimeSchema,
   host: LoginDomainSchema,
   at: InstantSchema,
 });
@@ -103,7 +110,13 @@ export type SavedFillNotice = z.infer<typeof SavedFillNoticeSchema>;
 
 /** A page ended (including a worker exit): pending deliveries must not survive reuse of its worker-local id. */
 export const PageClosedNoticeSchema = z
-  .strictObject({ page: NoticePageSchema, identity: IdentityKeySchema, closed: z.literal(true), at: InstantSchema })
+  .strictObject({
+    page: NoticePageSchema,
+    lifetime: NoticeLifetimeSchema,
+    identity: IdentityKeySchema,
+    closed: z.literal(true),
+    at: InstantSchema,
+  })
   .refine(notice => noticePageIdentity(notice.page) === notice.identity);
 
 /**
@@ -115,6 +128,7 @@ export const PageClosedNoticeSchema = z
 export const PageNoticeSchema = z
   .strictObject({
     page: NoticePageSchema,
+    lifetime: NoticeLifetimeSchema,
     identity: IdentityKeySchema,
     host: LoginDomainSchema,
     trail: z.array(LoginDomainSchema).min(1).max(MAX_NOTICE_TRAIL).readonly(),

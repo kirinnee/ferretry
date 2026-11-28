@@ -67,6 +67,7 @@ describe('the saved logins Accounts offers the Vault’s input card', () => {
     await w.hook.fill('GITHUB', 'password', 0);
     await w.hook.noticed({
       page: 'work-pg-1',
+      lifetime: 'lifetime-1',
       identity: 'work',
       host: 'github.com',
       trail: ['github.com'],
@@ -86,12 +87,14 @@ describe('the saved logins Accounts offers the Vault’s input card', () => {
       kind: 'filled',
       account: 'GITHUB',
       page: 'work-pg-1',
+      lifetime: 'lifetime-1',
       host: 'github.com',
       at: '2026-11-27T09:00:00.000Z',
     });
 
     await w.hook.noticed({
       page: 'work-pg-1',
+      lifetime: 'lifetime-1',
       identity: 'work',
       host: 'github.com',
       trail: ['github.com'],
