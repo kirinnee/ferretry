@@ -3,7 +3,7 @@ import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import type { Log, OutboundSecretOutcome } from '@ferretry/kernel/contract';
 import { config as hostConfig, state as hostState } from '@ferretry/kernel/host';
 import type { DaemonImplementation, Manifest } from '@ferretry/kernel/manifest';
-import { ferret, owner, testHost } from '@ferretry/kernel/testing';
+import { type DrivenClock, ferret, fixedClock, owner, testHost } from '@ferretry/kernel/testing';
 import {
   SEARCH_CONFIG,
   SEARCH_LEDGER_STATE,
@@ -90,6 +90,7 @@ async function hostFor(
     readonly answer?: Answer;
     readonly real?: ReturnType<typeof realConfig>;
     readonly plugin?: DaemonImplementation<Manifest>;
+    readonly clock?: DrivenClock;
   } = {},
 ) {
   const world = servers(options.answer);
@@ -99,6 +100,7 @@ async function hostFor(
     ...(options.vault === undefined ? {} : { vault: options.vault }),
     // Search needs the Vault only for the Settings screen's key paste; the key it SPENDS is `vault` above, the kernel's.
     fakes: { vault: new FakeVault() },
+    ...(options.clock === undefined ? {} : { clock: options.clock }),
     fetch: world.fetch,
   });
   return { host, seen: world.seen };
@@ -326,6 +328,82 @@ describe('the daily cap', () => {
     expect(seen).toHaveLength(3);
     await host.stop();
   });
+});
+
+/**
+ * A kernel whose FIRST send waits to be released and then answers `first`; every later send is a real answer. `started`
+ * settles once that first send is under way, so a test knows its call is already counted before it moves the clock.
+ */
+function heldFirstSend(first: OutboundSecretOutcome) {
+  let release = () => {};
+  let started = () => {};
+  const held = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const begun = new Promise<void>(resolve => {
+    started = resolve;
+  });
+  let sends = 0;
+  const plugin = withKernel(kernel => ({
+    ...kernel,
+    secrets: {
+      ...(kernel.secrets as object),
+      send: async (): Promise<OutboundSecretOutcome> => {
+        sends += 1;
+        if (sends > 1) return { kind: 'completion', status: 200, payload: REPLIES.serper };
+        started();
+        await held;
+        return first;
+      },
+    },
+  }));
+  return { plugin, release: () => release(), started: begun };
+}
+
+/** Runs `body` with this machine's time zone set (the plugin counts a day on the machine's own clock). */
+async function inZone(zone: string, body: () => Promise<void>): Promise<void> {
+  const before = process.env.TZ;
+  process.env.TZ = zone;
+  try {
+    await body();
+  } finally {
+    if (before === undefined) delete process.env.TZ;
+    else process.env.TZ = before;
+  }
+}
+
+describe('a call given back goes to the day it was taken from', () => {
+  const crossesMidnight = (zone: string, start: string, stepMs: number) => async () => {
+    await inZone(zone, async () => {
+      const held = heldFirstSend({ kind: 'vault_damaged' });
+      const { host } = await hostFor(named('serper', { dailyCap: 5 }), {
+        vault: stored('serper'),
+        plugin: held.plugin,
+        clock: fixedClock(start),
+      });
+      const refused = host.tool('web_search', { query: 'late' }, asFerret);
+      await held.started;
+
+      await host.clock.advance(stepMs);
+      expect((await host.tool('web_search', { query: 'next day' }, asFerret)).isError).toBeUndefined();
+      held.release();
+      expect((await refused).isError).toBe(true);
+
+      const view = SearchViewSchema.parse((await host.request('GET', '/v1/web-search', { as: owner() })).json());
+      expect(view.usedToday).toBe(1);
+      await host.stop();
+    });
+  };
+
+  test(
+    'a refusal that lands after midnight leaves the new day count alone',
+    crossesMidnight('UTC', '2026-11-07T23:59:59Z', 2000),
+  );
+
+  test(
+    'and across a daylight-saving change that skips the midnight hour',
+    crossesMidnight('America/Havana', '2026-03-08T04:59:59Z', 1000),
+  );
 });
 
 describe('a damaged daily counter', () => {
