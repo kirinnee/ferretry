@@ -59,6 +59,19 @@ required environment. The shared Git read declarations require `GIT_OPTIONAL_LOC
 they admit the declared queries, never `git` as a whole. This is a declaration contract, not an operating-system
 sandbox. Missing, malformed or undetermined authority refuses with `PermissionError.code = pin_write_required`.
 
+Git on a READ pin gets two further guards, because Git runs programs a repository's own config names. Before the
+child starts, the kernel lists the repository's config keys with a separate `git config --list` (which runs nothing),
+switches every `filter.<name>.clean`/`smudge`/`process` driver it finds off on the command line
+(`-c filter.<name>.clean=` …, `required=false`) and adds `-c safe.bareRepository=explicit`, so a bare-repository-shaped
+folder inside the pin cannot be discovered by search. A listing that fails or is cut off refuses the call, and a
+long-lived `start` of Git on a read pin always refuses (no shipped caller uses one). A `--git-dir` outside the pin is
+admitted only as the exact `gitMetadata` pair of two live pins the SAME plugin holds: the git directory itself and the
+common directory its `commondir` names, each checked at admission by real path and device:inode. A linked checkout on
+a read-only imports root reads through that pair; nothing else outside the pin is reachable. Declared GAP: other
+config-named programs (for example `diff.<name>.textconv`) are covered by the exact argv shapes (`--no-textconv`,
+hardened `-c` list), not by this preflight, and the listing-to-start window is not atomic against a concurrent writer
+of the same folder.
+
 An otherwise read-only root needs two independent permissions for an explicit `pin({ write: true })`:
 the plugin's `permissions.writePins` declaration must name the root and capability, and Gate's
 `Admission.judgeRootWrite` must confirm the **current caller's** configure grant for that capability.

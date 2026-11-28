@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { err, ok } from '@ferretry/std';
 import type { FencedPath, WorkFolders } from '../../../contract/bound.ts';
@@ -107,6 +107,120 @@ describe('SEC-K1: a pinned program needs the root’s write authority', () => {
     }
   }
 
+  describe('SEC-K1b: a linked checkout reads its git metadata only through an exact pair of held pins', () => {
+    async function linked() {
+      const f = await fixture('read', WORKTREE_GIT_READS);
+      const setup = bunSpawn({ PATH: process.env.PATH ?? '', HOME: `${f.parent}/home` });
+      const git = async (cwd: string, ...args: string[]) => {
+        expect((await setup.run('git', args, { cwd: cwd as FencedPath })).exitCode).toBe(0);
+      };
+      const main = `${f.parent}/main`;
+      const checkout = `${f.parent}/linked`;
+      await mkdir(main);
+      await git(main, 'init', '-b', 'main');
+      await writeFile(`${main}/a.txt`, 'a\n');
+      await git(main, 'add', 'a.txt');
+      await git(main, '-c', 'user.name=F', '-c', 'user.email=f@example.test', 'commit', '-m', 'fixture');
+      await git(main, 'worktree', 'add', '-b', 'feat', checkout);
+      await writeFile(`${checkout}/untracked.txt`, 'u\n');
+      const metadataDirectory = `${main}/.git/worktrees/linked`;
+      const cwd = await f.pins.pin('ferrets', checkout, undefined, 'read');
+      const gitDirectory = await f.pins.pin('ferrets', metadataDirectory, undefined, 'read');
+      const commonDirectory = await f.pins.pin('ferrets', `${main}/.git`, undefined, 'read');
+      const args = [
+        ...HARDENED_GIT_ARGUMENTS,
+        `--git-dir=${metadataDirectory}`,
+        '--work-tree=.',
+        'status',
+        '--porcelain=v2',
+        '-z',
+        '--untracked-files=all',
+        '--ignored=matching',
+        '--ignore-submodules=none',
+      ];
+      const close = async () => {
+        await commonDirectory.close();
+        await gitDirectory.close();
+        await cwd.close();
+        await f.held.close();
+      };
+      return { f, main, metadataDirectory, cwd, gitDirectory, commonDirectory, args, close };
+    }
+    const attempt = async (spawn: SpawnPort, args: readonly string[], options: object) =>
+      await spawn.runBytes('git', args, { env: gitEnv, ...options }).then(
+        result => result,
+        error => error,
+      );
+
+    test('the pair makes a linked checkout readable again', async () => {
+      const w = await linked();
+      try {
+        const result = await attempt(w.f.spawn, w.args, {
+          cwd: w.cwd.policyCwd,
+          gitMetadata: { gitDirectory: w.gitDirectory.policyCwd, commonDirectory: w.commonDirectory.policyCwd },
+        });
+        expect(result).toMatchObject({ exitCode: 0 });
+        expect(new TextDecoder().decode(result.stdout)).toContain('untracked.txt');
+      } finally {
+        await w.close();
+      }
+    });
+
+    test('without the pair, or with a pair that is not the named directory, the read is refused', async () => {
+      const w = await linked();
+      try {
+        expect(await attempt(w.f.spawn, w.args, { cwd: w.cwd.policyCwd })).toMatchObject({
+          code: 'pin_write_required',
+        });
+        const other = [...w.args];
+        other[HARDENED_GIT_ARGUMENTS.length] = `--git-dir=${w.main}/.git`;
+        expect(
+          await attempt(w.f.spawn, other, {
+            cwd: w.cwd.policyCwd,
+            gitMetadata: { gitDirectory: w.gitDirectory.policyCwd, commonDirectory: w.commonDirectory.policyCwd },
+          }),
+        ).toMatchObject({ code: 'pin_write_required' });
+        // The common handle must be the directory the git directory's commondir names.
+        expect(
+          await attempt(w.f.spawn, w.args, {
+            cwd: w.cwd.policyCwd,
+            gitMetadata: { gitDirectory: w.gitDirectory.policyCwd, commonDirectory: w.cwd.policyCwd },
+          }),
+        ).toMatchObject({ code: 'pin_write_required' });
+        // A handle another plugin minted is not this plugin's.
+        const foreign = await w.f.pins.pin('someone-else', w.metadataDirectory, undefined, 'read');
+        try {
+          expect(
+            await attempt(w.f.spawn, w.args, {
+              cwd: w.cwd.policyCwd,
+              gitMetadata: { gitDirectory: foreign.policyCwd, commonDirectory: w.commonDirectory.policyCwd },
+            }),
+          ).toMatchObject({ code: 'pin_write_required' });
+        } finally {
+          await foreign.close();
+        }
+      } finally {
+        await w.close();
+      }
+    });
+
+    test('a metadata directory renamed away after it was held is refused', async () => {
+      const w = await linked();
+      try {
+        await rename(w.metadataDirectory, `${w.metadataDirectory}-moved`);
+        await mkdir(w.metadataDirectory);
+        expect(
+          await attempt(w.f.spawn, w.args, {
+            cwd: w.cwd.policyCwd,
+            gitMetadata: { gitDirectory: w.gitDirectory.policyCwd, commonDirectory: w.commonDirectory.policyCwd },
+          }),
+        ).toMatchObject({ code: 'pin_write_required' });
+      } finally {
+        await w.close();
+      }
+    });
+  });
+
   test('SEC-K1b: Git global paths stay inside the pin, including after symlinks and chained -C', async () => {
     const f = await fixture('read', WORKTREE_GIT_READS);
     const setup = bunSpawn({ PATH: process.env.PATH ?? '', HOME: `${f.parent}/home` });
@@ -175,6 +289,57 @@ describe('SEC-K1: a pinned program needs the root’s write authority', () => {
       await f.held.close();
     }
   });
+
+  for (const [method, kind] of [
+    ['run', 'clean'],
+    ['runBytes', 'clean'],
+    ['start', 'clean'],
+    ['run', 'process'],
+    ['runBytes', 'process'],
+  ] as const) {
+    test(`SEC-K1b: ${method} cannot execute an in-pin bare repository's ${kind} filter outside the read pin`, async () => {
+      const f = await fixture('read', WORKTREE_GIT_READS);
+      const setup = bunSpawn({ PATH: process.env.PATH ?? '', HOME: `${f.parent}/home` });
+      const git = async (...args: string[]) => {
+        expect((await setup.run('git', args, { cwd: f.folder as FencedPath })).exitCode).toBe(0);
+      };
+      try {
+        await git('init', '-b', 'main');
+        await git('add', 'kept.txt');
+        await git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'fixture');
+        await rename(`${f.folder}/.git`, `${f.folder}/evil`);
+        const prefix = ['--git-dir=evil', '--work-tree=.'];
+        await git(...prefix, 'config', 'core.bare', 'true');
+        await git(...prefix, 'config', `filter.x.${kind}`, `touch '${f.parent}/PWNED-outside'; cat`);
+        await git(...prefix, 'config', 'filter.x.required', 'true');
+        await writeFile(`${f.folder}/evil/info/attributes`, '* filter=x\n');
+        // Keep the indexed size: status otherwise reports a size mismatch without running the clean filter.
+        await writeFile(`${f.folder}/kept.txt`, 'modified\n');
+        const args = [
+          ...HARDENED_GIT_ARGUMENTS,
+          ...prefix,
+          'status',
+          '--porcelain=v2',
+          '-z',
+          '--untracked-files=all',
+          '--ignored=matching',
+          '--ignore-submodules=none',
+        ];
+        const result = await Promise.resolve()
+          .then(async () => {
+            const child = f.spawn[method]('git', args, { cwd: f.held.policyCwd, env: gitEnv });
+            if ('exited' in child) return await child.exited;
+            return await child;
+          })
+          .catch(error => error);
+        expect(await readdir(f.parent)).not.toContain('PWNED-outside');
+        if (method !== 'start') expect(result).toMatchObject({ exitCode: 0 });
+        else expect(result).toMatchObject({ name: 'PermissionError' });
+      } finally {
+        await f.held.close();
+      }
+    });
+  }
 
   for (const method of ['run', 'runBytes', 'start'] as const) {
     test(`${method}: read-only-only capability cannot mutate through its pin; disk stays unchanged`, async () => {

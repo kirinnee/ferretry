@@ -26,7 +26,9 @@ export { HARDENED_GIT_ARGUMENTS } from '@ferretry/kernel/contract';
  * that must see the owner's exclusions (the file list and the read that proves the config readable): Git then reads the
  * global config itself. That stays safe because every key that can run a program (`core.fsmonitor`, `core.hooksPath`,
  * `core.pager`, `diff.external`) is pinned by `-c` ({@link HARDENED_GIT_ARGUMENTS}), which outranks any config file, and
- * a repository's own config — the more hostile of the two — is read regardless.
+ * a repository's own config — the more hostile of the two — is read regardless. `-c` does NOT cover the
+ * `filter.<name>.clean|smudge|process` drivers a repository names: on a READ pin the kernel's spawn lists them and switches each
+ * off before Git starts (docs/grants.md, Writing through a pinned root).
  */
 export function gitEnvironment(
   inherited: Readonly<Record<string, string | undefined>>,

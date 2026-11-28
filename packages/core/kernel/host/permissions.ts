@@ -1,5 +1,3 @@
-import { realpathSync } from 'node:fs';
-import { isAbsolute, relative, sep } from 'node:path';
 import type { ChildEnvironmentOpener, FencedPath } from '../contract/bound.ts';
 import type { StateFileDef } from '../contract/define.ts';
 import { CORE_IDS } from '../contract/ids.ts';
@@ -14,6 +12,7 @@ import { readOnlySpawnAllows, type ReadOnlySpawnEntry } from '../manifest/read-o
 import type { PinRegistry } from './pins.ts';
 import { type DetachedCall, detachedAsked, detachedNotOffered, detachedRefusal, plainEnvironment } from './detached.ts';
 import { PLUGIN_CHILD_FLAG } from './plugin-child.ts';
+import { gitCommandIndex, gitReadPathsAllow } from './git-read-paths.ts';
 
 export { hostAllowed, WILDCARD };
 
@@ -101,62 +100,28 @@ export class PermissionError extends Error {
   }
 }
 
-/** Git's global directory options may narrow a read pin, never redirect it to another tree. */
-function gitReadPathsAllow(args: readonly string[], pinned: string): boolean {
-  try {
-    const paths: string[] = [];
-    let cwd = pinned;
-    let root: string | undefined;
-    const inside = (given: string): string | undefined => {
-      // native preserves symlink/.. traversal; lexical path normalization before realpath would hide an escape.
-      root ??= realpathSync.native(pinned);
-      const actual = realpathSync.native(isAbsolute(given) ? given : `${cwd}/${given}`);
-      const rel = relative(root, actual);
-      return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) ? undefined : actual;
-    };
-    for (let index = 0; index < args.length; index++) {
-      const arg = args[index] as string;
-      if (!arg.startsWith('-') || arg === '--') break;
-      if (arg === '-c' || arg === '--config-env') {
-        index++;
-        continue;
-      }
-      if (arg.startsWith('-C')) {
-        const given = arg === '-C' ? args[++index] : arg.slice(2);
-        if (given === undefined) return false;
-        if (given === '') continue; // Git treats -C '' as keeping the current directory.
-        const actual = inside(given);
-        if (actual === undefined) return false;
-        cwd = actual;
-      } else if (arg === '--git-dir' || arg === '--work-tree') {
-        const given = args[++index];
-        if (!given) return false;
-        paths.push(given);
-      } else if (arg.startsWith('--git-dir=') || arg.startsWith('--work-tree=')) {
-        const given = arg.slice(arg.indexOf('=') + 1);
-        if (given === '') return false;
-        paths.push(given);
-      }
-    }
-    // Git resolves these relative to the final -C directory, even when they precede -C in argv.
-    return paths.every(given => inside(given) !== undefined);
-  } catch {
-    return false;
-  }
+/** What a pinned spawn was judged to be, and the snapshot the child must receive. */
+interface PinnedSpawn<O> {
+  readonly options: O;
+  /** A Git child on a READ pin: it must pass {@link readGitArguments} first, and it may never be a long-lived `start`. */
+  readonly readGit: boolean;
 }
 
 /** Snapshot and authorize a pinned cwd before forwarding it; shared by the real and in-memory hosts. */
-export function pinnedSpawnOptions<O extends SpawnOptions | undefined>(
+export function pinnedSpawn<O extends SpawnOptions | undefined>(
   plugin: string,
   program: string,
   args: readonly string[],
   options: O,
   pins?: Pick<PinRegistry, 'lookup'>,
   readOnlySpawn?: readonly ReadOnlySpawnEntry[],
-): O {
+): PinnedSpawn<O> {
   const owned = options === undefined ? options : { ...options };
   const cwd = owned?.cwd;
-  if (cwd === undefined || typeof cwd === 'string') return owned as O;
+  // Exact external Git metadata is a kernel-judged claim, never forwarded to the adapter.
+  const metadata = owned?.gitMetadata;
+  if (owned !== undefined && 'gitMetadata' in owned) delete (owned as { gitMetadata?: unknown }).gitMetadata;
+  if (cwd === undefined || typeof cwd === 'string') return { options: owned as O, readGit: false };
   const minted = pins?.lookup(plugin, cwd);
   if (minted === undefined)
     throw new PermissionError(`${plugin} may start a child only in a folder one of its own roots holds open.`);
@@ -166,16 +131,84 @@ export function pinnedSpawnOptions<O extends SpawnOptions | undefined>(
       ? (Object.freeze({ ...owned?.env }) as Readonly<Record<string, string>>)
       : undefined;
   const forwarded = env === undefined ? owned : { ...owned, env };
+  const git = programName(program) === 'git';
   const readOnly =
     minted.authority === 'read' &&
     readOnlySpawnAllows(readOnlySpawn, program, args, env) &&
-    (programName(program) !== 'git' || gitReadPathsAllow(args, minted.alias ?? minted.hold.root.rootReal));
+    (!git || gitReadPathsAllow(args, minted.alias ?? minted.hold.root.rootReal, plugin, pins, metadata));
   if (minted.authority !== 'write' && !(minted.authority === 'read' && readOnly))
     throw new PermissionError(
       `${plugin} needs write authority on the pinned root to run ${programName(program)}.`,
       'pin_write_required',
     );
-  return (minted.alias === undefined ? forwarded : { ...forwarded, cwd: minted.alias as FencedPath }) as O;
+  return {
+    options: (minted.alias === undefined ? forwarded : { ...forwarded, cwd: minted.alias as FencedPath }) as O,
+    readGit: git && minted.authority === 'read',
+  };
+}
+
+/** Snapshot and authorize a pinned cwd before forwarding it (the options alone; see {@link pinnedSpawn}). */
+export function pinnedSpawnOptions<O extends SpawnOptions | undefined>(
+  plugin: string,
+  program: string,
+  args: readonly string[],
+  options: O,
+  pins?: Pick<PinRegistry, 'lookup'>,
+  readOnlySpawn?: readonly ReadOnlySpawnEntry[],
+): O {
+  return pinnedSpawn(plugin, program, args, options, pins, readOnlySpawn).options;
+}
+
+const FILTER_PREFLIGHT_LIMIT = 1024 * 1024;
+
+/**
+ * A read pin may only ever READ. A repository's own config can name a clean/smudge/process driver, and Git runs it
+ * for a plain `status`: a program, started by a read-only capability, free to write anywhere the user can. So before
+ * a Git child starts on a read pin the kernel lists the repository's config keys (config reading runs nothing),
+ * switches every named driver off on the command line, and refuses a bare repository found by search. Failing to
+ * learn the names refuses the call: an unlisted driver would run.
+ */
+export async function readGitArguments(
+  base: Pick<SpawnPort, 'runBytes'>,
+  program: string,
+  args: readonly string[],
+  options: SpawnOptions | undefined,
+): Promise<readonly string[]> {
+  const probe = [...args.slice(0, gitCommandIndex(args)), 'config', '--list', '--includes', '--name-only', '-z'];
+  const { stdin: _stdin, ...rest } = options ?? {};
+  let listed: Awaited<ReturnType<SpawnPort['runBytes']>>;
+  try {
+    listed = await base.runBytes(program, Object.freeze(['-c', 'safe.bareRepository=explicit', ...probe]), {
+      ...rest,
+      maxStdoutBytes: FILTER_PREFLIGHT_LIMIT,
+    });
+  } catch {
+    throw new PermissionError('Git could not be started safely on a read-only pinned root.');
+  }
+  if (listed.exitCode !== 0 || listed.timedOut === true || listed.stdoutTruncated)
+    throw new PermissionError(
+      'the repository configuration could not be listed, so Git was not started on a read-only pinned root.',
+    );
+  const names = new Set<string>();
+  for (const key of new TextDecoder().decode(listed.stdout).split('\0')) {
+    const match = /^filter\.(.+)\.[^.]+$/u.exec(key);
+    if (match !== null) names.add(match[1] as string);
+  }
+  return Object.freeze([
+    '-c',
+    'safe.bareRepository=explicit',
+    ...[...names].flatMap(name => [
+      '-c',
+      `filter.${name}.clean=`,
+      '-c',
+      `filter.${name}.smudge=`,
+      '-c',
+      `filter.${name}.process=`,
+      '-c',
+      `filter.${name}.required=false`,
+    ]),
+    ...args,
+  ]);
 }
 
 /**
@@ -255,25 +288,42 @@ export function restrictSpawn(
   readOnlySpawn?: readonly ReadOnlySpawnEntry[],
 ): SpawnPort {
   /** Refuses an undeclared program, and a pinned cwd this plugin's roots did not mint; a Linux pin's alias is used. */
-  const check = <O extends SpawnOptions | undefined>(program: string, args: readonly string[], options: O): O => {
+  const check = <O extends SpawnOptions | undefined>(
+    program: string,
+    args: readonly string[],
+    options: O,
+  ): PinnedSpawn<O> => {
     // A detached start is offered only by `allowDetachedSpawn` around this port; through this one it is refused.
     if (detachedAsked(options)) throw new PermissionError(detachedNotOffered(plugin, program));
     if (!spawnPermitted(declared, items, program, resolve, args))
       throw new PermissionError(`${plugin} may not run ${programName(program)}: its manifest does not declare it.`);
-    return pinnedSpawnOptions(plugin, program, args, options, pins, readOnlySpawn);
+    return pinnedSpawn(plugin, program, args, options, pins, readOnlySpawn);
   };
   return {
     run: async (program, args, options) => {
       const argv = Object.freeze([...args]);
-      return await base.run(program, argv, check(program, argv, options));
+      const { options: forwarded, readGit } = check(program, argv, options);
+      return await base.run(
+        program,
+        readGit ? await readGitArguments(base, program, argv, forwarded) : argv,
+        forwarded,
+      );
     },
     runBytes: async (program, args, options) => {
       const argv = Object.freeze([...args]);
-      return await base.runBytes(program, argv, check(program, argv, options));
+      const { options: forwarded, readGit } = check(program, argv, options);
+      return await base.runBytes(
+        program,
+        readGit ? await readGitArguments(base, program, argv, forwarded) : argv,
+        forwarded,
+      );
     },
     start: (program, args, options) => {
       const argv = Object.freeze([...args]);
-      return base.start(program, argv, check(program, argv, options));
+      const { options: forwarded, readGit } = check(program, argv, options);
+      // The driver preflight is asynchronous and a start cannot wait for it: a read pin starts no Git child this way.
+      if (readGit) throw new PermissionError(`${plugin} may not start a long-lived git on a read-only pinned root.`);
+      return base.start(program, argv, forwarded);
     },
   };
 }
