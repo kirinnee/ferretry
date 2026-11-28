@@ -4,6 +4,8 @@
  *
  *   ?theme=<family>-<mode>   ?style=<id>   ?hold=1 (a chunk never arrives: progress at rest)
  *   ?refuse=1 (the target says why it cannot take the ferret)
+ *   ?resume=1 (the carrier drops after chunk 0 and never comes back: the progress view while resuming, at rest)
+ *   ?resume=2 (the same, and it comes back when the test calls `finishMove`)
  */
 import { ScreenHrefProvider, type DaemonReach } from '@ferretry/app';
 import { createRoot } from 'react-dom/client';
@@ -19,6 +21,8 @@ if (style !== null) root.dataset.style = style;
 const hold = params.get('hold') === '1';
 const refuse = params.get('refuse') === '1';
 const recovery = params.get('recovery') === '1';
+const resume = params.get('resume');
+let dropped = false;
 let completions = 0;
 let heldFerret: string | undefined = params.get('otherHold') === '1' ? 'other-ferret' : undefined;
 let release: (() => void) | undefined;
@@ -152,7 +156,24 @@ const answerOf = (daemon: string) => async (route: string, init?: { params?: Rec
             missingSecrets: ['ZAI_API_KEY'],
           }
         : { ok: true, refusals: [], project: 'found', runtime: 'claude-default', missingSecrets: [] };
-    if (route === 'PUT /v1/relocate/offers/:offerId/chunks/:index') return { index: Number(init?.params?.index ?? 0) };
+    if (route === 'POST /v1/relocate/offers/:offerId/begin')
+      return { have: [], of: 3, endsAt: new Date(Date.now() + 10 * 60_000).toISOString() };
+    if (route === 'POST /v1/relocate/offers/:offerId/cancel') return {};
+    if (route === 'GET /v1/relocate/offers/:offerId/chunks') {
+      if (resume === '1') return await forever();
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+      return { have: [0], of: 3, endsAt: new Date(Date.now() + 10 * 60_000).toISOString() };
+    }
+    if (route === 'PUT /v1/relocate/offers/:offerId/chunks/:index') {
+      // The carrier drops once, as chunk 1 is on its way: the call dies on the carrier, not with an answer.
+      if (resume !== null && init?.params?.index === '1' && !dropped) {
+        dropped = true;
+        throw Object.assign(new Error('the session closed'), { carrier: true });
+      }
+      return { index: Number(init?.params?.index ?? 0) };
+    }
     if (route === 'POST /v1/relocate/offers/:offerId/import')
       return {
         ferretId: 'g9',
