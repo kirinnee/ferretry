@@ -52,7 +52,8 @@ export class VaultRedaction implements Redaction {
           return scrub.text(text);
         },
         cells: grid => maskGrid(grid, needles(), text => scrub.cover(text)),
-        lines: lines => maskLines(lines, needles(), text => scrub.cover(text)),
+        lines: (lines, minimumValueLength) =>
+          maskLines(lines, needles(), text => scrub.cover(text, undefined, minimumValueLength)),
         // The digest of what this scope masks, typed values included, so a caller may keep a verdict until it moves.
         fingerprint: () => {
           values();

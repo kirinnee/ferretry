@@ -10,6 +10,7 @@ import {
   type RouteHandler,
   textResponse,
 } from '@ferretry/kernel/contract';
+import { MIN_SECRET_VALUE_LENGTH } from '@ferretry/std/secret-reference';
 import {
   bareMediaName,
   MAX_MEDIA_BYTES,
@@ -252,6 +253,7 @@ async function file(
 function fileResponse(view: FsFileView, scope: RedactionScope, agent: boolean): ApiResponse {
   const text = view.content === undefined ? undefined : redactedFile(view.content, scope);
   const bytes = view.base64 === undefined ? undefined : redactedFileBase64(view.base64, scope);
+  if (text?.withheld === true || bytes?.withheld === true) throw holdsSecret(view.path, true);
   const content = text?.text;
   const base64 = bytes?.base64;
   // The refusal rests on what the scope REPORTED, never on how the masked text compares to the original.
@@ -365,7 +367,7 @@ async function media(
     }
     // Every byte of the file is here and no verdict covers it: scan it ONCE, keep what was found, then answer.
     return await deps.redaction.read(scope => {
-      const secret = fileHoldsValue(bytes, scope);
+      const secret = fileHoldsValue(bytes, scope, MIN_SECRET_VALUE_LENGTH);
       const fingerprint = scope.fingerprint?.();
       owed?.(fingerprint === undefined ? undefined : { secret, fingerprint });
       owed = undefined;

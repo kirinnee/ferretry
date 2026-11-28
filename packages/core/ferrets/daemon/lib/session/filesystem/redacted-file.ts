@@ -17,9 +17,17 @@ export interface MaskedText {
   readonly text: string;
   /** Whether the scope reported ANY coverage. A refusal rests on this, never on how the text compares. */
   readonly covered: boolean;
+  /** A differently encoded value was found: withhold the whole file rather than emit a damaged encoding. */
+  readonly withheld?: true;
 }
 
 export function redactedFile(text: string, scope: RedactionScope): MaskedText {
+  // Some UTF-16 files contain no NUL or invalid UTF-8 byte, so the filesystem also presents them as ordinary text.
+  if (wideHoldsValue(Buffer.from(text, 'utf8'), scope)) return { text: '', covered: true, withheld: true };
+  return maskText(text, scope);
+}
+
+function maskText(text: string, scope: RedactionScope): MaskedText {
   const row = coverage(text, scope);
   if (!row.includes(true)) return { text, covered: false };
   let out = '';
@@ -63,22 +71,26 @@ function coverage(text: string, scope: RedactionScope): boolean[] {
 /**
  * A base64 read of a TEXT file is the same bytes in another coat, so it is masked too: decoded, masked as text, and
  * encoded again, and that holds when the text has a NUL in it (a NUL is just a unit). Bytes that are NOT valid UTF-8
- * get a byte-for-byte pass: read as latin1 (one byte, one unit) and every byte of a matched value becomes `*`, length
- * kept. That finds every ASCII value wherever it sits in the bytes. Not covered: values inside compressed containers,
- * UTF-16 files, and non-ASCII values in bytes that are not UTF-8.
+ * get a byte-for-byte pass for ASCII values. UTF-16 LE/BE is inspected too, with or without a BOM and at either byte
+ * alignment. A match in those views, or in UTF-8 surrounded by invalid bytes, withholds the file: positional UTF-8
+ * masking cannot safely preserve that encoding. Compressed/encrypted containers remain outside this guard.
  */
 export function redactedFileBase64(
   base64: string,
   scope: RedactionScope,
-): { readonly base64: string; readonly covered: boolean } {
+): { readonly base64: string; readonly covered: boolean; readonly withheld?: true } {
   const bytes = Buffer.from(base64, 'base64');
+  if (wideHoldsValue(bytes, scope)) return { base64: '', covered: true, withheld: true };
   let text: string;
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
-    return redactedBytes(bytes, base64, scope);
+    const masked = redactedBytes(bytes, base64, scope);
+    if (covers(new TextDecoder().decode(Buffer.from(masked.base64, 'base64')), scope))
+      return { base64: '', covered: true, withheld: true };
+    return masked;
   }
-  const masked = redactedFile(text, scope);
+  const masked = maskText(text, scope);
   return masked.covered
     ? { base64: Buffer.from(masked.text, 'utf8').toString('base64'), covered: true }
     : { base64, covered: false };
@@ -88,13 +100,23 @@ export function redactedFileBase64(
  * Whether the scope covers anything in these bytes, read the way {@link redactedFileBase64} reads them. Nothing is
  * masked and nothing is returned but the answer: it is what an agent refusal rests on.
  */
-export function fileHoldsValue(bytes: Uint8Array, scope: RedactionScope): boolean {
+export function fileHoldsValue(bytes: Uint8Array, scope: RedactionScope, minimumValueLength = 0): boolean {
   const buffer = Buffer.from(bytes);
-  try {
-    return covers(new TextDecoder('utf-8', { fatal: true }).decode(buffer), scope);
-  } catch {
-    return covers(buffer.toString('latin1'), scope);
+  return (
+    covers(new TextDecoder().decode(buffer), scope, minimumValueLength) ||
+    covers(buffer.toString('latin1'), scope, minimumValueLength) ||
+    wideHoldsValue(buffer, scope, minimumValueLength)
+  );
+}
+
+/** No encoding guess: scan both UTF-16 byte orders, including values embedded at an odd byte offset in media. */
+function wideHoldsValue(bytes: Uint8Array, scope: RedactionScope, minimumValueLength = 0): boolean {
+  for (const encoding of ['utf-16le', 'utf-16be']) {
+    for (const offset of [0, 1]) {
+      if (covers(new TextDecoder(encoding).decode(bytes.subarray(offset)), scope, minimumValueLength)) return true;
+    }
   }
+  return false;
 }
 
 /**
@@ -102,7 +124,7 @@ export function fileHoldsValue(bytes: Uint8Array, scope: RedactionScope): boolea
  * one cell per unit: the same answer as `coverage(text, scope).includes(true)`, without the row of booleans, so it
  * stays cheap on a media file of tens of mebibytes (the streamed media route asks it once per file, and keeps the answer).
  */
-function covers(text: string, scope: RedactionScope): boolean {
+function covers(text: string, scope: RedactionScope, minimumValueLength = 0): boolean {
   const lines = text.split('\n').map((line, at, all) => (at < all.length - 1 ? `${line}\n` : line));
   const contents = lines.map(line => line.replace(/\r?\n?$/, ''));
   const looks: readonly (readonly [readonly string[], readonly string[] | undefined])[] = [
@@ -111,7 +133,7 @@ function covers(text: string, scope: RedactionScope): boolean {
     [contents.map(content => `${content}\r\n`), undefined],
   ];
   return looks.some(([look, fallback]) => {
-    const masked = scope.lines(look);
+    const masked = scope.lines(look, minimumValueLength);
     return contents.some((content, at) => (masked[at] ?? fallback?.[at] ?? '').slice(0, content.length) !== content);
   });
 }

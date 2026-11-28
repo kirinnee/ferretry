@@ -320,9 +320,9 @@ export class FakeRedaction implements Redaction {
   async read<T>(fn: (scope: RedactionScope) => T | Promise<T>): Promise<T> {
     this.opens += 1;
     const values = [...this.values].sort((a, b) => b[1].length - a[1].length);
-    const ranges = (text: string): boolean[] => {
+    const ranges = (text: string, minimumValueLength = 0): boolean[] => {
       const masked = new Array<boolean>(text.length).fill(false);
-      for (const [, value] of values)
+      for (const [, value] of values.filter(([, value]) => value.length >= minimumValueLength))
         for (let at = text.indexOf(value); at !== -1; at = text.indexOf(value, at + 1))
           for (let i = at; i < at + value.length; i += 1) masked[i] = true;
       return masked;
@@ -345,8 +345,8 @@ export class FakeRedaction implements Redaction {
         });
         return { columns: grid.columns, rows };
       },
-      lines: lines => {
-        const masked = ranges(lines.join(''));
+      lines: (lines, minimumValueLength) => {
+        const masked = ranges(lines.join(''), minimumValueLength);
         let at = 0;
         return lines.map(line => {
           // UTF-16 units, as Vault's own starring walks them.

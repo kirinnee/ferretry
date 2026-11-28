@@ -246,8 +246,11 @@ export interface RedactionScope {
   text(s: string): string;
   /** Same-width `*` over exactly the matched cells. */
   cells(grid: CellGrid): CellGrid;
-  /** A value wrapped across rows is masked in each row. */
-  lines(lines: readonly string[]): readonly string[];
+  /**
+   * A value wrapped across rows is masked in each row. A minimum filters individual values BEFORE merging matches:
+   * media may ignore incidental short values without mistaking adjacent short matches for a credential.
+   */
+  lines(lines: readonly string[], minimumValueLength?: number): readonly string[];
   /**
    * A keyed digest of every value this scope would mask, in this daemon process only: equal exactly when the set of
    * values is equal, so a caller may keep a verdict about some bytes for as long as it is. It is not a value, cannot
