@@ -346,7 +346,11 @@ export class FakeRedaction implements Redaction {
         return { columns: grid.columns, rows };
       },
       lines: (lines, minimumValueLength) => {
-        const masked = ranges(lines.join(''), minimumValueLength);
+        const joined = lines.join('');
+        // Match Vault's no-coverage identity path: binary scans need no per-byte mask when no value occurs.
+        if (!values.some(([, value]) => value.length >= (minimumValueLength ?? 0) && joined.includes(value)))
+          return lines;
+        const masked = ranges(joined, minimumValueLength);
         let at = 0;
         return lines.map(line => {
           // UTF-16 units, as Vault's own starring walks them.
