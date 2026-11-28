@@ -42,6 +42,13 @@ type StageResult =
 const heldSentence = (sentences: readonly string[], staged: LoginChangeView): string =>
   `Waiting for your confirmation. Review the held change in Settings › Configuration files${staged.saves?.length ? `, or run ${staged.saves.map(path => `fy config confirm ${path}`).join(' and ')} at the machine` : ''}. It takes effect only after you confirm: ${sentences.join('; ')}.`;
 
+/** An add cannot open a login that is still held. Existing editors need the held outcome to wipe typed fields. */
+function changeResult(staged: LoginChangeView, outcome: LoginChangeOutcome): ChangeResult {
+  return outcome.outcome === 'held' && staged.change.kind === 'login.add'
+    ? { kind: 'refused', sentence: heldSentence(outcome.sentences, staged) }
+    : { kind: 'applied', staged, outcome };
+}
+
 /** What a finished change says to the person: nothing for a plain apply, the owner's hold or a failed sign-out otherwise. */
 function outcomeSentence(outcome: LoginChangeOutcome, staged: LoginChangeView): string | null {
   switch (outcome.outcome) {
@@ -105,12 +112,7 @@ export function useLoginChanges(client: LoginsClient): LoginChanges {
 
   const applyStaged = useCallback(
     (staged: LoginChangeView): Promise<ChangeResult> =>
-      run(async () => {
-        const outcome = await applyLoginChange(client, staged.id);
-        return outcome.outcome === 'held'
-          ? { kind: 'refused', sentence: heldSentence(outcome.sentences, staged) }
-          : { kind: 'applied', staged, outcome };
-      }),
+      run(async () => changeResult(staged, await applyLoginChange(client, staged.id))),
     [client, run],
   );
 
@@ -121,10 +123,7 @@ export function useLoginChanges(client: LoginsClient): LoginChanges {
     apply: change =>
       run(async () => {
         const staged = await stageLoginChange(client, change);
-        const outcome = await applyLoginChange(client, staged.id);
-        return outcome.outcome === 'held'
-          ? ({ kind: 'refused', sentence: heldSentence(outcome.sentences, staged) } as const)
-          : ({ kind: 'applied', staged, outcome } as const);
+        return changeResult(staged, await applyLoginChange(client, staged.id));
       }),
     stage: change => run(async () => ({ kind: 'staged', staged: await stageLoginChange(client, change) }) as const),
     applyStaged,

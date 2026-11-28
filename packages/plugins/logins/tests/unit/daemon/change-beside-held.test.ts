@@ -1,6 +1,6 @@
 /**
  * Held-edit follow-up row 61 (M12): the owner's reviewed change to a login (here its label) is made to a login file that
- * has another caller's edit held through the kernel's `writeAsOwner` (both versions, judged as the owner's own patch
+ * has another caller's edit held through the kernel's `writeAsCaller` (both versions, judged as the caller's own patch
  * alone), never through a plain `write`.
  *
  * The kernel's plain `write` of a PATCH beside a held edit is itself made to both versions today, so the OUTCOME alone
@@ -49,6 +49,7 @@ async function worldWithHeldRaise() {
         ...ctx.kernel.config,
         write: note('write', ctx.kernel.config.write),
         writeAsOwner: note('writeAsOwner', ctx.kernel.config.writeAsOwner),
+        writeAsCaller: note('writeAsCaller', ctx.kernel.config.writeAsCaller),
       };
       return daemon.build!({ ...ctx, kernel: { ...ctx.kernel, config: seen } });
     },
@@ -96,13 +97,13 @@ describe('held-edit row 61: the owner’s reviewed login change beside a held bu
     }
   });
 
-  test('M12 the label change is made through writeAsOwner and no plain write', async () => {
+  test('M12 the label change is made through writeAsCaller and no plain write', async () => {
     const { host, verdict, writes } = await worldWithHeldRaise();
     try {
       verdict.now = 'apply';
       await ownerLabels(host);
 
-      expect(writes).toEqual(['writeAsOwner']);
+      expect(writes).toEqual(['writeAsCaller']);
     } finally {
       await host.stop();
     }
