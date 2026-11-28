@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# A stand-in for the `copilot` CLI: it accepts ONLY the flags Ferretry passes (a strict parser, like the real one),
+# insists on the isolation Ferretry promises, and writes the events.jsonl a real session would, with synthetic ids.
+set -euo pipefail
+session="" model="" effort="" yolo=no
+for arg in "$@"; do
+  case "$arg" in
+  --version) echo "GitHub Copilot CLI 1.0.114."; exit 0 ;;
+  --session-id=*) session="${arg#--session-id=}" ;;
+  --resume=*) session="${arg#--resume=}" ;;
+  --no-auto-update | --no-ask-user) ;;
+  --yolo) yolo=yes ;;
+  --model | --effort) ;;
+  *)
+    if [[ ${prev:-} == --model ]]; then model="$arg"
+    elif [[ ${prev:-} == --effort ]]; then effort="$arg"
+    else echo "error: unknown option '$arg'" >&2; exit 2; fi ;;
+  esac
+  prev="$arg"
+done
+[[ -n ${GH_TOKEN:-}${GITHUB_TOKEN:-} ]] && { echo "isolation broken: a host GitHub token leaked in" >&2; exit 3; }
+[[ -n ${COPILOT_GITHUB_TOKEN:-} ]] || { echo "Authentication required" >&2; exit 4; }
+[[ -n ${COPILOT_HOME:-} && -n $session ]] || { echo "no home or session" >&2; exit 5; }
+dir="$COPILOT_HOME/session-state/$session"
+mkdir -p "$dir"
+cat >>"$dir/events.jsonl" <<JSON
+{"id":"s1","type":"session.start","timestamp":"2026-11-28T09:00:00.000Z","data":{"sessionId":"$session","context":{"cwd":"$PWD"}}}
+{"id":"s2","type":"user.message","timestamp":"2026-11-28T09:00:01.000Z","data":{"content":"say ok"}}
+{"id":"s3","type":"assistant.message","timestamp":"2026-11-28T09:00:02.000Z","data":{"content":"ok model=$model effort=$effort yolo=$yolo"}}
+{"id":"s4","type":"assistant.usage","timestamp":"2026-11-28T09:00:02.100Z","data":{"model":"$model","inputTokens":100,"outputTokens":3}}
+JSON

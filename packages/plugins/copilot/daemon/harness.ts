@@ -1,0 +1,141 @@
+import type { KernelPorts } from '@ferretry/kernel/contract';
+import {
+  LaunchRefusal,
+  type Harness,
+  type HarnessRuntimeDescriptor,
+  type LaunchSpec,
+  type Runner,
+  type RunSpec,
+} from '@ferretry/core-ferrets/contract';
+import { err, ok, seconds } from '@ferretry/std';
+import { COPILOT_SESSION_ID, type HarnessConfig, HarnessConfigSchema } from '../contract/index.ts';
+import { isolatedCommand, isolatedEnvironment, COPILOT_HOME_ENV } from './lib/environment.ts';
+import { COPILOT_FACTS, copilotHomes } from './lib/home.ts';
+import { COPILOT_EFFORTS } from './lib/models.ts';
+import { copilotScreen, copilotStartFailure } from './lib/screen.ts';
+import { sessionStore } from './adapters/session-store.ts';
+
+/** What a launch on an Anthropic subscription credential is refused with; Ferrets answers it as written. */
+const COPILOT_SUBSCRIPTION_REFUSAL =
+  'GitHub Copilot refuses Anthropic subscription credentials; choose a GitHub Copilot token login';
+
+const VERSION = /^(?:GitHub Copilot CLI\s+)?v?(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)\b/u;
+
+export function copilotHarness(
+  kernel: KernelPorts,
+  config: () => HarnessConfig,
+  models: HarnessRuntimeDescriptor['models'],
+  newSession: () => string = () => crypto.randomUUID(),
+): Harness {
+  const homes = copilotHomes(kernel);
+  const probe = async () => {
+    const configured = HarnessConfigSchema.parse(config());
+    let binary = configured.binary;
+    if (binary === undefined) {
+      const found = await kernel.spawn.run('which', ['copilot'], { sealed: true, timeout: seconds(5) });
+      if (found.exitCode !== 0 || !found.stdout.trim().startsWith('/')) return undefined;
+      binary = found.stdout.trim();
+    }
+    const root = kernel.roots.root('agent-homes');
+    const at = root.resolve('probe');
+    if (!at.ok) return undefined;
+    await root.ensurePrivateDirectory(at.value);
+    const version = await kernel.spawn.run(binary, ['--version'], {
+      env: isolatedEnvironment(at.value),
+      cwd: at.value,
+      sealed: true,
+      timeout: seconds(5),
+    });
+    const match = VERSION.exec(version.stdout.trim());
+    return version.exitCode === 0 && match?.[1] !== undefined ? { binary, version: match[1] } : undefined;
+  };
+  let discovered: Awaited<ReturnType<typeof probe>>;
+  const sessions = sessionStore(kernel);
+  const launch = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
+    if (spec.harness !== 'copilot') throw new LaunchRefusal('This launch is not for GitHub Copilot');
+    if (spec.credential !== undefined)
+      throw new LaunchRefusal('GitHub Copilot refuses subscription sign-ins; use a GitHub token login');
+    if (spec.effort !== undefined && !(COPILOT_EFFORTS as readonly string[]).includes(spec.effort))
+      throw new LaunchRefusal('GitHub Copilot takes the effort levels low, medium, high, xhigh or max');
+    if (spec.model !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/u.test(spec.model))
+      throw new LaunchRefusal('Choose a GitHub Copilot model by its plain id');
+    const installed = await probe();
+    if (installed === undefined) return err('unavailable' as const);
+    discovered = installed;
+    await homes.prepareHome(spec);
+    if (resume !== undefined && !COPILOT_SESSION_ID.test(resume))
+      throw new LaunchRefusal('The GitHub Copilot session to resume is not a valid session ID');
+    const session = resume ?? newSession();
+    if (!COPILOT_SESSION_ID.test(session)) throw new LaunchRefusal('GitHub Copilot could not name a private session');
+    const args = [
+      resume === undefined ? `--session-id=${session}` : `--resume=${session}`,
+      '--no-auto-update',
+      '--no-ask-user',
+      ...(config().permissionMode === 'skip' ? ['--yolo'] : []),
+      ...(spec.model === undefined ? [] : ['--model', spec.model]),
+      ...(spec.effort === undefined ? [] : ['--effort', spec.effort]),
+    ];
+    const run: RunSpec = {
+      ferret: spec.ferret,
+      command: isolatedCommand(spec.home, installed.binary, args),
+      cwd: spec.folder,
+      env,
+      harness: 'copilot',
+      screenReader: copilotScreen,
+      execChain: ['env', 'copilot'],
+    };
+    await sessions.bind(spec.ferret, session);
+    const running = resume === undefined ? await runner.start(run) : await runner.resume(run, session);
+    return running.ok ? ok({ running: running.value, harnessConversation: session }) : running;
+  };
+  const discover = async () => {
+    discovered = await probe();
+    return discovered === undefined
+      ? { found: false as const, reason: 'Install the GitHub Copilot CLI (@github/copilot)' }
+      : { found: true as const, ...discovered };
+  };
+  return {
+    key: 'copilot',
+    screenReader: copilotScreen,
+    facts: COPILOT_FACTS,
+    // Prepare a replacement before releasing the live pane, and refuse an Anthropic subscription.
+    stagesRelaunch: true,
+    subscriptionRefusal: COPILOT_SUBSCRIPTION_REFUSAL,
+    accepts: ['api-key'],
+    runtime: {
+      get binary() {
+        return config().binary ?? 'copilot';
+      },
+      homeEnv: COPILOT_HOME_ENV,
+      detect: discover,
+      install: { npm: ['install', '-g', '@github/copilot'] },
+      models,
+    },
+    discover,
+    homeFor: homes.homeFor,
+    prepareHome: homes.prepareHome,
+    start: (spec, runner, env) => launch(spec, runner, env),
+    resume: (spec, runner, env, session) => launch(spec, runner, env, session),
+    async hasConversation(spec, session) {
+      try {
+        return (await sessions.events(spec.ferret, session)) !== undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    startFailure: copilotStartFailure,
+    async stop(ferret, handle, runner, how) {
+      await runner.stop(handle, how, ferret);
+    },
+    async deliver(_ferret, _handle, message) {
+      return {
+        status: 'refused',
+        id: message.id,
+        reason: 'GitHub Copilot messages are sent through Conversation, which owns the send path',
+      };
+    },
+    transcript: sessions.transcript,
+    usage: sessions.usage,
+    conversations: sessions.conversations,
+  };
+}

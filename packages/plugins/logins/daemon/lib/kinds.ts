@@ -82,7 +82,7 @@ const FIELDS: Readonly<Record<KindKey, readonly LoginField[]>> = {
 const HARNESSES: Readonly<Record<KindKey, readonly HarnessKey[]>> = {
   anthropic: [harnessKey('claude')],
   openai: [harnessKey('codex')],
-  'api-key': [harnessKey('claude'), harnessKey('codex'), 'opencode'],
+  'api-key': [harnessKey('claude'), harnessKey('codex'), 'opencode', 'copilot'],
   proxy: [harnessKey('claude'), harnessKey('codex'), 'opencode'],
   endpoint: [harnessKey('claude'), harnessKey('codex'), 'opencode'],
 };
@@ -248,7 +248,7 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
       if (harness === 'opencode' && file.store !== 'environment')
         throw new Error('OpenCode accepts API-key and endpoint logins only');
       const half =
-        harness === 'opencode'
+        harness === 'opencode' || harness === 'copilot'
           ? { env: { ...file.claude?.env, ...file.codex?.env } }
           : byHarness(harness, { claude: () => file.claude, codex: () => file.codex });
       const merged = { ...(file.env ?? {}), ...(half?.env ?? {}) };
