@@ -1,0 +1,42 @@
+import type { HarnessRuntimeModels } from '@ferretry/core-ferrets/contract';
+
+/**
+ * The Gemini rows of `agy models` as antigravity.google/docs/cli/headless documents them (read 2026-11-28). Each slug there
+ * ends in its effort (`gemini-3.8-flash-high`), so a model here is the slug without it and `variants` are the efforts the
+ * docs list for it. The Claude and GPT groups the CLI also offers are NOT listed: the docs name no slug for them. A live
+ * `agy models` read needs the owner's sign-in, so it is a follow-up (README: Known gaps).
+ */
+const DOCUMENTED = [
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon', variants: ['low', 'medium', 'high', 'xhigh'] },
+  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', variants: ['low', 'medium', 'high'] },
+  { id: 'gemini-4-argon', label: 'Gemini 4 Argon', variants: ['medium', 'high'] },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', variants: ['low', 'medium', 'high', 'xhigh'] },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', variants: ['medium', 'high'] },
+  { id: 'gemini-3.7-flash', label: 'Gemini 3.7 Flash', variants: ['medium', 'high'] },
+  { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', variants: ['medium', 'high'] },
+  { id: 'gemini-3.1-pro', label: 'Gemini 3.1 Pro', variants: ['high'] },
+  { id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)' },
+  { id: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)' },
+  { id: 'gemini-pro-orchestrator-argon', label: 'Orchestrator (Argon)' },
+] as const satisfies HarnessRuntimeModels['choices'];
+
+/** The documented example model; a runtime with no pinned model starts on it. */
+const DEFAULT_MODEL = 'gemini-3.8-flash';
+
+/** The models a machine sign-in runtime offers: the same list whatever the (absent) login. */
+export function antigravityModels(): HarnessRuntimeModels {
+  return { choices: DOCUMENTED.map(model => ({ ...model })), default: DEFAULT_MODEL };
+}
+
+/**
+ * The `--model` slug of a choice at an effort. A model with efforts takes the asked one when it offers it, else `medium`
+ * (else its first); a full slug the person typed, or a model the table does not know, passes through unchanged.
+ */
+export function modelSlug(model: string, effort: string | undefined): string {
+  const row = DOCUMENTED.find(entry => entry.id === model);
+  if (row === undefined || !('variants' in row)) return model;
+  const variants: readonly string[] = row.variants;
+  const chosen =
+    effort !== undefined && variants.includes(effort) ? effort : variants.includes('medium') ? 'medium' : variants[0];
+  return `${model}-${chosen}`;
+}

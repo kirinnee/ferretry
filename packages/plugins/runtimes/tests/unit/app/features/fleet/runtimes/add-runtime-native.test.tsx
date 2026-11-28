@@ -4,7 +4,18 @@ import { AddRuntime } from '../../../../../../app/features/fleet/runtimes/add-ru
 import type { MachineData } from '../../../../../../app/features/fleet/runtimes/machine-data.ts';
 import { useAccountChanges } from '../../../../../../app/features/fleet/shell/apply-change-panel.tsx';
 import { interact, type Mounted, mount as mountView } from '../../../../support/dom.ts';
-import { credential, DATA, machine, PROFILES, profile, READS, scripted } from '../account-support.ts';
+import {
+  type Call,
+  credential,
+  DATA,
+  machine,
+  PROFILES,
+  profile,
+  READS,
+  runtime,
+  scripted,
+  stagedFrom,
+} from '../account-support.ts';
 import { credentialsOf } from './support-b.ts';
 
 const mounted: Mounted[] = [];
@@ -69,5 +80,86 @@ describe('Add runtime: a first runtime on a native login (the daemon’s own eli
     const view = await mountFor(withNativeModels(['deepseek/deepseek-v4-pro']));
     expect(view.container.querySelector('[data-native-plain-profile]')).not.toBeNull();
     expect(view.container.querySelector('[data-add-runtime-profile-select]')).toBeNull();
+  });
+});
+
+describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the machine’s signIn fact, no login record)', () => {
+  const NO_LOGINS: MachineData = { ...FRESH_LOGIN, credentials: credentialsOf() };
+  const tools = (signIn: boolean) => [
+    { harness: 'claude-code', label: 'Claude Code', installed: true, command: '/usr/local/bin/claude' },
+    {
+      harness: 'antigravity',
+      label: 'Antigravity',
+      installed: true,
+      command: '/home/me/.local/bin/agy',
+      ...(signIn ? { signIn: 'machine' as const } : {}),
+    },
+  ];
+  const mountMachine = async (view: MachineView, data: MachineData = NO_LOGINS) => {
+    const calls: Call[] = [];
+    const client = scripted(
+      {
+        ...READS(data),
+        'POST /v1/runtimes/proposals': (call: Call) => stagedFrom(call),
+      },
+      calls,
+    );
+    function Host() {
+      const changes = useAccountChanges({ client });
+      return (
+        <AddRuntime
+          data={data}
+          reload={async () => data}
+          changes={changes}
+          machine={view}
+          machineName="studio-mac"
+          online
+          onFinish={() => undefined}
+        />
+      );
+    }
+    const mountedView = await mountView(<Host />);
+    mounted.push(mountedView);
+    await interact(async () => {
+      for (let turn = 0; turn < 6; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    return { view: mountedView, calls };
+  };
+
+  it('offers it with no login on the machine, says where the sign-in is, and sends no login record', async () => {
+    const { view, calls } = await mountMachine(
+      machine({
+        tools: tools(true),
+        nativeModels: [{ login: 'antigravity', harness: 'antigravity', models: ['gemini-3.8-flash'] }],
+      }),
+    );
+    expect(view.container.querySelector('[data-add-runtime-no-logins]')).toBeNull();
+    expect(view.container.querySelector('[data-add-runtime-login-sub]')?.textContent).toContain(
+      'Signed in on this machine through agy',
+    );
+    expect(view.container.querySelector('[data-add-runtime-intro]')?.textContent).toContain('signs in once');
+    await interact(async () => {
+      view.container.querySelector<HTMLInputElement>('[data-create-plain-profile]')?.click();
+    });
+    await interact(async () => {
+      view.container.querySelector<HTMLButtonElement>('[data-change-submit]')?.click();
+      for (let turn = 0; turn < 6; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    const sent = calls.filter(call => call.route === 'POST /v1/runtimes/proposals').map(call => call.body);
+    expect(sent).toMatchObject([
+      { change: { kind: 'runtime.put', credential: 'antigravity', harness: 'antigravity', create: true } },
+    ]);
+  });
+
+  it('is data-driven: the same tool without the machine fact, or already holding a runtime, is not offered', async () => {
+    const plain = await mountMachine(machine({ tools: tools(false) }));
+    expect(plain.view.container.querySelector('[data-add-runtime-no-logins]')).not.toBeNull();
+    expect(plain.view.container.textContent).not.toContain('signed in on this machine');
+    const held: MachineData = {
+      ...NO_LOGINS,
+      runtimes: { ...NO_LOGINS.runtimes, runtimes: [runtime({ name: 'agy', harness: 'antigravity' })] },
+    };
+    const once = await mountMachine(machine({ tools: tools(true) }), held);
+    expect(once.view.container.querySelector('[data-add-runtime-no-logins]')).not.toBeNull();
   });
 });

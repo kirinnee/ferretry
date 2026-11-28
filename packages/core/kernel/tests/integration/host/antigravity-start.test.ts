@@ -1,0 +1,112 @@
+import { expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { basename } from 'node:path';
+import { LaunchParts, Runners, type RunSpec } from '../../../../ferrets/contract/index.ts';
+import { FakeRunner } from '../../../../ferrets/contract/testing/index.ts';
+import { FakeGate, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
+import { FakeAsks } from '../../../../asks/contract/testing/index.ts';
+import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
+import { daemonImplementations } from '../../../src/generated/plugins.ts';
+import { testHost } from '../../../testing/index.ts';
+
+const FAKE_AGY = new URL('../../../../../plugins/antigravity/tests/fixtures/bin/agy', import.meta.url).pathname;
+
+const real = (id: string) => {
+  const found = daemonImplementations.find(implementation => implementation.manifest.id === id);
+  if (found === undefined) throw new Error(`the generated registry has no ${id} half`);
+  return found;
+};
+
+test('the real Ferrets + Runtimes start an Antigravity runtime on the machine sign-in, with no login record and one runtime per machine', async () => {
+  const specs: RunSpec[] = [];
+  const runner = new (class extends FakeRunner {
+    override async start(spec: RunSpec) {
+      specs.push(spec);
+      return await super.start(spec);
+    }
+  })();
+  const terminals = implementDaemon(
+    definePlugin({
+      id: 'terminals',
+      title: 'Runner fixture',
+      version: '5.0.0',
+      api: 5,
+      core: false,
+      kinds: [],
+      hooks: { takes: [{ hook: Runners, key: 'tmux' }] },
+    }),
+    { build: () => ({ hooks: { 'runners:tmux': runner } }) },
+  );
+  const noParts = implementDaemon(
+    definePlugin({
+      id: 'parts-fixture',
+      title: 'No launch parts',
+      version: '5.0.0',
+      api: 5,
+      core: false,
+      kinds: [],
+      hooks: { takes: [{ hook: LaunchParts }] },
+    }),
+    { build: () => ({ hooks: { 'launch.parts': () => [] } }) },
+  );
+  const host = await testHost({
+    everyDirectory: true,
+    plugins: [
+      real('vault'),
+      real('ferrets'),
+      real('logins'),
+      real('runtimes'),
+      real('antigravity'),
+      terminals,
+      noParts,
+    ],
+    gate: new StandInAdmission(() => ownerStanding()),
+    fakes: { gate: new FakeGate(), asks: new FakeAsks() },
+    config: {
+      'harness-antigravity.yaml': { binary: FAKE_AGY },
+      runtimes: { agy: { harness: 'antigravity', login: 'antigravity', profile: 'plain' } },
+      profiles: { plain: { contents: [] } },
+    },
+    spawn: program => {
+      if (basename(program) !== 'agy') return { exitCode: 0, signal: null, stdout: '', stderr: '' };
+      const ran = spawnSync(program, ['--version'], { encoding: 'utf8' });
+      return { exitCode: ran.status ?? 1, signal: null, stdout: ran.stdout, stderr: ran.stderr };
+    },
+  });
+  try {
+    const start = (body: Record<string, unknown>) =>
+      host.request('POST', '/v1/ferrets', {
+        headers: { 'x-fy-request-id': `r-${Math.random().toString(36).slice(2)}` },
+        body: { name: 'fern', folder: '/work/project', mode: 'interactive', ...body },
+      });
+    // Naming a Ferretry login on a machine sign-in runtime is refused: nothing spends one.
+    const named = await start({ runtime: 'agy', login: 'work' });
+    expect(named.status).toBe(409);
+    expect(specs).toHaveLength(0);
+    // The runtime itself starts: its answer carries no login, so no login kind is asked to hold one.
+    const started = await start({ runtime: 'agy' });
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    expect(specs).toHaveLength(1);
+    expect(specs[0]?.harness).toBe('antigravity');
+    expect(specs[0]?.command).toContain('--dangerously-skip-permissions');
+    expect(specs[0]?.command.join(' ')).toContain('--model gemini-3.8-flash-medium');
+    expect(JSON.stringify(started.body)).not.toContain('"login"');
+    // One runtime per machine: a second proposal names the first.
+    const second = await host.request('POST', '/v1/runtimes/proposals', {
+      body: {
+        change: {
+          kind: 'runtime.put',
+          name: 'agy-two',
+          credential: 'antigravity',
+          profile: 'plain',
+          harness: 'antigravity',
+          create: true,
+        },
+      },
+    });
+    expect(second.status).toBe(409);
+    expect(JSON.stringify(second.body)).toContain('use runtime agy instead');
+  } finally {
+    await host.stop();
+  }
+});

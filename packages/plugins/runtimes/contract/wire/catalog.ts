@@ -100,6 +100,8 @@ export const MachineToolSchema = z.strictObject({
   installed: z.boolean(),
   /** The absolute command this machine resolves, when it is installed. Nothing was run to find it. */
   command: NonEmptyStringSchema.optional(),
+  /** `'machine'`: the tool's own CLI holds its sign-in for the whole machine, so a runtime of it names no login record. */
+  signIn: z.literal('machine').optional(),
 });
 export type MachineTool = z.infer<typeof MachineToolSchema>;
 
