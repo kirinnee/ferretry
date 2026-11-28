@@ -33,7 +33,7 @@ const CLOSED_WORDS: Readonly<Record<ClosedWhy, string>> = {
   'source-gone': 'was closed because Create’s spend approvals were switched off or are no longer registered',
   dismissed: 'was dismissed without an answer',
   answered: 'was closed by the system as answered, but holds no approval from the owner',
-  gone: 'is no longer on the board (it was closed and archived), so it can never be answered',
+  gone: 'could not be read; it may be unavailable or no longer on the board',
   unknown: 'closed without an approval',
 };
 
@@ -123,18 +123,22 @@ export async function paidCall<T extends object>(deps: PaidDeps, job: PaidJob<T>
   const verdict = judgeSpend(job.cost, facts, config);
   if (verdict.kind === 'refuse') return end(refusal(`Not sent: ${verdict.sentence}`));
   if (verdict.kind === 'ask') {
-    const approval = await approvalFor(deps.asks, {
-      tool: job.tool,
-      ferret: job.ferret,
-      request: job.request,
-      earlierSpends: facts.earlierSpends,
-      cost: job.cost,
-      model: job.model,
-      what: job.what,
-      threshold: verdict.threshold,
-      promptLabel: job.promptLabel,
-      prompt: job.prompt,
-    });
+    const approval = await approvalFor(
+      deps.asks,
+      {
+        tool: job.tool,
+        ferret: job.ferret,
+        request: job.request,
+        earlierSpends: facts.earlierSpends,
+        cost: job.cost,
+        model: job.model,
+        what: job.what,
+        threshold: verdict.threshold,
+        promptLabel: job.promptLabel,
+        prompt: job.prompt,
+      },
+      deps.ledger,
+    );
     if (approval.kind === 'unavailable') return end(refusal(`Not sent: ${approval.sentence}.`));
     if (approval.kind === 'declined')
       return end(
@@ -148,6 +152,10 @@ export async function paidCall<T extends object>(deps: PaidDeps, job: PaidJob<T>
           `Not sent: the owner's approval (${approval.ask}) for ${job.what} at ${usdWords(job.cost)} ${CLOSED_WORDS[approval.why]}, so nothing was spent and this same request is not asked again. ${job.cheaper} instead of the same request: a changed request asks the owner afresh.`,
         ),
       );
+    if (approval.kind === 'renewed')
+      return end({
+        text: `Not sent: the previous approval ${CLOSED_WORDS[approval.why]}. A fresh ask (${approval.ask}) was raised for ${job.what} at ${usdWords(job.cost)}. Nothing was spent. Only this fresh ask's approval permits the call; when the owner answers, call ${job.tool} again with exactly the same arguments.`,
+      });
     if (approval.kind === 'waiting')
       return end({
         text: `Not sent yet: ${job.what} costs ${usdWords(job.cost)}, over the owner's limit for one call, so an ask (${approval.ask}) is waiting for their approval. Nothing was spent. When they answer, call ${job.tool} again with exactly the same arguments.`,

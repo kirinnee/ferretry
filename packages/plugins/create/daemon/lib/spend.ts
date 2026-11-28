@@ -18,6 +18,8 @@ import {
   type MicroUsd,
   type ResolvedCreateConfig,
   SPEND_LEDGER,
+  SPEND_DECISIONS,
+  type SpendDecision,
   type SpendRecord,
   type SpendTool,
   usdWords,
@@ -65,6 +67,17 @@ export class SpendLedger {
     };
   }
 
+  /** Every learned decision, including after restart and board archival. A failed read never grants permission. */
+  async decisions(): Promise<ReadonlyMap<string, SpendDecision>> {
+    const { records, unreadable } = await this.state.records(SPEND_DECISIONS);
+    if (unreadable > 0) throw new Error('the creative approval history cannot be read, so nothing may be spent');
+    return new Map(records.map(record => [record.entry, record]));
+  }
+
+  async remember(decision: SpendDecision): Promise<void> {
+    await this.state.append(SPEND_DECISIONS, decision);
+  }
+
   /** Reserves a spend BEFORE the run: money that may be billed is counted from the moment it is risked. */
   async record(entry: SpendRecord): Promise<void> {
     await this.state.append(SPEND_LEDGER, entry);
@@ -97,14 +110,12 @@ export type Approval =
   | { readonly kind: 'approved' }
   | { readonly kind: 'declined' }
   | { readonly kind: 'waiting'; readonly ask: string }
-  /**
-   * The ask ended with no approval: it expired, was withdrawn, replaced, or its item left the board. The decision stays
-   * closed (nothing is spent, the same request is not asked again), so it is never "waiting" for an answer that cannot come.
-   */
+  | { readonly kind: 'renewed'; readonly ask: string; readonly why: ClosedWhy }
+  /** A terminal decision without approval. Rejections and dismissals are never renewed. */
   | { readonly kind: 'closed'; readonly ask: string; readonly why: ClosedWhy }
   | { readonly kind: 'unavailable'; readonly sentence: string };
 
-/** Why an ask ended with no approval: the daemon's own close reasons, plus `gone` (its item left the board) and `unknown`. */
+/** Why an ask ended with no approval: the daemon's own close reasons, plus `gone` (its item could not be read) and `unknown`. */
 export type ClosedWhy = CloseReason | 'gone' | 'unknown';
 
 /** What this plugin asks of Asks. */
@@ -129,12 +140,12 @@ export interface AskDetails {
 const PROMPT_SHOWN = 400;
 
 /**
- * The owner's say on one dear call. The ask is raised once per (request, how many times it was paid for, the price
- * asked), so a ferret that asks again finds the same ask, an answered ask is spent by the one call it approved, the same
+ * The owner's say on one dear call. The ask is named by (request, how many times it was paid for, the price
+ * asked, renewal), so a ferret that asks again finds the same ask, an answered ask is spent by the one call it approved, the same
  * words asked for a second time ask a second time, and an approval holds only up to the price it was given for: a live
  * price above it asks again, one at or below it goes through.
  */
-export async function approvalFor(asks: SpendAsks, details: AskDetails): Promise<Approval> {
+export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: SpendLedger): Promise<Approval> {
   const prefix = `${details.request}-${details.earlierSpends}-`;
   const entry = EntryIdSchema.safeParse(`${prefix}${details.cost}`);
   if (!entry.success) return { kind: 'unavailable', sentence: 'the approval could not be named, so nothing was sent' };
@@ -153,30 +164,68 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails): Promise
     ferret: details.ferret,
     blocking: true,
   };
+  const draftFor = (attempt: number): AskDraft => ({
+    ...draft,
+    entry: EntryIdSchema.parse(attempt === 0 ? entry.data : `${entry.data}-r${attempt}`),
+  });
   try {
+    const decisions = new Map(await ledger.decisions());
+    const remember = async (record: SpendDecision): Promise<void> => {
+      if (JSON.stringify(decisions.get(record.entry)) === JSON.stringify(record)) return;
+      await ledger.remember(record);
+      decisions.set(record.entry, record);
+    };
+    // Learn answers BEFORE selecting a price: an unused lower-price approval must survive archival too.
     const all = await asks.answers({ source: SOURCE });
-    // An approval of this request, at this count, for AT LEAST the price now asked.
-    const covered = all.some(
-      answer =>
-        answer.ferret === details.ferret &&
-        answer.effect === 'approve' &&
-        answer.entry.startsWith(prefix) &&
-        Number(answer.entry.slice(prefix.length)) >= details.cost,
+    for (const answer of all) {
+      if (!answer.entry.startsWith(prefix)) continue;
+      const parsed = /^(\d+)(?:-r(\d+))?$/u.exec(answer.entry.slice(prefix.length));
+      if (parsed === null) continue;
+      const base = EntryIdSchema.parse(prefix + parsed[1]);
+      const attempt = Number(parsed[2] ?? 0);
+      const known = decisions.get(base);
+      // Once renewed, only the successor can authorize the call; late answers to its predecessor do not.
+      if (attempt !== (known?.attempt ?? 0)) continue;
+      await remember({ entry: base, attempt, decision: answer.effect === 'approve' ? 'approved' : 'declined' });
+    }
+    const current = decisions.get(entry.data);
+    if (current?.decision === 'declined') return { kind: 'declined' };
+    if (current?.decision === 'closed')
+      return { kind: 'closed', ask: (await asks.raise(draftFor(current.attempt))).id, why: current.why ?? 'unknown' };
+    const covered = [...decisions.values()].some(
+      record =>
+        record.decision === 'approved' &&
+        record.entry.startsWith(prefix) &&
+        Number(record.entry.slice(prefix.length)) >= details.cost,
     );
     if (covered) return { kind: 'approved' };
-    const raised = await asks.raise(draft);
-    const last = all.filter(answer => answer.ferret === raised.ferret && answer.ask === raised.id).at(-1);
-    if (last === undefined) {
-      // No answer: waiting only while the ask is still open. A closed one is never asked again, and an ask whose item
-      // the board archived (a raise names the same ask for life, but `get` no longer finds it) can never be answered,
-      // so waiting on either would be forever: both stay closed, say why on every retry, and never spend.
-      const now = await asks.get(raised);
-      if (now === undefined) return { kind: 'closed', ask: raised.id, why: 'gone' };
-      return now.state === 'closed'
-        ? { kind: 'closed', ask: raised.id, why: now.closedAs ?? 'unknown' }
-        : { kind: 'waiting', ask: raised.id };
+    const attempt = current?.attempt ?? 0;
+    const raised = await asks.raise(draftFor(attempt));
+    const now = await asks.get(raised);
+    if (now?.state === 'open')
+      return current?.why === undefined
+        ? { kind: 'waiting', ask: raised.id }
+        : { kind: 'renewed', ask: raised.id, why: current.why };
+    // The answer list and item read can race or one board read can fail. An answered item without its
+    // receipt cannot authorize spending and must not be remembered as a terminal refusal.
+    if (now?.state === 'answered')
+      return {
+        kind: 'unavailable',
+        sentence: 'the owner’s answer could not be read; retry the same request, nothing was sent',
+      };
+    const why = now?.closedAs ?? (now === undefined ? 'gone' : 'unknown');
+    if (why === 'dismissed' || why === 'answered' || why === 'unknown') {
+      await remember({ entry: entry.data, attempt, decision: 'closed', why });
+      return { kind: 'closed', ask: raised.id, why };
     }
-    return last.effect === 'approve' ? { kind: 'approved' } : { kind: 'declined' };
+    // Undefined can be a transient board read failure. Keep ONE successor, re-read it on every retry, and
+    // never turn another failed read into a chain of new asks or a permanent refusal.
+    if (now === undefined && attempt > 0) return { kind: 'renewed', ask: raised.id, why: current?.why ?? 'gone' };
+    const successor: SpendDecision = { entry: entry.data, attempt: attempt + 1, decision: 'pending', why };
+    // Write the deterministic successor name BEFORE raising it: a crash/retry still raises the same ask.
+    await remember(successor);
+    const fresh = await asks.raise(draftFor(successor.attempt));
+    return { kind: 'renewed', ask: fresh.id, why };
   } catch (error) {
     return {
       kind: 'unavailable',

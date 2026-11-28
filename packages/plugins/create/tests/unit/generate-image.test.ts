@@ -465,20 +465,20 @@ describe('a call over the one-call limit asks the owner first, through Asks', ()
     expect(w.fal.runs()).toBe(0);
   });
 
-  test('an ask that expired unanswered says so on retry instead of waiting, spends nothing, and stays closed', async () => {
+  test('an ask that expired unanswered says so on retry and raises one fresh ask without spending', async () => {
     const w = await world({ limits: { askAboveUsd: 0.01 } });
     w.fal.price = { unit_price: 0.04, unit: 'megapixels' };
     await ask(w, dear);
     const [open] = await w.asks.open({});
     await w.asks.close({ ferret: 'test-ferret', id: open!.id }, 'expired');
     const answer = await ask(w, dear);
-    expect(answer.isError).toBe(true);
+    expect(answer.isError).toBeUndefined();
     expect(answer.text).toContain('closed without an answer');
+    expect(answer.text).toContain('fresh ask');
     expect(answer.text).not.toContain('Not sent yet');
-    expect(answer.text).toContain(open!.id);
     expect((await ask(w, dear)).text).toBe(answer.text);
     expect(w.fal.runs()).toBe(0);
-    expect(await w.asks.open({})).toHaveLength(0);
+    expect(await w.asks.open({})).toHaveLength(1);
   });
 
   test.each([
@@ -488,22 +488,23 @@ describe('a call over the one-call limit asks the owner first, through Asks', ()
     ['source-gone', 'switched off or are no longer registered'],
     ['dismissed', 'was dismissed without an answer'],
     ['answered', 'holds no approval from the owner'],
-  ] as const)('an ask closed as %s says so on retry, spends nothing and stays closed', async (reason, words) => {
+  ] as const)('an ask closed as %s says so on retry and spends nothing', async (reason, words) => {
     const w = await world({ limits: { askAboveUsd: 0.01 } });
     w.fal.price = { unit_price: 0.04, unit: 'megapixels' };
     await ask(w, dear);
     const [open] = await w.asks.open({});
     await w.asks.close({ ferret: 'test-ferret', id: open!.id }, reason);
     const answer = await ask(w, dear);
-    expect(answer.isError).toBe(true);
+    const renewed = !['dismissed', 'answered'].includes(reason);
+    expect(answer.isError).toBe(renewed ? undefined : true);
     expect(answer.text).toContain(words);
     expect(answer.text).not.toContain('Not sent yet');
     if (reason !== 'expired') expect(answer.text).not.toContain('it expired');
     expect(w.fal.runs()).toBe(0);
-    expect(await w.asks.open({})).toHaveLength(0);
+    expect(await w.asks.open({})).toHaveLength(renewed ? 1 : 0);
   });
 
-  test('an ask the board archived (a hundred closes later) never waits forever, never spends and never asks again', async () => {
+  test('an ask the board archived (a hundred closes later) gets one fresh ask, never spends, and reuses that ask', async () => {
     const w = await world({ limits: { askAboveUsd: 0.01 } });
     w.fal.price = { unit_price: 0.04, unit: 'megapixels' };
     await ask(w, dear);
@@ -511,13 +512,14 @@ describe('a call over the one-call limit asks the owner first, through Asks', ()
     await w.asks.close({ ferret: 'test-ferret', id: open!.id }, 'expired');
     w.asks.archive({ ferret: 'test-ferret', id: open!.id });
     const answer = await ask(w, dear);
-    expect(answer.isError).toBe(true);
-    expect(answer.text).toContain('no longer on the board');
+    expect(answer.isError).toBeUndefined();
+    expect(answer.text).toContain('could not be read');
+    expect(answer.text).not.toContain('archived');
     expect(answer.text).not.toContain('Not sent yet');
-    expect(answer.text).toContain('a changed request asks the owner afresh');
+    expect(answer.text).toContain('fresh ask');
     expect((await ask(w, dear)).text).toBe(answer.text);
     expect(w.fal.runs()).toBe(0);
-    expect(await w.asks.open({})).toHaveLength(0);
+    expect(await w.asks.open({})).toHaveLength(1);
   });
 
   test('an agenda that cannot take the ask sends nothing', async () => {

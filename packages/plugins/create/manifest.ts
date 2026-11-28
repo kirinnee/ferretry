@@ -20,6 +20,7 @@ import {
   CREATE_GUARD,
   VIDEO_JOBS,
   SPEND_LEDGER,
+  SPEND_DECISIONS,
 } from './contract/index.ts';
 
 /**
@@ -137,12 +138,12 @@ export default definePlugin({
   },
 
   data: {
-    state: [SPEND_LEDGER, VIDEO_JOBS, AVATAR_JOBS],
+    state: [SPEND_DECISIONS, SPEND_LEDGER, VIDEO_JOBS, AVATAR_JOBS],
     config: [CreateConfigDef],
   },
 
   // What was spent is the owner's to read, never a ferret's to edit.
-  privacy: { private: ['ledger.jsonl', 'jobs.jsonl', 'avatar-jobs.jsonl'] },
+  privacy: { private: ['spend-decisions.jsonl', 'ledger.jsonl', 'jobs.jsonl', 'avatar-jobs.jsonl'] },
 
   hooks: {
     takes: [{ hook: AskSources, key: CREATE_SPEND_SOURCE as SourceKey, schema: CreateSpendRefSchema }],

@@ -31,7 +31,12 @@ describe('what Create may reach and spend', () => {
   });
 
   test('the ledger and the video jobs are private to the owner and the ask source is registered', () => {
-    expect(manifest.privacy?.private).toEqual(['ledger.jsonl', 'jobs.jsonl', 'avatar-jobs.jsonl']);
+    expect(manifest.privacy?.private).toEqual([
+      'spend-decisions.jsonl',
+      'ledger.jsonl',
+      'jobs.jsonl',
+      'avatar-jobs.jsonl',
+    ]);
     expect(manifest.hooks?.takes.map(take => (take as { key?: string }).key)).toEqual(['create-spend']);
   });
 });

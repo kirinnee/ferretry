@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { FakeAsks } from '@ferretry/core-asks/contract/testing';
-import { CreateConfigSchema } from '../../contract/index.ts';
+import { MemoryStateFolder } from '@ferretry/kernel/testing';
+import { CreateConfigSchema, SPEND_DECISIONS } from '../../contract/index.ts';
 import { requestDigest } from '../../daemon/lib/paid-call.ts';
-import { approvalFor, dayOf, judgeSpend } from '../../daemon/lib/spend.ts';
+import { approvalFor, dayOf, judgeSpend, SpendLedger } from '../../daemon/lib/spend.ts';
 
 const config = { ...CreateConfigSchema.parse({}), timeZone: 'UTC' };
 const facts = (spentToday: number) => ({ spentToday, earlierSpends: 0 });
@@ -74,80 +75,94 @@ describe('approvalFor goes through Asks, and only the owner’s answer approves'
   };
   test('the first ask waits; asking again finds the same ask; approve approves; the next time asks again', async () => {
     const asks = new FakeAsks();
-    const first = await approvalFor(asks, details);
+    const ledger = new SpendLedger(new MemoryStateFolder().port([SPEND_DECISIONS]));
+    const first = await approvalFor(asks, details, ledger);
     expect(first.kind).toBe('waiting');
-    expect(await approvalFor(asks, details)).toEqual(first);
+    expect(await approvalFor(asks, details, ledger)).toEqual(first);
     const [open] = await asks.open({});
     expect(open).toMatchObject({ source: 'create-spend', kind: 'permission', ferret: 'f1', blocking: true });
     expect(open?.subject).toContain('$1.20');
     expect(open?.subject).toContain('one picture');
     asks.answerAs({ ferret: 'f1', id: open!.id }, 'approve');
-    expect(await approvalFor(asks, details)).toEqual({ kind: 'approved' });
+    expect(await approvalFor(asks, details, ledger)).toEqual({ kind: 'approved' });
     // a paid-for request is a NEW question the next time: the entry carries how many times it was spent
-    expect((await approvalFor(asks, { ...details, earlierSpends: 1 })).kind).toBe('waiting');
+    expect((await approvalFor(asks, { ...details, earlierSpends: 1 }, ledger)).kind).toBe('waiting');
   });
   test('an approval holds up to the price it was asked at: a higher price asks again, an equal or lower one does not', async () => {
     const asks = new FakeAsks();
-    await approvalFor(asks, details);
+    const ledger = new SpendLedger(new MemoryStateFolder().port([SPEND_DECISIONS]));
+    await approvalFor(asks, details, ledger);
     const [open] = await asks.open({});
     // the price is part of the entry the ask is keyed by
     expect(String(open?.entry)).toBe('abcdef0123456789-0-1200000');
     asks.answerAs({ ferret: 'f1', id: open!.id }, 'approve');
-    expect(await approvalFor(asks, { ...details, cost: 1_100_000 })).toEqual({ kind: 'approved' });
-    const dearer = await approvalFor(asks, { ...details, cost: 1_300_000 });
+    expect(await approvalFor(asks, { ...details, cost: 1_100_000 }, ledger)).toEqual({ kind: 'approved' });
+    const dearer = await approvalFor(asks, { ...details, cost: 1_300_000 }, ledger);
     expect(dearer.kind).toBe('waiting');
     expect(await asks.open({})).toHaveLength(1);
     expect(String((await asks.open({}))[0]?.entry)).toBe('abcdef0123456789-0-1300000');
   });
   test('reject declines, and so does a dismissal', async () => {
     const asks = new FakeAsks();
-    await approvalFor(asks, details);
+    const ledger = new SpendLedger(new MemoryStateFolder().port([SPEND_DECISIONS]));
+    await approvalFor(asks, details, ledger);
     const [open] = await asks.open({});
     asks.answerAs({ ferret: 'f1', id: open!.id }, 'reject');
-    expect(await approvalFor(asks, details)).toEqual({ kind: 'declined' });
+    expect(await approvalFor(asks, details, ledger)).toEqual({ kind: 'declined' });
   });
-  test('an ask that closed with no answer (expired) says so, and stays closed on every retry', async () => {
+  test('an ask that closed with no answer (expired) raises one successor and reuses it on every retry', async () => {
     const asks = new FakeAsks();
-    const first = await approvalFor(asks, details);
+    const ledger = new SpendLedger(new MemoryStateFolder().port([SPEND_DECISIONS]));
+    const first = await approvalFor(asks, details, ledger);
     expect(first.kind).toBe('waiting');
     const [open] = await asks.open({});
     await asks.close({ ferret: 'f1', id: open!.id }, 'expired');
-    const retry = await approvalFor(asks, details);
-    expect(retry).toEqual({ kind: 'closed', ask: open!.id, why: 'expired' });
-    expect(await approvalFor(asks, details)).toEqual(retry);
-    // nothing new was put in front of the owner
-    expect(await asks.open({})).toHaveLength(0);
+    const retry = await approvalFor(asks, details, ledger);
+    expect(retry).toMatchObject({ kind: 'renewed', why: 'expired' });
+    expect(retry.kind === 'renewed' && retry.ask).not.toBe(open!.id);
+    expect(await approvalFor(asks, details, ledger)).toEqual(retry);
+    // only one fresh decision is put in front of the owner
+    expect(await asks.open({})).toHaveLength(1);
   });
   test.each(['withdrawn', 'superseded', 'source-gone', 'dismissed', 'answered'] as const)(
-    'an ask the daemon closed as %s is closed for that reason, never expired and never waiting',
+    'an ask the daemon closed as %s renews only if eligible',
     async reason => {
       const asks = new FakeAsks();
-      await approvalFor(asks, details);
+      const ledger = new SpendLedger(new MemoryStateFolder().port([SPEND_DECISIONS]));
+      await approvalFor(asks, details, ledger);
       const [open] = await asks.open({});
       await asks.close({ ferret: 'f1', id: open!.id }, reason);
-      expect(await approvalFor(asks, details)).toEqual({ kind: 'closed', ask: open!.id, why: reason });
-      expect(await asks.open({})).toHaveLength(0);
+      const renewed = reason !== 'dismissed' && reason !== 'answered';
+      expect(await approvalFor(asks, details, ledger)).toMatchObject({
+        kind: renewed ? 'renewed' : 'closed',
+        why: reason,
+      });
+      const repeated = await approvalFor(asks, details, ledger);
+      expect(repeated.kind).toBe(renewed ? 'renewed' : 'closed');
+      expect(await asks.open({})).toHaveLength(renewed ? 1 : 0);
     },
   );
-  test('an ask whose item the board archived is closed, never waiting, and never raised again', async () => {
+  test('an ask whose item cannot be read gets one successor on retry', async () => {
     const asks = new FakeAsks();
-    await approvalFor(asks, details);
+    const ledger = new SpendLedger(new MemoryStateFolder().port([SPEND_DECISIONS]));
+    await approvalFor(asks, details, ledger);
     const [open] = await asks.open({});
     await asks.close({ ferret: 'f1', id: open!.id }, 'expired');
     asks.archive({ ferret: 'f1', id: open!.id });
     expect(await asks.get({ ferret: 'f1', id: open!.id })).toBeUndefined();
-    const retry = await approvalFor(asks, details);
-    expect(retry).toEqual({ kind: 'closed', ask: open!.id, why: 'gone' });
-    expect(await approvalFor(asks, details)).toEqual(retry);
-    expect(await asks.open({})).toHaveLength(0);
+    const retry = await approvalFor(asks, details, ledger);
+    expect(retry).toMatchObject({ kind: 'renewed', why: 'gone' });
+    expect(await approvalFor(asks, details, ledger)).toEqual(retry);
+    expect(await asks.open({})).toHaveLength(1);
   });
   test('an answered ask stays closed as it was answered: reject declines, approve approves', async () => {
     const asks = new FakeAsks();
-    await approvalFor(asks, details);
+    const ledger = new SpendLedger(new MemoryStateFolder().port([SPEND_DECISIONS]));
+    await approvalFor(asks, details, ledger);
     const [open] = await asks.open({});
     asks.answerAs({ ferret: 'f1', id: open!.id }, 'reject');
-    expect(await approvalFor(asks, details)).toEqual({ kind: 'declined' });
-    expect(await approvalFor(asks, details)).toEqual({ kind: 'declined' });
+    expect(await approvalFor(asks, details, ledger)).toEqual({ kind: 'declined' });
+    expect(await approvalFor(asks, details, ledger)).toEqual({ kind: 'declined' });
     expect(await asks.open({})).toHaveLength(0);
   });
   test('an agenda that cannot take the ask means nothing is sent', async () => {
@@ -158,7 +173,7 @@ describe('approvalFor goes through Asks, and only the owner’s answer approves'
       answers: async () => [],
       get: async () => undefined,
     };
-    const result = await approvalFor(broken, details);
+    const result = await approvalFor(broken, details, new SpendLedger(new MemoryStateFolder().port([SPEND_DECISIONS])));
     expect(result.kind).toBe('unavailable');
   });
 });

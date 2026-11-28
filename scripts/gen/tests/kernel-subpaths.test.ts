@@ -147,3 +147,20 @@ describe('context-imports: the app shell public API', () => {
       );
   });
 });
+
+describe('context-imports: Create’s real paid-approval archival regression', () => {
+  test('only the named regression may reach exactly the Asks adapter and its service fixture', () => {
+    for (const target of ['daemon/adapters/asks-port.ts', 'tests/unit/daemon/routes/support.ts']) {
+      const path = '../../../../core/asks/' + target;
+      expect(refusal(edge('create', 'tests/unit/spend-renewal.test.ts', path))).toBeUndefined();
+      expect(refusal(edge('create', 'tests/unit/another.test.ts', path))).toBeDefined();
+      expect(refusal(edge('agenda', 'tests/unit/spend-renewal.test.ts', path))).toBeDefined();
+    }
+    expect(
+      refusal(edge('create', 'tests/unit/spend-renewal.test.ts', '../../../../core/asks/daemon/index.ts')),
+    ).toBeDefined();
+    expect(
+      refusal(edge('create', 'daemon/lib/spend.ts', '../../../../core/asks/daemon/adapters/asks-port.ts')),
+    ).toBeDefined();
+  });
+});
