@@ -18,7 +18,7 @@ export const copilotScreen: HarnessScreenReader = {
     if (!/GitHub Copilot/u.test(visible) || /choose|select|confirm|allow|permission|sign in|log in/iu.test(visible))
       return UNKNOWN;
     const lines = visible.replaceAll('\r\n', '\n').split('\n');
-    if (cursorY === undefined || cursorX !== 2 || !/^[>❯] $/u.test(lines[cursorY] ?? '')) return UNKNOWN;
+    if (cursorY === undefined || cursorX !== 2 || !/^[>❯] ?$/u.test(lines[cursorY] ?? '')) return UNKNOWN;
     if (lines.slice(cursorY + 1).some(line => line.trim() !== '')) return UNKNOWN;
     return { working: false, atPrompt: true, composer: { text: '', placeholder: false, pasted: false } };
   },

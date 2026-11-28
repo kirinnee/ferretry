@@ -32,6 +32,8 @@ test('an empty prompt at the live cursor is ready; text, stale ink, dialogs and 
     atPrompt: true,
     composer: { text: '', placeholder: false, pasted: false },
   });
+  // tmux capture-pane trims trailing blank cells; its live cursor still sits at input column 2.
+  expect(copilotScreen.read({ visible: 'GitHub Copilot\n>', cursorX: 2, cursorY: 1 }).atPrompt).toBe(true);
   for (const screen of [
     { visible: 'GitHub Copilot\n> draft', cursorX: 2, cursorY: 1 },
     { visible, cursorX: 0, cursorY: 0 },
