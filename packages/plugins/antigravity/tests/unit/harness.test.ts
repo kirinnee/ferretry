@@ -18,6 +18,8 @@ import {
 } from '@ferretry/core-ferrets/contract/testing';
 import daemon from '../../daemon/index.ts';
 import { ANTIGRAVITY_CONFIG } from '../../contract/index.ts';
+import { isolatedEnvironment } from '../../daemon/lib/environment.ts';
+import { antigravityScreen } from '../../daemon/lib/screen.ts';
 
 const FAKE_AGY = new URL('../fixtures/bin/agy', import.meta.url).pathname;
 
@@ -56,15 +58,18 @@ const harnessOwner = implementDaemon(
   },
 );
 
-async function fixture(options: { binary?: string } = {}) {
+async function fixture(options: { binary?: string | null } = {}) {
   const calls: { program: string; args: readonly string[]; env: unknown }[] = [];
   const host = await testHost({
     plugins: [harnessOwner, daemon],
     clock: fixedClock('2026-11-28T08:00:00Z'),
-    config: { 'harness-antigravity.yaml': { binary: options.binary ?? FAKE_AGY } },
+    config: { 'harness-antigravity.yaml': options.binary === null ? {} : { binary: options.binary ?? FAKE_AGY } },
     spawn(program, args, spawnOptions) {
       calls.push({ program, args, env: spawnOptions?.env });
-      if (program === 'which') return { exitCode: 1, signal: null, stdout: '', stderr: '' };
+      if (program === 'which')
+        return options.binary === null
+          ? { exitCode: 0, signal: null, stdout: `${FAKE_AGY}\n`, stderr: '' }
+          : { exitCode: 1, signal: null, stdout: '', stderr: '' };
       const ran = spawnSync(program, [...args], { encoding: 'utf8' });
       return { exitCode: ran.status ?? 1, signal: null, stdout: ran.stdout, stderr: ran.stderr };
     },
@@ -108,6 +113,29 @@ describe('Antigravity on one machine sign-in', () => {
     expect(f.harness.runtime?.binary).toBe(FAKE_AGY);
     expect(await f.harness.discover()).toEqual({ found: true, binary: FAKE_AGY, version: '1.5.7' });
     expect((await f.harness.runtime?.models('antigravity'))?.default).toBe('gemini-3.8-flash');
+    await f.host.stop();
+  });
+  test('with no configured binary it is found on the PATH by name', async () => {
+    const f = await fixture({ binary: null });
+    expect(await f.harness.discover()).toEqual({ found: true, binary: FAKE_AGY, version: '1.5.7' });
+    expect(f.harness.runtime?.binary).toBe('agy');
+    await f.host.stop();
+  });
+  test('a home that is not a canonical absolute path, a ferret id that is not plain, and an MCP argument that is not text are refused', async () => {
+    expect(() => isolatedEnvironment('relative/home')).toThrow('canonical absolute private home');
+    expect(() => isolatedEnvironment('/a/../b')).toThrow('canonical absolute private home');
+    const f = await fixture();
+    await expect(f.harness.homeFor('../escape' as never)).rejects.toThrow('plain ferret ID');
+    await expect(
+      f.harness.prepareHome({
+        ...f.spec,
+        parts: [{ kind: 'mcp', name: 'bad', config: { command: 'bun', args: [1] } }],
+      }),
+    ).rejects.toThrow('unsupported MCP command');
+    await expect(
+      f.harness.prepareHome({ ...f.spec, parts: [{ kind: 'mcp', name: 'bad', config: 'text' }] }),
+    ).rejects.toThrow('unsupported MCP server');
+    expect(antigravityScreen.read({ visible: 'anything' })).toEqual({ working: true, atPrompt: false, composer: null });
     await f.host.stop();
   });
   test('a missing binary says how to install and sign in, and a start is unavailable', async () => {

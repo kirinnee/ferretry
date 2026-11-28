@@ -843,10 +843,27 @@ test('a harness that declares a machine sign-in runs a runtime with no login rec
   ).toMatchObject({
     allow: false,
   });
+  // A runtime that cannot launch now (its tool is not installed) is refused by its own reason, with no login read.
+  machine.installed(false);
+  expect(await machine.source?.resolve('custom')).toEqual({
+    ok: false,
+    sentence: 'runtime custom was not started: Install Fourth',
+  });
+  machine.installed(true);
+  // No default model offered: the answer names the harness alone.
+  machine.models({ choices: [{ id: 'provider/model', label: 'Real fixture model' }] });
+  expect(await machine.source?.resolve('custom')).toEqual({ ok: true, harness: 'fourth' });
+  machine.models({ choices: [{ id: 'provider/model', label: 'Real fixture model' }], default: 'provider/model' });
   const offered = (await machine.host.request('GET', '/v1/runtimes/machine')).json<{
     nativeModels?: { login: string; harness: string; models: string[] }[];
   }>();
   expect(offered.nativeModels).toContainEqual({ login: 'fourth', harness: 'fourth', models: ['provider/model'] });
+
+  const unreadable = await fixture({ configured: false, files, signIn: 'machine', invalidState: RUNTIME_ITEMS });
+  expect(await unreadable.source?.resolve('custom')).toMatchObject({
+    ok: false,
+    sentence: expect.stringContaining('could not be read'),
+  });
 
   const plain = await fixture({ configured: false, files });
   const refused = await plain.source?.resolve('custom');
