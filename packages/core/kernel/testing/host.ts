@@ -163,6 +163,7 @@ import {
   type ItemReachOf,
   NO_ITEMS,
   PermissionError,
+  pinnedSpawn,
   pinnedSpawnOptions,
   type ResolverOf,
   spawnPermitted,
@@ -2595,12 +2596,20 @@ async function start(world: World): Promise<TestHost> {
               resolversOf(manifest.id),
               args,
             )
-          )
-            return options.start(
+          ) {
+            const judged = pinnedSpawn(
+              manifest.id,
               program,
               args,
-              pinnedSpawnOptions(manifest.id, program, args, spawnOptions, pins, manifest.permissions?.readOnlySpawn),
+              spawnOptions,
+              pins,
+              manifest.permissions?.readOnlySpawn,
             );
+            // The real host cannot preflight a read pin's Git filters before a `start`, so it refuses one; so does this.
+            if (judged.readGit)
+              throw new Error(`${manifest.id}: may not start a long-lived git on a read-only pinned root`);
+            return options.start(program, args, judged.options);
+          }
           if (options.start !== undefined) throw new Error(`${manifest.id}: spawn ${program} is not declared`);
           throw new Error(
             `${manifest.id}: the test host does not start long-lived ${program}; fake the port that does`,
