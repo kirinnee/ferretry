@@ -23,6 +23,9 @@ describe('the worktrees instruction', () => {
     expect(TEXT).toContain('fy worktree fork <branch> --project <project-name>');
     expect(TEXT).toContain('fy worktree adopt <path>');
     expect(TEXT).toContain('fy project list');
+    expect(TEXT).toContain('--from <path>');
+    expect(TEXT).toContain('only picks the project');
+    expect(TEXT).toContain('the repository decides');
   });
 
   test('the project verb it names is one Projects declares', () => {

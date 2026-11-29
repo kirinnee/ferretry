@@ -334,6 +334,7 @@ export const LaunchInstructionSectionIdSchema = z.enum([
   'learning',
   'rm-targets',
   'voice',
+  'worktrees',
 ]);
 export type LaunchInstructionSectionId = z.infer<typeof LaunchInstructionSectionIdSchema>;
 

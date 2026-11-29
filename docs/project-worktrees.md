@@ -27,9 +27,15 @@ A project has **one** common root under the machine's managed worktree folder (`
   of its id, so two projects with the same name never share a root.
 - The root is **outside** the project's own folder. The project's folder stays free of generated checkouts, so they do
   not show up in `git status` or in the file index.
-- A worktree there is **still part of the project**: the project page lists it, and tidy reads it through the project.
-- `fy worktree fork <branch> --project <project-name>` files a new checkout in that root. The project is named by its
-  name (case-insensitive) or its id; a name shared by two projects is refused until the id is given.
+- A worktree there is **still part of the project** when it belongs to one of the project's repositories (see
+  [What belongs to a project](#what-belongs-to-a-project)): the project page lists it, and tidy reads it through the
+  project.
+- `fy worktree fork <branch> --project <project-name>` (`fy worktree add` is the same verb) files a new checkout in
+  that root. `--project` picks **the folder only**. The repository the checkout is cut from is the current directory's,
+  or the one named by `--from <path>`; fork does not look for it in the project. The project is named by its name
+  (case-insensitive) or its id; a name shared by two projects is refused until the id is given.
+- A fork from a repository that is not one of the project's lands in that project's folder, but the project never
+  lists it: membership comes from the repository, not from the folder.
 - Without `--project` the checkout lands in the managed root without a project folder. It is still tracked, and it is
   still listed under whichever project owns its repository.
 
@@ -41,27 +47,38 @@ includes worktrees made by hand, in `/tmp`, or next to the project — wherever 
 
 ## Adopt in place
 
-A worktree Ferretry did not make shows as **not tracked**. **Adopt in place** (`fy worktree adopt <path>`, or the button
-on the row) records it without moving anything: Ferretry writes a registry row and an ownership marker inside the
+A worktree Ferretry did not make already **appears on the Projects page** as **not tracked**: the list is Git's, so
+nothing has to be adopted for it to show. **Adopt in place** (`fy worktree adopt <path>`, or the button on the row)
+records it without moving anything: Ferretry writes a registry row and an ownership marker inside the
 worktree's own git directory, and nothing else on disk changes. Adopting is what makes a hand-made worktree listable,
 movable and removable by the same checks as a Ferretry-made one.
 
-Refused, with the reason on the row:
+Two different things can stop an adoption, and they look different:
 
-- the main checkout;
-- a worktree of a repository Ferretry is not authorized to read;
-- a folder inside Ferretry's own state home;
-- a checkout whose identity or branch cannot be proved, and one that already carries an ownership marker;
-- on the Projects page, a detached worktree (there is no branch to keep a record against) and one whose folder is gone (run `git worktree prune`).
+- **The row decides, before any request.** The Projects page shows a reason in place of the button for a detached
+  worktree (there is no branch to keep a record against) and for one whose folder is gone (run `git worktree prune`).
+  The main checkout and a bare repository get no offer at all, and a worktree that is already tracked has nothing left
+  to adopt.
+- **The daemon decides, when the button is pressed.** Every other row shows **Adopt in place**, and the daemon may still
+  refuse it: the repository is not one it is authorized to read, the folder is inside Ferretry's own state home, the
+  checkout's identity or branch cannot be proved, or it already carries an ownership marker. The row then shows
+  "This daemon refused it:" with the reason. `fy worktree adopt <path>` meets only the daemon's checks.
+
+A button on the row is therefore not a promise that the adoption will go through.
 
 ## Ask first: "Move to the project's worktree root" (D4)
 
 Old worktrees are adopted where they are; each one then **offers** to move into the project's root. The move never
 happens silently:
 
-1. The daemon works out the destination and shows both paths. Opening or cancelling the sheet sends nothing.
-2. **Confirm** sends one daemon-issued offer, bound to the identity of the checkout the person reviewed. If the
-   checkout changed meanwhile, the move is refused and the offer is made again.
+1. The daemon works out the destination and shows both paths. Opening or cancelling the sheet sends nothing. An offer
+   is made only when the worktree's list is read (opening the project, or the list read again after an adoption or a
+   move).
+2. **Confirm** sends one daemon-issued offer, bound to the identity of the checkout the person reviewed (its record,
+   branch, folder, Git directory, HEAD and the destination). The daemon checks it again first. If the checkout changed
+   since the list was read, the move is refused with "refresh and review it again": the offer is **stale** and is
+   replaced only by reading the list again (reload the project page), which then makes a new one. The page does not
+   refresh by itself after a refusal.
 3. The move is `git worktree move`, then the registry row is re-recorded.
 
 The offer is replaced by the reason it cannot be made when the worktree:
@@ -72,7 +89,12 @@ The offer is replaced by the reason it cannot be made when the worktree:
 - is the main checkout, or the project's own folder;
 - is already in the project's worktree root, or its destination already exists.
 
-A move that is interrupted leaves every file in place and is verified on the next confirmation.
+A move that is interrupted never copies or deletes files. The daemon records its intent before it asks Git to move the
+checkout, so if Git renamed the folder and then failed or the daemon stopped, the intent stays. The next read of the
+project's list (before it makes offers) settles it for an authorized checkout: it proves the moved folder is the same
+checkout, repairs Git's back-pointer if needed and re-records the row, or clears the intent if nothing moved. If it
+cannot prove that, the row says "This move needs repair; all files are kept" and offers no move button; running
+the `git worktree repair` command the row names, then reading the list again, settles it.
 
 ## What cleanup removes, and what it refuses
 
@@ -104,8 +126,9 @@ Those stay a deliberate, command-line choice: `fy worktree rm <path>` with its o
 
 Every ferret — lead or helper, Claude or Codex — is told one line, from `packages/plugins/projects/instructions/worktrees.md`
 (declared by the Projects manifest as `{ id: 'worktrees', text: 'instructions/worktrees.md', when: { role: 'any' } }`):
-make a worktree with `fy worktree fork <branch> --project <project-name>`, not bare `git worktree add`, and bring an
-existing one in with `fy worktree adopt <path>`. The path is the same as [every plugin instruction](./jobs.md#how-agents-are-told).
+run `fy worktree fork <branch> --project <project-name>` from a checkout of the project's repository (or add
+`--from <path>`), not bare `git worktree add`; `--project` only picks the folder, and the repository decides which
+project it belongs to. Bring an existing one in with `fy worktree adopt <path>`. The path is the same as [every plugin instruction](./jobs.md#how-agents-are-told).
 There are no hooks: a ferret that ignores the line still gets a worktree, which then shows as **not tracked** until it
 is adopted, so nothing is lost.
 
