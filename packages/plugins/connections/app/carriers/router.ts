@@ -373,8 +373,7 @@ class Generation {
 
 /** One accepted session that is still alive: whether it stands in for the relay, and the choice it made. */
 interface LiveSession {
-  /** Whether this session stands in for a relay that was offered and failed. Cleared when the daemon says the relay is off. */
-  standsIn: boolean;
+  readonly standsIn: boolean;
   /** The line this session's stand-in is told with (unreachable vs. undetermined); meaningful when it stands in. */
   readonly line: string;
   readonly choice: ConnectionChoice;
@@ -394,6 +393,13 @@ interface CarrierEntry {
   fellBack: boolean;
   /** Which line the fallback is told with while {@link fellBack}. */
   fellBackLine: string;
+  /**
+   * The daemon's own current word: its relay is OFF on purpose. While it holds, no line says a relay failed, however an
+   * older walk or a latched {@link fellBack} got there. It never touches {@link fellBack} itself (that still keeps the
+   * direct stand-in from becoming a remembered winner, so a relay published again is tried first, as ever); a published
+   * relay clears it.
+   */
+  relayOff: boolean;
   /**
    * Every ACCEPTED session of this pairing that is still alive, request lanes and streams alike (shared across a
    * republish, which keeps the sessions). The fallback is told for as long as any of them stands in for the relay.
@@ -481,6 +487,7 @@ export class CarrierRouter {
       choice: undefined,
       fellBack: false,
       fellBackLine: RELAY_FALLBACK_LINE,
+      relayOff: entry.relayOff,
       live: new Set(),
       generation: new Generation(),
       lookup: entry.lookup,
@@ -550,7 +557,7 @@ export class CarrierRouter {
    */
   relayFallback(daemonId: string): string | undefined {
     const entry = this.#entries.get(daemonId);
-    return entry?.fellBack === true ? entry.fellBackLine : undefined;
+    return entry?.fellBack === true && !entry.relayOff ? entry.fellBackLine : undefined;
   }
 
   /**
@@ -561,10 +568,9 @@ export class CarrierRouter {
    */
   relayPublishedOff(daemonId: string): void {
     const entry = this.#entries.get(daemonId);
-    if (entry === undefined || ![...entry.live].some(live => live.standsIn)) return;
-    for (const live of entry.live) live.standsIn = false;
-    entry.fellBack = false;
-    entry.choice = withoutStandInReason(entry.choice);
+    if (entry === undefined || entry.relayOff) return;
+    entry.relayOff = true;
+    if (entry.fellBack) entry.choice = withoutStandInReason(entry.choice);
     this.#announce();
   }
 
@@ -597,6 +603,7 @@ export class CarrierRouter {
         choice: undefined,
         fellBack: false,
         fellBackLine: RELAY_FALLBACK_LINE,
+        relayOff: relaySwitchedOff(daemon),
         live: new Set(),
         generation: new Generation(),
         lookup: undefined,
@@ -628,6 +635,7 @@ export class CarrierRouter {
       choice: kept ? chosen : standingIn.at(-1)?.choice,
       fellBack: (current.fellBack && kept) || standingIn.length > 0,
       fellBackLine: standingIn.at(-1)?.line ?? current.fellBackLine,
+      relayOff: current.relayOff && !carriers.some(method => method.kind === 'relay'),
       live: current.live,
       generation: current.generation,
       lookup: current.lookup,
@@ -833,7 +841,9 @@ export class CarrierRouter {
         // A daemon that published "relay off" offered none, however the walk got here: a walk that began on a remembered
         // direct winner yields it before the relay step ever sets `plan.why`.
         const noRelayOffered =
-          relaySwitchedOff(daemon) || (plan.why === RELAY_UNAVAILABLE && plan.relayUndetermined !== true);
+          entry.relayOff ||
+          relaySwitchedOff(daemon) ||
+          (plan.why === RELAY_UNAVAILABLE && plan.relayUndetermined !== true);
         const standsIn = plan.fallsBackToPairedDirect && method.kind === 'direct' && !noRelayOffered;
         const line = plan.relayUndetermined === true ? RELAY_UNDETERMINED_LINE : RELAY_FALLBACK_LINE;
         const chosen = choiceFor([...probes, carrierProbe(method, { kind: 'answered', status: 101 })], plan);
