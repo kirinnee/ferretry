@@ -146,11 +146,16 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   // `hydrated` answers immediately: never clear a ferret's state on the strength of an incomplete roster.
   let hydrated = false;
   let missingRecord = false;
+  // The pane each live record named WHEN THE DAEMON FOUND IT ON DISK: the only incarnations the boot re-attach may adopt.
+  const persistedPanes = new Map<FerretId, string>();
   const loaded = (async () => {
     for (const name of await kernel.state.list(FerretFiles)) {
       const read = await kernel.state.read(FerretFiles, name);
-      if (read.ok && read.value !== undefined) registry.put(read.value);
-      else if (!read.ok) log.warn('a ferret record could not be read', { file: read.error.file });
+      if (read.ok && read.value !== undefined) {
+        registry.put(read.value);
+        if (read.value.handle !== undefined && read.value.state !== 'stopped')
+          persistedPanes.set(read.value.id, read.value.handle);
+      } else if (!read.ok) log.warn('a ferret record could not be read', { file: read.error.file });
       if (!read.ok || read.value === undefined) {
         missingRecord = true;
         continue;
@@ -177,27 +182,33 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   // A fresh runner has no launch bindings. Restore each persisted pane's registered key so its screen can be read and a
   // send can type. This cannot run while the records load: the Runners provider is built AFTER Ferrets (Terminals needs
   // Ferrets), so it is 'unavailable' there. A job runs once the daemon has started, when every provider is in place.
+  // Each adoption takes the ferret's own lifecycle queue (the one start, stop and resume use) and adopts only the pane the
+  // daemon found on disk: a stop or resume that replaced it meanwhile has launched a pane that already holds its binding,
+  // and adopting THAT would overwrite the launch chain the runner proved it by.
   kernel.jobs.add({
     id: 'ferrets.reattach-panes',
     schedule: { onceAfterStart: true },
     run: async () => {
       await ready();
       const runner = runnerOf();
-      for (const summary of registry.list()) {
-        const record = registry.get(summary.id);
-        if (record?.handle === undefined || record.state === 'stopped') continue;
+      for (const [ferret, found] of persistedPanes) {
+        const record = registry.get(ferret);
+        if (record === undefined) continue;
         if (runner === undefined) {
-          log.warn('a persisted pane could not be attached: no runner is available', { ferret: record.id });
+          log.warn('a persisted pane could not be attached: no runner is available', { ferret });
           continue;
         }
-        const attached = await runner.attach(
-          record.handle as RunnerHandle,
-          record.harness,
-          harnessOf(record.harness)?.screenReader,
-          record.id,
-        );
-        if (!attached.ok)
-          log.warn('a persisted pane could not be attached', { ferret: record.id, reason: attached.error });
+        await sessionFiles.serial.run(ferret, async () => {
+          const current = registry.get(ferret);
+          if (current === undefined || current.handle !== found || current.state === 'stopped') return;
+          const attached = await runner.attach(
+            found as RunnerHandle,
+            current.harness,
+            harnessOf(current.harness)?.screenReader,
+            ferret,
+          );
+          if (!attached.ok) log.warn('a persisted pane could not be attached', { ferret, reason: attached.error });
+        });
       }
     },
   });

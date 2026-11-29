@@ -5,8 +5,8 @@ import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/c
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
-import { Harnesses, Runners, type RunnerHandle } from '../../../../contract/index.ts';
-import { FakeHarness, FakeRunner } from '../../../../contract/testing/index.ts';
+import { Harnesses, Runners, type HarnessScreenReader, type RunnerHandle } from '../../../../contract/index.ts';
+import { FakeHarness, FakeRunner, FakeRunnerFailure } from '../../../../contract/testing/index.ts';
 import ferrets from '../../../../daemon/index.ts';
 
 /**
@@ -148,5 +148,98 @@ describe('a daemon restart re-attaches the persisted panes', () => {
     const said = second.logs.filter(entry => entry.level === 'warn' && entry.message.includes('could not be attached'));
     expect(said).toHaveLength(1);
     expect(said[0]?.fields).toMatchObject({ ferret: id });
+  });
+});
+
+/** A native screen reader a harness registers (the OpenCode shape): adopting a pane with it replaces the runner's binding. */
+const READER: HarnessScreenReader = {
+  key: 'claude-code',
+  read: () => ({ kind: 'unknown' }),
+} as unknown as HarnessScreenReader;
+
+/**
+ * A runner that holds the FIRST attach it is asked for until the test lets it go, and that models the tmux runner's
+ * launch-chain binding: a pane THIS runner launched is bound to its wrapper-to-harness exec chain, and adopting that
+ * pane with a screen reader replaces the binding, so the harness is then read as exited.
+ */
+class HeldRunner extends SpyRunner {
+  hold: { readonly gate: Promise<void>; readonly entered: (ferret: string | undefined) => void } | undefined;
+  readonly chained = new Set<string>();
+  override async start(spec: Parameters<FakeRunner['start']>[0]) {
+    const started = await super.start(spec);
+    if (started.ok) this.chained.add(started.value.handle);
+    return started;
+  }
+  override async attach(handle: RunnerHandle, harness?: string, reader?: unknown, ferret?: string) {
+    const hold = this.hold;
+    this.hold = undefined;
+    if (hold !== undefined) {
+      hold.entered(ferret);
+      await hold.gate;
+    }
+    if (reader !== undefined) this.chained.delete(handle);
+    return await super.attach(handle, harness, reader, ferret);
+  }
+  override async deliver(...args: Parameters<FakeRunner['deliver']>) {
+    // A pane whose launch-chain binding was replaced is read as an exited harness: the first turn is refused.
+    if (!this.chained.has(args[0])) throw new FakeRunnerFailure({ kind: 'not_ready', why: 'exited' });
+    return await super.deliver(...args);
+  }
+}
+
+const REATTACH_JOB = 'ferrets.reattach-panes';
+
+/** Two live ferrets, the daemon restarted, the runner up; the re-attach pass started and held on its first attach. */
+const heldPass = async () => {
+  const runner = new HeldRunner();
+  const provider = lateProvider(runner);
+  const first = await testHost({
+    everyDirectory: true,
+    plugins: [ferrets, harnessPlugin(Object.assign(new FakeHarness(), { screenReader: READER })), provider.plugin],
+    gate: new StandInAdmission(() => ownerStanding()),
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+  });
+  const a = (await start(first, '/work/a')).json<{ id: string }>().id;
+  const b = (await start(first, '/work/b')).json<{ id: string }>().id;
+  await first.settle();
+  const second = await first.restart();
+  await second.settle();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => (release = resolve));
+  let entered!: (ferret: string | undefined) => void;
+  const held = new Promise<string | undefined>(resolve => (entered = resolve));
+  runner.hold = { gate, entered };
+  runner.attached.length = 0;
+  const pass = second.runJob(REATTACH_JOB);
+  const blocked = await held;
+  const other = blocked === a ? b : a;
+  return { runner, second, other, release, pass };
+};
+
+describe('a stop and resume that lands while the re-attach pass is pending', () => {
+  test('the fresh pane is not re-attached: the pass adopts only what it found on disk', async () => {
+    const { runner, second, other, release, pass } = await heldPass();
+    await second.request('POST', `/v1/ferrets/${other}/stop`, { query: { how: 'now' }, body: {} });
+    await second.request('POST', `/v1/ferrets/${other}/resume`, { body: {} });
+
+    release();
+    await pass;
+
+    expect(runner.attached.filter(entry => entry.ferret === other)).toEqual([]);
+  });
+
+  test('the fresh launch keeps its launch-chain binding and still delivers the first turn', async () => {
+    const { runner, second, other, release, pass } = await heldPass();
+    await second.request('POST', `/v1/ferrets/${other}/stop`, { query: { how: 'now' }, body: {} });
+    await second.request('POST', `/v1/ferrets/${other}/resume`, { body: {} });
+    const fresh = [...runner.chained].at(-1) as RunnerHandle;
+
+    release();
+    await pass;
+    const sent = await runner
+      .deliver(fresh, { text: 'First turn.' } as never, other as never)
+      .catch((error: unknown) => error);
+
+    expect(sent).not.toBeInstanceOf(FakeRunnerFailure);
   });
 });
