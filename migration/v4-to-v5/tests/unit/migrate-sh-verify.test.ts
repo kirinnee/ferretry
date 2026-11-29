@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { carriedCardIds, run } from '../../src/verify-cards.ts';
 import { advance, baselineArgs, makeSandbox, type Sandbox } from './migrate-harness.ts';
 
 setDefaultTimeout(60_000);
@@ -751,6 +754,37 @@ describe('verify: the Claude connector (Claude stays signed in)', () => {
   });
 });
 
+/** A card the Board can read (the schema the converter writes with). */
+const card = (id: string) => ({
+  format: 1,
+  id,
+  machineId: 'm1',
+  projectId: '00000000-0000-4000-8000-000000000001',
+  laneId: 'backlog',
+  kind: 'chore',
+  title: 'T',
+  summary: '',
+  ask: { text: 'x', source: 's' },
+  clarifications: [],
+  premise: '',
+  context: '',
+  terms: [],
+  brief: '',
+  owner: 'f1',
+  assignee: null,
+  parent: null,
+  dependsOn: [],
+  blocked: null,
+  dropped: null,
+  workflow: 'quick',
+  links: { prs: [], branch: null, commits: [], docs: [] },
+  files: [],
+  order: null,
+  createdAt: '2026-11-01T00:00:00.000Z',
+  createdBy: { kind: 'owner' },
+  history: [{ seq: 1, type: 'created', at: '2026-11-01T00:00:00.000Z', actor: { kind: 'owner' }, laneId: 'backlog' }],
+});
+
 describe('verify: Board and Agenda are off in 5.0 (fy board exits 69), so the carried data is counted', () => {
   let sb: Sandbox;
   beforeEach(async () => {
@@ -779,14 +813,24 @@ describe('verify: Board and Agenda are off in 5.0 (fy board exits 69), so the ca
     cards: readonly string[];
     v4Items: readonly string[];
     v5Items: readonly string[];
+    /** The v4 file name each folder keeps its ledger under (`attention.json` before the agenda rename). */
+    v4Name?: string;
+    /** The v4 folder holding the ledger: a ferret's session, or the machine agenda. */
+    v4Dir?: readonly string[];
+    /** What each carried card file holds: a real card by default. */
+    cardBody?: (id: string) => unknown;
   }) => {
     const b = await backup();
     const ledger = (ids: readonly string[]) => JSON.stringify({ entries: ids.map(id => ({ item: { id } })) });
     await mkdir(join(sb.v4home, 'state', 'board', 'cards'), { recursive: true });
     for (const id of options.cards)
-      await writeFile(join(sb.v4home, 'state', 'board', 'cards', `${id}.json`), JSON.stringify({ id }));
-    await mkdir(join(b, 'state', 'sessions', 'f1'), { recursive: true });
-    await writeFile(join(b, 'state', 'sessions', 'f1', 'agenda.json'), ledger(options.v4Items));
+      await writeFile(
+        join(sb.v4home, 'state', 'board', 'cards', `${id}.json`),
+        JSON.stringify((options.cardBody ?? card)(id)),
+      );
+    const dir = join(b, ...(options.v4Dir ?? ['state', 'sessions', 'f1']));
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, options.v4Name ?? 'agenda.json'), ledger(options.v4Items));
     await mkdir(join(sb.v4home, 'state', 'asks', 'ferrets', 'f1'), { recursive: true });
     await writeFile(join(sb.v4home, 'state', 'asks', 'ferrets', 'f1', 'agenda.json'), ledger(options.v5Items));
   };
@@ -813,5 +857,100 @@ describe('verify: Board and Agenda are off in 5.0 (fy board exits 69), so the ca
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/cards \(Board is off in 5\.0\)\s+FAIL/);
     expect(result.out).toMatch(/agenda items \(Agenda is off in 5\.0\)\s+FAIL\s+1 of 2/);
+  });
+
+  test('the closing by-eye list does not ask to open a card when Board is off', async () => {
+    await boardOff();
+    await carry({ cards: ['C1'], v4Items: ['A1'], v5Items: ['A1'] });
+    const off = await sb.run('verify');
+    expect(off.out).toContain('resume one stopped ferret, reload the app on a phone');
+    expect(off.out).not.toContain('open one task');
+  });
+
+  test('MUST 1: a v4 ledger still named attention.json is read, so an item missing from the carried ledgers is a FAIL and a carried one is counted', async () => {
+    await boardOff();
+    await carry({ cards: ['C1'], v4Items: ['A1', 'A2'], v5Items: ['A1', 'A2'], v4Name: 'attention.json' });
+    const kept = await sb.run('verify');
+    expect(kept.code, kept.all).toBe(0);
+    expect(kept.out).toMatch(/agenda items \(Agenda is off in 5\.0\)\s+OK\s+2 items carried/);
+    await carry({ cards: ['C1'], v4Items: ['A1', 'A2'], v5Items: ['A1'], v4Name: 'attention.json' });
+    const lost = await sb.run('verify');
+    expect(lost.code).toBe(1);
+    expect(lost.out).toMatch(/agenda items \(Agenda is off in 5\.0\)\s+FAIL\s+1 of 2/);
+  });
+
+  test('MUST 1: the machine agenda falls back to attention.json too, and agenda.json wins when a folder has both', async () => {
+    await boardOff();
+    await carry({
+      cards: ['C1'],
+      v4Items: ['M1'],
+      v5Items: [],
+      v4Name: 'attention.json',
+      v4Dir: ['state', 'machine-agenda'],
+    });
+    const lost = await sb.run('verify');
+    expect(lost.code).toBe(1);
+    expect(lost.out).toMatch(/agenda items \(Agenda is off in 5\.0\)\s+FAIL\s+1 of 1/);
+  });
+
+  test('MUST 1: with both names in one folder only agenda.json counts (v4 and the converter never read both)', async () => {
+    await boardOff();
+    await carry({ cards: ['C1'], v4Items: ['A1'], v5Items: ['A1'] });
+    await writeFile(
+      join(await backup(), 'state', 'sessions', 'f1', 'attention.json'),
+      JSON.stringify({ entries: [{ item: { id: 'STALE' } }] }),
+    );
+    const both = await sb.run('verify');
+    expect(both.code, both.all).toBe(0);
+    expect(both.out).toMatch(/agenda items \(Agenda is off in 5\.0\)\s+OK\s+1 items carried/);
+  });
+
+  test('MUST 2: a carried card that is only {"id": ...} is a FAIL naming the file, never "kept"', async () => {
+    await boardOff();
+    await carry({ cards: ['C1'], v4Items: ['A1'], v5Items: ['A1'], cardBody: id => ({ id }) });
+    const result = await sb.run('verify');
+    expect(result.code).toBe(1);
+    expect(result.out).toMatch(
+      /cards \(Board is off in 5\.0\)\s+FAIL\s+a carried card cannot be read: C1\.json is not a card/,
+    );
+    expect(result.out).not.toContain('were kept');
+  });
+});
+
+describe('carriedCardIds: the carried cards, read through the Board schema', () => {
+  test('the command prints the ids, and names the first problem on stderr with exit 1', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'verify-cards-'));
+    await writeFile(join(dir, 'C1.json'), JSON.stringify(card('C1')));
+    expect(await run([dir])).toEqual({ out: 'C1\n', err: '', code: 0 });
+    await writeFile(join(dir, 'C2.json'), '{}');
+    expect((await run([dir])).code).toBe(1);
+    expect((await run([dir])).err).toContain('C2.json is not a card');
+    expect((await run([])).err).toContain('usage');
+    expect((await run([join(dir, 'C1.json')])).code).toBe(1);
+    await rm(dir, { recursive: true });
+  });
+
+  const folder = async (files: Record<string, unknown>): Promise<string> => {
+    const dir = await mkdtemp(join(tmpdir(), 'verify-cards-'));
+    for (const [name, body] of Object.entries(files)) await writeFile(join(dir, name), JSON.stringify(body));
+    return dir;
+  };
+
+  test('lists the ids sorted, ignores other files, and a missing folder holds no cards', async () => {
+    const dir = await folder({ 'C2.json': card('C2'), 'C1.json': card('C1'), 'note.txt': 'x' });
+    expect(await carriedCardIds(dir)).toEqual(['C1', 'C2']);
+    expect(await carriedCardIds(join(dir, 'nowhere'))).toEqual([]);
+    await rm(dir, { recursive: true });
+  });
+
+  test('an unreadable folder, an invalid card, and a card filed under another id all throw', async () => {
+    const file = await folder({ 'x.json': {} });
+    await expect(carriedCardIds(join(file, 'x.json'))).rejects.toThrow();
+    await expect(carriedCardIds(file)).rejects.toThrow(/x\.json is not a card the Board can read/);
+    const both = await folder({ 'C1.json': { ...card('C1'), history: [] } });
+    await expect(carriedCardIds(both)).rejects.toThrow(/C1\.json is not a card the Board can read \(history/);
+    const filed = await folder({ 'C9.json': card('C1') });
+    await expect(carriedCardIds(filed)).rejects.toThrow('C9.json holds card C1, filed under another id');
+    for (const d of [file, both, filed]) await rm(d, { recursive: true });
   });
 });

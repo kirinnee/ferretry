@@ -1057,22 +1057,26 @@ verify)
     : >"${work}/cards.v4"
     for s in open closed dropped; do jq -r '.cards[].id' "${base}/board-${s}.json" >>"${work}/cards.v4" || fail "cannot read the baseline board (${s})"; done
     sort -o "${work}/cards.v4" "${work}/cards.v4"
+    # Each carried card is read through the schema the Board itself reads with (a file that only has an id was not kept).
     : >"${work}/cards.v5"
-    for f in "${H}"/state/board/cards/*.json; do
-      [ -e "${f}" ] || continue
-      jq -r '.id' "${f}" >>"${work}/cards.v5" || fail "cannot read the carried card ${f}"
-    done
+    cards_bad=""
+    (cd "${CONVERTER_DIR}" && bun src/verify-cards.ts "${H}/state/board/cards") >"${work}/cards.v5" 2>"${work}/cards.err" || cards_bad="$(head -n 1 "${work}/cards.err")"
     sort -o "${work}/cards.v5" "${work}/cards.v5"
     cards_n="$(wc -l <"${work}/cards.v4" | tr -d ' ')"
-    if cmp -s "${work}/cards.v4" "${work}/cards.v5"; then
+    if [ -n "${cards_bad}" ]; then
+      row "cards (Board is off in 5.0)" FAIL "a carried card cannot be read: ${cards_bad}"
+    elif cmp -s "${work}/cards.v4" "${work}/cards.v5"; then
       cards_ok=1
       row "cards (Board is off in 5.0)" OK "${cards_n} cards carried, same ids (id-list hash $(sha256_of "${work}/cards.v4"))"
     else
       row "cards (Board is off in 5.0)" FAIL "carried card ids differ from the baseline (${cards_n} in v4, $(wc -l <"${work}/cards.v5" | tr -d ' ') in v5)"
     fi
     # Agenda items, keyed by ferret and item id, from v4's own files: every one must be in the carried ledgers (v5 may add its own).
+    # v4 (and the converter) read a folder's agenda.json, and only when it has none its older name attention.json: never both.
     : >"${work}/agenda.v4"
-    for f in "$(note_get B)"/state/sessions/*/agenda.json "$(note_get B)"/state/machine-agenda/agenda.json; do
+    for d in "$(note_get B)"/state/sessions/* "$(note_get B)"/state/machine-agenda; do
+      f="${d}/agenda.json"
+      [ -e "${f}" ] || f="${d}/attention.json"
       [ -e "${f}" ] || continue
       jq -r --arg ferret "$(basename "$(dirname "${f}")")" '.entries[]? | "\($ferret)/\(.item.id // .id)"' "${f}" >>"${work}/agenda.v4" || fail "cannot read the v4 agenda ${f}"
     done
@@ -1180,7 +1184,10 @@ verify)
   [ "${bad}" = 0 ] || fail "verify found a difference (FAIL rows above): stop, tell the owner, offer the rollback"
   mark verified
   left_behind "$(note_get B)"
-  say "✅ verify: no FAIL row. By eye, with the owner: message one running ferret, resume one stopped ferret, open one task with history, reload the app on a phone"
+  # Opening a card needs Board: with it off (fy board exited 69) there is no card to open, so the check is not asked for.
+  open_card="open one task with history, "
+  [ "${board_rc}" != 69 ] || open_card=""
+  say "✅ verify: no FAIL row. By eye, with the owner: message one running ferret, resume one stopped ferret, ${open_card}reload the app on a phone"
   ;;
 
 # ================================================================ rollback
