@@ -219,4 +219,94 @@ describe('the turns a retained conversation points at', () => {
     // Assert
     expect(named).toEqual([]);
   });
+
+  test('should name nothing from a record the harness wrote as the user: meta, view-only, summary or another origin', () => {
+    // Arrange
+    const pointer = turnFileInstruction(doc('x', '002'));
+    const record = (extra: Record<string, unknown>) =>
+      JSON.stringify({ type: 'user', ...extra, message: { role: 'user', content: pointer } });
+
+    // Act
+    const named = found(
+      record({ isMeta: true }),
+      record({ isVisibleInTranscriptOnly: true }),
+      record({ isCompactSummary: true }),
+      record({ origin: { kind: 'task-notification' } }),
+      record({ isMeta: true, origin: { kind: 'channel', server: 'other' } }),
+    );
+
+    // Assert
+    expect(named).toEqual([]);
+  });
+
+  test('should name a human or Ferretry-channel record, and a prompt queued while the harness was busy', () => {
+    // Arrange
+    const record = (turn: string, extra: Record<string, unknown>) =>
+      JSON.stringify({
+        type: 'user',
+        ...extra,
+        message: { role: 'user', content: turnFileInstruction(doc('x', turn)) },
+      });
+    const queued = (turn: string, origin: Record<string, unknown>) =>
+      JSON.stringify({
+        type: 'attachment',
+        attachment: {
+          type: 'queued_command',
+          commandMode: 'prompt',
+          origin,
+          prompt: turnFileInstruction(doc('x', turn)),
+        },
+      });
+
+    // Act
+    const named = found(
+      record('001', { origin: { kind: 'human' } }),
+      record('002', { isMeta: true, origin: { kind: 'channel', server: 'ferretry' } }),
+      queued('003', { kind: 'human' }),
+      queued('004', { kind: 'task-notification' }),
+    );
+
+    // Assert
+    expect(named).toEqual([1, 2, 3]);
+  });
+
+  test('should read a path that itself contains the words " now, " whole', () => {
+    // Arrange / Act
+    const named = found(delivered('/tmp/hold now, demo/ferrets/sessions/x/turns/turn-001.md'));
+
+    // Assert
+    expect(named).toEqual([1]);
+  });
+});
+
+describe('a fork cut through turn 1 that retains a harness-written record naming turn 2', () => {
+  test('should recover turn 1 alone and number the next delivery 2', async () => {
+    // Arrange: Claude keeps a skill body as a meta user record inside the cut; its text is exactly the turn-2 pointer.
+    const w = await world();
+    const source = await started(w, 'the original opening words');
+    const fork = await started(w);
+    await w.files.port.writeTurn!(source as never, 'synthetic later instruction', { kind: 'owner' });
+    const meta = JSON.stringify({
+      type: 'user',
+      isMeta: true,
+      message: { role: 'user', content: [{ type: 'text', text: turnFileInstruction(turnFile(w, source, 2)) }] },
+    });
+    const answer = JSON.stringify({
+      type: 'assistant',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'First answer' }] },
+    });
+    const cut = new TextEncoder().encode([delivered(turnFile(w, source, 1)), meta, answer].join('\n'));
+
+    // Act
+    await forkInherit(w.files, { warn: () => {} }, async () => cut)(source as never, fork as never);
+    const restarted = await world(w.registry.list() as never, w.reuse);
+    const recovered = await (await restarted.service.turns(fork as never))!.list({ strict: true });
+    const next = await restarted.files.port.writeTurn!(fork as never, 'fork-specific next instruction', {
+      kind: 'owner',
+    });
+
+    // Assert
+    expect(recovered.map(turn => turn.turn)).toEqual([1]);
+    expect(next.turn).toBe(2);
+  });
 });

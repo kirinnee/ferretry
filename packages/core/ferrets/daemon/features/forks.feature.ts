@@ -4,7 +4,7 @@ import { Harnesses, type FerretsApi, type Harness } from '../../contract/index.t
 import type { BuiltWorktrees } from '../modules/worktrees.ts';
 import type { SessionFiles } from '../modules/session-files.ts';
 import { parseSessionId } from '../lib/session-id.ts';
-import { turnFileInstruction } from '../lib/protocol/turn-handoff.ts';
+import { turnFileOfInstruction } from '../lib/protocol/turn-handoff.ts';
 import { ForkService, type ForkPorts, type ForkWorktrees } from '../lib/forks/fork-service.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
@@ -40,37 +40,67 @@ export function forkWorktrees(built: BuiltWorktrees | undefined): ForkWorktrees 
 
 /** The turn document a pointer line names: `…/sessions/<ferret>/turns/turn-001.md`. */
 const TURN_DOCUMENT = /\/sessions\/[^/\s"\\]+\/turns\/turn-(\d{3,})\.md$/u;
-const POINTER_PATH = /^Read the file (.+?) now, /u;
 
 /** The turn a message names when it is, WHOLE, the pointer line the daemon types for a delivered turn; else nothing. */
 function pointedTurn(message: string): number | undefined {
-  const path = POINTER_PATH.exec(message)?.[1];
-  if (path === undefined || turnFileInstruction(path) !== message) return undefined;
-  const found = TURN_DOCUMENT.exec(path)?.[1];
+  const path = turnFileOfInstruction(message);
+  const found = path === undefined ? undefined : TURN_DOCUMENT.exec(path)?.[1];
   return found === undefined ? undefined : Number(found);
 }
 
-/** The text blocks of one person-side record: its content as a string, or each `text` block of a block list. */
-function personTexts(record: unknown): readonly string[] {
-  if (typeof record !== 'object' || record === null || !('type' in record) || record.type !== 'user') return [];
-  const message = 'message' in record ? record.message : undefined;
-  const content = typeof message === 'object' && message !== null && 'content' in message ? message.content : undefined;
-  if (typeof content === 'string') return [content];
-  if (!Array.isArray(content)) return [];
-  return content.flatMap((block: unknown) =>
-    typeof block === 'object' &&
-    block !== null &&
-    'type' in block &&
-    block.type === 'text' &&
-    'text' in block &&
-    typeof block.text === 'string'
-      ? [block.text]
-      : [],
-  );
+const object = (value: unknown): Record<string, unknown> | undefined =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+
+/** Ferretry's own channel: a record the harness writes as meta but that carries a person's or the daemon's words. */
+const fromFerretryChannel = (origin: unknown): boolean => {
+  const { kind, server } = object(origin) ?? {};
+  return kind === 'channel' && server === 'ferretry';
+};
+
+/** The text pieces of a message body: a string, or each `text` block of a block list (a tool result or image has none). */
+function textsOf(content: unknown): readonly string[] {
+  const parts = Array.isArray(content) ? content : [content];
+  return parts.flatMap((part: unknown) => {
+    const text = typeof part === 'string' ? part : object(part)?.type === 'text' ? object(part)?.text : undefined;
+    return typeof text === 'string' && text.trim() !== '' ? [text] : [];
+  });
 }
 
 /**
- * The turn numbers a conversation's PERSON records point at: a record the harness wrote as the user whose whole text is the
+ * The words of one record that is a PERSON DELIVERY, else nothing: the same classification Claude Code's own fork cut uses
+ * to count a turn (`startsTurn` in the claude-code harness's `fork.ts`). That function lives in a plugin Ferrets cannot
+ * import, so the rule is spelled here and pinned to the real cut by claude-code's `claude-harness-fork.test.ts` (a record
+ * the cut does not count as a turn must point at nothing here). A record counts when it is a queued prompt drained from a
+ * person's or Ferretry's channel, or a `user` record that the harness did NOT write: not a compaction summary, and not
+ * `isMeta`, `isVisibleInTranscriptOnly` or an `origin` other than `human` (a skill body, a task notification, a hook's
+ * text) — except Ferretry's own channel, which is meta in form and a message in substance.
+ */
+function deliveredTexts(record: unknown): readonly string[] {
+  const one = object(record);
+  if (one === undefined) return [];
+  if (one.type === 'attachment') {
+    const queued = object(one.attachment);
+    const origin = object(queued?.origin);
+    return queued?.type === 'queued_command' &&
+      queued.commandMode === 'prompt' &&
+      (origin?.kind === 'human' || fromFerretryChannel(origin))
+      ? textsOf(queued.prompt)
+      : [];
+  }
+  if (one.type !== 'user' || one.isCompactSummary === true) return [];
+  const kind = object(one.origin)?.kind;
+  if (
+    !fromFerretryChannel(one.origin) &&
+    (one.isMeta === true ||
+      one.isVisibleInTranscriptOnly === true ||
+      (typeof kind === 'string' && kind !== '' && kind !== 'human'))
+  )
+    return [];
+  return textsOf(object(one.message)?.content);
+}
+
+/**
+ * The turn numbers a conversation's PERSON records point at: a person-delivery record (see {@link deliveredTexts}) whose whole text is the
  * pointer line the daemon types for a delivered turn, whichever ferret's folder it names. Free text is never scanned: a
  * filename inside an answer, a tool result or a sentence the person typed points at nothing, so only a delivery the fork
  * really retains makes its document travel.
@@ -84,7 +114,7 @@ export function pointedTurns(conversation: Uint8Array): ReadonlySet<number> {
     } catch {
       continue;
     }
-    for (const text of personTexts(record)) {
+    for (const text of deliveredTexts(record)) {
       const turn = pointedTurn(text);
       if (turn !== undefined) turns.add(turn);
     }
