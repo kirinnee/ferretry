@@ -264,8 +264,7 @@ test.each(['registry', 'provider', 'board'] as const)(
     expect(await second.open()).toEqual([successor!]);
     expect((await w.service.dismiss(successor!.ferret, successor!.id, { kind: 'human' })).ok).toBe(true);
     expect((await w.restart().call()).ok).toBe(false);
-    const [recovery] = await second.open();
-    await second.asks.ownerDismiss(recovery!);
+    expect(await second.open()).toEqual([]);
     expect((await w.restart().call()).ok).toBe(false);
     expect(await second.open()).toEqual([]);
     expect(w.lines()).toHaveLength(0);
@@ -437,15 +436,132 @@ test.each(['none', 'before', 'after'] as const)(
     await w.approve(original!);
     const second = w.restart();
     const results = await Promise.all([second.call(), second.call(), second.call()]);
-    const allowed = interrupt === 'none' ? 1 : 0;
-    expect(results.filter(result => result.ok)).toHaveLength(allowed);
-    expect(w.submissions()).toBe(allowed);
-    expect(w.lines()).toHaveLength(allowed);
-    if (interrupt !== 'none') {
-      const [recovery] = await second.open();
-      await second.asks.ownerDismiss(recovery!);
-      expect((await w.restart().call()).ok).toBe(false);
-      expect(w.lines()).toHaveLength(0);
-    }
+    expect(results.filter(result => result.ok)).toHaveLength(1);
+    expect(w.submissions()).toBe(1);
+    expect(w.lines()).toHaveLength(1);
+    const remaining = await second.asks.open({ source: 'create-spend' as SourceKey });
+    expect(remaining.every(ask => ask.kind === 'permission')).toBe(true);
   },
 );
+
+test('PROBE A: one whole-board blip on the single home, owner then approves original -> should spend once', async () => {
+  const w = world();
+  const first = w.restart();
+  expect((await first.call()).ok).toBe(false);
+  const [original] = await first.open();
+  expect(original!.ferret).toBe('lead');
+  w.fail('board');
+  expect((await w.restart().call()).ok).toBe(false);
+  w.fail('none');
+  expect((await w.approve(original!)).ok).toBe(true);
+  const r = w.restart();
+  const results = await Promise.all([r.call(), r.call(), r.call()]);
+  expect(results.filter(result => result.ok)).toHaveLength(1);
+  expect(w.submissions()).toBe(1);
+});
+
+test('PROBE B: one registry blip on the single home, owner approves -> should spend once', async () => {
+  const w = world();
+  const first = w.restart();
+  await first.call();
+  const [original] = await first.open();
+  w.fail('registry');
+  expect((await w.restart().call()).ok).toBe(false);
+  w.fail('none');
+  expect((await w.approve(original!)).ok).toBe(true);
+  const r = w.restart();
+  const results = await Promise.all([r.call(), r.call(), r.call()]);
+  expect(results.filter(result => result.ok)).toHaveLength(1);
+  expect(w.submissions()).toBe(1);
+});
+
+test('PROBE C: a provider blip before authoritative home removal still renews once', async () => {
+  const w = world();
+  const first = w.restart();
+  await first.call();
+  w.fail('provider');
+  expect((await w.restart().call()).ok).toBe(false);
+  w.fail('none');
+  w.sessions.delete('lead');
+  const r = w.restart();
+  await Promise.all([r.call(), r.call()]);
+  expect(w.submissions()).toBe(0);
+  const permissions = (await r.asks.open({ source: 'create-spend' as SourceKey })).filter(
+    ask => ask.kind === 'permission',
+  );
+  expect(permissions).toHaveLength(1);
+  const fresh = permissions[0]!;
+  expect(fresh.ferret).toBe('other');
+  expect((await w.approve({ ferret: fresh.ferret!, id: fresh.id })).ok).toBe(true);
+  const restarted = w.restart();
+  const results = await Promise.all([restarted.call(), restarted.call(), restarted.call()]);
+  expect(results.filter(result => result.ok)).toHaveLength(1);
+  expect(w.lines()).toHaveLength(1);
+});
+
+test.each(['dismiss', 'resolve'] as const)(
+  'interrupted recovery adopts the owner’s %s before a late original approval',
+  async action => {
+    const w = world();
+    const first = w.restart();
+    await first.call();
+    const [original] = await first.open();
+    w.sessions.get('child')!.parent = 'other';
+    w.fail('old-board');
+    await w.restart('after').call();
+    const [recovery] = await first.open();
+    expect(recovery!.ferret).toBe('other');
+    expect((await w.service[action](recovery!.ferret, recovery!.id, { kind: 'human' })).ok).toBe(true);
+    w.fail('none');
+    await w.approve(original!);
+    const restarted = w.restart();
+    const results = await Promise.all([restarted.call(), restarted.call(), restarted.call()]);
+    expect(results.every(result => !result.ok && result.answer.text.includes('declined'))).toBe(true);
+    expect(w.submissions()).toBe(0);
+    expect(w.lines()).toHaveLength(0);
+    expect(await restarted.open()).toEqual([]);
+  },
+);
+
+test('UNKNOWN recovery cannot infer absence from a board with parse errors', async () => {
+  const w = world();
+  const first = w.restart();
+  await first.call();
+  const [original] = await first.open();
+  w.fail('board');
+  await w.restart().call();
+  w.fail('none');
+  await w.approve(original!);
+  const restarted = w.restart();
+  const snapshots = restarted.asks.snapshots;
+  restarted.asks.snapshots = async filter => (await snapshots(filter)).map(board => ({ ...board, parseErrors: 1 }));
+  expect((await restarted.call()).ok).toBe(false);
+  expect(w.submissions()).toBe(0);
+  expect(w.lines()).toHaveLength(0);
+  expect(await restarted.open()).toEqual([]);
+  restarted.asks.snapshots = snapshots;
+  expect((await restarted.call()).ok).toBe(true);
+  expect(w.lines()).toHaveLength(1);
+});
+
+test('an interrupted recovery cancellation survives removal of its home before the receipt is bound', async () => {
+  const w = world();
+  const first = w.restart();
+  await first.call();
+  const [original] = await first.open();
+  w.sessions.get('child')!.parent = 'other';
+  w.fail('old-board');
+  await w.restart('after').call();
+  const [recovery] = await first.open();
+  expect((await w.service.resolve(recovery!.ferret, recovery!.id, { kind: 'human' })).ok).toBe(true);
+  w.sessions.delete('other');
+  w.sessions.get('child')!.parent = 'lead';
+  w.fail('none');
+  expect((await w.service.list('other')).ok).toBe(false);
+  expect((await w.service.list('other', { kind: 'daemon', cause: 'system' })).ok).toBe(true);
+  await w.approve(original!);
+  const restarted = w.restart();
+  await Promise.all([restarted.call(), restarted.call(), restarted.call()]);
+  expect(w.submissions()).toBe(0);
+  expect(w.lines()).toHaveLength(0);
+});

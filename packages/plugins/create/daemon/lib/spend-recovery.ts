@@ -3,10 +3,36 @@ import {
   EntryIdSchema,
   type AskDraft,
   type AskRef,
+  type AskId,
   type AskSummary,
 } from '@ferretry/core-asks/contract';
 import type { SpendDecision } from '../../contract/index.ts';
 import type { Approval, SpendAsks } from './spend.ts';
+
+const recoveryEntry = (record: SpendDecision) => EntryIdSchema.parse(`${record.entry}-r${record.attempt}-cancel`);
+
+/** A missing raise receipt is UNKNOWN. Reconcile the entry before raising again or accepting an approval. */
+export async function bindRecovery(
+  asks: SpendAsks,
+  draft: AskDraft,
+  record: SpendDecision,
+  remember: (record: SpendDecision) => Promise<void>,
+): Promise<SpendDecision> {
+  if (record.recovery?.ask !== undefined && record.recovery.interrupted !== true) return record;
+  const boards = await asks.snapshots({ complete: true });
+  if (boards.some(board => board.parseErrors !== 0)) throw new Error('the recovery boards could not be fully read');
+  const sourceRef = `standing:${draft.source}:${recoveryEntry(record)}`;
+  // A closed task wins over an open duplicate left by an older interrupted recovery implementation.
+  const matches = boards.flatMap(board =>
+    [...board.resolved, ...board.items]
+      .filter(item => item.sourceRef === sourceRef)
+      .map(item => ({ ref: { ferret: board.sessionId, id: item.id as AskId }, closed: 'resolvedBy' in item })),
+  );
+  const ref = (matches.find(item => item.closed) ?? matches[0])?.ref;
+  const bound = { ...record, recovery: ref === undefined ? undefined : { ask: ref } };
+  await remember(bound);
+  return bound;
+}
 
 /** Undefined means confirmed absence; unavailable reads never authorize renewal or spending. */
 export async function readApproval(asks: SpendAsks, ref: AskRef): Promise<AskSummary | undefined | 'unavailable'> {
@@ -37,7 +63,7 @@ export async function recoveryState(
   return item === 'unavailable' ? item : item?.state === 'open' ? 'open' : 'cancelled';
 }
 
-/** Journal first. An interrupted raise must offer cancellation again, never lose a possible earlier dismissal. */
+/** Journal first; a lost receipt is reconciled from complete boards on the next retry. */
 export async function showRecovery(
   asks: SpendAsks,
   draft: AskDraft,
@@ -45,14 +71,13 @@ export async function showRecovery(
   remember: (record: SpendDecision) => Promise<void>,
 ): Promise<Approval> {
   let ref = record.recovery?.ask;
-  const interrupted = record.recovery !== undefined && (ref === undefined || record.recovery.interrupted === true);
   if (ref === undefined) {
     const original = record.ask ?? record.predecessor!;
     await remember({ ...record, recovery: {} });
     ref = await asks.standing({
       ...draft,
       kind: 'task',
-      entry: EntryIdSchema.parse(`${record.entry}-r${record.attempt}-cancel`),
+      entry: recoveryEntry(record),
       subject: 'Paid call blocked — mark done to cancel',
       why: `The paid call for ${record.ferret} is blocked because its original approval (${original.ferret}/${original.id}) could not be checked. Nothing was sent or reserved.`,
       howToResolve: 'Mark this recovery ask done to cancel this exact paid call. It cannot approve spending.',
@@ -60,11 +85,11 @@ export async function showRecovery(
     });
     await remember({
       ...record,
-      recovery: { ask: ref, ...(interrupted ? { interrupted: true } : {}) },
+      recovery: { ask: ref },
     });
   }
   return {
     kind: 'unavailable',
-    sentence: `could not check the owner’s approval; nothing was sent or reserved. The owner can cancel with fy ask answer ${ref.ferret}/${ref.id} --done. ${interrupted ? 'Recovery was interrupted, so cancel this call and change the request to ask afresh' : 'Or retry the same request'}`,
+    sentence: `could not check the owner’s approval; nothing was sent or reserved. The owner can cancel with fy ask answer ${ref.ferret}/${ref.id} --done. Or retry the same request`,
   };
 }

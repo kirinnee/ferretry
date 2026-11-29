@@ -386,7 +386,14 @@ export function asksPort(
         }
         return [listed.value];
       }
-      return await everyBoard((_ferret, board) => [board]);
+      if (filter.complete !== true) return await everyBoard((_ferret, board) => [board]);
+      const out: AgendaSnapshot[] = [];
+      for (const ferret of await boards.ferrets()) {
+        const listed = await agenda.list(ferret, PORT_ACTOR);
+        if (listed.ok) out.push(listed.value);
+        else throw new AskOwnerActionError(listed.error.code, listed.error.message);
+      }
+      return out;
     },
     ownerAction: async input => {
       const action = AskOwnerActionSchema.parse(input);

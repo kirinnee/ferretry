@@ -25,7 +25,7 @@ import {
   type SpendTool,
   usdWords,
 } from '../../contract/index.ts';
-import { readApproval, recoveryState, showRecovery } from './spend-recovery.ts';
+import { bindRecovery, readApproval, recoveryState, showRecovery } from './spend-recovery.ts';
 
 const MICRO = 1_000_000;
 
@@ -184,7 +184,7 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
       decisions.set(key, record);
     };
     // Cancellation wins over a late approval, including after restart and across successor generations.
-    for (const record of decisions.values()) {
+    for (let record of decisions.values()) {
       if (
         record.ferret !== details.ferret ||
         !record.entry.startsWith(prefix) ||
@@ -192,10 +192,12 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
         record.decision === 'declined'
       )
         continue;
+      record = await bindRecovery(asks, draft, record, remember);
+      if (record.recovery === undefined) continue;
       let state = await recoveryState(asks, record);
       // Retire the cancel action BEFORE learning/consuming an approval. A failed close cannot leave
       // a misleading "nothing spent" action open after money is risked; human cancellation still wins.
-      if (state === 'open' && record.recovery.interrupted !== true) {
+      if (state === 'open') {
         const original = await readApproval(asks, record.ask ?? record.predecessor!);
         if (original !== 'unavailable' && original?.state === 'answered') {
           await asks.close(record.recovery.ask!, 'superseded');
@@ -206,8 +208,7 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
         await remember({ ...record, recovery: undefined });
         continue;
       }
-      if (state === 'unavailable' || state === 'unbound' || (state === 'open' && record.recovery.interrupted === true))
-        return await showRecovery(asks, draft, record, remember);
+      if (state === 'unavailable' || state === 'unbound') return await showRecovery(asks, draft, record, remember);
       if (state === 'cancelled')
         await remember({ ...record, ask: record.ask ?? record.predecessor, decision: 'declined' });
     }

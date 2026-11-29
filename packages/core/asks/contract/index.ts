@@ -358,8 +358,9 @@ export interface AsksApi {
    * All boards, or one board (including an empty one); open and parked items are complete.
    * A filtered read throws AskOwnerActionError('owner-removed') only after authoritative registry removal.
    * Other failures and missing snapshots carry no proof of removal.
+   * `complete` refuses a partial all-board read and includes retained boards of authoritatively removed owners.
    */
-  snapshots(filter?: { readonly ferret?: string }): Promise<readonly AgendaSnapshot[]>;
+  snapshots(filter?: { readonly ferret?: string; readonly complete?: boolean }): Promise<readonly AgendaSnapshot[]>;
   /** Apply a machine-board owner verb with the owner as actor. Ferret-board answers still use Asks' own route. */
   ownerAction(action: AskOwnerAction): Promise<AgendaSnapshot>;
   /**

@@ -270,7 +270,13 @@ export class AgendaService {
     if (sessionId === MACHINE_AGENDA_ID && this.machine !== undefined && actor?.kind === 'daemon')
       return { ok: true, value: await this.machine.list() };
     const unauthorized = await this.authorize(sessionId);
-    if (unauthorized !== null) return { ok: false, error: unauthorized };
+    // Recovery must see a retained cancellation after its owner is removed. Only an internal daemon read
+    // may inspect that ledger, and only after authoritative removal; routes and all writes stay confined.
+    if (
+      unauthorized !== null &&
+      !(actor?.kind === 'daemon' && unauthorized.code === 'not-found' && (await this.missing(sessionId)))
+    )
+      return { ok: false, error: unauthorized };
     const current = await this.read(sessionId);
     return {
       ok: true,
