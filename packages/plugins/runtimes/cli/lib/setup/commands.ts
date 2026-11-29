@@ -50,14 +50,15 @@ export function renderHarnessScan(scan: HarnessScan): string {
 const signedIn = (scan: HarnessScan): boolean =>
   scan.account.state === 'signed-in' || scan.account.state === 'refresh-due';
 
-/** A tool that is not installed, with the command that would install it. */
+/** A tool that is not installed, with the command that would install it (or, when none is known, what to install). */
 function renderMissingTool(tool: SetupScan['tools'][number]): string | undefined {
   if (tool.installed) return undefined;
-  const how =
-    tool.install.kind === 'runnable'
-      ? `install it with: ${tool.install.command}`
-      : `${tool.install.reason.replace(/([^.!?])$/u, '$1.')} Install it by hand with: ${tool.install.manualCommand}`;
-  return `${tool.label} is not installed; ${how}`;
+  const { install } = tool;
+  if (install.kind === 'runnable') return `${tool.label} is not installed; install it with: ${install.command}`;
+  const reason = install.reason.replace(/([^.!?])$/u, '$1.');
+  return install.manualCommand === undefined
+    ? `${tool.label} is not installed. ${reason}`
+    : `${tool.label} is not installed; ${reason} Install it by hand with: ${install.manualCommand}`;
 }
 
 /** The whole scan as words: each tool found, what is missing, the notes, and whether an import may go ahead now. */

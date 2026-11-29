@@ -118,6 +118,29 @@ describe('renderScan', () => {
     should(text).equal('Codex is not installed; install npm first. Install it by hand with: codex');
   });
 
+  it('should say a tool with no known install step once, with no command to type', () => {
+    const text = renderScan(
+      scan({
+        tools: [
+          {
+            harness: 'antigravity',
+            label: 'Antigravity',
+            installed: false,
+            install: {
+              kind: 'no-package-manager',
+              reason: 'Ferretry has no install step for Antigravity: install its CLI so `agy` is on PATH.',
+            },
+          },
+        ],
+        harnesses: [],
+        runtimes: [],
+      }),
+    );
+    should(text).equal(
+      'Antigravity is not installed. Ferretry has no install step for Antigravity: install its CLI so `agy` is on PATH.',
+    );
+  });
+
   it('should say what changed since the last import, what is a duplicate, and why an import is not possible', () => {
     const text = renderScan(
       scan({

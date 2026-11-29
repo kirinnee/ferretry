@@ -157,7 +157,10 @@ export class SkillLinks {
     const store = inside(this.#store, real);
     const lower = (home ?? store ?? '').toLowerCase();
     for (const folder of PRIVATE_BELOW_HOME) {
-      if (touches(join(this.options.userHome, folder), real) || `/${lower}/`.includes(`/${folder}/`)) {
+      if (
+        touches(join(this.options.userHome, folder).toLowerCase(), real.toLowerCase()) ||
+        `/${lower}/`.includes(`/${folder}/`)
+      ) {
         return `it leads into or contains a private folder (~/${folder})`;
       }
     }
@@ -190,11 +193,10 @@ export class SkillLinks {
     const refusal = this.#judge(canonical);
     if (refusal !== undefined) throw new Error(refusal);
     if (inside(this.#store, real) === undefined) return;
-    // Include the store item (the kernel anchor excludes the anchor itself), every directory, and the final file.
-    const item = join(this.#store, relative(this.#store, real).split(sep)[0] ?? '');
-    const parts = relative(item, absolute).split(sep).filter(Boolean);
+    // Include the store itself, its item, every directory, and the final file.
+    const parts = relative(this.#store, absolute).split(sep).filter(Boolean);
     const wide = this.roots.root('harness-home', { subfolder: '/' });
-    let current = item;
+    let current = this.#store;
     for (let index = 0; index <= parts.length; index += 1) {
       const name = wide.resolve(current);
       const info = name.ok ? await wide.lstat(name.value) : undefined;

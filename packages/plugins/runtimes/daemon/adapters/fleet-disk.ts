@@ -446,7 +446,8 @@ export class FleetDisk {
           const real = await this.#judgeReal(root, file.value, path);
           if (real === undefined) throw new SourceChangedError(path);
           await check(path);
-          const bytes = await this.#readJudged(root, file.value, path, real, MAX_COPIED_FILE_BYTES);
+          const bytes = await this.#readJudged(root, file.value, path, real, MAX_COPIED_FILE_BYTES + 1);
+          if (bytes.length > MAX_COPIED_FILE_BYTES) throw new Error('a skill file is too large to copy');
           await this.create(join(target, entry.name), bytes, entry.mode | 0o600);
         }
       }

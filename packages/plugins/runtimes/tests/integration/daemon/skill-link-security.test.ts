@@ -100,6 +100,15 @@ describe('linked skill security policy at scan and apply', () => {
     expect(scan?.problems.join('\n')).toContain('regular SKILL.md');
   });
 
+  it('refuses an ancestor of Library/Keychains even when the private directory is not there yet', async () => {
+    const world = await fleetWorld();
+    const real = join(world.person, 'Library');
+    await put(join(real, 'SKILL.md'));
+    const { links } = setup(world);
+    const followed = await links.follow(real);
+    expect(followed).toMatchObject({ ok: false, reason: expect.stringContaining('private folder') });
+  });
+
   it('refuses a private directory nested inside a skill before reading its ordinary files', async () => {
     const world = await fleetWorld();
     const real = join(world.person, 'checkout/skills/review');
@@ -239,7 +248,7 @@ describe('linked skill security policy at scan and apply', () => {
     await expect(disk.copyInto(real, join(world.fleet, 'assets/skills/whole'), 0o755)).rejects.toThrow(/outside/u);
   });
 
-  for (const entry of ['SKILL.md', 'scripts']) {
+  for (const entry of ['store', 'SKILL.md', 'scripts']) {
     it(`rechecks store ${entry} readability at apply`, async () => {
       const world = await fleetWorld();
       const store = join(world.parent, 'nix/store');
@@ -249,10 +258,24 @@ describe('linked skill security policy at scan and apply', () => {
       await link(world, real);
       const { claude, disk } = setup(world, undefined, store);
       expect((await claude())?.skills).toHaveLength(1);
-      await chmod(join(real, entry), entry === 'scripts' ? 0o700 : 0o600);
+      await chmod(entry === 'store' ? store : join(real, entry), entry === 'SKILL.md' ? 0o600 : 0o700);
       const destination = join(world.fleet, 'assets/skills/test');
       await mkdir(dirname(destination), { recursive: true });
       await expect(disk.copyInto(real, destination, 0o755)).rejects.toThrow(/not readable by everyone/u);
     });
   }
+
+  it('refuses an oversized followed file rather than silently truncating the copy', async () => {
+    const world = await fleetWorld();
+    const real = join(world.person, 'checkout/skills/review');
+    await put(join(real, 'SKILL.md'));
+    await writeFile(join(real, 'large.bin'), new Uint8Array(8 * 1024 * 1024 + 1));
+    await link(world, real);
+    const { claude, disk, files } = setup(world);
+    expect((await claude())?.skills).toHaveLength(1);
+    const destination = join(world.fleet, 'assets/skills/test');
+    await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
+    await expect(disk.copyInto(real, destination, 0o755)).rejects.toThrow(/too large/u);
+    expect(await files.lstat(destination)).toBeUndefined();
+  });
 });

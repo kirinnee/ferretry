@@ -357,7 +357,11 @@ function handle({ id, method, params }) {
     case 'startScreencast':
       // A real worker refuses a viewport it cannot capture.
       if (!params?.width || !params?.height) reply(id, false, 'invalid screencast viewport');
-      else reply(id, true, {});
+      else {
+        reply(id, true, {});
+        // Chrome's own first frame of a cast, and the only one a page that is not moving ever sends.
+        if (endpoint === 'frame-on-start') emit(frame());
+      }
       return;
     case 'ackFrame':
       acknowledged.push(params.ackId);

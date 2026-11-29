@@ -117,7 +117,7 @@ export async function installTools(
       deps.out.report(`${tool.label} will be installed with: ${tool.install.command}`);
     else
       deps.out.warn(
-        `${tool.label} cannot be installed from here: ${tool.install.reason}\n  Run it yourself: ${tool.install.manualCommand}`,
+        `${tool.label} cannot be installed from here: ${tool.install.reason}${tool.install.manualCommand === undefined ? '' : `\n  Run it yourself: ${tool.install.manualCommand}`}`,
       );
   }
   if (runnable.length < missing.length) deps.out.setExitCode(1);
