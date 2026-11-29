@@ -1424,6 +1424,14 @@ A home the fleet places outside its own folder (an operator's own folder, a home
 | A file inside a skill folder | never followed (a link is listed as a link, unreadable) | never followed                                                                                                               | never followed                                              |
 | The three documents          | followed, read                                          | **followed**, read (a regular file, a second name only in a proven-immutable store, at most 16 MiB, parsing as the document) | refused in one sentence naming the link; to nothing: absent |
 
+**The first-run import** (Runtimes' scan of `~/.claude/skills`, a different reader) follows a skill link, or a skills folder that
+is a link, only where a real folder at that place would have been read: its real path is inside a Nix store item, or strictly
+inside the person's home, and not under any harness home, `~/.ssh`, `~/.gnupg`, a keyring or a cloud-credential folder,
+Ferretry's own folder or a sign-in file name. The scan records the real folder as the source and the import copies it (never
+a bind); every refusal is one sentence naming why, and the setup header counts the skills that did not sync. A skill whose
+files are all links is refused, and one that also holds real files is imported with the linked files named as left out.
+Known gap: no owner-uid check (the kernel's `RootStat` has no uid), so a link is exactly as trusted as an in-home folder.
+
 Against the readers of the same homes before, reader by reader:
 
 - **Skills list.** What `skills()` lists is a **superset** of the machine skill inventory of such a home in what it lists

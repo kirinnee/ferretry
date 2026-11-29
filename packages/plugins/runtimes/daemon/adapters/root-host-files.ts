@@ -8,7 +8,7 @@
  * that replaced the raw-path reads, so it must not be a way back to them.
  */
 import { isAbsolute, join, relative, sep } from 'node:path';
-import type { RootFileHandle, RootHandle, RootLstat, RootStat, RootsPort } from '@ferretry/kernel/contract';
+import type { FencedPath, RootFileHandle, RootHandle, RootLstat, RootStat, RootsPort } from '@ferretry/kernel/contract';
 import type { HostEntry, HostFiles } from './ports.ts';
 
 /** What serves one absolute path: a root and the path inside it, or the one file a `harnessFile` handle names. */
@@ -53,6 +53,10 @@ async function orAbsent<T>(target: Mounted, look: () => Promise<T | undefined>):
     throw error;
   }
 }
+
+/** What is at `at` in a root: a root's own base has no leaf to `lstat` (the kernel checked every hop to it), so it is `stat`ed. */
+const lookAt = async (target: Extract<Mounted, { kind: 'root' }>, at: FencedPath) =>
+  target.inside === '' ? await target.root.stat(at) : await target.root.lstat(at);
 
 export function rootHostFiles(mounts: HostMounts): HostFiles {
   const resolveIn = (root: RootHandle, inside: string, shown: string) => {
@@ -112,7 +116,7 @@ export function rootHostFiles(mounts: HostMounts): HostFiles {
       if (target.kind === 'file') throw new Error(`${path} is one file; its folder is not listable`);
       const at = resolveIn(target.root, target.inside, path);
       return await orAbsent(target, async () =>
-        (await target.root.lstat(at)) === undefined ? undefined : await target.root.list(at),
+        (await lookAt(target, at)) === undefined ? undefined : await target.root.list(at),
       );
     },
     entries: async path => {
@@ -120,7 +124,7 @@ export function rootHostFiles(mounts: HostMounts): HostFiles {
       if (target.kind === 'file') throw new Error(`${path} is one file; its folder is not listable`);
       const at = resolveIn(target.root, target.inside, path);
       return await orAbsent(target, async () =>
-        (await target.root.lstat(at)) === undefined
+        (await lookAt(target, at)) === undefined
           ? undefined
           : (await target.root.entries(at)).map(entry => ({
               name: entry.name,

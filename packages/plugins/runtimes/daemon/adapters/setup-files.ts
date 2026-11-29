@@ -222,6 +222,7 @@ export function fileFleetSetupDeps(options: FileFleetSetupOptions): FleetSetupSe
     return wrote;
   };
   const layout = catalog.layout;
+  const links = host.skillLinks;
   const scanner = new HostHarnessScanner({
     kits: () => catalog.kits?.(),
     files: host.files,
@@ -233,6 +234,7 @@ export function fileFleetSetupDeps(options: FileFleetSetupOptions): FleetSetupSe
     },
     logins: options.logins,
     maxDocumentBytes: MAX_HOST_DOCUMENT_BYTES,
+    ...(links === undefined ? {} : { followSkillLink: path => links.follow(path) }),
   });
   return {
     catalog,

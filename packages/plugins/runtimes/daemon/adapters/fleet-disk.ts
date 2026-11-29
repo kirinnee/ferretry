@@ -496,16 +496,18 @@ function scopedFleetFolder(roots: Pick<RootsPort, 'root'>, fleetDirectory: strin
 /**
  * The mounts that serve a SOURCE: the fleet's `assets/` tree (and only it: the rest of the fleet folder holds runtimes'
  * own homes and the credentials Ferretry keeps) through a root scoped to `assets/`, and each harness home as a
- * `harness-home` root scoped to that home. A link that leaves either folder is refused at its hop.
+ * `harness-home` root scoped to that home. A link that leaves either folder is refused at its hop. `followed` serves the
+ * real folders a skill link was approved to lead to (`skill-link.ts`), each through a root scoped to that folder.
  */
 export function sourceMounts(
   roots: Pick<RootsPort, 'root' | 'harnessFile'>,
   fleetDirectory: string,
   harnessHomes: readonly string[],
+  followed?: HostMounts,
 ): HostMounts {
   const assets = scopedFleetFolder(roots, fleetDirectory, 'assets');
   const homes = harnessMounts(roots, harnessHomes);
-  return path => assets(path) ?? homes(path);
+  return path => assets(path) ?? homes(path) ?? followed?.(path);
 }
 
 /**
