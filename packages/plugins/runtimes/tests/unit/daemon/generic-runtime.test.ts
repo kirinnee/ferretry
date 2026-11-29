@@ -73,6 +73,7 @@ async function fixture(
     allowWrite?: boolean;
     profile?: readonly string[];
     noInstall?: boolean;
+    binary?: string;
     noManagers?: boolean;
     invalidState?: object;
     files?: Readonly<Record<string, unknown>>;
@@ -94,7 +95,7 @@ async function fixture(
   };
   const spawns: string[] = [];
   const runtime: HarnessRuntimeDescriptor = {
-    binary: 'fourth',
+    binary: options.binary ?? 'fourth',
     ...(options.signIn === undefined ? {} : { signIn: options.signIn }),
     homeEnv: { FOURTH_HOME: '' },
     ...(options.noInstall ? {} : { install: { npm: ['install', '-g', 'fixture-fourth'] } }),
@@ -1015,4 +1016,20 @@ test('a refusal names the real cause: a built-in Claude Code and Codex profile, 
   });
   expect(absent.status).toBe(409);
   expect(JSON.stringify(absent.body)).toContain('Profile nowhere does not exist');
+});
+
+test('a configured binary path that is not there is named, and the fix is that path or the override, never PATH', async () => {
+  const unsupported = await fixture({ noInstall: true, binary: '/nonexistent/fourth' });
+  unsupported.installed(false);
+  const scan = await unsupported.host.request('GET', '/v1/runtimes/setup/scan');
+  expect(scan.json<{ tools: unknown[] }>().tools).toContainEqual({
+    harness: 'fourth',
+    label: 'Fourth',
+    installed: false,
+    install: {
+      kind: 'no-package-manager',
+      reason:
+        'Fourth is set to run /nonexistent/fourth, which is not there: fix that path or change the binary setting.',
+    },
+  });
 });
