@@ -244,4 +244,21 @@ describe('the next step of a login page', () => {
       });
     should(presses).eql([]);
   });
+
+  it('should reject malformed, credential-bearing and non-web destinations even when their declared host looks valid', async () => {
+    const { guide, presses } = recovery([edge(1, 'work')]);
+    for (const url of ['not a URL', 'https://someone@idp.example/authorize', 'https://foreign.example/authorize']) {
+      const button = { ...providerButton, url };
+      should(
+        await guide.next(ask('work', 'code.example', page('code.example', { login: true, buttons: [button] }))),
+      ).eql({ do: 'none' });
+    }
+    for (const url of [undefined, 'javascript:void(0)']) {
+      const entry = { selector: 'button', label: '[redacted]', url, auth: true, mentions: [0] };
+      should(
+        await guide.next(ask('work', 'code.example', page('idp.example', { chooser: true, buttons: [entry] }))),
+      ).eql({ do: 'none' });
+    }
+    should(presses).eql([]);
+  });
 });

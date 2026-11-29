@@ -102,6 +102,8 @@ export interface AgendaLedgerRepository {
  */
 export interface AgendaSessionDirectory {
   has(sessionId: string): Promise<boolean>;
+  /** Authoritative absence only; unavailable registry reads must never report removal. */
+  missing?(sessionId: string): Promise<boolean>;
 }
 
 /** Told only after a newly created item has durably committed. Total: implementations never reject. */
@@ -257,12 +259,24 @@ export class AgendaService {
     private readonly seen: AgendaSeenStore = NO_AGENDA_SEEN,
   ) {}
 
+  /** A missing board owner, confirmed by its registry rather than a failed board read. */
+  async missing(sessionId: string): Promise<boolean> {
+    if (sessionId === MACHINE_AGENDA_ID || invalidSession(sessionId) !== null) return false;
+    return (await this.sessions.missing?.(sessionId)) === true;
+  }
+
   async list(sessionId: string, actor?: AgendaActor): Promise<AgendaQueryResult<AgendaSnapshot>> {
     // The Warden reads a redirected machine home explicitly as the daemon. Session routes never supply this actor.
     if (sessionId === MACHINE_AGENDA_ID && this.machine !== undefined && actor?.kind === 'daemon')
       return { ok: true, value: await this.machine.list() };
     const unauthorized = await this.authorize(sessionId);
-    if (unauthorized !== null) return { ok: false, error: unauthorized };
+    // Recovery must see a retained cancellation after its owner is removed. Only an internal daemon read
+    // may inspect that ledger, and only after authoritative removal; routes and all writes stay confined.
+    if (
+      unauthorized !== null &&
+      !(actor?.kind === 'daemon' && unauthorized.code === 'not-found' && (await this.missing(sessionId)))
+    )
+      return { ok: false, error: unauthorized };
     const current = await this.read(sessionId);
     return {
       ok: true,
