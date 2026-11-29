@@ -1413,21 +1413,34 @@ command says so at the moment somebody might be tempted to do that instead.
   `filesystem.configure` (which registering already needs) is the only gate on that choice. Registering `/` or `/home`
   does **not** widen it: those are outside the home, so the three file routes refuse a use-only device with the
   outside-home gate's `403` (the file routes never answer a partial index for a refused caller).
-- **The repository worktree list (`GET /v1/worktrees/repo?commonDir=`) is `filesystem.configure`**, at the `operator` minimum, `caller: any`,
-  `noStore`, audit skipped (a read lists nothing it did not already hold). It names an authorized repository by its git
-  common directory and answers the paths, branches, heads and ferret ids of every worktree Git lists for it, so it maps the
-  disk the way an outside-home folder read does and asks the same axis: a use-only or `--limited` device is refused, and a
-  remote device needs the passkey step-up. The absolute common directory must be inside the managed root or a ferret's
-  folder, without a symlink escape or redirected `commondir`. A REGISTERED project is asked about as `?project=<id>`
-  instead (never together with `commonDir`): the daemon looks the id up in its own project registry (Projects, through
-  `launch.roots`) and reads only the folders that record names (the project folder, its common directory and the main
-  checkout beside it) through the read-only `imports` root; an unknown id is `422`, a path nobody registered stays
-  refused, and the caller never names a directory for it. Its device/inode identity is held before Git reads it;
-  Git must also prove it is a common directory (`422 invalid_common_directory` otherwise, a missing query `400`).
-  Each checkout's metadata must belong to that same repository before inspection or a managed label. At most 500 rows.
-  A row whose folder this daemon may not reach (outside
-  every ferret's folder and the managed root) is still listed with Git's own facts and `live.undetermined` saying so.
-  The owner's `fy` with the admin token over loopback is ungoverned, as everywhere.
+- **The repository worktree list (`GET /v1/worktrees/repo`) declares `filesystem.use`**, at the `operator` minimum,
+  `caller: any`, `noStore`, audit skipped. Only a proved paired device gets the passkey-free projection: reachable
+  checkouts inside registered project roots that are themselves inside the owner's home, by real path as well as name.
+  The project folder and common directory must also lie inside those roots. Registering `/` or `/home` does not authorize
+  use-level disk mapping. An unavailable path or registry proves nothing; an unresolved registered root excludes only
+  that root, leaving healthy projects readable. All three selectors (`?project=<id>`,
+  `?moveProject=<id>&commonDir=`, `?commonDir=`) obey the same scope; the project forms resolve the registry before reaching
+  the disk. Unknown projects are `422`; missing or conflicting selectors are `400`.
+  Outside or unreachable rows are omitted BEFORE inspection, occupancy and counts, including their branch/head facts;
+  `total` and `truncated` describe only authorized rows. The projection supplies no move offers (those probe and expose
+  destination paths), never reconciles an interrupted move and never writes the registry or repairs Git metadata.
+  Tracked, non-main scoped checkouts retain the app's Move control. Pressing it explicitly requests this repository's
+  `full=1` view through the existing passkey flow before showing the daemon's reviewed destination; applying the move
+  remains a separate configure POST. A refusal leaves the scoped rows visible.
+  **A full listing (`full=1`), a repository outside this scope, or any credential other than a paired device requires
+  `filesystem.configure`**. A governed caller must atomically claim a live step-up before any external read; two admitted
+  requests cannot reuse a single zero-window proof. Remote admin credentials have no device proof and remain refused.
+  An ordinary paired-device read always stays on the safe projection without being prompted and never spends a held proof,
+  even when the device holds configure and a live step-up; requesting the full view requires explicit `full=1`.
+  A full project GET **can write**: it reconciles durable move intents, updates the registry and may run `git worktree repair`,
+  then supplies move offers. Full output can retain unreachable rows with Git's facts and `live.undetermined`.
+  Refusal wording describes the full/external read and recovery; missing governance is `503 repo_list_gate_unavailable`.
+  All existing pinned-directory, repository-membership, symlink and redirected-`commondir` defenses still apply. Git proves
+  the common directory before listing; each included checkout proves membership before inspection. The request scope
+  is checked before opening each checkout's `.git` or pointed-to metadata directory, before Git starts, and again on
+  reinspection; the host's broader filesystem roots do not substitute for that check. At most 500 rows.
+  The owner's `fy` with its admin token over loopback is ungoverned and retains the full list and recovery. Every worktree
+  WRITE (`POST /v1/worktrees`, `…/adopt`, `…/move`, `…/remove`) stays `filesystem.configure`.
 - **Tidy worktree verdicts (`GET /v1/tidy/worktrees/:project`) also ask `filesystem.configure`** because they expose
   the repository worktree list above, including paths outside the project folder. The read changes no registry or
   checkout and fetches no Git refs. `POST …/remove` and `POST …/clean-merged` are `filesystem.configure`, operator,

@@ -22,14 +22,14 @@ export default fragment({
       guard: { none: 'answers the adopted checkout and its removal verdict, no file contents' },
     }),
     // Managed worktrees (today's `mounts/worktrees.ts`); the removal check is a deeper literal than the collection.
-    // The whole repository, hand-made worktrees included: the caller names ANY repository's common directory, so this maps
-    // the disk the way an outside-home folder read does, and asks the same axis (docs/grants.md).
+    // A paired device's use projection contains reachable checkouts under registered projects inside the owner's home.
+    // Full output, move offers and recovery require configure in the handler (`mounts/repo-list-gate.ts`).
     route('GET /v1/worktrees/repo', {
       minimum: 'operator',
       caller: 'any',
-      capability: { capability: CAPABILITIES.filesystem, axis: 'configure' },
+      capability: { capability: CAPABILITIES.filesystem, axis: 'use' },
       noStore: true,
-      audit: { skip: 'a repository worktree list records nothing, as the managed list does not' },
+      audit: { skip: 'the use projection is read-only; configure-authorized recovery retains its durable move intent' },
       guard: { none: 'worktree paths, branches, heads and ferret ids of one repository, no file contents' },
     }),
     // R-0211

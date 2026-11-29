@@ -82,6 +82,25 @@ const STATES: readonly {
   check: (page: Page) => Promise<void>;
 }[] = [
   {
+    name: 'scoped-move',
+    query: 'worktrees=move-scoped',
+    waitFor: '[data-project-worktree-move]',
+    check: async page => {
+      expect(await page.locator('[data-project-worktree-move]').count()).toBe(1);
+    },
+  },
+  {
+    name: 'scoped-move-sheet',
+    query: 'worktrees=move-scoped',
+    waitFor: '[data-project-worktree-move-sheet]',
+    act: async page => {
+      await page.locator('[data-project-worktree-move]').click();
+    },
+    check: async page => {
+      expect(await page.locator('[role="dialog"]').innerText()).toContain('Move this worktree?');
+    },
+  },
+  {
     name: 'move-row',
     query: 'repos=2&worktrees=move',
     waitFor: '[data-project-worktree-move]',
@@ -184,14 +203,15 @@ for (const look of LOOKS)
               await state.act?.(page);
               await page.waitForSelector(state.waitFor);
               await page.waitForTimeout(400);
-              if (state.name !== 'move-sheet') await page.locator('[data-project-worktrees]').scrollIntoViewIfNeeded();
+              if (!state.name.endsWith('move-sheet'))
+                await page.locator('[data-project-worktrees]').scrollIntoViewIfNeeded();
               if (shotsDir !== '') {
                 await page.screenshot({
                   path: join(shotsDir, `${look.style}-${viewport.name}-${scheme}-${state.name}.png`),
                   fullPage: true,
                 });
                 await page
-                  .locator(state.name === 'move-sheet' ? '[role="dialog"]' : '[data-project-worktrees]')
+                  .locator(state.name.endsWith('move-sheet') ? '[role="dialog"]' : '[data-project-worktrees]')
                   .screenshot({
                     path: join(shotsDir, `${look.style}-${viewport.name}-${scheme}-${state.name}-panel.png`),
                   });
