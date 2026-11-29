@@ -38,10 +38,10 @@ import {
   scannedMcpServers,
 } from '../lib/account/import.ts';
 import { ownedSkillEntriesOf } from '../lib/assets.ts';
-import { harnessKeyOfKind, supportedKinds, UnsupportedHarnessError } from '../lib/harness-kind.ts';
+import { harnessKeyOfKind, hostFolderOf, supportedKinds, UnsupportedHarnessError } from '../lib/harness-kind.ts';
 import type { HarnessKind } from '../lib/manifest.ts';
 import type { HostEntry, HostFiles } from './ports.ts';
-import type { SkillLink } from './skill-link.ts';
+import type { SkillFollowOptions, SkillLink } from './skill-link.ts';
 
 /** Resolving a bare command name on this machine's `PATH`. The daemon's one harness locator. */
 interface HostCommandResolver {
@@ -68,7 +68,7 @@ export interface HostHarnessScanDeps {
    * Follows a skill (or skills folder) that is a link, only where a real folder there would have been read; `files`
    * serves the real folder it approves. Without it a link is refused, as it always was.
    */
-  readonly followSkillLink?: (path: string) => Promise<SkillLink>;
+  readonly followSkillLink?: (path: string, context?: SkillFollowOptions) => Promise<SkillLink>;
 }
 
 const LINK_REFUSED = 'symbolic links are not readable setup paths';
@@ -89,6 +89,7 @@ export class HostHarnessScanner {
   readonly #maxSkillFiles: number;
   /** Each skill folder's last digest, held with the listing marks it was taken under (see {@link #digest}). */
   readonly #digests = new Map<string, { readonly fingerprint: string; readonly digest: Promise<string> }>();
+  #harnessHomes: readonly string[] = [];
 
   constructor(private readonly deps: HostHarnessScanDeps) {
     this.#maxSkillFiles = deps.maxSkillFiles ?? DEFAULT_MAX_SKILL_FILES;
@@ -101,6 +102,10 @@ export class HostHarnessScanner {
       const kit = kits?.get(harness);
       if (kit?.scanHost === undefined) throw new UnsupportedHarnessError(harness);
       return { harness, kit, scanHost: kit.scanHost.bind(kit) };
+    });
+    this.#harnessHomes = ready.map(({ harness, kit }) => {
+      const configured = kit.homeEnv === undefined ? undefined : this.deps.environment?.[kit.homeEnv]?.trim();
+      return configured || join(this.deps.userHome, hostFolderOf(harness));
     });
     return await Promise.all(
       ready.map(
@@ -292,7 +297,7 @@ export class HostHarnessScanner {
     directory: string,
   ): Promise<{ found: HostSkill[]; problems: string[] }> {
     try {
-      const top = await this.#reach(home, directory);
+      const top = await this.#reach(home, directory, true);
       // A file where the folder would be is no skills, as it always was.
       if (top.info?.kind !== 'directory') return { found: [], problems: [] };
       const found: HostSkill[] = [];
@@ -300,7 +305,7 @@ export class HostHarnessScanner {
       for (const item of [...((await this.deps.files.list(top.path)) ?? [])].toSorted()) {
         if (item.startsWith('.') || owned.includes(item)) continue;
         try {
-          const skill = await this.#reach(top.home, join(top.path, item));
+          const skill = await this.#reach(top.home, join(top.path, item), false, top.path !== directory);
           if (skill.info?.kind !== 'directory') continue;
           const source = skill.path;
           const digest = await this.#digest(skill.home, source, item, problems);
@@ -330,12 +335,15 @@ export class HostHarnessScanner {
   async #reach(
     home: string,
     path: string,
+    collection = false,
+    followedCollection = false,
   ): Promise<{ readonly path: string; readonly home: string; readonly info: HostEntry | undefined }> {
     try {
+      if (followedCollection) throw new Error(LINK_REFUSED);
       return { path, home, info: await this.#inspect(home, path) };
     } catch (error) {
       if (this.deps.followSkillLink === undefined || errorText(error) !== LINK_REFUSED) throw error;
-      const followed = await this.deps.followSkillLink(path);
+      const followed = await this.deps.followSkillLink(path, { collection, harnessHomes: this.#harnessHomes });
       if (!followed.ok) throw new Error(`a link: ${followed.reason}`);
       return { path: followed.real, home: followed.real, info: await this.#inspect(followed.real, followed.real) };
     }

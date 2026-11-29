@@ -1,42 +1,17 @@
 /**
- * A skill (or the skills folder) in a harness home that is a LINK, followed only where a real folder at the same
- * place would have been read. Home-manager lays skills out this way: `~/.claude/skills/x` is a link to a Nix store
- * item, or (out-of-store) to a real folder in the person's own checkout such as `~/.config/home-manager/skills/x`.
- *
- * A link is never more trusted than the folder it points to. It is followed when its REAL path (every hop resolved
- * by the kernel, never the spelling) is
- *
- *  - inside a Nix store item (`<store>/<32-char hash>-<name>`), or
- *  - strictly inside the person's home folder,
- *
- * and in both cases passes what a real in-home skill folder passes today:
- *
- *  - nothing inside Ferretry's own folder or a kernel-private place (the kernel root refuses it, `fenced`);
- *  - nothing under any harness home (a link from one harness into another's sign-in, or back into itself);
- *  - nothing under a private folder: `~/.ssh`, `~/.gnupg`, keyrings, the cloud-credential and token folders;
- *  - no sign-in file name on the real path, nor on any name inside (the scan and the copy refuse those at every depth);
- *  - it must lead to a FOLDER. A loop, a link to nothing and a `..` that escapes all fail the real-path step.
- *
- * The scan records `source = the real path`, so the copy takes exactly what was previewed; a retarget after the scan
- * is a different path, and the next scan judges it afresh (an apply scans again). The real folder is served through a
- * `harness-home` root scoped to THAT folder and anchored at the home (or store item), so a link inside it that leaves it,
- * or a folder on the way swapped for a link after it was approved, is `link_escape` on every call. Files are COPIED, never bound.
- *
- * Declared residual: the kernel does not report who owns a file, so "owned by the person" is not asked; "strictly inside
- * the person's home folder" and the private-folder list above stand in for it.
+ * Follow only skill-shaped directories in the home or Nix store. Every mounted descendant is judged again before
+ * traversal, hashing or copying; collections are browse-only and each child needs its own regular SKILL.md.
+ * The kernel fences FY_HOME/private identities, hard links and escapes from each scoped root. It has no hop view or
+ * atomic canonical-directory binding for harness-home: see docs/catalogs.md BG-033 for those declared limitations.
  */
 import { isAbsolute, join, relative, sep } from 'node:path';
 import type { RootHandle, RootsPort } from '@ferretry/kernel/contract';
 import { isSignInName } from '../lib/account/credentials.ts';
 import type { HostMounts } from './root-host-files.ts';
 
-/** Where Nix keeps its store; the one place a link is followed outside the home. Injected by tests only. */
 const NIX_STORE = '/nix/store';
-
-/** A store item's name: a 32-character Nix base32 hash, a dash, a name. */
 const STORE_ITEM = /^[0-9a-df-np-sv-z]{32}-[^/]+$/u;
-
-/** Folders of the person's home that hold credentials or keys, as paths below it (compared lower case). */
+/** Private names are refused at any depth, including copies of a credential directory inside a skill. */
 const PRIVATE_BELOW_HOME: readonly string[] = [
   '.ssh',
   '.gnupg',
@@ -48,35 +23,48 @@ const PRIVATE_BELOW_HOME: readonly string[] = [
   '.azure',
   '.kube',
   '.docker',
+  '.terraform.d',
+  '.oci',
+  '.cargo',
+  '.mozilla',
+  '.npmrc',
+  '.pypirc',
+  '.git-credentials',
   '.config/gcloud',
   '.config/gh',
+  '.config/doctl',
+  '.config/op',
+  '.config/google-chrome',
   '.local/share/keyrings',
   '.local/share/gnome-keyring',
   'library/keychains',
 ];
 
 export type SkillLink = { readonly ok: true; readonly real: string } | { readonly ok: false; readonly reason: string };
-
 const refuse = (reason: string): SkillLink => ({ ok: false, reason });
-
-/** The path of `path` below `base`, or `undefined` when it is not strictly inside it. */
-function inside(base: string, path: string): string | undefined {
+const inside = (base: string, path: string): string | undefined => {
   const found = relative(base, path);
-  return found === '' || found === '..' || found.startsWith(`..${sep}`) || isAbsolute(found) ? undefined : found;
-}
+  return found === '..' || found.startsWith(`..${sep}`) || isAbsolute(found) ? undefined : found;
+};
+const touches = (a: string, b: string): boolean => inside(a, b) !== undefined || inside(b, a) !== undefined;
 
 export interface SkillLinksOptions {
-  /** The person's home folder. */
   readonly userHome: string;
-  /** Every harness home on this machine: a link into one is refused. */
   readonly harnessHomes: readonly string[];
-  /** Tests only; production is always {@link NIX_STORE}. */
+  /** Tests only; production is always /nix/store. */
   readonly storeRoot?: string;
 }
 
+/** Context known by the scanner: a collection is listed only, and configured homes must also be excluded. */
+export interface SkillFollowOptions {
+  readonly collection?: boolean;
+  readonly harnessHomes?: readonly string[];
+}
+
 export class SkillLinks {
-  readonly #approved = new Set<string>();
+  readonly #approved = new Map<string, boolean>();
   readonly #held = new Map<string, RootHandle>();
+  readonly #harnessHomes = new Set<string>();
   readonly #store: string;
 
   constructor(
@@ -84,15 +72,28 @@ export class SkillLinks {
     private readonly options: SkillLinksOptions,
   ) {
     this.#store = options.storeRoot ?? NIX_STORE;
+    for (const home of options.harnessHomes) this.#harnessHomes.add(home);
   }
 
-  /** The real folder `path` (a link, spelled as found) leads to, approved for reading, or one sentence for why not. */
-  async follow(path: string): Promise<SkillLink> {
+  /** Metadata only until the shape and final-target policy both pass. Never reads the marker's contents. */
+  async follow(path: string, context: SkillFollowOptions = {}): Promise<SkillLink> {
     const wide = this.roots.root('harness-home', { subfolder: '/' });
     const link = wide.resolve(path);
     if (!link.ok) return refuse('it could not be resolved');
     let real: string;
     try {
+      for (const home of [...this.options.harnessHomes, ...(context.harnessHomes ?? [])]) {
+        this.#harnessHomes.add(home);
+        const at = wide.resolve(home);
+        if (!at.ok) return refuse('a configured harness home could not be checked');
+        try {
+          this.#harnessHomes.add(await wide.realPath(at.value));
+        } catch (error) {
+          // Keep the named exclusion when absent or kernel-private; no bytes are read through this metadata handle.
+          if ((error as { code?: string }).code !== 'ENOENT' && (error as { refusal?: string }).refusal !== 'fenced')
+            throw error;
+        }
+      }
       real = await wide.realPath(link.value);
     } catch (error) {
       const code = (error as { code?: string }).code;
@@ -103,69 +104,115 @@ export class SkillLinks {
       }
       return refuse('it could not be resolved');
     }
-    const verdict = this.#judge(real);
-    if (verdict !== undefined) return refuse(verdict);
-    const reach = this.#reach(real);
     try {
-      const at = reach.resolve('.');
-      const found = at.ok ? await reach.stat(at.value) : undefined;
-      if (found?.kind !== 'directory') return refuse('it does not lead to a folder');
-      // A Nix store item is world-readable by construction; one that is not is not the item a skill link was meant to reach.
-      if (inside(this.#store, real) !== undefined && (found.mode & 0o005) !== 0o005) {
-        return refuse('it leads to a Nix store folder that is not readable by everyone');
-      }
-    } catch {
-      return refuse('the folder it leads to could not be opened');
+      const location = this.#location(real);
+      if (location !== undefined) return refuse(location);
+      // Shape comes before the private-path list. A collection is a narrow metadata-only exception, never a copy source.
+      await this.#shape(real, context.collection === true);
+      const reason = this.#judge(real);
+      if (reason !== undefined) return refuse(reason);
+      await this.#check(real, '', context.collection === true);
+    } catch (error) {
+      return refuse(error instanceof Error ? error.message : 'the folder it leads to could not be opened');
     }
-    this.#approved.add(real);
+    this.#approved.set(real, context.collection === true);
     return { ok: true, real };
   }
 
-  /** Serves what a followed link led to: the approved real folders, each through a root scoped to it. */
   mounts(): HostMounts {
     return absolute => {
-      for (const real of this.#approved) {
-        const below = relative(real, absolute);
-        if (isAbsolute(below) || below === '..' || below.startsWith(`..${sep}`)) continue;
-        return { kind: 'root', root: this.#reach(real), inside: below };
+      // A child's skill scope wins over its browse-only collection.
+      for (const [real, collection] of [...this.#approved].sort((a, b) => b[0].length - a[0].length)) {
+        const below = inside(real, absolute);
+        if (below === undefined || (collection && below.includes(sep))) continue;
+        return {
+          kind: 'root',
+          root: this.#reach(real),
+          inside: below,
+          check: path => this.#check(real, path, collection),
+          ...(collection ? { browseOnly: true as const } : {}),
+        };
       }
       return undefined;
     };
   }
 
-  /** A sentence for why `real` may not be read, or `undefined` when it may. Pure: the real path alone decides. */
-  #judge(real: string): string | undefined {
-    const named = (name: string): boolean => isSignInName(name);
-    const { userHome, harnessHomes } = this.options;
+  #location(real: string): string | undefined {
+    const home = inside(this.options.userHome, real);
     const store = inside(this.#store, real);
     if (store !== undefined) {
-      const [item, ...rest] = store.split(sep);
-      if (item === undefined || !STORE_ITEM.test(item))
+      if (!STORE_ITEM.test(store.split(sep)[0] ?? ''))
         return 'it leads into the Nix store, but not into one of its items';
-      return [item, ...rest].some(named) ? 'it passes through a sign-in file name' : undefined;
-    }
-    const home = inside(userHome, real);
-    if (home === undefined) return 'it leads outside your home folder and the Nix store';
-    if (harnessHomes.some(harness => inside(harness, real) !== undefined || harness === real)) {
-      return "it leads into a harness's own folder";
-    }
-    const lower = home.toLowerCase();
-    const held = PRIVATE_BELOW_HOME.find(folder => lower === folder || lower.startsWith(`${folder}/`));
-    if (held !== undefined) return `it leads into a private folder (~/${held})`;
-    return home.split(sep).some(named) ? 'it passes through a sign-in file name' : undefined;
+    } else if (home === undefined || home === '') return 'it leads outside your home folder and the Nix store';
+    return undefined;
   }
 
-  /**
-   * The root scoped to one approved real folder, anchored at the home folder (or the store item): every folder from the
-   * anchor down to it must be no link, so a folder swapped for a link after it was approved is refused `link_escape` on
-   * every call, and a link INSIDE it that leaves it is refused the same way. The kernel's own copy needs this very handle.
-   */
+  #judge(real: string): string | undefined {
+    const location = this.#location(real);
+    if (location !== undefined) return location;
+    if ([...this.#harnessHomes].some(home => touches(home, real))) {
+      return "it leads into or contains a harness's own folder";
+    }
+    const home = inside(this.options.userHome, real);
+    const store = inside(this.#store, real);
+    const lower = (home ?? store ?? '').toLowerCase();
+    for (const folder of PRIVATE_BELOW_HOME) {
+      if (touches(join(this.options.userHome, folder), real) || `/${lower}/`.includes(`/${folder}/`)) {
+        return `it leads into or contains a private folder (~/${folder})`;
+      }
+    }
+    return real.split(sep).some(isSignInName) ? 'it passes through a sign-in file name' : undefined;
+  }
+
+  async #shape(real: string, collection: boolean): Promise<void> {
+    const root = this.#reach(real);
+    const at = root.resolve('.');
+    if (!at.ok || (await root.stat(at.value))?.kind !== 'directory') throw new Error('it does not lead to a folder');
+    if (collection) return;
+    const marker = root.resolve('SKILL.md');
+    if (!marker.ok || (await root.lstat(marker.value))?.kind !== 'file') {
+      throw new Error('it does not hold a regular SKILL.md file at its root');
+    }
+  }
+
+  /** Rechecked at every scan read and every copied file; no earlier subtree approval substitutes for this. */
+  async #check(real: string, path: string, collection: boolean): Promise<void> {
+    const root = this.#reach(real);
+    await this.#shape(real, collection);
+    const reason = this.#judge(real);
+    if (reason !== undefined) throw new Error(reason);
+    const absolute = join(real, path);
+    const at = root.resolve(path === '' ? '.' : path);
+    if (!at.ok) throw new Error('the skill path could not be resolved');
+    const canonical = await root.realPath(at.value);
+    if (canonical !== absolute || inside(real, canonical) === undefined)
+      throw new Error('the skill path changed or leads out of its folder');
+    const refusal = this.#judge(canonical);
+    if (refusal !== undefined) throw new Error(refusal);
+    if (inside(this.#store, real) === undefined) return;
+    // Include the store item (the kernel anchor excludes the anchor itself), every directory, and the final file.
+    const item = join(this.#store, relative(this.#store, real).split(sep)[0] ?? '');
+    const parts = relative(item, absolute).split(sep).filter(Boolean);
+    const wide = this.roots.root('harness-home', { subfolder: '/' });
+    let current = item;
+    for (let index = 0; index <= parts.length; index += 1) {
+      const name = wide.resolve(current);
+      const info = name.ok ? await wide.lstat(name.value) : undefined;
+      const bits = info?.kind === 'directory' ? 0o005 : 0o004;
+      if (info === undefined || (info.mode & bits) !== bits)
+        throw new Error('it leads to a Nix store path that is not readable by everyone');
+      current = join(current, parts[index] ?? '');
+    }
+  }
+
   #reach(real: string): RootHandle {
     const held = this.#held.get(real);
     if (held !== undefined) return held;
-    const store = inside(this.#store, real);
-    const within = store === undefined ? this.options.userHome : join(this.#store, store.split(sep)[0] ?? '');
-    const root = this.roots.root('harness-home', { subfolder: real, within });
+    // Include the item itself in the kernel's no-link walk by anchoring at the store, not at the item.
+    const root = this.roots.root('harness-home', {
+      subfolder: real,
+      within: inside(this.#store, real) === undefined ? this.options.userHome : this.#store,
+    });
     this.#held.set(real, root);
     return root;
   }

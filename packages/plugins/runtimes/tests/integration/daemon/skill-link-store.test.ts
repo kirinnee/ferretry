@@ -46,7 +46,7 @@ async function setup() {
     commands: { resolve: () => undefined },
     logins: fakeLogins([]),
     maxDocumentBytes: 4096,
-    followSkillLink: path => links.follow(path),
+    followSkillLink: (path, context) => links.follow(path, context),
   });
   const disk = new FleetDisk({
     fleet: world.roots.root('fleet'),
@@ -80,7 +80,7 @@ describe('a skill link into a Nix store item', () => {
     expect(scan?.problems).toEqual([]);
     expect(scan?.skills).toMatchObject([{ item: 'review', source: real }]);
     const destination = join(world.fleet, 'assets/skills/review');
-    await mkdir(dirname(destination), { recursive: true });
+    await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
     await disk.copyInto(real, destination, 0o755);
     expect(await files.readText(join(destination, 'scripts/run.sh'))).toBe('echo run\n');
     // The copy is the person's to change though the store's folders are read-only.
@@ -117,7 +117,7 @@ describe('a skill link into a Nix store item', () => {
     const scan = await claude();
 
     expect(scan?.skills).toEqual([]);
-    expect(scan?.problems).toEqual([expect.stringContaining('made only of links')]);
+    expect(scan?.problems).toEqual([expect.stringContaining('regular SKILL.md')]);
     expect(JSON.stringify(scan)).not.toContain(FAKE_SECRET);
   });
 

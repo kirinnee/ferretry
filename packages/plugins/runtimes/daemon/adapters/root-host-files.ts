@@ -17,6 +17,10 @@ type Mounted =
       readonly kind: 'root';
       readonly root: RootHandle;
       readonly inside: string;
+      /** Rejudge a followed skill's path before traversal or a byte read (also used by the per-file copy). */
+      readonly check?: (inside: string) => Promise<void>;
+      /** A linked skills COLLECTION may be listed, but is never itself a source of bytes or a copy. */
+      readonly browseOnly?: true;
       /** A folder the root cannot reach because a folder above it is not there is ABSENT (the fleet folder starts empty). */
       readonly absentWhenFolderMissing?: true;
     }
@@ -75,6 +79,8 @@ export function rootHostFiles(mounts: HostMounts): HostFiles {
       const target = mount(path);
       if (target.kind === 'file')
         return await target.file.stat().then(s => (s === undefined ? undefined : target.file.readText()));
+      if (target.browseOnly) throw refused(path);
+      await target.check?.(target.inside);
       const at = resolveIn(target.root, target.inside, path);
       return await orAbsent(target, async () =>
         (await target.root.lstat(at)) === undefined ? undefined : await target.root.readText(at),
@@ -84,6 +90,8 @@ export function rootHostFiles(mounts: HostMounts): HostFiles {
       const target = mount(path);
       if (target.kind === 'file')
         return await target.file.stat().then(s => (s === undefined ? undefined : target.file.readBytes(limit)));
+      if (target.browseOnly) throw refused(path);
+      await target.check?.(target.inside);
       const at = resolveIn(target.root, target.inside, path);
       return await orAbsent(target, async () =>
         (await target.root.lstat(at)) === undefined ? undefined : await target.root.readBytes(at, limit),
@@ -91,6 +99,7 @@ export function rootHostFiles(mounts: HostMounts): HostFiles {
     },
     stat: async path => {
       const target = mount(path);
+      if (target.kind === 'root') await target.check?.(target.inside);
       const found =
         target.kind === 'file'
           ? await target.file.stat()
@@ -99,6 +108,7 @@ export function rootHostFiles(mounts: HostMounts): HostFiles {
     },
     lstat: async path => {
       const target = mount(path);
+      if (target.kind === 'root') await target.check?.(target.inside);
       const found =
         target.kind === 'file'
           ? await target.file.lstat()
@@ -114,6 +124,7 @@ export function rootHostFiles(mounts: HostMounts): HostFiles {
     list: async path => {
       const target = mount(path);
       if (target.kind === 'file') throw new Error(`${path} is one file; its folder is not listable`);
+      await target.check?.(target.inside);
       const at = resolveIn(target.root, target.inside, path);
       return await orAbsent(target, async () =>
         (await lookAt(target, at)) === undefined ? undefined : await target.root.list(at),
@@ -122,16 +133,20 @@ export function rootHostFiles(mounts: HostMounts): HostFiles {
     entries: async path => {
       const target = mount(path);
       if (target.kind === 'file') throw new Error(`${path} is one file; its folder is not listable`);
+      await target.check?.(target.inside);
       const at = resolveIn(target.root, target.inside, path);
-      return await orAbsent(target, async () =>
-        (await lookAt(target, at)) === undefined
-          ? undefined
-          : (await target.root.entries(at)).map(entry => ({
-              name: entry.name,
-              ...entryOf(entry),
-              modified: String(entry.modified),
-            })),
-      );
+      return await orAbsent(target, async () => {
+        if ((await lookAt(target, at)) === undefined) return undefined;
+        const entries = await target.root.entries(at);
+        for (const entry of entries) {
+          if (entry.kind !== 'symlink') await target.check?.(join(target.inside, entry.name));
+        }
+        return entries.map(entry => ({
+          name: entry.name,
+          ...entryOf(entry),
+          modified: String(entry.modified),
+        }));
+      });
     },
   };
 }

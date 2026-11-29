@@ -41,6 +41,7 @@ async function linkedSkill(world: FleetWorld, name: string): Promise<string> {
 /** The production host over the world, and the first-run scanner standing on it exactly as `fileFleetSetupDeps` builds it. */
 function production(world: FleetWorld) {
   const { host } = fleetHost(kernelOver(world).kernel);
+  const links = host.skillLinks;
   const scanner = new HostHarnessScanner({
     kits: () => KITS,
     files: host.files,
@@ -48,7 +49,7 @@ function production(world: FleetWorld) {
     commands: { resolve: () => undefined },
     logins: fakeLogins([]),
     maxDocumentBytes: 4096,
-    ...(host.skillLinks === undefined ? {} : { followSkillLink: path => host.skillLinks!.follow(path) }),
+    ...(links === undefined ? {} : { followSkillLink: (path, context) => links.follow(path, context) }),
   });
   const claude = async () => (await scanner.scan())[0];
   return { host, claude };
@@ -91,7 +92,7 @@ describe('a skill link to a real folder in the person’s home (home-manager out
     expect(source).toBe(real);
 
     const destination = join(world.fleet, 'assets', 'skills', 'review');
-    await mkdir(dirname(destination), { recursive: true });
+    await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
     await host.disk.copyInto(real, destination, 0o755);
 
     expect(await host.files.readText(join(destination, 'scripts/run.sh'))).toBe('echo run\n');
@@ -102,6 +103,7 @@ describe('a skill link to a real folder in the person’s home (home-manager out
     const world = await fleetWorld();
     const real = await linkedSkill(world, 'review');
     await put(join(world.person, '.ssh/id_fake'), FAKE_SECRET);
+    await put(join(world.person, '.ssh/SKILL.md'), '# synthetic marker');
     const { host, claude } = production(world);
     await claude();
 
@@ -141,6 +143,7 @@ describe('a skill link to a real folder in the person’s home (home-manager out
 describe('a skill link that leads somewhere a real skill folder could not be read from', () => {
   const hostile = async (world: FleetWorld) => {
     await put(join(world.person, '.ssh/id_fake'), FAKE_SECRET);
+    await put(join(world.person, '.ssh/SKILL.md'), '# synthetic marker');
     await put(join(world.person, '.codex/skills/other/SKILL.md'), FAKE_SECRET);
     await put(join(world.person, '.codex/config.toml'), 'model = "x"\n');
     await put(join(world.person, '.config/home-manager/notes/plain.txt'), 'plain');
@@ -202,7 +205,7 @@ describe('a skill link that leads somewhere a real skill folder could not be rea
     const scan = await claude();
 
     expect(scan?.skills).toEqual([]);
-    expect(scan?.problems.join('\n')).toContain('made only of links');
+    expect(scan?.problems.join('\n')).toContain('regular SKILL.md');
     expect(JSON.stringify(scan)).not.toContain(FAKE_SECRET);
     const destination = join(world.fleet, 'assets', 'skills', 'sneaky');
     await mkdir(dirname(destination), { recursive: true });

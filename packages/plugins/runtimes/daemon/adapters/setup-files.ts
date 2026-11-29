@@ -234,7 +234,7 @@ export function fileFleetSetupDeps(options: FileFleetSetupOptions): FleetSetupSe
     },
     logins: options.logins,
     maxDocumentBytes: MAX_HOST_DOCUMENT_BYTES,
-    ...(links === undefined ? {} : { followSkillLink: path => links.follow(path) }),
+    ...(links === undefined ? {} : { followSkillLink: (path, context) => links.follow(path, context) }),
   });
   return {
     catalog,

@@ -204,26 +204,36 @@ export class FleetDisk {
   // ─── the sources: the folders Runtimes may declare ──────────────────────────────────────────────────────────────
 
   /** Where a source path is served from, or the sentence of its refusal. */
-  #source(path: string): { readonly root: RootHandle; readonly at: FencedPath; readonly inside: string } {
+  #source(path: string): {
+    readonly root: RootHandle;
+    readonly at: FencedPath;
+    readonly inside: string;
+    readonly check?: (inside: string) => Promise<void>;
+  } {
     const mounted = this.#sources(path);
-    if (mounted === undefined || mounted.kind !== 'root') throw refusedSource(path);
+    if (mounted === undefined || mounted.kind !== 'root' || mounted.browseOnly) throw refusedSource(path);
     // A sign-in is never a source, by any component of its path (the leaf, or a folder named like one).
     if (namesSignIn(mounted.inside)) throw refusedSignIn(path);
     const resolved = mounted.root.resolve(mounted.inside === '' ? '.' : mounted.inside);
     if (!resolved.ok) throw new Error(`${path} could not be opened as a source (${resolved.error})`);
-    return { root: mounted.root, at: resolved.value, inside: mounted.inside };
+    return {
+      root: mounted.root,
+      at: resolved.value,
+      inside: mounted.inside,
+      ...(mounted.check === undefined ? {} : { check: mounted.check }),
+    };
   }
 
   /** Whether a source path is served from a folder Runtimes may declare (the name only; nothing is opened). */
   isSource(path: string): boolean {
     const mounted = this.#sources(path);
-    return mounted?.kind === 'root' && !namesSignIn(mounted.inside);
+    return mounted?.kind === 'root' && !mounted.browseOnly && !namesSignIn(mounted.inside);
   }
 
   /** Throws the refusal when `path` is not served as a component source (nothing is opened or looked at). */
   assertServed(path: string): void {
     const mounted = this.#sources(path);
-    if (mounted === undefined || mounted.kind !== 'root') throw refusedSource(path);
+    if (mounted === undefined || mounted.kind !== 'root' || mounted.browseOnly) throw refusedSource(path);
     if (namesSignIn(mounted.inside)) throw refusedSignIn(path);
   }
 
@@ -259,7 +269,8 @@ export class FleetDisk {
    * mount throws: it is refused, not "not there".
    */
   async readSource(path: string, maxBytes: number): Promise<string | undefined> {
-    const { root, at } = this.#source(path);
+    const { root, at, inside, check } = this.#source(path);
+    await check?.(inside);
     const real = await this.#judgeReal(root, at, path);
     if (real === undefined) return undefined;
     try {
@@ -275,7 +286,8 @@ export class FleetDisk {
 
   /** The text of a settings layer: the same reach as {@link readSource}, but absent or unreadable is an error. */
   async readSourceText(path: string): Promise<string> {
-    const { root, at } = this.#source(path);
+    const { root, at, inside, check } = this.#source(path);
+    await check?.(inside);
     const real = await this.#judgeReal(root, at, path);
     if (real === undefined) throw new Error(`the source ${path} does not exist`);
     return decoder.decode(await this.#readJudged(root, at, path, real, MAX_COPIED_FILE_BYTES));
@@ -316,12 +328,13 @@ export class FleetDisk {
 
   /** {@link assertSource}, and for a folder the entries a copy of it would leave out (see {@link CopiedSource}). */
   async #vetSource(path: string): Promise<{ readonly kind: 'file' | 'directory'; readonly left: readonly LeftOut[] }> {
-    const { root, at, inside } = this.#source(path);
+    const { root, at, inside, check } = this.#source(path);
+    await check?.(inside);
     const found = await lookAtSource(async () => await root.stat(at));
     if (found === undefined) throw new Error(`the source ${path} does not exist`);
     const real = await this.#judgeReal(root, at, path);
     const left: LeftOut[] = [];
-    if (found.kind === 'directory') await this.#assertNoSignIn(root, real ?? inside, path, left);
+    if (found.kind === 'directory') await this.#assertNoSignIn(root, real ?? inside, path, left, check);
     return { kind: found.kind, left };
   }
 
@@ -329,15 +342,23 @@ export class FleetDisk {
    * Walks the folder (bounded) and refuses at the first entry, at ANY depth, named like a sign-in, whatever its kind;
    * `inside` is relative to the root.
    */
-  async #assertNoSignIn(root: RootHandle, inside: string, shown: string, left?: LeftOut[]): Promise<void> {
+  async #assertNoSignIn(
+    root: RootHandle,
+    inside: string,
+    shown: string,
+    left?: LeftOut[],
+    check?: (inside: string) => Promise<void>,
+  ): Promise<void> {
     let seen = 0;
     const walk = async (folder: string): Promise<void> => {
+      await check?.(folder);
       const at = root.resolve(folder === '' ? '.' : folder);
       if (!at.ok) throw new Error(`${shown} could not be walked (${at.error})`);
       for (const entry of await root.entries(at.value)) {
         seen += 1;
         if (seen > MAX_SOURCE_ENTRIES) throw new Error(`refusing to copy ${shown}: it holds too many entries`);
         if (isSignInName(entry.name)) throw refusedSignIn(join(shown, entry.name));
+        if (entry.kind !== 'symlink') await check?.(join(folder, entry.name));
         // What a folder copy cannot carry: a link is never followed, and a file with a second name may be a file from
         // anywhere. Named, so the person is told what is missing from the copy (names only, never content).
         const leftOut = entry.kind === 'symlink' || (entry.kind === 'file' && entry.links > 1);
@@ -363,9 +384,23 @@ export class FleetDisk {
    */
   async copyInto(source: string, destination: string, mode: number): Promise<CopiedSource> {
     const { kind, left } = await this.#vetSource(source);
-    const { root, at } = this.#source(source);
+    const { root, at, inside, check } = this.#source(source);
+    await check?.(inside);
     if (kind === 'directory') {
       const target = this.fenced(destination);
+      if (check !== undefined) {
+        // Kernel copyTree has no per-entry policy callback: a followed skill is copied file by file instead.
+        if (this.fleet.createDirectory === undefined)
+          throw new Error('this host cannot create a new skill folder safely');
+        const made = await this.fleet.createDirectory(target);
+        try {
+          await this.#copyChecked(root, inside, destination, check);
+        } catch (error) {
+          await this.fleet.remove(target, { expectedIdentity: made });
+          throw error;
+        }
+        return { kind, left };
+      }
       await this.fleet.copyTree(root, at, target);
       // A name changed to a sign-in's between the walk above and the copy would be carried: what landed is walked again,
       // and a copy that holds one is removed whole and refused (names are looked at; nothing is read).
@@ -384,6 +419,41 @@ export class FleetDisk {
     return { kind, left: [] };
   }
 
+  /** A policy check before EVERY traversal and file read, including entries added since the preflight. */
+  async #copyChecked(
+    root: RootHandle,
+    inside: string,
+    destination: string,
+    check: (inside: string) => Promise<void>,
+  ): Promise<void> {
+    let seen = 0;
+    const walk = async (folder: string, target: string): Promise<void> => {
+      await check(folder);
+      const at = root.resolve(folder === '' ? '.' : folder);
+      if (!at.ok) throw refusedSource(folder);
+      const entries = await root.entries(at.value, { strict: true });
+      await this.makeFolder(target, 0o755);
+      for (const entry of entries) {
+        if (++seen > MAX_SOURCE_ENTRIES) throw new Error('the skill holds too many entries to copy');
+        const path = join(folder, entry.name);
+        if (isSignInName(entry.name)) throw refusedSignIn(path);
+        if (entry.kind === 'symlink' || (entry.kind === 'file' && entry.links > 1)) continue;
+        await check(path);
+        if (entry.kind === 'directory') await walk(path, join(target, entry.name));
+        else if (entry.kind === 'file') {
+          const file = root.resolve(path);
+          if (!file.ok) throw refusedSource(path);
+          const real = await this.#judgeReal(root, file.value, path);
+          if (real === undefined) throw new SourceChangedError(path);
+          await check(path);
+          const bytes = await this.#readJudged(root, file.value, path, real, MAX_COPIED_FILE_BYTES);
+          await this.create(join(target, entry.name), bytes, entry.mode | 0o600);
+        }
+      }
+    };
+    await walk(inside, destination);
+  }
+
   /**
    * Where a link's target is reached: a folder Runtimes may declare, or, for a DANGLING credential link only, the fleet's
    * `credentials/` folder (the stored sign-in a runtime's home links to). A link reads nothing, so this reach never
@@ -391,7 +461,9 @@ export class FleetDisk {
    */
   #linkMount(source: string, dangling: boolean): { readonly root: RootHandle; readonly inside: string } {
     const mounted = this.#sources(source) ?? (dangling ? this.#credentials(source) : undefined);
-    if (mounted === undefined || mounted.kind !== 'root') throw refusedSource(source);
+    if (mounted === undefined || mounted.kind !== 'root' || mounted.browseOnly || mounted.check !== undefined) {
+      throw refusedSource(source);
+    }
     return mounted;
   }
 
