@@ -15,7 +15,7 @@ import {
 import { daemonHomeHref } from '@ferretry/app';
 import { FerretAsksPanel } from '../../../app/features/asks/ferret-asks-panel.tsx';
 import { WaitingScreen } from '../../../app/features/asks/waiting-screen.tsx';
-import { CHOICE, PERMISSION, REPLY, world } from './support.ts';
+import { CHOICE, PERMISSION, REPLY, homeWithTaskAsk, world } from './support.ts';
 
 let mounted: Mounted | undefined;
 afterEach(async () => {
@@ -342,6 +342,44 @@ describe('two tabs answering the same ask', () => {
     expect(must(mounted.container.querySelector('[role="alert"]'), 'the refusal').textContent).toContain(
       'already answered',
     );
+    await other.unmount();
+  });
+});
+
+describe('an ask answered while a try-it task ask is still open on the same item', () => {
+  it('takes the first answer, takes the controls away, and tells a second tab it was already answered', async () => {
+    // Arrange — one item carrying its own choice AND an open task ask, read by two tabs
+    const w = await world(await homeWithTaskAsk());
+    const other = await mount(
+      <WithAppHooks provided={{}}>
+        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
+      </WithAppHooks>,
+    );
+    mounted = await mount(
+      <WithAppHooks provided={{}}>
+        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
+      </WithAppHooks>,
+    );
+    await settle();
+    expect(buttons(must(mounted.container.querySelector('[data-ask]'), 'the card'))).toEqual(['main', 'develop']);
+
+    // Act — tab one answers; tab two (still showing the old controls) answers differently
+    await press(other.container, 'main');
+    await press(mounted.container, 'develop');
+
+    // Assert — the first answer stands and the loser is told in the daemon's words
+    const answered = (await w.board('f1')).items.find(item => item.id === 'A1');
+    expect(answered?.ownerAnswer?.response).toEqual({ kind: 'multiple-choice', choice: 'main' });
+    expect(must(mounted.container.querySelector('[role="alert"]'), 'the refusal').textContent).toContain(
+      'already answered',
+    );
+
+    // Assert — once re-read, the answering tab has no answer controls left, and the try-it is still pointed at
+    const card = must(other.container.querySelector('[data-ask]'), 'the answered card');
+    expect(buttons(card)).toEqual([]);
+    expect(card.getAttribute('data-ask-kind')).toBe('answered');
+    expect(card.textContent).toContain('You answered this');
+    expect(card.textContent).toContain('fy ask answer f1/A1');
     await other.unmount();
   });
 });

@@ -8,7 +8,7 @@
 import { Button, Textarea } from '@ferretry/app/ui';
 import { type ReactNode, useId, useState } from 'react';
 import type { AgendaResponse } from '../../../contract/index.ts';
-import { agendaTitle } from '../../../contract/index.ts';
+import { agendaTitle, hasOpenTaskAsk } from '../../../contract/index.ts';
 import { reasonOf } from './asks-api.ts';
 import { type WaitingAsk, choiceResponse, controlOf, permissionResponse, replyResponse } from './asks-model.ts';
 
@@ -155,6 +155,21 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
         >
           Cancel
         </Button>
+      ) : null}
+      {control.kind === 'answered' ? (
+        <p className="m-0 min-w-0 break-words text-cell leading-base text-muted" data-ask-answered="">
+          You answered this. Your answer is with the ferret.
+          {hasOpenTaskAsk(item) ? (
+            <>
+              {' '}
+              A try-it on it still waits for you: answer it with{' '}
+              <code>
+                fy ask answer {ask.ferret.id}/{item.id}
+              </code>
+              .
+            </>
+          ) : null}
+        </p>
       ) : null}
       {control.kind === 'elsewhere' ? (
         <p className="m-0 min-w-0 break-words text-cell leading-base text-muted">

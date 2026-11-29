@@ -6,6 +6,15 @@
 import { ferretStanding, deviceStanding } from '@ferretry/core-gate/contract/testing';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { AsksClient } from '../../../app/features/asks/asks-api.ts';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import {
+  agendaLedgerDocument,
+  applyAgendaCommand,
+  applyAgendaCommandToSession,
+} from '../../../daemon/lib/agenda/state-machine.ts';
+import { agendaFilePath } from '../../support/daemon/agenda-state.ts';
 import { asksHalf } from '../../support/daemon/asks-half.ts';
 
 const BOARD = 'POST /v1/ferrets/:ferretId/agenda';
@@ -53,8 +62,54 @@ interface Call {
   readonly quiet: boolean | undefined;
 }
 
-export async function world() {
-  const half = await asksHalf();
+const AT = '2026-11-06T09:00:00.000Z';
+
+/**
+ * A state folder whose ferret `f1` already holds `CHOICE` with a try-it task ask open beside it (what a task's gate
+ * writes; no route lets a ferret attach one), for `world(home)` to read.
+ */
+export async function homeWithTaskAsk(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), 'asks-view-'));
+  const actor = { kind: 'agent', sessionId: 'f1', name: null } as const;
+  const raised = applyAgendaCommandToSession(null, 'f1', {
+    action: 'raise',
+    actor,
+    request: { source: 'agent-raised', sourceRef: null, ...CHOICE } as never,
+    at: AT,
+  });
+  if (!raised.ok) throw new Error(raised.error.message);
+  const attached = applyAgendaCommand(raised.ledger, {
+    action: 'card-ask',
+    actor: { kind: 'daemon', cause: 'system' },
+    id: 'A1',
+    operation: {
+      kind: 'attach',
+      ask: {
+        gate: {
+          cardId: 'F12',
+          laneId: 'to-test',
+          laneName: 'To test',
+          entry: 3,
+          projectId: 'p1',
+          cardTitle: 'Badge',
+          options: [{ id: 'done', label: 'Done', outcome: 'close' as const }],
+        },
+      },
+    },
+    at: AT,
+  });
+  if (!attached.ok) throw new Error(attached.error.message);
+  // A ferret-raised ask starts in discussion; surfacing it puts it on the owner's queue.
+  const surfaced = applyAgendaCommand(attached.ledger, { action: 'surface', actor, id: 'A1', at: AT });
+  if (!surfaced.ok) throw new Error(surfaced.error.message);
+  const file = agendaFilePath(root, 'f1', 'agenda.json');
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, agendaLedgerDocument(surfaced.ledger));
+  return root;
+}
+
+export async function world(home?: string) {
+  const half = await asksHalf({}, home === undefined ? {} : { home });
   const calls: Call[] = [];
   /** A read the next call refuses with this, once (a step-up the owner has not confirmed yet). */
   const refuse: { next: unknown } = { next: undefined };

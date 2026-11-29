@@ -4244,6 +4244,58 @@ describe('card-ask (docs/agenda.md § Card asks)', () => {
       }
     });
 
+    it('keeps the FIRST answer to its own ask while a card ask is still open: a second human answer is refused until the ferret replied', () => {
+      // Arrange — an own permission beside an open try-it, answered once (tab one); the card ask keeps it in Needs you
+      const LATER_ON = '2026-07-30T13:00:00Z';
+      const LATEST = '2026-07-30T14:00:00Z';
+      const carried = attach(raised(AGENT, { ask: { kind: 'permission' } }).ledger);
+      const first = humanAnswers(carried.ledger);
+      should(first.item?.parked).be.undefined();
+      should(openTaskAsks(first.item!)).have.length(1);
+
+      // Act — tab two answers the same ask, differently
+      const second = failed(
+        applyAgendaCommand(first.ledger, {
+          action: 'answer',
+          actor: HUMAN,
+          id: 'A1',
+          response: { kind: 'permission', decision: 'reject' },
+          at: LATER_ON,
+        }),
+      );
+
+      // Assert — refused with the sentence the losing tab shows, and the first answer stays
+      should(second.error.code).equal('ask_changed');
+      should(second.error.message).match(/already answered/u);
+      should(activeEntry(first.ledger).item.ownerAnswer?.response).deepEqual({
+        kind: 'permission',
+        decision: 'approve',
+      });
+
+      // Act — the ferret replies to the question; the owner may answer again
+      const handedBack = succeeded(
+        applyAgendaCommand(first.ledger, {
+          action: 'edit',
+          actor: AGENT,
+          id: 'A1',
+          patch: { questionAnswer: 'Approved, thanks.' },
+          at: LATER_ON,
+        }),
+      );
+      const again = succeeded(
+        applyAgendaCommand(handedBack.ledger, {
+          action: 'answer',
+          actor: HUMAN,
+          id: 'A1',
+          response: { kind: 'permission', decision: 'reject' },
+          at: LATEST,
+        }),
+      );
+
+      // Assert — a deliberate re-answer is delivered
+      should(again.item?.ownerAnswer?.response).deepEqual({ kind: 'permission', decision: 'reject' });
+    });
+
     it('rests on the card ask’s answer when the owner already answered its own ask', () => {
       const answeredOwn = humanAnswers(raised(AGENT, { ask: { kind: 'permission' } }).ledger);
       should(agendaState(activeEntry(answeredOwn.ledger).item).state).equal('resting');

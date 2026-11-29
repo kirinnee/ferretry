@@ -268,3 +268,20 @@ export const carriesTask = (
   if ((item.relatedTasks ?? []).some(ref => sameTask(ref, taskId, machineId))) return true;
   return (item.cardAsks ?? []).some(ask => ask.gate.cardId === taskId);
 };
+
+/**
+ * Whether the owner's answer to the item's OWN ask is still with the ferret (the first answer wins): the item rests on
+ * it (`parked: replied`), or a separate task ask still waiting for the owner keeps the item in Needs you while the answer
+ * stands — until the ferret has said something since, or a failed delivery reopened it. The one fact both the daemon's
+ * refusal of a second answer and the owner's asks view read, so neither can disagree about when an ask is answered.
+ */
+export const ownAnswerIsWithFerret = (
+  item: Pick<AgendaItem, 'ownerAnswer' | 'parked' | 'cardAsks' | 'conversation' | 'undelivered'>,
+): boolean => {
+  const answer = item.ownerAnswer;
+  if (answer === undefined) return false;
+  if (item.parked?.reason === 'replied') return true;
+  const taskAskWaiting = openTaskAsks(item).some(ask => ask.notYet === undefined);
+  const ferretSpoke = (item.conversation ?? []).some(entry => entry.by === 'ferret' && entry.at >= answer.at);
+  return taskAskWaiting && item.undelivered === undefined && !ferretSpoke;
+};

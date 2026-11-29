@@ -14,6 +14,7 @@ import {
   agendaShape,
   agendaTurn,
   hasOpenTaskAsk,
+  ownAnswerIsWithFerret,
 } from '../../../contract/index.ts';
 
 /** One ask on one ferret's board. */
@@ -29,6 +30,8 @@ type AskControl =
   | { readonly kind: 'reply' }
   /** A standing recovery task: it asks nothing and cannot approve anything, so the one thing the owner can do is cancel it. */
   | { readonly kind: 'cancel' }
+  /** The owner's answer to this ask stands with the ferret (the first answer wins): nothing more to press here. */
+  | { readonly kind: 'answered' }
   | { readonly kind: 'elsewhere' };
 
 /** The cards an ask can carry that are answered by their own form, never by a generic answer. */
@@ -56,14 +59,18 @@ export function controlOf(item: AgendaItem): AskControl {
   if (hasOwnForm(item)) return { kind: 'elsewhere' };
   if (isStandingRecovery(item)) return { kind: 'cancel' };
   const { ask } = item;
+  const answerable = (control: AskControl): AskControl =>
+    ownAnswerIsWithFerret(item) ? { kind: 'answered' } : control;
   switch (agendaShape(item)) {
     case 'choice':
     case 'yesno':
-      return ask?.kind === 'multiple-choice' ? { kind: 'choice', options: ask.options } : { kind: 'elsewhere' };
+      return ask?.kind === 'multiple-choice'
+        ? answerable({ kind: 'choice', options: ask.options })
+        : { kind: 'elsewhere' };
     case 'approval':
-      return ask?.kind === 'permission' ? { kind: 'permission' } : { kind: 'elsewhere' };
+      return ask?.kind === 'permission' ? answerable({ kind: 'permission' }) : { kind: 'elsewhere' };
     case 'reply':
-      return ask?.kind === 'open-question' ? { kind: 'reply' } : { kind: 'elsewhere' };
+      return ask?.kind === 'open-question' ? answerable({ kind: 'reply' }) : { kind: 'elsewhere' };
     default:
       return { kind: 'elsewhere' };
   }
