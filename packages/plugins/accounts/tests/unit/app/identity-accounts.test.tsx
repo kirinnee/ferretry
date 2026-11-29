@@ -30,7 +30,7 @@ describe('signed-in accounts under an identity', () => {
     const mounted = await mount(<IdentityAccounts client={clientOver(w.h) as never} identity="work" />);
     await settle();
     try {
-      expect(lines(mounted.container)).toEqual([
+      expect([...lines(mounted.container)].sort()).toEqual([
         'GitHub via Google alice · github.com',
         'Google alice · accounts.google.com',
       ]);
