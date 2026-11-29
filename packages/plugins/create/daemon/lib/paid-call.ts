@@ -23,7 +23,15 @@ import {
 } from '../../contract/index.ts';
 import { type FalFailure, isFailure, readPrice } from './fal.ts';
 import type { LiveRate } from '../../contract/index.ts';
-import { approvalFor, type ClosedWhy, dayOf, judgeSpend, type SpendAsks, type SpendLedger } from './spend.ts';
+import {
+  approvalFor,
+  askThreshold,
+  type ClosedWhy,
+  dayOf,
+  judgeSpend,
+  type SpendAsks,
+  type SpendLedger,
+} from './spend.ts';
 
 /** What happened to an ask that ended with no approval, in a sentence that completes "the owner's approval (A3) …". */
 const CLOSED_WORDS: Readonly<Record<ClosedWhy, string>> = {
@@ -122,7 +130,9 @@ export async function paidCall<T extends object>(deps: PaidDeps, job: PaidJob<T>
   const facts = await deps.ledger.facts(day, job.request, job.ferret);
   const verdict = judgeSpend(job.cost, facts, config);
   if (verdict.kind === 'refuse') return end(refusal(`Not sent: ${verdict.sentence}`));
-  if (verdict.kind === 'ask') {
+  // A rejected request asks again at any price: a cheap call of a contested request goes through the same ask path.
+  const standing = verdict.kind === 'ask' ? undefined : await deps.ledger.standing(job.ferret, job.request);
+  if (verdict.kind === 'ask' || standing?.held === true || standing?.undecided === true) {
     const approval = await approvalFor(
       deps.asks,
       {
@@ -133,7 +143,8 @@ export async function paidCall<T extends object>(deps: PaidDeps, job: PaidJob<T>
         cost: job.cost,
         model: job.model,
         what: job.what,
-        threshold: verdict.threshold,
+        threshold: verdict.kind === 'ask' ? verdict.threshold : askThreshold(config),
+        ...(verdict.kind === 'ask' ? {} : { below: true as const }),
         promptLabel: job.promptLabel,
         prompt: job.prompt,
       },
@@ -155,6 +166,10 @@ export async function paidCall<T extends object>(deps: PaidDeps, job: PaidJob<T>
     if (approval.kind === 'renewed')
       return end({
         text: `Not sent: the previous approval ${CLOSED_WORDS[approval.why]}. A fresh ask (${approval.ask}) was raised for ${job.what} at ${usdWords(job.cost)}. Nothing was spent. Only this fresh ask's approval permits the call; when the owner answers, call ${job.tool} again with exactly the same arguments.`,
+      });
+    if (approval.kind === 'waiting' && approval.held === true)
+      return end({
+        text: `Not sent yet: the owner rejected this same request earlier, so ${job.what} at ${usdWords(job.cost)} needs their approval again, whatever the price. An ask (${approval.ask}) is waiting. Nothing was spent. When they answer, call ${job.tool} again with exactly the same arguments.`,
       });
     if (approval.kind === 'waiting')
       return end({

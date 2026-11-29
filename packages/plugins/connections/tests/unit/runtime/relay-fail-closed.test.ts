@@ -8,18 +8,18 @@
  *
  * - invalid at boot (the whole file, or just the relay block): the directory is never read, no socket opens, the boot says
  *   so once at error level naming the file and the problem's path, and the doctor row fails with the remedy;
- * - invalid while running: the running relay socket is stopped at once, and the file fixed later does not re-open it
- *   (restart, as the sentence says);
+ * - invalid while running: the running relay socket and directory read stop at once; an accepted repair applies live;
  * - the unchanged cases: a MISSING file still asks the directory (discovery), and a valid explicit list is untouched;
  * - `fy config check` (the config service's status) lists the invalid file with its line.
  */
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import type { Clock, ConfigFileDef, ConfigPort, Log } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { createConfigFiles } from '../../../../../core/kernel/host/config/service.ts';
 import { createMemoryHostFs } from '../../../../../core/kernel/host/state/memory-fs.ts';
 import { testHost } from '../../../../../core/kernel/testing/host.ts';
 import { buildConnections } from '../../../daemon/index.ts';
+import * as composition from '../../../daemon/compose-b.ts';
 import type { RelayAdvertisement } from '../../../daemon/lib/relay/discovery.ts';
 import manifest from '../../../manifest.ts';
 import { FakeSessions } from '../../support/sessions.ts';
@@ -50,7 +50,11 @@ const flush = async (): Promise<void> => {
   for (let turn = 0; turn < 30; turn += 1) await Promise.resolve();
 };
 
-async function setup(initial?: string, wrap: (port: ConfigPort) => ConfigPort = port => port) {
+async function setup(
+  initial?: string,
+  wrap: (port: ConfigPort) => ConfigPort = port => port,
+  options: { confirm?: boolean; read?: (signal?: AbortSignal) => Promise<RelayAdvertisement> } = {},
+) {
   const fs = createMemoryHostFs();
   const def = manifest.data.config[0] as ConfigFileDef<unknown>;
   const files = createConfigFiles({
@@ -64,7 +68,7 @@ async function setup(initial?: string, wrap: (port: ConfigPort) => ConfigPort = 
   if (initial !== undefined) fs.seed(file, initial);
   await files.reload();
   // A relay address the operator adds is a loosening, held until the owner confirms it: the owner has.
-  for (const held of files.held()) await files.confirm(held.id);
+  if (options.confirm !== false) for (const held of files.held()) await files.confirm(held.id);
   const port = wrap(files.port('connections'));
   const reads: string[] = [];
   const sockets: { readonly url: string; closed: boolean }[] = [];
@@ -78,11 +82,11 @@ async function setup(initial?: string, wrap: (port: ConfigPort) => ConfigPort = 
         openSession: (layer, key, peer) => layer.open(key, peer),
         directUrl: 'https://box.example',
         host: '127.0.0.1',
-        port: 7431,
+        port: 7492,
         directory: {
-          read: async () => {
+          read: async signal => {
             reads.push('directory');
-            return available;
+            return options.read === undefined ? available : await options.read(signal);
           },
         },
         socketFactory: url => {
@@ -143,7 +147,7 @@ describe('a present but invalid connections.yaml is direct-only, loudly, and nev
         const finding = await rig.doctor();
         expect(finding.state).toBe('fail');
         expect(finding.detail).toContain('config/connections.yaml is present but invalid');
-        expect(finding.fix).toContain('restart');
+        expect(finding.fix).toContain('correct config/connections.yaml');
       } finally {
         await rig.host.stop();
       }
@@ -172,21 +176,221 @@ describe('a present but invalid connections.yaml is direct-only, loudly, and nev
     }
   });
 
-  test('should stay direct-only after a later valid edit until the daemon restarts', async () => {
+  test('should reopen after a confirmed repair, then honour an explicit disable without restarting', async () => {
     const rig = await setup(kindTypo);
     try {
       await rig.start();
       rig.fs.seed(file, 'relay:\n  - source: discovery\n');
       await rig.files.reload();
+      for (const held of rig.files.held()) await rig.files.confirm(held.id);
       await flush();
       expect(rig.port.fileState(rig.def).state).toBe('valid');
-      expect(rig.reads).toEqual([]);
-      expect(rig.sockets).toEqual([]);
+      expect(rig.reads).toEqual(['directory']);
+      expect(rig.sockets).toHaveLength(1);
+      expect(rig.kinds()).toEqual(['direct', 'relay']);
+      rig.fs.seed(file, explicitOff);
+      await rig.files.reload();
+      await flush();
+      expect(rig.sockets[0]!.closed).toBe(true);
       expect(rig.kinds()).toEqual(['direct', 'relay-off']);
+      expect(rig.half().resolvers.relay()).toEqual([]);
     } finally {
       await rig.host.stop();
     }
   });
+});
+
+test('the first read checks current invalid state before watchState listeners have run', async () => {
+  const rig = await setup();
+  const listed = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const list = rig.fs.list.bind(rig.fs);
+  rig.fs.list = async path => {
+    if (rig.port.fileState(rig.def).state === 'invalid') {
+      listed.resolve();
+      await release.promise;
+    }
+    return await list(path);
+  };
+  rig.fs.seed(file, kindTypo);
+  const loading = rig.files.reload();
+  try {
+    await listed.promise;
+    expect(rig.port.fileState(rig.def).state).toBe('invalid');
+    await rig.start();
+    expect(rig.reads).toEqual([]);
+    expect(rig.kinds()).toEqual(['direct', 'relay-off']);
+  } finally {
+    release.resolve();
+    await loading;
+    await rig.host.stop();
+  }
+});
+
+test('invalidating the first read aborts it and its late answer cannot republish a configured sibling or host grant', async () => {
+  const pending = Promise.withResolvers<RelayAdvertisement>();
+  let signal: AbortSignal | undefined;
+  const rig = await setup('relay:\n  - url: https://configured.example\n  - source: discovery\n', port => port, {
+    read: async readSignal => {
+      signal = readSignal;
+      return await pending.promise;
+    },
+  });
+  const starting = rig.start();
+  try {
+    await flush();
+    expect(signal?.aborted).toBe(false);
+    rig.fs.seed(file, kindTypo);
+    await rig.files.reload();
+    expect(signal?.aborted).toBe(true);
+    pending.resolve(available);
+    await starting;
+    expect(rig.kinds()).toEqual(['direct', 'relay-off']);
+    expect(rig.half().resolvers.relay()).toEqual([]);
+    expect(rig.sockets).toEqual([]);
+  } finally {
+    pending.resolve(available);
+    await starting;
+    await rig.host.stop();
+  }
+});
+
+test('a held initial edit with nothing accepted stays direct-only until confirmation', async () => {
+  const rig = await setup(`${explicitOff}direct:\n  host: 127.0.0.1\n  port: 7492\n`, port => port, { confirm: false });
+  try {
+    expect(rig.port.fileState(rig.def)).toMatchObject({ state: 'held', inEffect: false });
+    await rig.start();
+    expect(rig.reads).toEqual([]);
+    expect(rig.sockets).toEqual([]);
+    expect(rig.kinds()).toEqual(['direct', 'relay-off']);
+    for (const held of rig.files.held()) await rig.files.confirm(held.id);
+    await flush();
+    expect(rig.port.fileState(rig.def).state).toBe('valid');
+    expect(rig.reads).toEqual([]);
+    expect(rig.sockets).toEqual([]);
+    expect(rig.kinds()).toEqual(['direct', 'relay-off']);
+  } finally {
+    await rig.host.stop();
+  }
+});
+
+test('disabled -> invalid -> enabled rebuilds relay state and a later disable closes the repaired socket', async () => {
+  const rig = await setup(explicitOff);
+  try {
+    await rig.start();
+    rig.fs.seed(file, kindTypo);
+    await rig.files.reload();
+    rig.fs.seed(file, 'relay:\n  - source: discovery\n');
+    await rig.files.reload();
+    expect(rig.port.fileState(rig.def)).toMatchObject({ state: 'held', inEffect: true });
+    await flush();
+    expect(rig.reads).toEqual([]);
+    for (const held of rig.files.held()) await rig.files.confirm(held.id);
+    await flush();
+    expect(rig.reads).toEqual(['directory']);
+    expect(rig.sockets).toHaveLength(1);
+    expect(rig.kinds()).toEqual(['direct', 'relay']);
+    rig.fs.seed(file, explicitOff);
+    await rig.files.reload();
+    await flush();
+    expect(rig.sockets[0]!.closed).toBe(true);
+    expect(rig.kinds()).toEqual(['direct', 'relay-off']);
+    expect(rig.half().resolvers.relay()).toEqual([]);
+  } finally {
+    await rig.host.stop();
+  }
+});
+
+test('a first read retired by invalidation cannot overwrite a confirmed repair when it eventually answers', async () => {
+  const pending = Promise.withResolvers<RelayAdvertisement>();
+  let reads = 0;
+  const rig = await setup('relay:\n  - url: https://old.example\n  - source: discovery\n', port => port, {
+    read: async () => (++reads === 1 ? await pending.promise : available),
+  });
+  const starting = rig.start();
+  try {
+    await flush();
+    rig.fs.seed(file, kindTypo);
+    await rig.files.reload();
+    rig.fs.seed(file, 'relay:\n  - source: discovery\n');
+    await rig.files.reload();
+    for (const held of rig.files.held()) await rig.files.confirm(held.id);
+    await flush();
+    expect(rig.reads).toHaveLength(2);
+    expect(rig.half().resolvers.relay()).toEqual(['hosted.example']);
+    pending.resolve({ kind: 'available', relayUrl: 'https://stale.example' });
+    await starting;
+    expect(rig.half().resolvers.relay()).toEqual(['hosted.example']);
+    expect(rig.sockets).toHaveLength(1);
+    expect(rig.sockets[0]!.url).toContain('hosted.example');
+  } finally {
+    pending.resolve(available);
+    await starting;
+    await rig.host.stop();
+  }
+});
+
+test('a repair starts a fresh retry lifetime and keeps the live tunnel published', async () => {
+  let publish!: composition.ComposeInput['publishTunnel'];
+  const compose = composition.composeOtherConnections;
+  const observed = spyOn(composition, 'composeOtherConnections').mockImplementation(input => {
+    publish = input.publishTunnel;
+    return compose(input);
+  });
+  let reads = 0;
+  const rig = await setup(kindTypo, port => port, {
+    read: async () => (++reads === 1 ? { kind: 'undetermined', reason: 'network down', retry: {} } : available),
+  });
+  try {
+    await rig.start();
+    publish('https://tunnel.example');
+    rig.fs.seed(file, 'relay:\n  - source: discovery\n');
+    await rig.files.reload();
+    for (const held of rig.files.held()) await rig.files.confirm(held.id);
+    await flush();
+    expect(rig.kinds()).toEqual(['direct', 'tunnel']);
+    await rig.host.clock.advance(2000);
+    await flush();
+    expect(rig.reads).toHaveLength(2);
+    expect(rig.kinds()).toEqual(['direct', 'tunnel', 'relay']);
+    expect(rig.sockets).toHaveLength(1);
+    expect((await rig.half().provides.connections.tunnel()).state).toBe('off');
+    publish(undefined);
+    expect(rig.kinds()).toEqual(['direct', 'relay']);
+  } finally {
+    await rig.host.stop();
+    observed.mockRestore();
+  }
+});
+
+test('unbound carriers report their unavailability and the tunnel port refuses use', async () => {
+  let half!: ReturnType<typeof buildConnections>;
+  const plugin = implementDaemon(manifest, { build: ctx => (half = buildConnections(ctx)) });
+  const host = await testHost({ plugins: [plugin] });
+  try {
+    for (const name of ['carriers:direct', 'carriers:tunnel', 'carriers:webrtc'] as const) {
+      await half.hooks[name].start(new FakeSessions(), new AbortController().signal);
+      expect(half.hooks[name].status().state).toBe('failed');
+    }
+    expect(half.hooks['carriers:relay'].status().state).toBe('failed');
+    await expect(half.provides.connections.tunnel()).rejects.toThrow('unavailable');
+  } finally {
+    await host.stop();
+  }
+});
+
+test('relay status explains an inactive set before and after start', async () => {
+  const rig = await setup('relay:\n  - url: https://mine.example\n    enabled: false\n');
+  try {
+    expect(rig.half().hooks['carriers:relay'].status()).toMatchObject({
+      state: 'off',
+      sentence: 'no relay is configured',
+    });
+    await rig.start();
+    expect(rig.half().hooks['carriers:relay'].status().state).toBe('off');
+  } finally {
+    await rig.host.stop();
+  }
 });
 
 describe('a connections.yaml that breaks while the daemon runs stops the relay at once', () => {
