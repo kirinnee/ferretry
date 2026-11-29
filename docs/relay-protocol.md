@@ -3480,6 +3480,16 @@ partial one. The operator runbook is
   address and is never dialled. A device that reads it does not try the hosted relay it discovered for itself and says
   no relay failed; a set that names no relay and no `relay-off` (an older daemon, or discovery that merely failed) keeps
   today's hosted fallback.
+  **`relay-off` carries an optional `reason`**, because "off" is not one thing: `owner-off` (the operator wrote
+  `enabled: false` on a relay entry: nothing failed, so a device shows no relay warning), `operator-disabled` (Ferretry
+  switched its own hosted relay off: the device keeps its relay warning and adds that Ferretry's relay is off right
+  now) and `discovery-failed` (an enabled discovery entry could not read the directory while another relay entry is
+  switched off: the warning stays, with a sentence saying the directory could not be read). **Only `owner-off` hides a
+  warning.** A `relay-off` with no `reason` (an older daemon, or a configuration the daemon could not read), or one
+  whose reason a reader does not know, reads as none and keeps the warning — a reader fails toward honesty. The field is
+  a daemon's self-report, like `source` on a relay entry. A device also never lets an older `GET /v1/carriers` answer
+  replace a newer one for the same pairing: each request is numbered when it begins, and an answer older than one already
+  taken is dropped, so a slow `owner-off` cannot hide the warning a later answer set.
   **The published set is no longer constant for the life of the process.** §13's rule that pairing
   redemption and `GET /v1/carriers` give one answer is kept by ONE OWNER
   (`packages/daemon/src/lib/runtime/published-carriers.ts`) that both read, and every change replaces

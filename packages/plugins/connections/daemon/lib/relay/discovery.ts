@@ -30,7 +30,12 @@
  * knows it is unreachable and prints a bare reason is the complaint this product has earned.
  */
 
-import { DaemonOriginSchema, isLoopbackHost, PublishedCarriersSchema } from '../../../contract/index.ts';
+import {
+  DaemonOriginSchema,
+  isLoopbackHost,
+  PublishedCarriersSchema,
+  type RelayOffReason,
+} from '../../../contract/index.ts';
 import { z } from 'zod';
 import { SocketEndpointSchema } from './endpoint.ts';
 const HostedRelayAdvertisementSchema = z.strictObject({
@@ -216,7 +221,8 @@ export type RelayCarrierSource =
       readonly reason: string;
       readonly retrying?: true;
       readonly switchedOff?: true;
-      readonly byChoice?: true;
+      /** Why it is switched off, as the published `relay-off` entry says it; absent says nothing (a device warns). */
+      readonly offReason?: RelayOffReason;
     };
 
 /**
@@ -237,6 +243,7 @@ export function chooseRelayCarrierSource(
       kind: 'direct-only',
       reason: 'Ferretry’s relay is switched off right now, so there is no carrier to fall back to',
       switchedOff: true,
+      offReason: 'operator-disabled',
     };
   }
   if (advertised.kind === 'undetermined') {
@@ -352,7 +359,7 @@ function resolveEachRelayCarrier(
         kind: 'direct-only' as const,
         reason: 'the discovery relay entry is switched off in this daemon’s configuration',
         switchedOff: true,
-        byChoice: true,
+        offReason: 'owner-off',
       };
     }
     const source = chooseRelayCarrierSource(undefined, advertised);
@@ -407,7 +414,7 @@ export function publishedDaemonCarriers(
   // stops trying the hosted relay it discovered for itself. An undetermined directory says nothing: that may recover.
   const relayOff =
     sources.every(source => dialledRelayUrl(source) === undefined) && sources.some(relaySwitchedOff)
-      ? [{ kind: 'relay-off' as const }]
+      ? [{ kind: 'relay-off' as const, ...relayOffReasonOf(sources) }]
       : [];
   return PublishedCarriersSchema.parse([
     ...(directUrl === undefined ? [] : [{ kind: 'direct' as const, url: directUrl }]),
@@ -424,6 +431,25 @@ export function publishedDaemonCarriers(
           ];
     }),
   ]);
+}
+
+/**
+ * WHY nothing is dialled, for the `relay-off` entry: one reason per source, the most telling one wins (a relay that is
+ * wanted and failed beats one Ferretry switched off, which beats the operator's own switch). A source with no reason of
+ * its own (a configuration that could not be read) makes the whole answer say none, so a device warns.
+ */
+function relayOffReasonOf(sources: readonly RelayCarrierSource[]): { readonly reason?: RelayOffReason } {
+  const reasons = sources.map((source): RelayOffReason | undefined =>
+    source.kind === 'configured'
+      ? 'owner-off'
+      : source.kind === 'direct-only'
+        ? (source.offReason ?? (source.switchedOff === true ? undefined : 'discovery-failed'))
+        : undefined,
+  );
+  if (reasons.includes(undefined)) return {};
+  for (const reason of ['discovery-failed', 'operator-disabled', 'owner-off'] as const)
+    if (reasons.includes(reason)) return { reason };
+  return {};
 }
 
 /** Whether this source is a relay somebody switched OFF (the operator's block, or Ferretry's disabled relay). */
@@ -489,7 +515,7 @@ export function describeAbsentRelayCarrier(input: {
 export function relayCarrierRemedy(source: RelayCarrierSource, configFile: string, host: string): readonly string[] {
   const relayEntry = `the top-level "relay" entry in config/${configFile}`;
   const relay =
-    source.kind === 'direct-only' && source.byChoice === true
+    source.kind === 'direct-only' && source.offReason === 'owner-off'
       ? `the relay is off by your choice (enabled: false on the discovery entry of ${relayEntry}), and nothing is asked of the hosted directory; to use a relay, set enabled: true on it or name a rendezvous you operate (docs/cloudflare-relay-self-hosting.md), then restart.`
       : source.kind === 'configured'
         ? `this relay is explicitly configured, so correct or remove ${relayEntry} (it is what this daemon dials), then restart.`

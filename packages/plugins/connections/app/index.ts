@@ -39,7 +39,7 @@ import type { ConnectionChoice } from './lib/connection.ts';
 import { IntroducerRegistry } from './lib/introducers.ts';
 import { readTunnelService, type TunnelServiceState } from './lib/tunnel-service.ts';
 import { keptTunnel, type TunnelSwitchState, TunnelSwitchStore } from './lib/tunnel-switch.ts';
-import { relayOffByChoice, withoutRelayBlame } from './lib/relay-off-by-choice.ts';
+import { relayLineSaid, relayOffReason, withoutRelayBlame } from './lib/relay-off-by-choice.ts';
 import { useCarrierRtt } from './lib/use-carrier-rtt.ts';
 import { browserWebRtcDialer, type WebRtcDialer } from './lib/webrtc-carrier.ts';
 import { pairingWalk } from './pairing/walk.ts';
@@ -274,11 +274,11 @@ export function buildConnectionsApp(
       () => (health === undefined || daemonId === undefined ? UNMEASURED_HEALTH : health.state(daemonId)),
     );
     const storedDaemons = usePairedDaemons();
-    // The relay is off on purpose when the current stored publication says so: no line blames it then.
-    const relayOff = daemonId !== undefined && relayOffByChoice(storedDaemons, daemonId);
-    const measured = useMemo(() => withoutRelayBlame(heard, relayOff), [heard, relayOff]);
+    // The current stored publication says why the relay is off: the owner's own switch hides the line, another reason names its cause.
+    const offReason = daemonId === undefined ? undefined : relayOffReason(storedDaemons, daemonId);
+    const measured = useMemo(() => withoutRelayBlame(heard, offReason), [heard, offReason]);
     if (daemonId === undefined) return null;
-    const relayFallback = relayOff ? undefined : measurements.relayFallback?.(daemonId);
+    const relayFallback = relayLineSaid(measurements.relayFallback?.(daemonId), offReason);
     return createElement(
       'div',
       { className: 'flex min-w-0 flex-col gap-8', 'data-connection-preference': '' },
@@ -311,16 +311,17 @@ export function buildConnectionsApp(
       daemonId === undefined ? undefined : measurements.choice(daemonId),
     );
     const storedDaemons = usePairedDaemons();
-    // The relay is off on purpose when the current stored publication says so: no line blames it then.
-    const relayOff = daemonId !== undefined && relayOffByChoice(storedDaemons, daemonId);
-    const measured = useMemo(() => withoutRelayBlame(heard, relayOff), [heard, relayOff]);
+    // The current stored publication says why the relay is off: the owner's own switch hides the line, another reason names its cause.
+    const offReason = daemonId === undefined ? undefined : relayOffReason(storedDaemons, daemonId);
+    const measured = useMemo(() => withoutRelayBlame(heard, offReason), [heard, offReason]);
     // The round trip is asked of the peer connection only while a WebRTC choice is on screen (R686).
     const measureRtt = useCallback(
       () => (daemonId === undefined || webrtc === undefined ? Promise.resolve(undefined) : webrtc.rttMs(daemonId)),
       [],
     );
     const choice = useCarrierRtt(measured, webrtc === undefined ? undefined : measureRtt);
-    const relayFallback = daemonId === undefined || relayOff ? undefined : measurements.relayFallback?.(daemonId);
+    const relayFallback =
+      daemonId === undefined ? undefined : relayLineSaid(measurements.relayFallback?.(daemonId), offReason);
     // One machine's outage: its lost-for time, the automatic attempt count and the cause (S-0145).
     const outage = useSyncExternalStore(
       listener =>

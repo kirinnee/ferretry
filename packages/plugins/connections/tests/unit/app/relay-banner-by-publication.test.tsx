@@ -13,11 +13,13 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { expect, test } from 'bun:test';
 import { createElement } from 'react';
 import type { BrowserSocket } from '../../../app/adapters/browser-relay-dial.ts';
+import { PublishedCarriersSchema } from '../../../contract/index.ts';
 import { RELAY_FALLBACK_LINE, RELAY_UNDETERMINED_LINE } from '../../../app/carriers/router.ts';
 import { relayFallbackView } from '../../../app/features/carrier/relay-fallback-notice.tsx';
 import { watchCarriers } from '../../../app/lib/carrier-watch.ts';
 import { carrierWriteBack } from '../../../app/lib/carrier-write-back.ts';
 import {
+  RELAY_CAUSE_LINES,
   RELAY_OFF_LINE,
   relayLineToSay,
   relayOffByChoice,
@@ -31,7 +33,11 @@ const direct = { kind: 'direct', url: 'https://laptop.example.test' };
 const hosted = { kind: 'relay', url: 'wss://hosted.example' };
 const loopback = { kind: 'relay', url: 'ws://127.0.0.1:7498' };
 const relay = { kind: 'relay', url: 'wss://relay.example.test' };
-const off = { kind: 'relay-off' };
+const off = { kind: 'relay-off', reason: 'owner-off' };
+const operatorOff = { kind: 'relay-off', reason: 'operator-disabled' };
+const directoryFailed = { kind: 'relay-off', reason: 'discovery-failed' };
+/** What an older daemon published: the marker alone. */
+const unreasoned = { kind: 'relay-off' };
 const directHost = { 'laptop.example.test': { kind: 'carries', carrier: 'direct' } } as const;
 const hostedDead = { ...directHost, 'hosted.example': { kind: 'dead' } } as const;
 const NO_CLIENT = {} as never;
@@ -71,20 +77,26 @@ function stored(r: Rig) {
     publish: (set: readonly unknown[]) => void writeBack.begin(r.fx.daemonId)(set as never),
     /** What a person reads in the frame's own line right now. */
     drawn: (r2: Rig): string | undefined => {
-      const View = relayFallbackView(() => r2.router);
-      const shell = { runtime: { daemons: { snapshot: () => list.snapshot(), subscribe: list.subscribe } } } as never;
-      const tree = render(
-        createElement(
-          ShellContext.Provider,
-          { value: shell },
-          createElement(View, { daemon: r2.fx.daemonId, client: NO_CLIENT }),
-        ),
-      );
-      const text = JSON.stringify(tree.toJSON());
-      run(() => tree.unmount());
+      const text = frame(r2);
       return [RELAY_FALLBACK_LINE, RELAY_UNDETERMINED_LINE].find(line => text.includes(line));
     },
+    /** Everything the frame's own line says, as one string. */
+    text: (r2: Rig): string => frame(r2),
   };
+  function frame(r2: Rig): string {
+    const View = relayFallbackView(() => r2.router);
+    const shell = { runtime: { daemons: { snapshot: () => list.snapshot(), subscribe: list.subscribe } } } as never;
+    const tree = render(
+      createElement(
+        ShellContext.Provider,
+        { value: shell },
+        createElement(View, { daemon: r2.fx.daemonId, client: NO_CLIENT }),
+      ),
+    );
+    const text = JSON.stringify(tree.toJSON());
+    run(() => tree.unmount());
+    return text;
+  }
 }
 
 test('r1: the relay switched off after a fallback closed: the line goes', async () => {
@@ -425,11 +437,179 @@ test('off on purpose from the start (no walk ever blamed it) draws nothing; a re
 test('the card: a fallback sentence the router left as the choice’s reason is replaced while the relay is off by choice, and kept when it is on', () => {
   const method: ConnectionMethod = { kind: 'direct', daemonUrl: 'https://laptop.example.test' };
   const chosen = { ...chooseConnection([{ method, reachable: true }]), reason: RELAY_FALLBACK_LINE };
-  expect(withoutRelayBlame(chosen, true)).toMatchObject({ reason: RELAY_OFF_LINE });
-  expect(withoutRelayBlame(chosen, false)).toBe(chosen);
+  expect(withoutRelayBlame(chosen, 'owner-off')).toMatchObject({ reason: RELAY_OFF_LINE });
+  expect(withoutRelayBlame(chosen, undefined)).toBe(chosen);
+  expect(withoutRelayBlame(chosen, 'operator-disabled')).toMatchObject({
+    reason: `${RELAY_FALLBACK_LINE} ${RELAY_CAUSE_LINES['operator-disabled']}`,
+  });
   const other = { ...chooseConnection([{ method, reachable: true }]) };
-  expect(withoutRelayBlame(other, true)).toBe(other);
-  expect(withoutRelayBlame(undefined, true)).toBeUndefined();
+  expect(withoutRelayBlame(other, 'owner-off')).toBe(other);
+  expect(withoutRelayBlame(undefined, 'owner-off')).toBeUndefined();
   // keep the unused import honest: the rig response helper is part of the probes' shape.
   expect(jsonResponse).toBeFunction();
+});
+
+/** The relay ON at an unused loopback port and failing, so the router measures its real fallback line. */
+async function failingRelay() {
+  return rig(directHost, [direct, loopback], 'relay', null, undefined, { chosen: () => false });
+}
+
+test('r5 (Sol 1): "relay off" with NO reason (an older daemon) keeps the warning', async () => {
+  const r = await failingRelay();
+  try {
+    const s = stored(r);
+    const first = await r.connect();
+    if (first === undefined) throw new Error('no transport');
+    await first.request({ method: 'GET', path: '/v1/first' });
+    expect(r.router.relayFallback(r.fx.daemonId)).toBe(RELAY_FALLBACK_LINE);
+    s.publish([direct, unreasoned]);
+    expect(s.drawn(r)).toBe(RELAY_FALLBACK_LINE);
+    expect(relayOffByChoice([{ ...r.daemon, carriers: [direct, unreasoned] }], r.fx.daemonId)).toBe(false);
+  } finally {
+    r.fx.layer.close();
+  }
+});
+
+test('r5 (Sol 1): a reason this reader does not know keeps the warning, and the set is still stored', async () => {
+  const r = await failingRelay();
+  try {
+    const s = stored(r);
+    const first = await r.connect();
+    if (first === undefined) throw new Error('no transport');
+    await first.request({ method: 'GET', path: '/v1/first' });
+    s.publish([direct, { kind: 'relay-off', reason: 'from-a-newer-daemon' }]);
+    expect(s.list.get(r.fx.daemonId)?.carriers).toHaveLength(2);
+    expect(s.drawn(r)).toBe(RELAY_FALLBACK_LINE);
+  } finally {
+    r.fx.layer.close();
+  }
+});
+
+for (const [reason, marker] of [
+  ['operator-disabled', operatorOff],
+  ['discovery-failed', directoryFailed],
+] as const) {
+  test(`r5 (Sol 1): ${reason} keeps the real warning and names the cause`, async () => {
+    const r = await failingRelay();
+    try {
+      const s = stored(r);
+      const first = await r.connect();
+      if (first === undefined) throw new Error('no transport');
+      await first.request({ method: 'GET', path: '/v1/first' });
+      s.publish([direct, marker]);
+      expect(s.drawn(r)).toBe(RELAY_FALLBACK_LINE);
+      expect(s.text(r)).toContain(RELAY_CAUSE_LINES[reason]);
+      expect(s.text(r)).not.toContain('by your choice');
+    } finally {
+      r.fx.layer.close();
+    }
+  });
+}
+
+test('r5 (Sol 1): owner-off hides the warning and says no cause', async () => {
+  const r = await failingRelay();
+  try {
+    const s = stored(r);
+    const first = await r.connect();
+    if (first === undefined) throw new Error('no transport');
+    await first.request({ method: 'GET', path: '/v1/first' });
+    s.publish([direct, off]);
+    expect(s.text(r)).not.toContain(RELAY_FALLBACK_LINE);
+    for (const line of Object.values(RELAY_CAUSE_LINES)) expect(s.text(r)).not.toContain(line);
+  } finally {
+    r.fx.layer.close();
+  }
+});
+
+test('r5 (Sol 2): a slow earlier OFF answer landing after a newer ON answer keeps the ON set and its warning', async () => {
+  const started = Promise.withResolvers<BrowserSocket>();
+  const r = await rig(
+    { ...directHost, 'relay.example.test': { kind: 'silent' } },
+    [direct, relay],
+    'relay',
+    null,
+    network => url => {
+      const socket = network.openSocket(url);
+      if (new URL(url).host === 'relay.example.test') started.resolve(socket);
+      return socket;
+    },
+    { chosen: () => false },
+  );
+  const s = stored(r);
+  const answers: Array<PromiseWithResolvers<unknown>> = [];
+  let refresh: (() => void) | undefined;
+  let stop: (() => void) | undefined;
+  const answered: unknown[] = [];
+  try {
+    const transport = await r.connect(s.initial);
+    if (transport === undefined) throw new Error('no transport');
+    const main = transport.request({ method: 'GET', path: '/v1/main' });
+    const socket = await started.promise;
+    stop = watchCarriers({
+      daemon: r.fx.daemonId,
+      client: {
+        call: () => {
+          const pending = Promise.withResolvers<unknown>();
+          answers.push(pending);
+          return pending.promise;
+        },
+        subscribe: (_event: unknown, listener: () => void) => {
+          refresh = listener;
+          return () => undefined;
+        },
+      } as unknown as PluginClient,
+      writeBack: carrierWriteBack(s.list),
+      onAnswer: carriers => void answered.push(carriers),
+    });
+    // The OLDER request (asked first) will say OFF, slowly; the NEWER one says ON, and lands first.
+    await Bun.sleep(5);
+    refresh?.();
+    await Bun.sleep(5);
+    expect(answers).toHaveLength(2);
+    answers[1]!.resolve({ carriers: [direct, relay] });
+    await Bun.sleep(20);
+    answers[0]!.resolve({ carriers: [direct, off] });
+    await Bun.sleep(20);
+    expect(s.list.get(r.fx.daemonId)?.carriers).toEqual([direct, relay]);
+    expect(answered).toEqual([[direct, relay]]);
+    socket.close(1006, 'scripted loss');
+    await main;
+    expect(r.router.relayFallback(r.fx.daemonId)).toBe(RELAY_FALLBACK_LINE);
+    expect(s.drawn(r)).toBe(RELAY_FALLBACK_LINE);
+  } finally {
+    stop?.();
+    r.fx.layer.close();
+  }
+});
+
+test('r5 (Sol 2): the write-back itself drops an older refresh that lands after a newer one, for the same daemon', async () => {
+  const r = await failingRelay();
+  try {
+    const s = stored(r);
+    const writeBack = carrierWriteBack(s.list);
+    const older = writeBack.begin(r.fx.daemonId);
+    const newer = writeBack.begin(r.fx.daemonId);
+    expect(newer([direct, relay] as never)).toBe(true);
+    expect(older([direct, off] as never)).toBe(false);
+    expect(s.list.get(r.fx.daemonId)?.carriers).toEqual([direct, relay]);
+    // A newer answer still replaces an older one that already landed.
+    const later = writeBack.begin(r.fx.daemonId);
+    expect(later([direct, off] as never)).toBe(true);
+    expect(s.list.get(r.fx.daemonId)?.carriers).toEqual([direct, off]);
+  } finally {
+    r.fx.layer.close();
+  }
+});
+
+test('the wire: relay-off takes an optional reason, and one a reader does not know reads as none', () => {
+  for (const [entry, reason] of [
+    [{ kind: 'relay-off' }, undefined],
+    [{ kind: 'relay-off', reason: 'owner-off' }, 'owner-off'],
+    [{ kind: 'relay-off', reason: 'operator-disabled' }, 'operator-disabled'],
+    [{ kind: 'relay-off', reason: 'discovery-failed' }, 'discovery-failed'],
+    [{ kind: 'relay-off', reason: 'invented' }, undefined],
+  ] as const) {
+    const parsed = PublishedCarriersSchema.parse([entry]);
+    expect((parsed[0] as { reason?: unknown }).reason).toBe(reason);
+  }
 });

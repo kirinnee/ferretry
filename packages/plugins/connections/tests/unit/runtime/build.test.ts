@@ -143,7 +143,7 @@ describe('published carrier route', () => {
     await host.runJob('relay-discovery');
     expect(host.provided(ConnectionsPort).carriers()).toEqual([
       { kind: 'direct', url: 'https://box.example' },
-      { kind: 'relay-off' },
+      { kind: 'relay-off', reason: 'owner-off' },
     ]);
     await host.stop();
   });
