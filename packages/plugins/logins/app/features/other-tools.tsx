@@ -23,6 +23,13 @@ export const providersOfTool = (catalog: ProviderPresetCatalog, key: string): Pr
 const otherTools = (catalog: ProviderPresetCatalog): readonly RegisteredTool[] =>
   (catalog.tools ?? []).filter(tool => !HARNESSES.includes(tool.key));
 
+/**
+ * Where Runtimes opens its add-runtime form with `tool` picked and a plain profile ticked: its Runtimes tab, and the page
+ * item `add:<tool>` (Runtimes reads only the item; the machine segment is the daemon, as this page does not know its name).
+ */
+const addRuntimeHref = (daemon: string, tool: string): string =>
+  `${daemonSettingsHref(daemon, 'runtimes', 'runtimes')}#machines/${encodeURIComponent(daemon)}/runtimes/${encodeURIComponent(`add:${tool}`)}`;
+
 const TILE =
   'kt-panel flex min-h-control w-full min-w-0 flex-col items-start gap-1 p-panel text-left hover:border-accent focus-visible:border-accent';
 
@@ -44,7 +51,7 @@ export function OtherTools({
         {tools.map(tool => {
           const providers = providersOfTool(catalog, tool.key);
           if (tool.machine === true) {
-            const to = daemon === undefined ? undefined : daemonSettingsHref(daemon, 'runtimes');
+            const to = daemon === undefined ? undefined : addRuntimeHref(daemon, tool.key);
             const body = (
               <>
                 <span className="text-row font-semibold text-fg">{tool.label}</span>

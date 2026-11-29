@@ -73,6 +73,8 @@ export interface AddRuntimeProps {
   readonly machine: MachineView | null;
   readonly machineName: string;
   readonly online: boolean;
+  /** A tool to open the form on (a link from Add a login): its login is picked and a plain profile is ticked. */
+  readonly tool?: string;
   /** Leave: back to the list (`null`), or to the runtime that was made. */
   readonly onFinish: (open: string | null) => void;
   /** Supplied in tests. */
@@ -110,8 +112,10 @@ const profileModel = (profile: LayeredProfileView, data: MachineData): string | 
   return found?.detail.kind === 'modelSets' ? found.detail.default : undefined;
 };
 
-export function AddRuntime({ data, reload, changes, machine, machineName, online, onFinish }: AddRuntimeProps) {
-  const [draft, setDraft] = useState<AddRuntimeDraft>(EMPTY);
+export function AddRuntime({ data, reload, changes, machine, machineName, online, onFinish, tool }: AddRuntimeProps) {
+  const [draft, setDraft] = useState<AddRuntimeDraft>(() =>
+    tool === undefined ? EMPTY : { ...EMPTY, credentialId: tool, plainProfile: true },
+  );
   const [made, setMade] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [review, setReview] = useState<{ readonly staged: AccountChangeView; readonly name: string } | null>(null);
@@ -215,6 +219,8 @@ export function AddRuntime({ data, reload, changes, machine, machineName, online
   if (made !== null) {
     const runtime = runtimes.find(item => item.name === made);
     const signInFirst = runtime?.credential.status === 'needs_sign_in';
+    // A tool whose own program holds the machine's one sign-in: the hand-off is to that program, not to a login.
+    const machineTool = machine?.tools.find(item => item.harness === runtime?.harness && item.signIn === 'machine');
     return (
       <section className="flex min-w-0 flex-col gap-4" data-add-runtime="" data-add-runtime-made={made}>
         {back}
@@ -231,6 +237,13 @@ export function AddRuntime({ data, reload, changes, machine, machineName, online
               : `${runtime.harnessDisplayName ?? harnessName(runtime.harness)} · ${profileDisplayName(runtime.profile)} profile`}
             {signInFirst ? '. Sign in to its login before you launch it.' : ''}
           </p>
+          {machineTool === undefined ? null : (
+            <p className="m-0 text-cell leading-base text-muted" data-add-runtime-machine-sign-in="">
+              {machineTool.label} signs in once for the whole machine, through its own program
+              {machineTool.command === undefined ? '' : ` (${machineTool.command.split('/').at(-1) ?? ''})`}: run it on{' '}
+              {machineName} to sign in, then launch.
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <Button type="button" data-add-runtime-finish="list" onClick={() => onFinish(null)}>

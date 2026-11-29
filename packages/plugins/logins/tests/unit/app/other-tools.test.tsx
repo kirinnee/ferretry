@@ -86,7 +86,7 @@ describe('Add a login: the other tools on this machine', () => {
 });
 
 describe('Add a login: a tool that signs in once for the machine', () => {
-  it('leads on to Settings › Runtimes of the same machine, where its runtime is set up', async () => {
+  it('opens its runtime setup on the same machine (Settings › Runtimes, the tool picked), not the general page', async () => {
     window.history.pushState({}, '', '/d/box/settings/logins');
     const client = scripted({
       'GET /v1/logins/presets': catalog(),
@@ -103,13 +103,14 @@ describe('Add a login: a tool that signs in once for the machine', () => {
       view.container.querySelector<HTMLAnchorElement>('a[data-other-tool-button="antigravity"]'),
       'the Antigravity tile as a link',
     );
-    expect(tile.getAttribute('href')).toBe('/d/box/settings/runtimes');
+    expect(tile.getAttribute('href')).toBe('/d/box/settings/runtimes/runtimes#machines/box/runtimes/add%3Aantigravity');
     expect(tile.getAttribute('aria-disabled')).toBeNull();
     expect(must(tile.querySelector('[data-other-tool-action]'), 'the action').textContent).toBe(
       'Set up the Google Antigravity runtime',
     );
     await interact(() => tile.click());
-    expect(window.location.pathname).toBe('/d/box/settings/runtimes');
+    expect(window.location.pathname).toBe('/d/box/settings/runtimes/runtimes');
+    expect(window.location.hash).toBe('#machines/box/runtimes/add%3Aantigravity');
     await view.unmount();
   });
 });
