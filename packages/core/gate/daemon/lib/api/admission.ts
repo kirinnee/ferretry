@@ -764,7 +764,7 @@ export class GateAdmission implements Admission {
       return registry.claimFresh(
         subject,
         act as MachineSkippableStepUpAct | undefined,
-        undefined,
+        bound,
         notAfterMs,
         spentAtAdmission && requestEnded?.aborted !== true,
       );

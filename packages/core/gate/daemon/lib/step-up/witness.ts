@@ -49,7 +49,13 @@ export class FailClosedStepUps implements StepUpWitness {
       witness =>
         (bound === undefined
           ? witness.claimFresh(subject, act, undefined, notAfterMs, spentAtAdmission)
-          : (witness.claimFresh as (s: StepUpSubject, a: unknown, b: string) => boolean)(subject, act, bound)) === true,
+          : (witness.claimFresh as (s: StepUpSubject, a: unknown, b: string, n?: number, p?: boolean) => boolean)(
+              subject,
+              act,
+              bound,
+              notAfterMs,
+              spentAtAdmission,
+            )) === true,
       false,
     )) as ClaimFreshWitness;
 

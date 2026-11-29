@@ -38,20 +38,30 @@ export interface LooseningActRefused {
  *
  * Fail closed: a governed standing with no claim function is refused. One proof is one act: an act that then fails has
  * used the proof up, as {@link claimOwnerOnly}'s does.
+ * With `subject`, only a proof challenged for that immutable staged id is claimed; imports and clones omit it.
  */
-export function openLooseningAct(call: OwnerOnlyCall, act: string): LooseningAct | LooseningActRefused {
+export function openLooseningAct(
+  call: OwnerOnlyCall,
+  act: string,
+  subject?: string,
+): LooseningAct | LooseningActRefused {
   if (isFerretCall(call)) throw new ApiError(403, `a ferret cannot ${act}; the owner does`, 'forbidden');
   if (call.governance?.governed !== true) return { covered: false, end: () => undefined };
   const claim = call.claimFreshStepUp;
   // The NAMED proof: a passkey proved for another act (or for none) never confirms an import (Access takes a stamped proof
   // only for the act it names; an unstamped claim would take any).
-  if (claim?.(STEP_UP_ACTS.loosenConfig) !== true)
+  if (claim?.(STEP_UP_ACTS.loosenConfig, subject) !== true)
     return {
       refused: jsonResponse(
         {
           error: `to ${act} from this device, confirm with a passkey: it changes settings that need your OK, and one passkey covers all of it`,
           code: STEP_UP_REQUIRED_CODE,
-          demand: { capability: 'fleet', axis: 'configure', act: STEP_UP_ACTS.loosenConfig },
+          demand: {
+            capability: 'fleet',
+            axis: 'configure',
+            act: STEP_UP_ACTS.loosenConfig,
+            ...(subject === undefined ? {} : { subject }),
+          },
         } satisfies StepUpRequiredBody,
         403,
       ),

@@ -180,10 +180,10 @@ export interface StoredStepUpProof {
 /**
  * Takes a FRESH proof at admission (today's `ClaimFreshStepUp`). A machine-skippable act is asked the short way; an
  * every-caller act must name its one subject, so `claimFreshStepUp('add-2fa-key')` does not compile, and a stored-proof
- * act is claimed only through {@link ClaimStoredProof}.
+ * act is claimed only through {@link ClaimStoredProof}. A staged login's `loosen-config` also names its immutable id.
  */
 export interface ClaimFreshStepUp {
-  (act?: MachineSkippableStepUpAct): boolean;
+  (act?: MachineSkippableStepUpAct, subject?: string): boolean;
   <A extends Exclude<EveryCallerStepUpAct, StoredProofStepUpAct>>(act: A, subject: StepUpSubjectOf<A>): boolean;
 }
 

@@ -1,6 +1,7 @@
 /** S-2: real Logins + production Gate admission + Access's real proof registry. No provider calls. */
 import { afterEach, expect, test } from 'bun:test';
 import { device, fixedClock, type TestHost, testHost } from '@ferretry/kernel/testing';
+import { FakeFerrets } from '../../../../ferrets/contract/testing/index.ts';
 import { instantFromEpochMs } from '@ferretry/std';
 import type { ConfigDef, RouteHandler } from '@ferretry/kernel/contract';
 import {
@@ -34,7 +35,7 @@ afterEach(async () => {
   for (const host of hosts.splice(0)) await host.stop();
 });
 
-async function machine(perAct = false) {
+async function machine(perAct = false, withRuntimes = false, locks = false) {
   const access = fixture({
     nowMs: NOW,
     settings: { stepUpOnActions: perAct, stepUpWindowMinutes: perAct ? 0 : 15, unlockOnOpen: false },
@@ -56,7 +57,7 @@ async function machine(perAct = false) {
       ...DEFAULT_GATE_CONFIG,
       security: {
         ...DEFAULT_GATE_SECURITY,
-        unlockOnOpen: false,
+        unlockOnOpen: locks,
         stepUpOnActions: perAct,
         stepUpWindowMinutes: perAct ? 0 : 15,
       },
@@ -70,6 +71,9 @@ async function machine(perAct = false) {
   });
   const logins = daemonImplementations.find(half => half.manifest.id === 'logins');
   if (logins === undefined) throw new Error('missing Logins daemon');
+  const runtimes = daemonImplementations.find(half => half.manifest.id === 'runtimes');
+  if (runtimes === undefined) throw new Error('missing Runtimes daemon');
+  const plugins = withRuntimes ? [logins, runtimes] : [logins];
   const lines: string[] = [];
   const log = {
     debug: () => undefined,
@@ -85,31 +89,35 @@ async function machine(perAct = false) {
     clock: fixedClock(instantFromEpochMs(NOW)),
     log,
     binary: 'fy',
-    defs: (logins.manifest.data?.config ?? []).map((def: ConfigDef) => ({ plugin: 'logins', def })),
+    defs: plugins.flatMap(plugin =>
+      (plugin.manifest.data?.config ?? []).map((def: ConfigDef) => ({ plugin: plugin.manifest.id, def })),
+    ),
     judge: input => gate.judgeConfigWrite({ ...input, actor: currentActor(), standing: currentStanding() }) === 'apply',
   });
   await files.reload();
-  const build = logins.build;
-  if (build === undefined) throw new Error('missing Logins build');
-  const realConfig: DaemonImplementation<any> = {
-    ...logins,
-    build: ctx => {
-      const half = build({ ...ctx, kernel: { ...ctx.kernel, config: files.port('logins') } });
-      return {
-        ...half,
-        routes: Object.fromEntries(
-          (Object.entries(half.routes ?? {}) as [string, RouteHandler][]).map(([key, handler]) => [
-            key,
-            (call: Parameters<typeof handler>[0]) =>
-              runInCall({ actor: 'owner-viewer', standing: call }, () => handler(call)),
-          ]),
-        ),
-      };
-    },
-  };
+  const realConfig = plugins.map((plugin): DaemonImplementation<any> => {
+    const build = plugin.build;
+    if (build === undefined) throw new Error('missing daemon build');
+    return {
+      ...plugin,
+      build: ctx => {
+        const half = build({ ...ctx, kernel: { ...ctx.kernel, config: files.port(plugin.manifest.id) } });
+        return {
+          ...half,
+          routes: Object.fromEntries(
+            (Object.entries(half.routes ?? {}) as [string, RouteHandler][]).map(([key, handler]) => [
+              key,
+              (call: Parameters<typeof handler>[0]) =>
+                runInCall({ actor: 'owner-viewer', standing: call }, () => handler(call)),
+            ]),
+          ),
+        };
+      },
+    };
+  });
   const host = await testHost({
-    plugins: [realConfig],
-    fakes: { gate: new FakeGate(), vault: new FakeVault() },
+    plugins: realConfig,
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), ferrets: new FakeFerrets() },
     gate,
     config: {},
     clock: fixedClock(instantFromEpochMs(NOW)),
@@ -119,8 +127,8 @@ async function machine(perAct = false) {
   });
   hosts.push(host);
   const confirm = () => access.registry.grant(subject, NOW - 1_000, false);
-  const prove = (act: Parameters<typeof access.registry.grant>[3] = STEP_UP_ACTS.loosenConfig) =>
-    access.registry.grant(subject, NOW - 1_000, true, act);
+  const prove = (id?: string, act: Parameters<typeof access.registry.grant>[3] = STEP_UP_ACTS.loosenConfig) =>
+    access.registry.grant(subject, NOW - 1_000, true, act, id);
   return { host, confirm, prove, files, lines, gate, devices, access, subject };
 }
 
@@ -133,9 +141,9 @@ const change = {
   preset: 'anthropic-api-key',
   env: { ANTHROPIC_API_KEY: '${secret:ANTHROPIC_API_KEY}' },
 };
-async function stage(m: Awaited<ReturnType<typeof machine>>) {
+async function stage(m: Awaited<ReturnType<typeof machine>>, body: unknown = change) {
   m.confirm();
-  const response = await m.host.request('POST', '/v1/logins/changes', { ...as, body: change });
+  const response = await m.host.request('POST', '/v1/logins/changes', { ...as, body });
   expect([response.status, response.status === 200 ? '' : response.body]).toEqual([200, '']);
   return response.json<{ id: string }>().id;
 }
@@ -154,7 +162,7 @@ test('S-2 an unlocked device asks loosen-config before writing; declining leaves
   expect(m.files.writer().held()).toHaveLength(0);
   expect(m.files.port('logins').collection(loginCollection).size).toBe(0);
   expect((await m.host.request('GET', `/v1/logins/changes/${id}`, as)).json()).toMatchObject({ state: 'pending' });
-  m.prove();
+  m.prove(id);
   const added = await apply(m.host, id);
   expect([added.status, added.json()]).toEqual([200, { outcome: 'applied' }]);
   expect(m.files.writer().held()).toHaveLength(0);
@@ -168,10 +176,10 @@ test('S-2 an unlocked device asks loosen-config before writing; declining leaves
 test('S-2 a proof for another act cannot add the key reference; the right proof works once', async () => {
   const m = await machine();
   const id = await stage(m);
-  m.prove(STEP_UP_ACTS.addDevice);
+  m.prove(undefined, STEP_UP_ACTS.addDevice);
   expect((await apply(m.host, id)).status).toBe(403);
   expect(m.files.port('logins').collection(loginCollection).size).toBe(0);
-  m.prove();
+  m.prove(id);
   expect((await apply(m.host, id)).json()).toEqual({ outcome: 'applied' });
   const next = await m.host.request('POST', '/v1/logins/changes', { ...as, body: { ...change, id: 'second' } });
   expect(next.status).toBe(200);
@@ -184,18 +192,19 @@ test('S-2 per-act confirmation with a zero-minute window asks for the named act 
   const response = await apply(m.host, id);
   expect(response.status).toBe(403);
   expect(response.json()).toMatchObject({ demand: { act: 'loosen-config' } });
-  m.prove();
+  m.prove(id);
   expect((await apply(m.host, id)).json()).toEqual({ outcome: 'applied' });
 });
 
-for (const mutation of ['revoke', 'narrow'] as const) {
+for (const mutation of ['revoke', 'narrow', 'lock'] as const) {
   test(`S-2 an open confirmed act still holds a secret reference after device ${mutation} before the write`, async () => {
-    const m = await machine(true);
+    const m = await machine(true, false, true);
     const id = await stage(m);
-    m.prove();
+    m.prove(id);
     const judge = m.gate.judgeConfigWrite.bind(m.gate);
     m.gate.judgeConfigWrite = input => {
       if (mutation === 'revoke') m.devices.revoke(holder(phone.deviceId));
+      else if (mutation === 'lock') m.devices.unlock(holder(phone.deviceId), instantFromEpochMs(NOW));
       else m.devices.narrow(holder(phone.deviceId), { ...FULL_DEVICE_GRANTS, fleet: { use: true, configure: false } });
       return judge(input);
     };
@@ -204,3 +213,93 @@ for (const mutation of ['revoke', 'narrow'] as const) {
     expect(m.files.writer().held()).toHaveLength(1);
   });
 }
+
+test('S-2 a proof for staged A never applies staged B in the same app session', async () => {
+  const m = await machine();
+  const a = await stage(m);
+  const b = await stage(m, { ...change, id: 'second' });
+  m.prove(a);
+  const refused = await apply(m.host, b);
+  expect(refused.status).toBe(403);
+  expect(refused.json()).toMatchObject({ demand: { act: 'loosen-config', subject: b } });
+  expect(m.files.port('logins').collection(loginCollection).size).toBe(0);
+  expect(m.files.writer().held()).toHaveLength(0);
+  expect((await apply(m.host, a)).json()).toEqual({ outcome: 'applied' });
+  expect((await apply(m.host, a)).status).toBe(409);
+});
+
+test('S-2 a named but unbound proof cannot apply a staged login', async () => {
+  const m = await machine();
+  const id = await stage(m);
+  m.prove();
+  expect((await apply(m.host, id)).status).toBe(403);
+  expect(m.files.port('logins').collection(loginCollection).size).toBe(0);
+  m.prove(id);
+  expect((await apply(m.host, id)).json()).toEqual({ outcome: 'applied' });
+});
+
+test('S-2 login.env secret additions require the named proof bound to that edit', async () => {
+  const m = await machine();
+  const id = await stage(m);
+  m.prove(id);
+  expect((await apply(m.host, id)).status).toBe(200);
+  const edit = await stage(m, { kind: 'login.env', id: change.id, env: { ANTHROPIC_API_KEY: '${secret:SECOND_KEY}' } });
+  m.prove(undefined, STEP_UP_ACTS.addDevice);
+  expect((await apply(m.host, edit)).status).toBe(403);
+  expect(m.files.writer().held()).toHaveLength(0);
+  m.prove(edit);
+  expect((await apply(m.host, edit)).json()).toEqual({ outcome: 'applied' });
+});
+
+for (const kind of ['credential.add', 'credential.env'] as const) {
+  test(`S-2 Runtimes ${kind} through the real Logins port requires its staged subject`, async () => {
+    const m = await machine(false, true);
+    if (kind === 'credential.env') {
+      const seed = await stage(m);
+      m.prove(seed);
+      expect((await apply(m.host, seed)).status).toBe(200);
+    }
+    m.confirm();
+    const staged = await m.host.request('POST', '/v1/runtimes/proposals', {
+      ...as,
+      body: {
+        change:
+          kind === 'credential.env'
+            ? { kind, id: change.id, env: { ANTHROPIC_API_KEY: '${secret:SECOND_KEY}' } }
+            : { ...change, kind },
+      },
+    });
+    expect([staged.status, staged.body]).toEqual([200, expect.any(String)]);
+    const id = staged.json<{ id: string }>().id;
+    const applyRuntime = () => m.host.request('POST', `/v1/runtimes/proposals/${id}/apply`, { ...as, body: {} });
+    m.prove(undefined, STEP_UP_ACTS.addDevice);
+    expect((await applyRuntime()).status).toBe(403);
+    expect(m.files.writer().held()).toHaveLength(0);
+    m.prove('another-change');
+    expect((await applyRuntime()).status).toBe(403);
+    m.prove(id);
+    const applied = await applyRuntime();
+    expect([applied.status, applied.json()]).toEqual([
+      200,
+      expect.objectContaining({ outcome: 'login-changed', result: 'applied' }),
+    ]);
+    expect(m.files.writer().held()).toHaveLength(0);
+  });
+}
+
+test('S-2 a bound proof minted after admission cannot be claimed by earlier work', async () => {
+  const m = await machine();
+  const id = await stage(m);
+  m.access.registry.grant(m.subject, NOW + 1, true, STEP_UP_ACTS.loosenConfig, id);
+  expect((await apply(m.host, id)).status).toBe(403);
+  expect(m.files.port('logins').collection(loginCollection).size).toBe(0);
+});
+
+test('S-2 two concurrent applies spend the staged proof only once', async () => {
+  const m = await machine();
+  const id = await stage(m);
+  m.prove(id);
+  const replies = await Promise.all([apply(m.host, id), apply(m.host, id)]);
+  expect(replies.filter(response => response.status === 200)).toHaveLength(1);
+  expect(m.files.port('logins').collection(loginCollection).size).toBe(1);
+});

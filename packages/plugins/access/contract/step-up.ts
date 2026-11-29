@@ -7,6 +7,7 @@ import {
   PasteRuleStageIdSchema,
   SignInRuleStageIdSchema,
   STEP_UP_DEFAULT_WINDOW_MINUTES,
+  STEP_UP_ACTS,
   STEP_UP_SUBJECTS,
   StepUpActSchema,
   stepUpSkippableAtMachine,
@@ -73,20 +74,29 @@ export type PasskeyOptionsRequest = z.infer<typeof PasskeyOptionsRequestSchema>;
  * `subject` is the one thing a {@link STEP_UP_ACTS_EVERY_CALLER} act is for (the staged seed, `st_…`; the staged task-plan
  * selection, `tps_…`; the staged standing rule, `srs_…`; the staged paste rule, `prs_…`): the daemon binds the
  * challenge, and so the proof, to it, and the commit takes only a proof for that act AND that subject. Sent exactly with
- * such an act, of that act's own kind ({@link STEP_UP_SUBJECTS}), and never with another.
+ * such an act, of that act's own kind ({@link STEP_UP_SUBJECTS}). `loosen-config` may also name an immutable staged
+ * login change; other machine-skippable acts cannot carry a subject. Imports and clones still omit it.
  */
 export const StepUpOptionsRequestSchema = PasskeyOptionsRequestSchema.extend({
   act: StepUpActSchema.optional(),
   subject: z
-    .union([TwoFactorStageIdSchema, TaskPlanStageIdSchema, SignInRuleStageIdSchema, PasteRuleStageIdSchema])
+    .union([
+      TwoFactorStageIdSchema,
+      TaskPlanStageIdSchema,
+      SignInRuleStageIdSchema,
+      PasteRuleStageIdSchema,
+      z.string().min(1).max(256),
+    ])
     .optional(),
 }).refine(
   request =>
-    request.act === undefined || stepUpSkippableAtMachine(request.act)
-      ? request.subject === undefined
-      : STEP_UP_SUBJECTS[request.act as EveryCallerStepUpAct as keyof typeof STEP_UP_SUBJECTS].safeParse(
-          request.subject,
-        ).success,
+    request.act === STEP_UP_ACTS.loosenConfig
+      ? true
+      : request.act === undefined || stepUpSkippableAtMachine(request.act)
+        ? request.subject === undefined
+        : STEP_UP_SUBJECTS[request.act as EveryCallerStepUpAct as keyof typeof STEP_UP_SUBJECTS].safeParse(
+            request.subject,
+          ).success,
   { path: ['subject'], message: "name the act's own staged subject exactly when the act is bound to one" },
 );
 export type StepUpOptionsRequest = z.infer<typeof StepUpOptionsRequestSchema>;

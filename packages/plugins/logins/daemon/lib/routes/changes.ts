@@ -51,8 +51,9 @@ export function changeRoutes(subsystem: LoginChangesSubsystem) {
         const { change } = subsystem.view(id);
         // Ask before consuming the staged change or writing its secret reference. An unlock is not this proof.
         const act =
-          change.kind === 'login.add' && Object.values(change.env ?? {}).some(holdsSecretReference)
-            ? openLooseningAct(call, 'add this API-key login')
+          (change.kind === 'login.add' || change.kind === 'login.env') &&
+          Object.values(change.env ?? {}).some(value => typeof value === 'string' && holdsSecretReference(value))
+            ? openLooseningAct(call, 'save this API-key login', id)
             : undefined;
         if (act !== undefined && 'refused' in act) return act.refused;
         try {
