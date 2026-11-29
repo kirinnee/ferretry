@@ -178,6 +178,28 @@ describe('choosing the carrier', () => {
     ]);
   });
 
+  it('should say the relay is off BY CHOICE, not "restart to ask the directory again", when the discovery entry is switched off', () => {
+    const off = DiscoveredRelayCarrierSchema.parse({ kind: 'relay', source: 'discovery', enabled: false });
+    const [source] = resolvedSources(chooseRelayCarrierSources([off], RELAY_DIRECTORY_NOT_ASKED));
+    if (source === undefined) throw new Error('no source');
+    for (const host of ['127.0.0.1', '192.168.1.10']) {
+      const said = [
+        ...relayCarrierRemedy(source, CONFIG_FILE, host),
+        ...describeAbsentRelayCarrier({ source, carrierDetail: undefined, configFile: CONFIG_FILE, host }),
+      ].join('\n');
+      should(said).not.match(/ask the hosted relay directory again/iu);
+      should(said).match(/off by your choice/iu);
+      should(said).containEql('enabled: true');
+    }
+  });
+
+  it('should still say "restart to ask again" when Ferretry’s own relay is switched off or the directory could not be read', () => {
+    for (const advertised of [{ kind: 'disabled' }, { kind: 'undetermined', reason: 'no answer' }] as const)
+      should(
+        relayCarrierRemedy(chooseRelayCarrierSource(undefined, advertised), CONFIG_FILE, '127.0.0.1').join('\n'),
+      ).match(/restart to ask the hosted relay directory again/iu);
+  });
+
   it('E111b should say "relay off" when Ferretry’s relay is disabled, and say nothing when discovery merely failed', () => {
     const disabled = [chooseRelayCarrierSource(undefined, { kind: 'disabled' })];
     should(publishedDaemonCarriers('https://box.example', disabled)).deepEqual([

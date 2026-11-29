@@ -211,7 +211,13 @@ export type RelayCarrierSource =
   /** Ferretry's advertised carrier, read this boot and held no longer than this boot. */
   | { readonly kind: 'discovered'; readonly config: DaemonRelayConfig }
   /** Nothing to dial, and the sentence saying why. */
-  | { readonly kind: 'direct-only'; readonly reason: string; readonly retrying?: true; readonly switchedOff?: true };
+  | {
+      readonly kind: 'direct-only';
+      readonly reason: string;
+      readonly retrying?: true;
+      readonly switchedOff?: true;
+      readonly byChoice?: true;
+    };
 
 /**
  * Choose the carrier, with the operator's own choice winning unconditionally.
@@ -346,6 +352,7 @@ function resolveEachRelayCarrier(
         kind: 'direct-only' as const,
         reason: 'the discovery relay entry is switched off in this daemon’s configuration',
         switchedOff: true,
+        byChoice: true,
       };
     }
     const source = chooseRelayCarrierSource(undefined, advertised);
@@ -482,12 +489,14 @@ export function describeAbsentRelayCarrier(input: {
 export function relayCarrierRemedy(source: RelayCarrierSource, configFile: string, host: string): readonly string[] {
   const relayEntry = `the top-level "relay" entry in config/${configFile}`;
   const relay =
-    source.kind === 'configured'
-      ? `this relay is explicitly configured, so correct or remove ${relayEntry} (it is what this daemon dials), then restart.`
-      : source.kind === 'direct-only' && source.retrying === true
-        ? `this daemon keeps asking the hosted relay directory in the background and dials the relay by itself once it answers; to stop depending on it, add ${relayEntry} naming a rendezvous you operate (docs/cloudflare-relay-self-hosting.md).`
-        : `restart to ask the hosted relay directory again; to stop depending on it, add ${relayEntry} naming a rendezvous you ` +
-          'operate (docs/cloudflare-relay-self-hosting.md).';
+    source.kind === 'direct-only' && source.byChoice === true
+      ? `the relay is off by your choice (the discovery entry in ${relayEntry} says enabled: false), and nothing is asked of the hosted directory; to use a relay, set enabled: true on it or name a rendezvous you operate (docs/cloudflare-relay-self-hosting.md), then restart.`
+      : source.kind === 'configured'
+        ? `this relay is explicitly configured, so correct or remove ${relayEntry} (it is what this daemon dials), then restart.`
+        : source.kind === 'direct-only' && source.retrying === true
+          ? `this daemon keeps asking the hosted relay directory in the background and dials the relay by itself once it answers; to stop depending on it, add ${relayEntry} naming a rendezvous you operate (docs/cloudflare-relay-self-hosting.md).`
+          : `restart to ask the hosted relay directory again; to stop depending on it, add ${relayEntry} naming a rendezvous you ` +
+            'operate (docs/cloudflare-relay-self-hosting.md).';
   return [
     'No relay is available, so another device cannot pair yet' +
       (isLoopbackHost(host)

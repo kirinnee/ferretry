@@ -260,6 +260,13 @@ const withWebRtcFallbackReason = (chosen: ConnectionChoice & { readonly ok: true
   return { ...chosen, fallbackReason: missed.detail };
 };
 
+/** The same connection, minus the sentence that said a relay failed: the direct address now simply IS the connection. */
+const withoutStandInReason = (choice: ConnectionChoice | undefined): ConnectionChoice | undefined => {
+  if (choice === undefined || choice.ok !== true) return choice;
+  const { reason: _said, ...rest } = choice as ConnectionChoice & { readonly reason?: string };
+  return rest as ConnectionChoice;
+};
+
 const choiceFor = (probes: readonly ConnectionProbe[], plan: WalkPlan): ConnectionChoice => {
   const chosen = chooseConnection(probes);
   if (chosen.ok) return withWebRtcFallbackReason(chosen);
@@ -366,7 +373,8 @@ class Generation {
 
 /** One accepted session that is still alive: whether it stands in for the relay, and the choice it made. */
 interface LiveSession {
-  readonly standsIn: boolean;
+  /** Whether this session stands in for a relay that was offered and failed. Cleared when the daemon says the relay is off. */
+  standsIn: boolean;
   /** The line this session's stand-in is told with (unreachable vs. undetermined); meaningful when it stands in. */
   readonly line: string;
   readonly choice: ConnectionChoice;
@@ -543,6 +551,21 @@ export class CarrierRouter {
   relayFallback(daemonId: string): string | undefined {
     const entry = this.#entries.get(daemonId);
     return entry?.fellBack === true ? entry.fellBackLine : undefined;
+  }
+
+  /**
+   * THE DAEMON SAYS ITS RELAY IS OFF ON PURPOSE (its refreshed published set carries "relay off"). A set stored before it
+   * said so can have sent an earlier walk to a relay, which failed, and left a session standing in for it. That relay was
+   * never on, so those sessions stand in for nothing: the line goes while they live. "Relay off" is not an address, so it
+   * never changes the entry's `published` and a republish cannot carry it — the refresh says it here instead.
+   */
+  relayPublishedOff(daemonId: string): void {
+    const entry = this.#entries.get(daemonId);
+    if (entry === undefined || ![...entry.live].some(live => live.standsIn)) return;
+    for (const live of entry.live) live.standsIn = false;
+    entry.fellBack = false;
+    entry.choice = withoutStandInReason(entry.choice);
+    this.#announce();
   }
 
   /**
@@ -807,7 +830,10 @@ export class CarrierRouter {
         // With no relay known at all (switched off, none advertised) the direct address is simply the connection: it
         // stands in for nothing that was ever offered, so no line says a relay failed. A relay that is ON but whose
         // address could not be read (the directory failed) IS a fallback, and says so with its own line.
-        const noRelayOffered = plan.why === RELAY_UNAVAILABLE && plan.relayUndetermined !== true;
+        // A daemon that published "relay off" offered none, however the walk got here: a walk that began on a remembered
+        // direct winner yields it before the relay step ever sets `plan.why`.
+        const noRelayOffered =
+          relaySwitchedOff(daemon) || (plan.why === RELAY_UNAVAILABLE && plan.relayUndetermined !== true);
         const standsIn = plan.fallsBackToPairedDirect && method.kind === 'direct' && !noRelayOffered;
         const line = plan.relayUndetermined === true ? RELAY_UNDETERMINED_LINE : RELAY_FALLBACK_LINE;
         const chosen = choiceFor([...probes, carrierProbe(method, { kind: 'answered', status: 101 })], plan);

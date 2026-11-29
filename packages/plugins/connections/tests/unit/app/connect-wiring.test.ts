@@ -196,6 +196,31 @@ describe('the background view and the clients the router asks through', () => {
     expect(coming.carriers()).toEqual([DIRECT, TUNNEL]);
   });
 
+  test('the daemon’s "relay off" word reaches the router, and an answer without it does not', async () => {
+    const said: string[] = [];
+    const asks = (connect: ReturnType<typeof connectWith>['connect']) => () => ({
+      introducers: connect.introducers,
+      tunnelSwitch: connect.tunnelSwitch,
+      router: { relayPublishedOff: (daemon: string) => void said.push(daemon) },
+    });
+    for (const [answer, expected] of [
+      [[DIRECT], [] as string[]],
+      [[DIRECT, { kind: 'relay-off' }], [DAEMON] as string[]],
+    ] as const) {
+      said.length = 0;
+      const { connect } = connectWith(storedList([DIRECT]));
+      const fake = fakeClient({ 'GET /v1/carriers': { carriers: answer } });
+      render(
+        createElement(
+          carrierWriteBackView(() => connect.carrierSets, asks(connect)),
+          { daemon: DAEMON, client: fake.client },
+        ),
+      );
+      await settle();
+      expect(said).toEqual(expected);
+    }
+  });
+
   test('R635 a refresh that names a tunnel, or finds none kept, asks the machine nothing', async () => {
     const named = storedList([DIRECT]);
     const namedFake = fakeClient({ 'GET /v1/carriers': { carriers: [DIRECT, TUNNEL] } });
