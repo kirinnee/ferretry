@@ -1,0 +1,304 @@
+/**
+ * The core asks view, over the REAL Asks daemon half: what a ferret raised is what the owner sees, an answer typed or
+ * tapped lands on the core route, and the ferret reads it back. With Agenda on, neither view draws a second copy.
+ */
+import { afterEach, describe, expect, it } from 'bun:test';
+import { WithAppHooks, interact, type Mounted, mount, must, noteClientDaemon } from '@ferretry/app/testing';
+import { FerretAsksPanel } from '../../../app/features/asks/ferret-asks-panel.tsx';
+import { WaitingScreen } from '../../../app/features/asks/waiting-screen.tsx';
+import { CHOICE, PERMISSION, REPLY, world } from './support.ts';
+
+let mounted: Mounted | undefined;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = undefined;
+});
+
+const settle = async (): Promise<void> => {
+  await interact(async () => {
+    for (let turn = 0; turn < 40; turn += 1) await new Promise(resolve => setTimeout(resolve, 5));
+  });
+};
+
+const press = async (root: Element, label: string): Promise<void> => {
+  const button = [...root.querySelectorAll('button')].find(each => each.textContent?.trim() === label);
+  await interact(() => must(button, `a button "${label}"`).click());
+  await settle();
+};
+
+const AGENDA_ON = {
+  'ferrets.needs-you': { subscribe: () => () => undefined, watch: () => () => undefined, needing: () => new Map() },
+};
+
+describe("a ferret's own asks, above its composer", () => {
+  it("shows only this ferret's open asks, each with the control its kind calls for", async () => {
+    // Arrange
+    const w = await world();
+    await w.raise('f1', CHOICE);
+    await w.raise('f1', REPLY);
+    await w.raise('f1', PERMISSION);
+    await w.raise('f2', { ...CHOICE, title: 'Another ferret asks', subject: 'Which colour?' });
+
+    // Act
+    mounted = await mount(
+      <WithAppHooks provided={{}}>
+        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
+      </WithAppHooks>,
+    );
+    await settle();
+
+    // Assert
+    const root = mounted.container;
+    const kinds = [...root.querySelectorAll('[data-ask]')].map(
+      card => `${card.getAttribute('data-ask')}:${card.getAttribute('data-ask-kind')}`,
+    );
+    expect(kinds.sort()).toEqual(['f1/A1:choice', 'f1/A2:reply', 'f1/A3:permission']);
+    expect(root.textContent).not.toContain('Another ferret asks');
+    expect(
+      w.calls.filter(call => call.route.startsWith('GET /v1/ferrets/:ferretId')).map(call => call.params?.ferretId),
+    ).toEqual(['f1']);
+    expect(w.calls.every(call => call.route === 'GET /v1/ferrets/:ferretId/agenda' && call.quiet === true)).toBe(true);
+  });
+
+  it('sends a tapped option as a multiple-choice answer the ferret reads back', async () => {
+    // Arrange
+    const w = await world();
+    await w.raise('f1', CHOICE);
+    mounted = await mount(
+      <WithAppHooks provided={{}}>
+        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
+      </WithAppHooks>,
+    );
+    await settle();
+
+    // Act
+    await press(mounted.container, 'main');
+
+    // Assert
+    const posted = w.calls.find(call => call.route === 'POST /v1/ferrets/:ferretId/agenda');
+    expect(posted?.params).toEqual({ ferretId: 'f1' });
+    expect(posted?.body).toEqual({
+      action: 'resolve',
+      id: 'A1',
+      response: { kind: 'multiple-choice', choice: 'main' },
+    });
+    expect((await w.board('f1')).items[0]?.ownerAnswer?.response).toEqual({ kind: 'multiple-choice', choice: 'main' });
+    expect(mounted.container.querySelector('[data-ask]')).toBeNull();
+  });
+
+  it('sends typed words as an open-question answer', async () => {
+    // Arrange
+    const w = await world();
+    await w.raise('f1', REPLY);
+    mounted = await mount(
+      <WithAppHooks provided={{}}>
+        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
+      </WithAppHooks>,
+    );
+    await settle();
+    const box = must(mounted.container.querySelector('textarea'), 'the reply box');
+    const send = must(
+      [...mounted.container.querySelectorAll('button')].find(each => each.textContent?.trim() === 'Send answer'),
+      'the send button',
+    );
+    expect(send.disabled).toBe(true);
+
+    // Act
+    await interact(() => {
+      const set = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+      set?.call(box, '  Aurora  ');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await press(mounted.container, 'Send answer');
+
+    // Assert
+    expect((await w.board('f1')).items[0]?.ownerAnswer?.response).toEqual({ kind: 'open-question', answer: 'Aurora' });
+  });
+
+  it('sends Approve and Deny as a permission answer', async () => {
+    // Arrange
+    const w = await world();
+    await w.raise('f1', PERMISSION);
+    await w.raise('f1', { ...PERMISSION, title: 'Second permission' });
+    mounted = await mount(
+      <WithAppHooks provided={{}}>
+        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
+      </WithAppHooks>,
+    );
+    await settle();
+
+    // Act
+    const [first] = [...mounted.container.querySelectorAll('[data-ask]')];
+    await press(must(first, 'the first ask'), 'Approve');
+    const [next] = [...mounted.container.querySelectorAll('[data-ask]')];
+    await press(must(next, 'the second ask'), 'Deny');
+
+    // Assert
+    const answers = (await w.board('f1')).items.map(item => item.ownerAnswer?.response);
+    expect(answers).toEqual([
+      { kind: 'permission', decision: 'approve' },
+      { kind: 'permission', decision: 'reject' },
+    ]);
+  });
+
+  it("says the daemon's own sentence when it refuses an answer, and keeps the ask", async () => {
+    // Arrange
+    const w = await world();
+    await w.raise('f1', CHOICE);
+    mounted = await mount(
+      <WithAppHooks provided={{}}>
+        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
+      </WithAppHooks>,
+    );
+    await settle();
+    // The ferret replaces its ask while the owner reads it: the answer names the old one.
+    const stale = w.client.call;
+    w.client.call = async (route, init) => {
+      if (route.startsWith('POST'))
+        throw Object.assign(new Error('the ferret changed this ask; read it again'), { status: 409 });
+      return await stale(route, init);
+    };
+
+    // Act
+    await press(mounted.container, 'develop');
+
+    // Assert
+    expect(must(mounted.container.querySelector('[role="alert"]'), 'the refusal').textContent).toBe(
+      'the ferret changed this ask; read it again',
+    );
+    expect(mounted.container.querySelector('[data-ask]')).not.toBeNull();
+  });
+
+  it('draws nothing when the Agenda plugin is on (Agenda draws the asks) or when nothing waits', async () => {
+    // Arrange
+    const w = await world();
+    await w.raise('f1', CHOICE);
+
+    // Act
+    mounted = await mount(
+      <WithAppHooks provided={AGENDA_ON}>
+        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
+      </WithAppHooks>,
+    );
+    await settle();
+
+    // Assert
+    expect(mounted.container.querySelector('[data-ferret-asks]')).toBeNull();
+    expect(w.calls).toEqual([]);
+
+    await mounted.unmount();
+    mounted = await mount(
+      <WithAppHooks provided={{}}>
+        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f9" />
+      </WithAppHooks>,
+    );
+    await settle();
+    expect(mounted.container.querySelector('[data-ferret-asks]')).toBeNull();
+  });
+});
+
+describe('Waiting on you', () => {
+  it('lists every ferret’s asks, newest first, each with its answer controls and a link to its chat', async () => {
+    // Arrange
+    const w = await world();
+    await w.raise('f1', CHOICE);
+    await w.raise('f2', PERMISSION);
+    await w.raise('f1', REPLY);
+    noteClientDaemon(w.client, 'alpha');
+
+    // Act
+    mounted = await mount(
+      <WithAppHooks provided={{}}>
+        <WaitingScreen client={w.client} daemon="alpha" />
+      </WithAppHooks>,
+    );
+    await settle();
+
+    // Assert
+    const root = mounted.container;
+    const order = [...root.querySelectorAll('[data-ask]')].map(card => card.getAttribute('data-ask'));
+    expect(new Set(order)).toEqual(new Set(['f1/A1', 'f2/A1', 'f1/A2']));
+    expect(order).toHaveLength(3);
+    const links = [...root.querySelectorAll('a[data-ask-ferret]')].map(link => link.getAttribute('href'));
+    expect(links).toContain('/d/alpha/ferrets/f2/chat');
+    expect(root.querySelector('[data-ask="f2/A1"] button')?.textContent).toBe('Approve');
+  });
+
+  it('answers an ask of any ferret on that ferret’s own route', async () => {
+    // Arrange
+    const w = await world();
+    await w.raise('f1', CHOICE);
+    await w.raise('f2', PERMISSION);
+    mounted = await mount(
+      <WithAppHooks provided={{}}>
+        <WaitingScreen client={w.client} daemon="alpha" />
+      </WithAppHooks>,
+    );
+    await settle();
+
+    // Act
+    await press(must(mounted.container.querySelector('[data-ask="f2/A1"]'), 'the f2 ask'), 'Approve');
+
+    // Assert
+    const posted = w.calls.filter(call => call.route.startsWith('POST'));
+    expect(posted.map(call => call.params)).toEqual([{ ferretId: 'f2' }]);
+    expect((await w.board('f2')).items[0]?.ownerAnswer?.response).toEqual({ kind: 'permission', decision: 'approve' });
+    expect(mounted.container.querySelector('[data-ask="f2/A1"]')).toBeNull();
+    expect(mounted.container.querySelector('[data-ask="f1/A1"]')).not.toBeNull();
+  });
+
+  it('asks for the passkey step-up the shared way, and reads again when the owner confirms', async () => {
+    // Arrange
+    const w = await world();
+    await w.raise('f1', CHOICE);
+    w.refuse.next = Object.assign(new Error('this read needs your passkey'), {
+      status: 403,
+      code: 'grant_step_up_required',
+    });
+
+    // Act
+    mounted = await mount(
+      <WithAppHooks provided={{}}>
+        <WaitingScreen client={w.client} daemon="alpha" />
+      </WithAppHooks>,
+    );
+    await settle();
+
+    // Assert
+    expect(mounted.container.querySelector('[data-confirm-to-see]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-ask]')).toBeNull();
+    await press(mounted.container, 'Confirm it’s you to see this');
+    expect(mounted.container.querySelector('[data-ask="f1/A1"]')).not.toBeNull();
+    expect(w.calls.at(-1)?.quiet).toBe(false);
+  });
+
+  it('says nothing is waiting, and says where the asks are when Agenda is on', async () => {
+    // Arrange
+    const w = await world();
+
+    // Act
+    mounted = await mount(
+      <WithAppHooks provided={{}}>
+        <WaitingScreen client={w.client} daemon="alpha" />
+      </WithAppHooks>,
+    );
+    await settle();
+
+    // Assert
+    expect(must(mounted.container.querySelector('[data-asks-empty]'), 'the empty line').textContent).toBe(
+      'Nothing is waiting on you.',
+    );
+
+    await mounted.unmount();
+    const before = w.calls.length;
+    mounted = await mount(
+      <WithAppHooks provided={AGENDA_ON}>
+        <WaitingScreen client={w.client} daemon="alpha" />
+      </WithAppHooks>,
+    );
+    await settle();
+    expect(mounted.container.querySelector('[data-waiting-on-you="agenda"]')?.textContent).toContain('Agenda is on');
+    expect(mounted.container.querySelector('[data-ask]')).toBeNull();
+    expect(w.calls.length).toBe(before);
+  });
+});

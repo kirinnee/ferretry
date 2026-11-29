@@ -12,7 +12,7 @@ import {
   AsksPort,
   AskVersionsFiles,
 } from './contract/index.ts';
-import generated from './manifest/generated/actions.ts';
+import generated, { ui } from './manifest/generated/actions.ts';
 
 /**
  * Asks' private state (§9.2, lead decision 2026-11-07): ONE LEDGER PER FERRET, as today's engine keeps it, under
@@ -101,6 +101,7 @@ export default definePlugin({
   ],
   needs: { gate: GatePort },
   provides: { asks: AsksPort },
+  ui,
   data: {
     config: [AsksConfigFile as ConfigDef<any>],
     // One ledger per ferret (above, lead decision 2026-11-07), and the contract's version archives.

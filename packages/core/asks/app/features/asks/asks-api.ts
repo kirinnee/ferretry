@@ -1,0 +1,104 @@
+/**
+ * THE BROWSER'S HALF OF THE ASK ROUTES: the same core routes `fy ask` calls (`packages/cli/src/lib/commands/ask.ts`),
+ * through the one guarded client, so every refusal, projection and grant is the route spine's. No store of its own.
+ *
+ * A read is QUIET (`quiet: true`): a page that merely opens never raises a passkey prompt. When the daemon wants the
+ * step-up for a read it comes back as a refusal the view turns into the shared "Confirm it's you" button; an answer is
+ * an act, so the client asks for the passkey itself and sends it again.
+ */
+import { isStepUpRefusal } from '@ferretry/app/ui';
+import type { PluginClient } from '@ferretry/kernel/manifest';
+import { z } from 'zod';
+import { type AgendaActionRequest, type AgendaItem, AgendaItemSchema } from '../../../contract/index.ts';
+import { type WaitingAsk, waitingOn } from './asks-model.ts';
+
+export type AsksClient = Pick<PluginClient, 'call' | 'subscribe'>;
+
+const BOARD_ROUTE = 'GET /v1/ferrets/:ferretId/agenda';
+const ANSWER_ROUTE = 'POST /v1/ferrets/:ferretId/agenda';
+/** The live ferret list: a core route every paired caller reads. */
+const FERRETS_ROUTE = 'GET /v1/ferrets';
+
+const FerretsSchema = z.array(
+  z.looseObject({ id: z.string().min(1), name: z.string().optional() }).transform(row => ({
+    id: row.id,
+    name: row.name === undefined || row.name === '' ? row.id : row.name,
+  })),
+);
+
+const BoardSchema = z.looseObject({ items: z.array(z.unknown()) });
+
+/** One board, read: the asks that wait on the owner, and how many items on it this app could not read. */
+export interface BoardRead {
+  readonly asks: readonly WaitingAsk[];
+  readonly unreadable: number;
+}
+
+/** One ferret's board. An item that does not parse is counted, never dropped without a word. */
+export async function readBoard(
+  client: AsksClient,
+  ferret: WaitingAsk['ferret'],
+  options: { readonly quiet: boolean },
+): Promise<BoardRead> {
+  const body = BoardSchema.parse(
+    await client.call(BOARD_ROUTE, { params: { ferretId: ferret.id }, quiet: options.quiet }),
+  );
+  const items: AgendaItem[] = [];
+  let unreadable = 0;
+  for (const raw of body.items) {
+    const parsed = AgendaItemSchema.safeParse(raw);
+    if (parsed.success) items.push(parsed.data);
+    else unreadable += 1;
+  }
+  return { asks: waitingOn(ferret, items), unreadable };
+}
+
+/** Every live ferret of the daemon. */
+async function readFerrets(
+  client: AsksClient,
+  options: { readonly quiet: boolean },
+): Promise<readonly WaitingAsk['ferret'][]> {
+  return FerretsSchema.parse(await client.call(FERRETS_ROUTE, { quiet: options.quiet }));
+}
+
+/** How many boards are read at once. */
+const READ_WIDTH = 8;
+
+/** The asks waiting on the owner across every live ferret, and what could not be read. */
+export interface AllBoards {
+  readonly asks: readonly WaitingAsk[];
+  readonly unread: readonly string[];
+}
+
+export async function readEveryBoard(client: AsksClient, options: { readonly quiet: boolean }): Promise<AllBoards> {
+  const ferrets = await readFerrets(client, options);
+  const asks: WaitingAsk[] = [];
+  const unread: string[] = [];
+  for (let start = 0; start < ferrets.length; start += READ_WIDTH) {
+    const reads = await Promise.allSettled(
+      ferrets.slice(start, start + READ_WIDTH).map(ferret => readBoard(client, ferret, options)),
+    );
+    reads.forEach((read, index) => {
+      const ferret = ferrets[start + index];
+      if (ferret === undefined) return;
+      if (read.status === 'rejected') {
+        // A step-up refusal is the whole page's to handle: it is the one thing the owner can fix by confirming.
+        if (isStepUpRefusal(read.reason)) throw read.reason;
+        unread.push(`${ferret.name}: ${reasonOf(read.reason)}`);
+        return;
+      }
+      asks.push(...read.value.asks);
+      if (read.value.unreadable > 0)
+        unread.push(`${ferret.name}: ${String(read.value.unreadable)} items this app cannot read`);
+    });
+  }
+  return { asks, unread };
+}
+
+/** Answer one ask. A refusal rejects with the daemon's own sentence. */
+export async function answerAsk(client: AsksClient, ferretId: string, body: AgendaActionRequest): Promise<void> {
+  await client.call(ANSWER_ROUTE, { params: { ferretId }, body });
+}
+
+/** The sentence a failure reads as. */
+export const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
