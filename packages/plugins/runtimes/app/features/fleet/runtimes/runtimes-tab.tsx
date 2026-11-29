@@ -37,7 +37,7 @@ import { skippedItems } from '../shell/skipped-model.ts';
 import { AddRuntime } from './add-runtime.tsx';
 import { DefaultRuntimeControl } from './default-runtime.tsx';
 import { isDefaultRuntime } from './default-runtime-model.ts';
-import { type MachineData, machineDetailHash, useMachineData, useMachineDetail } from './machine-data.ts';
+import { addRuntimeOf, type MachineData, machineDetailHash, useMachineData, useMachineDetail } from './machine-data.ts';
 import {
   RemoveRuntimeDialog,
   RenameRuntimeDialog,
@@ -543,7 +543,10 @@ export function RuntimesTab({
   const { state, data, reload } = useMachineData(client);
   const changes = useAccountChanges({ client });
   const [detail, openDetail] = useMachineDetail(machineName, 'runtimes');
-  const [adding, setAdding] = useState(false);
+  const [addingByHand, setAdding] = useState(false);
+  // A link to `add:<tool>` opens the add form with that tool picked (Add a login leads here for a tool with no login).
+  const addFor = addRuntimeOf(detail);
+  const adding = addingByHand || addFor !== undefined;
   const [act, setAct] = useState<RuntimeAct | null>(null);
   const [pickedDefault, setPickedDefault] = useState<string | null>(null);
   const defaultRef = useRef<HTMLDivElement | null>(null);
@@ -588,6 +591,7 @@ export function RuntimesTab({
         machine={machine}
         machineName={machineName}
         online={online}
+        {...(addFor === undefined ? {} : { tool: addFor })}
         {...(pollMs === undefined ? {} : { pollMs })}
         onFinish={open => {
           setAdding(false);

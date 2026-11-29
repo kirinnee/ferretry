@@ -82,6 +82,24 @@ describe('renderScan', () => {
     should(text).equal('Codex is not installed; No package manager was found. Install it by hand with: npm i -g x');
   });
 
+  it('should end a reason that has no full stop before it hands over the manual command', () => {
+    const text = renderScan(
+      scan({
+        tools: [
+          {
+            harness: 'codex',
+            label: 'Codex',
+            installed: false,
+            install: { kind: 'no-package-manager', reason: 'install npm first', manualCommand: 'codex' },
+          },
+        ],
+        harnesses: [],
+        runtimes: [],
+      }),
+    );
+    should(text).equal('Codex is not installed; install npm first. Install it by hand with: codex');
+  });
+
   it('should say what changed since the last import, what is a duplicate, and why an import is not possible', () => {
     const text = renderScan(
       scan({

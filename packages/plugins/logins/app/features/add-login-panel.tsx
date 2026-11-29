@@ -23,12 +23,13 @@ import { useLoginChanges } from '../lib/login-changes.ts';
 import { lockedSummary } from '../lib/locked-summary.ts';
 import { readLogins, readPresets } from '../lib/logins-api.ts';
 import { harnessKeyOfCommand, harnessName } from '../../contract/harness-words.ts';
-import { HARNESSES, type HarnessKind, suggestLoginId } from '../lib/logins-view.ts';
+import { HARNESSES, type HarnessKind, loginKindOf, suggestLoginId } from '../lib/logins-view.ts';
 import { type Prefill, withheldSentence } from '../lib/paste-model.ts';
 import { isSecretReference, nonReferenceSlots, SECRET_VALUE_SENTENCE } from '../lib/secret-slot.ts';
 import { Button, ChangeApplyPanel } from '../ui.ts';
 import { HarnessChoice } from './harness-choice.tsx';
 import { HarnessSignInEmbed } from './harness-sign-in-embed.tsx';
+import { OtherTools, providersOfTool } from './other-tools.tsx';
 import { PasteVariables } from './paste-variables.tsx';
 import { ProviderGrid, usableHarnesses } from './provider-grid.tsx';
 import { QuickKeyForm, quickKeyVariable } from './quick-key-form.tsx';
@@ -122,7 +123,7 @@ function PresetForm({
       changes.refuse(refusalSentence(error));
       return;
     }
-    const id = suggestLoginId(harness, label.trim() === '' ? preset.id : label, taken);
+    const id = suggestLoginId(loginKindOf(harness, preset), label.trim() === '' ? preset.id : label, taken);
     // A variable the preset leaves empty on purpose is sent as its `''`; any other empty one is left out.
     const kept = new Set(preset.variables.filter(variable => variable.allowEmpty).map(variable => variable.name));
     const given = Object.fromEntries(
@@ -131,7 +132,7 @@ function PresetForm({
     const result = await changes.apply({
       kind: 'login.add',
       id,
-      harness,
+      harness: loginKindOf(harness, preset),
       store: 'environment',
       preset: preset.id,
       // Locked to one tool: the login drives that tool's half alone (absent, the daemon enables every half it offers).
@@ -341,6 +342,8 @@ function AddAnyLogin({
   // A paste is held for the preset it picked and for no other: another preset's form never reads it.
   const [held, setHeld] = useState<{ readonly presetId: string; readonly prefill: Prefill } | undefined>(undefined);
   const [added, setAdded] = useState<string | null>(null);
+  // The tool whose providers alone are listed (an Other tools tile with several).
+  const [only, setOnly] = useState<string | null>(null);
   // The provider whose full form was asked for from its quick form (More fields…).
   const [more, setMore] = useState<string | null>(null);
 
@@ -448,6 +451,16 @@ function AddAnyLogin({
         </p>
       )}
       {lock === undefined ? <SignInForm client={client} onAdded={done} /> : null}
+      {lock === undefined && catalog !== null && only === null ? (
+        <OtherTools
+          catalog={catalog}
+          onPick={key => {
+            const providers = providersOfTool(catalog, key);
+            if (providers.length === 1 && providers[0] !== undefined) setChoosing(providers[0].id);
+            else setOnly(key);
+          }}
+        />
+      ) : null}
       {failure === null ? null : (
         <p role="alert" className="m-0 text-cell leading-base text-warn">
           {failure}
@@ -456,7 +469,11 @@ function AddAnyLogin({
       {catalog === null ? (
         failure === null && <Loading kind="bar" label="Reading the providers…" />
       ) : (
-        <ProviderGrid presets={catalog.presets} onPick={setChoosing} onPaste={() => setChoosing('paste')} />
+        <ProviderGrid
+          presets={only === null ? catalog.presets : providersOfTool(catalog, only)}
+          onPick={setChoosing}
+          onPaste={() => setChoosing('paste')}
+        />
       )}
     </section>
   );

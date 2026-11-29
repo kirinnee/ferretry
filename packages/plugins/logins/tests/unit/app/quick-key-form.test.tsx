@@ -603,3 +603,58 @@ describe('the tile', () => {
     await view.unmount();
   });
 });
+
+describe('a provider only another tool spends (a GitHub Copilot token)', () => {
+  it('files the token and adds a login written under the provider’s own CLI, never under Copilot’s', async () => {
+    const calls: Call[] = [];
+    const added: string[] = [];
+    const copilot: ProviderPresetView = {
+      ...ZAI,
+      id: 'github-copilot-api-key',
+      label: 'GitHub Copilot token',
+      harness: 'codex',
+      variables: [
+        {
+          name: 'COPILOT_GITHUB_TOKEN',
+          kind: 'secret',
+          secret: 'COPILOT_GITHUB_TOKEN',
+          required: true,
+          allowEmpty: false,
+          harnesses: ['copilot'],
+        },
+      ],
+      halves: [{ harness: 'copilot', offered: { available: true }, models: [] }],
+    };
+    const client = scripted(
+      {
+        [LIST]: loginList(),
+        [GRANTS]: OPEN,
+        [HELD]: NONE_HELD,
+        [FILE]: { name: 'COPILOT_GITHUB_TOKEN' },
+        [STAGE]: staged,
+        [APPLY]: { outcome: 'applied' },
+      },
+      calls,
+    );
+    const view = await mount(
+      <QuickKeyForm
+        client={client}
+        preset={copilot}
+        variable={must(quickKeyVariable(copilot), 'the token variable')}
+        onAdded={id => added.push(id)}
+        onCancel={() => undefined}
+        onMore={() => undefined}
+      />,
+    );
+    await type(view, KEY);
+    await press(view.container.querySelector('[data-change-submit]'), 'Add');
+    await until(() => added.length > 0, 'the login to be added');
+    expect(calls.find(call => call.route === STAGE)?.body).toMatchObject({
+      kind: 'login.add',
+      id: 'codex-github-copilot-api-key',
+      harness: 'codex',
+      preset: 'github-copilot-api-key',
+    });
+    await view.unmount();
+  });
+});

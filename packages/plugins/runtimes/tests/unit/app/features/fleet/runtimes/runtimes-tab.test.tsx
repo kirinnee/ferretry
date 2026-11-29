@@ -653,3 +653,16 @@ describe('Runtimes tab › items the provisioner skipped', () => {
     await view.unmount();
   });
 });
+
+describe('Add runtime from a link', () => {
+  it('opens the add form for the tool the link names, not a runtime page that says it is gone', async () => {
+    window.location.hash = '#machines/d1/runtimes/add%3Aclaude-code';
+    const view = await open();
+    expect(view.container.querySelector('section[data-add-runtime]')).not.toBeNull();
+    expect(view.container.querySelector('[data-runtime-missing]')).toBeNull();
+    await click(view.container, '[data-page-back]');
+    expect(view.container.querySelector('section[data-add-runtime]')).toBeNull();
+    expect(window.location.hash).toBe('#machines/studio-mac/runtimes');
+    await view.unmount();
+  });
+});

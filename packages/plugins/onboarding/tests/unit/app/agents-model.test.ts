@@ -242,10 +242,20 @@ describe('the provider list over the real catalog', () => {
   test('a Codex-only provider is offered for Codex alone', () => {
     expect(harnessesOf('openai-api-key')).toEqual(['codex']);
   });
+  test('a provider only one other tool spends (a GitHub Copilot token) is offered when that tool is installed, never for Codex', () => {
+    expect(harnessesOf('github-copilot-api-key')).toBeUndefined();
+    const withCopilot = providersOf(PresetCatalogSchema.parse(realCatalog), [
+      ...HARNESSES,
+      { key: 'copilot', label: 'GitHub Copilot' },
+    ]);
+    expect(withCopilot.find(provider => provider.id === 'github-copilot-api-key')?.harnesses).toEqual(['copilot']);
+  });
   test('every harness any offered half names is one the page can run (none is silently dropped)', () => {
     const named = new Set(realCatalog.presets.flatMap(row => row.halves.map(half => half.harness)));
-    expect([...named].sort()).toEqual(['claude-code', 'codex']);
-    for (const row of realCatalog.presets) expect(real.some(provider => provider.id === row.id)).toBe(true);
+    expect([...named].sort()).toEqual(['claude-code', 'codex', 'copilot']);
+    const installed = [...HARNESSES, { key: 'copilot', label: 'GitHub Copilot' }];
+    const all = providersOf(PresetCatalogSchema.parse(realCatalog), installed);
+    for (const row of realCatalog.presets) expect(all.some(provider => provider.id === row.id)).toBe(true);
   });
 });
 
