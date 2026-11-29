@@ -21,25 +21,41 @@ export interface Call {
 
 export type Route = unknown | Error | ((call: Call) => unknown);
 
-export const scripted = (routes: Readonly<Record<string, Route>>, calls: Call[] = []): ProjectsClient => ({
-  call: async <Answer = unknown>(
-    route: string,
-    init?: {
-      readonly params?: Readonly<Record<string, string>>;
-      readonly query?: Readonly<Record<string, string>>;
-      readonly body?: unknown;
-      readonly headers?: Readonly<Record<string, string>>;
+/** Who listens to each scripted client's daemon events; `emit` is the daemon announcing one. */
+const listening = new WeakMap<object, Set<(payload: never) => void>>();
+
+export const emit = (client: ProjectsClient, payload: unknown): void => {
+  for (const listener of listening.get(client) ?? []) (listener as (payload: unknown) => void)(payload);
+};
+
+export const scripted = (routes: Readonly<Record<string, Route>>, calls: Call[] = []): ProjectsClient => {
+  const listeners = new Set<(payload: never) => void>();
+  const client: ProjectsClient = {
+    subscribe: (_event, listener) => {
+      listeners.add(listener as (payload: never) => void);
+      return () => void listeners.delete(listener as (payload: never) => void);
     },
-  ): Promise<Answer> => {
-    const call: Call = { route, params: init?.params, query: init?.query, body: init?.body, headers: init?.headers };
-    calls.push(call);
-    if (!(route in routes)) throw new Error(`no route ${route}`);
-    const answer = routes[route];
-    const value = typeof answer === 'function' ? await (answer as (call: Call) => unknown)(call) : answer;
-    if (value instanceof Error) throw value;
-    return value as Answer;
-  },
-});
+    call: async <Answer = unknown>(
+      route: string,
+      init?: {
+        readonly params?: Readonly<Record<string, string>>;
+        readonly query?: Readonly<Record<string, string>>;
+        readonly body?: unknown;
+        readonly headers?: Readonly<Record<string, string>>;
+      },
+    ): Promise<Answer> => {
+      const call: Call = { route, params: init?.params, query: init?.query, body: init?.body, headers: init?.headers };
+      calls.push(call);
+      if (!(route in routes)) throw new Error(`no route ${route}`);
+      const answer = routes[route];
+      const value = typeof answer === 'function' ? await (answer as (call: Call) => unknown)(call) : answer;
+      if (value instanceof Error) throw value;
+      return value as Answer;
+    },
+  };
+  listening.set(client, listeners);
+  return client;
+};
 
 /** A refusal shaped like the shell's `DaemonCallError`: a status, a code and the daemon's sentence. */
 export const refusal = (status: number, message: string, code?: string): Error =>
