@@ -206,9 +206,11 @@ export class PageInputTarget implements InputTargetAdapter {
         if (options?.refuse !== undefined && (await options.refuse()) !== undefined) return 'guard_refused';
         // Grant fills and ordinary cards have no secure-copy refusal callback. They obey the same takeover boundary.
         if (options?.refuse === undefined && (await this.host.isTakenOver(ferret, pageId)) !== false)
-          return 'guard_refused';
+          return 'target_changed';
         if (options?.protect !== undefined && where?.host !== undefined)
           options.protect({ origins: [where.host, ...(where.frameHosts ?? [])].map(host => `https://${host}`) });
+        // Eligibility may have ended during the final awaited refusal/takeover read. Dispatch only on a fresh yes.
+        if (options?.proceed?.() === false) return 'target_changed';
         began = true;
         return await port.inputType(pageId, expected, values, submit);
       });

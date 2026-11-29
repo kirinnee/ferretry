@@ -194,6 +194,7 @@ describe('a recovery decision bound to its queued page action', () => {
       identity: 'work',
       taken: false,
       replaceDuringRead: false,
+      protection: undefined as (() => void) | undefined,
       during: undefined as 'live' | 'document' | 'host' | 'login' | undefined,
       facts: facts('site.example'),
     };
@@ -229,7 +230,9 @@ describe('a recovery decision bound to its queued page action', () => {
     };
     const control: RecoveryControl = {
       lifetime: state.lifetime,
-      guard: () => async () => {
+      guard: (_selector, revalidate) => async page => {
+        state.protection?.();
+        await revalidate?.(page);
         if (state.taken) throw new Error('owner takeover');
       },
       handOver: async () => undefined,
@@ -255,6 +258,19 @@ describe('a recovery decision bound to its queued page action', () => {
     const { state, clicks, page } = queuedPage();
     state.replaceDuringRead = true;
     await should(page.read(['gee'])).be.rejectedWith('Sign-in recovery document changed during its read.');
+    should(clicks).eql([]);
+  });
+
+  it('should press nothing when protection reads invalidate the recovery document', async () => {
+    const { state, clicks, page } = queuedPage();
+    const snapshot = await page.read(['gee']);
+    if (snapshot === undefined) throw new Error('expected live login evidence');
+    state.protection = () => {
+      state.document = 'replacement';
+    };
+    await should(
+      page.click({ do: 'click', selector: 'a', origins: ['https://idp.example'], provider: true }, snapshot),
+    ).be.rejectedWith('Sign-in recovery stopped: the page origin or document changed before the action.');
     should(clicks).eql([]);
   });
 

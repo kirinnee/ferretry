@@ -13,7 +13,11 @@ export interface RecoverySnapshot {
 }
 export interface RecoveryControl {
   readonly lifetime: PageLifetime | undefined;
-  readonly guard: (selector?: string) => BrowserActGuard | undefined;
+  /** Run recovery evidence checks after protection reads and before the guard's final takeover await. */
+  readonly guard: (
+    selector: string | undefined,
+    revalidate: (page: BrowserGuardPage) => Promise<void>,
+  ) => BrowserActGuard | undefined;
   readonly handOver: () => Promise<void>;
 }
 
@@ -90,6 +94,12 @@ export class RecoveryPage {
   }
 
   private async guard(page: BrowserGuardPage, snapshot?: RecoverySnapshot, selector?: string) {
+    const guard = this.control.guard(selector, async now => await this.revalidate(now, snapshot));
+    if (guard !== undefined) return await guard(page);
+    await this.revalidate(page, snapshot);
+  }
+
+  private async revalidate(page: BrowserGuardPage, snapshot?: RecoverySnapshot): Promise<void> {
     await this.live();
     if (
       snapshot !== undefined &&
@@ -98,8 +108,6 @@ export class RecoveryPage {
       throw new Error('Sign-in recovery stopped: the page origin or document changed before the action.');
     if (snapshot !== undefined && JSON.stringify(await page.login?.(snapshot.names)) !== JSON.stringify(snapshot.facts))
       throw new Error('Sign-in recovery stopped: the login or account entry changed before the action.');
-    // Takeover must win even when it lands during any of the asynchronous re-reads above.
-    return await this.control.guard(selector)?.(page);
   }
 
   private async live(): Promise<void> {

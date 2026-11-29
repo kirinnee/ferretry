@@ -786,13 +786,15 @@ export class BrowserTools {
         const read = await this.readBack(surface, { url: page.url });
         const back = await held?.recover?.(sessionId, surface.id, {
           lifetime: openedLifetime,
-          guard: selector =>
+          guard: (selector, revalidate) =>
             this.browserGuard(
               caller,
               surface,
               selector === undefined
                 ? { tool: 'browser.read', name: surface.id }
                 : { tool: 'browser.click', name: surface.id, selector },
+              undefined,
+              revalidate,
             ),
           handOver: async () =>
             await this.askOwner(
@@ -1346,6 +1348,7 @@ export class BrowserTools {
     call?: BrowserToolCall,
     /** What a page tool outside `call` (type, fill) is, for the gate: its tool and every selector it names. */
     facts?: SealedFacts,
+    revalidate?: (page: BrowserGuardPage) => Promise<void>,
   ): BrowserActGuard | undefined {
     if (caller.kind !== 'agent') return undefined;
     // Reads also refuse live pairing codes (`./pairing-screen.ts`), with an after-check once the act is over.
@@ -1355,6 +1358,7 @@ export class BrowserTools {
       if (call !== undefined) await this.assertSealedOpen(caller, call.tool, surface, page, call);
       else if (facts !== undefined) await this.assertSealedOpen(caller, facts.tool, surface, page, undefined, facts);
       const after = await pairing?.(page);
+      await revalidate?.(page);
       await this.assertFree(caller.sessionId, surface);
       return after;
     };

@@ -612,10 +612,35 @@ describe('PageInputTarget: a takeover that lands before the write (secure-clip-1
               ...(during === 'document' ? { protect: () => undefined } : {}),
             },
       );
-      should(outcome).equal('guard_refused');
+      should(outcome).equal('target_changed');
       should(calls.some(call => call.startsWith('type:'))).be.false();
     }
   });
+
+  for (const change of ['revoke', 'expire'] as const)
+    it(`should type nothing when a grant ends by ${change} during the final takeover await`, async () => {
+      let active = true;
+      let now = 0;
+      let checked = 0;
+      const { target, calls } = host({
+        isTakenOver: async () => {
+          should(checked).be.above(0);
+          await Promise.resolve();
+          if (change === 'revoke') active = false;
+          else now = 1;
+          return false;
+        },
+      });
+      const outcome = await target.type(S1, APP, VALUES, false, FACTS_PAGE, {
+        armClear: true,
+        proceed: () => {
+          checked += 1;
+          return active && now < 1;
+        },
+      });
+      should(outcome).equal('target_changed');
+      should(calls.some(call => call.startsWith('type:'))).be.false();
+    });
 
   it('should fail closed when the queued takeover reader fails', async () => {
     const { target, calls } = host({

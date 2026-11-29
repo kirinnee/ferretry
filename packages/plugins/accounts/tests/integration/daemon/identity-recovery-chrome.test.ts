@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
-import { padInputValue } from '@ferretry/core-vault/contract';
+import { padInputValue, type TypeResult } from '@ferretry/core-vault/contract';
 import type { BrowserIdentityGuide } from '@ferretry/plugin-browsers/contract';
 import { InputRequestService } from '../../../../../core/vault/daemon/lib/inputs/service.ts';
 import { SavedLoginsThroughHook } from '../../../../../core/vault/daemon/adapters/inputs/saved-logins.ts';
@@ -17,12 +17,17 @@ import {
   AccountListSchema,
   type IdentityLink,
   type IdentityLinksDocument,
+  type SignInRuleRecord,
+  factorFingerprint,
 } from '../../../contract/routes/index.ts';
 import { IdentityLinks } from '../../../daemon/lib/identity-links.ts';
 import { IdentityObserver } from '../../../daemon/lib/identity-observer.ts';
 import { IdentityRecovery } from '../../../daemon/lib/recovery.ts';
 import { SignInGrantLedger } from '../../../daemon/lib/sign-in-grants/ledger.ts';
 import { PlanSignInGrants } from '../../../daemon/lib/sign-in-grants/plans.ts';
+import { RuleSignInGrants } from '../../../daemon/lib/sign-in-grants/rules.ts';
+import { CombinedSignInGrants } from '../../../daemon/lib/sign-in-grants/sources.ts';
+import { identityOf } from '../../../daemon/lib/vault-inputs.ts';
 import { AccountsSavedLogins } from '../../../daemon/lib/saved-logins-hook.ts';
 import type { ApprovedSignInLine } from '../../../daemon/lib/task-plans/service.ts';
 import { totpCode } from '../../../daemon/lib/totp.ts';
@@ -113,8 +118,11 @@ let logins: LoginDirectory;
 let trail: HostTrail;
 let identities: TypedIdentities;
 let inputs: InputRequestService;
+let pageTarget: PageInputTarget;
+let fillOutcome: TypeResult | undefined;
 let listing: AccountList;
 let planLines: ApprovedSignInLine[] = [];
+let ruleRecords: SignInRuleRecord[] = [];
 let claimsHttps = false;
 const pending: Promise<void>[] = [];
 
@@ -264,16 +272,43 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
     // The owner's sign-in plan line for alice at the IdP, held in `planLines` (empty: nothing is approved in advance).
     const plans = {
       signInLines: () => planLines,
-      signInLineHeld: () => true,
+      signInLineHeld: (id: string, line: number) =>
+        planLines.some(each => each.planId === id && each.line === line && each.state === 'approved'),
       lineUsed: () => undefined,
-      lineStopped: async () => undefined,
+      lineStopped: async (id: string, line: number) => {
+        planLines = planLines.map(each =>
+          each.planId === id && each.line === line ? { ...each, state: 'stopped' } : each,
+        );
+      },
     };
-    const grants = new PlanSignInGrants(
+    const ledger = new SignInGrantLedger();
+    const planGrants = new PlanSignInGrants(
       plans,
       async account =>
         (await logins.accounts.seedTarget(account).catch(() => undefined))?.key as AccountKey | undefined,
-      new SignInGrantLedger(),
+      ledger,
     );
+    // Synthetic owner approvals only: the real rule grant source reads an in-memory rule/proof service.
+    const ruleGrants = new RuleSignInGrants({
+      ledger,
+      keys: account => planGrants.keyOf(account),
+      clock: { now: Date.now },
+      stampedProject: async () => undefined,
+      rules: {
+        fillable: () => ruleRecords,
+        verified: () => true,
+        fillCheck: async () => 'ok',
+        used: async () => undefined,
+        suspend: async (id, because) => {
+          ruleRecords = ruleRecords.map(each =>
+            each.body.id === id ? { ...each, suspended: { at: new Date().toISOString() as never, because } } : each,
+          );
+        },
+        scriptedOn: async () => undefined,
+        scriptedEverywhere: async () => undefined,
+      },
+    });
+    const grants = new CombinedSignInGrants(planGrants, ruleGrants, ledger);
     hook = new AccountsSavedLogins({
       logins,
       vault: {
@@ -355,7 +390,7 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
         ),
     });
     let filling = false;
-    const pageTarget = new PageInputTarget(
+    pageTarget = new PageInputTarget(
       {
         inputOnPage: (ferret, key, work) =>
           pages.inputOnPage(ferret, key, async (port, page, lifetime) => {
@@ -389,7 +424,7 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
         type: async (session, targetSpec, fields, submit, expected, options) => {
           filling = true;
           try {
-            return await pageTarget.type(
+            fillOutcome = await pageTarget.type(
               session as never,
               targetSpec,
               fields,
@@ -397,6 +432,7 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
               scheme(expected, 'http'),
               options,
             );
+            return fillOutcome;
           } finally {
             filling = false;
           }
@@ -701,6 +737,90 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
     for (const card of await pendingCards()) await inputs.cancel(SESSION, card.id, owner);
     await pages.closePage(SESSION, 'fill-taken');
   }, 120_000);
+
+  for (const source of ['plan', 'rule'] as const)
+    it(`should leave the ${source} approval intact after takeover, and fill on a later retry`, async () => {
+      const original = planLines;
+      const alice = listing.accounts.find(each => each.id === 'ALICE');
+      const line = original[0];
+      if (alice === undefined || line === undefined) throw new Error('expected synthetic approval');
+      const opened = await pages.openPage(SESSION, `retry-${source}`, {
+        identity: 'work',
+        url: fixture.idpUrl('/login'),
+        openedBy: { by: 'agent', sessionId: SESSION },
+      });
+      const fields = [
+        { id: 'password', sensitivity: 'secret', element: { kind: 'selector', selector: '#password' } },
+      ] as const;
+      const target = { kind: 'page', key: opened.id } as const;
+      const observed = await pageTarget.observe(SESSION as never, target, fields);
+      if (!observed.ok) throw new Error('expected live synthetic login');
+      planLines = source === 'plan' ? [{ ...line, planId: 'cd'.repeat(16) }] : [];
+      ruleRecords =
+        source === 'rule'
+          ? [
+              {
+                body: {
+                  v: 1,
+                  id: 'sr_0123456789abcdef01234567' as never,
+                  revision: 1,
+                  signIn: line.signIn,
+                  surface: 'page',
+                  fields: ['password'],
+                  scope: { kind: 'any' },
+                  pins: {
+                    accountKey: line.pins.accountKey,
+                    account: alice.id,
+                    username: alice.username,
+                    placeKeys: [fixture.idpHost],
+                    factors: factorFingerprint(alice.factors),
+                    identities: [identityOf(scheme(observed.facts, 'https'), fixture.idpHost) as string],
+                  },
+                  createdAt: new Date(Date.now() - 1_000).toISOString() as never,
+                  expiresAt: new Date(Date.now() + 3_600_000).toISOString() as never,
+                  approvedBy: { deviceId: 'synthetic-owner' as never },
+                },
+                proof: {} as never,
+                usage: { count: 0 },
+              },
+            ]
+          : [];
+      const request: Parameters<InputRequestService['raise']>[1] = {
+        prompt: 'Synthetic provider',
+        submit: 'agent',
+        target,
+        secretHint: line.signIn,
+        fields: [...fields],
+      };
+      claimsHttps = true;
+      duringFill = async page => {
+        await control.takeover(SESSION, { surface: 'browser', id: page }, { by: 'local' });
+      };
+      fillOutcome = undefined;
+      try {
+        const refused = await inputs.raise(SESSION, request);
+        should(duringFill).equal(undefined);
+        should(fillOutcome).equal('target_changed');
+        should(refused.state).equal('pending');
+        should(planLines[0]?.state).equal(source === 'plan' ? 'approved' : undefined);
+        should(ruleRecords[0]?.suspended).equal(undefined);
+        const value = await pages.scriptOnPage(SESSION, opened.id, {
+          source: '() => document.querySelector("#password").value.length',
+        });
+        should(value.text).equal('0');
+        for (const card of await pendingCards()) await inputs.cancel(SESSION, card.id, owner);
+        await control.handback(SESSION, { surface: 'browser', id: opened.id });
+        fillOutcome = undefined;
+        await inputs.raise(SESSION, request);
+        should(fillOutcome).equal('typed');
+      } finally {
+        claimsHttps = false;
+        for (const card of await pendingCards()) await inputs.cancel(SESSION, card.id, owner);
+        await pages.closePage(SESSION, opened.id);
+        ruleRecords = [];
+        planLines = original;
+      }
+    }, 120_000);
 
   it('should refuse a decision after the document changes or its page name is reused', async () => {
     for (const replace of [false, true]) {
