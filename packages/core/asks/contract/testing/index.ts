@@ -183,12 +183,12 @@ export class FakeAsks implements AsksApi {
     return await this.raise({ ...notice, kind: 'notice' });
   }
   /** A standing notice: an open one with the key is restated in place, none open raises a new ask. */
-  async standing(notice: Omit<AskDraft, 'kind' | 'options'>): Promise<AskRef> {
-    const draft = AskDraftSchema.parse({ ...notice, kind: 'notice' });
+  async standing(notice: Omit<AskDraft, 'kind' | 'options'> & { readonly kind?: 'task' }): Promise<AskRef> {
+    const draft = AskDraftSchema.parse({ ...notice, kind: notice.kind === 'task' ? 'task' : 'notice' });
     const open = [...this.#asks.values()].find(
       ask =>
         ask.state === 'open' &&
-        ask.kind === 'notice' &&
+        ask.kind === draft.kind &&
         ask.source === draft.source &&
         ask.entry === draft.entry &&
         this.#standing.has(keyOf({ ferret: ask.ferret, id: ask.id })),
@@ -359,6 +359,16 @@ export function standingConformance(name: string, make: () => StandingSubject | 
   const openSubjects = async (asks: AsksApi): Promise<string[]> =>
     (await asks.snapshots({ ferret: 'machine-agenda' }))[0]?.items.map(item => item.subject) ?? [];
   describe(`standing notice conformance: ${name}`, () => {
+    test('a standing task is closable without permission and keeps one open identity', async () => {
+      const { asks } = await make();
+      const draft = { ...standingDraft('Cancel blocked paid call'), kind: 'task' as const };
+      const first = await asks.standing(draft);
+      expect(await asks.standing(draft)).toEqual(first);
+      expect(await asks.get(first)).toMatchObject({ kind: 'task', state: 'open' });
+      await asks.close(first, 'withdrawn');
+      expect((await asks.get(first))?.state).toBe('closed');
+      expect(await asks.standing(draft)).not.toEqual(first);
+    });
     test('the first call raises one open notice', async () => {
       const { asks } = await make();
       const ref = await asks.standing(standingDraft('2 cards have no ferret'));
