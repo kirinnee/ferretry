@@ -170,7 +170,8 @@ const castListeners = new Map<string, (event: CaptureFrameEvent) => void>();
 const rearm = new CastRearm({
   restart: async (page, id) => await startScreencast(page, viewports.get(id) ?? DEFAULT_VIEWPORT),
   epoch: id => castEpochs.get(id),
-  after: setTimeout,
+  queue: queued,
+  timers: { set: setTimeout, clear: clearTimeout },
 });
 let global: Promise<unknown> = Promise.resolve();
 /** What each page is holding, logging and emulating — all of it forgotten with the page. */
@@ -985,9 +986,8 @@ async function startScreencast(page: Page, viewport: Viewport): Promise<void> {
   castListeners.set(id, listener);
   session.on('Page.screencastFrame', listener);
   await session.send('Page.enable');
-  // Only the emulation is a renderer write: the prime is refused while one is in flight, so primed inside one it never landed.
   await capture.write(page, async () => await applyViewport(page, viewport));
-  await capture.prepareFrames(page).catch(error => rearm.refused(safeError(error)));
+  await capture.prepareFrames(page).catch(() => rearm.refused());
   await session.send('Page.startScreencast', {
     format: 'jpeg',
     quality: 50,

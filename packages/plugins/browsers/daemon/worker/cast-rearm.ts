@@ -10,8 +10,18 @@ export interface CastRearmPorts {
   readonly restart: (page: Page, id: string) => Promise<void>;
   /** The page's current cast epoch, which moves on every stop; undefined once nothing streams it. */
   readonly epoch: (id: string) => number | undefined;
-  /** The worker's timer: the worker is a process of its own, with no kernel clock to ask. */
-  readonly after: (work: () => void, milliseconds: number) => unknown;
+  /** The page's own work queue: a restart runs in order with the start, stop and resize requests of the same page. */
+  readonly queue: (id: string, work: () => Promise<void>) => Promise<unknown>;
+  /** The worker's timers: the worker is a process of its own, with no kernel clock to ask. */
+  readonly timers: {
+    readonly set: (work: () => void, milliseconds: number) => unknown;
+    readonly clear: (timer: never) => void;
+  };
+}
+
+interface Asks {
+  attempts: number;
+  timer: unknown;
 }
 
 /**
@@ -23,37 +33,48 @@ export interface CastRearmPorts {
  * again before Chrome renders anything, so the first frame of a restarted cast is inspected like every other.
  *
  * THE GUARD IS NOT TOUCHED AND NOTHING SKIPS IT: this only asks Chrome for more frames, every one of which still has to pass
- * `capture.frame`. Asks are bounded ({@link MAX_CAST_REARMS}) and end the moment a frame goes out.
+ * `capture.frame`. Asks are bounded ({@link MAX_CAST_REARMS}), one per page at a time, and end the moment a frame goes out or
+ * the viewer leaves ({@link settled}).
+ *
+ * A RESTART IS ORDINARY WORK ON THE PAGE'S QUEUE, not a side door around it. The timer only enqueues it; whether the cast is
+ * still the one that was withheld is judged INSIDE the queue, after every start, stop and resize ahead of it has finished, so a
+ * restart can neither outlive the last viewer nor race a resize into a second listener.
  */
 export class CastRearm {
-  private readonly asked = new Map<string, number>();
+  private readonly asks = new Map<string, Asks>();
 
   constructor(private readonly ports: CastRearmPorts) {}
 
   /** A frame of this cast was withheld. */
   withheld(page: Page, id: string, epoch: number): void {
-    const attempt = (this.asked.get(id) ?? 0) + 1;
-    if (attempt > MAX_CAST_REARMS) return;
-    this.asked.set(id, attempt);
-    this.ports.after(() => {
-      if (this.ports.epoch(id) !== epoch || page.isClosed()) return;
-      void this.ports.restart(page, id).catch(() => undefined);
-    }, CAST_REARM_STEP_MS * attempt);
+    const asks = this.asks.get(id) ?? { attempts: 0, timer: undefined };
+    this.asks.set(id, asks);
+    if (asks.timer !== undefined || asks.attempts >= MAX_CAST_REARMS) return;
+    asks.attempts += 1;
+    asks.timer = this.ports.timers.set(() => {
+      asks.timer = undefined;
+      void this.ports
+        .queue(id, async () => {
+          if (this.asks.get(id) !== asks || this.ports.epoch(id) !== epoch || page.isClosed()) return;
+          await this.ports.restart(page, id);
+        })
+        .catch(() => undefined);
+    }, CAST_REARM_STEP_MS * asks.attempts);
   }
 
-  /** A frame of this page went out, or its viewer left: the count starts again. */
+  /** A frame of this page went out, or its viewer left: the pending ask is cancelled and the count starts again. */
   settled(id: string): void {
-    this.asked.delete(id);
+    const asks = this.asks.get(id);
+    if (asks?.timer !== undefined) this.ports.timers.clear(asks.timer as never);
+    this.asks.delete(id);
   }
 
   /**
    * A refused prime leaves the first frame to inspect and fail closed, which on a still page means no picture at all, so it is
-   * never silent. The worker has no log channel into the daemon (its stderr is drained and dropped): the line is for whoever
-   * runs the worker, and `reason` is the worker's masked one-line error text.
+   * never silent. The worker has no log channel into the daemon (its stderr is drained and dropped), so the line is for whoever
+   * runs the worker. It is a FIXED sentence: an error's own text is not masked here, and page content must never reach a log.
    */
-  refused(reason: string): void {
-    process.stderr.write(
-      `fy-browser-worker: the first-frame scan was refused (${reason}); a fresh frame is asked for\n`,
-    );
+  refused(): void {
+    process.stderr.write('fy-browser-worker: the first-frame scan was refused; a fresh frame is asked for\n');
   }
 }

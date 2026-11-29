@@ -176,4 +176,22 @@ describe('the live view’s first frame', () => {
       pageId = '';
     }
   }, 30_000);
+
+  it('paints a filled password field over in the first frame of a viewer that joins a running cast', async () => {
+    await open('/secret');
+    const first = viewer();
+    const second = viewer();
+    await client.startScreencast(pageId, { width: 800, height: 600 }, first.listener);
+    try {
+      await fieldPaintedOver(await first.frame(1, 'first frame'));
+      // A screen that reconnected joins the running cast: the restart's first frame is inspected like any other.
+      await client.startScreencast(pageId, { width: 800, height: 600 }, second.listener);
+      await fieldPaintedOver(await second.frame(1, 'first frame of the viewer that joined'));
+    } finally {
+      await client.stopScreencast(pageId, first.listener);
+      await client.stopScreencast(pageId, second.listener);
+      await client.closePage(pageId);
+      pageId = '';
+    }
+  }, 30_000);
 });
