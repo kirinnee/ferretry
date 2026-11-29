@@ -112,8 +112,8 @@ function overlaid(live: WorktreeLiveState, entry: WorktreeListEntry): WorktreeLi
 export function ferretsByRow(
   rows: readonly WorktreeListEntry[],
   sessions: readonly WorktreeSessionFact[],
-): ReadonlyMap<number, readonly { readonly id: string; readonly active: boolean }[]> {
-  const byRow = new Map<number, { id: string; active: boolean }[]>();
+): ReadonlyMap<number, readonly { readonly id: string; readonly active: boolean; readonly working: boolean }[]> {
+  const byRow = new Map<number, { id: string; active: boolean; working: boolean }[]>();
   for (const session of sessions) {
     let best = -1;
     rows.forEach((row, index) => {
@@ -122,7 +122,14 @@ export function ferretsByRow(
       if (current === undefined || path.resolve(row.path).length > path.resolve(current.path).length) best = index;
     });
     if (best < 0) continue;
-    byRow.set(best, [...(byRow.get(best) ?? []), { id: session.id, active: isWorktreeSessionActive(session) }]);
+    byRow.set(best, [
+      ...(byRow.get(best) ?? []),
+      {
+        id: session.id,
+        active: isWorktreeSessionActive(session),
+        working: session.working === true,
+      },
+    ]);
   }
   return byRow;
 }

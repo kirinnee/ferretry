@@ -95,6 +95,8 @@ export interface WorktreeSessionFact {
   readonly cwd: string;
   readonly status: SessionStatus;
   readonly finishedAt?: string;
+  /** Whether the ferret is mid-turn right now (the registry's `working`, what `fy ps` shows). Absent is not claimed as working. */
+  readonly working?: boolean;
 }
 
 /** Whether this session may still be working in a checkout. Unproven-finished counts as active. */

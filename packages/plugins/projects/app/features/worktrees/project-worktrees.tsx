@@ -51,8 +51,11 @@ const facts = (row: RepoWorktreeRow): readonly string[] => {
   if (live.integrated === true) out.push('merged');
   if (live.locked !== undefined) out.push('locked');
   if (live.prunable !== undefined) out.push('missing on disk');
-  const active = (row.ferrets ?? []).filter(ferret => ferret.active).length;
-  if (active > 0) out.push(`${active} ferret${active === 1 ? '' : 's'} working`);
+  const present = (row.ferrets ?? []).filter(ferret => ferret.active);
+  const working = present.filter(ferret => ferret.working).length;
+  const idle = present.length - working;
+  if (working > 0) out.push(`${working} ferret${working === 1 ? '' : 's'} working`);
+  if (idle > 0) out.push(`${idle} ferret${idle === 1 ? '' : 's'} idle`);
   return out;
 };
 

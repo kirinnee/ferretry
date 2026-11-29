@@ -606,7 +606,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
       if (kind === 'untracked') await Bun.write(path.join(w.target, 'keep.txt'), 'untracked work\n');
       if (kind === 'locked') await setupGit(w.root, 'worktree', 'lock', w.target);
       if (kind === 'live-ferret')
-        w.sessions([{ id: 'working', cwd: path.join(w.target, 'nested'), status: 'running' }]);
+        w.sessions([{ id: 'working', cwd: path.join(w.target, 'nested'), status: 'running', working: true }]);
       if (kind === 'live-terminal') w.terminals([path.join(w.target, 'nested')]);
       if (kind === 'unknown-ferrets') w.sessions(undefined);
       if (kind === 'unknown-terminals') w.terminals(undefined);
@@ -615,6 +615,21 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
       expect((await w.offer()).reviewedIdentity).toBeUndefined();
       expect(await Bun.file(path.join(w.target, '.git')).exists()).toBe(true);
     });
+
+  test('says what the live ferret is doing: working, or idle and still in the checkout', async () => {
+    const w = await fixture('project-move-ferret-words');
+    const reviewed = await w.offer();
+    w.sessions([{ id: 'busy', cwd: w.target, status: 'running', working: true }]);
+    const busy = await w.offer();
+    expect(busy.reason).toContain('is working');
+    w.sessions([{ id: 'resting', cwd: w.target, status: 'running', working: false }]);
+    const idle = await w.offer();
+    expect(idle.reason).toContain('idle ferret');
+    expect(idle.reason).not.toContain('is working');
+    const refused = await w.apply(reviewed);
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.json)).toContain('an idle ferret is still in this checkout');
+  });
 
   test('ignored files and stopped ferrets survive a move', async () => {
     const w = await fixture('project-move-ignored');

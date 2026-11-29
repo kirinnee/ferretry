@@ -233,7 +233,10 @@ export class ProjectWorktreeMoves {
     if (status.staged || status.unstaged || status.untracked || status.conflicted || status.dirtySubmodule)
       return 'This checkout has uncommitted or untracked files.';
     if (row.ferrets === undefined) return 'The live ferret list could not be read.';
-    if (row.ferrets.some(ferret => ferret.active)) return 'A live ferret is working in this checkout.';
+    if (row.ferrets.some(ferret => ferret.active))
+      return row.ferrets.some(ferret => ferret.active && ferret.working)
+        ? 'A ferret is working in this checkout.'
+        : 'An idle ferret is still in this checkout. Stop it first.';
     if (terminals === undefined) return 'The live terminal list could not be read.';
     if (terminals.some(folder => isWithinDirectory(row.path, folder)))
       return 'A live terminal is inside this checkout.';
@@ -371,8 +374,9 @@ export class ProjectWorktreeMoves {
       this.needs.terminalRoots().catch(() => undefined),
     ]);
     if (sessions === undefined || terminals === undefined) refuse('the live ferret or terminal list could not be read');
-    if (sessions.some(session => isWorktreeSessionActive(session) && isWithinDirectory(folder, session.cwd)))
-      refuse('a live ferret is working in this checkout');
+    const here = sessions.filter(session => isWorktreeSessionActive(session) && isWithinDirectory(folder, session.cwd));
+    if (here.some(session => session.working === true)) refuse('a ferret is working in this checkout');
+    if (here.length > 0) refuse('an idle ferret is still in this checkout');
     if (terminals.some(root => isWithinDirectory(folder, root))) refuse('a live terminal is inside this checkout');
   }
 

@@ -70,6 +70,10 @@ describe('occupancy at the destructive boundary', () => {
     { label: 'late terminal', change: { terminalRoots: ['/managed/repo/feat-one/src'] } },
     { label: 'late other ferret', change: { sessions: [session({ id: 'other', cwd: '/managed/repo/feat-one' })] } },
     { label: 'owner resumed', change: { sessions: [session()] } },
+    {
+      label: 'idle ferret (alive, not working)',
+      change: { sessions: [session({ id: 'resting', cwd: '/managed/repo/feat-one', working: false })] },
+    },
     { label: 'terminal endpoint became unreadable', change: { terminalRoots: undefined } },
     { label: 'session directory became unreadable', change: { sessions: undefined } },
   ])('should refuse when $label appears after the Git preflight and pin', async ({ change }) => {
@@ -479,6 +483,8 @@ describe('whether a session may still be holding a checkout', () => {
     should(isWorktreeSessionActive(session({ status: 'running' }))).be.true();
     should(isWorktreeSessionActive(session({ status: 'waiting' }))).be.true();
     should(isWorktreeSessionActive(session({ status: 'completed' }))).be.true();
+    // A ferret that is alive but not mid-turn still holds the checkout: `working` only changes the words, never this.
+    should(isWorktreeSessionActive(session({ status: 'running', working: false }))).be.true();
     should(
       isWorktreeSessionActive(session({ status: 'completed', finishedAt: '2026-08-04T01:00:00.000Z' })),
     ).be.false();

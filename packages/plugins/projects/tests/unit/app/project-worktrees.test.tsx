@@ -71,6 +71,40 @@ describe('the project page: Branches & worktrees (F-120, F-121)', () => {
     await mounted.unmount();
   });
 
+  it('counts only ferrets that are working, and names the others idle', async () => {
+    const calls: Call[] = [];
+    const ferrets = (...state: boolean[]) =>
+      state.map((working, index) => ({ id: `f${index}`, active: true, working }));
+    const mounted = await open(
+      page(
+        {
+          [LIST]: (call: Call) => {
+            const dir = call.query?.commonDir ?? '';
+            return listAnswer(
+              dir,
+              (ANSWERS[dir] ?? []).map(r =>
+                r.path === '/work/ferretry/site'
+                  ? { ...r, ferrets: ferrets(true, false, false, false) }
+                  : r.path === '/work/trees/site-nav'
+                    ? { ...r, ferrets: [...ferrets(false), { id: 'gone', active: false, working: false }] }
+                    : r,
+              ),
+            );
+          },
+        },
+        calls,
+      ),
+    );
+    await ready(mounted);
+    const line = (path: string) =>
+      mounted.container.querySelector(`[data-project-worktree="${path}"]`)?.textContent ?? '';
+    expect(line('/work/ferretry/site')).toContain('1 ferret working');
+    expect(line('/work/ferretry/site')).toContain('3 ferrets idle');
+    expect(line('/work/trees/site-nav')).toContain('1 ferret idle');
+    expect(line('/work/trees/site-nav')).not.toContain('working');
+    await mounted.unmount();
+  });
+
   it('F-121: offers to adopt only a stray checkout, never a tracked one or the main checkout', async () => {
     const mounted = await open(page({}, []));
     await ready(mounted);

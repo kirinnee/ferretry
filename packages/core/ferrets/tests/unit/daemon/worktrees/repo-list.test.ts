@@ -60,10 +60,16 @@ const inspection = (path: string): ManagedWorktreeInspection => ({
   decision: { removable: false, path, branch: 'x', blockers: [] },
 });
 
-const session = (id: string, cwd: string, status: WorktreeSessionFact['status'] = 'running'): WorktreeSessionFact => ({
+const session = (
+  id: string,
+  cwd: string,
+  status: WorktreeSessionFact['status'] = 'running',
+  working = false,
+): WorktreeSessionFact => ({
   id,
   cwd,
   status,
+  working,
   ...(status === 'stopped' ? { finishedAt: '2026-11-02T00:00:00.000Z' } : {}),
 });
 
@@ -324,7 +330,7 @@ describe('RepoWorktreeLister', () => {
       rows: [entry(MAIN), entry(nested)],
       records: [],
       sessions: [
-        session('outer', MAIN),
+        session('outer', MAIN, 'running', true),
         session('inner', `${nested}/src`),
         session('done', nested, 'stopped'),
         session('elsewhere', '/home/other'),
@@ -335,10 +341,10 @@ describe('RepoWorktreeLister', () => {
     const actual = await lister.list(COMMON);
 
     // Assert
-    should(actual.worktrees[0]?.ferrets).eql([{ id: 'outer', active: true }]);
+    should(actual.worktrees[0]?.ferrets).eql([{ id: 'outer', active: true, working: true }]);
     should(actual.worktrees[1]?.ferrets).eql([
-      { id: 'inner', active: true },
-      { id: 'done', active: false },
+      { id: 'inner', active: true, working: false },
+      { id: 'done', active: false, working: false },
     ]);
   });
 
