@@ -1,5 +1,6 @@
 import { openerGroup, sameOriginOrUnplaced } from './opener-group.ts';
 import { PageLifetime } from './lifetime.ts';
+import { PageObservations } from './observations.ts';
 import { mergeTotals, type NavigationEvidence, type NavigationTotals } from '../target/lib/navigation-evidence.ts';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import {
@@ -383,14 +384,8 @@ interface Running {
   readonly startedAt: Instant;
   /** The last page list the browser reported, every session's pages together. */
   snapshot: BrowserPageSnapshot;
-  /**
-   * Every page this run has seen and not seen go: what a page that vanished from a fresh read is reconciled against.
-   * Kept apart from `snapshot` because an act's answer can carry an older page list than the one before it.
-   */
-  readonly seen: Map<string, BrowserPageSummary>;
-  /** Completion generation of each page's latest observation, so an older list cannot close a newer page. */
-  readonly seenAt: Map<string, number>;
-  observation: number;
+  /** All pages not seen go, with observation generations: an act's answer can carry an older list. */
+  readonly seen: PageObservations;
   readonly lifetimes: Map<string, PageLifetime>;
   /** Worker page serials never repeat within a run: a late snapshot must not resurrect a closed page. */
   readonly closedPages: Set<string>;
@@ -894,9 +889,7 @@ export class BrowserSessionService implements BrowserSubsystem {
         driver,
         startedAt: instantFromEpochMs(this.now()),
         snapshot,
-        seen: new Map(snapshot.pages.map(page => [page.id, page])),
-        seenAt: new Map(snapshot.pages.map(page => [page.id, 0])),
-        observation: 0,
+        seen: new PageObservations(snapshot.pages),
         lifetimes: new Map(snapshot.pages.map(page => [page.id, new PageLifetime()])),
         closedPages,
         closed: false,
@@ -955,7 +948,7 @@ export class BrowserSessionService implements BrowserSubsystem {
   }
 
   private async closeIn(run: Running, sessionId: string, pageId: string): Promise<void> {
-    const before = run.observation;
+    const before = run.seen.generation;
     const result = await run.driver.closePage(pageId);
     // A successful daemon close confirms this id ended even when its answer carries an older page list.
     run.closedPages.add(pageId);
@@ -966,7 +959,7 @@ export class BrowserSessionService implements BrowserSubsystem {
 
   /** Capture ordering BEFORE the asynchronous list, whose enrichment can finish after a different page's act. */
   private async refresh(run: Running, viewed?: string): Promise<void> {
-    const before = run.observation;
+    const before = run.seen.generation;
     const listed =
       viewed === undefined
         ? await run.driver.location()
@@ -974,27 +967,15 @@ export class BrowserSessionService implements BrowserSubsystem {
     this.observe(run, pageOf(listed), before);
   }
 
-  /**
-   * A fresh list ends only pages not observed since it began; an act's answer only adds pages. Confirmed closes win both.
-   */
+  /** Fresh lists end only older observations; act answers only add pages. Confirmed closes win both. */
   private observe(run: Running, next: BrowserPageSnapshot, before?: number): void {
     if (run.closed) return;
     next = { ...next, pages: next.pages.filter(page => !run.closedPages.has(page.id)) };
-    const observation = ++run.observation;
-    for (const page of next.pages) {
-      if (!run.lifetimes.has(page.id)) run.lifetimes.set(page.id, new PageLifetime());
-      run.seen.set(page.id, page);
-      run.seenAt.set(page.id, observation);
-    }
-    if (before !== undefined) {
-      const present = new Set(next.pages.map(page => page.id));
-      const gone = [...run.seen.values()].filter(
-        page => !present.has(page.id) && (run.seenAt.get(page.id) ?? 0) <= before,
-      );
-      // Who owned each is read before any of them is forgotten: a popup is its opener's, and the opener may be gone too.
-      const owners = gone.map(page => [page, this.ownerOf(run, page)] as const);
-      for (const [page, owner] of owners) this.release(run, owner, page.id, false);
-    }
+    const gone = run.seen.record(next.pages, before);
+    for (const page of next.pages) if (!run.lifetimes.has(page.id)) run.lifetimes.set(page.id, new PageLifetime());
+    // Who owned each is read before any of them is forgotten: a popup is its opener's, and the opener may be gone too.
+    const owners = gone.map(page => [page, this.ownerOf(run, page)] as const);
+    for (const [page, owner] of owners) this.release(run, owner, page.id, false);
     run.snapshot = { ...next, pages: [...run.seen.values()] };
   }
 
@@ -1011,7 +992,6 @@ export class BrowserSessionService implements BrowserSubsystem {
     lifetime?.end();
     run.lifetimes.delete(pageId);
     run.seen.delete(pageId);
-    run.seenAt.delete(pageId);
     run.owners.delete(pageId);
     run.names.delete(pageId);
     run.openers.delete(pageId);
