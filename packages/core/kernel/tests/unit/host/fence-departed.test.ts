@@ -42,6 +42,64 @@ const place = (
   path = `state/ferrets/sessions/s${inode}/environment.json`,
 ): IndexedPlace => ({ key: `1:${inode}`, device: 1n, inode, birthNs, path: `${home}/${path}` });
 
+test('the real adapter reads the same soft descriptor limit inherited by a child shell', async () => {
+  const w = await world();
+  const child = Bun.spawnSync(['sh', '-c', 'ulimit -n']);
+  expect(child.exitCode).toBe(0);
+  const text = child.stdout.toString().trim();
+  const limit = await w.fs.descriptorLimit?.();
+  if (text === 'unlimited') expect(limit).toBeGreaterThan(2048);
+  else expect(limit).toBe(Number(text));
+});
+
+for (const [soft, ceiling] of [
+  [64, 8],
+  [1024, 128],
+  [8192, 256],
+  [0, 0],
+  [undefined, 8],
+] as const)
+  test(`witnesses use at most one eighth of the soft limit ${String(soft)}, capped at 256`, async () => {
+    const w = await world();
+    const rows: IndexedPlace[] = [];
+    for (let at = 0; at < ceiling + 3; at += 1) {
+      const path = `${w.source}/private-${at}`;
+      await writeFile(path, 'FAKE-descriptor-budget');
+      const id = await w.fs.identity(path);
+      if (id === undefined) throw new Error('missing fixture');
+      rows.push({ ...id, key: identityKey(id), path });
+    }
+    let held = 0,
+      peak = 0,
+      looks = 0;
+    const disk: HostFs = {
+      ...w.fs,
+      descriptorLimit: async () => {
+        looks += 1;
+        return soft;
+      },
+      openRead: async path => {
+        const file = await w.fs.openRead(path);
+        if (!path.startsWith(`${w.source}/private-`)) return file;
+        held += 1;
+        peak = Math.max(peak, held);
+        return {
+          ...file,
+          close: async () => {
+            held -= 1;
+            await file.close();
+          },
+        };
+      },
+    };
+    const store = departedStore(disk, w.home);
+    await store.hold(rows, declarations);
+    expect(peak).toBe(ceiling);
+    expect(held).toBeLessThanOrEqual(ceiling);
+    expect((await store.hold([], declarations)).departed.size).toBe(rows.length);
+    expect(looks).toBe(1);
+  });
+
 test('25 atomic private-file rewrites leave bounded history and bounded writes', async () => {
   const w = await world();
   let writes = 0,
@@ -75,6 +133,53 @@ test('25 atomic private-file rewrites leave bounded history and bounded writes',
   expect((await readdir(`${w.home}/state/kernel/fence-departed`)).length).toBeLessThanOrEqual(2);
   expect(writes).toBeLessThan(60);
   expect(largest).toBeLessThan(16 * 1024);
+});
+
+test('descriptor pressure releases witnesses without forgetting private identities or starving public reads', async () => {
+  const w = await world();
+  const rows: IndexedPlace[] = [];
+  for (let at = 0; at < 8; at += 1) {
+    const path = `${w.source}/private-${at}`;
+    await writeFile(path, 'FAKE-fd-pressure');
+    const id = await w.fs.identity(path);
+    if (id === undefined) throw new Error('missing fixture');
+    rows.push({ ...id, key: identityKey(id), path });
+  }
+  let held = 0,
+    released = 0,
+    pressure = 0;
+  const disk: HostFs = {
+    ...w.fs,
+    openRead: async path => {
+      if (!path.startsWith(`${w.source}/private-`)) return await w.fs.openRead(path);
+      if (held >= 4) {
+        pressure += 1;
+        throw Object.assign(new Error('FAKE-descriptor-pressure'), { code: 'EMFILE' });
+      }
+      const file = await w.fs.openRead(path);
+      held += 1;
+      return {
+        ...file,
+        close: async () => {
+          held -= 1;
+          released += 1;
+          await file.close();
+        },
+      };
+    },
+  };
+  const store = departedStore(disk, w.home);
+  await store.hold(rows, declarations);
+  expect(pressure).toBe(1);
+  expect(released).toBeGreaterThan(0);
+  expect(held).toBeLessThan(4);
+  expect((await store.hold([], declarations)).departed.size).toBe(rows.length);
+  const restarted = await departedStore(
+    nodeFs(() => 'restart'),
+    w.home,
+  ).hold([], declarations);
+  for (const row of rows) expect(restarted.departed.has(row.key)).toBe(true);
+  expect(await w.read(w.make(disk))).toBe('FAKE-public');
 });
 
 test('overflow retains every moved identity and serves public agent-home files across restart', async () => {

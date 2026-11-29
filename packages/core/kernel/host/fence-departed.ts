@@ -2,7 +2,7 @@ import { join, relative } from 'node:path';
 import type { FileIdentity, HostFs, OpenedFile } from './adapters/node-fs.ts';
 import type { IndexedPlace } from './fence-index.ts';
 
-const WITNESS_LIMIT = 4096;
+const WITNESS_LIMIT = 256;
 const ROW_BYTES = 16 * 1024;
 const SHARD_ROWS = 64n;
 const SHARD_BYTES = Number(SHARD_ROWS) * (ROW_BYTES + 256);
@@ -23,6 +23,8 @@ export function departedStore(fs: HostFs, home: string) {
   const pages = new Map<string, Map<string, IndexedPlace | undefined>>();
   const closed = new Set<bigint>();
   const witnesses = new Map<string, OpenedFile>();
+  let witnessCeiling = 8;
+  let witnessSized = false;
   let tail: Promise<unknown> = Promise.resolve();
   const keyOf = (id: { device: bigint; inode: bigint }): string => `${id.device}:${id.inode}`;
   const sameBirth = (a: IndexedPlace, b: { birthNs?: bigint }): boolean =>
@@ -195,19 +197,31 @@ export function departedStore(fs: HostFs, home: string) {
     await file?.close();
   };
   const witness = async (place: IndexedPlace): Promise<void> => {
+    if (witnessCeiling === 0) return;
     const held = witnesses.get(place.key);
     if (held !== undefined && sameBirth(place, held.identity)) return;
     if (held !== undefined) await release(place.key);
+    if (witnesses.size >= witnessCeiling) {
+      const oldest = witnesses.keys().next().value;
+      if (oldest !== undefined) await release(oldest);
+    }
     // The descriptor is an unlink witness only; no private file bytes are read. Failure gives no deletion proof.
-    const file = await fs.openRead(place.path).catch(() => undefined);
+    const file = await fs.openRead(place.path).catch(async (error: unknown) => {
+      const code = (error as { code?: string }).code;
+      if (code === 'EMFILE' || code === 'ENFILE') {
+        // A small host limit must not leave the witness pool starving the daemon's normal opens.
+        witnessCeiling = Math.floor(witnesses.size / 2);
+        while (witnesses.size > witnessCeiling) {
+          const oldest = witnesses.keys().next().value;
+          if (oldest !== undefined) await release(oldest);
+        }
+      }
+      return undefined;
+    });
     if (file === undefined) return;
     if (keyOf(file.identity) !== place.key || !sameBirth(place, file.identity)) {
       await file.close();
       return;
-    }
-    if (witnesses.size >= WITNESS_LIMIT) {
-      const oldest = witnesses.keys().next().value;
-      if (oldest !== undefined) await release(oldest);
     }
     witnesses.set(place.key, file);
   };
@@ -249,6 +263,14 @@ export function departedStore(fs: HostFs, home: string) {
     }> {
       const run = tail.then(async () => {
         try {
+          if (!witnessSized) {
+            const soft = await fs.descriptorLimit?.().catch(() => undefined);
+            witnessCeiling =
+              soft !== undefined && Number.isFinite(soft) && soft >= 0
+                ? Math.min(WITNESS_LIMIT, Math.floor(soft / 8))
+                : 8;
+            witnessSized = true;
+          }
           await load();
           if (known === undefined) throw new Error();
           const changes = new Map<string, IndexedPlace | undefined>();
@@ -276,7 +298,7 @@ export function departedStore(fs: HostFs, home: string) {
           for (const place of places) {
             const previous = known.get(place.key);
             if (previous !== undefined && sameBirth(previous, place)) {
-              if (!witnesses.has(place.key) && witnesses.size < WITNESS_LIMIT && witnessBudget-- > 0)
+              if (!witnesses.has(place.key) && witnesses.size < witnessCeiling && witnessBudget-- > 0)
                 await witness(place);
               if (previous.path !== place.path && sameCollection(previous.path, place.path)) {
                 const moved = { ...previous, path: place.path };

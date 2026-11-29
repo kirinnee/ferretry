@@ -35,8 +35,11 @@ forget a formerly private object. Losing the old name is never proof that the ob
 A rebuild preserves vanished identities. They leave the departed lookup only when re-declared within the same
 collection, when a known different birth time proves inode reuse, when the kernel deletes the identified object,
 or when `fstat` of a retained descriptor proves its link count is zero. An absent old path alone is never such proof:
-the object may have moved outside the home. At most 4,096 descriptors are retained as unlink witnesses, without
-reading file bytes. Eviction or an unavailable witness preserves the identity conservatively.
+the object may have moved outside the home. Unlink witnesses use at most one eighth of the process's actual soft
+descriptor limit, capped at 256 (eight if that limit cannot be read), without reading file bytes. The filesystem
+adapter reads `getrlimit(RLIMIT_NOFILE)` on Linux and Darwin. Eviction or an unavailable witness preserves the identity conservatively. At its ceiling the
+pool evicts before opening; descriptor pressure (`EMFILE`/`ENFILE`) releases half and lowers that ceiling, so a small
+host limit cannot leave the witness pool starving normal daemon opens.
 Removing a hard link while other links remain does not forget the object. A departed identity cannot be exempted
 merely because it now lies inside the reading root's own declared subtree.
 
