@@ -104,6 +104,29 @@ describe('loading the bundled face', () => {
     expect(FONT_WAIT_MS).toBe(3000);
   });
 
+  it('tells a listener about each face that lands after the wait ran out, and stops when it unsubscribes', async () => {
+    const added: unknown[] = [];
+    const release: Array<() => void> = [];
+    const held = {
+      fonts: { add: (face: FontFace) => (added.push(face), undefined as never) },
+      createFace: () => ({ load: () => new Promise<FontFace>(resolve => release.push(() => resolve({} as FontFace))) }),
+    };
+    const load = terminalFontLoader(() => held, 10);
+    const arrivals: number[] = [];
+    const stayed = load.onArrival(() => arrivals.push(added.length));
+    const left = load.onArrival(() => arrivals.push(-1));
+    left();
+    await load();
+    expect(arrivals).toEqual([]);
+    release[0]?.();
+    await Bun.sleep(0);
+    release[1]?.();
+    await Bun.sleep(0);
+    // Each face is announced once it is in the document, so a listener that measures sees it.
+    expect(arrivals).toEqual([1, 2]);
+    stayed();
+  });
+
   it('never fails the terminal: no font API, or a face that will not load, leaves the theme stack', async () => {
     const added: unknown[] = [];
     await terminalFontLoader(() => ({ fonts: undefined, createFace: undefined }))();
