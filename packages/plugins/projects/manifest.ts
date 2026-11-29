@@ -49,6 +49,12 @@ export default definePlugin({
   // terminal access. `ferret.started`: a ferret started in an unregistered repository registers it. Neither grants anything.
   hooks: { takes: [{ hook: LaunchRoots, key: 'projects' }, { hook: FerretStarted }] },
 
+  /**
+   * How a ferret makes a worktree (docs/project-worktrees.md): every ferret, lead or helper, Claude or Codex, so the
+   * checkout lands in the project's worktree root. `role: 'any'`, no `harness`.
+   */
+  instructions: [{ id: 'worktrees', text: 'instructions/worktrees.md', when: { role: 'any' } }],
+
   actions: {
     routes: [
       // Today's `catalogs` mount (`GET|POST /v1/projects`), descriptors copied. Paths are private daemon state: operator.
