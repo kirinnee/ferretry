@@ -101,6 +101,22 @@ private session is moved into its work folder. The existing `fence: 'none'` spel
 hardlinks; it does not disable this fence. Normal project files, diffs, workspaces and explicitly scoped session
 media/attachments remain available through their declared roots. See [the precise openings and limits](design/kernel-fence.md).
 
+Departed history has an integrity-checked checkpoint (`state/kernel/fence-departed.json`) and identity-bucket
+shards (`state/kernel/fence-departed/<device>-<inode-divided-by-64>.json`). A corrupt or unreadable shard refuses
+only the 64 identities it could contain, regardless of birth time; other buckets remain available. A directory
+under refusal also keeps its descendants private. The damaged shard is preserved until repaired.
+The checkpoint's SHA-256 checksum covers its identities, relative paths and legacy device refusals. A missing or
+incorrect checksum (including an older unchecked checkpoint), unreadable checkpoint or unidentifiable history
+file fails closed more widely: **all fenced file reads, including ordinary public work/project files and private
+openings, are refused**. State-port reads that do not use the file fence remain available. The error names the
+checkpoint, this consequence and the remedy, without echoing its contents.
+
+To recover, stop the daemon, restore the checkpoint **and its shards together from a trusted backup**, preserving
+`0600` files in `0700` directories, then restart. Restore a damaged shard from that same consistent history. Do not
+delete or replace history with an empty ledger to clear the error: moved private files may still be in public
+folders. Without a trusted backup, keep those roots unavailable until the owner has recovered the history or
+quarantined the old served trees and established a clean state home.
+
 An otherwise read-only root needs two independent permissions for an explicit `pin({ write: true })`:
 the plugin's `permissions.writePins` declaration must name the root and capability, and Gate's
 `Admission.judgeRootWrite` must confirm the **current caller's** configure grant for that capability.

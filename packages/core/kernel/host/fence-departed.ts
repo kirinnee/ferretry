@@ -1,4 +1,5 @@
 import { join, relative } from 'node:path';
+import { createHash } from 'node:crypto';
 import type { FileIdentity, HostFs, OpenedFile } from './adapters/node-fs.ts';
 import type { IndexedPlace } from './fence-index.ts';
 
@@ -6,6 +7,8 @@ const WITNESS_LIMIT = 256;
 const ROW_BYTES = 16 * 1024;
 const SHARD_ROWS = 64n;
 const SHARD_BYTES = Number(SHARD_ROWS) * (ROW_BYTES + 256);
+export const DEPARTED_FAILURE =
+  'Cannot verify or preserve state/kernel/fence-departed.json; all fenced file reads, including public work/project files and private openings, are refused. Stop the daemon, restore this checkpoint from a trusted backup with its shards, then restart; see docs/grants.md.';
 const RELEASE = new FinalizationRegistry<Map<string, OpenedFile>>(held => {
   for (const file of held.values()) void file.close().catch(() => undefined);
 });
@@ -21,6 +24,7 @@ export function departedStore(fs: HostFs, home: string) {
   let known: Map<string, IndexedPlace> | undefined;
   const checkpointKeys = new Set<string>();
   const pages = new Map<string, Map<string, IndexedPlace | undefined>>();
+  const corrupt = new Set<string>();
   const closed = new Set<bigint>();
   const witnesses = new Map<string, OpenedFile>();
   let witnessCeiling = 8;
@@ -37,6 +41,13 @@ export function departedStore(fs: HostFs, home: string) {
     const row = [String(place.device), String(place.inode), String(place.birthNs ?? 0n), relative(home, place.path)];
     if (Buffer.byteLength(JSON.stringify(row)) > ROW_BYTES) throw new Error();
     return row;
+  };
+  const checksum = (places: unknown, closed: unknown): string =>
+    createHash('sha256').update(JSON.stringify({ places, closed })).digest('hex');
+  const checkpoint = (places: readonly IndexedPlace[]): string => {
+    const rows = places.map(rowOf),
+      closed: string[] = [];
+    return JSON.stringify({ format: 1, places: rows, closed, checksum: checksum(rows, closed) });
   };
   const placeOf = (row: unknown): IndexedPlace => {
     if (
@@ -73,11 +84,12 @@ export function departedStore(fs: HostFs, home: string) {
     const loaded = new Map<string, IndexedPlace>();
     checkpointKeys.clear();
     pages.clear();
+    corrupt.clear();
     closed.clear();
     const saved = (await read(path, maxBytes).catch((error: unknown) => {
       if ((error as { code?: string }).code === 'ENOENT') return undefined;
       throw error;
-    })) as { format?: unknown; places?: unknown; closed?: unknown } | undefined;
+    })) as { format?: unknown; places?: unknown; closed?: unknown; checksum?: unknown } | undefined;
     if (saved !== undefined) {
       if (
         saved === null ||
@@ -85,7 +97,8 @@ export function departedStore(fs: HostFs, home: string) {
         !Array.isArray(saved.places) ||
         saved.places.length > checkpointLimit ||
         !Array.isArray(saved.closed) ||
-        saved.closed.length > checkpointLimit
+        saved.closed.length > checkpointLimit ||
+        saved.checksum !== checksum(saved.places, saved.closed)
       )
         throw new Error();
       // Preserve old stronger refusals: keys already discarded by an earlier version cannot be reconstructed.
@@ -103,31 +116,38 @@ export function departedStore(fs: HostFs, home: string) {
     for (const name of await fs.list(shards)) {
       // An interrupted atomic write leaves only a temp file, never an authoritative row.
       if (name.endsWith('.tmp')) continue;
-      const match = /^(\d+)-(\d+)\.json$/u.exec(name);
+      const match = /^(0|[1-9]\d*)-(0|[1-9]\d*)\.json$/u.exec(name);
       if (match === null) throw new Error();
-      const page = (await read(join(shards, name), SHARD_BYTES)) as { places?: unknown; removed?: unknown };
-      if (
-        page === null ||
-        !Array.isArray(page.places) ||
-        !Array.isArray(page.removed) ||
-        page.places.length + page.removed.length > Number(SHARD_ROWS)
-      )
-        throw new Error();
-      const entries = new Map<string, IndexedPlace | undefined>();
-      for (const row of page.places) {
-        const place = placeOf(row);
-        if (shardName(place.key) !== name || entries.has(place.key)) throw new Error();
-        entries.set(place.key, place);
-        loaded.set(place.key, place);
+      try {
+        const page = (await read(join(shards, name), SHARD_BYTES)) as { places?: unknown; removed?: unknown };
+        if (
+          page === null ||
+          !Array.isArray(page.places) ||
+          !Array.isArray(page.removed) ||
+          page.places.length + page.removed.length > Number(SHARD_ROWS)
+        )
+          throw new Error();
+        const entries = new Map<string, IndexedPlace | undefined>();
+        for (const row of page.places) {
+          const place = placeOf(row);
+          if (shardName(place.key) !== name || entries.has(place.key)) throw new Error();
+          entries.set(place.key, place);
+        }
+        for (const inode of page.removed) {
+          if (typeof inode !== 'string' || !/^\d+$/u.test(inode)) throw new Error();
+          const key = `${match[1]}:${inode}`;
+          if (shardName(key) !== name || entries.has(key)) throw new Error();
+          entries.set(key, undefined);
+        }
+        pages.set(name, entries);
+        for (const [key, place] of entries) {
+          if (place === undefined) loaded.delete(key);
+          else loaded.set(key, place);
+        }
+      } catch {
+        // The filename bounds every identity the unreadable page could contain. Keep other buckets available.
+        corrupt.add(name);
       }
-      for (const inode of page.removed) {
-        if (typeof inode !== 'string' || !/^\d+$/u.test(inode)) throw new Error();
-        const key = `${match[1]}:${inode}`;
-        if (shardName(key) !== name || entries.has(key)) throw new Error();
-        entries.set(key, undefined);
-        loaded.delete(key);
-      }
-      pages.set(name, entries);
     }
     known = loaded;
   };
@@ -143,19 +163,20 @@ export function departedStore(fs: HostFs, home: string) {
         if ((await fs.identity(path)) === undefined) {
           // Bootstrap once in one bounded checkpoint; subsequent observations write only changed shards.
           const first = [...(known?.values() ?? [])];
-          const text =
-            first.length <= checkpointLimit ? JSON.stringify({ format: 1, places: first.map(rowOf), closed: [] }) : '';
+          const text = first.length <= checkpointLimit ? checkpoint(first) : '';
           if (text !== '' && Buffer.byteLength(text) <= maxBytes) {
             await fs.writeAtomic(path, text, 0o600);
             for (const place of first) checkpointKeys.add(place.key);
             await parent.sync();
             return;
           }
-          await fs.writeAtomic(path, JSON.stringify({ format: 1, places: [], closed: [] }), 0o600);
+          await fs.writeAtomic(path, checkpoint([]), 0o600);
         }
         const dirty = new Set<string>();
         for (const [key, place] of changes) {
           const name = shardName(key);
+          // Never replace unknown history with just the identities observed since corruption.
+          if (corrupt.has(name)) continue;
           let page = pages.get(name);
           if (page === undefined) {
             page = new Map();
@@ -225,11 +246,7 @@ export function departedStore(fs: HostFs, home: string) {
     }
     witnesses.set(place.key, file);
   };
-  const failure = (): Error =>
-    Object.assign(
-      new Error('Cannot read or preserve state/kernel/fence-departed.json; private openings are refused.'),
-      { code: 'FENCE_DEPARTED' },
-    );
+  const failure = (): Error => Object.assign(new Error(DEPARTED_FAILURE), { code: 'FENCE_DEPARTED' });
   const store = {
     /** Only after a kernel deletion of this exact, last-linked object; an absent old path is never proof. */
     forget(identity: FileIdentity): Promise<void> {
@@ -318,6 +335,15 @@ export function departedStore(fs: HostFs, home: string) {
               return now === undefined || !sameCollection(before.path, now.path);
             }),
           );
+          for (const name of corrupt) {
+            const [device, bucket] = name.slice(0, -5).split('-').map(BigInt);
+            for (let offset = 0n; offset < SHARD_ROWS; offset += 1n) {
+              const inode = bucket! * SHARD_ROWS + offset,
+                key = keyOf({ device: device!, inode });
+              // Unknown birth time refuses this bucket even after inode reuse; no device-wide closure.
+              departed.set(key, { key, device: device!, inode, birthNs: 0n, path: join(shards, name) });
+            }
+          }
           return { departed, closed: new Set(closed) };
         } catch {
           known = undefined;

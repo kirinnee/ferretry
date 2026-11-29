@@ -52,8 +52,12 @@ refusal. Disk and startup-memory use can grow by one row per retained identity (
 overhead). Unlinks while the daemon is stopped, or after witness eviction, may retain stale rows. The checkpoint
 is read within its old 262,144-row / 64 MiB bounds; deleting one of its entries writes an inode-only removal override. Existing
 checkpoint device refusals remain because their discarded identities cannot be reconstructed.
-Corrupt, unreadable or unwritable history refuses openings and guarded members. Its diagnostic names the ledger,
-without echoing bytes; unrelated state-port reads do not depend on it.
+An unreadable or corrupt shard refuses its exact 64-identity bucket with unknown birth times; other buckets remain
+available, and later observations never overwrite its unknown history. Checkpoint rows and legacy device refusals
+are covered by a SHA-256 checksum. An unreadable, unchecked or checksum-mismatched checkpoint, unknown history
+filename or failed write refuses all guarded file reads, including public work/project files. Its diagnostic names
+that consequence and the trusted-backup restoration remedy; [grants.md](../grants.md) describes recovery. Unrelated
+state-port reads do not depend on it.
 
 ## Copies and remaining limits
 
@@ -61,8 +65,9 @@ Copies have new inodes. Outbound session file text/base64 and Runtimes' componen
 unnamed base64, URL-safe base64 and hex runs of at least 32 characters with at least 3.5 bits of entropy per character.
 Binary media with such a run is withheld. Named-key rules and known-value redaction still apply. Long ordinary
 identifiers and paths can match this deliberately conservative read heuristic. Exact 40/64-character hexadecimal
-Git object ids are exempt from the unnamed heuristic; named-key and known-value masks still apply to them. A copied
-unknown hexadecimal credential of those lengths can therefore escape the unnamed heuristic. Component text applies
+Git object ids are exempt **only in component text**; work, media and settings continue masking hexadecimal
+credentials. Named-key and known-value masks still apply to component text. A copied unknown hexadecimal credential
+of those lengths can therefore escape the component-text heuristic. Component text applies
 the unnamed scan after the write-rule line net, preserving the existing line-withholding and placeholder behavior.
 
 Copies remain identity-public in media, attachments, downloads, agent homes, fleet assets and owner roots. Session

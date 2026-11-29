@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { nodeFs, type FileIdentity, type HostFs } from '../../../host/adapters/node-fs.ts';
 import { departedStore } from '../../../host/fence-departed.ts';
@@ -8,6 +9,13 @@ import { RootError, rootsPortFor } from '../../../host/roots.ts';
 
 const boxes: string[] = [];
 const declarations = ['state/ferrets/sessions/*/environment.json'];
+const checkpoint = (places: readonly (readonly string[])[], closed: readonly string[] = []): string =>
+  JSON.stringify({
+    format: 1,
+    places,
+    closed,
+    checksum: createHash('sha256').update(JSON.stringify({ places, closed })).digest('hex'),
+  });
 afterEach(async () => {
   for (const box of boxes.splice(0)) await rm(box, { recursive: true, force: true });
 });
@@ -198,7 +206,7 @@ test('overflow retains every moved identity and serves public agent-home files a
     `state/old/p${at}`,
   ]);
   await mkdir(`${w.home}/state/kernel`, { mode: 0o700 });
-  await writeFile(w.ledger, JSON.stringify({ format: 1, places: rows, closed: [] }), { mode: 0o600 });
+  await writeFile(w.ledger, checkpoint(rows), { mode: 0o600 });
   expect(await w.read(w.make())).toBe('FAKE-public');
   for (const [at, source] of sources.entries()) {
     await rename(source, `${w.base}/moved-${at}`);
@@ -252,14 +260,10 @@ test('an unlink proof removes a checkpoint identity durably without rewriting th
   if (id === undefined) throw new Error('missing fixture');
   const row: IndexedPlace = { ...id, key: identityKey(id), path: file };
   await mkdir(`${w.home}/state/kernel`, { mode: 0o700 });
-  const checkpoint = JSON.stringify({
-    format: 1,
-    places: [
-      [String(id.device), String(id.inode), String(id.birthNs ?? 0n), 'state/ferrets/sessions/s1/environment.json'],
-    ],
-    closed: [],
-  });
-  await writeFile(w.ledger, checkpoint, { mode: 0o600 });
+  const saved = checkpoint([
+    [String(id.device), String(id.inode), String(id.birthNs ?? 0n), 'state/ferrets/sessions/s1/environment.json'],
+  ]);
+  await writeFile(w.ledger, saved, { mode: 0o600 });
   const store = departedStore(w.fs, w.home);
   await store.hold([row], declarations);
   await rm(file);
@@ -272,25 +276,41 @@ test('an unlink proof removes a checkpoint identity durably without rewriting th
       ).hold([], declarations)
     ).departed.has(row.key),
   ).toBe(false);
-  expect(await readFile(w.ledger, 'utf8')).toBe(checkpoint);
+  expect(await readFile(w.ledger, 'utf8')).toBe(saved);
   const names = await readdir(`${w.home}/state/kernel/fence-departed`);
   expect(names.length).toBe(1);
   expect((await w.fs.identity(`${w.home}/state/kernel/fence-departed/${names[0]}`))?.mode).toBe(0o600);
 });
 
-test('a corrupt shard fails closed after restart and never echoes its contents', async () => {
+test('a corrupt shard refuses only its identity bucket across restart and leaves public controls available', async () => {
   const w = await world();
-  await w.read(w.make());
-  await rename(w.source, `${w.source}-renamed`);
-  await privateGuardLookedAtNow(w.fs, w.home, w.base, declarations, 5000);
-  const names = await readdir(`${w.home}/state/kernel/fence-departed`);
-  expect(names.length).toBeGreaterThan(0);
-  await writeFile(`${w.home}/state/kernel/fence-departed/${names[0]}`, 'FAKE-corrupt-shard');
+  const store = departedStore(w.fs, w.home);
+  const device = (await w.fs.identity(w.base))!.device;
+  const row = (inode: bigint, birthNs = 1n): IndexedPlace => ({
+    ...place(w.home, inode, birthNs),
+    device,
+    key: `${device}:${inode}`,
+  });
+  await store.hold([row(10n)], declarations);
+  await store.hold([row(128n), row(256n)], declarations);
+  const shard = `${w.home}/state/kernel/fence-departed/${device}-2.json`;
+  await writeFile(shard, 'FAKE-corrupt-shard');
   const restarted = nodeFs(() => 'restart');
-  await expect(departedStore(restarted, w.home).hold([], declarations)).rejects.toThrow(
-    'state/kernel/fence-departed.json',
+  const guard = await privateGuardOf(restarted, w.home, w.base, declarations, 5000);
+  for (let inode = 128n; inode < 192n; inode += 1n) expect(guard.holds?.({ device, inode, birthNs: 999n })).toBe(true);
+  for (const inode of [127n, 192n]) expect(guard.holds?.({ device, inode, birthNs: 1n })).toBe(false);
+  expect(guard.holds?.({ device: device + 1n, inode: 128n, birthNs: 1n })).toBe(false);
+  expect(guard.holds?.({ device, inode: 256n, birthNs: 1n })).toBe(true);
+  expect(await w.read(w.make(restarted))).toBe('FAKE-public');
+  // Later observations must neither overwrite the damaged shard nor weaken its unknown-birth refusal.
+  const again = departedStore(
+    nodeFs(() => 'second-restart'),
+    w.home,
   );
-  await expect(w.read(w.make(restarted))).rejects.toBeInstanceOf(RootError);
+  const history = await again.hold([row(129n, 999n)], declarations);
+  expect(history.departed.get(`${device}:129`)?.birthNs).toBe(0n);
+  expect(history.closed.size).toBe(0);
+  expect(await readFile(shard, 'utf8')).toBe('FAKE-corrupt-shard');
   expect((await w.fs.identity(`${w.home}/state/kernel/fence-departed`))?.mode).toBe(0o700);
 });
 
@@ -327,10 +347,11 @@ test('a member parent replaced around the same private file keeps the file priva
   expect((await privateGuardOf(w.fs, w.home, w.base, declarations, 5000)).holds?.(id)).toBe(true);
 });
 
-test('a corrupted history diagnostic names its ledger, and repair permits reads again', async () => {
+test('checkpoint checksum detects valid-JSON corruption, names the wider refusal and remedy, and allows repair', async () => {
   const w = await world();
   await mkdir(`${w.home}/state/kernel`, { mode: 0o700 });
-  await writeFile(w.ledger, 'FAKE-corruption');
+  const trusted = checkpoint([['1', '10', '1', 'state/FAKE-corruption']]);
+  await writeFile(w.ledger, trusted.replace('"10"', '"11"'));
   const failed: string[] = [];
   const root = rootsPortFor(
     w.fs,
@@ -344,8 +365,10 @@ test('a corrupted history diagnostic names its ledger, and repair permits reads 
   ).root('agent-homes', { subfolder: 'f1' });
   await expect(w.read(root)).rejects.toBeInstanceOf(RootError);
   expect(failed.join()).toContain('state/kernel/fence-departed.json');
+  expect(failed.join()).toContain('public work/project files');
+  expect(failed.join()).toContain('restore this checkpoint from a trusted backup with its shards');
   expect(failed.join()).not.toContain('FAKE-corruption');
-  await writeFile(w.ledger, '{"format":1,"places":[],"closed":[]}');
+  await writeFile(w.ledger, trusted);
   expect(await w.read(root)).toBe('FAKE-public');
 });
 
@@ -496,7 +519,7 @@ test('a history-closed device refuses even the scoped opening itself, including 
   const id = await w.fs.identity(w.base);
   if (id === undefined) throw new Error('missing fixture');
   await mkdir(`${w.home}/state/kernel`, { mode: 0o700 });
-  await writeFile(w.ledger, JSON.stringify({ format: 1, places: [], closed: [String(id.device)] }), { mode: 0o600 });
+  await writeFile(w.ledger, checkpoint([], [String(id.device)]), { mode: 0o600 });
   const root = w.make(),
     at = root.resolve('.');
   if (!at.ok) throw new Error(at.error);

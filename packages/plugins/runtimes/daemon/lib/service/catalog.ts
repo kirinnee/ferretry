@@ -991,7 +991,10 @@ function lastWordOf(line: string): string {
 function shownComponentText(text: string, mode: TextMode): { readonly text: string; readonly redacted: boolean } {
   const cut = redactText(text);
   const netted = netTextLines(cut.text, mode);
-  const unnamed = unnamedSecretRanges(netted.text);
+  // Only component prose exempts Git object ids. Work, media and settings still mask hexadecimal credentials.
+  const unnamed = unnamedSecretRanges(netted.text).filter(
+    ({ start, end }) => !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/iu.test(netted.text.slice(start, end)),
+  );
   return {
     text: withCuts(
       netted.text,
