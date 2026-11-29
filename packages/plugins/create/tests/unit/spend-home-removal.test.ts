@@ -18,7 +18,7 @@ import manifest from '../../manifest.ts';
 import { paidCall, serialQueue } from '../../daemon/lib/paid-call.ts';
 import { SpendLedger } from '../../daemon/lib/spend.ts';
 
-function world(frozen = false) {
+function world(frozen = false, boardError = 'board offline') {
   let tick = 0;
   let rollback = 0;
   const now = '2026-11-28T00:00:00Z';
@@ -61,11 +61,13 @@ function world(frozen = false) {
   const service = new AgendaService(
     {
       read: async id => {
-        if (failure === 'board' || (failure === 'old-board' && id === 'lead')) throw new Error('board offline');
+        if (failure === 'board' || (failure === 'old-board' && id === 'lead'))
+          throw Object.assign(new Error(boardError), { code: boardError });
         return repos.get(id)?.read() ?? null;
       },
       transact: async (id, apply) => {
-        if (failure === 'board' || (failure === 'old-board' && id === 'lead')) throw new Error('board offline');
+        if (failure === 'board' || (failure === 'old-board' && id === 'lead'))
+          throw Object.assign(new Error(boardError), { code: boardError });
         return repo(id).transact(id, apply);
       },
     },
@@ -200,6 +202,47 @@ function world(frozen = false) {
     submissions: () => submissions,
   };
 }
+
+for (const failure of ['old-board', 'registry', 'provider'] as const) {
+  for (const code of failure === 'old-board' ? ['EIO', 'EACCES'] : ['offline']) {
+    test.each([false, true])(`unread rejection fails closed during ${failure}/${code}; restart=%s`, async restart => {
+      const w = world(false, code);
+      const first = w.restart();
+      expect((await first.call()).ok).toBe(false);
+      const [original] = await first.open();
+      expect((await w.reject(original!)).ok).toBe(true);
+      w.fail(failure);
+      const next = restart ? w.restart() : first;
+      for (let retry = 0; retry < 2; retry++) {
+        expect((await next.call('child', 900_000)).ok).toBe(false);
+        expect(w.submissions()).toBe(0);
+        expect(w.lines()).toHaveLength(0);
+      }
+      w.fail('none');
+      expect((await w.restart().call('child', 900_000)).ok).toBe(false);
+      expect(w.submissions()).toBe(0);
+      expect(w.lines()).toHaveLength(0);
+      const [fresh] = await w.restart().open();
+      expect(fresh).toBeDefined();
+      expect(fresh).not.toEqual(original);
+      expect((await w.approve(fresh!)).ok).toBe(true);
+      expect((await w.restart().call('child', 900_000)).ok).toBe(true);
+      expect(w.submissions()).toBe(1);
+      expect(w.lines()).toHaveLength(1);
+    });
+  }
+}
+
+test('a verified open ask still permits a cheaper call below the threshold', async () => {
+  const w = world();
+  const first = w.restart();
+  expect((await first.call()).ok).toBe(false);
+  const [original] = await first.open();
+  expect((await w.restart().call('child', 900_000)).ok).toBe(true);
+  expect(await first.open()).toEqual([original!]);
+  expect(w.submissions()).toBe(1);
+  expect(w.lines()).toHaveLength(1);
+});
 
 for (const retained of [true, false]) {
   test(`unread rejection survives owner removal before learning; retained=${retained}`, async () => {

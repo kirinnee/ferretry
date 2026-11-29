@@ -278,7 +278,9 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
     // hold before considering cheaper calls or older approvals; only a fresh owner answer can clear it.
     for (const record of decisions.values()) {
       if (record.ferret !== details.ferret || !record.entry.startsWith(stem) || record.decision !== 'pending') continue;
-      if ((await readApproval(asks, record.ask ?? record.predecessor!)) !== undefined) continue;
+      const pending = await readApproval(asks, record.ask ?? record.predecessor!);
+      if (pending === 'unavailable') return await showRecovery(asks, draft, record, remember);
+      if (pending !== undefined) continue;
       await remember({
         ...record,
         ask: record.ask ?? record.predecessor,
