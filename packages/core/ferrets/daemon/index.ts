@@ -155,17 +155,6 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         missingRecord = true;
         continue;
       }
-      // A fresh runner has no launch bindings. Restore the persisted registered key before any pane reads or sends.
-      if (read.value.handle !== undefined) {
-        const attached = await runnerOf()?.attach(
-          read.value.handle as RunnerHandle,
-          read.value.harness,
-          harnessOf(read.value.harness)?.screenReader,
-          read.value.id,
-        );
-        if (attached !== undefined && !attached.ok)
-          log.warn('a persisted pane could not be attached', { ferret: read.value.id, reason: attached.error });
-      }
       // Its start options and title, kept beside the record so a list or a read stays memory-only.
       const details = await kernel.state.read(FerretDetailsFile, name);
       if (details.ok && details.value !== undefined) registry.putDetails(read.value.id, details.value);
@@ -185,6 +174,33 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     if (held.ok && held.value !== undefined) for (const entry of held.value.tokens) tokens.add(entry as TokenEntry);
     hydrated = true;
   })();
+  // A fresh runner has no launch bindings. Restore each persisted pane's registered key so its screen can be read and a
+  // send can type. This cannot run while the records load: the Runners provider is built AFTER Ferrets (Terminals needs
+  // Ferrets), so it is 'unavailable' there. A job runs once the daemon has started, when every provider is in place.
+  kernel.jobs.add({
+    id: 'ferrets.reattach-panes',
+    schedule: { onceAfterStart: true },
+    run: async () => {
+      await ready();
+      const runner = runnerOf();
+      for (const summary of registry.list()) {
+        const record = registry.get(summary.id);
+        if (record?.handle === undefined || record.state === 'stopped') continue;
+        if (runner === undefined) {
+          log.warn('a persisted pane could not be attached: no runner is available', { ferret: record.id });
+          continue;
+        }
+        const attached = await runner.attach(
+          record.handle as RunnerHandle,
+          record.harness,
+          harnessOf(record.harness)?.screenReader,
+          record.id,
+        );
+        if (!attached.ok)
+          log.warn('a persisted pane could not be attached', { ferret: record.id, reason: attached.error });
+      }
+    },
+  });
   // Until loading settles, Gate answers a ferret bearer retryable 503; afterwards an unknown digest is a stranger's.
   let settled = false;
   void loaded.then(
