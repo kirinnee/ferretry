@@ -1430,8 +1430,8 @@ command says so at the moment somebody might be tempted to do that instead.
   **A full listing (`full=1`), a repository outside this scope, or any credential other than a paired device requires
   `filesystem.configure`**. A governed caller must atomically claim a live step-up before any external read; two admitted
   requests cannot reuse a single zero-window proof. Remote admin credentials have no device proof and remain refused.
-  A paired device already holding configure and a live step-up also receives the full view after claiming that proof;
-  a device without it stays on the safe projection without being prompted.
+  An ordinary paired-device read always stays on the safe projection without being prompted and never spends a held proof,
+  even when the device holds configure and a live step-up; requesting the full view requires explicit `full=1`.
   A full project GET **can write**: it reconciles durable move intents, updates the registry and may run `git worktree repair`,
   then supplies move offers. Full output can retain unreachable rows with Git's facts and `live.undetermined`.
   Refusal wording describes the full/external read and recovery; missing governance is `503 repo_list_gate_unavailable`.
