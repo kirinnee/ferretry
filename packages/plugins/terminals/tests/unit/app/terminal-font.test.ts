@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadTerminalFont, terminalFontLoader } from '../../../app/components/terminal-font-loader.ts';
+import { FONT_WAIT_MS, loadTerminalFont, terminalFontLoader } from '../../../app/components/terminal-font-loader.ts';
 import { TERMINAL_FONT_FACE, terminalFontFamily } from '../../../app/lib/terminal-font.ts';
 import { PALETTES } from '@ferretry/app';
 import { ensureDom, readThemeCss } from '@ferretry/app/testing';
@@ -91,6 +91,17 @@ describe('loading the bundled face', () => {
       `${TERMINAL_FONT_FACE} 700 jetbrains-mono-latin-700-normal.woff2`,
     ]);
     expect(added).toHaveLength(2);
+  });
+
+  it('never waits forever on a font request that never answers: the terminal opens with the theme stack', async () => {
+    const added: unknown[] = [];
+    const hung = {
+      fonts: { add: (face: FontFace) => (added.push(face), undefined as never) },
+      createFace: () => ({ load: () => new Promise<FontFace>(() => undefined) }),
+    };
+    await terminalFontLoader(() => hung, 20)();
+    expect(added).toEqual([]);
+    expect(FONT_WAIT_MS).toBe(3000);
   });
 
   it('never fails the terminal: no font API, or a face that will not load, leaves the theme stack', async () => {

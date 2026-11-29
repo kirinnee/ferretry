@@ -6,14 +6,18 @@
  * the fallback — the same spaced-out text as no face at all — so the deck awaits this before it
  * constructs the emulator rather than adding the face and hoping.
  *
- * Loading never fails the terminal: a face that cannot be fetched leaves the theme's own stack, which
- * is what every terminal had before this existed.
+ * Loading never fails the terminal and never holds it hostage: a face that cannot be fetched, or that never
+ * answers (a blocked or dropped font request), leaves the theme's own stack after `FONT_WAIT_MS`, which is
+ * what every terminal had before this existed. Nothing waits on a font to show text.
  */
 
 import { CODE_FACE_URLS } from '@ferretry/app';
 import { TERMINAL_FONT_FACE } from '../lib/terminal-font.ts';
 
 const { regular: regularFace, bold: boldFace } = CODE_FACE_URLS;
+
+/** How long a terminal waits for its face before it opens with the theme's own stack (the browser's own font block period). */
+export const FONT_WAIT_MS = 3000;
 
 /** The two browser facilities this needs, injected so a test can stand in for both. */
 export interface TerminalFontEnvironment {
@@ -30,7 +34,10 @@ const browserEnvironment = (): TerminalFontEnvironment => ({
 });
 
 /** One load per page, however many terminals open: the faces are added to the document once. */
-export function terminalFontLoader(environment: () => TerminalFontEnvironment): () => Promise<void> {
+export function terminalFontLoader(
+  environment: () => TerminalFontEnvironment,
+  waitMs: number = FONT_WAIT_MS,
+): () => Promise<void> {
   let loading: Promise<void> | undefined;
   return () => {
     loading ??= (async () => {
@@ -40,12 +47,18 @@ export function terminalFontLoader(environment: () => TerminalFontEnvironment): 
         createFace(TERMINAL_FONT_FACE, regularFace, '400'),
         createFace(TERMINAL_FONT_FACE, boldFace, '700'),
       ];
-      await Promise.all(
+      const loaded = Promise.all(
         faces.map(async face => {
-          const loaded = await face.load();
-          fonts.add(loaded);
+          const loadedFace = await face.load();
+          fonts.add(loadedFace);
         }),
       ).catch(() => undefined);
+      let giveUp: ReturnType<typeof setTimeout> | undefined;
+      const patience = new Promise<void>(resolve => {
+        giveUp = setTimeout(resolve, waitMs);
+      });
+      await Promise.race([loaded, patience]);
+      clearTimeout(giveUp);
     })();
     return loading;
   };
