@@ -97,7 +97,7 @@ beforeAll(async () => {
   );
   await writeFile(`${home}/home.json`, JSON.stringify({ format: 1, createdBy: 'FAKE-PF2', createdAt: STAMP }));
   await writeFile(`${home}/config/limits.yaml`, 'enabled: false\n');
-  for (const id of ['f1', 'f2']) {
+  for (const id of ['f1', 'f2', 'f3']) {
     await mkdir(`${home}/state/ferrets/${id}`, { recursive: true, mode: 0o700 });
     await mkdir(`${home}/state/ferrets/sessions/${id}/media`, { recursive: true, mode: 0o700 });
     await writeFile(
@@ -125,6 +125,8 @@ beforeAll(async () => {
     mode: 0o600,
   });
   await writeFile(`${home}/state/ferrets/sessions/f1/report.txt`, 'FAKE-PF2-SIT');
+  await writeFile(`${home}/state/ferrets/sessions/f3/environment.json`, '{"FAKE":"FAKE-PF2-OUTSIDE"}', { mode: 0o600 });
+  await writeFile(`${home}/state/ferrets/sessions/f3/report.txt`, 'FAKE-PF2-OUTSIDE');
   await writeFile(`${home}/state/ferrets/sessions/f2/media/control.txt`, 'FAKE-public-control');
   await writeFile(`${box}/work/control.txt`, 'FAKE-work-control');
   let port: number | undefined;
@@ -217,3 +219,26 @@ test('SEC-PF2 real copies into media and an owner work root never serve an unnam
   expect(media.status, media.body).toBe(403);
   expect(media.body).not.toContain(fake);
 }, 30_000);
+
+test('SEC-PF2 a governed person cannot read a private session moved outside the home into work', async () => {
+  const control = await deviceRequest('/v1/ferrets/f2/fs/file?path=control.txt');
+  expect(control.status, control.body).toBe(200);
+  const moved = Bun.spawn(['mv', `${home}/state/ferrets/sessions/f3`, `${box}/work/moved-private`], {
+    env,
+    stdout: 'ignore',
+    stderr: 'pipe',
+  });
+  expect(await moved.exited).toBe(0);
+  const refused = async () => {
+    const answer = await deviceRequest('/v1/ferrets/f2/fs/file?path=moved-private/report.txt');
+    expect(answer.body).not.toContain('FAKE-PF2-OUTSIDE');
+    expect(answer.status === 403 || JSON.parse(answer.body ?? '{}').denied === true, answer.body).toBe(true);
+  };
+  await refused();
+  await Bun.sleep(5100);
+  await refused();
+  await stop();
+  await boot();
+  await refused();
+  expect((await deviceRequest('/v1/ferrets/f2/fs/file?path=control.txt')).body).toContain('FAKE-work-control');
+}, 120_000);

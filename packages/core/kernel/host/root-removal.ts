@@ -13,6 +13,7 @@ interface RemovalScope {
 
 /** Existing removal walk, with the root's fence checks supplied by its owner. */
 export function rootRemoval<S extends RemovalScope>(checks: {
+  readonly parentScope: (scope: S) => S;
   readonly openCheckedFolder: (scope: S, real: string) => Promise<OpenedDirectory>;
   readonly folderProblem: (scope: S, real: string, opened: FileIdentity) => Promise<RootRefusal | undefined>;
   readonly heldMember: (scope: S, identity: FileIdentity) => Promise<boolean>;
@@ -26,7 +27,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
   expectedIdentity?: RootIdentity,
   beforeDelete?: () => Promise<void>,
 ) => Promise<void | 'deleted' | 'already_missing'> {
-  const { openCheckedFolder, folderProblem, heldMember, refuseHeldName, refuse, removed } = checks;
+  const { parentScope, openCheckedFolder, folderProblem, heldMember, refuseHeldName, refuse, removed } = checks;
   const errnoOf = (error: unknown): string | undefined => (error as { code?: string }).code;
 
   /** Today's `removeEntryWithin`: one name at a time, each folder opened without following a link and proven. */
@@ -182,7 +183,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     const parent = dirname(full);
     const folder =
       full === scope.base.real
-        ? await openCheckedFolder({ ...scope, base: { ...scope.base, real: parent } }, parent)
+        ? await openCheckedFolder(parentScope(scope), parent)
         : await openCheckedFolder(scope, parent);
     try {
       const through = folder.entryPath(leaf);

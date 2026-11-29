@@ -11,6 +11,11 @@ clear across calls. A scoped internal root is one explicit opening in this whole
 must still have the identities proven for that operation. Declared private collections and departed identities
 apply inside the opening too, including descriptor-pinned reads, metadata, listings and removal walks.
 
+Person pins enforce this same fence: `fence: none` only retains ordinary public hardlinks. A paired device cannot
+read private state through the work browser. Managed worktrees outside the state home retain their anchor proof
+and use the whole-home fence. Removing a scoped root alone may open its immediate parent, with every captured
+ancestor identity proved again; the deletion still uses the original root guard for all children.
+
 | Opening                                                                            | Holder and purpose                                                              |
 | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | `state/<plugin>/agent-homes/<scope>`                                               | Harness plugins' managed ferret homes and shims.                                |

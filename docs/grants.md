@@ -95,6 +95,12 @@ terminal, and the spawned child's stdout is always a pipe); repo-local `trace2.*
 global config only). Declared GAPs: the listing-to-start window is not atomic against a concurrent writer of the same
 folder, and `config --file` can read a file outside the pin (a read, never a write).
 
+Person file-browser pins enforce the whole state-home fence on every open and probe, including declared and
+departed private identities. A paired device can no longer read private state through a person pin, even after a
+private session is moved into its work folder. The existing `fence: 'none'` spelling preserves only ordinary public
+hardlinks; it does not disable this fence. Normal project files, diffs, workspaces and explicitly scoped session
+media/attachments remain available through their declared roots. See [the precise openings and limits](design/kernel-fence.md).
+
 An otherwise read-only root needs two independent permissions for an explicit `pin({ write: true })`:
 the plugin's `permissions.writePins` declaration must name the root and capability, and Gate's
 `Admission.judgeRootWrite` must confirm the **current caller's** configure grant for that capability.

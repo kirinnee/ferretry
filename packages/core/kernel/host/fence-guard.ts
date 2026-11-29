@@ -603,8 +603,10 @@ export async function privatelyHeld(
   base: string,
   opening?: Opening,
   notice?: (reason: 'changed-folder' | 'private-folder') => void,
+  removalParent = false,
 ): Promise<boolean> {
-  if (!within(base, real)) return true;
+  // Removal alone may open the immediate parent, proven against the opening's captured ancestors.
+  if (!within(base, real) && !(removalParent && real === dirname(base) && opening?.ancestors.has(real))) return true;
   const paths: string[] = [];
   for (let current = absolute(real, 'the path'); ; current = dirname(current)) {
     paths.push(current);
