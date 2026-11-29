@@ -243,3 +243,63 @@ describe('a stop and resume that lands while the re-attach pass is pending', () 
     expect(sent).not.toBeInstanceOf(FakeRunnerFailure);
   });
 });
+
+describe('a tmux server restart hands the same pane ids out again', () => {
+  test('a ferret stopped and resumed onto a reused pane id during the held pass is not re-attached and still delivers', async () => {
+    // Arrange: two live ferrets on the first tmux server; the daemon restarts with a FRESH server (pane ids start again).
+    const oldRunner = new HeldRunner();
+    let active: HeldRunner = oldRunner;
+    const live = implementDaemon(
+      definePlugin({
+        id: 'terminals',
+        title: 'Terminals (fake)',
+        version: '5.0.0',
+        api: 5,
+        core: false,
+        kinds: [],
+        hooks: { takes: [{ hook: Runners, key: 'tmux' }] },
+      }),
+      { build: () => ({ hooks: { 'runners:tmux': active } }) },
+    );
+    const first = await testHost({
+      everyDirectory: true,
+      plugins: [ferrets, harnessPlugin(Object.assign(new FakeHarness(), { screenReader: READER })), live],
+      gate: new StandInAdmission(() => ownerStanding()),
+      fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    });
+    const a = (await start(first, '/work/a')).json<{ id: string }>().id;
+    const b = (await start(first, '/work/b')).json<{ id: string }>().id;
+    await first.settle();
+    const [aHandle, bHandle] = [...oldRunner.chained];
+    const fresh = new HeldRunner();
+    active = fresh;
+    const second = await first.restart();
+    await second.settle();
+
+    // Act: hold the first attach; the OTHER ferret is stopped and resumed on the new server, which reuses its old pane id.
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    let entered!: (ferret: string | undefined) => void;
+    const held = new Promise<string | undefined>(resolve => (entered = resolve));
+    fresh.hold = { gate, entered };
+    const pass = second.runJob(REATTACH_JOB);
+    const blocked = await held;
+    const other = blocked === a ? b : a;
+    const reused = blocked === a ? bHandle : aHandle;
+    // The new server numbers its panes from the start: make the next launch land on exactly the persisted id.
+    if (reused === '%2') fresh.adoptable('unrelated-fresh-pane' as never);
+    await second.request('POST', `/v1/ferrets/${other}/stop`, { query: { how: 'now' }, body: {} });
+    const resumed = await second.request('POST', `/v1/ferrets/${other}/resume`, { body: {} });
+    release();
+    await pass;
+
+    // Assert: the launch reused the persisted id, was not adopted a second time, and keeps its launch chain.
+    expect(resumed.status).toBeLessThan(300);
+    expect([...fresh.chained]).toEqual([reused as string]);
+    expect(fresh.attached.filter(entry => entry.ferret === other)).toEqual([]);
+    const sent = await fresh
+      .deliver(reused as RunnerHandle, { text: 'First turn.' } as never, other as never)
+      .catch((error: unknown) => error);
+    expect(sent).not.toBeInstanceOf(FakeRunnerFailure);
+  });
+});
