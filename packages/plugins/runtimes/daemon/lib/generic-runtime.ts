@@ -37,7 +37,8 @@ import {
   type ToolInstallOutcome,
 } from '../../contract/index.ts';
 import type { RuntimesAssembly } from '../index.ts';
-import { supportedKindOfKey } from './harness-kind.ts';
+import { builtinProfileName } from './account/builtin-autonomous.ts';
+import { supportedKindOfKey, supportedKinds } from './harness-kind.ts';
 import type { createRuntimesApi } from './service/runtimes-api.ts';
 import { FleetProposalStore, type FleetProposalRecord } from './service/proposals.ts';
 import { assertRequestLive } from './service/apply-bracket.ts';
@@ -169,10 +170,18 @@ export class GenericRuntimes {
     if (this.deps.kernel.config.fileState(profileItems, name).state === 'invalid')
       return refused(`Profile ${name} could not be read`);
     const profile = this.deps.kernel.config.collection(profileItems).get(name);
-    if (profile === undefined) return refused(`Profile ${name} does not exist`);
+    if (profile === undefined)
+      return refused(
+        supportedKinds().some(kind => builtinProfileName(kind) === name)
+          ? `Profile ${name} is built in for Claude Code and Codex and holds their instructions and settings, which ${label} cannot use; use a plain profile, or leave the profile out and one is made`
+          : `Profile ${name} does not exist`,
+      );
     let model: string | undefined;
     for (const reference of profile.contents) {
-      if (!reference.startsWith('modelSets/')) return unsupported(label);
+      if (!reference.startsWith('modelSets/'))
+        return refused(
+          `Profile ${name} holds ${reference}, which ${label} cannot use (it takes only model sets); use a plain profile, or leave the profile out and one is made`,
+        );
       const set = this.deps.kernel.config.collection(modelSetItems).get(reference.slice('modelSets/'.length));
       if (this.deps.kernel.config.fileState(modelSetItems, reference.slice('modelSets/'.length)).state === 'invalid')
         return refused(`Model set ${reference} could not be read`);
@@ -476,7 +485,7 @@ export class GenericRuntimes {
               return {
                 kind: 'refused',
                 code: 'fleet_change_refused',
-                sentence: `${this.require(file.harness ?? '').label}: not supported by Ferretry yet`,
+                sentence: `${this.require(file.harness ?? '').label} runs on profile ${change.profile} and takes only model sets, so a layer cannot be added to it`,
               };
         return await base.changeProfileLayers(change, governance);
       },
@@ -490,7 +499,9 @@ export class GenericRuntimes {
       if (input.harness !== row.summary.harness)
         return { allow: false, reason: 'The registered runtime harness changed' };
       if (input.compactAt !== undefined || input.fast === true)
-        return unsupported(row.view.harnessDisplayName ?? input.harness);
+        return refused(
+          `${row.view.harnessDisplayName ?? input.harness} does not take compaction settings or fast mode`,
+        );
       if (input.model === undefined && row.models.default === undefined)
         return { allow: false, reason: `Choose a model for ${row.view.harnessDisplayName}` };
       if (input.model !== undefined && !row.models.choices.some(model => model.id === input.model))
@@ -527,6 +538,20 @@ export class GenericRuntimes {
         runtimes: [],
       },
     };
+  }
+  /**
+   * A new runtime on a login that no Claude Code or Codex can spend, and exactly one registered tool can (a GitHub Copilot token),
+   * runs that tool: the login says which, so nobody has to repeat it. A login either of them can spend keeps their default.
+   */
+  private async withLoginHarness(change: AccountChange): Promise<AccountChange> {
+    if (change.kind !== 'runtime.put' || change.harness !== undefined || change.create !== true) return change;
+    const parsed = LoginIdSchema.safeParse(change.credential);
+    if (!parsed.success) return change;
+    const login = await this.deps.logins.get(parsed.data).catch(() => undefined);
+    const keys = login?.harnesses ?? [];
+    if (keys.length === 0 || keys.some(key => supportedKindOfKey(key) !== undefined)) return change;
+    const owners = keys.filter(key => this.registered(key) !== undefined);
+    return owners.length === 1 ? { ...change, harness: owners[0] as string } : change;
   }
   private nativeChange(change: AccountChange): boolean {
     if (change.kind === 'runtime.put')
@@ -635,7 +660,8 @@ export class GenericRuntimes {
           const old = await base.catalog.runtimes();
           return { ...old, runtimes: [...old.runtimes, ...(await this.views())] };
         },
-        propose: async (change, caller) => {
+        propose: async (requested, caller) => {
+          const change = await this.withLoginHarness(requested);
           if (this.nativeChange(change)) return await this.propose(change);
           if (change.kind === 'runtime.put' && change.createPlainProfile === true) return unsupported('This harness');
           if (change.kind === 'profile.put' || change.kind === 'profile.remove')
@@ -734,8 +760,8 @@ export class GenericRuntimes {
                         kind: 'no-package-manager' as const,
                         reason:
                           manualCommand === undefined
-                            ? `${item.label}: not supported by Ferretry yet`
-                            : `No supported package manager is available for ${item.label}`,
+                            ? `${item.label} is not installed, and Ferretry has no install command for it.`
+                            : `No supported package manager is available for ${item.label}.`,
                         manualCommand: manualCommand ?? item.runtime.binary,
                       }
                     : { kind: 'runnable' as const, command },
@@ -755,7 +781,11 @@ export class GenericRuntimes {
                 : {
                     item,
                     installed: false as const,
-                    choice: (await this.installChoice(item)) ?? unsupported(item.label),
+                    choice:
+                      (await this.installChoice(item)) ??
+                      refused(
+                        `${item.label} has no install command Ferretry can run; install it yourself (${item.runtime.binary})`,
+                      ),
                   },
             ),
           );

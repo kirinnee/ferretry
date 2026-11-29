@@ -95,7 +95,7 @@ describe('loginRoutes', () => {
   it('should list the logins and the presets through the contract', async () => {
     const routes = loginRoutes(subsystem());
     should(bodyOf(await call(routes, 'GET /v1/logins'))).match({ format: 1, machine: 'box' });
-    should(bodyOf(await call(routes, 'GET /v1/logins/presets'))).eql({ presets: [] });
+    should(bodyOf(await call(routes, 'GET /v1/logins/presets'))).eql({ presets: [], tools: [] });
   });
 
   it('should read the quotas that are due before it lists, so an environment login shows them at once', async () => {
@@ -349,6 +349,31 @@ describe('changeRoutes — reading a held change', () => {
     ).containDeep({
       status: 400,
       code: 'bad_request',
+    });
+  });
+});
+
+describe('loginRoutes presets tools', () => {
+  it('should carry the registry tools on the presets read, each in its own words, a machine sign-in marked', async () => {
+    const routes = loginRoutes(
+      {
+        list: async () => loginList(login()),
+        check: async id => login({ id }),
+        test: async id => ({ loginId: id, ok: true, code: 'ok', message: 'Works.', spent: 'nothing', at: AT }) as never,
+        presets: async () => ({ presets: [] }),
+      },
+      async () => undefined,
+      () => [
+        { key: 'copilot', label: 'GitHub Copilot' },
+        { key: 'antigravity', label: 'Google Antigravity', machine: true },
+      ],
+    );
+    should(bodyOf(await call(routes, 'GET /v1/logins/presets'))).eql({
+      presets: [],
+      tools: [
+        { key: 'copilot', label: 'GitHub Copilot' },
+        { key: 'antigravity', label: 'Google Antigravity', machine: true },
+      ],
     });
   });
 });

@@ -9,6 +9,7 @@
  */
 import { ApiError, decodeParameter, jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
 import {
+  type ProviderPresetCatalog,
   LoginCheckRequestSchema,
   LoginListSchema,
   LoginTestRequestSchema,
@@ -41,7 +42,11 @@ const loginId = (params: ReadonlyMap<string, string>): string => {
   return id;
 };
 
-export function loginRoutes(subsystem: LoginsSubsystem, watchQuotas: () => Promise<void> = async () => undefined) {
+export function loginRoutes(
+  subsystem: LoginsSubsystem,
+  watchQuotas: () => Promise<void> = async () => undefined,
+  tools: () => NonNullable<ProviderPresetCatalog['tools']> = () => [],
+) {
   return {
     'GET /v1/logins': (async () =>
       await answer(
@@ -77,6 +82,8 @@ export function loginRoutes(subsystem: LoginsSubsystem, watchQuotas: () => Promi
     // The provider presets an environment login is made from. A preset names secrets only by the name they are
     // suggested to be kept under, so it is a `fleet.use` read.
     'GET /v1/logins/presets': (async () =>
-      jsonResponse(ProviderPresetCatalogSchema.parse(await subsystem.presets()))) satisfies RouteHandler,
+      jsonResponse(
+        ProviderPresetCatalogSchema.parse({ ...(await subsystem.presets()), tools: tools() }),
+      )) satisfies RouteHandler,
   };
 }

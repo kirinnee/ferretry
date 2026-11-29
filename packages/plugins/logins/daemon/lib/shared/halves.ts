@@ -72,10 +72,16 @@ export const credentialHarnesses = (credential: HalvedCredential): readonly Harn
 /** GitHub Copilot's one token variable: a login that carries it is a Copilot login and drives Copilot alone. */
 const COPILOT_TOKEN = 'COPILOT_GITHUB_TOKEN';
 
+/** The one registered tool, beyond Claude Code and Codex, that spends a login setting any of these variables; absent when none. */
+export const variableSpender = (names: Iterable<string>): string | undefined =>
+  [...names].includes(COPILOT_TOKEN) ? 'copilot' : undefined;
+
 /** Registered harnesses that can spend this login; OpenCode accepts environment logins only, Copilot its token login only. */
 export const credentialHarnessKeys = (credential: HalvedCredential): readonly string[] =>
   credential.store === 'environment' &&
-  [credential.env, credential.claude?.env, credential.codex?.env].some(env => env?.[COPILOT_TOKEN] !== undefined)
+  [credential.env, credential.claude?.env, credential.codex?.env].some(
+    env => env !== undefined && variableSpender(Object.keys(env)) !== undefined,
+  )
     ? ['copilot']
     : [...credentialHarnesses(credential).map(harnessKey), ...(credential.store === 'environment' ? ['opencode'] : [])];
 

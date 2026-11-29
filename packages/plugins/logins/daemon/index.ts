@@ -58,6 +58,7 @@ import { loginChangesPort } from './lib/changes/port.ts';
 import { LoginChangeService } from './lib/changes/service.ts';
 import { changeRoutes } from './lib/routes/changes.ts';
 import { loginRoutes } from './lib/routes/logins.ts';
+import { registeredTools } from './lib/registered-tools.ts';
 import { modelRoutes } from './lib/routes/models.ts';
 import { modelListRoutes } from './lib/routes/model-lists.ts';
 import { modelListReadDraft } from './lib/model-lists/audit.ts';
@@ -523,11 +524,15 @@ export function buildLoginsDaemon() {
       return {
         routes: {
           ...signInRoutes(harnessLogin),
-          ...loginRoutes(credentials, async () => {
-            // Somebody is reading the list: the quotas that are due are read first, so the row shows them now.
-            const quotas = hooks.provider(LoginsQuota, 'usage');
-            if (quotas !== 'unavailable') await quotas.watch().catch(() => undefined);
-          }),
+          ...loginRoutes(
+            credentials,
+            async () => {
+              // Somebody is reading the list: the quotas that are due are read first, so the row shows them now.
+              const quotas = hooks.provider(LoginsQuota, 'usage');
+              if (quotas !== 'unavailable') await quotas.watch().catch(() => undefined);
+            },
+            () => registeredTools(uses.ferrets.current()),
+          ),
           ...changeRoutes(changes),
           ...modelListRoutes({
             refresh: async (id, options) => {

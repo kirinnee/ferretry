@@ -141,3 +141,15 @@ describe('ProviderPresetService', () => {
     should(actual.presets[1]?.models).deepEqual(['my-model']);
   });
 });
+
+describe('a provider only one other tool spends', () => {
+  it('should name that tool on its halves and variables, never the Codex its login file is written under', () => {
+    const view = presetView(preset('github-copilot-api-key'));
+    should(view.halves.map(half => half.harness)).deepEqual(['copilot']);
+    should(view.variables.flatMap(variable => variable.harnesses)).deepEqual(['copilot']);
+    // The file kind a login is written under is unchanged: the app sends it, not the tool.
+    should(view.harness).equal('codex');
+    // A provider nobody else spends keeps its own CLIs.
+    should(presetView(preset('openai-api-key')).halves.map(half => half.harness)).deepEqual(['codex']);
+  });
+});
