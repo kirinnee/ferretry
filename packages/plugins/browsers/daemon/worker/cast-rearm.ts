@@ -20,8 +20,12 @@ export interface CastRearmPorts {
 }
 
 interface Asks {
+  /** The cast these asks belong to: the one whose frame was withheld, then each cast a restart of theirs started. */
+  epoch: number;
   attempts: number;
   timer: unknown;
+  /** A restart of these asks is running on the page queue, so the cast it is starting is still theirs. */
+  restarting: boolean;
 }
 
 /**
@@ -39,6 +43,10 @@ interface Asks {
  * A RESTART IS ORDINARY WORK ON THE PAGE'S QUEUE, not a side door around it. The timer only enqueues it; whether the cast is
  * still the one that was withheld is judged INSIDE the queue, after every start, stop and resize ahead of it has finished, so a
  * restart can neither outlive the last viewer nor race a resize into a second listener.
+ *
+ * ASKS BELONG TO ONE CAST. A cast that replaced it from outside (a resize, a viewer joining) gets asks of its own, bounded
+ * afresh, and the old cast's pending ask is cancelled: it could only judge itself stale and leave the new cast's withheld
+ * first frame with nobody asking again.
  */
 export class CastRearm {
   private readonly asks = new Map<string, Asks>();
@@ -47,19 +55,39 @@ export class CastRearm {
 
   /** A frame of this cast was withheld. */
   withheld(page: Page, id: string, epoch: number): void {
-    const asks = this.asks.get(id) ?? { attempts: 0, timer: undefined };
-    this.asks.set(id, asks);
+    // A frame of a cast already stopped or replaced: whatever replaced it reports its own frames.
+    if (this.ports.epoch(id) !== epoch) return;
+    const asks = this.asksFor(id, epoch);
     if (asks.timer !== undefined || asks.attempts >= MAX_CAST_REARMS) return;
     asks.attempts += 1;
     asks.timer = this.ports.timers.set(() => {
       asks.timer = undefined;
       void this.ports
         .queue(id, async () => {
-          if (this.asks.get(id) !== asks || this.ports.epoch(id) !== epoch || page.isClosed()) return;
-          await this.ports.restart(page, id);
+          if (this.asks.get(id) !== asks || this.ports.epoch(id) !== asks.epoch || page.isClosed()) return;
+          asks.restarting = true;
+          try {
+            await this.ports.restart(page, id);
+          } finally {
+            asks.restarting = false;
+            asks.epoch = this.ports.epoch(id) ?? asks.epoch;
+          }
         })
         .catch(() => undefined);
     }, CAST_REARM_STEP_MS * asks.attempts);
+  }
+
+  /** The asks of this cast: the page's own when they are for it (or their restart is starting it), else fresh ones. */
+  private asksFor(id: string, epoch: number): Asks {
+    const current = this.asks.get(id);
+    if (current !== undefined && (current.epoch === epoch || current.restarting)) {
+      current.epoch = epoch;
+      return current;
+    }
+    this.settled(id);
+    const asks: Asks = { epoch, attempts: 0, timer: undefined, restarting: false };
+    this.asks.set(id, asks);
+    return asks;
   }
 
   /** A frame of this page went out, or its viewer left: the pending ask is cancelled and the count starts again. */

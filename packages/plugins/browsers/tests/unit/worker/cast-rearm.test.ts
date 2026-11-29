@@ -16,7 +16,8 @@ interface Scheduled {
   cleared: boolean;
 }
 
-function rig() {
+/** `restartMoves`: a restart stops the cast first, which moves its epoch, as the worker's own does. */
+function rig({ restartMoves = false }: { readonly restartMoves?: boolean } = {}) {
   const epochs = new Map<string, number>([['p1', 1]]);
   const timers: Scheduled[] = [];
   const restarts: string[] = [];
@@ -27,6 +28,7 @@ function rig() {
     restart: async (_page, id) => {
       order.push('restart');
       restarts.push(id);
+      if (restartMoves) epochs.set(id, (epochs.get(id) ?? 0) + 1);
     },
     epoch: id => epochs.get(id),
     queue: (id, work) => {
@@ -170,6 +172,53 @@ describe('asking a cast for a fresh frame after the guard withheld one', () => {
     rearm.withheld(PAGE, 'p1', 1);
     await fire();
     should(restarts).have.length(9);
+  });
+
+  for (const replacement of ['resize', 'viewer join']) {
+    it(`should ask again for a ${replacement}'s cast whose first frame was withheld while the old cast's ask was pending`, async () => {
+      // Arrange: the old cast's frame was withheld and its ask is pending.
+      const { rearm, epochs, restarts, fire } = rig({ restartMoves: true });
+      rearm.withheld(PAGE, 'p1', 1);
+
+      // Act: the replacement restarts the cast from outside (the epoch moves), and its own first frame is withheld too.
+      epochs.set('p1', 2);
+      rearm.withheld(PAGE, 'p1', 2);
+      await fire();
+
+      // Assert: the replacement's ask restarts the cast; the old cast's ask could only judge itself stale and stop there.
+      should(restarts).deepEqual(['p1']);
+      rearm.withheld(PAGE, 'p1', 3);
+      await fire();
+      should(restarts).deepEqual(['p1', 'p1']);
+    });
+  }
+
+  it('should bound the asks of a cast across the casts its own restarts start, and bound a replacement afresh', async () => {
+    const { rearm, epochs, restarts, timers, fire } = rig({ restartMoves: true });
+
+    for (let ask = 0; ask < 12; ask += 1) {
+      rearm.withheld(PAGE, 'p1', epochs.get('p1') ?? 0);
+      await fire();
+    }
+    should(restarts).have.length(8);
+    should(timers).be.empty();
+
+    // A resize replaced the cast: its withheld frame is asked for again, with a fresh bound.
+    epochs.set('p1', (epochs.get('p1') ?? 0) + 1);
+    rearm.withheld(PAGE, 'p1', epochs.get('p1') ?? 0);
+    await fire();
+    should(restarts).have.length(9);
+  });
+
+  it('should ignore a withheld frame of a cast that was already replaced', async () => {
+    const { rearm, epochs, restarts, timers, fire } = rig();
+    epochs.set('p1', 2);
+
+    rearm.withheld(PAGE, 'p1', 1);
+    await fire();
+
+    should(timers).be.empty();
+    should(restarts).be.empty();
   });
 
   it('should not restart a page that has been closed', async () => {

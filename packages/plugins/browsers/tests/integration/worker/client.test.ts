@@ -498,6 +498,27 @@ describe('browser worker client — screencast', () => {
     await client.stopScreencast('p1', viewer);
   });
 
+  it('should keep the existing viewer streaming when a newcomer restart fails with another queued behind it', async () => {
+    // Arrange: A is streaming.
+    const client = await connect();
+    const first: BrowserScreencastFrame[] = [];
+    const queued: BrowserScreencastFrame[] = [];
+    const viewer = (frame: BrowserScreencastFrame): void => void first.push(frame);
+    await client.startScreencast('p1', VIEWPORT, viewer);
+
+    // Act: B's restart fails while C is queued behind it.
+    const failed = rejection(client.startScreencast('p1', { width: 0, height: 0 }, () => undefined));
+    const next = client.startScreencast('p1', VIEWPORT, frame => void queued.push(frame));
+
+    // Assert: B fails alone, C starts on its own, and A was never stopped.
+    should((await failed).code).equal('upstream_failed');
+    await next;
+    await client.navigate('p1', 'emit-frames');
+    should(first.map(frame => frame.dataBase64)).deepEqual(['AAAA', 'BBBB']);
+    should(queued.map(frame => frame.dataBase64)).deepEqual(['AAAA', 'BBBB']);
+    await client.stopScreencast('p1', viewer);
+  });
+
   it('should let a later viewer start a fresh screencast after an earlier attempt failed', async () => {
     // Arrange
     const client = await connect({ requestTimeoutMs: 150, endpoint: 'ready' });
