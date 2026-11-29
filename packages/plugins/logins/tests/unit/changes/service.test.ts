@@ -21,6 +21,7 @@ function world(overrides: Partial<LoginChangeServiceDeps> = {}) {
   let n = 0;
   const service = new LoginChangeService({
     files: () => files,
+    etag: async () => 'synthetic-etag',
     presets: async () => [],
     machineName: () => 'this machine',
     usedBy: async () => [],

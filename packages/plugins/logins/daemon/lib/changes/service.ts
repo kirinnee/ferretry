@@ -9,7 +9,7 @@
  * whether the caller may ask.
  */
 import type { ConfigWriteOutcome } from '@ferretry/kernel/contract';
-import { secretReferencesIn } from '@ferretry/core-vault/contract';
+import { secretReferenceNamesIn } from '@ferretry/std/secret-reference';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import { z } from 'zod';
 import {
@@ -63,6 +63,8 @@ type Held = HeldChange<{
   /** The runtimes on the login, by name, when the change edits a login a runtime may use (best effort). */
   readonly runtimes: readonly LoginRuntimePreview[];
   readonly run: Payload;
+  /** Disk revisions captured with the derived snapshot, checked under the kernel writer's lock. */
+  readonly etags: Readonly<Record<string, string>>;
   /**
    * Runtimes the caller said it moves off the login first (a removal through Runtimes); not counted as users AT STAGE.
    * Never at apply: by then the move has landed, so the hook is asked plainly. A change that carries any is applied
@@ -84,6 +86,7 @@ export interface StageOptions {
 
 export interface LoginChangeServiceDeps {
   readonly files: () => ReadonlyMap<string, LoginFile>;
+  readonly etag: (id: string) => Promise<string>;
   readonly presets: () => Promise<readonly ProviderPreset[]>;
   readonly machineName: () => string;
   /** The runtimes on a login, by name (`logins.used-by`). Throws when that cannot be known: a removal then fails closed. */
@@ -94,12 +97,16 @@ export interface LoginChangeServiceDeps {
   readonly view: (id: string) => Promise<LoginView | undefined>;
   readonly signOut: (id: string) => Promise<LoginSignOutOutcome>;
   /** Write or remove one of this plugin's own login files through the kernel config port. */
-  readonly write: (id: string, patch: Readonly<Record<string, unknown>>) => Promise<ConfigWriteOutcome>;
+  readonly write: (
+    id: string,
+    patch: Readonly<Record<string, unknown>>,
+    ifMatch: string,
+  ) => Promise<ConfigWriteOutcome>;
   /**
    * Remove one of this plugin's login files. Always with `refuseIfHeld`: a removal the kernel would hold comes back
    * `refused` / `would_hold` with the file untouched and nothing held.
    */
-  readonly remove: (id: string) => Promise<ConfigWriteOutcome>;
+  readonly remove: (id: string, ifMatch: string) => Promise<ConfigWriteOutcome>;
   readonly changed: (
     id: string,
     change: 'added' | 'removed' | 'edited' | 'signed-out' | 'enabled' | 'disabled',
@@ -135,18 +142,30 @@ export class LoginChangeService {
     try {
       const staged = structuredClone(await this.#derive(files, change, options.usersMovedFirst ?? []));
       const run = staged.run;
+      const etags = Object.fromEntries(
+        run.kind === 'edit'
+          ? await Promise.all(run.edit.writes.map(async write => [write.id, await this.deps.etag(write.id)] as const))
+          : [],
+      );
+      // An etag read after an intervening reload must never be attached to the older derived snapshot.
+      if (fingerprint(files) !== fingerprint(this.deps.files())) {
+        throw new LoginChangeError(
+          'login_change_stale',
+          'the logins changed while this change was previewed; review it again',
+        );
+      }
       // Scan only the detached derived patches that #run will write, including metadata copied from presets.
       const addsSecretReferences =
         run.kind === 'edit' &&
         run.edit.writes.some(write => {
           if ('remove' in write) return false;
-          const had = new Set(secretReferencesIn(JSON.stringify(files.get(write.id)) ?? ''));
-          return secretReferencesIn(JSON.stringify(write.patch)).some(name => !had.has(name));
+          const had = secretReferenceNamesIn(files.get(write.id));
+          return [...secretReferenceNamesIn(write.patch)].some(name => !had.has(name));
         });
       const held = this.#holdOf(() =>
         this.#held.open({
           revision: fingerprint(files),
-          payload: { ...staged, addsSecretReferences },
+          payload: { ...staged, etags, addsSecretReferences },
         }),
       );
       return this.#view(held);
@@ -180,7 +199,7 @@ export class LoginChangeService {
           'the logins on this machine changed after this change was previewed; review it again',
         );
       }
-      return await this.#run(held.payload.run);
+      return await this.#run(held.payload.run, held.payload.etags);
     } catch (error) {
       // An apply that never reached the host leaves the change reviewable.
       if (error instanceof LoginChangeError && error.code !== 'login_change_failed') this.#held.restore(held);
@@ -192,7 +211,7 @@ export class LoginChangeService {
     files: ReadonlyMap<string, LoginFile>,
     change: LoginChange,
     movedFirst: readonly string[],
-  ): Promise<Omit<Held['payload'], 'addsSecretReferences'>> {
+  ): Promise<Omit<Held['payload'], 'addsSecretReferences' | 'etags'>> {
     if (change.kind === 'login.signout') {
       const login = await this.deps.view(change.id);
       if (login === undefined) throw new LoginChangeRefusal(`no login ${change.id} exists on this machine`);
@@ -272,7 +291,7 @@ export class LoginChangeService {
     return names.map(name => ({ name }));
   }
 
-  async #run(run: Payload): Promise<LoginChangeOutcome> {
+  async #run(run: Payload, etags: Readonly<Record<string, string>>): Promise<LoginChangeOutcome> {
     if (run.kind === 'sign-out') {
       const result = await this.deps.signOut(run.id);
       this.deps.changed(run.id, 'signed-out');
@@ -289,8 +308,13 @@ export class LoginChangeService {
     }
     const held: string[] = [];
     for (const write of run.edit.writes) {
+      const ifMatch = etags[write.id];
+      if (ifMatch === undefined)
+        throw new LoginChangeError('login_change_stale', 'the login revision is missing; review it again');
       const outcome =
-        'remove' in write ? await this.deps.remove(write.id) : await this.deps.write(write.id, write.patch);
+        'remove' in write
+          ? await this.deps.remove(write.id, ifMatch)
+          : await this.deps.write(write.id, write.patch, ifMatch);
       if (outcome.kind === 'conflict') {
         throw new LoginChangeError(
           'login_change_stale',

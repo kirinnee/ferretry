@@ -38,6 +38,7 @@ afterEach(async () => {
 });
 
 async function machine(perAct = false, withRuntimes = false, locks = false) {
+  let beforeLoginWrite: (() => Promise<void>) | undefined;
   const access = fixture({
     nowMs: NOW,
     settings: { stepUpOnActions: perAct, stepUpWindowMinutes: perAct ? 0 : 15, unlockOnOpen: false },
@@ -85,9 +86,10 @@ async function machine(perAct = false, withRuntimes = false, locks = false) {
     child: () => log,
   };
   // The actual kernel writer and its ambient-call judge, over synthetic storage. No config-port stand-in.
+  const fs = kernelState.createMemoryHostFs();
   const files = kernelConfig.createConfigFiles({
     home: '/fixture/fy',
-    fs: kernelState.createMemoryHostFs(),
+    fs,
     clock: fixedClock(instantFromEpochMs(NOW)),
     log,
     binary: 'fy',
@@ -103,7 +105,24 @@ async function machine(perAct = false, withRuntimes = false, locks = false) {
     return {
       ...plugin,
       build: ctx => {
-        const half = build({ ...ctx, kernel: { ...ctx.kernel, config: files.port(plugin.manifest.id) } });
+        const port = files.port(plugin.manifest.id);
+        const half = build({
+          ...ctx,
+          kernel: {
+            ...ctx.kernel,
+            config: {
+              ...port,
+              writeAsCaller: async (...args: Parameters<typeof port.writeAsCaller>) => {
+                if (plugin.manifest.id === 'logins') {
+                  const interleave = beforeLoginWrite;
+                  beforeLoginWrite = undefined;
+                  await interleave?.();
+                }
+                return await port.writeAsCaller(...args);
+              },
+            },
+          },
+        });
         return {
           ...half,
           routes: Object.fromEntries(
@@ -131,7 +150,21 @@ async function machine(perAct = false, withRuntimes = false, locks = false) {
   const confirm = () => access.registry.grant(subject, NOW - 1_000, false);
   const prove = (id?: string, act: Parameters<typeof access.registry.grant>[3] = STEP_UP_ACTS.loosenConfig) =>
     access.registry.grant(subject, NOW - 1_000, true, act, id);
-  return { host, confirm, prove, files, lines, gate, devices, access, subject };
+  return {
+    host,
+    confirm,
+    prove,
+    files,
+    lines,
+    gate,
+    devices,
+    access,
+    subject,
+    diskSnapshot: () => new Map(fs.snapshot()),
+    interleaveBeforeLoginWrite: (action: () => Promise<void>) => {
+      beforeLoginWrite = action;
+    },
+  };
 }
 
 const as = { as: device(phone.deviceId) } as const;
@@ -151,6 +184,40 @@ async function stage(m: Awaited<ReturnType<typeof machine>>, body: unknown = cha
 }
 const apply = (host: TestHost, id: string) =>
   host.request('POST', `/v1/logins/changes/${id}/apply`, { ...as, body: {} });
+
+for (const via of ['logins', 'runtimes'] as const) {
+  test(`S-2b ${via} refuses a carried reference removed after the stage check, before the writer queue`, async () => {
+    const m = await machine(false, via === 'runtimes');
+    const seed = await stage(m);
+    m.prove(seed);
+    expect((await apply(m.host, seed)).status).toBe(200);
+    const edit = { kind: 'login.env', id: change.id, env: { ...change.env, EXTRA: 'plain' } };
+    m.confirm();
+    const staged = await m.host.request('POST', via === 'logins' ? '/v1/logins/changes' : '/v1/runtimes/proposals', {
+      ...as,
+      body: via === 'logins' ? edit : { change: { ...edit, kind: 'credential.env' } },
+    });
+    expect(staged.status).toBe(200);
+    const id = staged.json<{ id: string }>().id;
+    m.interleaveBeforeLoginWrite(async () => {
+      expect(
+        (await m.files.port('logins').writeAsCaller(loginCollection, change.id, { patch: { env: {} } })).kind,
+      ).toBe('written');
+    });
+    m.confirm();
+    const result = await m.host.request(
+      'POST',
+      `/v1/${via}/${via === 'logins' ? 'changes' : 'proposals'}/${id}/apply`,
+      {
+        ...as,
+        body: {},
+      },
+    );
+    expect(result.status).toBe(409);
+    expect(m.files.port('logins').collection(loginCollection).get(change.id)).toHaveProperty('env', {});
+    expect(m.files.writer().held()).toHaveLength(0);
+  });
+}
 
 for (const via of ['logins', 'runtimes'] as const) {
   for (const halved of [false, true]) {
@@ -287,8 +354,10 @@ for (const via of ['logins', 'runtimes'] as const) {
       { kind: 'login.label', id: change.id, label: 'Team ${secret:SYNTHETIC_LABEL}' },
       { kind: 'login.disable', id: change.id, reason: 'Paused ${secret:SYNTHETIC_REASON}' },
       { kind: 'login.add', id: 'label-only', harness: 'claude-code', label: '${secret:SYNTHETIC_LABEL}' },
+      { kind: 'login.env', id: change.id, env: { ...change.env, EXTRA: '${secret?:SYNTHETIC_OTHER}' } },
+      { kind: 'login.label', id: change.id, label: '${secret?:SYNTHETIC_OTHER}' },
     ]) {
-      test(`S-2b ${via} ${edit.kind} outside env requires its exact ES256 proof (per-act ${perAct})`, async () => {
+      test(`S-2b ${via} ${edit.kind} ${JSON.stringify(edit).includes('secret?') ? 'optional' : 'required'} reference requires its exact ES256 proof (per-act ${perAct})`, async () => {
         const m = await machine(perAct, via === 'runtimes');
         const seed = await stage(m);
         m.prove(seed);
@@ -303,7 +372,7 @@ for (const via of ['logins', 'runtimes'] as const) {
             body: via === 'logins' ? edit : { change: { ...edit, kind: edit.kind.replace('login.', 'credential.') } },
           },
         );
-        expect(staged.status).toBe(200);
+        expect([staged.status, staged.status === 200 ? '' : staged.body]).toEqual([200, '']);
         const id = staged.json<{ id: string }>().id;
         const land = () =>
           m.host.request('POST', `/v1/${via}/${via === 'logins' ? 'changes' : 'proposals'}/${id}/apply`, {
@@ -311,6 +380,12 @@ for (const via of ['logins', 'runtimes'] as const) {
             body: {},
           });
         const before = [...m.files.port('logins').collection(loginCollection)];
+        const beforeDisk = m.diskSnapshot();
+        m.confirm();
+        expect((await land()).status).toBe(403);
+        expect([...m.files.port('logins').collection(loginCollection)]).toEqual(before);
+        expect(m.diskSnapshot()).toEqual(beforeDisk);
+        expect(m.files.writer().held()).toHaveLength(0);
         for (const [act, subject] of [
           [STEP_UP_ACTS.addDevice, undefined],
           [STEP_UP_ACTS.loosenConfig, undefined],
@@ -324,6 +399,7 @@ for (const via of ['logins', 'runtimes'] as const) {
             demand: { act: 'loosen-config', subject: id },
           });
           expect([...m.files.port('logins').collection(loginCollection)]).toEqual(before);
+          expect(m.diskSnapshot()).toEqual(beforeDisk);
           expect(m.files.writer().held()).toHaveLength(0);
         }
         await prove(STEP_UP_ACTS.loosenConfig, id);
