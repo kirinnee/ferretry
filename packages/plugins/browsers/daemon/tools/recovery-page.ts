@@ -90,7 +90,6 @@ export class RecoveryPage {
   }
 
   private async guard(page: BrowserGuardPage, snapshot?: RecoverySnapshot, selector?: string) {
-    const after = await this.control.guard(selector)?.(page);
     await this.live();
     if (
       snapshot !== undefined &&
@@ -99,7 +98,8 @@ export class RecoveryPage {
       throw new Error('Sign-in recovery stopped: the page origin or document changed before the action.');
     if (snapshot !== undefined && JSON.stringify(await page.login?.(snapshot.names)) !== JSON.stringify(snapshot.facts))
       throw new Error('Sign-in recovery stopped: the login or account entry changed before the action.');
-    return after;
+    // Takeover must win even when it lands during any of the asynchronous re-reads above.
+    return await this.control.guard(selector)?.(page);
   }
 
   private async live(): Promise<void> {

@@ -412,7 +412,10 @@ export function buildBrowsers(
   // The `page` input target and the four tools that type into a page or hand it over, on the same checks as the rest.
   const target = pageTarget({
     kernel,
-    pages,
+    pages: {
+      inputOnPage: (ferret, key, work) => pages.inputOnPage(ferret, key, work),
+      isTakenOver: (ferret, page) => tools.isTakenOver(ferret, page),
+    },
     // The Browsers switch, at the one boundary every write into a page on a ferret's behalf passes (S2): the same policy,
     // which reads the port fresh per call and never captures it, because the port binds after build.
     control: policy,

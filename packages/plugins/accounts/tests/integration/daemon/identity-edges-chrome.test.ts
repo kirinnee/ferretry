@@ -263,7 +263,13 @@ describe.if(process.platform === 'linux')('which identity a sign-in lives in, in
           quota,
         ),
     });
-    const pageTarget = new PageInputTarget(pages, { allows: async () => true });
+    const pageTarget = new PageInputTarget(
+      {
+        inputOnPage: (ferret, key, work) => pages.inputOnPage(ferret, key, work),
+        isTakenOver: async () => false,
+      },
+      { allows: async () => true },
+    );
     const clock = { now: Date.now };
     const values = new EphemeralValues(clock);
     const saved = new SavedLoginsThroughHook(() => hook);

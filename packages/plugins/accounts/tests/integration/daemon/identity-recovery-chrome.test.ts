@@ -99,6 +99,8 @@ let tools: BrowserTools;
 let control: SurfaceControl;
 const surfaceEvents: { type: string; data: unknown }[] = [];
 let duringDecision: (() => Promise<void>) | undefined;
+let duringGuard: (() => Promise<void>) | undefined;
+let duringFill: ((page: string) => Promise<void>) | undefined;
 
 /** What the agent was shown: every tool result and card view, as the agent tools would answer it. */
 const transcript: string[] = [];
@@ -352,7 +354,20 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
           quota,
         ),
     });
-    const pageTarget = new PageInputTarget(pages, { allows: async () => true });
+    let filling = false;
+    const pageTarget = new PageInputTarget(
+      {
+        inputOnPage: (ferret, key, work) =>
+          pages.inputOnPage(ferret, key, async (port, page, lifetime) => {
+            const intervene = filling ? duringFill : undefined;
+            if (filling) duringFill = undefined;
+            await intervene?.(page);
+            return await work(port, page, lifetime);
+          }),
+        isTakenOver: (ferret, page) => tools.isTakenOver(ferret, page),
+      },
+      { allows: async () => true },
+    );
     const clock = { now: Date.now };
     const values = new EphemeralValues(clock);
     const saved = new SavedLoginsThroughHook(() => hook);
@@ -371,8 +386,21 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
           const looked = await pageTarget.observe(session as never, targetSpec, fields);
           return claimsHttps && looked.ok ? { ...looked, facts: scheme(looked.facts, 'https') } : looked;
         },
-        type: async (session, targetSpec, fields, submit, expected, options) =>
-          await pageTarget.type(session as never, targetSpec, fields, submit, scheme(expected, 'http'), options),
+        type: async (session, targetSpec, fields, submit, expected, options) => {
+          filling = true;
+          try {
+            return await pageTarget.type(
+              session as never,
+              targetSpec,
+              fields,
+              submit,
+              scheme(expected, 'http'),
+              options,
+            );
+          } finally {
+            filling = false;
+          }
+        },
       },
       agenda: {
         raise: async () => ({ ok: true, id: `A${++card}` as never }),
@@ -441,7 +469,29 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
               return next;
             },
           }) satisfies BrowserIdentityGuide,
-        browser: pages,
+        browser: {
+          pageLifetime: page => pages.pageLifetime(page),
+          status: session => pages.status(session),
+          actOnPage: (session, key, action, guard) =>
+            pages.actOnPage(
+              session,
+              key,
+              action,
+              async page =>
+                await guard?.({
+                  ...page,
+                  login: async names => {
+                    const facts = await page.login?.(names);
+                    if (action.action === 'click') {
+                      const intervene = duringGuard;
+                      duringGuard = undefined;
+                      await intervene?.();
+                    }
+                    return facts;
+                  },
+                }),
+            ),
+        },
         act: kernel.kernel.act,
         sleep: async ms => await Bun.sleep(ms),
         raise: async (ferret, raise) => {
@@ -555,10 +605,12 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
   it('should leave signed-in pages and provider username links alone', async () => {
     for (const path of ['/signed-in-provider-link', '/provider-profile', '/prefix']) {
       const before = presses.length;
+      const handed = surfaceEvents.filter(each => each.type === 'surface.asked').length;
       const cards = (await pendingCards()).length;
       await tool({ tool: 'browser.open', name: 'unrelated', url: fixture.siteUrl(path) });
       should(presses.length).equal(before);
       should((await pendingCards()).length).equal(cards);
+      should(surfaceEvents.filter(each => each.type === 'surface.asked').length).equal(handed);
       await pages.closePage(SESSION, 'unrelated');
     }
   }, 120_000);
@@ -601,6 +653,53 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
     should('result' in read ? read.result.url : '').equal(fixture.siteUrl('/'));
     should(await pendingCards()).eql([]);
     await pages.closePage(SESSION, 'taken');
+  }, 120_000);
+
+  it('should press nothing when takeover lands during the live login re-read', async () => {
+    duringGuard = async () => {
+      const row = (await pages.status(SESSION)).pages.find(each => each.name === 'guard-taken');
+      if (row === undefined) throw new Error('expected recovery page');
+      await control.takeover(SESSION, { surface: 'browser', id: row.id }, { by: 'local' });
+    };
+    await should(tool({ tool: 'browser.open', name: 'guard-taken', url: fixture.siteUrl('/') })).be.rejectedWith(
+      /taken over/,
+    );
+    const read = await pages.actOnPage(SESSION, 'guard-taken', { action: 'read' });
+    should('result' in read ? read.result.url : '').equal(fixture.siteUrl('/'));
+    should(await pendingCards()).eql([]);
+    await pages.closePage(SESSION, 'guard-taken');
+  }, 120_000);
+
+  it('should type nothing when an ordinary agent login grant is taken over after its page check but before the queued fill', async () => {
+    await pages.openPage(SESSION, 'fill-taken', {
+      identity: 'work',
+      url: fixture.idpUrl('/login'),
+      openedBy: { by: 'agent', sessionId: SESSION },
+    });
+    const aliceSignIn = listing.signIns.find(each => each.account === 'ALICE');
+    claimsHttps = true;
+    const checked = await tools.pageFor(agent, 'fill-taken');
+    duringFill = async page => {
+      await control.takeover(SESSION, { surface: 'browser', id: page }, { by: 'local' });
+    };
+    // Raise is the ordinary agent card path. Takeover lands inside the grant write's queue turn, after observation.
+    const view = await inputs.raise(SESSION, {
+      prompt: 'Sign in at the synthetic provider',
+      submit: 'agent',
+      target: { kind: 'page', key: checked.id },
+      secretHint: aliceSignIn?.id,
+      fields: [{ id: 'password', sensitivity: 'secret', element: { kind: 'selector', selector: '#password' } }],
+    });
+    claimsHttps = false;
+    should(duringFill).equal(undefined);
+    should(await tools.isTakenOver(SESSION, checked.id)).be.true();
+    should(view.state).not.equal('delivered');
+    const value = await pages.scriptOnPage(SESSION, 'fill-taken', {
+      source: '() => document.querySelector("#password").value.length',
+    });
+    should(value.text).equal('0');
+    for (const card of await pendingCards()) await inputs.cancel(SESSION, card.id, owner);
+    await pages.closePage(SESSION, 'fill-taken');
   }, 120_000);
 
   it('should refuse a decision after the document changes or its page name is reused', async () => {

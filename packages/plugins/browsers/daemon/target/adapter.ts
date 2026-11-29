@@ -22,6 +22,8 @@ import type { ElementTarget } from './lib/element.ts';
  * that page's own queue (`BrowserSubsystem.inputOnPage`). It refuses a page that is not the session's.
  */
 export interface PageInputHost {
+  /** Asked inside the queue as the final await before inputType, for every card and grant fill. */
+  isTakenOver(ferret: FerretId, pageId: string): Promise<boolean>;
   inputOnPage<T>(
     ferret: FerretId,
     key: string,
@@ -202,6 +204,9 @@ export class PageInputTarget implements InputTargetAdapter {
         // protection and the write (which follow it with nothing awaited between): a person who took the page over, or a copy that
         // was discarded, expired or captured again, while the write waited (or while the page was observed) types nothing.
         if (options?.refuse !== undefined && (await options.refuse()) !== undefined) return 'guard_refused';
+        // Grant fills and ordinary cards have no secure-copy refusal callback. They obey the same takeover boundary.
+        if (options?.refuse === undefined && (await this.host.isTakenOver(ferret, pageId)) !== false)
+          return 'guard_refused';
         if (options?.protect !== undefined && where?.host !== undefined)
           options.protect({ origins: [where.host, ...(where.frameHosts ?? [])].map(host => `https://${host}`) });
         began = true;

@@ -1348,14 +1348,15 @@ export class BrowserTools {
     facts?: SealedFacts,
   ): BrowserActGuard | undefined {
     if (caller.kind !== 'agent') return undefined;
-    // An agent's READ of a page is also refused while the page shows a live pairing code (`./pairing-screen.ts`): asked
-    // right after the takeover and sealed checks, and its after-check runs once the act is over.
+    // Reads also refuse live pairing codes (`./pairing-screen.ts`), with an after-check once the act is over.
+    // Takeover is checked last, including when it lands during the sealed or pairing reads.
     const pairing = pairingScreenGuard(call, this.ports.protection);
     return async page => {
-      await this.assertFree(caller.sessionId, surface);
       if (call !== undefined) await this.assertSealedOpen(caller, call.tool, surface, page, call);
       else if (facts !== undefined) await this.assertSealedOpen(caller, facts.tool, surface, page, undefined, facts);
-      return await pairing?.(page);
+      const after = await pairing?.(page);
+      await this.assertFree(caller.sessionId, surface);
+      return after;
     };
   }
 

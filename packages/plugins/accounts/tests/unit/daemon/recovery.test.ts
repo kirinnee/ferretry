@@ -216,7 +216,19 @@ describe('the next step of a login page', () => {
 
   it('should hand over a direct sign-in’s verification page even without a password form', async () => {
     const { guide, presses } = recovery([edge(3, 'work')]);
-    should(await guide.next(ask('work', 'plain.example', page('plain.example', { verify: true })))).eql({
+    should(await guide.next(ask('work', 'plain.example', page('plain.example', { login: true, verify: true })))).eql({
+      do: 'hand-over',
+    });
+    should(presses).eql([]);
+  });
+
+  it('should ignore passkey mentions on a signed-in proven site but hand over actual login and provider challenges', async () => {
+    const { guide, presses } = recovery([edge(1, 'work'), edge(3, 'work')]);
+    for (const from of ['code.example', 'plain.example']) {
+      should(await guide.next(ask('work', from, page(from, { verify: true })))).eql({ do: 'none' });
+      should(await guide.next(ask('work', from, page(from, { login: true, verify: true })))).eql({ do: 'hand-over' });
+    }
+    should(await guide.next(ask('work', 'code.example', page('idp.example', { verify: true })))).eql({
       do: 'hand-over',
     });
     should(presses).eql([]);

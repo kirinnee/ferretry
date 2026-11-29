@@ -78,6 +78,7 @@ export class IdentityRecovery implements BrowserIdentityGuide {
     // A password sign-in the site holds itself: a login form on the site's own page.
     if (step.do === 'fill' || step.do === 'ask-owner') {
       if (host !== from) return NONE;
+      if (!facts.login && !formShown(facts)) return NONE;
       if (facts.verify) return { do: 'hand-over' };
       return formShown(facts) ? { do: 'raise', signIn: step.signIn } : NONE;
     }
@@ -88,9 +89,9 @@ export class IdentityRecovery implements BrowserIdentityGuide {
     const provider = list.signIns.find(signIn => signIn.id === viaSite?.via?.signIn);
     if (viaSite === undefined || provider === undefined) return NONE;
     if (host !== from && !here(provider)) return NONE;
+    if (host === from && !facts.login) return NONE;
     if (facts.verify) return { do: 'hand-over' };
     if (host === from) {
-      if (!facts.login) return NONE;
       const hosts = this.deps.providerHosts[viaSite.method.kind] ?? [];
       const button = facts.buttons.find(
         each =>

@@ -165,7 +165,7 @@ export async function startSyntheticIdp(bind: <T>(start: (port: number) => T) =>
         if (url.pathname === '/signed-in-provider-link')
           return page(
             'Site signed in',
-            `<p>Site: signed in as alice</p><a href="${idpOrigin()}/logout">Star us on GitHub</a>`,
+            `<p>Site: signed in as alice. Manage your passkeys in settings.</p><a href="${idpOrigin()}/logout">Star us on GitHub</a>`,
           );
         if (url.pathname === '/provider-profile') return redirect(`${idpOrigin()}/username-link`);
         if (url.pathname === '/verify') return redirect(`${idpOrigin()}/verify`);

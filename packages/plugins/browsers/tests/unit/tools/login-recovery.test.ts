@@ -193,18 +193,33 @@ describe('a recovery decision bound to its queued page action', () => {
       document: 'd1',
       identity: 'work',
       taken: false,
+      replaceDuringRead: false,
+      during: undefined as 'live' | 'document' | 'host' | 'login' | undefined,
       facts: facts('site.example'),
     };
     const clicks: string[] = [];
     const browser: RecoveryBrowser = {
       pageLifetime: () => state.lifetime,
-      status: async () => ({ pages: [{ id: 'site-id', identity: state.identity }] }) as never,
+      status: async () => {
+        if (state.during === 'live') state.taken = true;
+        return { pages: [{ id: 'site-id', identity: state.identity }] } as never;
+      },
       actOnPage: async (_session, key, action, guard) => {
         should(key).equal('site-id');
         const page = {
-          document: async () => state.document,
-          host: async () => state.facts.host,
-          login: async () => state.facts,
+          document: async () => {
+            if (state.during === 'document') state.taken = true;
+            return state.document;
+          },
+          host: async () => {
+            if (state.during === 'host') state.taken = true;
+            return state.facts.host;
+          },
+          login: async () => {
+            if (state.during === 'login') state.taken = true;
+            if (state.replaceDuringRead) state.document = 'replacement';
+            return state.facts;
+          },
         };
         const after = await guard?.(page);
         if (action.action === 'click') clicks.push(action.selector ?? '');
@@ -222,6 +237,26 @@ describe('a recovery decision bound to its queued page action', () => {
     const page = new RecoveryPage(browser, runner, { ...asked, page: 'site-id' }, control);
     return { state, clicks, page };
   }
+
+  it('should press nothing when takeover lands during the final live, document, host or login re-read', async () => {
+    for (const during of ['live', 'document', 'host', 'login'] as const) {
+      const { state, clicks, page } = queuedPage();
+      const snapshot = await page.read(['gee']);
+      if (snapshot === undefined) throw new Error('expected live login evidence');
+      state.during = during;
+      await should(
+        page.click({ do: 'click', selector: 'a', origins: ['https://idp.example'], provider: true }, snapshot),
+      ).be.rejectedWith('owner takeover');
+      should(clicks).eql([]);
+    }
+  });
+
+  it('should discard facts when the document changes during their initial read', async () => {
+    const { state, clicks, page } = queuedPage();
+    state.replaceDuringRead = true;
+    await should(page.read(['gee'])).be.rejectedWith('Sign-in recovery document changed during its read.');
+    should(clicks).eql([]);
+  });
 
   it('should recheck takeover, lifetime, document, origin, identity and login evidence when the action runs', async () => {
     const changes: ((state: ReturnType<typeof queuedPage>['state']) => void)[] = [
