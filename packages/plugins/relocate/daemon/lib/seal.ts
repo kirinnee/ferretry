@@ -116,29 +116,38 @@ export async function sealBundle(
   const ephemeral = await crypto.generateEphemeralKeyPair();
   const shared = await crypto.deriveSharedSecret(ephemeral.privateKey, input.offerKey);
   if (shared === null) throw new OfferRefused('offer_invalid', 'the offer carries a key no machine could hold');
-  const key = await crypto.deriveKey(shared, utf8Bytes(input.offer.offerId), BUNDLE_KEY_LABEL, AEAD_KEY_BYTES);
-  const plain = pieces(input.parts, input.chunkBytes);
-  const unsigned = {
-    v: RELOCATE_FORMAT as 1,
-    offerId: input.offer.offerId,
-    sourceDaemonId: input.sourceDaemonId,
-    targetDaemonId: input.offer.daemonId,
-    expiresAt: input.offer.expiresAt,
-    ephemeralKey: toBase64Url(ephemeral.publicKey),
-    chunks: plain.length,
-    bytes: plain.reduce((sum, piece) => sum + piece.length, 0),
-  };
-  const signed = await input.signer.signRelocateBundle(unsigned);
-  if (signed.daemonId !== input.sourceDaemonId) throw new Error('the bundle signer is not this source');
-  const header: BundleHeader = { ...unsigned, identityKey: signed.identityKey, signature: signed.signature };
-  const chunks: Uint8Array[] = [];
-  for (const [index, piece] of plain.entries()) {
-    const nonce = crypto.randomBytes(AEAD_NONCE_BYTES);
-    const sealed = await crypto.seal(key, nonce, chunkAssociatedData(header, index), piece);
-    const joined = new Uint8Array(nonce.length + sealed.length);
-    joined.set(nonce, 0);
-    joined.set(sealed, nonce.length);
-    chunks.push(joined);
+  let key: Uint8Array;
+  try {
+    key = await crypto.deriveKey(shared, utf8Bytes(input.offer.offerId), BUNDLE_KEY_LABEL, AEAD_KEY_BYTES);
+  } finally {
+    shared.fill(0);
   }
-  return { header, chunks };
+  try {
+    const plain = pieces(input.parts, input.chunkBytes);
+    const unsigned = {
+      v: RELOCATE_FORMAT as 1,
+      offerId: input.offer.offerId,
+      sourceDaemonId: input.sourceDaemonId,
+      targetDaemonId: input.offer.daemonId,
+      expiresAt: input.offer.expiresAt,
+      ephemeralKey: toBase64Url(ephemeral.publicKey),
+      chunks: plain.length,
+      bytes: plain.reduce((sum, piece) => sum + piece.length, 0),
+    };
+    const signed = await input.signer.signRelocateBundle(unsigned);
+    if (signed.daemonId !== input.sourceDaemonId) throw new Error('the bundle signer is not this source');
+    const header: BundleHeader = { ...unsigned, identityKey: signed.identityKey, signature: signed.signature };
+    const chunks: Uint8Array[] = [];
+    for (const [index, piece] of plain.entries()) {
+      const nonce = crypto.randomBytes(AEAD_NONCE_BYTES);
+      const sealed = await crypto.seal(key, nonce, chunkAssociatedData(header, index), piece);
+      const joined = new Uint8Array(nonce.length + sealed.length);
+      joined.set(nonce, 0);
+      joined.set(sealed, nonce.length);
+      chunks.push(joined);
+    }
+    return { header, chunks };
+  } finally {
+    key.fill(0);
+  }
 }
