@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  ferretPath,
   basename,
   calendarDay,
   diffLines,
@@ -29,6 +30,10 @@ import { estimate, evidence, lesson, progress } from '../../support/app/lessons.
 const ferrets = new Map([['ferret-hadi', { ferretId: 'ferret-hadi', name: 'hadi', folder: '/work/ferretry' }]]);
 
 describe('learning vocabulary', () => {
+  it('addresses a ferret chat under its machine, encoded', () => {
+    expect(ferretPath('box 1', 'ferret/hadi')).toBe('/d/box%201/ferrets/ferret%2Fhadi/chat');
+  });
+
   it('sorts a tab newest first and counts it under the source filter', () => {
     const lessons = [
       lesson({ id: 'old', lastSeen: '2026-10-01T00:00:00.000Z', firstSeen: '2026-10-01T00:00:00.000Z' }),

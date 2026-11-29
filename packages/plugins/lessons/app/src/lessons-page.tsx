@@ -50,6 +50,8 @@ export interface LessonsPageProps {
   readonly connection: LessonsConnection;
   /** This machine's ferrets: names for evidence and source chips, and the scan's "Specific ferrets". */
   readonly ferrets?: readonly LessonsFerret[] | null;
+  /** The machine on screen (its paired id): evidence links to a ferret's chat under it. */
+  readonly daemon?: string;
   readonly onNavigate?: (to: string) => void;
   /** Test and harness seam; production reads through the carrier router. */
   readonly scanPollMs?: number;
@@ -65,6 +67,7 @@ export function LessonsPage(props: LessonsPageProps) {
 function LessonsHub({
   connection,
   ferrets = null,
+  daemon,
   onNavigate,
   scanPollMs,
   estimateDelayMs,
@@ -246,6 +249,7 @@ function LessonsHub({
                   open={openId === proposal.id}
                   onToggle={() => setOpenId(current => (current === proposal.id ? null : proposal.id))}
                   ferrets={byId}
+                  {...(daemon === undefined ? {} : { daemon })}
                   act={act}
                   preview={preview}
                   apply={apply}
