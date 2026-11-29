@@ -21,6 +21,7 @@ import { HoldRegistry } from '../../../../daemon/lib/secrets/output-guard.ts';
 import { maskGrid, maskLines, VaultRedaction } from '../../../../daemon/lib/secrets/read-scope.ts';
 import { SecretDirectory } from '../../../../daemon/lib/secrets/vault.ts';
 import { SecretStoreError } from '../../../../daemon/lib/secrets/types.ts';
+import { EphemeralValues } from '../../../../daemon/lib/inputs/ephemeral-values.ts';
 
 import { coverageOf } from '../../../../daemon/lib/secrets/policy.ts';
 import { counted, dense, PIN, source } from './read-scope-fixtures.ts';
@@ -78,6 +79,22 @@ describe('the read-scoped redaction: what a verdict about some bytes may rest on
 });
 
 describe('the read-scoped redaction', () => {
+  it('V-B37 filters individual short values for media without weakening ordinary masking or credentials', async () => {
+    const values = new EphemeralValues({ now: () => 1_000_000 });
+    values.hold('synthetic-session', 'x', 'synthetic-short');
+    const credential = 'xxxx***x-synthetic-credential';
+    values.hold('synthetic-session', credential, 'synthetic-credential');
+    const redaction = new VaultRedaction(source({ TOKEN }), scrub => values.compose(scrub));
+    await redaction.read(scope => {
+      const short = 'x'.repeat(32);
+      should(scope.lines([short], 8)[0] === short).be.true();
+      should(scope.lines([short])[0] === '*'.repeat(short.length)).be.true();
+      should(scope.lines([credential], 8)[0] === '*'.repeat(credential.length)).be.true();
+      should(scope.lines([TOKEN], 8)[0] === '*'.repeat(TOKEN.length)).be.true();
+      should(scope.lines([TOKEN.slice(0, -1)], 8)[0] === TOKEN.slice(0, -1)).be.true();
+    });
+  });
+
   it('S15 S18 an operator read is masked: a known value reads as [redacted:NAME]', async () => {
     // Arrange
     const redaction = new VaultRedaction(source({ TOKEN }));

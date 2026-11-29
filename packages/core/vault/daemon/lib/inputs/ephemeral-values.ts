@@ -147,9 +147,11 @@ export class EphemeralValues {
       ];
     };
     return {
+      holdsEncodedValue: (bytes, minimumValueLength, wideOnly, additional) =>
+        scrub.holdsEncodedValue(bytes, minimumValueLength, wideOnly, entries(additional)),
       text: (text, cut = false, additional) => scrub.text(text, cut, entries(additional)),
       data: (value, additional) => scrub.data(value, entries(additional)),
-      cover: (text, additional) => scrub.cover(text, entries(additional)),
+      cover: (text, additional, minimumValueLength) => scrub.cover(text, entries(additional), minimumValueLength),
       fingerprint: additional => scrub.fingerprint(entries(additional)),
     };
   }

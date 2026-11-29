@@ -51,6 +51,18 @@ afterEach(async () => {
 });
 
 describe('browser worker client — lifecycle', () => {
+  it('should keep delivering closes and act results when a close listener throws', async () => {
+    const client = await connect();
+    const closed: string[] = [];
+    client.onPageClosed(() => {
+      throw new Error('the viewer left');
+    });
+    client.onPageClosed(pageId => closed.push(pageId));
+    await client.navigate('p1', 'chrome-closes-page');
+    should(closed).deepEqual(['p1']);
+    should((await client.location()).activePageId).equal('p1');
+  });
+
   it('should deliver a Chrome close before the pending act settles, without a snapshot request', async () => {
     const client = await connect();
     const closed: string[] = [];

@@ -724,7 +724,13 @@ export class BrowserWorkerClient implements BrowserAutomation {
         return;
       }
       case 'page-closed':
-        for (const listener of this.closedListeners) listener(event.pageId);
+        for (const listener of this.closedListeners) {
+          try {
+            listener(event.pageId);
+          } catch {
+            // A failing close watcher must not stop stdout: other closes and pending acts still need their answers.
+          }
+        }
         return;
       case 'result':
         this.pending.get(event.id)?.resolve(event.result);

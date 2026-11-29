@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { isAbsolute, relative, sep } from 'node:path';
 import { checkTreeIndexBounds, indexPinnedTree, type TreeIndexBounds } from '../../../../contract/tree-index.ts';
 import type { SessionFileIndex } from '../../protocol/session-search.ts';
@@ -506,8 +507,14 @@ export class SessionFilesystem {
     if (!blob) throw new FsError('not_found', `not in HEAD: ${rel}`);
     if (!blob.bytes) return { path: rel, size: blob.size, tooLarge: true, rev: 'head' };
     if (base64) return { path: rel, size: blob.size, base64: Buffer.from(blob.bytes).toString('base64'), rev: 'head' };
-    if (looksBinary(blob.bytes)) return { path: rel, size: blob.size, binary: true, rev: 'head' };
-    return { path: rel, size: blob.size, content: new TextDecoder().decode(blob.bytes), rev: 'head' };
+    if (looksBinary(blob.bytes) || !isUtf8(blob.bytes))
+      return { path: rel, size: blob.size, binary: true, rev: 'head' };
+    return {
+      path: rel,
+      size: blob.size,
+      content: new TextDecoder('utf-8', { ignoreBOM: true }).decode(blob.bytes),
+      rev: 'head',
+    };
   }
 
   private async readWorking(
@@ -555,8 +562,8 @@ export class SessionFilesystem {
       if (bytes === undefined) return { ...view, tooLarge: true };
       if (delivery.raw === true) return { ...view, bytes };
       if (base64) return { ...view, base64: Buffer.from(bytes).toString('base64') };
-      if (looksBinary(bytes)) return { ...view, binary: true };
-      return { ...view, content: new TextDecoder().decode(bytes) };
+      if (looksBinary(bytes) || !isUtf8(bytes)) return { ...view, binary: true };
+      return { ...view, content: new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes) };
     } finally {
       await opened.close();
     }

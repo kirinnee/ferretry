@@ -22,6 +22,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { secretMask, type SecretName } from '../../../contract/index.ts';
 import { mergeRanges, type TextRange } from './policy.ts';
+import { encodedValuesIn } from './encoded-values.ts';
 
 /**
  * Where the values to mask come from: the vault, the saved logins, or both. Each opens on every call, and a
@@ -54,10 +55,16 @@ export function combinedValues(...sources: readonly RedactionValueSource[]): Red
  * synchronous by design — an `await` inside it would end the batch before the scrubbing after it.
  */
 export interface Scrub {
+  holdsEncodedValue(
+    bytes: Uint8Array,
+    minimumValueLength?: number,
+    wideOnly?: boolean,
+    additional?: readonly MaskValue[],
+  ): boolean;
   text(text: string, cut?: boolean, additional?: readonly MaskValue[]): string;
   data(value: unknown, additional?: readonly MaskValue[]): unknown;
   /** WHERE `text` holds a known value: merged ranges of UTF-16 offsets, never the value. For masking by position. */
-  cover(text: string, additional?: readonly MaskValue[]): readonly TextRange[];
+  cover(text: string, additional?: readonly MaskValue[], minimumValueLength?: number): readonly TextRange[];
   /** A keyed digest of every value this scrub masks, for keeping a verdict while the set is unchanged. Never a value. */
   fingerprint(additional?: readonly MaskValue[]): string;
 }
@@ -161,10 +168,17 @@ export function scrubValues(values: () => ReadonlyMap<string, string>): Scrub {
     return value;
   };
   return {
+    holdsEncodedValue: (bytes, minimumValueLength, wideOnly, additional) =>
+      encodedValuesIn(
+        bytes,
+        all(additional).map(entry => entry.value),
+        minimumValueLength,
+        wideOnly,
+      ),
     text: (text, cut = false, additional) => redactOutput(text, all(additional), cut),
     data: (value, additional) => data(value, all(additional)),
-    cover: (text, additional) =>
-      mergeRanges(matches(text, all(additional), false).map(({ start, end }) => ({ start, end }))),
+    cover: (text, additional, minimumValueLength) =>
+      mergeRanges(matches(text, all(additional), false, minimumValueLength).map(({ start, end }) => ({ start, end }))),
     fingerprint: additional => fingerprintOf(all(additional)),
   };
 }
@@ -173,9 +187,11 @@ interface Match extends TextRange {
   readonly entry: MaskValue;
 }
 
-function matches(text: string, values: readonly MaskValue[], cut: boolean): Match[] {
+function matches(text: string, values: readonly MaskValue[], cut: boolean, minimumValueLength = 0): Match[] {
   const found: Match[] = [];
-  const ordered = [...values].filter(entry => entry.value !== '').sort((a, b) => b.value.length - a.value.length);
+  const ordered = [...values]
+    .filter(entry => entry.value !== '' && entry.value.length >= minimumValueLength)
+    .sort((a, b) => b.value.length - a.value.length);
   for (const entry of ordered)
     for (let at = text.indexOf(entry.value); at !== -1; at = text.indexOf(entry.value, at + 1))
       found.push({ start: at, end: at + entry.value.length, entry });
