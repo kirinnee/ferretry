@@ -1,58 +1,237 @@
 import { join, relative } from 'node:path';
-import type { FileIdentity, HostFs } from './adapters/node-fs.ts';
+import type { FileIdentity, HostFs, OpenedFile } from './adapters/node-fs.ts';
 import type { IndexedPlace } from './fence-index.ts';
 
-/** Identity history is add-only, including live places: a restart immediately after a move cannot forget them. */
+const WITNESS_LIMIT = 4096;
+const ROW_BYTES = 16 * 1024;
+const SHARD_ROWS = 64n;
+const SHARD_BYTES = Number(SHARD_ROWS) * (ROW_BYTES + 256);
+const RELEASE = new FinalizationRegistry<Map<string, OpenedFile>>(held => {
+  for (const file of held.values()) void file.close().catch(() => undefined);
+});
+
+/** Exact identity history: unlink proofs compact churn; moves persist, without a device-wide overflow refusal. */
 export function departedStore(fs: HostFs, home: string) {
-  const path = join(home, 'state/kernel/fence-departed.json');
-  const limit = 262_144;
-  const departedLimit = 65_536;
+  const folderPath = join(home, 'state/kernel');
+  const path = join(folderPath, 'fence-departed.json');
+  const shards = join(folderPath, 'fence-departed');
+  // The old bounded file remains an immutable base. Each changed identity overrides it in one bounded shard.
+  const checkpointLimit = 262_144;
   const maxBytes = 64 * 1024 * 1024;
   let known: Map<string, IndexedPlace> | undefined;
+  const checkpointKeys = new Set<string>();
+  const pages = new Map<string, Map<string, IndexedPlace | undefined>>();
   const closed = new Set<bigint>();
+  const witnesses = new Map<string, OpenedFile>();
   let tail: Promise<unknown> = Promise.resolve();
-  const save = async (): Promise<void> => {
-    await fs.mkdirp(join(home, 'state/kernel'), 0o700);
-    const folder = await fs.openDirectory(join(home, 'state/kernel'));
+  const keyOf = (id: { device: bigint; inode: bigint }): string => `${id.device}:${id.inode}`;
+  const sameBirth = (a: IndexedPlace, b: { birthNs?: bigint }): boolean =>
+    !a.birthNs || !b.birthNs || a.birthNs === b.birthNs;
+  const shardName = (key: string): string => {
+    const [device, inode] = key.split(':');
+    return `${device}-${BigInt(inode as string) / SHARD_ROWS}.json`;
+  };
+  const rowOf = (place: IndexedPlace): readonly string[] => {
+    const row = [String(place.device), String(place.inode), String(place.birthNs ?? 0n), relative(home, place.path)];
+    if (Buffer.byteLength(JSON.stringify(row)) > ROW_BYTES) throw new Error();
+    return row;
+  };
+  const placeOf = (row: unknown): IndexedPlace => {
+    if (
+      !Array.isArray(row) ||
+      row.length !== 4 ||
+      row.some(value => typeof value !== 'string') ||
+      !/^\d+$/u.test(row[0]) ||
+      !/^\d+$/u.test(row[1]) ||
+      !/^\d+$/u.test(row[2]) ||
+      row[3].startsWith('/') ||
+      row[3].split('/').some((part: string) => part === '..' || part === '.' || part === '') ||
+      row[3].includes('\0') ||
+      Buffer.byteLength(JSON.stringify(row)) > ROW_BYTES
+    )
+      throw new Error();
+    const device = BigInt(row[0]),
+      inode = BigInt(row[1]),
+      birthNs = BigInt(row[2]);
+    return { key: keyOf({ device, inode }), device, inode, birthNs, path: join(home, row[3]) };
+  };
+  const read = async (name: string, limit: number): Promise<unknown> => {
+    const file = await fs.openRead(name);
     try {
-      await folder.chmod(0o700);
-      const text = JSON.stringify({
-        format: 1,
-        places: [...(known?.values() ?? [])].map(place => [
-          String(place.device),
-          String(place.inode),
-          String(place.birthNs ?? 0n),
-          relative(home, place.path),
-        ]),
-        closed: [...closed].map(String),
-      });
-      if (Buffer.byteLength(text) > maxBytes) throw new Error();
-      await fs.writeAtomic(path, text, 0o600);
-      await folder.sync();
+      if (file.identity.kind !== 'file' || file.identity.links !== 1 || file.identity.size > limit) throw new Error();
+      const bytes = await file.read(limit + 1);
+      if (bytes.length > limit) throw new Error();
+      return JSON.parse(new TextDecoder().decode(bytes));
     } finally {
-      await folder.close();
+      await file.close();
     }
+  };
+  const load = async (): Promise<void> => {
+    if (known !== undefined) return;
+    const loaded = new Map<string, IndexedPlace>();
+    checkpointKeys.clear();
+    pages.clear();
+    closed.clear();
+    const saved = (await read(path, maxBytes).catch((error: unknown) => {
+      if ((error as { code?: string }).code === 'ENOENT') return undefined;
+      throw error;
+    })) as { format?: unknown; places?: unknown; closed?: unknown } | undefined;
+    if (saved !== undefined) {
+      if (
+        saved === null ||
+        saved.format !== 1 ||
+        !Array.isArray(saved.places) ||
+        saved.places.length > checkpointLimit ||
+        !Array.isArray(saved.closed) ||
+        saved.closed.length > checkpointLimit
+      )
+        throw new Error();
+      // Preserve old stronger refusals: keys already discarded by an earlier version cannot be reconstructed.
+      for (const value of saved.closed) {
+        if (typeof value !== 'string' || !/^\d+$/u.test(value)) throw new Error();
+        closed.add(BigInt(value));
+      }
+      for (const row of saved.places) {
+        const place = placeOf(row);
+        if (loaded.has(place.key)) throw new Error();
+        loaded.set(place.key, place);
+        checkpointKeys.add(place.key);
+      }
+    }
+    for (const name of await fs.list(shards)) {
+      // An interrupted atomic write leaves only a temp file, never an authoritative row.
+      if (name.endsWith('.tmp')) continue;
+      const match = /^(\d+)-(\d+)\.json$/u.exec(name);
+      if (match === null) throw new Error();
+      const page = (await read(join(shards, name), SHARD_BYTES)) as { places?: unknown; removed?: unknown };
+      if (
+        page === null ||
+        !Array.isArray(page.places) ||
+        !Array.isArray(page.removed) ||
+        page.places.length + page.removed.length > Number(SHARD_ROWS)
+      )
+        throw new Error();
+      const entries = new Map<string, IndexedPlace | undefined>();
+      for (const row of page.places) {
+        const place = placeOf(row);
+        if (shardName(place.key) !== name || entries.has(place.key)) throw new Error();
+        entries.set(place.key, place);
+        loaded.set(place.key, place);
+      }
+      for (const inode of page.removed) {
+        if (typeof inode !== 'string' || !/^\d+$/u.test(inode)) throw new Error();
+        const key = `${match[1]}:${inode}`;
+        if (shardName(key) !== name || entries.has(key)) throw new Error();
+        entries.set(key, undefined);
+        loaded.delete(key);
+      }
+      pages.set(name, entries);
+    }
+    known = loaded;
+  };
+  const save = async (changes: ReadonlyMap<string, IndexedPlace | undefined>): Promise<void> => {
+    if (changes.size === 0) return;
+    await fs.mkdirp(shards, 0o700);
+    const parent = await fs.openDirectory(folderPath);
+    try {
+      await parent.chmod(0o700);
+      const folder = await fs.openDirectory(shards);
+      try {
+        await folder.chmod(0o700);
+        if ((await fs.identity(path)) === undefined) {
+          // Bootstrap once in one bounded checkpoint; subsequent observations write only changed shards.
+          const first = [...(known?.values() ?? [])];
+          const text =
+            first.length <= checkpointLimit ? JSON.stringify({ format: 1, places: first.map(rowOf), closed: [] }) : '';
+          if (text !== '' && Buffer.byteLength(text) <= maxBytes) {
+            await fs.writeAtomic(path, text, 0o600);
+            for (const place of first) checkpointKeys.add(place.key);
+            await parent.sync();
+            return;
+          }
+          await fs.writeAtomic(path, JSON.stringify({ format: 1, places: [], closed: [] }), 0o600);
+        }
+        const dirty = new Set<string>();
+        for (const [key, place] of changes) {
+          const name = shardName(key);
+          let page = pages.get(name);
+          if (page === undefined) {
+            page = new Map();
+            pages.set(name, page);
+          }
+          if (place === undefined && !checkpointKeys.has(key)) page.delete(key);
+          else page.set(key, place);
+          dirty.add(name);
+        }
+        for (const name of dirty) {
+          const page = pages.get(name);
+          if (page === undefined) throw new Error();
+          if (page.size === 0) {
+            await fs.unlink(join(shards, name)).catch((error: unknown) => {
+              if ((error as { code?: string }).code !== 'ENOENT') throw error;
+            });
+            pages.delete(name);
+          } else {
+            const text = JSON.stringify({
+              places: [...page.values()].filter((p): p is IndexedPlace => p !== undefined).map(rowOf),
+              removed: [...page].filter(([, p]) => p === undefined).map(([key]) => key.split(':')[1]),
+            });
+            if (page.size > Number(SHARD_ROWS) || Buffer.byteLength(text) > SHARD_BYTES) throw new Error();
+            await fs.writeAtomic(join(shards, name), text, 0o600);
+          }
+        }
+        await folder.sync();
+        await parent.sync();
+      } finally {
+        await folder.close();
+      }
+    } finally {
+      await parent.close();
+    }
+  };
+  const release = async (key: string): Promise<void> => {
+    const file = witnesses.get(key);
+    witnesses.delete(key);
+    await file?.close();
+  };
+  const witness = async (place: IndexedPlace): Promise<void> => {
+    const held = witnesses.get(place.key);
+    if (held !== undefined && sameBirth(place, held.identity)) return;
+    if (held !== undefined) await release(place.key);
+    // The descriptor is an unlink witness only; no private file bytes are read. Failure gives no deletion proof.
+    const file = await fs.openRead(place.path).catch(() => undefined);
+    if (file === undefined) return;
+    if (keyOf(file.identity) !== place.key || !sameBirth(place, file.identity)) {
+      await file.close();
+      return;
+    }
+    if (witnesses.size >= WITNESS_LIMIT) {
+      const oldest = witnesses.keys().next().value;
+      if (oldest !== undefined) await release(oldest);
+    }
+    witnesses.set(place.key, file);
   };
   const failure = (): Error =>
     Object.assign(
       new Error('Cannot read or preserve state/kernel/fence-departed.json; private openings are refused.'),
       { code: 'FENCE_DEPARTED' },
     );
-  return {
+  const store = {
     /** Only after a kernel deletion of this exact, last-linked object; an absent old path is never proof. */
     forget(identity: FileIdentity): Promise<void> {
       const run = tail.then(async () => {
-        const key = `${identity.device}:${identity.inode}`;
-        const before = known?.get(key);
+        const key = keyOf(identity),
+          before = known?.get(key);
         if (
           before === undefined ||
           (identity.kind !== 'directory' && identity.links > 1) ||
-          (before.birthNs && identity.birthNs && before.birthNs !== identity.birthNs)
+          !sameBirth(before, identity)
         )
           return;
-        known?.delete(key);
         try {
-          await save();
+          known?.delete(key);
+          await save(new Map([[key, undefined]]));
+          await release(key);
         } catch {
           known = undefined;
           throw failure();
@@ -70,54 +249,21 @@ export function departedStore(fs: HostFs, home: string) {
     }> {
       const run = tail.then(async () => {
         try {
-          if (known === undefined) {
-            const loaded = new Map<string, IndexedPlace>();
-            const file = await fs.openRead(path).catch((error: unknown) => {
-              if ((error as { code?: string }).code === 'ENOENT') return undefined;
-              throw error;
-            });
-            if (file !== undefined) {
-              try {
-                if (file.identity.kind !== 'file' || file.identity.links !== 1 || file.identity.size > maxBytes)
-                  throw new Error();
-                const saved = JSON.parse(new TextDecoder().decode(await file.read(maxBytes + 1)));
-                if (
-                  saved.format !== 1 ||
-                  !Array.isArray(saved.places) ||
-                  saved.places.length > limit ||
-                  !Array.isArray(saved.closed) ||
-                  saved.closed.length > limit
-                )
-                  throw new Error();
-                for (const value of saved.closed) {
-                  if (typeof value !== 'string' || !/^\d+$/u.test(value)) throw new Error();
-                  closed.add(BigInt(value));
-                }
-                for (const row of saved.places) {
-                  if (
-                    !Array.isArray(row) ||
-                    row.length !== 4 ||
-                    row.some(value => typeof value !== 'string') ||
-                    !/^\d+$/u.test(row[0]) ||
-                    !/^\d+$/u.test(row[1]) ||
-                    !/^\d+$/u.test(row[2]) ||
-                    row[3].startsWith('/') ||
-                    row[3].split('/').some((part: string) => part === '..' || part === '.' || part === '') ||
-                    row[3].includes('\0')
-                  )
-                    throw new Error();
-                  const device = BigInt(row[0]),
-                    inode = BigInt(row[1]),
-                    birthNs = BigInt(row[2]);
-                  const key = `${device}:${inode}`;
-                  if (loaded.has(key)) throw new Error();
-                  loaded.set(key, { key, device, inode, birthNs, path: join(home, row[3]) });
-                }
-              } finally {
-                await file.close();
-              }
+          await load();
+          if (known === undefined) throw new Error();
+          const changes = new Map<string, IndexedPlace | undefined>();
+          const live = new Map(places.map(place => [place.key, place]));
+          for (const [key, file] of witnesses) {
+            const before = known.get(key),
+              now = live.get(key);
+            if (before === undefined || (now !== undefined && sameBirth(before, now))) continue;
+            // nlink=0 on the retained descriptor proves NO name anywhere still reaches this exact object.
+            const id = await file.stat().catch(() => undefined);
+            if (id?.links === 0 && keyOf(id) === key && sameBirth(before, id)) {
+              known.delete(key);
+              changes.set(key, undefined);
+              await release(key);
             }
-            known = loaded;
           }
           const matches = (pattern: string, path: string): boolean => {
             const wanted = pattern.split('/'),
@@ -126,40 +272,32 @@ export function departedStore(fs: HostFs, home: string) {
           };
           const sameCollection = (before: string, now: string): boolean =>
             before === now || declarations.some(pattern => matches(pattern, before) && matches(pattern, now));
-          let dirty = false;
+          let witnessBudget = WITNESS_LIMIT;
           for (const place of places) {
             const previous = known.get(place.key);
-            if (previous !== undefined && (!previous.birthNs || !place.birthNs || previous.birthNs === place.birthNs)) {
+            if (previous !== undefined && sameBirth(previous, place)) {
+              if (!witnesses.has(place.key) && witnesses.size < WITNESS_LIMIT && witnessBudget-- > 0)
+                await witness(place);
               if (previous.path !== place.path && sameCollection(previous.path, place.path)) {
-                known.set(place.key, { ...previous, path: place.path });
-                dirty = true;
+                const moved = { ...previous, path: place.path };
+                known.set(place.key, moved);
+                changes.set(place.key, moved);
               }
               continue;
             }
-            if (closed.has(place.device)) continue;
-            dirty = true;
-            if (known.size >= limit && previous === undefined) closed.add(place.device);
-            else known.set(place.key, place);
+            known.set(place.key, place);
+            changes.set(place.key, place);
+            if (witnessBudget-- > 0) await witness(place);
           }
-          const live = new Map(places.map(place => [place.key, place]));
+          await save(changes);
           const departed = new Map(
             [...known].filter(([key, before]) => {
               const now = live.get(key);
               return now === undefined || !sameCollection(before.path, now.path);
             }),
           );
-          for (const [key, before] of departed) {
-            if (departed.size <= departedLimit) break;
-            // A bounded ledger can drop a key only by replacing it with a stronger, persisted device refusal.
-            closed.add(before.device);
-            departed.delete(key);
-            known.delete(key);
-            dirty = true;
-          }
-          if (dirty) await save();
           return { departed, closed: new Set(closed) };
         } catch {
-          // Do not echo JSON, filesystem messages or any content. Retry the load/write on the next call.
           known = undefined;
           throw failure();
         }
@@ -168,4 +306,6 @@ export function departedStore(fs: HostFs, home: string) {
       return run;
     },
   };
+  RELEASE.register(store, witnesses);
+  return store;
 }

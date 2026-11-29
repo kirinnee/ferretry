@@ -881,7 +881,7 @@ function withCuts(text: string, cuts: readonly (readonly [number, number])[]): s
   return out + text.slice(open?.[1] ?? from);
 }
 
-/** Cuts named values and unnamed runs from outbound component text; isSecret chooses the named-value rule. */
+/** Cuts named values from outbound component text; isSecret chooses the named-value rule. */
 function redactText(
   text: string,
   isSecret: (name: string, value: string) => boolean = looksSecret,
@@ -934,14 +934,7 @@ function redactText(
     redacted = true;
     return HIDDEN_TEXT;
   });
-  const unnamed = unnamedSecretRanges(cut);
-  return {
-    text: withCuts(
-      cut,
-      unnamed.map(({ start, end }) => [start, end] as const),
-    ),
-    redacted: redacted || lines.redacted || unnamed.length > 0,
-  };
+  return { text: cut, redacted: redacted || lines.redacted };
 }
 
 /** What stands in place of a line of an instructions or hooks text that the write rule still refuses after the cut. */
@@ -994,11 +987,18 @@ function lastWordOf(line: string): string {
   return line.slice(start, end);
 }
 
-/** A component's text as the views show it: cut by {@link redactText}, then netted line by line. */
+/** A component's text: named cuts, the write-rule line net, then the unnamed-copy heuristic. */
 function shownComponentText(text: string, mode: TextMode): { readonly text: string; readonly redacted: boolean } {
   const cut = redactText(text);
   const netted = netTextLines(cut.text, mode);
-  return { text: netted.text, redacted: cut.redacted || netted.withheld };
+  const unnamed = unnamedSecretRanges(netted.text);
+  return {
+    text: withCuts(
+      netted.text,
+      unnamed.map(({ start, end }) => [start, end] as const),
+    ),
+    redacted: cut.redacted || netted.withheld || unnamed.length > 0,
+  };
 }
 
 const isTable = (value: unknown): value is Readonly<Record<string, unknown>> =>

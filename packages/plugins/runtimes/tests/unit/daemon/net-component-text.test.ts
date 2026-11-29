@@ -1,6 +1,6 @@
 /**
  * CFG-LEAK (ii) the text of an instructions or hooks file (`content`) is cut by `redactText` and then NETTED line by
- * line: the cut also masks unnamed high-entropy runs; a line the write rule's text test still refuses is replaced by one plain
+ * line: a line the write rule's text test (`rawTextHoldsSecret`) still refuses after the cut is replaced by one plain
  * withheld line (`WITHHELD_LINE`), every other line stays as the cut left it. Fake values only.
  *
  * Per-test limits (testing standard): how it grows at 256 KiB is tests/perf/daemon/net-component-text.test.ts; the
@@ -52,21 +52,21 @@ describe('component text lines the write rule refuses are withheld', () => {
     });
   }
 
-  it('should mask a bare long value under a plain key and keep its neighbours', () => {
+  it('should replace a bare long value under a plain key by the withheld line and keep its neighbours', () => {
     // Act
     const shown = shownFor(SHAPES['bare long value under a plain key'] ?? '');
 
     // Assert
-    should(shown.text).equal('intro\nkey: ‹hidden›\noutro');
+    should(shown.text).equal(`intro\n${WITHHELD_LINE}\noutro`);
     should(shown.redacted).be.true();
   });
 
-  it('should keep the breaks of a CR-only file while masking its unnamed value', () => {
+  it('should keep the break of a CR-only file and withhold only the line that holds the value', () => {
     // Act
     const shown = shownFor(SHAPES['a CR-only file'] ?? '');
 
     // Assert
-    should(shown.text).equal('one\rkey: ‹hidden›\rthree');
+    should(shown.text).equal(`one\r${WITHHELD_LINE}\rthree`);
   });
 
   for (const [name, text] of Object.entries({
@@ -74,6 +74,7 @@ describe('component text lines the write rule refuses are withheld', () => {
       'Set the password, the secret, the token and the api key in the store.',
     'a pointer alone': 'password: ${secret:DB_PASSWORD}',
     'a link with a page': 'See [next](https://example.com/docs?page=2) for more.',
+    'a git sha in prose': 'Fixed in commit 4389fa6d1e0c5b8a7f3d2c1b0a9e8d7c6b5a4f3e of the repo.',
   })) {
     it(`should show ${name} as it is`, () => {
       // Act
@@ -84,12 +85,6 @@ describe('component text lines the write rule refuses are withheld', () => {
       else should(shown.text).equal(text);
     });
   }
-
-  it('should mask a SHA-shaped high-entropy run under the unnamed-value rule', () => {
-    const shown = shownFor('Fixed in commit 4389fa6d1e0c5b8a7f3d2c1b0a9e8d7c6b5a4f3e of the repo.');
-    should(shown.text).equal('Fixed in commit ‹hidden› of the repo.');
-    should(shown.redacted).be.true();
-  });
 
   it('should withhold nothing in the repo prose that the write rule accepts', () => {
     // Arrange

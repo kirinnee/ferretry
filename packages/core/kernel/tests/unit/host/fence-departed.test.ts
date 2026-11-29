@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { nodeFs, type FileIdentity, type HostFs } from '../../../host/adapters/node-fs.ts';
 import { departedStore } from '../../../host/fence-departed.ts';
 import { privateGuardLookedAtNow, privateGuardOf } from '../../../host/fence-guard.ts';
@@ -42,6 +42,77 @@ const place = (
   path = `state/ferrets/sessions/s${inode}/environment.json`,
 ): IndexedPlace => ({ key: `1:${inode}`, device: 1n, inode, birthNs, path: `${home}/${path}` });
 
+test('25 atomic private-file rewrites leave bounded history and bounded writes', async () => {
+  const w = await world();
+  let writes = 0,
+    largest = 0;
+  const disk: HostFs = {
+    ...w.fs,
+    writeAtomic: async (path, text, mode) => {
+      writes += 1;
+      largest = Math.max(largest, Buffer.byteLength(text));
+      await w.fs.writeAtomic(path, text, mode);
+    },
+  };
+  const store = departedStore(disk, w.home);
+  const file = `${w.source}/environment.json`;
+  const current = async (): Promise<IndexedPlace> => {
+    const id = await w.fs.identity(file);
+    if (id === undefined) throw new Error('missing fixture');
+    return { ...id, key: identityKey(id), path: file };
+  };
+  for (let at = 0; at <= 25; at += 1) {
+    await w.fs.writeAtomic(file, `FAKE-rewrite-${at}`, 0o600);
+    expect((await store.hold([await current()], declarations)).departed.size).toBe(0);
+  }
+  const restarted = await departedStore(
+    nodeFs(() => 'restart'),
+    w.home,
+  ).hold([], declarations);
+  expect(restarted.departed.size).toBe(1);
+  expect(restarted.closed.size).toBe(0);
+  expect((await readdir(`${w.home}/state/kernel`)).length).toBeLessThan(5);
+  expect((await readdir(`${w.home}/state/kernel/fence-departed`)).length).toBeLessThanOrEqual(2);
+  expect(writes).toBeLessThan(60);
+  expect(largest).toBeLessThan(16 * 1024);
+});
+
+test('overflow retains every moved identity and serves public agent-home files across restart', async () => {
+  const w = await world();
+  const sources = [w.source, `${w.source}-two`, `${w.source}-three`];
+  for (const source of sources.slice(1)) {
+    await mkdir(source, { mode: 0o700 });
+    await writeFile(`${source}/environment.json`, 'FAKE-private-overflow', { mode: 0o600 });
+  }
+  const id = await w.fs.identity(`${w.source}/environment.json`);
+  if (id === undefined) throw new Error('missing fixture');
+  const rows = Array.from({ length: 65_536 }, (_, at) => [
+    String(id.device),
+    String(1_000_000_000_000n + BigInt(at)),
+    '1',
+    `state/old/p${at}`,
+  ]);
+  await mkdir(`${w.home}/state/kernel`, { mode: 0o700 });
+  await writeFile(w.ledger, JSON.stringify({ format: 1, places: rows, closed: [] }), { mode: 0o600 });
+  expect(await w.read(w.make())).toBe('FAKE-public');
+  for (const [at, source] of sources.entries()) {
+    await rename(source, `${w.base}/moved-${at}`);
+    await expect(w.read(w.make(), `moved-${at}/environment.json`)).rejects.toBeInstanceOf(RootError);
+  }
+  await privateGuardLookedAtNow(w.fs, w.home, w.base, declarations, 5000);
+  for (let at = 0; at < sources.length; at += 1)
+    await expect(w.read(w.make(), `moved-${at}/environment.json`)).rejects.toBeInstanceOf(RootError);
+  expect(await w.read(w.make())).toBe('FAKE-public');
+  const disk = nodeFs(() => 'restart');
+  for (let at = 0; at < sources.length; at += 1)
+    await expect(w.read(w.make(disk), `moved-${at}/environment.json`)).rejects.toBeInstanceOf(RootError);
+  expect(await w.read(w.make(disk))).toBe('FAKE-public');
+  const history = await departedStore(disk, w.home).hold([], declarations);
+  expect(history.departed.size).toBeGreaterThan(65_536);
+  expect(history.departed.has(identityKey(id))).toBe(true);
+  expect(history.closed.size).toBe(0);
+});
+
 test('ledger persists identities and relative paths only, in a 0600 file and 0700 folder', async () => {
   const w = await world(),
     store = departedStore(w.fs, w.home),
@@ -67,6 +138,76 @@ test('restart directly after a move retains the identities recorded while they w
   await w.read(w.make());
   await rename(w.source, `${w.base}/moved`);
   await expect(w.read(w.make(nodeFs(() => 'restart')), 'moved/environment.json')).rejects.toBeInstanceOf(RootError);
+});
+
+test('an unlink proof removes a checkpoint identity durably without rewriting the checkpoint', async () => {
+  const w = await world();
+  const file = `${w.source}/environment.json`;
+  const id = await w.fs.identity(file);
+  if (id === undefined) throw new Error('missing fixture');
+  const row: IndexedPlace = { ...id, key: identityKey(id), path: file };
+  await mkdir(`${w.home}/state/kernel`, { mode: 0o700 });
+  const checkpoint = JSON.stringify({
+    format: 1,
+    places: [
+      [String(id.device), String(id.inode), String(id.birthNs ?? 0n), 'state/ferrets/sessions/s1/environment.json'],
+    ],
+    closed: [],
+  });
+  await writeFile(w.ledger, checkpoint, { mode: 0o600 });
+  const store = departedStore(w.fs, w.home);
+  await store.hold([row], declarations);
+  await rm(file);
+  expect((await store.hold([], declarations)).departed.has(row.key)).toBe(false);
+  expect(
+    (
+      await departedStore(
+        nodeFs(() => 'restart'),
+        w.home,
+      ).hold([], declarations)
+    ).departed.has(row.key),
+  ).toBe(false);
+  expect(await readFile(w.ledger, 'utf8')).toBe(checkpoint);
+  const names = await readdir(`${w.home}/state/kernel/fence-departed`);
+  expect(names.length).toBe(1);
+  expect((await w.fs.identity(`${w.home}/state/kernel/fence-departed/${names[0]}`))?.mode).toBe(0o600);
+});
+
+test('a corrupt shard fails closed after restart and never echoes its contents', async () => {
+  const w = await world();
+  await w.read(w.make());
+  await rename(w.source, `${w.source}-renamed`);
+  await privateGuardLookedAtNow(w.fs, w.home, w.base, declarations, 5000);
+  const names = await readdir(`${w.home}/state/kernel/fence-departed`);
+  expect(names.length).toBeGreaterThan(0);
+  await writeFile(`${w.home}/state/kernel/fence-departed/${names[0]}`, 'FAKE-corrupt-shard');
+  const restarted = nodeFs(() => 'restart');
+  await expect(departedStore(restarted, w.home).hold([], declarations)).rejects.toThrow(
+    'state/kernel/fence-departed.json',
+  );
+  await expect(w.read(w.make(restarted))).rejects.toBeInstanceOf(RootError);
+  expect((await w.fs.identity(`${w.home}/state/kernel/fence-departed`))?.mode).toBe(0o700);
+});
+
+test('removing a private declaration cannot declassify its live identity or its moved name', async () => {
+  const w = await world();
+  await w.read(w.make());
+  await privateGuardLookedAtNow(w.fs, w.home, w.base, [], 5000);
+  const id = await w.fs.identity(`${w.source}/environment.json`);
+  if (id === undefined) throw new Error('missing fixture');
+  expect((await privateGuardOf(w.fs, w.home, w.base, [], 5000)).holds?.(id)).toBe(true);
+  await rename(w.source, `${w.base}/moved`);
+  await expect(w.read(w.make(w.fs, []), 'moved/environment.json')).rejects.toBeInstanceOf(RootError);
+  await expect(
+    w.read(
+      w.make(
+        nodeFs(() => 'restart'),
+        [],
+      ),
+      'moved/environment.json',
+    ),
+  ).rejects.toBeInstanceOf(RootError);
+  expect(await w.read(w.make(w.fs, []))).toBe('FAKE-public');
 });
 
 test('a member parent replaced around the same private file keeps the file private', async () => {
@@ -190,8 +331,11 @@ test('a kernel root deletion shrinks the persisted identity history', async () =
   const identity = await w.fs.identity(at.value);
   if (identity === undefined) throw new Error('missing fixture');
   await root.remove(at.value);
-  const saved = JSON.parse(await readFile(w.ledger, 'utf8')) as { places: string[][] };
-  expect(saved.places.some(row => row[0] === String(identity.device) && row[1] === String(identity.inode))).toBe(false);
+  const saved = await departedStore(
+    nodeFs(() => 'restart'),
+    w.home,
+  ).hold([], declarations);
+  expect(saved.departed.has(identityKey(identity))).toBe(false);
 });
 
 for (const contents of [
@@ -223,21 +367,6 @@ test('an unreadable ledger and an unwritable ledger both refuse openings', async
     };
     await expect(w.read(w.make(fs))).rejects.toBeInstanceOf(RootError);
   }
-});
-
-test('live places do not spend the departed budget; overflow closes the oldest departed device across restart', async () => {
-  const w = await world(),
-    store = departedStore(w.fs, w.home);
-  const rows = Array.from({ length: 65_536 }, (_, at) => place(w.home, BigInt(at + 1)));
-  const overflow: IndexedPlace = { ...place(w.home, 70_000n), device: 2n, key: '2:70000' };
-  expect((await store.hold([...rows, overflow], declarations)).closed.size).toBe(0);
-  expect((await store.hold([], declarations)).closed.has(1n)).toBe(true);
-  const after = await departedStore(
-    nodeFs(() => 'restart'),
-    w.home,
-  ).hold([], declarations);
-  expect(after.departed.size).toBe(65_536);
-  expect(after.closed.has(1n)).toBe(true);
 });
 
 test('overflow announces its ledger once per transition through the existing truncation watcher', async () => {

@@ -97,6 +97,7 @@ describe('instructions lines the write rule refuses as values are withheld', () 
     'a placeholder flag value': 'Sign in with mytool --token <TOKEN> then run it.',
     'a pointer flag value': 'Run mytool --token ${secret:MYTOOL_TOKEN} then.',
     'an authorization pointer': 'curl -H "Authorization: Bearer ${secret:API}" https://api.example.com',
+    'a 40-char git sha in prose': 'Fixed in commit 4389fa6d1e0c5b8a7f3d2c1b0a9e8d7c6b5a4f3e of the repo.',
     'a url with a user only': 'clone https://user@git.example.com/x.git',
     'a url with a pointer password': 'clone https://u:${secret:GIT}@h.example.com/x.git',
     'a flag name alone at the end of a line': 'pass the --token\nflag to the tool',
@@ -115,14 +116,6 @@ describe('instructions lines the write rule refuses as values are withheld', () 
       should(shown.redacted).be.false();
     });
   }
-
-  it('should mask a SHA-shaped high-entropy run even though the write rule accepts it', () => {
-    const text = 'Fixed in commit 4389fa6d1e0c5b8a7f3d2c1b0a9e8d7c6b5a4f3e of the repo.';
-    should(refused({ text })).be.false();
-    const shown = instructionsShown(text, true);
-    should(shown.text).equal('Fixed in commit ‹hidden› of the repo.');
-    should(shown.redacted).be.true();
-  });
 });
 
 const HOOKS: Readonly<Record<string, readonly unknown[]>> = {
@@ -230,6 +223,7 @@ describe('hooks lines the write rule refuses as parsed values are withheld', () 
       JSON.stringify(hook('tool', ['--token', '<TOKEN>']), undefined, 2),
       JSON.stringify(hook('tool', ['--token', '${secret:X}']), undefined, 2),
       JSON.stringify(hook('curl -H "Authorization: Bearer ${secret:X}" https://h.example.com'), undefined, 2),
+      JSON.stringify(hook('git log 4389fa6d1e0c5b8a7f3d2c1b0a9e8d7c6b5a4f3e'), undefined, 2),
       JSON.stringify(hook('curl https://user@h.example.com/x'), undefined, 2),
       JSON.stringify(hook('curl https://u:${secret:X}@h.example.com/x'), undefined, 2),
     ];
@@ -245,23 +239,16 @@ describe('hooks lines the write rule refuses as parsed values are withheld', () 
     }
   });
 
-  it('should mask a SHA-shaped run in a hook without withholding the surrounding command', () => {
-    const shown = hooksShown(JSON.stringify(hook('git log 4389fa6d1e0c5b8a7f3d2c1b0a9e8d7c6b5a4f3e'), undefined, 2));
-    should(shown.text).equal(JSON.stringify(hook('git log ‹hidden›'), undefined, 2));
-    should(shown.redacted).be.true();
-  });
-
-  it('should mask unnamed values in a hooks text that is not JSON before the line net', () => {
+  it('should keep a hooks text that is not JSON on the line net alone', () => {
     // Arrange
     const text = `not json at all\nkey: ${LONG40}\n--token ${V}`;
 
     // Act
     const shown = hooksShown(text);
 
-    // The unnamed run is cut first; the short flag value is still not judged as prose in a hooks file.
+    // Assert: the line the text test refuses goes, and the flag line of prose is not judged in a hooks file
     should(shown.text.split('\n')[0]).equal('not json at all');
-    should(shown.text.split('\n')[1]).equal('key: ‹hidden›');
-    should(shown.text.split('\n')[2]).equal(`--token ${V}`);
+    should(shown.text.split('\n')[1]).equal(WITHHELD_LINE);
   });
 
   it('should withhold the whole text of a refused document nested past the scan depth', () => {

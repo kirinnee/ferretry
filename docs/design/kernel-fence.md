@@ -26,21 +26,29 @@ ancestor identity proved again; the deletion still uses the original root guard 
 
 ## Departed identities
 
-The bounded ledger is `state/kernel/fence-departed.json`: an atomically replaced, flushed `0600` file in a `0700`
-directory. It records device, inode, birth time and old home-relative paths, never file contents. Live private
+The ledger uses `state/kernel/fence-departed.json` as its immutable checkpoint and exact per-identity rows under
+`state/kernel/fence-departed/`: atomically replaced, flushed `0600` files in `0700` directories. It records device,
+inode, birth time and old home-relative paths, never file contents. Live private
 identities are recorded too, before an index observation succeeds, so a restart immediately after a move cannot
 forget a formerly private object. Losing the old name is never proof that the object was deleted.
 
 A rebuild preserves vanished identities. They leave the departed lookup only when re-declared within the same
-collection, when a known different birth time proves inode reuse, or when the kernel deletes the identified object.
+collection, when a known different birth time proves inode reuse, when the kernel deletes the identified object,
+or when `fstat` of a retained descriptor proves its link count is zero. An absent old path alone is never such proof:
+the object may have moved outside the home. At most 4,096 descriptors are retained as unlink witnesses, without
+reading file bytes. Eviction or an unavailable witness preserves the identity conservatively.
 Removing a hard link while other links remain does not forget the object. A departed identity cannot be exempted
 merely because it now lies inside the reading root's own declared subtree.
 
-The departed lookup holds at most 65,536 identities. Its oldest excess entry becomes a stronger, persisted device
-refusal. The on-disk history includes live identities as well: at most 262,144 total entries, within a 64 MiB read/write
-bound. This separate live allowance keeps a fully populated declared collection from spending the departed budget.
-Total-history overflow closes the new identity's device. The existing truncation watcher names the ledger once per
-transition. Closed devices persist across restarts; there is no automatic clearing or compaction command in this change.
+The first observation writes one checkpoint within 262,144 rows / 64 MiB, avoiding per-row cold-start fsyncs.
+Each later changed identity updates only its shard: at most 64 exact rows of 16 KiB each, plus bounded JSON overhead
+(1,064,960 bytes per shard). A proven-gone row is removed. Ordinary atomic
+rewrites with witnesses therefore do not accumulate departed rows or rewrite the full history. Real departures and
+identities without a deletion proof remain exact: there is no cardinality cap and no new device-wide overflow
+refusal. Disk and startup-memory use can grow by one row per retained identity (at most one new shard file, plus filesystem allocation
+overhead). Unlinks while the daemon is stopped, or after witness eviction, may retain stale rows. The checkpoint
+is read within its old 262,144-row / 64 MiB bounds; deleting one of its entries writes an inode-only removal override. Existing
+checkpoint device refusals remain because their discarded identities cannot be reconstructed.
 Corrupt, unreadable or unwritable history refuses openings and guarded members. Its diagnostic names the ledger,
 without echoing bytes; unrelated state-port reads do not depend on it.
 
@@ -49,7 +57,10 @@ without echoing bytes; unrelated state-port reads do not depend on it.
 Copies have new inodes. Outbound session file text/base64 and Runtimes' component text/settings additionally mask
 unnamed base64, URL-safe base64 and hex runs of at least 32 characters with at least 3.5 bits of entropy per character.
 Binary media with such a run is withheld. Named-key rules and known-value redaction still apply. Long ordinary
-identifiers, paths and hashes can match this deliberately conservative read heuristic.
+identifiers and paths can match this deliberately conservative read heuristic. Exact 40/64-character hexadecimal
+Git object ids are exempt from the unnamed heuristic; named-key and known-value masks still apply to them. A copied
+unknown hexadecimal credential of those lengths can therefore escape the unnamed heuristic. Component text applies
+the unnamed scan after the write-rule line net, preserving the existing line-withholding and placeholder behavior.
 
 Copies remain identity-public in media, attachments, downloads, agent homes, fleet assets and owner roots. Session
 file bodies (including media and owner work folders) and component text/settings pass through the outbound masks.
