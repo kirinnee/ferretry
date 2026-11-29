@@ -50,8 +50,8 @@ includes worktrees made by hand, in `/tmp`, or next to the project — wherever 
 A worktree Ferretry did not make already **appears on the Projects page** as **not tracked**: the list is Git's, so
 nothing has to be adopted for it to show. **Adopt in place** (`fy worktree adopt <path>`, or the button on the row)
 records it without moving anything: Ferretry writes a registry row and an ownership marker inside the
-worktree's own git directory, and nothing else on disk changes. Adopting is what makes a hand-made worktree listable,
-movable and removable by the same checks as a Ferretry-made one.
+worktree's own git directory, and nothing else on disk changes. Adopting is what makes a hand-made worktree tracked,
+so it can be moved and removed by the same checks as a Ferretry-made one.
 
 Two different things can stop an adoption, and they look different:
 
@@ -93,8 +93,9 @@ A move that is interrupted never copies or deletes files. The daemon records its
 checkout, so if Git renamed the folder and then failed or the daemon stopped, the intent stays. The next read of the
 project's list (before it makes offers) settles it for an authorized checkout: it proves the moved folder is the same
 checkout, repairs Git's back-pointer if needed and re-records the row, or clears the intent if nothing moved. If it
-cannot prove that, the row says "This move needs repair; all files are kept" and offers no move button; running
-the `git worktree repair` command the row names, then reading the list again, settles it.
+cannot prove that, the row says "This move needs repair; all files are kept" and offers no move button. Running
+the `git worktree repair` command the row names and reading the list again settles it only when the proof then
+holds: recovery still refuses a changed checkout identity or ownership marker, and a source path that is occupied.
 
 ## What cleanup removes, and what it refuses
 
