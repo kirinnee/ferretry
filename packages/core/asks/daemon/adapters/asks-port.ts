@@ -29,6 +29,7 @@ import { askedTaskAsks, taskAskReference } from '../lib/protocol/agenda-task-ask
 import { askForKind } from '../lib/protocol/agenda-task.ts';
 import {
   MACHINE_AGENDA_ID,
+  MAX_AGENDA_TITLE_LENGTH,
   type AgendaItem,
   type AgendaResponse,
   type AgendaSnapshot,
@@ -285,7 +286,8 @@ export function asksPort(
     | 'raisedObligation'
     | 'raisedObligations'
     | 'cardAsk'
-  >,
+  > &
+    Partial<Pick<AgendaService, 'missing'>>,
   boards: AskBoards,
   sources: (key: SourceKey) => AskSourceSpec | 'unavailable',
   tell?: NonNullable<AsksApi['tell']>,
@@ -377,10 +379,21 @@ export function asksPort(
     snapshots: async (filter = {}) => {
       if (filter.ferret !== undefined) {
         const listed = await agenda.list(filter.ferret);
-        if (!listed.ok) throw new AskOwnerActionError(listed.error.code, listed.error.message);
+        if (!listed.ok) {
+          if (listed.error.code === 'not-found' && (await agenda.missing?.(filter.ferret)) === true)
+            throw new AskOwnerActionError('owner-removed', listed.error.message);
+          throw new AskOwnerActionError(listed.error.code, listed.error.message);
+        }
         return [listed.value];
       }
-      return await everyBoard((_ferret, board) => [board]);
+      if (filter.complete !== true) return await everyBoard((_ferret, board) => [board]);
+      const out: AgendaSnapshot[] = [];
+      for (const ferret of await boards.ferrets()) {
+        const listed = await agenda.list(ferret, PORT_ACTOR);
+        if (listed.ok) out.push(listed.value);
+        else throw new AskOwnerActionError(listed.error.code, listed.error.message);
+      }
+      return out;
     },
     ownerAction: async input => {
       const action = AskOwnerActionSchema.parse(input);
@@ -409,7 +422,7 @@ export function asksPort(
     notify: async notice => await raises.run(() => raise({ ...notice, kind: 'notice' }, true)),
     standing: async notice =>
       await raises.run(async () => {
-        const parsed = AskDraftSchema.parse({ ...notice, kind: 'notice' });
+        const parsed = AskDraftSchema.parse({ ...notice, kind: notice.kind === 'task' ? 'task' : 'notice' });
         const ferret = boardOf(parsed);
         checkSource(parsed);
         const sourceRef = standingOf(parsed.source, parsed.entry);
@@ -423,10 +436,14 @@ export function asksPort(
             subject: parsed.subject,
             why: parsed.why,
             howToResolve: parsed.howToResolve ?? parsed.why,
-            kind: 'info',
+            kind: parsed.kind === 'task' ? 'task' : 'info',
+            ...(parsed.kind === 'task'
+              ? { title: parsed.subject.replace(/\s+/gu, ' ').slice(0, MAX_AGENDA_TITLE_LENGTH) }
+              : {}),
             ...(parsed.context === undefined ? {} : { context: parsed.context }),
-            notice: true as const,
-            ...(parsed.blocking === true ? { ping: true as const } : {}),
+            ...(parsed.kind === 'task'
+              ? { ...(parsed.blocking === true ? { blockingNow: true as const } : {}) }
+              : { notice: true as const, ...(parsed.blocking === true ? { ping: true as const } : {}) }),
           },
           PORT_ACTOR,
         );

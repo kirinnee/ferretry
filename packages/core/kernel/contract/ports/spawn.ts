@@ -3,12 +3,20 @@ import type { ChildEnvironment, FencedPath } from '../bound.ts';
 import type { FerretId } from '../ids.ts';
 import type { PinnedWorkingDirectory } from '../pinned.ts';
 
+/** Separately authorized Git metadata, held by this plugin's roots for this read. */
+export interface GitReadMetadata {
+  readonly gitDirectory: PinnedWorkingDirectory;
+  readonly commonDirectory: PinnedWorkingDirectory;
+}
+
 export interface SpawnOptions {
   /**
    * A fenced folder, or a directory held open by `RootHandle.pin` (`policyCwd`): the child starts INSIDE the held
    * object, installed for the instant of the spawn. A pin this plugin's roots did not mint is refused.
    */
   readonly cwd?: FencedPath | PinnedWorkingDirectory;
+  /** Exact external Git metadata only: both live pins are rechecked by native path and device/inode at use. */
+  readonly gitMetadata?: GitReadMetadata;
   /**
    * Plain values the half owns, or a Vault {@link ChildEnvironment} (secrets resolved for this child). A handle is
    * opened inside the kernel's adapter at exec time; its values never pass through the plugin (lead decision 9).

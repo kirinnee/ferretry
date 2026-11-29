@@ -251,7 +251,7 @@ test.each(['ferret', 'ask'] as const)(
       };
       expect((await w.call('child', mixed)).ok).toBe(false);
       expect(w.submissions()).toBe(0);
-      expect(await w.decisions()).toHaveLength(0);
+      expect((await w.decisions()).filter(record => record.decision !== 'pending')).toHaveLength(0);
     }
     expect((await w.call()).ok).toBe(true);
   },

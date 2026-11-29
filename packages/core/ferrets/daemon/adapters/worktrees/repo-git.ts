@@ -106,6 +106,7 @@ export class GitRepoWorktreeRows {
           const result = await this.runner.run({
             ...invocation,
             cwd: checkout.cwd,
+            gitMetadata: checkout.gitMetadata,
             signal,
             args: [`--git-dir=${checkout.gitDirectory}`, '--work-tree=.', ...invocation.args],
           });

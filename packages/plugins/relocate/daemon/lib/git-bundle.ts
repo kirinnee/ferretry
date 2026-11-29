@@ -247,6 +247,7 @@ export function kernelWorkingTree(kernel: Pick<KernelPorts, 'roots' | 'spawn' | 
           '--no-renames',
           '--no-ext-diff',
           '--no-textconv',
+          '--ignore-submodules=all',
           head,
           '--',
           ...paths,
