@@ -1,13 +1,6 @@
 /**
- * Who uses what in a machine's account model: the one reading of "used by" that the catalogue shows
- * and every change refuses or warns with (K1, K7, P6, E20, E21), so a list and the refusal of a delete
- * can never count differently.
- *
- * Below the usage helpers are the catalogue's projections — what the machine, component, profile and
- * runtime reads answer — so the layering module decides what a stack IS and this only says it in the
- * product's words (§4.2).
- *
- * Pure.
+ * Pure catalog projections and usage counts (K1, K7, P6, E20, E21): every view and deletion warning share one model.
+ * Layering owns stack composition; this module expresses the machine, component, profile and runtime views (§4.2).
  */
 import {
   type AccountModel,
@@ -41,7 +34,13 @@ import {
 } from '../account/layering.ts';
 import { componentPartialSupport, describePartialSupport, runtimeKitRefusal } from '../account/adapt.ts';
 import { freeName } from '../account/import.ts';
-import { findFlagSecrets, looksSecret, rawTextHoldsSecret, SECRET_TOKEN_SOURCE } from '@ferretry/std/credential-words';
+import {
+  findFlagSecrets,
+  looksSecret,
+  rawTextHoldsSecret,
+  SECRET_TOKEN_SOURCE,
+  unnamedSecretRanges,
+} from '@ferretry/std/credential-words';
 import { hooksDocumentRefusedLines } from './hooks-document-net.ts';
 import { displayNameOf, supportedKinds } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
@@ -882,10 +881,7 @@ function withCuts(text: string, cuts: readonly (readonly [number, number])[]): s
   return out + text.slice(open?.[1] ?? from);
 }
 
-/**
- * A component's text with every secret-looking value replaced by {@link HIDDEN_TEXT}. `isSecret` is the rule for
- * a value beside its name (the fleet's `looksSecret` unless a caller needs a stricter one).
- */
+/** Cuts named values from outbound component text; isSecret chooses the named-value rule. */
 function redactText(
   text: string,
   isSecret: (name: string, value: string) => boolean = looksSecret,
@@ -991,11 +987,18 @@ function lastWordOf(line: string): string {
   return line.slice(start, end);
 }
 
-/** A component's text as the views show it: cut by {@link redactText}, then netted line by line. */
+/** Only component text exempts Git object ids; work, media and settings still mask hexadecimal credentials. */
 function shownComponentText(text: string, mode: TextMode): { readonly text: string; readonly redacted: boolean } {
   const cut = redactText(text);
   const netted = netTextLines(cut.text, mode);
-  return { text: netted.text, redacted: cut.redacted || netted.withheld };
+  const unnamed = unnamedSecretRanges(netted.text).filter(
+    ({ start, end }) => !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/iu.test(netted.text.slice(start, end)),
+  );
+  const cuts = unnamed.map(({ start, end }) => [start, end] as const);
+  return {
+    text: withCuts(netted.text, cuts),
+    redacted: cut.redacted || netted.withheld || unnamed.length > 0,
+  };
 }
 
 const isTable = (value: unknown): value is Readonly<Record<string, unknown>> =>
@@ -1026,7 +1029,9 @@ const settingsValueText = (value: unknown): string => (typeof value === 'string'
 function settingsEntries(settings: SettingsObject): SettingsEntry[] {
   return flattenSettings(settings).map(([key, value]) => {
     const text = settingsValueText(value);
-    return looksSecret(key, text) || valueWithheld(key, value) ? { key, hidden: true as const } : { key, value: text };
+    return looksSecret(key, text) || valueWithheld(key, value) || unnamedSecretRanges(text).length > 0
+      ? { key, hidden: true as const }
+      : { key, value: text };
   });
 }
 

@@ -378,6 +378,16 @@ describe('componentCatalog', () => {
     should(component('settings/cx-settings', facts).content).be.undefined();
   });
 
+  it('masks unnamed 40/64-hex credentials in settings while component text keeps Git ids', () => {
+    for (const fake of ['4389fa6d1e0c5b8a7f3d2c1b0a9e8d7c6b5a4f3e', '0123456789abcdef'.repeat(4)]) {
+      should(
+        component('settings/cl-settings', {
+          settingsBodies: { 'cl-settings': { arbitrary: fake } },
+        }).content,
+      ).eql({ form: 'entries', entries: [{ key: 'arbitrary', hidden: true }] });
+    }
+  });
+
   it('should carry instructions and hooks as text and no content for the other kinds', () => {
     // Arrange
     const facts: Partial<CatalogFacts> = {

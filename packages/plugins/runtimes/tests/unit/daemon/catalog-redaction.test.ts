@@ -12,6 +12,20 @@ import { s25Shapes } from '../../support/s25-shapes.ts';
 import { HIDDEN, shownFor } from './redact-support.ts';
 
 describe('component text redaction', () => {
+  it('keeps Git SHA-1/SHA-256 ids readable, while a credential name still masks the same value', () => {
+    for (const oid of ['4389fa6d1e0c5b8a7f3d2c1b0a9e8d7c6b5a4f3e', '0123456789abcdef'.repeat(4)]) {
+      should(shownFor(`commit ${oid}`)).eql({ text: `commit ${oid}`, redacted: false });
+      should(shownFor(`password=${oid}`).text).not.containEql(oid);
+    }
+  });
+
+  it('SEC-PF2 hides copied unnamed random-looking runs without a provider prefix or credential name', () => {
+    const fake = '0123456789abcdefABCDEF9876543210azQWERTYuiopASDFGHjklZXCVBNm';
+    should(shownFor(`copied file:\n${fake}\npublic note`)).eql({
+      text: `copied file:\n${HIDDEN}\npublic note`,
+      redacted: true,
+    });
+  });
   describe('a value beside its name on one line', () => {
     it.each([
       ['password = hunter2-fake-value', `password = ${HIDDEN}`],

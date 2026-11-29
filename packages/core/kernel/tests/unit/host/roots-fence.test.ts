@@ -62,12 +62,12 @@ async function outcome(read: () => Promise<Uint8Array | string>): Promise<string
 }
 
 /** The test seam: a disk that runs `between` once, AFTER the check and just before the open it guards. */
-function swapInsideWindow(between: () => Promise<void>): HostFs {
+function swapInsideWindow(target: string, between: () => Promise<void>): HostFs {
   let armed = true;
   return {
     ...fs,
     openRead: async path => {
-      if (armed) {
+      if (armed && path === target) {
         armed = false;
         await between();
       }
@@ -132,7 +132,7 @@ describe('S41 the opened descriptor is re-checked', () => {
     test(`S41 ${kind}: the file swapped for a link to the home INSIDE the window is refused as changed`, async () => {
       const { home, work } = await layout();
       await writeFile(`${work}/swap.txt`, 'ordinary');
-      const disk = swapInsideWindow(async () => {
+      const disk = swapInsideWindow(`${work}/swap.txt`, async () => {
         await rm(`${work}/swap.txt`);
         await symlink(`${home}/state/vault/vault.key`, `${work}/swap.txt`);
       });
@@ -147,7 +147,7 @@ describe('S41 the opened descriptor is re-checked', () => {
     await mkdir(`${downloads}/skill`, { recursive: true });
     await writeFile(`${downloads}/skill/SKILL.md`, '# skill');
     await mkdir(`${home}/state/skills/agent-homes/f1`, { recursive: true });
-    const disk = swapInsideWindow(async () => {
+    const disk = swapInsideWindow(`${downloads}/skill/SKILL.md`, async () => {
       await rm(`${downloads}/skill/SKILL.md`);
       await symlink(`${home}/state/vault/vault.key`, `${downloads}/skill/SKILL.md`);
     });

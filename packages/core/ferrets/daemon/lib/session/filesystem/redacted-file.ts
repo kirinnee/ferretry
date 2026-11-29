@@ -1,5 +1,6 @@
 import type { RedactionScope } from '@ferretry/kernel/contract';
 import { MIN_SECRET_VALUE_LENGTH } from '@ferretry/std/secret-reference';
+import { unnamedSecretRanges } from '@ferretry/std/credential-words';
 
 /**
  * A FILE AS IT LEAVES THE DAEMON, with every secret the read's scope knows masked.
@@ -66,6 +67,7 @@ function coverage(text: string, scope: RedactionScope): boolean[] {
       );
     }
   });
+  for (const { start, end } of unnamedSecretRanges(text)) row.fill(true, start, end);
   return row;
 }
 
@@ -121,6 +123,7 @@ export function redactedFileBase64(
  * masked and nothing is returned but the answer: it is what an agent refusal rests on.
  */
 export function fileHoldsValue(bytes: Uint8Array, scope: RedactionScope, minimumValueLength = 0): boolean {
+  if (unnamedSecretRanges(Buffer.from(bytes).toString('latin1')).length > 0) return true;
   if (scope.holdsEncodedValue !== undefined) return scope.holdsEncodedValue(bytes, minimumValueLength);
   const buffer = Buffer.from(bytes);
   return (
@@ -132,11 +135,13 @@ export function fileHoldsValue(bytes: Uint8Array, scope: RedactionScope, minimum
 
 /** No encoding guess: scan both UTF-16 byte orders, including values embedded at an odd byte offset in media. */
 function wideHoldsValue(bytes: Uint8Array, scope: RedactionScope, minimumValueLength = 0): boolean {
-  if (scope.holdsEncodedValue !== undefined) return scope.holdsEncodedValue(bytes, minimumValueLength, true);
+  if (scope.holdsEncodedValue?.(bytes, minimumValueLength, true)) return true;
   for (const encoding of ['utf-16le', 'utf-16be']) {
     for (const offset of [0, 1]) {
+      const text = new TextDecoder(encoding, { ignoreBOM: true }).decode(bytes.subarray(offset));
       if (
-        covers(new TextDecoder(encoding, { ignoreBOM: true }).decode(bytes.subarray(offset)), scope, minimumValueLength)
+        unnamedSecretRanges(text).length > 0 ||
+        (scope.holdsEncodedValue === undefined && covers(text, scope, minimumValueLength))
       )
         return true;
     }

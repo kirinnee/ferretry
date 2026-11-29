@@ -85,6 +85,12 @@ function fixture(
 const bytesOf = (response: ApiResponse): Uint8Array => response.bytes ?? new Uint8Array();
 
 describe('the media byte route: the bytes and how they leave', () => {
+  it('refuses raw media containing an unnamed copied 40-hex credential with an empty vault', async () => {
+    const fake = '4389fa6d1e0c5b8a7f3d2c1b0a9e8d7c6b5a4f3e';
+    const { ask } = fixture([['clip.mp4', file(Buffer.from(`copied ${fake}`))]]);
+    const error = await refusalOf(ask({ name: 'clip.mp4' }));
+    should(error).eql({ status: 403, code: 'holds_secret' });
+  });
   it('should answer a small file whole with 200, its type and no sniffing', async () => {
     // Arrange
     const clip = patterned(2_000);

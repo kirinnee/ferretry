@@ -161,7 +161,7 @@ import {
   workersFor,
 } from './permissions.ts';
 import type { HostStatePort, PrivatePin } from './state/state-port.ts';
-import { type PinReport, pinCreated, touchesPrivate } from './fence-guard.ts';
+import { type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
 import { openHome, probeHome } from './home.ts';
 import { composePrivateFiles, privacyRefusals } from '../manifest/privacy.ts';
 import { ensureInternalRootBases, ensureWorktreesBase, ownFolderSpellings, rootsPortFor } from './roots.ts';
@@ -1756,6 +1756,7 @@ async function bootLocked(
         // atomic renames, so at worst a stray temp file).
         trace.push('stop:lock');
         stopLoopHealth();
+        await settlePrivateSaves(adapters.fs);
         await lease.release();
       }
     })();

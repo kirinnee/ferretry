@@ -48,6 +48,9 @@ import {
   HARD_LINK_ROOTS,
   hardLinkAllowed,
   hopsThroughFence,
+  forgetPrivateRemoved,
+  reportPrivateFailure,
+  type Opening,
   pinCreatedAt,
   type PinReport,
   type PrivateGuard,
@@ -280,55 +283,92 @@ interface CheckedBase {
 }
 
 interface PrivateCheck {
+  /** Another operation through a retained pin starts with a fresh private snapshot. Walks are never kept clear. */
+  readonly refresh: () => void;
+  readonly removed: (identity: FileIdentity) => Promise<void>;
   readonly held: (real: string) => Promise<boolean>;
+  readonly heldParent: (real: string) => Promise<boolean>;
   /** Whether an entry already looked at (its identity in hand) is one of them: no path is walked. */
-  readonly heldIdentity: (identity: { readonly device: bigint; readonly inode: bigint }) => Promise<boolean>;
+  readonly heldIdentity: (identity: Pick<FileIdentity, 'device' | 'inode' | 'birthNs'>) => Promise<boolean>;
 }
 
 /** The guard of an internal root at `real`: the places are looked at once per base check, and a doubt refuses. */
-function privateCheckOf(fs: HostFs, home: string, real: string, privateFiles: PrivatePlaces): PrivateCheck {
+function privateCheckOf(
+  fs: HostFs,
+  home: string,
+  real: string,
+  privateFiles: PrivatePlaces,
+  baseIdentity: FileIdentity,
+): PrivateCheck {
   let guard: Promise<PrivateGuard> | undefined;
+  let opening: Promise<Opening> | undefined;
+  const openingOf = async (): Promise<Opening> => {
+    const fence = await fenceOf(fs, home, privateFiles.files, privateFiles.recheckMs, privateFiles.watch);
+    if (!within(fence.real, real)) throw new Error('the opening escaped the state home');
+    const paths: string[] = [];
+    for (let current = real; ; current = dirname(current)) {
+      paths.push(current);
+      if (current === fence.real) break;
+    }
+    const ancestors = new Map<string, FileIdentity>();
+    await Promise.all(
+      paths.map(async path => {
+        const entry = await fs.identity(path);
+        if (entry?.kind !== 'directory') throw new Error('the opening cannot be identified');
+        ancestors.set(path, entry);
+      }),
+    );
+    if (!same(baseIdentity, ancestors.get(real))) throw new Error('the opening changed');
+    ancestors.set(real, baseIdentity);
+    return { fence, ancestors };
+  };
   // One place for the doubt: a guard that cannot be built, or a place that cannot be looked at, answers "held".
   const answer = async (ask: (kept: PrivateGuard) => Promise<boolean> | boolean): Promise<boolean> => {
     try {
       guard ??= privateGuardOf(fs, home, real, privateFiles.files, privateFiles.recheckMs, privateFiles.watch);
-      return await ask(await guard);
-    } catch {
+      const kept = await guard;
+      return await ask(kept);
+    } catch (error) {
+      reportPrivateFailure(privateFiles.report, error);
       return true;
     }
   };
-  // File hits are confirmed NOW to reject inode reuse. A kept private FOLDER stays held by identity even after a move;
-  // a changed clear folder forces a look even when the kept snapshot does not yet know its new identity.
-  const now = async (): Promise<PrivateGuard> =>
-    await privateGuardLookedAtNow(fs, home, real, privateFiles.files, privateFiles.recheckMs, privateFiles.watch);
+  // A folder newer than the index observation forces a fresh look. This is index freshness, never clear-walk memory.
+  const now = (): Promise<PrivateGuard> =>
+    (guard = privateGuardLookedAtNow(fs, home, real, privateFiles.files, privateFiles.recheckMs, privateFiles.watch));
+  const held = async (path: string, parent = false): Promise<boolean> =>
+    await answer(async kept => {
+      opening ??= openingOf();
+      const proof = await opening;
+      let changed = false;
+      const found = await privatelyHeld(
+        fs,
+        kept,
+        path,
+        real,
+        proof,
+        reason => {
+          changed ||= reason === 'changed-folder';
+        },
+        parent,
+      );
+      return found || (changed && (await privatelyHeld(fs, await now(), path, real, proof, undefined, parent)));
+    });
   return {
-    held: async path =>
-      await answer(async kept => {
-        let changed = false,
-          folder = false;
-        let commit: (() => void) | undefined;
-        const held = await privatelyHeld(
-          fs,
-          kept,
-          path,
-          real,
-          undefined,
-          reason => {
-            changed ||= reason === 'changed-folder';
-            folder ||= reason === 'private-folder';
-          },
-          pending => {
-            commit = pending;
-          },
-        );
-        if (folder) return true;
-        if (!held && !changed) return false;
-        if (await privatelyHeld(fs, await now(), path, real)) return true;
-        commit?.();
-        return false;
-      }),
+    refresh: () => {
+      guard = undefined;
+    },
+    removed: async identity => await forgetPrivateRemoved(fs, home, identity),
+    held: path => held(path),
+    heldParent: path => held(path, true),
     heldIdentity: async identity =>
-      await answer(async kept => heldByIdentity(kept, identity) && heldByIdentity(await now(), identity)),
+      await answer(kept =>
+        identity.device === baseIdentity.device &&
+        identity.inode === baseIdentity.inode &&
+        !kept.departedClosed?.has(identity.device)
+          ? (kept.holds?.(identity) ?? kept.keys.has(identityKey(identity)))
+          : heldByIdentity(kept, identity),
+      ),
   };
 }
 
@@ -351,22 +391,27 @@ async function checkBase(
   } catch {
     return err('outside');
   }
-  if (ownerRoot) {
-    // A home that cannot be identified fails closed: nothing in an owner's root is reached until it can.
-    const fence = await fenceOf(fs, home, privateFiles.files, privateFiles.recheckMs, privateFiles.watch).catch(
-      () => undefined,
-    );
-    if (fence === undefined || (await fencedReal(fs, fence, real))) return err('fenced');
-    return ok({ real, fence, guard: undefined });
-  }
-  if (anchor !== undefined) {
+  if (!ownerRoot && anchor !== undefined) {
     const named = absolute(base, 'a root');
     const from = relative(anchor, named);
     if (!within(anchor, named)) return err('link_escape');
     const realAnchor = await fs.realpath(anchor).catch(() => undefined);
     if (realAnchor === undefined || real !== join(realAnchor, from)) return err('link_escape');
   }
-  return ok({ real, fence: undefined, guard: privateCheckOf(fs, home, real, privateFiles) });
+  if (ownerRoot || !within(absolute(home, 'the home'), absolute(base, 'a root'))) {
+    // A home that cannot be identified fails closed: nothing in an owner's root is reached until it can.
+    const fence = await fenceOf(fs, home, privateFiles.files, privateFiles.recheckMs, privateFiles.watch).catch(
+      error => {
+        reportPrivateFailure(privateFiles.report, error);
+        return undefined;
+      },
+    );
+    if (fence === undefined || (await fencedReal(fs, fence, real))) return err('fenced');
+    return ok({ real, fence, guard: undefined });
+  }
+  const identity = await fs.identity(real).catch(() => undefined);
+  if (identity?.kind !== 'directory') return err('outside');
+  return ok({ real, fence: undefined, guard: privateCheckOf(fs, home, real, privateFiles, identity) });
 }
 
 /**
@@ -536,7 +581,7 @@ async function folderProblem(scope: Scope, real: string, opened: FileIdentity): 
   if (opened.kind !== 'directory') return 'not_a_file';
   const again = await scope.fs.realpath(real).catch(() => undefined);
   if (again !== real || !same(opened, await scope.fs.identity(real))) return 'changed';
-  if (await heldPlace(scope, real)) return 'fenced';
+  if ((await heldMember(scope, opened)) || (await heldPlace(scope, real))) return 'fenced';
   return undefined;
 }
 
@@ -570,12 +615,17 @@ async function refuseHeldName(scope: Scope, path: string): Promise<void> {
 }
 
 /** Today's `openedProblem` for a file, plus its hard-link rule (S49). */
-async function fileProblem(scope: Scope, real: string, opened: FileIdentity): Promise<RootRefusal | undefined> {
+async function fileProblem(
+  scope: Scope,
+  real: string,
+  opened: FileIdentity,
+  walk = true,
+): Promise<RootRefusal | undefined> {
   if (opened.kind !== 'file') return opened.kind === 'other' ? 'device_file' : 'not_a_file';
   const again = await scope.fs.realpath(real).catch(() => undefined);
   if (again !== real || !same(opened, await scope.fs.identity(real))) return 'changed';
   if (!within(scope.base.real, real)) return 'link_escape';
-  if (await heldPlace(scope, real)) return 'fenced';
+  if ((await heldMember(scope, opened)) || (walk && (await heldPlace(scope, real)))) return 'fenced';
   if (opened.links > 1 && !(await hardLinkAllowed(scope.fs, await scope.immutable(), real))) return 'hard_link';
   return undefined;
 }
@@ -631,7 +681,7 @@ async function openCheckedFile(scope: Scope, full: string): Promise<OpenedFile> 
   const real = literalReal(scope, full, resolved);
   const before = await scope.fs.identity(real);
   if (before === undefined) return refuse('changed');
-  const judged = await fileProblem(scope, real, before);
+  const judged = await fileProblem(scope, real, before, false);
   if (judged !== undefined) refuse(judged);
   const handle = await openLeaf(scope, real);
   try {
@@ -1113,7 +1163,22 @@ async function adoptLeftoverName(scope: Scope, full: string, random: () => strin
   }
 }
 
-const removeChecked = rootRemoval<Scope>({ openCheckedFolder, folderProblem, heldMember, refuseHeldName, refuse });
+const removeChecked = rootRemoval<Scope>({
+  parentScope: scope => ({
+    ...scope,
+    base: {
+      ...scope.base,
+      real: dirname(scope.base.real),
+      guard: scope.base.guard === undefined ? undefined : { ...scope.base.guard, held: scope.base.guard.heldParent },
+    },
+  }),
+  openCheckedFolder,
+  folderProblem,
+  heldMember,
+  refuseHeldName,
+  refuse,
+  removed: async (scope, identity) => await scope.base.guard?.removed(identity),
+});
 const quarantineChecked = rootQuarantine<Scope>({ openCheckedFolder, heldMember, refuse });
 
 /** The names in a checked folder, each with its own (never followed) identity reached through that folder. */
@@ -1345,7 +1410,10 @@ const fenceNow = async (setup: PinFenceSetup): Promise<Fence | undefined> =>
     setup.privateFiles.files,
     setup.privateFiles.recheckMs,
     setup.privateFiles.watch,
-  ).catch(() => undefined);
+  ).catch(error => {
+    reportPrivateFailure(setup.privateFiles.report, error);
+    return undefined;
+  });
 
 /**
  * Whether an entry whose identity is in hand is one of the fence's places, or sits on a device the fence holds unproven
@@ -1356,10 +1424,10 @@ const fenceNow = async (setup: PinFenceSetup): Promise<Fence | undefined> =>
  * about a closed device.
  */
 function heldByIdentity(
-  places: Pick<Fence, 'keys' | 'closed'>,
-  identity: { readonly device: bigint; readonly inode: bigint },
+  places: Pick<Fence, 'keys' | 'closed' | 'holds'>,
+  identity: Pick<FileIdentity, 'device' | 'inode' | 'birthNs'>,
 ): boolean {
-  return places.keys.has(identityKey(identity)) || places.closed.has(identity.device);
+  return (places.holds?.(identity) ?? places.keys.has(identityKey(identity))) || places.closed.has(identity.device);
 }
 
 /**
@@ -1371,8 +1439,20 @@ function heldByIdentity(
 const heldByFence = (fence: Fence, identities: readonly ComponentIdentity[]): boolean => {
   const entry = identities.at(-1);
   return (
-    identities.some(component => fence.keys.has(identityKey({ device: component.dev, inode: component.ino }))) ||
-    (entry !== undefined && heldByIdentity(fence, { device: entry.dev, inode: entry.ino }))
+    identities.some(
+      component =>
+        fence.holds?.({
+          device: component.dev,
+          inode: component.ino,
+          ...(component.birthNs === undefined ? {} : { birthNs: component.birthNs }),
+        }) ?? fence.keys.has(`${component.dev}:${component.ino}`),
+    ) ||
+    (entry !== undefined &&
+      heldByIdentity(fence, {
+        device: entry.dev,
+        inode: entry.ino,
+        ...(entry.birthNs === undefined ? {} : { birthNs: entry.birthNs }),
+      }))
   );
 };
 
@@ -1457,6 +1537,7 @@ const toComponent = (identity: FileIdentity): ComponentIdentity => ({
   dev: identity.device,
   ino: identity.inode,
   ctimeNs: 0n,
+  birthNs: identity.birthNs,
   mode: identity.mode,
 });
 
@@ -1472,7 +1553,7 @@ const toComponent = (identity: FileIdentity): ComponentIdentity => ({
  * `unsupported` without walking it, by name and by the identity of the folder it sits in (today's `inHome`). Same
  * `policyCwd`, the object the registry minted.
  */
-function fencedPin(pinned: UnjudgedRoot, setup: PinFenceSetup): HeldRoot {
+function fencedPin(pinned: UnjudgedRoot, setup: PinFenceSetup, hardLinks = true): HeldRoot {
   const { fs, immutable } = setup;
   const named = (rel: string): string => join(pinned.rootReal, rel);
   const byFolder = fenceVerdict(pinned, setup, false);
@@ -1488,6 +1569,7 @@ function fencedPin(pinned: UnjudgedRoot, setup: PinFenceSetup): HeldRoot {
         const real = join(pinned.rootReal, target.canonical);
         if (fencedByName(fence, real) || heldByFence(fence, target.identities)) return refuse('fenced');
         if (
+          hardLinks &&
           target.metadata.type === 'file' &&
           (target.metadata.links ?? 1) > 1 &&
           !(await hardLinkAllowed(fs, await immutable(), real))
@@ -1501,8 +1583,6 @@ function fencedPin(pinned: UnjudgedRoot, setup: PinFenceSetup): HeldRoot {
     },
     probe: (): PinnedFileProbe => {
       const inner = pinned.probe();
-      // Each folder is walked once for the probe's life, as today's `fencedRoot` remembered it.
-      let folders: { readonly fence: Fence; readonly ask: (folder: string) => Promise<boolean> } | undefined;
       return {
         // A verdict on names: one in the fence is `unsupported` (nothing a read would serve) without being walked. It
         // is judged by the FOLDER a name sits in, not the leaf: a leaf that is an alias on a closed device answers its
@@ -1510,8 +1590,7 @@ function fencedPin(pinned: UnjudgedRoot, setup: PinFenceSetup): HeldRoot {
         // time or mode); `fenced` (which looks at the leaf) and every read refuse it.
         classify: async (rels, budget) => {
           const fence = (await fenceNow(setup)) ?? refuse('fenced');
-          if (folders?.fence.real !== fence.real) folders = { fence, ask: folderVerdict(pinned, fence) };
-          const asked = await byFolder(rels, folders.ask);
+          const asked = await byFolder(rels, folderVerdict(pinned, fence));
           const kinds = await inner.classify(
             rels.filter((_, index) => !asked[index]),
             budget,
@@ -1530,11 +1609,10 @@ function fencedPin(pinned: UnjudgedRoot, setup: PinFenceSetup): HeldRoot {
 }
 
 /**
- * A PERSON's read of an owner's root (`PinOptions.fence` `'none'`, today's absent fence): nothing beneath the held root
- * is refused for the home or for a hard link, and {@link HeldRoot.fenced} still answers, for a caller that asks.
+ * Person pins share the whole-home and private-identity fence. Ordinary public hard links remain readable.
  */
 function unfencedPin(pinned: UnjudgedRoot, setup: PinFenceSetup): HeldRoot {
-  return Object.freeze({ ...pinned, fenced: fenceVerdict(pinned, setup, true) });
+  return fencedPin(pinned, setup, false);
 }
 
 /**
@@ -1549,11 +1627,24 @@ function internalPin(pinned: UnjudgedRoot, base: CheckedBase): HeldRoot {
   const held = async (rel: string): Promise<boolean> => await guard.held(join(pinned.rootReal, rel));
   return Object.freeze({
     ...pinned,
-    fenced: async (rels: readonly string[]) => await Promise.all(rels.map(held)),
+    fenced: async (rels: readonly string[]) => {
+      guard.refresh();
+      return await Promise.all(rels.map(held));
+    },
     open: async (rel: string, options?: PinnedOpenOptions): Promise<PinnedTarget> => {
+      guard.refresh();
       if (await held(rel)) return refuse('fenced');
       const target = await pinned.open(rel, options);
       try {
+        for (const entry of target.identities)
+          if (
+            await guard.heldIdentity({
+              device: entry.dev,
+              inode: entry.ino,
+              ...(entry.birthNs === undefined ? {} : { birthNs: entry.birthNs }),
+            })
+          )
+            return refuse('fenced');
         if (await guard.held(join(pinned.rootReal, target.canonical))) return refuse('fenced');
       } catch (error) {
         await target.close();
