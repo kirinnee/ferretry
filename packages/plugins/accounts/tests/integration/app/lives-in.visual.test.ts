@@ -148,3 +148,74 @@ for (const look of LOOKS)
             }
           });
       });
+
+/**
+ * A FORGOTTEN link names its site in the row and on "Link again". Two sites whose long names differ only in the last word
+ * (synthetic hosts, ...-east and ...-west) must both be readable at the narrowest phone (320): the row and its button wrap inside
+ * the pane, so the pane is never wider than the screen and the distinguishing word is on screen.
+ */
+describe('lives in on an account page: forgotten links with long site names at 320', () => {
+  it('should wrap the row and the Link again button so both sites stay in the pane and readable', async () => {
+    const context = await browser.newContext({
+      viewport: { width: 320, height: 800 },
+      deviceScaleFactor: 2,
+      hasTouch: true,
+      isMobile: true,
+      colorScheme: 'light',
+      reducedMotion: 'reduce',
+    });
+    try {
+      const origin = server?.url.origin ?? '';
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+      );
+      const page = await context.newPage();
+      await page.goto(`${origin}/?theme=studio-light&account=GITHUB&long=1`);
+      await page.waitForSelector('[data-accounts-lives-in-forgotten]');
+      await page.evaluate(async () => await document.fonts.ready);
+      await page.waitForTimeout(300);
+      if (shotsDir !== '') await page.screenshot({ path: join(shotsDir, 'long-forgotten-320.png'), fullPage: true });
+      const seen = await page.evaluate(() => {
+        const width = document.documentElement.clientWidth;
+        const pane = document.querySelector('[data-accounts-lives-in]');
+        const rows = [...document.querySelectorAll('[data-accounts-lives-in-forgotten]')].map(row => {
+          const line = row.querySelector('p');
+          const button = row.querySelector('button');
+          const box = (element: Element | null) => {
+            const rect = element?.getBoundingClientRect();
+            return { left: rect?.left ?? -1, right: rect?.right ?? -1 };
+          };
+          return {
+            line: box(line),
+            lineText: line?.textContent ?? '',
+            button: box(button),
+            buttonText: button?.textContent ?? '',
+            buttonLabel: button?.getAttribute('aria-label') ?? '',
+            buttonOverflow: button === null ? Infinity : button.scrollWidth - button.clientWidth,
+          };
+        });
+        return {
+          width,
+          scroll: document.documentElement.scrollWidth,
+          pane: pane?.getBoundingClientRect().right ?? -1,
+          rows,
+        };
+      });
+      expect(seen.rows).toHaveLength(2);
+      expect(seen.scroll, 'the page never scrolls sideways').toBeLessThanOrEqual(seen.width);
+      expect(seen.pane, 'the pane fits the screen').toBeLessThanOrEqual(seen.width);
+      for (const [index, word] of ['east', 'west'].entries()) {
+        const row = seen.rows[index];
+        const site = `enterprise-authentication-internal-access-service-${word}.example.test`;
+        expect(row?.lineText).toContain(site);
+        expect(row?.buttonText).toBe(`Link again: ${site}`);
+        expect(row?.buttonLabel).toBe(`Link again: ${site} to work`);
+        expect(row?.line.right ?? Infinity, `${word}: the row is on screen`).toBeLessThanOrEqual(seen.width);
+        expect(row?.button.right ?? Infinity, `${word}: the button is on screen`).toBeLessThanOrEqual(seen.width);
+        expect(row?.buttonOverflow ?? Infinity, `${word}: the button label is not clipped`).toBeLessThanOrEqual(0);
+      }
+    } finally {
+      await context.close();
+    }
+  });
+});

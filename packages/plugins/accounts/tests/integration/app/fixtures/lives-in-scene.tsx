@@ -5,6 +5,7 @@
  * daemon's DELETE that drops the edge from the replayed list and nothing else.
  *
  *   ?theme=<palette>-<mode>&account=GITHUB|GOOGLE
+ *   &long=1  GITHUB also has two FORGOTTEN links whose sites differ only in their last word (synthetic long hosts, ...-east / ...-west)
  */
 import { createRoot } from 'react-dom/client';
 import {
@@ -19,8 +20,40 @@ const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 
 const made = (await (await fetch('/fixture.json')).json()) as { list: unknown; links: unknown };
-const list: AccountList = AccountListSchema.parse(made.list);
-let links: IdentityLinksView = IdentityLinksViewSchema.parse(made.links);
+const long = params.get('long') === '1';
+const LONG_HOSTS = [
+  { id: 'si_00000000000000e1', host: 'enterprise-authentication-internal-access-service-east.example.test' },
+  { id: 'si_00000000000000e2', host: 'enterprise-authentication-internal-access-service-west.example.test' },
+] as const;
+const parsedList: AccountList = AccountListSchema.parse(made.list);
+const parsedLinks: IdentityLinksView = IdentityLinksViewSchema.parse(made.links);
+const githubSignIn = parsedList.signIns.find(each => each.account === 'GITHUB');
+const list: AccountList =
+  long && githubSignIn !== undefined
+    ? {
+        ...parsedList,
+        accounts: parsedList.accounts.map(each =>
+          each.id === 'GITHUB' ? { ...each, signIns: [...(each.signIns ?? []), ...LONG_HOSTS.map(h => h.id)] } : each,
+        ),
+        signIns: [
+          ...parsedList.signIns,
+          ...LONG_HOSTS.map(h => ({
+            ...githubSignIn,
+            id: h.id,
+            place: { kind: 'site' as const, domains: [h.host], match: [] },
+          })),
+        ],
+      }
+    : parsedList;
+let links: IdentityLinksView = long
+  ? {
+      ...parsedLinks,
+      forgotten: [
+        ...(parsedLinks.forgotten ?? []),
+        ...LONG_HOSTS.map(h => ({ signIn: h.id, identity: 'work', forgottenAt: '2026-01-01T00:00:00.000Z' })),
+      ],
+    }
+  : parsedLinks;
 
 const client = {
   call: async (route: string, init?: { params?: { signIn: string; identity: string } }) => {

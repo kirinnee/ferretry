@@ -9,7 +9,7 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
 
 describe('accounts manifest', () => {
   test("declares today's account, rule, secure-copy, task-plan and phone-approval routes", () => {
-    expect(routes).toHaveLength(64);
+    expect(routes).toHaveLength(65);
   });
   test('the removed saved-login routes and secret entry verbs are not declared (S84)', () => {
     expect(routes.some(entry => entry.key.includes('/v1/secrets/logins'))).toBe(false);
@@ -79,6 +79,15 @@ describe('accounts manifest: where each account lives (G4 U8)', () => {
   test('the graph is read with secrets use and forgotten with secrets configure, by a person only, and no value is its answer', () => {
     const read = routes.find(route => route.key === 'GET /v1/accounts/identity-links');
     expect(read).toMatchObject({ minimum: 'operator', caller: 'person', capability: USE.secrets, audit: SKIP_READ });
+    const again = routes.find(
+      route => route.key === 'POST /v1/accounts/sign-ins/:signIn/identity-links/:identity/link-again',
+    );
+    expect(again).toMatchObject({
+      minimum: 'operator',
+      caller: 'person',
+      capability: CONFIGURE.secrets,
+      audit: { record: AUDIT.secretsChanged },
+    });
     const forget = routes.find(route => route.key === 'DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity');
     expect(forget).toMatchObject({
       minimum: 'operator',

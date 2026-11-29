@@ -105,7 +105,7 @@ export function AccountDetail(props: AccountDetailProps): ReactNode {
   );
 }
 
-function DetailsTab({ account, ops, busy, error, onClosed, rules, client }: AccountDetailProps): ReactNode {
+function DetailsTab({ account, signIns, ops, busy, error, onClosed, rules, client }: AccountDetailProps): ReactNode {
   const [label, setLabel] = useState(account.label);
   const [username, setUsername] = useState(account.username ?? '');
   // The new password lives only in the field's own value (read on Save); state knows how long it is, never what it says.
@@ -207,7 +207,7 @@ function DetailsTab({ account, ops, busy, error, onClosed, rules, client }: Acco
           )}
         </div>
       </form>
-      <AccountLivesIn account={account} client={client} />
+      <AccountLivesIn account={account} client={client} signIns={signIns} />
       {rules === undefined ? null : <AccountRulesRevoke account={account} rules={rules} />}
     </div>
   );

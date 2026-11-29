@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { SignInIdSchema } from './account-ids.ts';
 import { AccountRefSchema, PlaceSchema } from './accounts.ts';
 import { InstantSchema } from './foreign.ts';
-import { IdentityKeySchema, IdentityLinkHowSchema, MAX_IDENTITY_LINKS } from './identity-links.ts';
+import { HeldForgottenSchema, IdentityKeySchema, IdentityLinkHowSchema, MAX_IDENTITY_LINKS } from './identity-links.ts';
 
 /**
  * WHERE EACH ACCOUNT LIVES, as the OWNER reads it (`GET /v1/accounts/identity-links`): the graph's edges joined to the
@@ -29,6 +29,7 @@ export type IdentityLinkRow = z.infer<typeof IdentityLinkRowSchema>;
 export const IdentityLinksViewSchema = z.strictObject({
   v: z.literal(1),
   links: z.array(IdentityLinkRowSchema).max(MAX_IDENTITY_LINKS).readonly(),
+  forgotten: z.array(HeldForgottenSchema).max(MAX_IDENTITY_LINKS).readonly().optional(),
 });
 export type IdentityLinksView = z.infer<typeof IdentityLinksViewSchema>;
 
@@ -39,3 +40,11 @@ export const ForgottenIdentityLinkSchema = z.strictObject({
   forgotten: z.boolean(),
 });
 export type ForgottenIdentityLink = z.infer<typeof ForgottenIdentityLinkSchema>;
+
+/** Link only the forgetting the owner saw, never a newer one. */
+export const LinkAgainRequestSchema = z.strictObject({ forgottenAt: InstantSchema });
+export const LinkedAgainIdentitySchema = z.strictObject({
+  signIn: SignInIdSchema,
+  identity: IdentityKeySchema,
+  linked: z.literal(true),
+});
