@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import { type ProjectInfo, ProjectInfoSchema } from '../../../contract/index.ts';
 import { ProjectDetailPage } from '../../../app/views/project-detail.tsx';
-import { type Call, clickEvent, PROJECT, refusal, SWITCH_OFF, scripted } from './support/client.ts';
+import { type Call, clickEvent, emit, PROJECT, refusal, SWITCH_OFF, scripted } from './support/client.ts';
 import { answerFor, FILES, summaryOf } from './support/finder-fixtures.ts';
 import { ADOPT, ANSWERS, LIST, listAnswer, row } from './support/worktree-fixtures.ts';
 
@@ -71,10 +71,10 @@ describe('the project page: Branches & worktrees (F-120, F-121)', () => {
     await mounted.unmount();
   });
 
-  it('counts only ferrets that are working, and names the others idle', async () => {
+  it('counts only ferrets that are working, and names the others by what they are doing', async () => {
     const calls: Call[] = [];
-    const ferrets = (...state: boolean[]) =>
-      state.map((working, index) => ({ id: `f${index}`, active: true, working }));
+    const ferrets = (...state: ('working' | 'starting' | 'idle' | 'unknown')[]) =>
+      state.map((activity, index) => ({ id: `f${index}`, active: true, activity }));
     const mounted = await open(
       page(
         {
@@ -84,9 +84,12 @@ describe('the project page: Branches & worktrees (F-120, F-121)', () => {
               dir,
               (ANSWERS[dir] ?? []).map(r =>
                 r.path === '/work/ferretry/site'
-                  ? { ...r, ferrets: ferrets(true, false, false, false) }
+                  ? { ...r, ferrets: ferrets('working', 'idle', 'idle', 'idle', 'starting', 'unknown') }
                   : r.path === '/work/trees/site-nav'
-                    ? { ...r, ferrets: [...ferrets(false), { id: 'gone', active: false, working: false }] }
+                    ? {
+                        ...r,
+                        ferrets: [...ferrets('idle'), { id: 'gone', active: false, activity: 'unknown' as const }],
+                      }
                     : r,
               ),
             );
@@ -98,10 +101,48 @@ describe('the project page: Branches & worktrees (F-120, F-121)', () => {
     await ready(mounted);
     const line = (path: string) =>
       mounted.container.querySelector(`[data-project-worktree="${path}"]`)?.textContent ?? '';
-    expect(line('/work/ferretry/site')).toContain('1 ferret working');
-    expect(line('/work/ferretry/site')).toContain('3 ferrets idle');
+    for (const words of ['1 ferret working', '3 ferrets idle', '1 ferret starting', '1 ferret present'])
+      expect(line('/work/ferretry/site')).toContain(words);
     expect(line('/work/trees/site-nav')).toContain('1 ferret idle');
     expect(line('/work/trees/site-nav')).not.toContain('working');
+    await mounted.unmount();
+  });
+
+  it('reads the checkouts again when a ferret changes state, so working and idle follow `fy ps`', async () => {
+    const calls: Call[] = [];
+    let activity: 'working' | 'idle' = 'working';
+    const client = page(
+      {
+        [LIST]: (call: Call) => {
+          const dir = call.query?.commonDir ?? '';
+          return listAnswer(
+            dir,
+            (ANSWERS[dir] ?? []).map(r =>
+              r.path === '/work/ferretry/site' ? { ...r, ferrets: [{ id: 'f0', active: true, activity }] } : r,
+            ),
+          );
+        },
+      },
+      calls,
+    );
+    const mounted = await open(client);
+    await ready(mounted);
+    const line = () =>
+      mounted.container.querySelector('[data-project-worktree="/work/ferretry/site"]')?.textContent ?? '';
+    expect(line()).toContain('1 ferret working');
+    const reads = () => calls.filter(call => call.route === LIST).length;
+    const before = reads();
+
+    activity = 'idle';
+    emit(client, { ferret: 'f0', generation: 2, state: 'idle' });
+    await settleUntil(() => line().includes('1 ferret idle'), 'the idle ferret', interact);
+    expect(line()).not.toContain('working');
+    expect(reads()).toBeGreaterThan(before);
+
+    activity = 'working';
+    emit(client, { ferret: 'f0', generation: 3, state: 'working' });
+    await settleUntil(() => line().includes('1 ferret working'), 'the working ferret', interact);
+    expect(line()).not.toContain('idle');
     await mounted.unmount();
   });
 

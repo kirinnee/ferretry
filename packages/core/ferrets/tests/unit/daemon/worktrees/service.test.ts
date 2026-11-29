@@ -72,7 +72,7 @@ describe('occupancy at the destructive boundary', () => {
     { label: 'owner resumed', change: { sessions: [session()] } },
     {
       label: 'idle ferret (alive, not working)',
-      change: { sessions: [session({ id: 'resting', cwd: '/managed/repo/feat-one', working: false })] },
+      change: { sessions: [session({ id: 'resting', cwd: '/managed/repo/feat-one', activity: 'idle' })] },
     },
     { label: 'terminal endpoint became unreadable', change: { terminalRoots: undefined } },
     { label: 'session directory became unreadable', change: { sessions: undefined } },
@@ -483,8 +483,8 @@ describe('whether a session may still be holding a checkout', () => {
     should(isWorktreeSessionActive(session({ status: 'running' }))).be.true();
     should(isWorktreeSessionActive(session({ status: 'waiting' }))).be.true();
     should(isWorktreeSessionActive(session({ status: 'completed' }))).be.true();
-    // A ferret that is alive but not mid-turn still holds the checkout: `working` only changes the words, never this.
-    should(isWorktreeSessionActive(session({ status: 'running', working: false }))).be.true();
+    // A ferret that is alive but not mid-turn still holds the checkout: `activity` only changes the words, never this.
+    should(isWorktreeSessionActive(session({ status: 'running', activity: 'idle' }))).be.true();
     should(
       isWorktreeSessionActive(session({ status: 'completed', finishedAt: '2026-08-04T01:00:00.000Z' })),
     ).be.false();

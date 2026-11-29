@@ -75,7 +75,7 @@ describe('positive merged evidence and local safety are both required', () => {
     { bare: true },
     { tracked: 'none' },
     { ferrets: undefined },
-    { ferrets: [{ id: 'live', active: true }] },
+    { ferrets: [{ id: 'live', active: true, activity: 'idle' }] },
     ...[
       { detached: true },
       { head: undefined },
@@ -109,7 +109,8 @@ describe('positive merged evidence and local safety are both required', () => {
     expect(worktreeVerdict(row, pull, { ...removal, head: 'b'.repeat(40) }).removable).toBe(false);
     expect(worktreeVerdict(row, pull, { ...removal, reviewedIdentity: undefined }).removable).toBe(false);
     expect(
-      worktreeVerdict({ ...row, ferrets: [{ id: 'stopped', active: false, working: false }] }, pull, removal).removable,
+      worktreeVerdict({ ...row, ferrets: [{ id: 'stopped', active: false, activity: 'unknown' }] }, pull, removal)
+        .removable,
     ).toBe(true);
   });
 });

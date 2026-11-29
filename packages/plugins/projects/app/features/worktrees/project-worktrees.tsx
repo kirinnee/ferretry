@@ -9,7 +9,7 @@
  */
 import { Spinner } from '@ferretry/app/ui';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { RepoWorktreeListResponse, RepoWorktreeRow } from '@ferretry/core-ferrets/contract';
+import { FerretsChanged, type RepoWorktreeListResponse, type RepoWorktreeRow } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
 import { reasonOf } from '../../lib/client.ts';
@@ -36,6 +36,14 @@ const cannotAdopt = (row: RepoWorktreeRow): string | undefined => {
   return undefined;
 };
 
+/** How each live ferret is named, in `fy ps`'s words; one that is not proven working, starting or idle is only present. */
+const ACTIVITY_WORDS = [
+  ['working', 'working'],
+  ['starting', 'starting'],
+  ['idle', 'idle'],
+  ['unknown', 'present'],
+] as const;
+
 /** The words for what Git says about one checkout; an undetermined fact is not guessed. */
 const facts = (row: RepoWorktreeRow): readonly string[] => {
   const { live } = row;
@@ -52,10 +60,10 @@ const facts = (row: RepoWorktreeRow): readonly string[] => {
   if (live.locked !== undefined) out.push('locked');
   if (live.prunable !== undefined) out.push('missing on disk');
   const present = (row.ferrets ?? []).filter(ferret => ferret.active);
-  const working = present.filter(ferret => ferret.working).length;
-  const idle = present.length - working;
-  if (working > 0) out.push(`${working} ferret${working === 1 ? '' : 's'} working`);
-  if (idle > 0) out.push(`${idle} ferret${idle === 1 ? '' : 's'} idle`);
+  for (const [activity, word] of ACTIVITY_WORDS) {
+    const count = present.filter(ferret => ferret.activity === activity).length;
+    if (count > 0) out.push(`${count} ferret${count === 1 ? '' : 's'} ${word}`);
+  }
   return out;
 };
 
@@ -164,10 +172,29 @@ function RepoGroup({
   useEffect(() => {
     let alive = true;
     void read(() => alive);
+    // A ferret's turn starting or ending changes who is working here: read again, one read at a time.
+    let reading = false;
+    let again = false;
+    const refresh = (): void => {
+      if (reading) {
+        again = true;
+        return;
+      }
+      reading = true;
+      void read(() => alive).then(() => {
+        reading = false;
+        if (again && alive) {
+          again = false;
+          refresh();
+        }
+      });
+    };
+    const stop = client.subscribe?.(FerretsChanged, refresh);
     return () => {
       alive = false;
+      stop?.();
     };
-  }, [read]);
+  }, [client, read]);
 
   const adopt = (path: string): void => {
     setAdopting(path);

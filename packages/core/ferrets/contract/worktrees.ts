@@ -390,11 +390,15 @@ export function isListableCommonDirectory(value: string): boolean {
 const RepoWorktreeTrackedSchema = z.enum(['managed', 'adopted', 'none']);
 export type RepoWorktreeTracked = z.infer<typeof RepoWorktreeTrackedSchema>;
 
+/** What a ferret is doing right now, in `fy ps`'s words; `unknown` is not proven (a stopped or unreported ferret). */
+const RepoWorktreeActivitySchema = z.enum(['working', 'starting', 'idle', 'unknown']);
+export type RepoWorktreeActivity = z.infer<typeof RepoWorktreeActivitySchema>;
+
 /**
- * A ferret standing in a worktree. `active` false is a finished one: it does not hold the checkout. `working` is the
- * ferret's real activity (mid-turn, as `fy ps` shows it): an active ferret that is not working is present and idle.
+ * A ferret standing in a worktree. `active` false is a finished one: it does not hold the checkout. `activity` is the
+ * ferret's real state: an active ferret is present, and only `working` is working.
  */
-const RepoWorktreeFerretSchema = z.object({ id: Text, active: z.boolean(), working: z.boolean() });
+const RepoWorktreeFerretSchema = z.object({ id: Text, active: z.boolean(), activity: RepoWorktreeActivitySchema });
 
 /** One row of `git worktree list`, with what Git says about it right now and who stands in it. */
 const RepoWorktreeSchema = z.object({

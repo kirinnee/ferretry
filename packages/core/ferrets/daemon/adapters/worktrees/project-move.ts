@@ -13,7 +13,7 @@ import type { WorktreeHostIo, WorktreesNeeds } from '../../modules/worktrees.ts'
 import type { ManagedWorktreeRegistry } from '../../lib/worktrees/registry.ts';
 import type { ManagedWorktree, WorktreeAdoptionIdentity } from '../../lib/worktrees/types.ts';
 import { isWithinDirectory } from '../../lib/worktrees/policy.ts';
-import { isWorktreeSessionActive } from '../../lib/worktrees/service.ts';
+import { ferretOccupancy, isWorktreeSessionActive } from '../../lib/worktrees/service.ts';
 import { WorktreeError } from '../../lib/worktrees/errors.ts';
 import { KernelGitRunner } from '../git/runner.ts';
 import { GitRepoWorktreeRows } from './repo-git.ts';
@@ -233,10 +233,8 @@ export class ProjectWorktreeMoves {
     if (status.staged || status.unstaged || status.untracked || status.conflicted || status.dirtySubmodule)
       return 'This checkout has uncommitted or untracked files.';
     if (row.ferrets === undefined) return 'The live ferret list could not be read.';
-    if (row.ferrets.some(ferret => ferret.active))
-      return row.ferrets.some(ferret => ferret.active && ferret.working)
-        ? 'A ferret is working in this checkout.'
-        : 'An idle ferret is still in this checkout. Stop it first.';
+    const present = ferretOccupancy(row.ferrets.filter(ferret => ferret.active).map(ferret => ferret.activity));
+    if (present !== undefined) return `${present[0]?.toUpperCase()}${present.slice(1)}.`;
     if (terminals === undefined) return 'The live terminal list could not be read.';
     if (terminals.some(folder => isWithinDirectory(row.path, folder)))
       return 'A live terminal is inside this checkout.';
@@ -375,8 +373,8 @@ export class ProjectWorktreeMoves {
     ]);
     if (sessions === undefined || terminals === undefined) refuse('the live ferret or terminal list could not be read');
     const here = sessions.filter(session => isWorktreeSessionActive(session) && isWithinDirectory(folder, session.cwd));
-    if (here.some(session => session.working === true)) refuse('a ferret is working in this checkout');
-    if (here.length > 0) refuse('an idle ferret is still in this checkout');
+    const present = ferretOccupancy(here.map(session => session.activity));
+    if (present !== undefined) refuse(present);
     if (terminals.some(root => isWithinDirectory(folder, root))) refuse('a live terminal is inside this checkout');
   }
 

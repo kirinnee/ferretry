@@ -8,6 +8,7 @@ import type {
   WorktreeRemovalDecision,
   WorktreeRemovalRequest,
   ManagedWorktreeSummary,
+  RepoWorktreeActivity,
 } from '../../../contract/index.ts';
 import type { SessionStatus } from '../protocol/session-base.ts';
 import { WorktreeError, WorktreeRemovalRefusal } from './errors.ts';
@@ -95,8 +96,18 @@ export interface WorktreeSessionFact {
   readonly cwd: string;
   readonly status: SessionStatus;
   readonly finishedAt?: string;
-  /** Whether the ferret is mid-turn right now (the registry's `working`, what `fy ps` shows). Absent is not claimed as working. */
-  readonly working?: boolean;
+  /** What the ferret is doing right now (the registry's state, what `fy ps` shows). Absent is not proven either way. */
+  readonly activity?: 'working' | 'starting' | 'idle';
+}
+
+/** The sentence for who stands in a checkout, worst first: working, starting, not proven, and only then idle. */
+export function ferretOccupancy(activities: readonly (RepoWorktreeActivity | undefined)[]): string | undefined {
+  if (activities.length === 0) return undefined;
+  if (activities.includes('working')) return 'a ferret is working in this checkout';
+  if (activities.includes('starting')) return 'a ferret is starting in this checkout';
+  if (activities.some(activity => activity === undefined || activity === 'unknown'))
+    return 'a live ferret is in this checkout';
+  return 'an idle ferret is still in this checkout';
 }
 
 /** Whether this session may still be working in a checkout. Unproven-finished counts as active. */

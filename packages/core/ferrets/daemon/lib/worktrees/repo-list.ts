@@ -4,6 +4,7 @@ import {
   REPO_WORKTREE_LIMIT,
   type ManagedWorktreeSummary,
   type RepoWorktreeListResponse,
+  type RepoWorktreeActivity,
   type RepoWorktreeRow,
   type WorktreeLiveState,
 } from '../../../contract/index.ts';
@@ -112,8 +113,11 @@ function overlaid(live: WorktreeLiveState, entry: WorktreeListEntry): WorktreeLi
 export function ferretsByRow(
   rows: readonly WorktreeListEntry[],
   sessions: readonly WorktreeSessionFact[],
-): ReadonlyMap<number, readonly { readonly id: string; readonly active: boolean; readonly working: boolean }[]> {
-  const byRow = new Map<number, { id: string; active: boolean; working: boolean }[]>();
+): ReadonlyMap<
+  number,
+  readonly { readonly id: string; readonly active: boolean; readonly activity: RepoWorktreeActivity }[]
+> {
+  const byRow = new Map<number, { id: string; active: boolean; activity: RepoWorktreeActivity }[]>();
   for (const session of sessions) {
     let best = -1;
     rows.forEach((row, index) => {
@@ -124,11 +128,7 @@ export function ferretsByRow(
     if (best < 0) continue;
     byRow.set(best, [
       ...(byRow.get(best) ?? []),
-      {
-        id: session.id,
-        active: isWorktreeSessionActive(session),
-        working: session.working === true,
-      },
+      { id: session.id, active: isWorktreeSessionActive(session), activity: session.activity ?? 'unknown' },
     ]);
   }
   return byRow;
