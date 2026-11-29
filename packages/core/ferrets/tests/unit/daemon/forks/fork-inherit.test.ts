@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { forkInherit, pointedTurns } from '../../../../daemon/features/forks.feature.ts';
+import { turnFileInstruction } from '../../../../daemon/lib/protocol/turn-handoff.ts';
 import { started, turnFile, world, type World } from '../../../support/daemon/deliver-turns-world.ts';
 
 /**
@@ -15,13 +16,13 @@ const logged = () => {
   return { lines, log: { warn: (message: string) => void lines.push(message) } };
 };
 
+/** A transcript line the harness writes for a message the person sent, as the pointer line the daemon typed. */
+const delivered = (path: string, content: unknown = turnFileInstruction(path)) =>
+  JSON.stringify({ type: 'user', message: { role: 'user', content } });
+
 /** A retained conversation whose person messages point at these turns of `source`, as a delivered message reads. */
 const retaining = (w: World, source: string, turns: readonly number[]) => async () =>
-  new TextEncoder().encode(
-    turns
-      .map(turn => `{"type":"user","message":"Read the file ${turnFile(w, source, turn)} now and follow it."}`)
-      .join('\n'),
-  );
+  new TextEncoder().encode(turns.map(turn => delivered(turnFile(w, source, turn))).join('\n'));
 
 const absent = async (path: string) => await expect(readFile(path, 'utf8')).rejects.toThrow();
 
@@ -140,19 +141,82 @@ describe('a fork takes the turn documents of its source', () => {
   });
 });
 
-describe('the turns a retained conversation points at', () => {
-  test('should name every numbered document of any ferret folder, and nothing else', () => {
-    // Arrange
-    const text = [
-      'Read the file /s/ferrets/sessions/mw7bp88g-00000001/turns/turn-001.md now',
-      '"/s/ferrets/sessions/mw7bp88g-00000002/turns/turn-012.md"',
-      '/s/ferrets/sessions/mw7bp88g-00000001/channel/queued-1.md /s/other/turns/turn-005.md',
-    ].join('\n');
+describe('a fork cut through turn 1 whose answer names another turn file', () => {
+  for (const incidental of [false, true]) {
+    test(`should recover turn 1 alone and number the next delivery 2, incidental filename mention = ${incidental}`, async () => {
+      // Arrange: the source went on to turns 2 and 3; the cut holds the first delivery and its answer, as the harness writes them.
+      const w = await world();
+      const source = await started(w, 'the original opening words');
+      const fork = await started(w);
+      await w.files.port.writeTurn!(source as never, 'synthetic later instruction', { kind: 'owner' });
+      await w.files.port.writeTurn!(source as never, 'another later instruction', { kind: 'owner' });
+      const mention = incidental ? `An example filename from documentation: ${turnFile(w, source, 2)}` : 'First answer';
+      const cut = new TextEncoder().encode(
+        [
+          delivered(turnFile(w, source, 1)),
+          JSON.stringify({
+            type: 'assistant',
+            message: { role: 'assistant', content: [{ type: 'text', text: mention }] },
+          }),
+        ].join('\n'),
+      );
+      const original = await Promise.all([1, 2, 3].map(turn => readFile(turnFile(w, source, turn))));
 
-    // Act
-    const found = pointedTurns(new TextEncoder().encode(text));
+      // Act
+      await forkInherit(w.files, { warn: () => {} }, async () => cut)(source as never, fork as never);
+      const restarted = await world(w.registry.list() as never, w.reuse);
+      const recovered = await (await restarted.service.turns(fork as never))!.list({ strict: true });
+      const next = await restarted.files.port.writeTurn!(fork as never, 'fork-specific next instruction', {
+        kind: 'owner',
+      });
+
+      // Assert
+      expect(recovered.map(turn => turn.turn)).toEqual([1]);
+      expect(next.turn).toBe(2);
+      expect(await Promise.all([1, 2, 3].map(turn => readFile(turnFile(w, source, turn))))).toEqual(original);
+    });
+  }
+});
+
+describe('the turns a retained conversation points at', () => {
+  const found = (...lines: string[]) =>
+    [...pointedTurns(new TextEncoder().encode(lines.join('\n')))].sort((x, y) => x - y);
+  const doc = (ferret: string, turn: string) => `/s/ferrets/sessions/${ferret}/turns/turn-${turn}.md`;
+
+  test('should name every delivery record of any ferret folder, as a string or as text blocks', () => {
+    // Arrange / Act
+    const named = found(
+      delivered(doc('mw7bp88g-00000001', '001')),
+      delivered('unused', [{ type: 'text', text: turnFileInstruction(doc('mw7bp88g-00000002', '012')) }]),
+    );
 
     // Assert
-    expect([...found].sort((a, b) => a - b)).toEqual([1, 12]);
+    expect(named).toEqual([1, 12]);
+  });
+
+  test('should name nothing from free text: an answer, a tool result, a typed sentence or a queued pointer', () => {
+    // Arrange
+    const mention = `An example: ${doc('x', '002')}`;
+
+    // Act
+    const named = found(
+      JSON.stringify({
+        type: 'assistant',
+        message: { role: 'assistant', content: [{ type: 'text', text: turnFileInstruction(doc('x', '002')) }] },
+      }),
+      delivered('unused', mention),
+      delivered('unused', `please ${turnFileInstruction(doc('x', '003'))} thanks`),
+      delivered('unused', [{ type: 'tool_result', content: turnFileInstruction(doc('x', '004')) }]),
+      delivered(
+        'unused',
+        'Read the queued message file at /s/ferrets/sessions/x/channel/queued-1.md completely now, then follow every instruction inside it.',
+      ),
+      delivered('unused', turnFileInstruction('/s/other/turns/turn-005.md')),
+      '{"type":"user","message":{"content":"truncated',
+      'not json',
+    );
+
+    // Assert
+    expect(named).toEqual([]);
   });
 });
