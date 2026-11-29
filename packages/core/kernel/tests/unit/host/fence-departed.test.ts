@@ -437,7 +437,10 @@ test('25 atomic private-file rewrites leave bounded history and bounded writes',
   };
   for (let at = 0; at <= 25; at += 1) {
     await w.fs.writeAtomic(file, `FAKE-rewrite-${at}`, 0o600);
+    const before = writes;
     expect((await store.hold([await current()], declarations)).departed.size).toBe(0);
+    // Inodes may cross the checkpoint bucket: one marker plus the old and new bounded shards.
+    expect(writes - before).toBeLessThanOrEqual(3);
   }
   const restarted = await departedStore(
     nodeFs(() => 'restart'),
@@ -447,7 +450,7 @@ test('25 atomic private-file rewrites leave bounded history and bounded writes',
   expect(restarted.closed.size).toBe(0);
   expect((await readdir(`${w.home}/state/kernel`)).length).toBeLessThan(5);
   expect((await readdir(`${w.home}/state/kernel/fence-departed`)).length).toBeLessThanOrEqual(2);
-  expect(writes).toBeLessThan(60);
+  expect(writes).toBeLessThanOrEqual(26 * 3);
   expect(largest).toBeLessThan(16 * 1024);
 });
 
