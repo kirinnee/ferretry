@@ -1,4 +1,6 @@
-import { DEFAULT_SECURITY_SETTINGS } from '@ferretry/core-gate/contract';
+import { expect } from 'bun:test';
+import { toBase64Url } from '../../../daemon/lib/proof/binary.ts';
+import { DEFAULT_SECURITY_SETTINGS, type MachineSkippableStepUpAct } from '@ferretry/core-gate/contract';
 import type { SecuritySettings } from '../../../daemon/lib/wire.ts';
 import {
   ChallengeLedger,
@@ -13,7 +15,15 @@ import {
   type StoredPasskey,
   type UnlockLedgerPort,
 } from '../../../daemon/lib/step-up/index.ts';
-import { CHALLENGE, ORIGIN, webCrypto } from './passkey-authenticator.ts';
+import {
+  assertion,
+  CHALLENGE,
+  CREDENTIAL_ID,
+  es256Authenticator,
+  ORIGIN,
+  registration,
+  webCrypto,
+} from './passkey-authenticator.ts';
 import { deviceId } from '../../unit/daemon/push/support.ts';
 
 /**
@@ -146,4 +156,38 @@ export function fixture(
       }),
   });
   return { clock, store, registry, service, audited, announced, directory };
+}
+
+/** Real ES256 registration and assertions; only synthetic in-memory authenticator material. */
+export async function passkeyStepUp(access: ReturnType<typeof fixture>, holder: StepUpSubject = phone) {
+  const authenticator = await es256Authenticator();
+  const caller = remote(holder);
+  const { service } = access;
+  expect((await service.reopenRegistration({ hostLocal: true }, holder.deviceId)).ok).toBe(true);
+  expect((await service.registrationOptions(caller, ORIGIN)).ok).toBe(true);
+  const made = await registration(authenticator);
+  expect(
+    (
+      await service.register(caller, {
+        credentialId: toBase64Url(CREDENTIAL_ID),
+        clientDataJSON: toBase64Url(made.clientDataJSON),
+        attestationObject: toBase64Url(made.attestationObject),
+      })
+    ).ok,
+  ).toBe(true);
+  let signCount = 0;
+  return async (act: MachineSkippableStepUpAct, subject?: string) => {
+    expect((await service.stepUpOptions(caller, ORIGIN, act, subject)).ok).toBe(true);
+    const signed = await assertion(authenticator, { auth: { signCount: ++signCount } });
+    expect(
+      (
+        await service.stepUp(caller, {
+          credentialId: toBase64Url(CREDENTIAL_ID),
+          clientDataJSON: toBase64Url(signed.clientDataJSON),
+          authenticatorData: toBase64Url(signed.authenticatorData),
+          signature: toBase64Url(signed.signature),
+        })
+      ).ok,
+    ).toBe(true);
+  };
 }

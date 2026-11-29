@@ -32,7 +32,6 @@
  * then act — restoring it only while it is certain nothing was attempted.
  */
 import type { LoginLaunchStore } from '@ferretry/plugin-logins/contract';
-import { holdsSecretReference } from '@ferretry/std/secret-reference';
 import type { AccountModel } from '../account/schema.ts';
 import { standInsNamedBy, type StoodInLogin, stoodInLoginSentence } from '../account/runtimes-model.ts';
 import { type ClaudeStatuslineCommand, skillFrontmatterKeys, skillSourceReference } from '../account/adapt.ts';
@@ -426,6 +425,8 @@ type ChangePayload =
       /** A change to one login, held by Logins under `loginChangeId`; a removal's runtimes move first, as `before`. */
       readonly kind: 'login';
       readonly loginChangeId: string;
+      /** Logins' reference additions, computed from the held derived writes at staging. */
+      readonly addsSecretReferences: boolean;
       /** What Logins called the change at staging, said again when it lands. */
       readonly summary: string;
       readonly before?: Extract<ChangePayload, { kind: 'apply' }>;
@@ -746,10 +747,8 @@ export class FleetCatalogService {
     try {
       // The act opens HERE, in the serialised section, on the change as it is now: before any work, and before the
       // current-model check, so no path runs an import outside it.
-      const change = record.mutation;
-      const addsSecretReference =
-        (change.kind === 'credential.add' || change.kind === 'credential.env') &&
-        Object.values(change.env ?? {}).some(value => typeof value === 'string' && holdsSecretReference(value));
+      // Logins holds the exact derived edit; checking the submitted credential shape misses preset metadata.
+      const addsSecretReference = record.payload.kind === 'login' && record.payload.addsSecretReferences;
       act = bracket?.open?.(kind, addsSecretReference);
       const model = await this.#assertCurrent(record);
       assertRequestLive(bracket);
@@ -1173,6 +1172,7 @@ export class FleetCatalogService {
       payload: {
         kind: 'login',
         loginChangeId: view.id,
+        addsSecretReferences: view.addsSecretReferences === true,
         summary: view.summary,
         ...(before === undefined ? {} : { before: before.payload }),
         preview,

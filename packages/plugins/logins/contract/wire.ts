@@ -707,6 +707,8 @@ export type LoginRuntimePreview = z.infer<typeof LoginRuntimePreviewSchema>;
 export const LoginChangeViewSchema = z.strictObject({
   id: NonEmptyStringSchema,
   change: LoginChangeSchema,
+  /** The held derived file edit adds a secret name absent from that login; requires this change's named proof. */
+  addsSecretReferences: z.literal(true).optional(),
   summary: NonEmptyStringSchema,
   /** The sentences a confirm card shows: who else it changes, what it signs out, what it leaves behind. */
   consequences: z.array(NonEmptyStringSchema).readonly(),

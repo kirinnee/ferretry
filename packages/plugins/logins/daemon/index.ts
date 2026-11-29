@@ -452,6 +452,7 @@ export function buildLoginsDaemon() {
       // refused, the last good version kept, a loosening held for the owner).
       const changes = new LoginChangeService({
         files,
+        etag: id => config.etag(LOGINS_CONFIG, id),
         presets: async () => Object.values(await presetService.presets()),
         machineName: () => 'this machine',
         // Which runtimes use a login is Runtimes' to say. No provider (Runtimes off) is an answer too: unknown, and a
@@ -469,10 +470,10 @@ export function buildLoginsDaemon() {
         signOut: id => credentials.signOut(id),
         // The owner's reviewed change: made to both versions of a login with an edit held, so it never puts another
         // caller's held edit (a raised budget) into effect.
-        write: (id, patch) => config.writeAsCaller(LOGINS_CONFIG, id, { patch }),
+        write: (id, patch, ifMatch) => config.writeAsCaller(LOGINS_CONFIG, id, { patch }, { ifMatch }),
         // A removal that the kernel would hold is refused instead: a held removal would leave the login in effect and be
         // put through later by a path that does not ask what uses it.
-        remove: id => config.remove(LOGINS_CONFIG, id, { refuseIfHeld: true }),
+        remove: (id, ifMatch) => config.remove(LOGINS_CONFIG, id, { ifMatch, refuseIfHeld: true }),
         changed: (loginId, change) => {
           events.publish(LoginChanged, { loginId: loginId as LoginId, change });
         },
