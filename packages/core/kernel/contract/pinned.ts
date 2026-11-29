@@ -104,6 +104,8 @@ export interface ComponentIdentity {
   /** Exact, as a `bigint` stat gives it: an inode past 2^53 rounded to a number could match another, or miss. */
   readonly dev: bigint;
   readonly ino: bigint;
+  /** Creation time where available; separates a reused inode from its former private object. */
+  readonly birthNs?: bigint;
   /** Nanoseconds, from the same `bigint` stat: the millisecond figure would hide a change the kernel recorded. */
   readonly ctimeNs: bigint;
   readonly mode: number;
@@ -340,12 +342,9 @@ export interface PinOptions {
   /** Refuse this root (`FsError` `denied`) before anything beneath it is reached: listings, content, Git alike. */
   readonly refuseRoot?: (rootReal: string) => boolean;
   /**
-   * Whose read the pin serves beneath an owner's root (S47, today's `agentFence`: present for an agent, absent for a
-   * person). `'agent'`, the default so a caller that says nothing is fenced: every walk and probe beneath the held root
-   * is judged against the state-home fence — a name or object inside the home, or one of its pinned key files and
-   * folders, is refused `fenced`, and a file with more than one name `hard_link` unless proven immutable. `'none'` is a
-   * PERSON's read, unfenced as today: nothing beneath the held root is refused for the home or for a hard link. The
-   * root itself is checked by the root either way (§7.7), and {@link HeldRoot.fenced} answers either way.
+   * Every caller's pin enforces the whole state home and declared/departed private identities on each walk and probe.
+   * 'agent' (the default) also refuses ordinary hardlinks unless proven immutable; 'none' preserves the person's
+   * ordinary-public-hardlink allowance. It never disables the private-state fence. The root itself is checked too.
    */
   readonly fence?: 'agent' | 'none';
 }

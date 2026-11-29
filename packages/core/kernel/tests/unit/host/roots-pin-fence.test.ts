@@ -192,6 +192,7 @@ describe('S40 S47 a pinned work root that is an ancestor of the state home', () 
 function aliasingPinner(
   aliased: string,
   home: { readonly device: bigint; readonly inode: bigint; readonly mode: number },
+  active: () => boolean = () => true,
 ) {
   const real = platformRootPinner();
   const pinner: SessionRootPinner = {
@@ -204,7 +205,7 @@ function aliasingPinner(
         close: () => held.close(),
         open: async (rel, openOptions) => {
           const target = await held.open(rel, openOptions);
-          const alias = rel === aliased || rel.startsWith(`${aliased}/`);
+          const alias = active() && (rel === aliased || rel.startsWith(`${aliased}/`));
           return {
             metadata: target.metadata,
             canonical: target.canonical,
@@ -223,7 +224,7 @@ function aliasingPinner(
   return pinner;
 }
 
-describe('S47 the pin is caller-scoped: an agent is fenced, a person is not', () => {
+describe('S47 every caller is fenced; a person may still read public hardlinks', () => {
   test('S47 a pin that names no caller is fenced, as an agent pin is (fail safe)', async () => {
     const { parent, home } = await layout();
     for (const options of [undefined, { fence: 'agent' as const }]) {
@@ -237,16 +238,20 @@ describe('S47 the pin is caller-scoped: an agent is fenced, a person is not', ()
     }
   });
 
-  test("S47 a person's pin reads inside the home and a hard-linked file as today, and lists the home", async () => {
+  test('SEC-PF2 person pins refuse private state and its aliases while preserving public hardlinks', async () => {
     const { parent, home } = await layout();
-    await link(`${home}/state/vault/vault.key`, `${parent}/planted`);
+    await writeFile(`${home}/state/secrets.key`, SECRET);
+    await link(`${home}/state/secrets.key`, `${parent}/planted`);
+    await link(`${parent}/sibling.txt`, `${parent}/public-link`);
+    // A paired device drives this pin, so the former person exemption exposed private state.
     const pinned = await pinOf(home, parent, platformRootPinner(), { fence: 'none' });
     const probe = pinned.probe();
     try {
-      expect(await outcome(read(pinned, '.ferretry/state/vault/vault.key'))).toBe(SECRET);
-      expect(await outcome(read(pinned, 'planted'))).toBe(SECRET);
-      expect(await outcome(listing(pinned, '.ferretry'))).toBe('state');
-      expect(await probe.classify(['.ferretry/state/vault/vault.key', 'sibling.txt'])).toEqual(['file', 'file']);
+      expect(await outcome(read(pinned, '.ferretry/state/vault/vault.key'))).toBe('refused:fenced');
+      expect(await outcome(read(pinned, 'planted'))).toBe('refused:fenced');
+      expect(await outcome(read(pinned, 'public-link'))).toBe('sibling-bytes');
+      expect(await outcome(listing(pinned, '.ferretry'))).toBe('refused:fenced');
+      expect(await probe.classify(['.ferretry/state/vault/vault.key', 'sibling.txt'])).toEqual(['unsupported', 'file']);
     } finally {
       await probe.close();
       await pinned.close();
@@ -305,7 +310,7 @@ describe('S47 the held root answers a name verdict for output the walk never see
     }
   });
 
-  test("S47 the verdict answers the same for a person's pin, which the walk does not fence", async () => {
+  test("S47 the verdict and walk share the fence for a person's pin", async () => {
     const { parent, home } = await layout();
     const pinned = await pinOf(home, parent, platformRootPinner(), { fence: 'none' });
     try {
@@ -323,6 +328,27 @@ describe('S47 the held root answers a name verdict for output the walk never see
     try {
       expect(await pinned.fenced(['project/a.ts', 'project/not-there.ts', 'sibling.txt'])).toEqual([true, true, false]);
     } finally {
+      await pinned.close();
+    }
+  });
+
+  test('SEC-PF2 a retained probe rechecks a folder that becomes the home by identity', async () => {
+    const { parent, home } = await layout();
+    const identity = await fs.identity(home);
+    if (identity === undefined) throw new Error('fixture home identity');
+    let moved = false;
+    const pinned = await pinOf(
+      home,
+      parent,
+      aliasingPinner('project', identity, () => moved),
+    );
+    const probe = pinned.probe();
+    try {
+      expect(await probe.classify(['project/a.ts'])).toEqual(['file']);
+      moved = true;
+      expect(await probe.classify(['project/a.ts'])).toEqual(['unsupported']);
+    } finally {
+      await probe.close();
       await pinned.close();
     }
   });
@@ -506,13 +532,14 @@ describe("S40 S47 the home's state and config folders are fenced wherever they r
     }
   });
 
-  test("S40 S47 a person's pin is unaffected beneath its root as today: the folders are served, the root check still applies", async () => {
+  test('SEC-PF2 person pins also refuse state/config linked outside the home', async () => {
     const { home, elsewhere } = await linkedOut();
     const pinned = await pinOf(home, elsewhere, platformRootPinner(), { fence: 'none' });
     try {
-      expect(await outcome(read(pinned, 'state/grants.json'))).toBe('GRANTS-FIXTURE');
-      expect(await outcome(read(pinned, 'config/daemon.json'))).toBe('CONFIG-FIXTURE');
-      expect(await outcome(listing(pinned, 'state'))).toBe('grants.json');
+      // Linked-out private state must obey the same fence for a paired person as for an agent.
+      expect(await outcome(read(pinned, 'state/grants.json'))).toBe('refused:fenced');
+      expect(await outcome(read(pinned, 'config/daemon.json'))).toBe('refused:fenced');
+      expect(await outcome(listing(pinned, 'state'))).toBe('refused:fenced');
       expect(await pinned.fenced(['state/grants.json', 'config/daemon.json', 'notes.txt'])).toEqual([
         true,
         true,

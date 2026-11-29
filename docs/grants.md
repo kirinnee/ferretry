@@ -95,6 +95,69 @@ terminal, and the spawned child's stdout is always a pipe); repo-local `trace2.*
 global config only). Declared GAPs: the listing-to-start window is not atomic against a concurrent writer of the same
 folder, and `config --file` can read a file outside the pin (a read, never a write).
 
+Person file-browser pins enforce the whole state-home fence on every open and probe, including declared and
+departed private identities. A paired device can no longer read private state through a person pin, even after a
+private session is moved into its work folder. The existing `fence: 'none'` spelling preserves only ordinary public
+hardlinks; it does not disable this fence. Normal project files, diffs, workspaces and explicitly scoped session
+media/attachments remain available through their declared roots. See [the precise openings and limits](design/kernel-fence.md).
+
+Departed history has an integrity-checked checkpoint (`state/kernel/fence-departed.json`) and identity-bucket
+shards (`state/kernel/fence-departed/<device>-<inode-divided-by-64>.json`). Each shard has a SHA-256 checksum over
+its identities, relative paths and removal overrides. A malformed shard or checksum mismatch refuses
+only the 64 identities it could contain, regardless of birth time; other buckets remain available. A directory
+under refusal also keeps its descendants private. The damaged shard is preserved until repaired.
+Unrelated filenames, noncanonical filenames and subdirectories are ignored. A directory occupying a canonical
+shard filename refuses that bucket. Shard I/O errors (including descriptor exhaustion and access errors) fail the
+current look closed and retry on the next look; they never become cached corruption. Private objects observed
+during a failed look or in a corrupt bucket are preserved in checksummed `<device>-<bucket>.seen-<epoch>.json`
+side shards and unioned on load. Each store epoch writes at most one side file per observed bucket, with at most
+64 rows; repeated refusals with unchanged sightings add no files or writes. New sightings replace that file with
+the conservative union, preserving unknown birth times on conflicts. A successful complete load folds each healthy
+bucket's side files into its main shard, flushes the union, then deletes the folded sides. Corrupt buckets keep
+their sides. Keep these side shards during repair: restoring an original shard must not discard later observations.
+The checkpoint's SHA-256 checksum covers its identities, relative paths and legacy device refusals. A missing or
+incorrect checksum (including an older unchecked checkpoint), unreadable checkpoint or shard I/O error
+fails closed more widely: **all fenced file reads, including ordinary public work/project files and private
+openings, are refused**. State-port reads that do not use the file fence remain available. The error names the
+checkpoint, this consequence and the remedy, without echoing its contents.
+For `EACCES`, first check ownership and permissions of `state/kernel` and its ledger files; a permissions error
+alone does not prove corruption and is retried.
+
+Immediately before saving new observations, the store writes and flushes `state/kernel/fence-departed.dirty`
+(`0600` in the `0700` kernel folder). It removes and flushes that marker only after the entire pending union is
+durable, including side additions when existing history could not be loaded. Successful ordinary looks and clean
+restarts leave no marker. A failed write retains all pending observations and the loaded history in memory,
+continues refusing fenced reads, and retries their union when storage recovers.
+Removal proofs and path-only updates to an already held identity do not arm the marker. Normal daemon shutdown
+waits for in-flight private looks and saves before releasing the home lock. A marker lookup error is treated as a
+dirty start: new sightings still go into bounded side files; exclusive marker creation never replaces an existing
+marker, and successful side writes cannot clear the startup refusal.
+
+A marker present at startup means a save may have lost observations in a crash: **all fenced file reads, including
+public work/project files and private openings, remain refused**. A healthy declaration-only look cannot find an
+identity already moved elsewhere and must never clear this refusal. The error names the marker and these steps:
+
+1. Stop the daemon and preserve the ledger, shards, side files and dirty marker.
+2. Quarantine **all** old served trees, including external work/project roots,
+   and establish a clean state home; do not expose those trees again without recovering their private identities.
+   This is the available recovery path: there is no tool to reconstruct every lost identity. A backup alone cannot
+   recover sightings made after that backup, and a declaration scan cannot find moved files.
+3. Only after completing that quarantine, remove `state/kernel/fence-departed.dirty`, then restart.
+
+For damaged checkpoint/shard bytes (not an unfinished save), stop the daemon and restore the checkpoint
+**and its shards together from a trusted backup**, preserving
+`0600` files in `0700` directories, preserving any later `.seen-<id>.json` side shards, then restart.
+Restore a damaged shard from that same consistent history, keeping those side shards. Do not
+delete or replace history with an empty ledger to clear the error: moved private files may still be in public
+folders. Without a trusted backup, keep those roots unavailable until the owner has recovered the history or
+quarantined the old served trees and established a clean state home.
+
+Known gaps: if a total write fault prevents even writing or flushing the dirty marker, the store reports that
+unsaved sightings survive only in memory and refuses fenced reads. Restore storage before restarting so that
+process can save its retained union. A restart after such a total write fault can lose unsaved sightings, like a
+file moved before it was ever observed. Real retained identities and repeated distinct fault epochs can still grow
+history; side files are bounded per bucket per epoch and compacted after a healthy complete load, not globally capped.
+
 An otherwise read-only root needs two independent permissions for an explicit `pin({ write: true })`:
 the plugin's `permissions.writePins` declaration must name the root and capability, and Gate's
 `Admission.judgeRootWrite` must confirm the **current caller's** configure grant for that capability.

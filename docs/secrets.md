@@ -283,6 +283,12 @@ untrusted agent a production credential.
 
 ### What the state-home fence refuses
 
+On the 5.0 rebuild, the kernel checks the whole state home on every open, with explicit scoped openings and no
+remembered clear folders. A persisted departed-identity ledger keeps an indexed private object private after a move
+or restart. Copies have new identities; outbound file bodies also mask unnamed random-looking runs of 32 or more
+base64/hex characters. The exact openings, bounds, copy exposure and remaining ancestor race are documented in
+[the kernel fence design](design/kernel-fence.md).
+
 Two routes let a ferret read a file **with its own session credential**, no token stolen, and both used to reach
 into the state home. They are closed by one rule, the state-home fence (`StateHomeFence` in `@ferretry/fleet`):
 nothing the daemon reads, copies or starts for a ferret has a real path inside `FY_HOME` or the daemon's state and

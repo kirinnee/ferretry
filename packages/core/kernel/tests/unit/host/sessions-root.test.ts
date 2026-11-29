@@ -515,7 +515,9 @@ describe('K1 the sessions root stays private: nothing widens past the owner', ()
           ...opened,
           sync: async () => {
             await opened.sync();
-            events.push(`sync ${await realpath(opened.entryPath('') ?? path)}`);
+            const real = await realpath(opened.entryPath('') ?? path);
+            // This trace asserts session durability; the private-identity ledger syncs its own kernel folder too.
+            if (!real.endsWith('/state/kernel')) events.push(`sync ${real}`);
           },
         };
       },

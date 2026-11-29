@@ -57,7 +57,11 @@ function viewer(home: string, work: string, script: SessionGitScript = {}) {
     { home, plugin: 'ferrets', worktrees: `${home}-worktrees` },
     ['work'],
     () => workFolders(work),
-    { pins: new PinRegistry(() => platformRootPinner()) },
+    {
+      // The host composes each plugin's declared private places; this fixture's vault file needs the same input.
+      privateFiles: ['state/vault/ledger.txt'],
+      pins: new PinRegistry(() => platformRootPinner()),
+    },
   );
   const root = roots.root('work', { ferret: 'F1' as FerretId });
   return new SessionFilesystem(new KernelSessionRootPinner(root), new FakeSessionGit(script));
@@ -77,7 +81,7 @@ async function codeOf(work: Promise<unknown>): Promise<string> {
 const agent = { fence: AGENT_READ_FENCE };
 
 describe('S47 an agent behind the real kernel pin', () => {
-  test('S47 an agent rev=head read of a tracked file under the home is refused denied before Git is asked; a person reads it', async () => {
+  test('S47 an agent rev=head read of a tracked file under the home is refused before Git is asked; a person reads the Git snapshot', async () => {
     const { parent, home } = await layout();
     const asked: string[] = [];
     const filesystem = viewer(home, parent, {
@@ -91,6 +95,7 @@ describe('S47 an agent behind the real kernel pin', () => {
     expect(await codeOf(filesystem.readFile(parent, '.ferretry/gone.json', { rev: 'head', ...agent }))).toBe('denied');
     expect(asked).toEqual([]);
 
+    // A Git blob is a stored copy, not an open of the live private file. The person pin still fences that open.
     const person = await filesystem.readFile(parent, '.ferretry/api-token', { rev: 'head' });
     expect(person.content).toBe(TOKEN);
     expect(asked).toEqual(['.ferretry/api-token']);
@@ -117,7 +122,7 @@ describe('S47 an agent behind the real kernel pin', () => {
     expect(forPerson.changes.map(change => change.path)).toEqual(view.changes.map(change => change.path));
   });
 
-  test('S47 an agent listing badges the home denied and the index walk counts it denied; a person lists into it', async () => {
+  test('S47 an agent listing badges the home denied and the index walk counts it denied; a person cannot list into it either', async () => {
     const { parent, home } = await layout();
     const filesystem = viewer(home, parent, { repoInfo: () => ({ repo: false, prefix: '', hasHead: false }) });
 
@@ -135,26 +140,30 @@ describe('S47 an agent behind the real kernel pin', () => {
 
     const person = await filesystem.list(parent);
     expect(person.entries.find(entry => entry.name === '.ferretry')?.denied).toBeUndefined();
-    expect((await filesystem.list(parent, '.ferretry')).entries.map(entry => entry.name).sort()).toEqual([
-      'api-token',
-      'state',
-    ]);
+    expect(await codeOf(filesystem.list(parent, '.ferretry'))).toBe('denied');
+    expect((await filesystem.list(parent, 'src')).entries.map(entry => entry.name)).toEqual(['a.ts']);
   });
 
-  test('S47 a person reads inside the home and a hard-linked file as today; an agent is refused both', async () => {
+  test('S47 person pins refuse private state and its hard links while preserving public files and public hard links', async () => {
     const { parent, home } = await layout();
     await link(`${home}/state/vault/ledger.txt`, `${parent}/twin`);
+    await writeFile(`${parent}/public-source.txt`, 'public');
+    await link(`${parent}/public-source.txt`, `${parent}/public-twin`);
     const filesystem = viewer(home, parent);
 
-    expect((await filesystem.readFile(parent, '.ferretry/state/vault/ledger.txt')).content).toBe(VAULT);
-    expect((await filesystem.readFile(parent, 'twin')).content).toBe(VAULT);
+    expect(await codeOf(filesystem.readFile(parent, '.ferretry/state/vault/ledger.txt'))).toBe('denied');
+    expect(await codeOf(filesystem.readFile(parent, 'twin'))).toBe('denied');
+    expect((await filesystem.readFile(parent, 'notes.md')).content).toBe('notes');
+    expect((await filesystem.readFile(parent, 'public-source.txt')).content).toBe('public');
+    expect((await filesystem.readFile(parent, 'public-twin')).content).toBe('public');
 
     expect(await codeOf(filesystem.readFile(parent, '.ferretry/state/vault/ledger.txt', agent))).toBe('denied');
     expect(await codeOf(filesystem.readFile(parent, 'twin', agent))).toBe('denied');
+    expect(await codeOf(filesystem.readFile(parent, 'public-twin', agent))).toBe('denied');
     expect((await filesystem.readFile(parent, 'notes.md', agent)).content).toBe('notes');
   });
 
-  test('S47 S40 a key file linked into the work folder under an innocent name is refused for an agent by identity, in every surface', async () => {
+  test('S47 S40 a key file linked into work under an innocent name is refused for an agent in every surface and for a person reading the live file', async () => {
     const { parent, home } = await layout();
     await mkdir(`${parent}/elsewhere`);
     await link(`${home}/api-token`, `${parent}/elsewhere/innocent.txt`);
@@ -176,6 +185,6 @@ describe('S47 an agent behind the real kernel pin', () => {
     const listing = await filesystem.list(parent, 'elsewhere', agent);
     expect(listing.entries.find(entry => entry.name === 'innocent.txt')?.denied).toBe(true);
 
-    expect((await filesystem.readFile(parent, 'elsewhere/innocent.txt')).content).toBe(TOKEN);
+    expect(await codeOf(filesystem.readFile(parent, 'elsewhere/innocent.txt'))).toBe('denied');
   });
 });

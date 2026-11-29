@@ -75,6 +75,15 @@ const FILE = 'GET /v1/ferrets/:ferretId/fs/file';
 const DIFF = 'GET /v1/ferrets/:ferretId/fs/diff';
 const ALL: readonly FileBrowserRouteKey[] = [INDEX, CHANGES, DIFF, LIST];
 
+it('masks an unnamed copied 40-hex credential in a public work-file read with an empty vault', async () => {
+  const fake = '4389fa6d1e0c5b8a7f3d2c1b0a9e8d7c6b5a4f3e';
+  const { ask } = fixture({ tree: treeOf(['notes.txt', textFile(`copied ${fake}\npublic note`)]) });
+  const response = await ask(FILE, { query: { path: 'notes.txt' } });
+  should(response.status).equal(200);
+  should(JSON.stringify(jsonOf(response)).includes(fake)).be.false();
+  should(JSON.stringify(jsonOf(response)).includes('public note')).be.true();
+});
+
 describe('the working-tree listing route', () => {
   it('should list the session root from the cwd the host resolves', async () => {
     // Arrange
