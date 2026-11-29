@@ -1060,7 +1060,13 @@ verify)
     # Each carried card is read through the schema the Board itself reads with (a file that only has an id was not kept).
     : >"${work}/cards.v5"
     cards_bad=""
-    (cd "${CONVERTER_DIR}" && bun src/verify-cards.ts "${H}/state/board/cards") >"${work}/cards.v5" 2>"${work}/cards.err" || cards_bad="$(head -n 1 "${work}/cards.err")"
+    # Judged by the helper's EXIT STATUS (any nonzero, signals included): stderr is only the detail, so a silent exit 1 or a SIGKILL fails too.
+    cards_rc=0
+    (cd "${CONVERTER_DIR}" && bun src/verify-cards.ts "${H}/state/board/cards") >"${work}/cards.v5" 2>"${work}/cards.err" || cards_rc=$?
+    if [ "${cards_rc}" != 0 ]; then
+      cards_bad="$(head -n 1 "${work}/cards.err")"
+      [ -n "${cards_bad}" ] || cards_bad="the card check exited ${cards_rc} without saying why"
+    fi
     sort -o "${work}/cards.v5" "${work}/cards.v5"
     cards_n="$(wc -l <"${work}/cards.v4" | tr -d ' ')"
     if [ -n "${cards_bad}" ]; then

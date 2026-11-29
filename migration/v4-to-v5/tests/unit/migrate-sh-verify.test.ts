@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { carriedCardIds, run } from '../../src/verify-cards.ts';
@@ -915,6 +915,51 @@ describe('verify: Board and Agenda are off in 5.0 (fy board exits 69), so the ca
     );
     expect(result.out).not.toContain('were kept');
   });
+
+  describe('MUST (r2): the card check is judged by its EXIT STATUS, never by whether it wrote to stderr', () => {
+    /** Board off, a ZERO-card baseline, one invalid carried C1.json, and a card check that ends as `ending` says. */
+    const brokenHelper = async (ending: string) => {
+      await boardOff();
+      const base = join(dirname(sb.notes), `v4-baseline-${/^STAMP=(.*)$/mu.exec(await sb.notesText())?.[1] ?? ''}`);
+      for (const s of ['open', 'closed', 'dropped']) await writeFile(join(base, `board-${s}.json`), '{"cards":[]}');
+      await carry({ cards: ['C1'], v4Items: [], v5Items: [], cardBody: id => ({ id }) });
+      await sb.fake('bun', [
+        { match: 'src/verify-cards.ts*', run: ending },
+        { match: '--version', run: `cat "$D/bun.version"` },
+      ]);
+      return sb.run('verify');
+    };
+    const refused = (result: { code: number; out: string }, notes: string) => {
+      expect(result.code).toBe(1);
+      expect(result.out).toMatch(/cards \(Board is off in 5\.0\)\s+FAIL\s+a carried card cannot be read/);
+      expect(result.out).not.toContain('were kept');
+      expect(notes).not.toContain('# verified');
+    };
+
+    test('a SILENT exit 1 (no stderr) is a FAIL, not "0 cards were kept"', async () => {
+      const result = await brokenHelper('exit 1');
+      refused(result, await sb.notesText());
+      expect(result.out).toContain('exited 1');
+    });
+
+    test('a SIGKILL (exit 137) is a FAIL', async () => {
+      const result = await brokenHelper('kill -9 $$');
+      refused(result, await sb.notesText());
+      expect(result.out).toContain('exited 137');
+    });
+
+    test('any nonzero exit with an empty stderr is a FAIL (here exit 3)', async () => {
+      const result = await brokenHelper('exit 3');
+      refused(result, await sb.notesText());
+      expect(result.out).toContain('exited 3');
+    });
+
+    test('a nonzero exit WITH a stderr line still shows that line as the detail', async () => {
+      const result = await brokenHelper('echo "C1.json is not a card" >&2; exit 1');
+      refused(result, await sb.notesText());
+      expect(result.out).toContain('C1.json is not a card');
+    });
+  });
 });
 
 describe('carriedCardIds: the carried cards, read through the Board schema', () => {
@@ -952,5 +997,15 @@ describe('carriedCardIds: the carried cards, read through the Board schema', () 
     const filed = await folder({ 'C9.json': card('C1') });
     await expect(carriedCardIds(filed)).rejects.toThrow('C9.json holds card C1, filed under another id');
     for (const d of [file, both, filed]) await rm(d, { recursive: true });
+  });
+
+  test('cheap add (r2): a card file that is not JSON is named in the error', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'verify-cards-'));
+    await writeFile(join(dir, 'C7.json'), '{"id": ');
+    await expect(carriedCardIds(dir)).rejects.toThrow(/^C7\.json is not valid JSON/);
+    const result = await run([dir]);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('C7.json is not valid JSON');
+    await rm(dir, { recursive: true });
   });
 });

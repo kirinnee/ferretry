@@ -14,7 +14,14 @@ export async function carriedCardIds(dir: string): Promise<string[]> {
   });
   const ids: string[] = [];
   for (const name of names.filter(file => file.endsWith('.json'))) {
-    const parsed = CardSchema.safeParse(JSON.parse(await readFile(join(dir, name), 'utf8')));
+    const text = await readFile(join(dir, name), 'utf8');
+    let document: unknown;
+    try {
+      document = JSON.parse(text);
+    } catch (error) {
+      throw new Error(`${name} is not valid JSON (${error instanceof Error ? error.message : String(error)})`);
+    }
+    const parsed = CardSchema.safeParse(document);
     if (!parsed.success)
       throw new Error(
         `${name} is not a card the Board can read (${parsed.error.issues[0]?.path.join('.') || 'document'}: ${parsed.error.issues[0]?.message})`,
