@@ -5,9 +5,10 @@ import {
   pairAgainHref,
   provideToShell,
   useOptionalRouter,
+  usePairedDaemons,
 } from '@ferretry/app';
 import { implementApp, type AppContext } from '@ferretry/kernel/manifest';
-import { createElement, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { createElement, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { PublishedCarriers } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { memberCarriers } from './carriers/member-carriers.ts';
@@ -38,6 +39,7 @@ import type { ConnectionChoice } from './lib/connection.ts';
 import { IntroducerRegistry } from './lib/introducers.ts';
 import { readTunnelService, type TunnelServiceState } from './lib/tunnel-service.ts';
 import { keptTunnel, type TunnelSwitchState, TunnelSwitchStore } from './lib/tunnel-switch.ts';
+import { relayOffByChoice, withoutRelayBlame } from './lib/relay-off-by-choice.ts';
 import { useCarrierRtt } from './lib/use-carrier-rtt.ts';
 import { browserWebRtcDialer, type WebRtcDialer } from './lib/webrtc-carrier.ts';
 import { pairingWalk } from './pairing/walk.ts';
@@ -263,7 +265,7 @@ export function buildConnectionsApp(
     }, []);
     // What is carrying the connection now, beside what was asked for: with "Relay (default)" ticked while the direct
     // address carries (the relay could not be reached), the two differ, and only the measurement is the answer.
-    const measured = useSyncExternalStore(measurements.subscribe.bind(measurements), () =>
+    const heard = useSyncExternalStore(measurements.subscribe.bind(measurements), () =>
       daemonId === undefined ? undefined : measurements.choice(daemonId),
     );
     const outage = useSyncExternalStore(
@@ -271,8 +273,12 @@ export function buildConnectionsApp(
         health === undefined || daemonId === undefined ? () => undefined : health.subscribe(daemonId, listener),
       () => (health === undefined || daemonId === undefined ? UNMEASURED_HEALTH : health.state(daemonId)),
     );
+    const storedDaemons = usePairedDaemons();
+    // The relay is off on purpose when the current stored publication says so: no line blames it then.
+    const relayOff = daemonId !== undefined && relayOffByChoice(storedDaemons, daemonId);
+    const measured = useMemo(() => withoutRelayBlame(heard, relayOff), [heard, relayOff]);
     if (daemonId === undefined) return null;
-    const relayFallback = measurements.relayFallback?.(daemonId);
+    const relayFallback = relayOff ? undefined : measurements.relayFallback?.(daemonId);
     return createElement(
       'div',
       { className: 'flex min-w-0 flex-col gap-8', 'data-connection-preference': '' },
@@ -301,16 +307,20 @@ export function buildConnectionsApp(
   }
   function Panel() {
     const carriers = useCarriers();
-    const measured = useSyncExternalStore(measurements.subscribe.bind(measurements), () =>
+    const heard = useSyncExternalStore(measurements.subscribe.bind(measurements), () =>
       daemonId === undefined ? undefined : measurements.choice(daemonId),
     );
+    const storedDaemons = usePairedDaemons();
+    // The relay is off on purpose when the current stored publication says so: no line blames it then.
+    const relayOff = daemonId !== undefined && relayOffByChoice(storedDaemons, daemonId);
+    const measured = useMemo(() => withoutRelayBlame(heard, relayOff), [heard, relayOff]);
     // The round trip is asked of the peer connection only while a WebRTC choice is on screen (R686).
     const measureRtt = useCallback(
       () => (daemonId === undefined || webrtc === undefined ? Promise.resolve(undefined) : webrtc.rttMs(daemonId)),
       [],
     );
     const choice = useCarrierRtt(measured, webrtc === undefined ? undefined : measureRtt);
-    const relayFallback = daemonId === undefined ? undefined : measurements.relayFallback?.(daemonId);
+    const relayFallback = daemonId === undefined || relayOff ? undefined : measurements.relayFallback?.(daemonId);
     // One machine's outage: its lost-for time, the automatic attempt count and the cause (S-0145).
     const outage = useSyncExternalStore(
       listener =>
@@ -359,9 +369,7 @@ export function buildConnectionsApp(
 export function carrierWriteBackView(
   writeBack: () => CarrierWriteBack | undefined,
   /** What this half asks the machine through: its clients, and the tunnel switch that tells "reconnecting" from "gone". */
-  asks: () =>
-    | (Pick<Connect, 'introducers' | 'tunnelSwitch'> & { readonly router: Pick<CarrierRouter, 'relayPublishedOff'> })
-    | undefined = () => undefined,
+  asks: () => Pick<Connect, 'introducers' | 'tunnelSwitch'> | undefined = () => undefined,
 ): (props: BackgroundViewProps) => null {
   return function CarrierWriteBackWatcher({ daemon, client }) {
     useEffect(() => {
@@ -375,8 +383,6 @@ export function carrierWriteBackView(
         daemon,
         writeBack: writer,
         onAnswer: carriers => {
-          // The machine's own word that its relay is off on purpose: a walk a stale stored set sent to a relay stood in for nothing.
-          if (carriers.some(carrier => carrier.kind === 'relay-off')) held?.router.relayPublishedOff(daemon);
           // A set that names no tunnel cannot tell "reconnecting" from "gone"; the machine's own word can (R635).
           if (writer?.holdsTunnel(daemon) === true && !carriers.some(carrier => carrier.kind === 'tunnel'))
             void held?.tunnelSwitch.refresh({ daemonId: daemon });

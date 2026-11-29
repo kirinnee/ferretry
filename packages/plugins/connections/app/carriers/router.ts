@@ -260,13 +260,6 @@ const withWebRtcFallbackReason = (chosen: ConnectionChoice & { readonly ok: true
   return { ...chosen, fallbackReason: missed.detail };
 };
 
-/** The same connection, minus the sentence that said a relay failed: the direct address now simply IS the connection. */
-const withoutStandInReason = (choice: ConnectionChoice | undefined): ConnectionChoice | undefined => {
-  if (choice === undefined || choice.ok !== true) return choice;
-  const { reason: _said, ...rest } = choice as ConnectionChoice & { readonly reason?: string };
-  return rest as ConnectionChoice;
-};
-
 const choiceFor = (probes: readonly ConnectionProbe[], plan: WalkPlan): ConnectionChoice => {
   const chosen = chooseConnection(probes);
   if (chosen.ok) return withWebRtcFallbackReason(chosen);
@@ -394,20 +387,6 @@ interface CarrierEntry {
   /** Which line the fallback is told with while {@link fellBack}. */
   fellBackLine: string;
   /**
-   * The daemon's own current word: its relay is OFF on purpose. While it holds, no line says a relay failed, however an
-   * older walk or a latched {@link fellBack} got there. It is DERIVED, never latched: every publish (a republish of the
-   * same address included) recomputes it from the record it carries, and `relayPublishedOff` holds it only until the
-   * next one. It never touches {@link fellBack} itself (that still keeps the direct stand-in from becoming a remembered
-   * winner, so a relay published again is tried first, as ever).
-   */
-  relayOff: boolean;
-  /**
-   * The EPOCH of the publication {@link relayOff} was read from. Every authoritative publication (a snapshot of the
-   * pairing the shell connected from, or the daemon's own "relay off" answer) takes the next epoch, and the posture
-   * belongs to the latest one only: a lane opened from an older snapshot never sets or clears it.
-   */
-  epoch: number;
-  /**
    * Every ACCEPTED session of this pairing that is still alive, request lanes and streams alike (shared across a
    * republish, which keeps the sessions). The fallback is told for as long as any of them stands in for the relay.
    */
@@ -420,10 +399,6 @@ interface CarrierEntry {
 export class CarrierRouter {
   readonly #entries = new Map<string, CarrierEntry>();
   readonly #listeners = new Set<() => void>();
-  /** The last epoch handed out: each authoritative carrier publication takes the next one. */
-  #publications = 0;
-  /** The epoch of each snapshot of a pairing, taken when this router first saw it (the shell connects, then dials). */
-  readonly #snapshots = new WeakMap<PairedDaemon, number>();
   readonly #dial: (url: string) => ReturnType<ReturnType<typeof createBrowserRelayDial>>;
 
   /**
@@ -498,8 +473,6 @@ export class CarrierRouter {
       choice: undefined,
       fellBack: false,
       fellBackLine: RELAY_FALLBACK_LINE,
-      relayOff: entry.relayOff,
-      epoch: entry.epoch,
       live: new Set(),
       generation: new Generation(),
       lookup: entry.lookup,
@@ -523,7 +496,6 @@ export class CarrierRouter {
 
   /** A dial for one session to this daemon, over the preference's walk. */
   dial(daemon: PairedDaemon): CarrierDial {
-    this.#epochOf(daemon);
     return events => {
       // The preference is read once per session, so one walk never mixes two.
       const plan = this.#plan(daemon.daemon);
@@ -539,7 +511,6 @@ export class CarrierRouter {
 
   /** A dial for a carrier-control session: the introducers only, and no winner remembered (R634). */
   control(daemon: PairedDaemon): CarrierDial {
-    this.#epochOf(daemon);
     return events => {
       const plan = this.#plan(daemon.daemon);
       const entry = this.#entry(daemon);
@@ -571,33 +542,7 @@ export class CarrierRouter {
    */
   relayFallback(daemonId: string): string | undefined {
     const entry = this.#entries.get(daemonId);
-    return entry?.fellBack === true && !entry.relayOff ? entry.fellBackLine : undefined;
-  }
-
-  /**
-   * THE DAEMON SAYS ITS RELAY IS OFF ON PURPOSE (its refreshed published set carries "relay off"). A set stored before it
-   * said so can have sent an earlier walk to a relay, which failed, and left a session standing in for it. That relay was
-   * never on, so those sessions stand in for nothing: the line goes while they live. "Relay off" is not an address, so it
-   * never changes the entry's `published`, so the refresh says it here; the next publish recomputes the posture from its own record.
-   */
-  relayPublishedOff(daemonId: string): void {
-    const entry = this.#entries.get(daemonId);
-    if (entry === undefined) return;
-    // The daemon's own answer is the latest publication: every snapshot taken before it is older, however it is dialled.
-    entry.epoch = ++this.#publications;
-    if (entry.relayOff) return;
-    entry.relayOff = true;
-    if (entry.fellBack) entry.choice = withoutStandInReason(entry.choice);
-    this.#announce();
-  }
-
-  /** The epoch of this snapshot of the pairing: taken once, when the router first sees it, and never again. */
-  #epochOf(daemon: PairedDaemon): number {
-    const held = this.#snapshots.get(daemon);
-    if (held !== undefined) return held;
-    const epoch = ++this.#publications;
-    this.#snapshots.set(daemon, epoch);
-    return epoch;
+    return entry?.fellBack === true ? entry.fellBackLine : undefined;
   }
 
   /**
@@ -622,29 +567,13 @@ export class CarrierRouter {
     const carriers = daemonCarriers(daemon);
     const published = JSON.stringify(carriers);
     const current = this.#entries.get(daemon.daemon);
-    const epoch = this.#epochOf(daemon);
-    // The posture is read from the LATEST publication only, a republish of the same address included. A lane opened from
-    // an older snapshot (a transport the shell still holds) reports its own transport result and nothing more.
-    const latest = current === undefined || epoch >= current.epoch;
-    if (current !== undefined && current.published === published) {
-      if (!latest) return current;
-      const off = relaySwitchedOff(daemon);
-      current.epoch = epoch;
-      if (off !== current.relayOff) {
-        current.relayOff = off;
-        if (off && current.fellBack) current.choice = withoutStandInReason(current.choice);
-        this.#announce();
-      }
-      return current;
-    }
+    if (current !== undefined && current.published === published) return current;
     if (current === undefined) {
       const entry: CarrierEntry = {
         published,
         choice: undefined,
         fellBack: false,
         fellBackLine: RELAY_FALLBACK_LINE,
-        relayOff: relaySwitchedOff(daemon),
-        epoch,
         live: new Set(),
         generation: new Generation(),
         lookup: undefined,
@@ -671,17 +600,11 @@ export class CarrierRouter {
     const outlives = (method: ConnectionMethod): boolean =>
       (winner !== undefined && outlivesRepublish(winner) && sameCarrier(method, winner)) || standsInFor(method);
     const kept = winner !== undefined && (named(winner) || outlivesRepublish(winner));
-    const relayOff = latest ? relaySwitchedOff(daemon) : current.relayOff;
-    const fellBack = (current.fellBack && kept) || standingIn.length > 0;
-    const carried = kept ? chosen : standingIn.at(-1)?.choice;
     const entry: CarrierEntry = {
       published,
-      // A relay published off says no relay failed: a stand-in's own failure reason (a live lane keeps one) is not carried over.
-      choice: relayOff && fellBack ? withoutStandInReason(carried) : carried,
-      fellBack,
+      choice: kept ? chosen : standingIn.at(-1)?.choice,
+      fellBack: (current.fellBack && kept) || standingIn.length > 0,
       fellBackLine: standingIn.at(-1)?.line ?? current.fellBackLine,
-      relayOff,
-      epoch: latest ? epoch : current.epoch,
       live: current.live,
       generation: current.generation,
       lookup: current.lookup,
@@ -884,9 +807,7 @@ export class CarrierRouter {
         // With no relay known at all (switched off, none advertised) the direct address is simply the connection: it
         // stands in for nothing that was ever offered, so no line says a relay failed. A relay that is ON but whose
         // address could not be read (the directory failed) IS a fallback, and says so with its own line.
-        // A daemon that published "relay off" offered none, however the walk got here: a walk that began on a remembered
-        // direct winner yields it before the relay step ever sets `plan.why`.
-        const noRelayOffered = entry.relayOff || (plan.why === RELAY_UNAVAILABLE && plan.relayUndetermined !== true);
+        const noRelayOffered = plan.why === RELAY_UNAVAILABLE && plan.relayUndetermined !== true;
         const standsIn = plan.fallsBackToPairedDirect && method.kind === 'direct' && !noRelayOffered;
         const line = plan.relayUndetermined === true ? RELAY_UNDETERMINED_LINE : RELAY_FALLBACK_LINE;
         const chosen = choiceFor([...probes, carrierProbe(method, { kind: 'answered', status: 101 })], plan);
