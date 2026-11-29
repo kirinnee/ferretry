@@ -7,6 +7,7 @@ import { type Check, type Finding, runMain } from '../gen/lib/check.ts';
 import type { Area, ImportEdge } from '../gen/lib/imports.ts';
 import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
 import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
+import { createSpendExemption } from './create-spend-exemption.ts';
 /** The packages whose tests drive Onboarding's real setup flow (see the second exemption in `refusal`). */
 const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
   '@ferretry/plugin-claude-code',
@@ -268,18 +269,7 @@ export function refusal(edge: ImportEdge): string | undefined {
   )
     return undefined;
 
-  // V-B35: named Create regressions use the real Asks adapter, archival fixture and lineage service.
-  if (
-    edge.fromPkg.id === 'create' &&
-    toPkg.id === 'asks' &&
-    ((edge.from === resolve(edge.fromPkg.dir, 'tests/unit/spend-renewal.test.ts') &&
-      /\/asks\/(daemon\/adapters\/asks-port|tests\/unit\/daemon\/routes\/support)\.ts$/u.test(edge.specifier)) ||
-      (edge.from === resolve(edge.fromPkg.dir, 'tests/unit/spend-subferret.test.ts') &&
-        /\/asks\/(daemon\/adapters\/asks-port|daemon\/lib\/agenda\/index|tests\/unit\/daemon\/routes\/support)\.ts$/u.test(
-          edge.specifier,
-        )))
-  )
-    return undefined;
+  if (createSpendExemption(edge)) return undefined; // V-B35, named in its own file
 
   // TENTH EXEMPTION: Antigravity's one delivery test drives Terminals' REAL tmux delivery with its own screen reader.
   if (
