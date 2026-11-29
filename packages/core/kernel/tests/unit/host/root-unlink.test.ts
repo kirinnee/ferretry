@@ -169,7 +169,8 @@ describe('RootHandle.unlink', () => {
     const f = await fresh({
       ...base,
       unlink: async path => {
-        throw Object.assign(new Error(`EPERM ${path}`), { code: 'EPERM' });
+        if (path.endsWith('/skill')) throw Object.assign(new Error(`EPERM ${path}`), { code: 'EPERM' });
+        await base.unlink(path);
       },
     });
     await symlink(`${f.parent}/TOPSECRET`, `${f.dir}/skill`);
@@ -190,7 +191,7 @@ describe('RootHandle.unlink', () => {
     const f = await fresh({
       ...base,
       unlink: async path => {
-        if (!swapped) {
+        if (!swapped && path.endsWith('/skill')) {
           swapped = true;
           await rm(`${f.dir}/skill`);
           await writeFile(`${f.dir}/skill`, 'planted');
