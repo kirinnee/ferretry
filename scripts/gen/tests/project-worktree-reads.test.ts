@@ -126,6 +126,16 @@ async function machine() {
 }
 
 describe('paired project reads keep their output inside the authorized project', () => {
+  test('a registered subfolder remains readable when its repository metadata is in another authorized project root', async () => {
+    const m = await machine();
+    const subfolder = path.join(m.root, 'src');
+    await mkdir(subfolder);
+    m.projects.set('nested', { folder: subfolder, commonDirectory: path.join(m.root, '.git') });
+    const answer = await m.run(m.admit({ project: 'nested' }));
+    expect(answer.status).toBe(200);
+    expect(answer.json?.worktrees.map(row => row.path)).toEqual([m.root, m.inside]);
+  });
+
   test.each(['before', 'after'])(
     'an unresolved registered root %s a healthy project does not block ordinary reads',
     async order => {

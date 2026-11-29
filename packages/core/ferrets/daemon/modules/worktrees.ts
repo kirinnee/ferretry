@@ -20,7 +20,7 @@ import type { WorktreeDirectoryPinner, WorktreeFileSystem } from '../lib/worktre
 import { GitRepoWorktreeRows } from '../adapters/worktrees/repo-git.ts';
 import type { ProjectRepository, RepoWorktreeListResponse } from '../../contract/index.ts';
 import path from 'node:path';
-import type { RepoPathCheck, RepoWorktreeAccess } from '../adapters/worktrees/repo-access.ts';
+import type { RepoCheckoutPin, RepoPathCheck, RepoWorktreeAccess } from '../adapters/worktrees/repo-access.ts';
 import { InPlaceWorktrees } from '../adapters/worktrees/in-place.ts';
 import { ProjectWorktreeMoves } from '../adapters/worktrees/project-move.ts';
 import type { ProjectListPaths, RepoListScope } from '../lib/runtime/mounts/repo-list-gate.ts';
@@ -253,18 +253,29 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
     const authorize = metadataCheck(scope);
     const repository = await host.repoAccess.repository(recorded.commonDirectory, authorize);
     try {
-      const checkout =
-        authorize === undefined
-          ? await host.pinner.pin(recorded.folder)
-          : await host.repoAccess.checkout(recorded.folder, repository, authorize);
+      await authorize?.(recorded.folder);
+      const directory = await host.pinner.pin(recorded.folder);
+      let checkout: RepoCheckoutPin | undefined;
       try {
-        if (checkout.rootReal !== path.resolve(recorded.folder)) throw new Error('project folder was replaced');
-        if ('verify' in checkout) await checkout.verify();
+        if (directory.rootReal !== path.resolve(recorded.folder)) throw new Error('project folder was replaced');
+        if (authorize !== undefined) {
+          // Registration can name a subfolder. Prove its nearest checkout, checking every ancestor BEFORE host IO.
+          let folder = recorded.folder;
+          for (;;) {
+            await authorize(folder);
+            if ((await host.fileSystem.type(path.join(folder, '.git'))) !== 'missing') break;
+            const parent = path.dirname(folder);
+            if (parent === folder) throw new Error('project has no authorized checkout');
+            folder = parent;
+          }
+          checkout = await host.repoAccess.checkout(folder, repository, authorize);
+          await checkout.verify();
+        }
         const proof = await new KernelGitRunner(host.git).run({
-          cwd: 'cwd' in checkout ? checkout.cwd : checkout.policyCwd,
-          ...('gitMetadata' in checkout ? { gitMetadata: checkout.gitMetadata } : {}),
+          cwd: directory.policyCwd,
+          ...(checkout === undefined ? {} : { gitMetadata: checkout.gitMetadata }),
           args: [
-            ...('gitDirectory' in checkout ? [`--git-dir=${checkout.gitDirectory}`, '--work-tree=.'] : []),
+            ...(checkout === undefined ? [] : [`--git-dir=${checkout.gitDirectory}`, '--work-tree=.']),
             'rev-parse',
             '--path-format=absolute',
             '--git-common-dir',
@@ -277,10 +288,11 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
           new TextDecoder().decode(proof.stdout).trim() !== recorded.commonDirectory
         )
           throw new Error('project repository changed');
-        if ('verify' in checkout) await checkout.verify();
+        await checkout?.verify();
         await repository.verify();
       } finally {
-        await checkout.close();
+        await checkout?.close();
+        await directory.close();
       }
     } catch {
       throw new WorktreeError('invalid_common_directory', 'the registered project folder identity changed');
