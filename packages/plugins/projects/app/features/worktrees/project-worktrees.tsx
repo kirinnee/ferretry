@@ -8,8 +8,8 @@
  * it is (Ferrets never moves one), so the offer is the one existing in-place act and the list is read again after it.
  */
 import { Spinner } from '@ferretry/app/ui';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { RepoWorktreeListResponse, RepoWorktreeRow } from '@ferretry/core-ferrets/contract';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FerretsChanged, type RepoWorktreeListResponse, type RepoWorktreeRow } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
 import { reasonOf } from '../../lib/client.ts';
@@ -36,6 +36,14 @@ const cannotAdopt = (row: RepoWorktreeRow): string | undefined => {
   return undefined;
 };
 
+/** How each live ferret is named, in `fy ps`'s words; one that is not proven working, starting or idle is only present. */
+const ACTIVITY_WORDS = [
+  ['working', 'working'],
+  ['starting', 'starting'],
+  ['idle', 'idle'],
+  ['unknown', 'present'],
+] as const;
+
 /** The words for what Git says about one checkout; an undetermined fact is not guessed. */
 const facts = (row: RepoWorktreeRow): readonly string[] => {
   const { live } = row;
@@ -51,8 +59,11 @@ const facts = (row: RepoWorktreeRow): readonly string[] => {
   if (live.integrated === true) out.push('merged');
   if (live.locked !== undefined) out.push('locked');
   if (live.prunable !== undefined) out.push('missing on disk');
-  const active = (row.ferrets ?? []).filter(ferret => ferret.active).length;
-  if (active > 0) out.push(`${active} ferret${active === 1 ? '' : 's'} working`);
+  const present = (row.ferrets ?? []).filter(ferret => ferret.active);
+  for (const [activity, word] of ACTIVITY_WORDS) {
+    const count = present.filter(ferret => ferret.activity === activity).length;
+    if (count > 0) out.push(`${count} ferret${count === 1 ? '' : 's'} ${word}`);
+  }
   return out;
 };
 
@@ -136,19 +147,28 @@ function RepoGroup({
   const [adopting, setAdopting] = useState<string | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
 
+  // Every read takes a ticket when it is sent. Replies can arrive in any order (the daemon snapshots who is working before
+  // its async Git inspection), so a reply older than the newest one already shown is dropped, never drawn over it.
+  const issued = useRef(0);
+  const shown = useRef(0);
   const read = useCallback(
-    (alive: () => boolean) =>
-      readRepoWorktrees(client, source, project).then(
+    (alive: () => boolean) => {
+      const ticket = ++issued.current;
+      const current = (): boolean => alive() && ticket > shown.current;
+      return readRepoWorktrees(client, source, project).then(
         list => {
-          if (alive()) setReading({ kind: 'ready', list });
+          if (!current()) return;
+          shown.current = ticket;
+          setReading({ kind: 'ready', list });
         },
         (cause: unknown) => {
-          if (alive())
+          if (current())
             setReading(previous =>
               previous.kind === 'ready' ? previous : { kind: 'failed', reason: reasonOf(cause) },
             );
         },
-      ),
+      );
+    },
     [client, source, project],
   );
   useEffect(() => {
@@ -161,10 +181,29 @@ function RepoGroup({
   useEffect(() => {
     let alive = true;
     void read(() => alive);
+    // A ferret's turn starting or ending changes who is working here: read again, one read at a time.
+    let reading = false;
+    let again = false;
+    const refresh = (): void => {
+      if (reading) {
+        again = true;
+        return;
+      }
+      reading = true;
+      void read(() => alive).then(() => {
+        reading = false;
+        if (again && alive) {
+          again = false;
+          refresh();
+        }
+      });
+    };
+    const stop = client.subscribe?.(FerretsChanged, refresh);
     return () => {
       alive = false;
+      stop?.();
     };
-  }, [read]);
+  }, [client, read]);
 
   const adopt = (path: string): void => {
     setAdopting(path);
