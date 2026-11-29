@@ -74,6 +74,40 @@ describe('signed-in accounts under an identity', () => {
     await settle();
   });
 
+  it('should read the links quietly, so a per-act step-up never prompts from Settings › Browser', async () => {
+    const seen: { route: string; quiet: boolean }[] = [];
+    const client = {
+      call: async (route: string, init?: { readonly quiet?: boolean }) => {
+        seen.push({ route, quiet: init?.quiet === true });
+        return { v: 1, links: [] };
+      },
+    } as never;
+    const mounted = await mount(<IdentityAccounts client={client} identity="work" />);
+    await settle();
+    try {
+      expect(seen).toEqual([{ route: 'GET /v1/accounts/identity-links', quiet: true }]);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('should hide the list, not raise an unhandled rejection, when the answer does not parse', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    const bad = await mount(
+      <IdentityAccounts client={fakeClient(() => ({ v: 1, links: 'not a list' })).client} identity="work" />,
+    );
+    await settle();
+    try {
+      expect(bad.container.innerHTML).toBe('');
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      await bad.unmount();
+    }
+  });
+
   it('should leave a terminal place out and name a link by its account alone when it has no host', () => {
     const row = (place: object, via?: object) =>
       ({ account: { id: 'A', label: 'Account' }, place, ...(via === undefined ? {} : { via }) }) as IdentityLinkRow;

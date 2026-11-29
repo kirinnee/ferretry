@@ -27,14 +27,15 @@ export function IdentityAccounts({
   const [rows, setRows] = useState<readonly IdentityLinkRow[] | null>(null);
   useEffect(() => {
     let current = true;
-    readIdentityLinks(client, { quiet: true }).then(
-      view => {
+    // Quiet: Settings › Browser mounting this is not the owner acting, so a per-act step-up never prompts for it. A throw
+    // anywhere in the chain (a refused read, an answer that does not parse, the filter) hides the list; it never escapes.
+    readIdentityLinks(client, { quiet: true })
+      .then(view => {
         if (current) setRows(view.links.filter(row => row.identity === identity && row.place.kind === 'site'));
-      },
-      () => {
+      })
+      .catch(() => {
         if (current) setRows(null);
-      },
-    );
+      });
     return () => {
       current = false;
     };
