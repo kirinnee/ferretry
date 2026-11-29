@@ -17,7 +17,7 @@ export const SpendDecisionSchema = z
     answerSequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
     /** Legacy observation time; retained for journal compatibility, never proof of owner order. */
     learnedAt: z.iso.datetime().optional(),
-    /** The board and id returned by raise, which can differ from the requester. */
+    /** The board and id returned by raise, which can differ from the requester; absent until raise returns. */
     ask: AskRefSchema.optional(),
     /** A pending renewal is journaled before raise; its predecessor binds that intent until raise returns. */
     predecessor: AskRefSchema.optional(),
@@ -25,13 +25,9 @@ export const SpendDecisionSchema = z
     recovery: z.strictObject({ ask: AskRefSchema.optional(), interrupted: z.literal(true).optional() }).optional(),
     why: z.union([CloseReasonSchema, z.literal('gone'), z.literal('unknown')]).optional(),
   })
-  .refine(
-    record =>
-      record.ask !== undefined ||
-      record.decision === 'released' ||
-      (record.decision === 'pending' && record.predecessor !== undefined),
-    { message: 'a decision names its landed ask; an unraised successor names its predecessor' },
-  );
+  .refine(record => record.ask !== undefined || record.decision === 'released' || record.decision === 'pending', {
+    message: 'a final decision names its landed ask; a pending obligation can precede raise',
+  });
 export type SpendDecision = z.infer<typeof SpendDecisionSchema>;
 
 export const SPEND_DECISIONS = defineState({

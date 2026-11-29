@@ -196,10 +196,17 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
     ferret: details.ferret,
     blocking: true,
   };
-  const draftFor = (attempt: number, base: EntryId = entry.data): AskDraft => ({
-    ...draft,
-    entry: EntryIdSchema.parse(attempt === 0 ? base : `${base}-r${attempt}`),
-  });
+  const draftFor = (attempt: number, base: EntryId = entry.data): AskDraft => {
+    // A lost initial receipt may be reconciled by a retry at another price. Keep the ask's original
+    // amount: its entry is the upper bound an eventual approval can authorize.
+    const price = usdWords(Number(base.slice(base.lastIndexOf('-') + 1)));
+    return {
+      ...draft,
+      subject: draft.subject.replace(usdWords(details.cost), price),
+      why: draft.why.replace(usdWords(details.cost), price),
+      entry: EntryIdSchema.parse(attempt === 0 ? base : `${base}-r${attempt}`),
+    };
+  };
   try {
     const decisions = new Map(await ledger.decisions());
     const knownAt = (entry: string): SpendDecision | undefined => decisions.get(decisionKey(details.ferret, entry));
@@ -209,6 +216,16 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
       await ledger.remember(record);
       decisions.set(key, record);
     };
+    const cancel = async (record: SpendDecision): Promise<void> =>
+      remember({
+        ...record,
+        ask: record.ask ?? record.predecessor,
+        decision: 'declined',
+        answeredAt: undefined,
+        answerSequence: undefined,
+        learnedAt: undefined,
+        ...(await recoveryAnswer(asks, record)),
+      });
     // Cancellation wins over a late approval, including after restart and across successor generations.
     for (let record of decisions.values()) {
       if (
@@ -220,31 +237,13 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
         continue;
       record = await bindRecovery(asks, draft, record, remember);
       if (record.recovery === undefined) continue;
-      let state = await recoveryState(asks, record);
-      // Retire the cancel action BEFORE learning/consuming an approval. A failed close cannot leave
-      // a misleading "nothing spent" action open after money is risked; human cancellation still wins.
-      if (state === 'open') {
-        const original = await readApproval(asks, record.ask ?? record.predecessor!);
-        if (original !== 'unavailable' && original?.state === 'answered') {
-          await asks.close(record.recovery.ask!, 'superseded');
-          state = await recoveryState(asks, record);
-        }
-      }
+      const state = await recoveryState(asks, record);
       if (state === 'cleared') {
         await remember({ ...record, recovery: undefined });
         continue;
       }
       if (state === 'unavailable' || state === 'unbound') return await showRecovery(asks, draft, record, remember);
-      if (state === 'cancelled')
-        await remember({
-          ...record,
-          ask: record.ask ?? record.predecessor,
-          decision: 'declined',
-          answeredAt: undefined,
-          answerSequence: undefined,
-          learnedAt: undefined,
-          ...(await recoveryAnswer(asks, record)),
-        });
+      if (state === 'cancelled') await cancel(record);
     }
     // A rejection holds across ALL receipts; an approval covers only its own, still-unspent receipt.
     let all: Awaited<ReturnType<SpendAsks['answers']>>;
@@ -273,10 +272,18 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
       const landed = known?.ask ?? (await asks.raise(draftFor(attempt, base)));
       if (answer.ferret !== landed.ferret || answer.ask !== landed.id) continue;
       if (known?.recovery !== undefined) {
-        // A durable answer can rest on an item that get() still reports as open. Retire its cancel action
-        // before applying that answer, using the same answer snapshot that authorizes the decision below.
-        await asks.close(known.recovery.ask!, 'superseded');
-        if ((await recoveryState(asks, known)) !== 'cleared') return await showRecovery(asks, draft, known, remember);
+        // Only a verified matching answer can retire the owner's cancel action. Re-check both sides
+        // of the close so an owner cancellation during the answer read or retirement still wins.
+        let state = await recoveryState(asks, known);
+        if (state === 'open') {
+          await asks.close(known.recovery.ask!, 'superseded');
+          state = await recoveryState(asks, known);
+        }
+        if (state === 'cancelled') {
+          await cancel(known);
+          continue;
+        }
+        if (state !== 'cleared') return await showRecovery(asks, draft, known, remember);
         await remember({ ...known, recovery: undefined });
       }
       await remember({
@@ -291,13 +298,20 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
     }
     // An unread answer may have disappeared with its board. Preserve that uncertainty as a durable
     // hold before considering cheaper calls or older approvals; only a fresh owner answer can clear it.
-    for (const record of decisions.values()) {
+    for (let record of decisions.values()) {
       if (record.ferret !== details.ferret || !record.entry.startsWith(stem) || record.decision !== 'pending') continue;
-      const pending = await readApproval(asks, record.ask ?? record.predecessor!);
+      // An initial raise may have committed without returning its receipt. Reconcile its deterministic
+      // name before the threshold, including when retrying at a different price.
+      const ref = record.ask ?? record.predecessor ?? (await asks.raise(draftFor(record.attempt, record.entry)));
+      if (record.ask === undefined && record.predecessor === undefined) {
+        record = { ...record, ask: ref };
+        await remember(record);
+      }
+      const pending = await readApproval(asks, ref);
       if (pending === 'unavailable') return await showRecovery(asks, draft, record, remember);
       if (pending?.state === 'open') continue;
-      // A known daemon closure of this price is reconciled by the renewal path below.
-      if (record.entry === entry.data && pending?.state === 'closed' && pending.closedAs !== undefined) continue;
+      // A known daemon closure at any price leaves the normal threshold/renewal policy in effect.
+      if (pending?.state === 'closed' && pending.closedAs !== undefined) continue;
       // An answer committed after the bulk read has no learned receipt yet. Recover before any auto-approval.
       if (pending !== undefined) return await showRecovery(asks, draft, record, remember);
       await remember({
@@ -329,6 +343,9 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
     );
     if (covered) return { kind: 'approved' };
     const attempt = current?.attempt ?? 0;
+    // Persist the initial obligation before raise too: losing its receipt must never lose a rejection.
+    if (current === undefined)
+      await remember({ ferret: details.ferret, entry: entry.data, attempt, decision: 'pending' });
     const raised = current?.ask ?? (await asks.raise(draftFor(attempt)));
     if (current === undefined || (current.decision === 'pending' && current.ask === undefined))
       await remember({
