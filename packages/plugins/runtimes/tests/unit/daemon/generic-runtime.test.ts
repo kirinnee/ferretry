@@ -759,8 +759,7 @@ test('install failure and missing install capability are typed, with no package 
     installed: false,
     install: {
       kind: 'no-package-manager',
-      reason: 'Fourth is not installed, and Ferretry has no install command for it.',
-      manualCommand: 'fourth',
+      reason: 'Ferretry has no install step for Fourth: install its CLI so `fourth` is on PATH.',
     },
   });
   expect(

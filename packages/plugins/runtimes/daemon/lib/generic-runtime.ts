@@ -760,9 +760,9 @@ export class GenericRuntimes {
                         kind: 'no-package-manager' as const,
                         reason:
                           manualCommand === undefined
-                            ? `${item.label} is not installed, and Ferretry has no install command for it.`
+                            ? `Ferretry has no install step for ${item.label}: install its CLI so \`${item.runtime.binary}\` is on PATH.`
                             : `No supported package manager is available for ${item.label}.`,
-                        manualCommand: manualCommand ?? item.runtime.binary,
+                        ...(manualCommand === undefined ? {} : { manualCommand }),
                       }
                     : { kind: 'runnable' as const, command },
               };

@@ -77,7 +77,7 @@ export async function readInstallPlan(
       return { kind: 'manual', command: MANUAL_INSTALL, reason: 'This machine did not say how to install Codex.' };
     return tool.install.kind === 'runnable'
       ? { kind: 'runnable', command: tool.install.command }
-      : { kind: 'manual', command: tool.install.manualCommand, reason: tool.install.reason };
+      : { kind: 'manual', command: tool.install.manualCommand ?? MANUAL_INSTALL, reason: tool.install.reason };
   } catch (cause) {
     return { kind: 'manual', command: MANUAL_INSTALL, reason: refusalWords(cause) };
   }
