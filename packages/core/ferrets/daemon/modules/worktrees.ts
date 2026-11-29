@@ -23,6 +23,7 @@ import path from 'node:path';
 import type { RepoWorktreeAccess } from '../adapters/worktrees/repo-access.ts';
 import { InPlaceWorktrees } from '../adapters/worktrees/in-place.ts';
 import { ProjectWorktreeMoves } from '../adapters/worktrees/project-move.ts';
+import type { ProjectListPaths, RepoListScope } from '../lib/runtime/mounts/repo-list-gate.ts';
 
 /**
  * Managed worktrees: the checkouts this daemon creates and removes (`/v1/worktrees`), and the evidence a removal is
@@ -64,6 +65,7 @@ export interface WorktreesNeeds {
   readonly projectRepository?: (project: string, commonDirectory?: string) => Promise<ProjectRepository | undefined>;
   /** The folders of the registered projects, so a repository named by path inside one needs no passkey to list. */
   readonly projectRoots?: () => Promise<readonly string[]>;
+  readonly projectPaths?: ProjectListPaths;
   /**
    * Which ferrets are standing in which folders (from Ferrets' registry). `undefined` when unreadable, which the
    * domain turns into an un-forceable refusal.
@@ -153,6 +155,7 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
   const listFrom = async (
     host: WorktreeHostIo | undefined,
     commonDirectory: string,
+    scope?: RepoListScope,
   ): Promise<RepoWorktreeListResponse> => {
     if (host === undefined || runner === undefined)
       throw new WorktreeError('no_managed_root', 'this daemon hosts no managed worktrees');
@@ -160,6 +163,24 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
     const reader = new GitRepoWorktreeRows(new KernelGitRunner(io.git, { killOnOutputLimit: true }), io.repoAccess);
     const lister = new RepoWorktreeLister({
       rows: async (directory, signal) => await reader.rows(directory, signal),
+      ...(scope === undefined || scope.full
+        ? {}
+        : {
+            include: async (folder: string) => {
+              if (!(await scope.contains(folder))) return false;
+              try {
+                const checkout = await reader.holdCheckout(folder);
+                try {
+                  await checkout.verify();
+                  return true;
+                } finally {
+                  await checkout.close();
+                }
+              } catch {
+                return false;
+              }
+            },
+          }),
       examine: async (input, signal) =>
         await reader.inCheckout(
           input.managed.path,
@@ -177,7 +198,12 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
         const state = await registry.read();
         return state.worktrees.map(record => ({ ...record, commonDirectory: record.commonDir }));
       },
-      sessions: async () => await needs.sessions(),
+      sessions: async () => {
+        const sessions = await needs.sessions();
+        if (scope === undefined || scope.full || sessions === undefined) return sessions;
+        const permitted = await Promise.all(sessions.map(session => scope.contains(session.cwd)));
+        return sessions.filter((_session, index) => permitted[index]);
+      },
       managedRoot: io.managedRoot,
       clock: {
         nowMs: () => needs.clock.nowMs(),
@@ -190,9 +216,11 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
       await reader.close();
     }
   };
-  const listRepo = async (commonDirectory: string): Promise<RepoWorktreeListResponse> =>
-    await listFrom(io, commonDirectory);
-  const projectHost = async (project: string, commonDirectory?: string) => {
+  const listRepo = async (commonDirectory: string, scope?: RepoListScope): Promise<RepoWorktreeListResponse> => {
+    await scope?.require(commonDirectory);
+    return await listFrom(io, commonDirectory, scope);
+  };
+  const projectHost = async (project: string, commonDirectory?: string, scope?: RepoListScope) => {
     const recorded = await needs.projectRepository?.(project, commonDirectory);
     if (
       recorded === undefined ||
@@ -200,6 +228,8 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
       (commonDirectory !== undefined && commonDirectory !== recorded.commonDirectory)
     )
       throw new WorktreeError('invalid_common_directory', 'no registered project has that id');
+    await scope?.require(recorded.folder);
+    await scope?.require(recorded.commonDirectory);
     // What the registration recorded, nothing the caller sent: the project's folder, the common directory, and the main
     // checkout beside it (the directory above a `.git` folder).
     const folders = [recorded.folder, recorded.commonDirectory];
@@ -235,10 +265,15 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
     return { host, recorded };
   };
   const moves = new ProjectWorktreeMoves(needs, registry, projectHost);
-  const listProjectRepo = async (project: string, commonDirectory?: string): Promise<RepoWorktreeListResponse> => {
-    const { host, recorded } = await projectHost(project, commonDirectory);
-    await service.runExclusive(async () => await moves.reconcile(recorded.commonDirectory));
-    return await moves.offers(project, await listFrom(host, recorded.commonDirectory));
+  const listProjectRepo = async (
+    project: string,
+    commonDirectory?: string,
+    scope?: RepoListScope,
+  ): Promise<RepoWorktreeListResponse> => {
+    const { host, recorded } = await projectHost(project, commonDirectory, scope);
+    if (scope?.full === true) await service.runExclusive(async () => await moves.reconcile(recorded.commonDirectory));
+    const list = await listFrom(host, recorded.commonDirectory, scope);
+    return scope?.full === true ? await moves.offers(project, list) : list;
   };
   const subsystem: WorktreeSubsystem = {
     list: async () => await service.list(),
@@ -249,6 +284,7 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
     listRepo,
     listProjectRepo,
     ...(needs.projectRoots === undefined ? {} : { projectRoots: needs.projectRoots }),
+    ...(needs.projectPaths === undefined ? {} : { projectPaths: needs.projectPaths }),
     moveProject: async request => await service.runExclusive(async () => await moves.move(request)),
   };
   return {

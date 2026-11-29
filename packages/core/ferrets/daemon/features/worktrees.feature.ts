@@ -42,6 +42,15 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       const found = hooks.provider(LaunchRoots, LAUNCH_ROOTS_KEY);
       return found === 'unavailable' ? [] : await found.roots();
     },
+    projectPaths: {
+      home: kernel.paths.home(),
+      realPath: async folder => {
+        const root = kernel.roots.root('imports', { subfolder: folder });
+        const own = root.resolve('.');
+        if (!own.ok) throw new Error('the project folder cannot be resolved');
+        return await root.realPath(own.value);
+      },
+    },
     state: kernel.state,
     clock: kernel.clock,
     stateHomeHolding: async folder => await kernel.paths.stateHomeHolding(folder),

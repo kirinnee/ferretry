@@ -42,7 +42,8 @@ async function fixture(
   await setupGit(root, 'worktree', 'add', '-b', 'feature/move', target);
   expect((await world.call('POST /v1/worktrees/adopt', { body: { path: target } })).status).toBe(200);
   const listing = async () => {
-    const answer = await world.call('GET /v1/worktrees/repo', { query: { project: 'project-1' } });
+    // Recovery and move offers are the full, configure-authorized path (this fixture supplies ownerStanding).
+    const answer = await world.call('GET /v1/worktrees/repo', { query: { project: 'project-1', full: '1' } });
     expect(answer.status).toBe(200);
     return answer.json as RepoWorktreeListResponse;
   };
@@ -536,7 +537,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect(await Bun.file(path.join(`${w.target}-original`, 'README.md')).text()).toBe('# fixture\n');
   });
 
-  test('a crash after the move intent is recorded is reconciled without moving any files', async () => {
+  test('a configure-authorized full read reconciles a crash after the move intent without moving any files', async () => {
     const w = await fixture('project-move-intent-crash');
     const reviewed = await w.offer();
     w.state.armCrash();
@@ -547,7 +548,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect((await w.apply(await w.offer())).status).toBe(200);
   });
 
-  test('a crash after Git moved the checkout recovers its registry row without moving it again', async () => {
+  test('a configure-authorized full read recovers the registry after Git moved the checkout without moving it again', async () => {
     const w = await fixture('project-move-registry-crash');
     const reviewed = await w.offer();
     const run = w.io.git.runBytes;

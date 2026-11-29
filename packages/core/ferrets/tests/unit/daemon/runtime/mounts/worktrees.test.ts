@@ -121,7 +121,7 @@ const call = async (
   spec: Omit<RequestOf, 'method' | 'path'> = {},
 ): Promise<ApiResponse> => {
   const [method = 'GET', path = '/'] = key.split(' ');
-  return await worktreeRoutes(worktrees)[key](requestOf({ method, path, ...spec }));
+  return await worktreeRoutes(worktrees)[key](requestOf({ method, path, standing: AT_THE_MACHINE, ...spec }));
 };
 
 /** The ApiError a handler threw, with its message. */

@@ -41,6 +41,7 @@ const subsystem = (roots: (() => Promise<readonly string[]>) | undefined): Workt
       return LISTED;
     },
     ...(roots === undefined ? {} : { projectRoots: roots }),
+    projectPaths: { home: '/work', realPath: async folder => folder },
   };
 };
 
@@ -50,6 +51,7 @@ type Refusal = 'step-up-required' | 'device-not-granted' | 'not-granted';
 const remote = (refusal: Refusal | 'granted') => {
   const demands: unknown[] = [];
   const standing = {
+    credential: { kind: 'authenticated', tokenClass: 'device' },
     governance: {
       governed: true,
       decide: (demand: unknown) => {
@@ -115,7 +117,9 @@ describe('the repository worktree list keeps the passkey for a repository it can
     const { refused, demands, worktrees } = await outside({ commonDir: '/etc/other/.git' }, async () => WORK);
     expect([refused?.status, refused?.code]).toEqual([403, 'grant_step_up_required']);
     expect(refused?.extra).toEqual({ demand: { capability: CAPABILITIES.filesystem, axis: 'configure' } });
-    expect(refused?.message).toContain('reading the worktrees of a repository that is not one of your projects');
+    expect(refused?.message).toContain(
+      'reading the full worktree list or a repository outside your authorized projects',
+    );
     expect(refused?.message).not.toContain('changing the settings');
     expect(demands).toEqual([{ capability: CAPABILITIES.filesystem, axis: 'configure' }]);
     expect(worktrees.asked).toEqual([]);

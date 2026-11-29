@@ -5,53 +5,96 @@ import { ApiError, type CallContext, type CapabilityDemand } from '@ferretry/ker
 const FILESYSTEM_CONFIGURE: CapabilityDemand = { capability: CAPABILITIES.filesystem, axis: 'configure' };
 
 const within = (target: string, root: string): boolean => {
-  const base = path.posix.normalize(root).replace(/\/+$/u, '');
-  return target === base || target.startsWith(`${base}/`);
+  const relative = path.relative(root, target);
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 };
 
-/** Whether a caller-named common directory lies inside a folder the owner registered as a project. */
-const insideRegisteredProject = (commonDirectory: string, roots: readonly string[]): boolean => {
-  if (!path.posix.isAbsolute(commonDirectory)) return false;
-  const target = path.posix.normalize(commonDirectory);
-  return roots.some(root => path.posix.isAbsolute(root) && within(target, root));
-};
+/** Host-proved paths, never a home or a canonical path supplied by the device. */
+export interface ProjectListPaths {
+  readonly home: string;
+  realPath(folder: string): Promise<string>;
+}
+
+/** The same request scope gates the input, rows and any move-offer/recovery work. */
+export interface RepoListScope {
+  readonly full: boolean;
+  require(folder: string): Promise<void>;
+  contains(folder: string): Promise<boolean>;
+}
 
 /**
- * THE ONE LISTING THAT STILL ASKS: a repository the caller names BY PATH.
- *
- * `GET /v1/worktrees/repo` is a read of paths, branches and heads, so the route declares `filesystem.use`. Two of its three
- * forms prove the repository from the daemon's own project registry (a project id, or a registered common directory), so
- * a caller can never steer them at the disk. The third takes a path from the caller: inside a registered project's folder
- * it reads only what the project page already shows (`use`), and anywhere else it maps any repository on the machine, which
- * is `filesystem.configure` (a passkey for a remote device), the same axis as browsing outside the home folder. A roots list
- * that cannot be read is NOT "inside": the stricter answer applies.
+ * Only a proved paired device gets a use-level projection, bounded by real registered roots under the owner's home.
+ * Full listings and recovery retain configure. A deferred configure decision must claim a LIVE proof atomically;
+ * admission's snapshot alone cannot authorize two handlers with the same zero-window proof.
  */
-export async function repoListByPathGate(
+export async function repoListScope(
   call: CallContext,
-  commonDirectory: string,
   projectRoots: (() => Promise<readonly string[]>) | undefined,
-): Promise<void> {
-  const roots = await (projectRoots?.() ?? Promise.resolve([] as readonly string[])).catch(
-    () => [] as readonly string[],
-  );
-  if (insideRegisteredProject(commonDirectory, roots)) return;
-  if (call.governance === undefined)
+  paths: ProjectListPaths | undefined,
+  full: boolean,
+): Promise<RepoListScope> {
+  let configured = false;
+  const configure = (required = true): void => {
+    if (configured) return;
+    if (call.governance === undefined)
+      throw new ApiError(
+        503,
+        'this daemon cannot decide filesystem.configure for this repository read',
+        'repo_list_gate_unavailable',
+      );
+    const decision = call.governance.decide(FILESYSTEM_CONFIGURE);
+    if (decision.allowed && (decision.steppedUp !== true || call.claimStepUp?.() === true)) {
+      configured = true;
+      return;
+    }
+    if (!required) return;
+    const stepUp = decision.allowed || decision.refusal === 'step-up-required';
     throw new ApiError(
-      503,
-      'this daemon cannot decide filesystem.configure for a repository named by path',
-      'repo_list_gate_unavailable',
+      403,
+      'reading the full worktree list or a repository outside your authorized projects needs a passkey confirmation from this device; a full project read can also recover an interrupted move',
+      stepUp ? STEP_UP_REQUIRED_CODE : grantRefusalCode(decision.refusal),
+      undefined,
+      stepUp ? { demand: FILESYSTEM_CONFIGURE } : undefined,
     );
-  const decision = call.governance.decide(FILESYSTEM_CONFIGURE);
-  if (decision.allowed) {
-    if (decision.steppedUp === true) call.spendStepUp?.();
-    return;
+  };
+  // Remote admin and connector credentials have no device proof: lowering the descriptor must not open a new route.
+  if (full || call.credential?.tokenClass !== 'device') configure();
+  // Preserve the full view for a device already authorized at configure, without prompting a use-only read.
+  else if (call.presentation?.stepUp === true) configure(false);
+  const roots: string[] = [];
+  let home: string | undefined;
+  if (!configured && paths !== undefined && path.isAbsolute(paths.home)) {
+    try {
+      home = await paths.realPath(paths.home);
+      for (const root of await (projectRoots?.() ?? Promise.resolve([]))) {
+        // Registering / or /home cannot turn an outside-home project into use-level disk mapping.
+        if (!path.isAbsolute(root) || !within(path.resolve(root), path.resolve(paths.home))) continue;
+        const real = await paths.realPath(root);
+        if (within(real, home)) roots.push(real);
+      }
+    } catch {
+      roots.length = 0;
+    }
   }
-  const stepUp = decision.refusal === 'step-up-required';
-  throw new ApiError(
-    403,
-    'reading the worktrees of a repository that is not one of your projects needs a passkey confirmation from this device, because it can look at any repository on this machine',
-    stepUp ? STEP_UP_REQUIRED_CODE : grantRefusalCode(decision.refusal),
-    undefined,
-    stepUp ? { demand: FILESYSTEM_CONFIGURE } : undefined,
-  );
+  const contains = async (folder: string): Promise<boolean> => {
+    if (configured) return true;
+    if (paths === undefined || home === undefined || !path.isAbsolute(folder)) return false;
+    const target = path.resolve(folder);
+    if (!within(target, home) || !roots.some(root => within(target, root))) return false;
+    try {
+      const real = await paths.realPath(folder);
+      return within(real, home) && roots.some(root => within(real, root));
+    } catch {
+      return false;
+    }
+  };
+  return {
+    get full() {
+      return configured;
+    },
+    contains,
+    require: async folder => {
+      if (!(await contains(folder))) configure();
+    },
+  };
 }
