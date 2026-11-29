@@ -30,6 +30,7 @@ import {
 } from './pricing.ts';
 import { HEYGEN_KEY_REFERENCE } from './heygen.ts';
 
+export * from './spend-decisions.ts';
 export * from './heygen.ts';
 export * from './pricing.ts';
 

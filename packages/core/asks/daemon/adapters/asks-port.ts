@@ -18,6 +18,7 @@ import {
   type AskSummary,
   BUILT_IN_SOURCES,
   type CloseReason,
+  CloseReasonSchema,
   type EntryId,
   type SourceKey,
 } from '../../contract/index.ts';
@@ -210,6 +211,14 @@ export function answersOn(ferret: string, item: AgendaItem | ResolvedAgendaItem)
   return out;
 }
 
+/** The reason the daemon closed an ask with: `close` keeps it in the item's note as `closed: <reason>`. */
+function closedAsOf(item: ResolvedAgendaItem): CloseReason | undefined {
+  if (item.resolvedBy !== 'daemon') return undefined;
+  const reason = /^closed: (.+)$/u.exec(item.resolutionNote ?? '')?.[1];
+  const parsed = CloseReasonSchema.safeParse(reason);
+  return parsed.success ? parsed.data : undefined;
+}
+
 function summaryOf(
   ferret: string,
   item: AgendaItem | ResolvedAgendaItem,
@@ -218,6 +227,7 @@ function summaryOf(
 ): AskSummary {
   const obligation = parseObligation(item.sourceRef) ?? parseStanding(item.sourceRef);
   const source = obligation?.source ?? ('ferret' as SourceKey);
+  const closedAs = state === 'closed' && 'resolvedBy' in item ? closedAsOf(item) : undefined;
   const unavailable = !(BUILT_IN_SOURCES as readonly string[]).includes(source) && sources(source) === 'unavailable';
   return {
     id: item.id as AskId,
@@ -228,6 +238,7 @@ function summaryOf(
     raisedBy: raiserOf(item),
     ferret,
     state,
+    ...(closedAs === undefined ? {} : { closedAs }),
     raisedAt: item.waitingSince as AskSummary['raisedAt'],
     ...(item.ping === true || item.blockingNow === true ? { blocking: true } : {}),
     ...(unavailable ? { sourceUnavailable: true as const } : {}),

@@ -1,15 +1,13 @@
 /**
- * `context-imports` (§2.1, §7.9, spine §4): a package imports another's non-contract files; a contract imports anything
- * but `zod`, `@ferretry/std`, `@ferretry/kernel/contract` and other contracts; a manifest imports anything but the
- * kernel's manifest SDK, the kernel contract and contracts. `./daemon`, `./app`, `./cli`, `./manifest` are imported
- * only by the generated registries, except Runtimes' public `@ferretry/plugin-runtimes/import-kit` (an app half may import exactly
- * that) and the build seam: the shell's `vite.config.ts` imports a plugin's `app/vite-<name>.ts`. Type-only imports count: a type edge is still an edge.
+ * `context-imports` (§2.1, §7.9, spine §4): packages share contracts; registries wire private runtime halves.
+ * The SDK, build and testing exceptions below are explicit. Type-only imports count as edges.
  */
 import { dirname, resolve } from 'node:path';
 import { type Check, type Finding, runMain } from '../gen/lib/check.ts';
 import type { Area, ImportEdge } from '../gen/lib/imports.ts';
 import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
 import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
+import { createSpendExemption } from './create-spend-exemption.ts';
 /** The packages whose tests drive Onboarding's real setup flow (see the second exemption in `refusal`). */
 const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
   '@ferretry/plugin-claude-code',
@@ -270,6 +268,8 @@ export function refusal(edge: ImportEdge): string | undefined {
     )
   )
     return undefined;
+
+  if (createSpendExemption(edge)) return undefined; // V-B35, named in its own file
 
   // TENTH EXEMPTION: Antigravity's one delivery test drives Terminals' REAL tmux delivery with its own screen reader.
   if (
