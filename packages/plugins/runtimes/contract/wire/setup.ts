@@ -21,7 +21,8 @@ export const ToolInstallPlanSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('no-package-manager'),
     reason: NonEmptyStringSchema,
-    manualCommand: NonEmptyStringSchema,
+    // Absent when Ferretry knows no install step: the reason then says what to install, and there is nothing to type.
+    manualCommand: NonEmptyStringSchema.optional(),
   }),
 ]);
 export type ToolInstallPlan = z.infer<typeof ToolInstallPlanSchema>;

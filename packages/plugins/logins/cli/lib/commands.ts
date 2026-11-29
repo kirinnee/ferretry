@@ -1,6 +1,11 @@
 import type { VerbInvocation } from '@ferretry/kernel/manifest';
 import type { HarnessKey } from '@ferretry/core-ferrets/contract';
-import { harnessCommandWord, harnessKeyOfWord, harnessName } from '../../contract/harness-words.ts';
+import {
+  harnessCommandWord,
+  harnessKeyOfWord,
+  harnessName,
+  isSupportedHarnessKey,
+} from '../../contract/harness-words.ts';
 import type { ProviderPresetView } from '../../contract/index.ts';
 import { requireMayApply } from './authority.ts';
 import { type ChangeFlags, parseReason, parseUntil, runChange } from './change.ts';
@@ -129,6 +134,13 @@ function toolOf(word: string): HarnessKey | undefined {
   return harnessKeyOfWord(word);
 }
 
+/**
+ * The CLI a preset half's login is written under: its own, except a tool beyond Claude Code and Codex (a GitHub Copilot token),
+ * whose login is written under the preset's own CLI. The half names who spends it; this names the file it is kept in.
+ */
+const writtenUnder = (preset: ProviderPresetView, half: ProviderPresetView['halves'][number]): HarnessKey =>
+  isSupportedHarnessKey(half.harness) ? half.harness : preset.harness;
+
 /** Every `--env NAME=VALUE`, repeated or not. */
 function envOptions(invocation: VerbInvocation): Record<string, string> {
   const raw = invocation.options.env;
@@ -166,7 +178,10 @@ async function environmentLogin(
     throw new LoginsCommandError(`There is no preset ${presetId}: see \`${deps.binaryName} login presets\``);
   }
   if (preset?.offered.available === false) throw new LoginsCommandError(preset.offered.reason);
-  if (preset !== undefined && !preset.halves.some(half => half.harness === harness && half.offered.available)) {
+  if (
+    preset !== undefined &&
+    !preset.halves.some(half => half.offered.available && writtenUnder(preset, half) === harness)
+  ) {
     throw new LoginsCommandError(`${preset.label} does not drive ${harnessName(harness)}`);
   }
   const defaults = Object.fromEntries(

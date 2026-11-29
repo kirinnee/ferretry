@@ -181,7 +181,7 @@ export function InstalledPage({ client, step }: StepPageProps<ClaudeCodeClient>)
     shownCommand !== ''
       ? shownCommand
       : read.kind === 'plan' && read.plan.kind === 'no-package-manager'
-        ? read.plan.manualCommand
+        ? (read.plan.manualCommand ?? '')
         : '';
   return (
     <div className="cc-step" data-onboarding-step="claude-code.installed">
@@ -211,10 +211,16 @@ export function InstalledPage({ client, step }: StepPageProps<ClaudeCodeClient>)
       ) : null}
       {read.kind === 'plan' && read.plan.kind === 'no-package-manager' ? (
         <>
-          <p className="cc-step__line">{read.plan.reason} To do it yourself, run:</p>
-          <pre className="cc-command" data-install-command="">
-            {read.plan.manualCommand}
-          </pre>
+          {read.plan.manualCommand === undefined ? (
+            <p className="cc-step__line">{read.plan.reason}</p>
+          ) : (
+            <>
+              <p className="cc-step__line">{read.plan.reason} To do it yourself, run:</p>
+              <pre className="cc-command" data-install-command="">
+                {read.plan.manualCommand}
+              </pre>
+            </>
+          )}
         </>
       ) : null}
       {read.kind === 'installed' ? (

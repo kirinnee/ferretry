@@ -5,8 +5,10 @@
  * A preset is never a secret and names none by value — only the NAME a secret is suggested to be kept
  * under — so the whole catalogue may travel to any caller with `fleet.use`.
  */
+import type { HarnessKey } from '@ferretry/core-ferrets/contract';
 import { catalogModelValue, type ModelCatalog } from '../catalog/schema.ts';
 import { type HarnessKind, harnessKey, supportedKinds } from '../shared/harness.ts';
+import { variableSpender } from '../shared/halves.ts';
 import { type PresetTest, type ProviderPreset, presetHarnesses } from '../presets/schema.ts';
 import { presetCatalog } from '../presets/catalog.ts';
 // Parsed when `built-ins.json` is written, never at boot: `../built-ins.ts` says why.
@@ -42,9 +44,9 @@ const offered = (preset: ProviderPreset): LoginAct =>
  * The halves that set a variable. The wire's `harnesses` is required (a preset with one usable half names it), where
  * today's was absent for such a preset.
  */
-function variableHalves(preset: ProviderPreset, name: string): { harnesses: ReturnType<typeof harnessKey>[] } {
+function variableHalves(preset: ProviderPreset, name: string): { harnesses: HarnessKey[] } {
   const usable = presetHarnesses(preset);
-  if (usable.length < 2) return { harnesses: [harnessKey(preset.harness)] };
+  if (usable.length < 2) return { harnesses: [variableSpender(Object.keys(preset.env)) ?? harnessKey(preset.harness)] };
   return { harnesses: usable.filter(harness => preset.halves[harness]?.env[name] !== undefined).map(harnessKey) };
 }
 
@@ -67,12 +69,14 @@ type CatalogsById = Readonly<Record<string, ModelCatalog>>;
 
 function halvesView(preset: ProviderPreset, catalogs: CatalogsById): NonNullable<ProviderPresetView['halves']> {
   const usable = presetHarnesses(preset);
+  // A provider only one other tool spends (a GitHub Copilot token) names that tool, not the CLI its login file is written under.
+  const spender = variableSpender(Object.keys(preset.env));
   return HALF_ORDER.flatMap(harness => {
     const half = preset.halves[harness];
     if (half === undefined) return [];
     return [
       {
-        harness: harnessKey(harness),
+        harness: spender ?? harnessKey(harness),
         offered: usable.includes(harness)
           ? { available: true as const }
           : { available: false as const, reason: half.unavailable ?? (preset.unavailable as string) },

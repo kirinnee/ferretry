@@ -66,6 +66,14 @@ const cases: SchemaCase[] = [
     schema: setup.ToolInstallPlanSchema,
     value: { kind: 'no-package-manager', reason: 'No brew or npm was found.', manualCommand: 'npm i -g x' },
   },
+  {
+    name: 'ToolInstallPlanSchema (no install step known)',
+    schema: setup.ToolInstallPlanSchema,
+    value: {
+      kind: 'no-package-manager',
+      reason: 'Ferretry has no install step for X: install its CLI so `x` is on PATH.',
+    },
+  },
   { name: 'SetupToolSchema', schema: setup.SetupToolSchema, value: missing },
   {
     name: 'ToolInstallRequestSchema',

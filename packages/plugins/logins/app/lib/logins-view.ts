@@ -197,6 +197,13 @@ const slug = (value: string): string =>
     .replace(/[^a-z0-9]+/gu, '-')
     .replace(/^-+|-+$/gu, '');
 
+/**
+ * The CLI a login is written under when it is made from a provider for `tool`: the tool itself when this page signs in to
+ * it, else the provider's own (the login file of a GitHub Copilot token is written under Codex's, and only Copilot spends it).
+ */
+export const loginKindOf = (tool: HarnessKind, preset: { readonly harness: HarnessKind }): HarnessKind =>
+  HARNESSES.includes(tool) ? tool : preset.harness;
+
 /** The id a new login gets: `<harness>-<label>`, or `<harness>-login`, with `-2`, `-3`… added until it is free. */
 export function suggestLoginId(harness: HarnessKind, label: string | undefined, taken: ReadonlySet<string>): string {
   const base = `${harnessCommandWord(harness)}-${slug(label ?? '') || 'login'}`.slice(0, LOGIN_ID_LIMIT - 3);
