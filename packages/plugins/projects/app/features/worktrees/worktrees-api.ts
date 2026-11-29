@@ -7,6 +7,7 @@ import {
   AdoptWorktreeRequestSchema,
   type RepoWorktreeListResponse,
   RepoWorktreeListResponseSchema,
+  WorktreeListResponseSchema,
   MoveProjectWorktreeRequestSchema,
   MovedProjectWorktreeSchema,
   type WorktreeMoveOffer,
@@ -74,6 +75,14 @@ export const readRepoWorktrees = async (
           ? { commonDir: source.commonDir, ...(project === undefined ? {} : { moveProject: project }) }
           : { project: source.project },
     }),
+  );
+
+/** The checkouts Ferrets manages and still holds, each with the repository it was cut from: what joins a ferret's checkout to its project. */
+export const readManagedCheckouts = async (
+  client: ProjectsClient,
+): Promise<readonly { readonly path: string; readonly commonDirectory: string }[]> =>
+  WorktreeListResponseSchema.parse(await client.call('GET /v1/worktrees')).worktrees.filter(
+    row => row.removedAt === undefined,
   );
 
 /** Takes the checkout over where it stands: Ferrets never moves it. */

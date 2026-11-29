@@ -51,6 +51,7 @@ async function journey(label: string) {
       return ok(NEW);
     },
     worktrees: () => forkWorktrees(world.built),
+    inherit: async () => undefined,
     newId: () => '0123456789abcdef',
   });
   return { world, service, cuts, starts, sourceFolder, head, mainHead };
@@ -105,6 +106,7 @@ describe('the fork journey over real Git', () => {
         return ok(NEW);
       },
       worktrees: () => forkWorktrees(world.built),
+      inherit: async () => undefined,
       newId: () => '0123456789abcdef',
     });
 
@@ -144,6 +146,7 @@ describe('the fork journey over real Git', () => {
         return ok(NEW);
       },
       worktrees: () => forkWorktrees(world.built),
+      inherit: async () => undefined,
       newId: () => '0123456789abcdef',
     });
     cuts.length = 0;

@@ -37,6 +37,7 @@ interface Calls {
   readonly starts: { request: StartRequest; origin: unknown; admission: unknown }[];
   readonly checkouts: { sourcePath: string; branch: string; base: { kind: string } }[];
   readonly inspected: string[];
+  readonly inherited: { from: FerretId; to: FerretId }[];
 }
 
 function world(
@@ -50,7 +51,7 @@ function world(
     readonly mayTouch?: ForkPorts['mayTouch'];
   } = {},
 ) {
-  const calls: Calls = { cuts: [], discards: [], starts: [], checkouts: [], inspected: [] };
+  const calls: Calls = { cuts: [], discards: [], starts: [], checkouts: [], inspected: [], inherited: [] };
   const harness: ForkHarness | undefined =
     options.harness === 'none'
       ? undefined
@@ -95,12 +96,46 @@ function world(
       return options.start === undefined ? ok(NEW) : await options.start(request);
     },
     worktrees: () => worktrees,
+    inherit: async (from, to) => void calls.inherited.push({ from, to }),
     newId: () => 'abcdef12-0000-4000-8000-000000000000',
   };
   return { service: new ForkService(ports), calls };
 }
 
 describe('the fork service', () => {
+  test("should hand the new ferret what the source's cut conversation points at, only once it exists", async () => {
+    // Arrange
+    const ok1 = world();
+    const refused = world({ start: async () => err({ code: 'failed', reason: 'no pane' }) });
+
+    // Act
+    await ok1.service.fork(SOURCE, AT, { worktree: 'same' }, PERSON);
+    await refused.service.fork(SOURCE, AT, { worktree: 'same' }, PERSON);
+
+    // Assert
+    expect(ok1.calls.inherited).toEqual([{ from: SOURCE, to: NEW }]);
+    expect(refused.calls.inherited).toEqual([]);
+  });
+
+  test('should title the fork after its source, never after the checkout folder it works in', async () => {
+    // Arrange
+    const folderOnly = world({ worktrees: 'none' });
+    const titled = world({ source: source({ title: 'Fix the login' }) });
+    const long = world({ source: source({ title: 'x'.repeat(200) }) });
+
+    // Act
+    await folderOnly.service.fork(SOURCE, AT, { worktree: 'same' }, PERSON);
+    await titled.service.fork(SOURCE, AT, { worktree: 'new' }, PERSON);
+    await long.service.fork(SOURCE, AT, { worktree: 'same' }, PERSON);
+
+    // Assert
+    expect(folderOnly.calls.starts[0]?.request.options?.title).toBe('pkg (fork)');
+    expect(titled.calls.starts[0]?.request.options?.title).toBe('Fix the login (fork)');
+    const clipped = long.calls.starts[0]?.request.options?.title ?? '';
+    expect(clipped.length).toBeLessThanOrEqual(120);
+    expect(clipped.endsWith(' (fork)')).toBe(true);
+  });
+
   test('should cut the conversation into the source folder and start a new ferret on it', async () => {
     // Arrange
     const { service, calls } = world();
