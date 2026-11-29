@@ -402,6 +402,12 @@ interface CarrierEntry {
    */
   relayOff: boolean;
   /**
+   * The EPOCH of the publication {@link relayOff} was read from. Every authoritative publication (a snapshot of the
+   * pairing the shell connected from, or the daemon's own "relay off" answer) takes the next epoch, and the posture
+   * belongs to the latest one only: a lane opened from an older snapshot never sets or clears it.
+   */
+  epoch: number;
+  /**
    * Every ACCEPTED session of this pairing that is still alive, request lanes and streams alike (shared across a
    * republish, which keeps the sessions). The fallback is told for as long as any of them stands in for the relay.
    */
@@ -414,6 +420,10 @@ interface CarrierEntry {
 export class CarrierRouter {
   readonly #entries = new Map<string, CarrierEntry>();
   readonly #listeners = new Set<() => void>();
+  /** The last epoch handed out: each authoritative carrier publication takes the next one. */
+  #publications = 0;
+  /** The epoch of each snapshot of a pairing, taken when this router first saw it (the shell connects, then dials). */
+  readonly #snapshots = new WeakMap<PairedDaemon, number>();
   readonly #dial: (url: string) => ReturnType<ReturnType<typeof createBrowserRelayDial>>;
 
   /**
@@ -489,6 +499,7 @@ export class CarrierRouter {
       fellBack: false,
       fellBackLine: RELAY_FALLBACK_LINE,
       relayOff: entry.relayOff,
+      epoch: entry.epoch,
       live: new Set(),
       generation: new Generation(),
       lookup: entry.lookup,
@@ -512,6 +523,7 @@ export class CarrierRouter {
 
   /** A dial for one session to this daemon, over the preference's walk. */
   dial(daemon: PairedDaemon): CarrierDial {
+    this.#epochOf(daemon);
     return events => {
       // The preference is read once per session, so one walk never mixes two.
       const plan = this.#plan(daemon.daemon);
@@ -527,6 +539,7 @@ export class CarrierRouter {
 
   /** A dial for a carrier-control session: the introducers only, and no winner remembered (R634). */
   control(daemon: PairedDaemon): CarrierDial {
+    this.#epochOf(daemon);
     return events => {
       const plan = this.#plan(daemon.daemon);
       const entry = this.#entry(daemon);
@@ -569,10 +582,22 @@ export class CarrierRouter {
    */
   relayPublishedOff(daemonId: string): void {
     const entry = this.#entries.get(daemonId);
-    if (entry === undefined || entry.relayOff) return;
+    if (entry === undefined) return;
+    // The daemon's own answer is the latest publication: every snapshot taken before it is older, however it is dialled.
+    entry.epoch = ++this.#publications;
+    if (entry.relayOff) return;
     entry.relayOff = true;
     if (entry.fellBack) entry.choice = withoutStandInReason(entry.choice);
     this.#announce();
+  }
+
+  /** The epoch of this snapshot of the pairing: taken once, when the router first sees it, and never again. */
+  #epochOf(daemon: PairedDaemon): number {
+    const held = this.#snapshots.get(daemon);
+    if (held !== undefined) return held;
+    const epoch = ++this.#publications;
+    this.#snapshots.set(daemon, epoch);
+    return epoch;
   }
 
   /**
@@ -597,9 +622,14 @@ export class CarrierRouter {
     const carriers = daemonCarriers(daemon);
     const published = JSON.stringify(carriers);
     const current = this.#entries.get(daemon.daemon);
+    const epoch = this.#epochOf(daemon);
+    // The posture is read from the LATEST publication only, a republish of the same address included. A lane opened from
+    // an older snapshot (a transport the shell still holds) reports its own transport result and nothing more.
+    const latest = current === undefined || epoch >= current.epoch;
     if (current !== undefined && current.published === published) {
-      // The posture is read from THIS record, republish of the same address included: it is never carried over.
+      if (!latest) return current;
       const off = relaySwitchedOff(daemon);
+      current.epoch = epoch;
       if (off !== current.relayOff) {
         current.relayOff = off;
         if (off && current.fellBack) current.choice = withoutStandInReason(current.choice);
@@ -614,6 +644,7 @@ export class CarrierRouter {
         fellBack: false,
         fellBackLine: RELAY_FALLBACK_LINE,
         relayOff: relaySwitchedOff(daemon),
+        epoch,
         live: new Set(),
         generation: new Generation(),
         lookup: undefined,
@@ -640,7 +671,7 @@ export class CarrierRouter {
     const outlives = (method: ConnectionMethod): boolean =>
       (winner !== undefined && outlivesRepublish(winner) && sameCarrier(method, winner)) || standsInFor(method);
     const kept = winner !== undefined && (named(winner) || outlivesRepublish(winner));
-    const relayOff = relaySwitchedOff(daemon);
+    const relayOff = latest ? relaySwitchedOff(daemon) : current.relayOff;
     const fellBack = (current.fellBack && kept) || standingIn.length > 0;
     const carried = kept ? chosen : standingIn.at(-1)?.choice;
     const entry: CarrierEntry = {
@@ -650,6 +681,7 @@ export class CarrierRouter {
       fellBack,
       fellBackLine: standingIn.at(-1)?.line ?? current.fellBackLine,
       relayOff,
+      epoch: latest ? epoch : current.epoch,
       live: current.live,
       generation: current.generation,
       lookup: current.lookup,

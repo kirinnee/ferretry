@@ -7,7 +7,7 @@ import { expect, test } from 'bun:test';
 import type { BrowserSocket } from '../../../app/adapters/browser-relay-dial.ts';
 import { RELAY_FALLBACK_LINE, RELAY_UNDETERMINED_LINE } from '../../../app/carriers/router.ts';
 import type { BrowserNetwork, ScriptedHost } from '../../support/browser-network.ts';
-import { type Rig, rig } from '../../support/router-rig.ts';
+import { carriedOver, type Rig, rig } from '../../support/router-rig.ts';
 
 const direct = { kind: 'direct', url: 'https://laptop.example.test' };
 const hosted = { kind: 'relay', url: 'wss://hosted.example' };
@@ -176,6 +176,68 @@ const rows: readonly { readonly name: string; readonly run: () => Promise<void> 
         await walk(r, '/v1/off', [direct, off]);
         expect(r.router.relayFallback(r.fx.daemonId)).toBeUndefined();
         expect(r.router.choice(r.fx.daemonId)?.reason).not.toBe(RELAY_FALLBACK_LINE);
+      } finally {
+        r.fx.layer.close();
+      }
+    },
+  },
+  {
+    name: 'r3.1 ON->OFF: a transport still holding the old snapshot opens its control lane mid-walk and cannot restore the banner',
+    run: async () => {
+      const relaySocket = Promise.withResolvers<BrowserSocket>();
+      const r = await rig(
+        { 'laptop.example.test': { kind: 'carries', carrier: 'direct' }, 'hosted.example': { kind: 'silent' } },
+        [direct],
+        'relay',
+        hosted.url,
+        browser => url => {
+          const socket = browser.openSocket(url);
+          if (new URL(url).host === 'hosted.example') relaySocket.resolve(socket);
+          return socket;
+        },
+        { chosen: () => false },
+      );
+      try {
+        const transport = await r.connect();
+        if (transport === undefined) throw new Error('no transport');
+        const liveWalk = transport.request({ method: 'GET', path: '/v1/main' });
+        const relay = await relaySocket.promise;
+        r.router.relayPublishedOff(r.fx.daemonId);
+        await transport.request({ method: 'GET', path: '/v1/tunnel' });
+        relay.close(1006, 'scripted relay loss');
+        await liveWalk;
+        expect(carriedOver(r.fx)).toEqual(['/v1/tunnel direct', '/v1/main direct']);
+        expect(r.router.relayFallback(r.fx.daemonId)).toBeUndefined();
+      } finally {
+        r.fx.layer.close();
+      }
+    },
+  },
+  {
+    name: 'r3.2 OFF->ON, undetermined directory: an old off-snapshot control lane cannot hide the live directory failure',
+    run: async () => {
+      const directoryAsked = Promise.withResolvers<void>();
+      const directoryFailed = Promise.withResolvers<boolean>();
+      const r = await rig(directNetwork, [direct, off], 'relay', null, undefined, {
+        chosen: () => false,
+        relayUndetermined: () => {
+          directoryAsked.resolve();
+          return directoryFailed.promise;
+        },
+      });
+      try {
+        const before = await r.connect();
+        const held = await r.connect();
+        const after = await r.connect({ ...r.daemon, carriers: [direct] });
+        if (before === undefined || held === undefined || after === undefined) throw new Error('no transport');
+        await before.request({ method: 'GET', path: '/v1/tunnel' });
+        const liveWalk = after.request({ method: 'GET', path: '/v1/main' });
+        await directoryAsked.promise;
+        await held.request({ method: 'GET', path: '/v1/tunnel' });
+        directoryFailed.resolve(true);
+        await liveWalk;
+        expect(carriedOver(r.fx)).toEqual(['/v1/tunnel direct', '/v1/tunnel direct', '/v1/main direct']);
+        expect(r.router.relayFallback(r.fx.daemonId)).toBe(RELAY_UNDETERMINED_LINE);
       } finally {
         r.fx.layer.close();
       }
