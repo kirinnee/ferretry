@@ -6,7 +6,7 @@ import { agendaService, FakeLedgerRepository } from '../../../../core/asks/tests
 import { CreateConfigSchema, SPEND_LEDGER, SPEND_DECISIONS } from '../../contract/index.ts';
 import manifest from '../../manifest.ts';
 import { paidCall, serialQueue } from '../../daemon/lib/paid-call.ts';
-import { approvalFor, SpendLedger } from '../../daemon/lib/spend.ts';
+import { approvalFor, SpendLedger, type SpendAsks } from '../../daemon/lib/spend.ts';
 
 const details = {
   tool: 'generate_image' as const,
@@ -44,14 +44,11 @@ function world() {
   const ledger = () => new SpendLedger(folder.port(manifest.data.state));
   let submissions = 0;
   const serial = serialQueue();
-  const call = (
-    port: Pick<AsksApi, 'raise' | 'get' | 'answers' | 'snapshots'> = asks,
-    changes: Partial<typeof details> = {},
-  ) =>
+  const call = (port: Partial<SpendAsks> = asks, changes: Partial<typeof details> = {}) =>
     serial(() =>
       paidCall(
         {
-          asks: port,
+          asks: { ...asks, ...port },
           ledger: ledger(),
           now: () => new Date('2026-11-28T00:00:00.000Z'),
           config: () => ({ ...CreateConfigSchema.parse({}), timeZone: 'UTC' }),
@@ -70,7 +67,13 @@ function world() {
         },
       ),
     );
-  const open = () => asks.open({ source: 'create-spend' as SourceKey });
+  // Recovery tasks cannot authorize spending; these regressions track only permission obligations.
+  const open = async () =>
+    (await asks.open({ source: 'create-spend' as SourceKey })).filter(ask => ask.kind === 'permission');
+  const finalDecisions = async () =>
+    (await folder.port(manifest.data.state).records(SPEND_DECISIONS)).records.filter(
+      record => record.decision !== 'pending',
+    );
   const answer = (ref: AskRef, decision: 'approve' | 'reject') =>
     service.answer(ref.ferret, ref.id, { kind: 'permission', decision }, { kind: 'human' });
   let later = 0;
@@ -90,7 +93,20 @@ function world() {
     }
   };
   const lines = () => (folder.files.get(SPEND_LEDGER.path) ?? '').trim().split('\n').filter(Boolean);
-  return { asks, api, service, folder, ledger, call, open, answer, archive, submissions: () => submissions, lines };
+  return {
+    finalDecisions,
+    asks,
+    api,
+    service,
+    folder,
+    ledger,
+    call,
+    open,
+    answer,
+    archive,
+    submissions: () => submissions,
+    lines,
+  };
 }
 
 test('r3 marylouise A / calvin 1: every archived successor renews to one answerable successor after restart', async () => {
@@ -153,7 +169,7 @@ test.each(['reject', 'dismiss'] as const)(
     expect(failed.ok).toBe(false);
     if (!failed.ok) expect(failed.answer.text).toContain('could not check');
     expect(await w.open()).toHaveLength(0);
-    expect(w.folder.files.get(SPEND_DECISIONS.path) ?? '').toBe('');
+    expect(await w.finalDecisions()).toEqual([]);
     await w.call(w.api());
     await w.call(w.api());
     expect(await w.open()).toHaveLength(0);
@@ -194,7 +210,7 @@ test.each(['throw', 'empty', 'damaged'] as const)(
       if (!result.ok) expect(result.answer.text).toContain('could not check');
     }
     expect(await w.open()).toEqual(opened);
-    expect(w.folder.files.get(SPEND_DECISIONS.path) ?? '').toBe('');
+    expect(await w.finalDecisions()).toEqual([]);
     expect(w.submissions()).toBe(0);
     await w.answer({ ferret: 's1', id: opened[0]!.id }, 'approve');
     expect((await w.call()).ok).toBe(true);
@@ -214,7 +230,7 @@ test('an answer from another ferret with the exact entry never authorizes or ref
     };
     expect((await w.call(mixed)).ok).toBe(false);
     expect(w.submissions()).toBe(0);
-    expect(w.folder.files.get(SPEND_DECISIONS.path) ?? '').toBe('');
+    expect(await w.finalDecisions()).toEqual([]);
   }
   expect((await w.call()).ok).toBe(true);
 });
@@ -395,7 +411,7 @@ test('an answered item whose receipt read failed does not become a terminal refu
     (await w.call({ snapshots: w.asks.snapshots, raise: w.asks.raise, get: w.asks.get, answers: async () => [] })).ok,
   ).toBe(false);
   expect(w.submissions()).toBe(0);
-  expect(w.folder.files.get(SPEND_DECISIONS.path) ?? '').toBe('');
+  expect(await w.finalDecisions()).toEqual([]);
   await w.call();
   expect(w.submissions()).toBe(1);
   expect(w.lines()).toHaveLength(1);

@@ -86,3 +86,41 @@ it('a raise held on another board is returned from the index without a rescan', 
   expect(await api.raise(draft('e1'))).toEqual(first);
   expect(reads.raisedObligations).toBe(before);
 });
+
+it('complete snapshots reject a partial board read instead of confirming absence', async () => {
+  const { agenda } = counted();
+  const api = asksPort(
+    {
+      ...agenda,
+      list: async id =>
+        id === 'b1'
+          ? { ok: false as const, error: { code: 'not-found' as const, message: 'registry unavailable' } }
+          : agenda.list(id),
+      missing: async () => false,
+    },
+    { ferrets: async () => ['s1', 'b1'] },
+    () => 'unavailable',
+  );
+  expect(await api.snapshots()).toHaveLength(1);
+  await expect(api.snapshots({ complete: true })).rejects.toThrow('registry unavailable');
+});
+
+it('complete snapshots read retained boards as the daemon rather than omitting removed owners', async () => {
+  const { agenda } = counted();
+  const api = asksPort(
+    {
+      ...agenda,
+      list: async (id, actor) => {
+        if (id !== 'b1') return agenda.list(id);
+        if (actor?.kind !== 'daemon')
+          return { ok: false as const, error: { code: 'not-found' as const, message: 'removed' } };
+        const listed = await agenda.list('s1');
+        return listed.ok ? { ok: true as const, value: { ...listed.value, sessionId: id } } : listed;
+      },
+    },
+    { ferrets: async () => ['s1', 'b1'] },
+    () => 'unavailable',
+  );
+  expect(await api.snapshots()).toHaveLength(1);
+  expect((await api.snapshots({ complete: true })).map(board => board.sessionId)).toEqual(['s1', 'b1']);
+});

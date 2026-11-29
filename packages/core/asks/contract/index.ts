@@ -339,9 +339,10 @@ export interface AsksApi {
    *   cause that comes back is said again instead of being swallowed by the old, closed one.
    *
    * Close it with {@link close} (find it with {@link open} by source and entry). It is never answered, so `answers`
-   * hands a source nothing for it. The `kind` is always `notice`.
+   * hands a source nothing for it. `kind: 'task'` instead makes an ordinary, closable ask (visible in core
+   * `fy ask` with Agenda off), for recovery that must offer cancellation but must never grant permission.
    */
-  standing(notice: Omit<AskDraft, 'kind' | 'options'>): Promise<AskRef>;
+  standing(notice: Omit<AskDraft, 'kind' | 'options'> & { readonly kind?: 'task' }): Promise<AskRef>;
   answers(
     filter: { readonly source: SourceKey; readonly entry?: EntryId },
     since?: string,
@@ -353,8 +354,13 @@ export interface AsksApi {
   close(ask: AskRef, reason: CloseReason, entry?: EntryId): Promise<void>;
   open(filter: AskFilter): Promise<readonly AskSummary[]>;
   get(ask: AskRef): Promise<AskSummary | undefined>;
-  /** All boards, or one board (including an empty one); open and parked items are complete. */
-  snapshots(filter?: { readonly ferret?: string }): Promise<readonly AgendaSnapshot[]>;
+  /**
+   * All boards, or one board (including an empty one); open and parked items are complete.
+   * A filtered read throws AskOwnerActionError('owner-removed') only after authoritative registry removal.
+   * Other failures and missing snapshots carry no proof of removal.
+   * `complete` refuses a partial all-board read and includes retained boards of authoritatively removed owners.
+   */
+  snapshots(filter?: { readonly ferret?: string; readonly complete?: boolean }): Promise<readonly AgendaSnapshot[]>;
   /** Apply a machine-board owner verb with the owner as actor. Ferret-board answers still use Asks' own route. */
   ownerAction(action: AskOwnerAction): Promise<AgendaSnapshot>;
   /**

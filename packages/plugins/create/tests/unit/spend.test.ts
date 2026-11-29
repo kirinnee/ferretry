@@ -173,6 +173,10 @@ describe('approvalFor goes through Asks, and only the owner’s answer approves'
       answers: async () => [],
       get: async () => undefined,
       snapshots: async () => [],
+      standing: async () => {
+        throw new Error('the board is full');
+      },
+      close: async () => undefined,
     };
     const result = await approvalFor(broken, details, new SpendLedger(new MemoryStateFolder().port([SPEND_DECISIONS])));
     expect(result.kind).toBe('unavailable');
