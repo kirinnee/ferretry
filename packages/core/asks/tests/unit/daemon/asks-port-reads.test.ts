@@ -46,6 +46,51 @@ const draft = (entry: string): AskDraft => ({
   ferret: 's1',
 });
 
+it.each(['throw', 'not-found', 'parse'] as const)(
+  'answers reject a one-off %s failure instead of returning a partial decision list',
+  async failure => {
+    const { agenda, inner } = counted();
+    let fail = false;
+    const api = asksPort(
+      {
+        ...agenda,
+        list: async id => {
+          if (!fail) return agenda.list(id);
+          fail = false;
+          if (failure === 'throw') throw new Error('EIO');
+          if (failure === 'not-found')
+            return { ok: false as const, error: { code: 'not-found' as const, message: 'registry offline' } };
+          const listed = await agenda.list(id);
+          return listed.ok ? { ...listed, value: { ...listed.value, parseErrors: 1 } } : listed;
+        },
+        missing: async () => false,
+      },
+      { ferrets: async () => ['s1'] },
+      () => 'unavailable',
+    );
+    const ref = await api.raise({ ...draft('e1'), kind: 'permission' });
+    expect((await inner.answer('s1', ref.id, { kind: 'permission', decision: 'reject' }, { kind: 'human' })).ok).toBe(
+      true,
+    );
+    fail = true;
+    await expect(api.answers({ source: 'daemon' as SourceKey })).rejects.toThrow(
+      failure === 'throw' ? 'EIO' : failure === 'not-found' ? 'registry offline' : 'could not be fully read',
+    );
+    expect(await api.answers({ source: 'daemon' as SourceKey })).toMatchObject([
+      { ferret: 's1', ask: ref.id, effect: 'reject' },
+    ]);
+  },
+);
+
+it('answers omit a missing board only when owner removal is verified', async () => {
+  const { agenda } = counted();
+  const missing = async () => true;
+  const api = asksPort({ ...agenda, missing }, { ferrets: async () => ['b1'] }, () => 'unavailable');
+  expect(await api.answers({ source: 'daemon' as SourceKey })).toEqual([]);
+  const unknown = asksPort(agenda, { ferrets: async () => ['b1'] }, () => 'unavailable');
+  await expect(unknown.answers({ source: 'daemon' as SourceKey })).rejects.toThrow('no such session');
+});
+
 it('open({ ferret }) reads only the named ferret board, not all 300', async () => {
   const { agenda, reads } = counted();
   const api = asksPort(agenda, boards, () => 'unavailable');

@@ -299,7 +299,9 @@ for (const delivery of ['newest-first', 'oldest-first', 'separate-reads'] as con
       // Every call constructs a new ledger over the same durable records.
       for (let i = 0; i < 3; i++) {
         const result = await w.call('child', i === 0 ? port : w.asks, cost);
-        expect(!result.ok && result.answer.text).toContain('rejected this same request');
+        expect(!result.ok && result.answer.text).toContain(
+          delivery === 'separate-reads' && i === 0 ? 'could not check' : 'rejected this same request',
+        );
         expect(await w.ledger().standing('child', 'abcdef0123456789')).toMatchObject({ held: true });
       }
       expect({ submissions: w.submissions(), reservations: w.lines().length }).toEqual({

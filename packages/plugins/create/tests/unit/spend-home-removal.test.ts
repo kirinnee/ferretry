@@ -37,6 +37,7 @@ function world(frozen = false, boardError = 'board offline') {
     ['sibling', { ...root('sibling'), origin: 'session' as const, parent: 'other' }],
   ]);
   let failure: 'none' | 'registry' | 'provider' | 'board' | 'old-board' = 'none';
+  let failedReads = 0;
   const context = agendaContext(
     key =>
       key === 'ferrets' && failure !== 'provider'
@@ -61,6 +62,10 @@ function world(frozen = false, boardError = 'board offline') {
   const service = new AgendaService(
     {
       read: async id => {
+        if (id === 'lead' && failedReads > 0) {
+          failedReads--;
+          throw Object.assign(new Error('EIO'), { code: 'EIO' });
+        }
         if (failure === 'board' || (failure === 'old-board' && id === 'lead'))
           throw Object.assign(new Error(boardError), { code: boardError });
         return repos.get(id)?.read() ?? null;
@@ -190,6 +195,11 @@ function world(frozen = false, boardError = 'board offline') {
     forgetBoard: (id: string) => repos.delete(id),
     reject: (ref: AskRef) =>
       service.answer(ref.ferret, ref.id, { kind: 'permission', decision: 'reject' }, { kind: 'human' }),
+    restReject: async (ref: AskRef) => {
+      const ledger = await repo(ref.ferret).read();
+      const item = ledger!.entries.find(entry => entry.item.id === ref.id)!.item;
+      item.ownerAnswer = { at: now, response: { kind: 'permission', decision: 'reject' }, request: 1 };
+    },
     context,
     restart,
     approve,
@@ -199,9 +209,90 @@ function world(frozen = false, boardError = 'board offline') {
     fail: (value: typeof failure) => {
       failure = value;
     },
+    failOnce: () => {
+      failedReads = 1;
+    },
     submissions: () => submissions,
   };
 }
+
+for (const resting of [false, true]) {
+  test.each([false, true])(`one bulk read fails after rejection; resting=${resting}, restart=%s`, async restart => {
+    const w = world();
+    const first = w.restart();
+    expect((await first.call()).ok).toBe(false);
+    const [original] = await first.open();
+    if (resting) await w.restReject(original!);
+    else expect((await w.reject(original!)).ok).toBe(true);
+    const next = restart ? w.restart() : first;
+    w.failOnce();
+    const blocked = await next.call('child', 900_000);
+    expect(!blocked.ok && blocked.answer.text).toContain('nothing was sent');
+    expect(tally(w)).toEqual({ submissions: 0, reservations: 0 });
+    // The bulk read alone failed: a targeted read already works, including a resting answer reported as open.
+    expect((await next.asks.get(original!))?.state).toBe(resting ? 'open' : 'answered');
+    expect((await w.restart().call('child', 900_000)).ok).toBe(false);
+    expect(tally(w)).toEqual({ submissions: 0, reservations: 0 });
+    const fresh = (await w.restart().open()).find(ref => ref.id !== original!.id)!;
+    expect((await w.approve(fresh)).ok).toBe(true);
+    expect((await w.restart().call('child', 900_000)).ok).toBe(true);
+    expect(tally(w)).toEqual({ submissions: 1, reservations: 1 });
+  });
+}
+
+test.each(['reject', 'dismiss'] as const)(
+  'a pending ask %s after the answer snapshot enters recovery',
+  async action => {
+    const w = world();
+    const next = w.restart();
+    expect((await next.call()).ok).toBe(false);
+    const [original] = await next.open();
+    const answers = next.asks.answers;
+    next.asks.answers = async (...args) => {
+      const snapshot = await answers(...args);
+      if (action === 'reject') expect((await w.reject(original!)).ok).toBe(true);
+      else expect((await w.service.dismiss(original!.ferret, original!.id, { kind: 'human' })).ok).toBe(true);
+      return snapshot;
+    };
+    const blocked = await next.call('child', 900_000);
+    expect(!blocked.ok && blocked.answer.text).toContain('could not check');
+    expect(tally(w)).toEqual({ submissions: 0, reservations: 0 });
+  },
+);
+
+test('cancellation wins while retiring recovery for a resting owner answer', async () => {
+  const w = world();
+  const next = w.restart();
+  await next.call();
+  const [original] = await next.open();
+  await w.restReject(original!);
+  w.failOnce();
+  await next.call('child', 900_000);
+  const close = next.asks.close;
+  next.asks.close = async (ref, ...args) => {
+    expect((await w.service.resolve(ref.ferret, ref.id, { kind: 'human' })).ok).toBe(true);
+    await close(ref, ...args);
+  };
+  expect((await next.call('child', 900_000)).ok).toBe(false);
+  expect((await w.restart().call('child', 900_000)).ok).toBe(false);
+  expect(tally(w)).toEqual({ submissions: 0, reservations: 0 });
+});
+
+test('Y5 a rejected request whose owner is gone and remaining boards are unreadable never spends', async () => {
+  const w = world();
+  const first = w.restart();
+  await first.call();
+  const [original] = await first.open();
+  await w.reject(original!);
+  w.sessions.delete('lead');
+  w.sessions.get('child')!.parent = 'other';
+  w.forgetBoard('lead');
+  w.fail('board');
+  const next = w.restart();
+  const retries = await Promise.all([next.call('child', 900_000), next.call('child', 900_000)]);
+  expect(retries.every(result => !result.ok)).toBe(true);
+  expect(tally(w)).toEqual({ submissions: 0, reservations: 0 });
+});
 
 for (const failure of ['old-board', 'registry', 'provider'] as const) {
   for (const code of failure === 'old-board' ? ['EIO', 'EACCES'] : ['offline']) {

@@ -247,7 +247,16 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
         });
     }
     // A rejection holds across ALL receipts; an approval covers only its own, still-unspent receipt.
-    const all = await asks.answers({ source: SOURCE });
+    let all: Awaited<ReturnType<SpendAsks['answers']>>;
+    try {
+      all = await asks.answers({ source: SOURCE });
+    } catch (error) {
+      const pending = [...decisions.values()].find(
+        record => record.ferret === details.ferret && record.entry.startsWith(stem) && record.decision === 'pending',
+      );
+      if (pending !== undefined) return await showRecovery(asks, draft, pending, remember);
+      throw error;
+    }
     for (const answer of [...all].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
       if (!answer.entry.startsWith(stem)) continue;
       if (answer.effect === 'approve' && !answer.entry.startsWith(prefix)) continue;
@@ -257,13 +266,19 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
       const attempt = Number(parsed[2] ?? 0);
       const known = knownAt(base);
       if (known?.decision === 'declined' || known?.decision === 'closed') continue;
-      if (known?.recovery !== undefined) continue;
       // Once renewed, only the successor can authorize the call; late answers to its predecessor do not.
       if (attempt !== (known?.attempt ?? 0)) continue;
       // A daemon ask about a child lands on its lineage home. Match BOTH parts of the returned
       // ref, never the requester or the entry alone: another board can contain the same entry/id.
       const landed = known?.ask ?? (await asks.raise(draftFor(attempt, base)));
       if (answer.ferret !== landed.ferret || answer.ask !== landed.id) continue;
+      if (known?.recovery !== undefined) {
+        // A durable answer can rest on an item that get() still reports as open. Retire its cancel action
+        // before applying that answer, using the same answer snapshot that authorizes the decision below.
+        await asks.close(known.recovery.ask!, 'superseded');
+        if ((await recoveryState(asks, known)) !== 'cleared') return await showRecovery(asks, draft, known, remember);
+        await remember({ ...known, recovery: undefined });
+      }
       await remember({
         ferret: details.ferret,
         entry: base,
@@ -280,7 +295,11 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
       if (record.ferret !== details.ferret || !record.entry.startsWith(stem) || record.decision !== 'pending') continue;
       const pending = await readApproval(asks, record.ask ?? record.predecessor!);
       if (pending === 'unavailable') return await showRecovery(asks, draft, record, remember);
-      if (pending !== undefined) continue;
+      if (pending?.state === 'open') continue;
+      // A known daemon closure of this price is reconciled by the renewal path below.
+      if (record.entry === entry.data && pending?.state === 'closed' && pending.closedAs !== undefined) continue;
+      // An answer committed after the bulk read has no learned receipt yet. Recover before any auto-approval.
+      if (pending !== undefined) return await showRecovery(asks, draft, record, remember);
       await remember({
         ...record,
         ask: record.ask ?? record.predecessor,

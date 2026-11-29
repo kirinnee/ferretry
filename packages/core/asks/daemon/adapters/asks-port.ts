@@ -303,7 +303,14 @@ export function asksPort(
   };
   const snapshot = async (ferret: string, actor?: AgendaActor): Promise<AgendaSnapshot | undefined> => {
     const listed = await agenda.list(ferret, actor);
-    return listed.ok ? listed.value : undefined;
+    if (!listed.ok) {
+      if (actor !== undefined && !(listed.error.code === 'not-found' && (await agenda.missing?.(ferret)) === true))
+        throw new AskOwnerActionError(listed.error.code, listed.error.message);
+      return undefined;
+    }
+    if (actor !== undefined && listed.value.parseErrors !== 0)
+      throw new Error('the answer board could not be fully read');
+    return listed.value;
   };
   // The obligations this port holds, (source, entry) -> board. Built from one pass over the boards the first time a
   // raise needs it, then kept current by this port's own raises (every raise goes through it), so a raise costs one
@@ -372,7 +379,8 @@ export function asksPort(
     const listed = await boards.ferrets();
     // One name is read only when the engine lists it: a file system that folds case would open `alice` for `Alice`.
     for (const ferret of only === undefined ? listed : listed.filter(name => name === only)) {
-      const board = await snapshot(ferret, actor).catch(() => undefined);
+      // Durable answers must never look absent because a listed board could not be read.
+      const board = actor === undefined ? await snapshot(ferret).catch(() => undefined) : await snapshot(ferret, actor);
       if (board !== undefined) out.push(...read(ferret, board));
     }
     return out;
