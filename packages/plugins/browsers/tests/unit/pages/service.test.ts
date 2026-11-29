@@ -787,6 +787,35 @@ describe('the machine agent browser — a person and an agent at once', () => {
 });
 
 describe('the machine agent browser — its life', () => {
+  it('should end the exact lifetime on a Chrome close and never resurrect it from an in-flight act', async () => {
+    const { tabs, service } = harness();
+    const app = await service.openPage('s1', 'app');
+    const lifetime = service.pageLifetime(app.id);
+    const read = tabs.automation.read;
+    let entered!: () => void;
+    let resume!: () => void;
+    const waiting = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>(resolve => {
+      resume = resolve;
+    });
+    tabs.automation.read = async (...args) => {
+      const answer = await read(...args);
+      entered();
+      await gate;
+      return answer;
+    };
+    const stale = service.actOnPage('s1', 'app', { action: 'read' });
+    await waiting;
+    tabs.chromeClose(app.id);
+    should(lifetime?.live).equal(false);
+    resume();
+    await stale;
+    should(service.pageLifetime(app.id)).be.undefined();
+    should((await service.status('s1')).pages).eql([]);
+  });
+
   it('should tell every viewer when the browser stops, or when its worker dies', async () => {
     // Arrange
     const stopped = harness();

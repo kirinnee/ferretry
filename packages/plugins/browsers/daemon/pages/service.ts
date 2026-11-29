@@ -389,6 +389,8 @@ interface Running {
    */
   readonly seen: Map<string, BrowserPageSummary>;
   readonly lifetimes: Map<string, PageLifetime>;
+  /** Worker page serials never repeat within a run: a late snapshot must not resurrect a closed page. */
+  readonly closedPages: Set<string>;
   closed: boolean;
   readonly viewers: Set<Viewer>;
   /** Page id → the session it belongs to. A popup belongs to its opener's session. */
@@ -887,13 +889,23 @@ export class BrowserSessionService implements BrowserSubsystem {
     let driver: BrowserAutomation | undefined;
     try {
       driver = await this.launcher.launch(DEFAULT_BROWSER_VIEWPORT, this.identity);
-      const snapshot = pageOf(await driver.location());
+      const closedPages = new Set<string>();
+      driver.onPageClosed?.(pageId => {
+        closedPages.add(pageId);
+        const run = this.run;
+        if (run === undefined || run.closed || run.driver !== driver) return;
+        const page = run.seen.get(pageId);
+        if (page !== undefined) this.release(run, this.ownerOf(run, page), pageId);
+      });
+      const initial = pageOf(await driver.location());
+      const snapshot = { ...initial, pages: initial.pages.filter(page => !closedPages.has(page.id)) };
       const run: Running = {
         driver,
         startedAt: instantFromEpochMs(this.now()),
         snapshot,
         seen: new Map(snapshot.pages.map(page => [page.id, page])),
         lifetimes: new Map(snapshot.pages.map(page => [page.id, new PageLifetime()])),
+        closedPages,
         closed: false,
         viewers: new Set(),
         owners: new Map(),
@@ -965,6 +977,7 @@ export class BrowserSessionService implements BrowserSubsystem {
    */
   private observe(run: Running, next: BrowserPageSnapshot, fresh = false): void {
     if (run.closed) return;
+    next = { ...next, pages: next.pages.filter(page => !run.closedPages.has(page.id)) };
     for (const page of next.pages) {
       if (!run.lifetimes.has(page.id)) run.lifetimes.set(page.id, new PageLifetime());
       run.seen.set(page.id, page);
@@ -988,6 +1001,7 @@ export class BrowserSessionService implements BrowserSubsystem {
       for (const page of run.seen.values())
         if (page.openerId === pageId && !run.owners.has(page.id)) run.owners.set(page.id, sessionId);
     const lifetime = run.lifetimes.get(pageId);
+    run.closedPages.add(pageId);
     lifetime?.end();
     run.lifetimes.delete(pageId);
     run.seen.delete(pageId);

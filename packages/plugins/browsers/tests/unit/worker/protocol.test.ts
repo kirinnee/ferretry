@@ -279,6 +279,16 @@ describe('browser worker snapshots', () => {
 });
 
 describe('browser worker lines', () => {
+  it('should accept only a bounded page identity in a close event and discard page content', () => {
+    should(
+      parseWorkerLine(
+        JSON.stringify({ type: 'page-closed', pageId: 'work~p1', url: 'https://secret.test/path?token=value' }),
+      ),
+    ).deepEqual({ kind: 'page-closed', pageId: 'work~p1' });
+    for (const pageId of [undefined, '', 7, 'x'.repeat(129)])
+      should(parseWorkerLine(JSON.stringify({ type: 'page-closed', pageId }))).deepEqual({ kind: 'ignored' });
+  });
+
   it('should recognize lifecycle records', () => {
     // Act & Assert
     should(parseWorkerLine('{"type":"ready"}')).deepEqual({ kind: 'ready' });

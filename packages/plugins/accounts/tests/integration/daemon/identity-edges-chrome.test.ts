@@ -258,7 +258,7 @@ describe.if(process.platform === 'linux')('which identity a sign-in lives in, in
           () => Date.now(),
           undefined,
           undefined,
-          undefined,
+          { closed: (_session, page, lifetime) => identities.closed(page, lifetime) },
           identity,
           quota,
         ),
@@ -375,4 +375,21 @@ describe.if(process.platform === 'linux')('which identity a sign-in lives in, in
     should(JSON.stringify(reports)).not.containEql('/authorize');
     should(reports.length).be.aboveOrEqual(4);
   }, 120_000);
+
+  it('should invalidate a page immediately when Chrome closes it, without refreshing status', async () => {
+    const opener = await pages.openPage(SESSION, 'close-proof', { identity: 'work', url: fixture.idpUrl('/home') });
+    await pages.scriptOnPage(SESSION, 'close-proof', { source: '() => { window.open("about:blank"); }' });
+    const opened = (await pages.status(SESSION)).pages.find(page => page.openerId === opener.id);
+    if (opened === undefined) throw new Error('expected a script-opened popup');
+    const lifetime = pages.pageLifetime(opened.id);
+    if (lifetime === undefined) throw new Error('expected a page lifetime');
+    // A script-opened tab may close itself. Its world can disappear before the script answers.
+    // No daemon close call or subsequent page snapshot may discover this close for us.
+    await pages.scriptOnPage(SESSION, opened.id, { source: '() => window.close()' }).catch(() => undefined);
+    const deadline = Date.now() + 5_000;
+    while (lifetime.live && Date.now() < deadline) await Bun.sleep(10);
+    should(lifetime.live).equal(false);
+    should(reports.at(-1)).match({ closed: true, page: opened.id, lifetime: lifetime.id });
+    await Promise.all(pending.splice(0));
+  }, 15_000);
 });

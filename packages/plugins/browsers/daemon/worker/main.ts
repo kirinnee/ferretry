@@ -518,6 +518,7 @@ function registerPage(page: Page): void {
   });
   page.on('close', () => {
     const id = pageId(page);
+    send({ type: 'page-closed', pageId: id });
     viewports.delete(id);
     pointers.delete(id);
     dialogs.drop(id);

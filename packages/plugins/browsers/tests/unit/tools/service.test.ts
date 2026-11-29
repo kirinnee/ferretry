@@ -682,6 +682,55 @@ describe('the browser tools â€” what a ferret did to a page, told to the Vaultâ€
     should(landing && 'moved' in landing ? landing.moved : undefined).equal(false);
   });
 
+  it('should discard redaction delayed past a Chrome-originated close without a status refresh', async () => {
+    const told: HostTrailReport[] = [];
+    const identities = new TypedIdentities(
+      () => 0,
+      new HostTrail(
+        report => told.push(report),
+        () => '2026-11-27T09:00:00.000Z',
+      ),
+    );
+    const tabs = new Tabs();
+    const runtime = new BrowserSessionService(
+      { get: async () => ({}) },
+      { launch: async () => tabs.automation },
+      () => 0,
+      undefined,
+      undefined,
+      { closed: (_session, page, lifetime) => identities.closed(page, lifetime) },
+    );
+    const { tools, kernel } = await harness({ typedIdentities: identities, runtime });
+    await tools.call(agent, { tool: 'browser.open', name: 'app', url: 'https://old.test/login' });
+    const original = (await runtime.status('s1')).pages.find(page => page.name === 'app');
+    if (original === undefined) throw new Error('expected an open page');
+    const lifetime = runtime.pageLifetime(original.id);
+    let entered!: () => void;
+    let finish!: () => void;
+    const waiting = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    const resumed = new Promise<void>(resolve => {
+      finish = resolve;
+    });
+    const read = kernel.kernel.redaction.read;
+    kernel.kernel.redaction.read = async work => {
+      entered();
+      await resumed;
+      return await read(work);
+    };
+    const stale = tools.call(agent, { tool: 'browser.read', name: 'app', mode: 'text' });
+    await waiting;
+    // No daemon status/read/open between Chrome's close and the stale result finishing.
+    tabs.chromeClose(original.id);
+    const afterClose = told.length;
+    finish();
+    await stale;
+    should(told.slice(afterClose)).eql([]);
+    should(lifetime?.live).equal(false);
+    should(told.at(-1)).match({ closed: true, page: original.id, lifetime: lifetime?.id });
+  });
+
   it('W-124 U6 every act the agent tools answer tells the host trail where the page is, by its own page id and host only', async () => {
     // Arrange
     const told: HostTrailReport[] = [];
