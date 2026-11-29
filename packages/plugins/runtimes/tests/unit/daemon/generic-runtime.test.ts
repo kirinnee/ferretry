@@ -1006,6 +1006,16 @@ test('a refusal names the real cause: a built-in Claude Code and Codex profile, 
   );
   expect(JSON.stringify(builtin.body)).not.toContain('does not exist');
   expect(JSON.stringify(builtin.body)).not.toContain('not supported by Ferretry yet');
+  const absent = await f.proposal({
+    kind: 'runtime.put',
+    name: 'custom',
+    credential: 'solo',
+    profile: 'nowhere',
+    harness: 'fourth',
+    create: true,
+  });
+  expect(absent.status).toBe(409);
+  expect(JSON.stringify(absent.body)).toContain('Profile nowhere does not exist');
 });
 
 test('a profile that is neither built in nor on this machine is refused as missing, not as a built-in', async () => {
