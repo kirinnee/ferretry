@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { Harnesses, type FerretsApi } from '../../contract/index.ts';
+import type { FerretId } from '@ferretry/kernel/contract';
+import { Harnesses, type FerretsApi, type Harness } from '../../contract/index.ts';
 import type { BuiltWorktrees } from '../modules/worktrees.ts';
 import type { SessionFiles } from '../modules/session-files.ts';
 import { parseSessionId } from '../lib/session-id.ts';
@@ -36,12 +37,23 @@ export function forkWorktrees(built: BuiltWorktrees | undefined): ForkWorktrees 
   };
 }
 
+/** A pointer to a turn document in a retained conversation: `…/sessions/<ferret>/turns/turn-001.md`. */
+const TURN_POINTER = /\/sessions\/[^/\s"\\]+\/turns\/turn-(\d{3,})\.md/gu;
+
+/** The turn numbers a conversation's bytes point at, however many times and whichever ferret's folder they name. */
+export function pointedTurns(conversation: Uint8Array): ReadonlySet<number> {
+  return new Set([...new TextDecoder().decode(conversation).matchAll(TURN_POINTER)].map(found => Number(found[1])));
+}
+
 /**
  * What a fork's cut conversation points at that lives in the SOURCE ferret's session folder: its turn documents. A message
  * the person sent as a file reads, in the conversation, as "Read the file …/turns/turn-001.md now…", and the chat shows the
  * person's words by reading that document from the ferret's OWN folder, so the fork gets the source's documents under the
- * same numbers. A number the fork already holds is never overwritten. The source is only read; a failure is logged (ids
- * only) and the fork stands, its chat saying plainly that the file can no longer be read.
+ * same numbers, but ONLY the ones the fork's retained conversation points at: whatever the person said after the cut is
+ * never copied, so it cannot enter the fork's store or its recovery. A number the fork holds is never replaced, however a
+ * write of it races this one (the copy only creates). The source is only read; when the retained conversation cannot be
+ * read nothing is copied, and a failure is logged (ids only): the fork stands, its chat saying plainly that the file can
+ * no longer be read.
  */
 export function forkInherit(
   files: Pick<SessionFiles, 'turnStore'>,
@@ -51,19 +63,43 @@ export function forkInherit(
       fields?: Readonly<Record<string, string | number | boolean | null | undefined>>,
     ) => void;
   },
+  retained: (ferret: FerretId) => Promise<Uint8Array | undefined>,
 ): ForkPorts['inherit'] {
   return async (from, to) => {
     try {
       const [source, target] = [parseSessionId(from), parseSessionId(to)];
-      const held = new Set((await files.turnStore(target).list(target, { strict: false })).map(turn => turn.turn));
+      const conversation = await retained(to);
+      if (conversation === undefined) {
+        log.warn('a fork could not read its retained conversation, so it took no turn documents of its source', {
+          from,
+          to,
+        });
+        return;
+      }
+      const inside = pointedTurns(conversation);
       for (const turn of await files.turnStore(source).list(source, { strict: false }))
-        if (!held.has(turn.turn)) await files.turnStore(target).writeTurn(target, turn.turn, turn.text, turn.by);
+        if (inside.has(turn.turn))
+          await files.turnStore(target).writeTurnIfAbsent(target, turn.turn, turn.text, turn.by);
     } catch (error) {
       log.warn('a fork could not take the turn documents of its source', {
         from,
         to,
         error: error instanceof Error ? error.name : 'unknown',
       });
+    }
+  };
+}
+
+/** A started ferret's own conversation as its harness keeps it, or nothing when the harness cannot say. */
+export function retainedConversation(
+  harnessOf: (ferret: FerretId) => Pick<Harness, 'packConversation'> | undefined,
+): (ferret: FerretId) => Promise<Uint8Array | undefined> {
+  return async ferret => {
+    try {
+      const packed = await harnessOf(ferret)?.packConversation?.(ferret);
+      return packed?.ok === true ? packed.value.bytes : undefined;
+    } catch {
+      return undefined;
     }
   };
 }
@@ -104,7 +140,15 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     },
     start: async (request, origin, admission) => await service.start(request, origin, admission),
     worktrees: () => forkWorktrees(late.worktrees),
-    inherit: forkInherit(sessionFiles, log),
+    inherit: forkInherit(
+      sessionFiles,
+      log,
+      retainedConversation(ferret => {
+        const key = registry.get(ferret)?.harness;
+        const found = key === undefined ? 'unavailable' : hooks.provider(Harnesses, key);
+        return found === 'unavailable' ? undefined : found;
+      }),
+    ),
     newId: () => randomUUID(),
   };
   const forks = new ForkService(ports);
