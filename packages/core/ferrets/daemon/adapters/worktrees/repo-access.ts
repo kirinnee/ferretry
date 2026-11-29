@@ -1,17 +1,24 @@
 import path from 'node:path';
-import type { FencedPath, HeldRoot, RootHandle, RootIdentity } from '@ferretry/kernel/contract';
+import type {
+  FencedPath,
+  GitReadMetadata,
+  HeldRoot,
+  PinnedWorkingDirectory,
+  RootHandle,
+  RootIdentity,
+} from '@ferretry/kernel/contract';
 import { WorktreeError } from '../../lib/worktrees/errors.ts';
-import type { GitWorkingDirectory } from '../../lib/worktrees/ports.ts';
 
 export interface RepoDirectoryPin {
   readonly rootReal: string;
-  readonly cwd: GitWorkingDirectory;
+  readonly cwd: PinnedWorkingDirectory;
   readonly identity: RootIdentity;
   verify(): Promise<void>;
   close(): Promise<void>;
 }
 
 export interface RepoCheckoutPin extends RepoDirectoryPin {
+  readonly gitMetadata: GitReadMetadata;
   readonly gitDirectory: string;
   readonly gitIdentity: RootIdentity;
   readonly commonIdentity: RootIdentity;
@@ -183,6 +190,7 @@ export function createRepoWorktreeAccess(route: Route): RepoWorktreeAccess {
         return {
           ...pin,
           gitDirectory,
+          gitMetadata: Object.freeze({ gitDirectory: git.pin.cwd, commonDirectory: repository.cwd }),
           gitIdentity: git.pin.identity,
           commonIdentity: repository.identity,
           verify,

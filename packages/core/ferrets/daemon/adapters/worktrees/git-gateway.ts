@@ -234,7 +234,8 @@ export class GitWorktreeGateway {
 
   async status(cwd: GitWorkingDirectory): Promise<WorktreeStatusSummary> {
     await this.assertCheckoutFiltersSafe(cwd, true);
-    // Status recurses into submodules, whose config and metadata have not passed this repository's guard.
+    // A populated gitlink is refused here AND status never recurses (--ignore-submodules=all): a submodule's own
+    // config and metadata have not passed this repository's guard.
     const index = await runGit(this.runner, cwd, ['ls-files', '--stage', '-z'], 'git submodule inspection');
     if (index.stdoutTruncated || /(?:^|\0)160000 /u.test(decodeGitOutput(index))) {
       throw new WorktreeError('verification_failed', 'submodule filter safety could not be established');
@@ -242,7 +243,7 @@ export class GitWorktreeGateway {
     const execution = await runGit(
       this.runner,
       cwd,
-      ['status', '--porcelain=v2', '-z', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=none'],
+      ['status', '--porcelain=v2', '-z', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=all'],
       'git status',
     );
     return parseWorktreeStatus(decodeGitOutput(execution), execution.stdoutTruncated);
