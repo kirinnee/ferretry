@@ -59,6 +59,20 @@ const asked = async (fs: HostFs, w: World, name: string) =>
   await resolveInRoot(fs, w.home, w.fleet, false, name, undefined, PLACES);
 
 describe('a private place held by a stale key', () => {
+  for (const birthNs of [0n, undefined])
+    test(`reuse with unknown old birth time ${String(birthNs)} stays refused`, async () => {
+      const w = await world(),
+        { fs, reuse } = disk();
+      const credential = await DISK.identity(w.credential);
+      if (credential === undefined) throw new Error('missing fixture');
+      reuse(w.credential, { ...credential, birthNs });
+      expect((await asked(fs, w, STAGING)).ok).toBe(true);
+      await rm(w.credential);
+      reuse(w.credential, undefined);
+      reuse(`${w.fleet}/${STAGING}`, { ...credential, birthNs: (credential.birthNs ?? 0n) + 1n });
+      const result = await asked(fs, w, STAGING);
+      expect(result).toEqual({ ok: false, error: 'fenced' });
+    });
   test('a new folder that reuses the inode of a removed private file is not held', async () => {
     const w = await world();
     const credential = await DISK.identity(w.credential);

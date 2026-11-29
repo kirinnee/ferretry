@@ -69,6 +69,42 @@ test('restart directly after a move retains the identities recorded while they w
   await expect(w.read(w.make(nodeFs(() => 'restart')), 'moved/environment.json')).rejects.toBeInstanceOf(RootError);
 });
 
+test('a member parent replaced around the same private file keeps the file private', async () => {
+  const w = await world();
+  await w.read(w.make());
+  await rename(w.source, `${w.source}-old`);
+  await mkdir(w.source, { mode: 0o700 });
+  await rename(`${w.source}-old/environment.json`, `${w.source}/environment.json`);
+  await privateGuardLookedAtNow(w.fs, w.home, w.base, declarations, 5000);
+  const id = await w.fs.identity(`${w.source}/environment.json`);
+  if (id === undefined) throw new Error('missing fixture');
+  expect((await privateGuardOf(w.fs, w.home, w.base, declarations, 5000)).holds?.(id)).toBe(true);
+});
+
+test('a corrupted history diagnostic names its ledger, and recovery clears the report', async () => {
+  const w = await world();
+  await mkdir(`${w.home}/state/kernel`, { mode: 0o700 });
+  await writeFile(w.ledger, 'FAKE-corruption');
+  const failed: string[] = [],
+    good: boolean[] = [];
+  const root = rootsPortFor(
+    w.fs,
+    { home: w.home, plugin: 'codex', worktrees: `${w.home}-worktrees` },
+    ['agent-homes'],
+    () => undefined,
+    {
+      privateFiles: declarations,
+      privateReport: { failed: error => failed.push(error.message), looked: () => good.push(true) },
+    },
+  ).root('agent-homes', { subfolder: 'f1' });
+  await expect(w.read(root)).rejects.toBeInstanceOf(RootError);
+  expect(failed.join()).toContain('state/kernel/fence-departed.json');
+  expect(failed.join()).not.toContain('FAKE-corruption');
+  await writeFile(w.ledger, '{"format":1,"places":[],"closed":[]}');
+  expect(await w.read(root)).toBe('FAKE-public');
+  expect(good.length).toBeGreaterThan(0);
+});
+
 test('redeclaration inside the same collection adds no departed identity, including after restart', async () => {
   const w = await world();
   await w.read(w.make());
@@ -191,18 +227,19 @@ test('an unreadable ledger and an unwritable ledger both refuse openings', async
   }
 });
 
-test('ledger overflow holds the new device closed and survives restart', async () => {
+test('live places do not spend the departed budget; overflow closes the oldest departed device across restart', async () => {
   const w = await world(),
     store = departedStore(w.fs, w.home);
   const rows = Array.from({ length: 65_536 }, (_, at) => place(w.home, BigInt(at + 1)));
   const overflow: IndexedPlace = { ...place(w.home, 70_000n), device: 2n, key: '2:70000' };
-  expect((await store.hold([...rows, overflow], declarations)).closed.has(2n)).toBe(true);
+  expect((await store.hold([...rows, overflow], declarations)).closed.size).toBe(0);
+  expect((await store.hold([], declarations)).closed.has(1n)).toBe(true);
   const after = await departedStore(
     nodeFs(() => 'restart'),
     w.home,
   ).hold([], declarations);
   expect(after.departed.size).toBe(65_536);
-  expect(after.closed.has(2n)).toBe(true);
+  expect(after.closed.has(1n)).toBe(true);
 });
 
 test('overflow announces its ledger once per transition through the existing truncation watcher', async () => {

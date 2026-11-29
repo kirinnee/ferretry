@@ -1,7 +1,6 @@
 import type { Result } from '@ferretry/std';
 import { err, instantFromEpochMs, ok } from '@ferretry/std';
 import { basename, dirname, join, posix, relative } from 'node:path';
-import { ApiError } from '../contract/http.ts';
 import type { FencedPath, FolderRefusal, WorkFolders } from '../contract/bound.ts';
 import type { StateFileDef } from '../contract/define.ts';
 import {
@@ -50,6 +49,7 @@ import {
   hardLinkAllowed,
   hopsThroughFence,
   forgetPrivateRemoved,
+  reportPrivateFailure,
   type Opening,
   pinCreatedAt,
   type PinReport,
@@ -283,6 +283,8 @@ interface CheckedBase {
 }
 
 interface PrivateCheck {
+  /** Another operation through a retained pin starts with a fresh private snapshot. Walks are never kept clear. */
+  readonly refresh: () => void;
   readonly removed: (identity: FileIdentity) => Promise<void>;
   readonly held: (real: string) => Promise<boolean>;
   /** Whether an entry already looked at (its identity in hand) is one of them: no path is walked. */
@@ -297,6 +299,7 @@ function privateCheckOf(
   privateFiles: PrivatePlaces,
   baseIdentity: FileIdentity,
 ): PrivateCheck {
+  let guard: Promise<PrivateGuard> | undefined;
   let opening: Promise<Opening> | undefined;
   const openingOf = async (): Promise<Opening> => {
     const fence = await fenceOf(fs, home, privateFiles.files, privateFiles.recheckMs, privateFiles.watch);
@@ -321,40 +324,40 @@ function privateCheckOf(
   // One place for the doubt: a guard that cannot be built, or a place that cannot be looked at, answers "held".
   const answer = async (ask: (kept: PrivateGuard) => Promise<boolean> | boolean): Promise<boolean> => {
     try {
-      return await ask(
-        await privateGuardOf(fs, home, real, privateFiles.files, privateFiles.recheckMs, privateFiles.watch),
-      );
+      guard ??= privateGuardOf(fs, home, real, privateFiles.files, privateFiles.recheckMs, privateFiles.watch);
+      const kept = await guard;
+      privateFiles.report?.looked();
+      return await ask(kept);
     } catch (error) {
-      if ((error as { code?: string })?.code === 'FENCE_DEPARTED')
-        privateFiles.report?.failed(
-          new ApiError(
-            503,
-            'Cannot read or preserve state/kernel/fence-departed.json; private openings are refused.',
-            'private_unpinned',
-          ),
-        );
+      reportPrivateFailure(privateFiles.report, error);
       return true;
     }
   };
   // A folder newer than the index observation forces a fresh look. This is index freshness, never clear-walk memory.
-  const now = async (): Promise<PrivateGuard> =>
-    await privateGuardLookedAtNow(fs, home, real, privateFiles.files, privateFiles.recheckMs, privateFiles.watch);
+  const now = (): Promise<PrivateGuard> =>
+    (guard = privateGuardLookedAtNow(fs, home, real, privateFiles.files, privateFiles.recheckMs, privateFiles.watch));
   return {
+    refresh: () => {
+      guard = undefined;
+    },
     removed: async identity => await forgetPrivateRemoved(fs, home, identity),
     held: async path =>
       await answer(async kept => {
         opening ??= openingOf();
         const proof = await opening;
-        let changed = false,
-          folder = false;
+        let changed = false;
         const held = await privatelyHeld(fs, kept, path, real, proof, reason => {
           changed ||= reason === 'changed-folder';
-          folder ||= reason === 'private-folder';
         });
-        if (held || folder) return true;
+        if (held) return true;
         return changed && (await privatelyHeld(fs, await now(), path, real, proof));
       }),
-    heldIdentity: async identity => await answer(kept => heldByIdentity(kept, identity)),
+    heldIdentity: async identity =>
+      await answer(kept =>
+        identity.device === baseIdentity.device && identity.inode === baseIdentity.inode
+          ? (kept.holds?.(identity) ?? kept.keys.has(identityKey(identity)))
+          : heldByIdentity(kept, identity),
+      ),
   };
 }
 
@@ -380,7 +383,10 @@ async function checkBase(
   if (ownerRoot) {
     // A home that cannot be identified fails closed: nothing in an owner's root is reached until it can.
     const fence = await fenceOf(fs, home, privateFiles.files, privateFiles.recheckMs, privateFiles.watch).catch(
-      () => undefined,
+      error => {
+        reportPrivateFailure(privateFiles.report, error);
+        return undefined;
+      },
     );
     if (fence === undefined || (await fencedReal(fs, fence, real))) return err('fenced');
     return ok({ real, fence, guard: undefined });
@@ -598,12 +604,17 @@ async function refuseHeldName(scope: Scope, path: string): Promise<void> {
 }
 
 /** Today's `openedProblem` for a file, plus its hard-link rule (S49). */
-async function fileProblem(scope: Scope, real: string, opened: FileIdentity): Promise<RootRefusal | undefined> {
+async function fileProblem(
+  scope: Scope,
+  real: string,
+  opened: FileIdentity,
+  walk = true,
+): Promise<RootRefusal | undefined> {
   if (opened.kind !== 'file') return opened.kind === 'other' ? 'device_file' : 'not_a_file';
   const again = await scope.fs.realpath(real).catch(() => undefined);
   if (again !== real || !same(opened, await scope.fs.identity(real))) return 'changed';
   if (!within(scope.base.real, real)) return 'link_escape';
-  if ((await heldMember(scope, opened)) || (await heldPlace(scope, real))) return 'fenced';
+  if ((await heldMember(scope, opened)) || (walk && (await heldPlace(scope, real)))) return 'fenced';
   if (opened.links > 1 && !(await hardLinkAllowed(scope.fs, await scope.immutable(), real))) return 'hard_link';
   return undefined;
 }
@@ -659,7 +670,7 @@ async function openCheckedFile(scope: Scope, full: string): Promise<OpenedFile> 
   const real = literalReal(scope, full, resolved);
   const before = await scope.fs.identity(real);
   if (before === undefined) return refuse('changed');
-  const judged = await fileProblem(scope, real, before);
+  const judged = await fileProblem(scope, real, before, false);
   if (judged !== undefined) refuse(judged);
   const handle = await openLeaf(scope, real);
   try {
@@ -1380,7 +1391,10 @@ const fenceNow = async (setup: PinFenceSetup): Promise<Fence | undefined> =>
     setup.privateFiles.files,
     setup.privateFiles.recheckMs,
     setup.privateFiles.watch,
-  ).catch(() => undefined);
+  ).catch(error => {
+    reportPrivateFailure(setup.privateFiles.report, error);
+    return undefined;
+  });
 
 /**
  * Whether an entry whose identity is in hand is one of the fence's places, or sits on a device the fence holds unproven
@@ -1596,8 +1610,12 @@ function internalPin(pinned: UnjudgedRoot, base: CheckedBase): HeldRoot {
   const held = async (rel: string): Promise<boolean> => await guard.held(join(pinned.rootReal, rel));
   return Object.freeze({
     ...pinned,
-    fenced: async (rels: readonly string[]) => await Promise.all(rels.map(held)),
+    fenced: async (rels: readonly string[]) => {
+      guard.refresh();
+      return await Promise.all(rels.map(held));
+    },
     open: async (rel: string, options?: PinnedOpenOptions): Promise<PinnedTarget> => {
+      guard.refresh();
       if (await held(rel)) return refuse('fenced');
       const target = await pinned.open(rel, options);
       try {

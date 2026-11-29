@@ -15,6 +15,15 @@ let box: string, home: string, url: string, daemonId: string, deviceKey: CryptoK
 let env: Record<string, string>;
 let child: ReturnType<typeof Bun.spawn> | undefined;
 
+async function deviceRequest(path: string) {
+  const device = await deviceClient(url, daemonId, deviceId, deviceKey);
+  try {
+    return await device.request('GET', path);
+  } finally {
+    device.close();
+  }
+}
+
 async function stop() {
   if (child === undefined) return;
   child.kill('SIGTERM');
@@ -75,7 +84,7 @@ beforeAll(async () => {
         {
           id: deviceId,
           daemonId,
-          name: 'FAKE-Pf2 device',
+          name: 'FAKE-PF2 device',
           platform: 'browser',
           createdAt: STAMP,
           lastSeenAt: new Date().toISOString(),
@@ -86,7 +95,7 @@ beforeAll(async () => {
     }),
     { mode: 0o600 },
   );
-  await writeFile(`${home}/home.json`, JSON.stringify({ format: 1, createdBy: 'FAKE-Pf2', createdAt: STAMP }));
+  await writeFile(`${home}/home.json`, JSON.stringify({ format: 1, createdBy: 'FAKE-PF2', createdAt: STAMP }));
   await writeFile(`${home}/config/limits.yaml`, 'enabled: false\n');
   for (const id of ['f1', 'f2']) {
     await mkdir(`${home}/state/ferrets/${id}`, { recursive: true, mode: 0o700 });
@@ -97,7 +106,7 @@ beforeAll(async () => {
         FerretRecordSchema.parse({
           format: 1,
           id,
-          name: `FAKE-Pf2-${id}`,
+          name: `FAKE-PF2-${id}`,
           role: 'lead',
           mode: 'interactive',
           harness: 'codex',
@@ -112,11 +121,12 @@ beforeAll(async () => {
       { mode: 0o600 },
     );
   }
-  await writeFile(`${home}/state/ferrets/sessions/f1/environment.json`, JSON.stringify({ FAKE: 'FAKE-Pf2-SIT' }), {
+  await writeFile(`${home}/state/ferrets/sessions/f1/environment.json`, JSON.stringify({ FAKE: 'FAKE-PF2-SIT' }), {
     mode: 0o600,
   });
   await writeFile(`${home}/state/ferrets/sessions/f1/report.txt`, 'FAKE-PF2-SIT');
   await writeFile(`${home}/state/ferrets/sessions/f2/media/control.txt`, 'FAKE-public-control');
+  await writeFile(`${box}/work/control.txt`, 'FAKE-work-control');
   let port: number | undefined;
   for (let candidate = 7480; candidate <= 7499; candidate++) {
     try {
@@ -153,15 +163,9 @@ afterAll(async () => {
   if (home !== undefined) await rm(`${home}-worktrees`, { recursive: true, force: true });
 });
 
-test('SEC-Pf2 brittanie move into media stays refused across index renewal and a real daemon restart', async () => {
-  const read = async (path: string) => {
-    const device = await deviceClient(url, daemonId, deviceId, deviceKey);
-    try {
-      return await device.request('GET', `/v1/ferrets/f2/fs/file?scope=media&path=${encodeURIComponent(path)}`);
-    } finally {
-      device.close();
-    }
-  };
+test('SEC-PF2 brittanie move into media stays refused across index renewal and a real daemon restart', async () => {
+  const read = async (path: string) =>
+    await deviceRequest(`/v1/ferrets/f2/fs/file?scope=media&path=${encodeURIComponent(path)}`);
   const control = await read('control.txt');
   expect(control.status, control.body).toBe(200);
   expect(control.body).toContain('FAKE-public-control');
@@ -187,3 +191,29 @@ test('SEC-Pf2 brittanie move into media stays refused across index renewal and a
   await refused();
   expect((await read('control.txt')).body).toContain('FAKE-public-control');
 }, 120_000);
+
+test('SEC-PF2 real copies into media and an owner work root never serve an unnamed fake key raw', async () => {
+  const fake = '0123456789abcdefABCDEF9876543210azQWERTYuiopASDFGHjklZXCVBNm';
+  const source = `${box}/fake-key.txt`;
+  await writeFile(source, `public before\n${fake}\npublic after`, { mode: 0o600 });
+  const control = await deviceRequest('/v1/ferrets/f2/fs/file?path=control.txt');
+  expect(control.status, control.body).toBe(200);
+  expect(control.body).toContain('FAKE-work-control');
+  for (const destination of [`${home}/state/ferrets/sessions/f2/media`, `${box}/work`]) {
+    const copy = Bun.spawn(['cp', source, `${destination}/copied.png`], { env, stdout: 'ignore', stderr: 'pipe' });
+    expect(await copy.exited).toBe(0);
+    const scope = destination.endsWith('/media') ? 'scope=media&' : '';
+    for (const format of ['', '&format=base64']) {
+      const answer = await deviceRequest(`/v1/ferrets/f2/fs/file?${scope}path=copied.png${format}`);
+      expect(answer.status, answer.body).toBe(200);
+      const body = JSON.parse(answer.body ?? '{}') as { content?: string; base64?: string; redacted?: boolean };
+      expect(body.redacted).toBe(true);
+      const text = body.base64 === undefined ? body.content : Buffer.from(body.base64, 'base64').toString('utf8');
+      expect(text).not.toContain(fake);
+      expect(text).toContain('public after');
+    }
+  }
+  const media = await deviceRequest('/v1/ferrets/f2/fs/media?name=copied.png');
+  expect(media.status, media.body).toBe(403);
+  expect(media.body).not.toContain(fake);
+}, 30_000);

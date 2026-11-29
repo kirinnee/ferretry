@@ -5,7 +5,9 @@ import type { IndexedPlace } from './fence-index.ts';
 /** Identity history is add-only, including live places: a restart immediately after a move cannot forget them. */
 export function departedStore(fs: HostFs, home: string) {
   const path = join(home, 'state/kernel/fence-departed.json');
-  const limit = 65_536;
+  const limit = 262_144;
+  const departedLimit = 65_536;
+  const maxBytes = 64 * 1024 * 1024;
   let known: Map<string, IndexedPlace> | undefined;
   const closed = new Set<bigint>();
   let tail: Promise<unknown> = Promise.resolve();
@@ -24,7 +26,7 @@ export function departedStore(fs: HostFs, home: string) {
         ]),
         closed: [...closed].map(String),
       });
-      if (Buffer.byteLength(text) > 16 * 1024 * 1024) throw new Error();
+      if (Buffer.byteLength(text) > maxBytes) throw new Error();
       await fs.writeAtomic(path, text, 0o600);
       await folder.sync();
     } finally {
@@ -76,9 +78,9 @@ export function departedStore(fs: HostFs, home: string) {
             });
             if (file !== undefined) {
               try {
-                if (file.identity.kind !== 'file' || file.identity.links !== 1 || file.identity.size > 16 * 1024 * 1024)
+                if (file.identity.kind !== 'file' || file.identity.links !== 1 || file.identity.size > maxBytes)
                   throw new Error();
-                const saved = JSON.parse(new TextDecoder().decode(await file.read(16 * 1024 * 1024 + 1)));
+                const saved = JSON.parse(new TextDecoder().decode(await file.read(maxBytes + 1)));
                 if (
                   saved.format !== 1 ||
                   !Array.isArray(saved.places) ||
@@ -139,17 +141,23 @@ export function departedStore(fs: HostFs, home: string) {
             if (known.size >= limit && previous === undefined) closed.add(place.device);
             else known.set(place.key, place);
           }
-          if (dirty) await save();
           const live = new Map(places.map(place => [place.key, place]));
-          return {
-            departed: new Map(
-              [...known].filter(([key, before]) => {
-                const now = live.get(key);
-                return now === undefined || !sameCollection(before.path, now.path);
-              }),
-            ),
-            closed: new Set(closed),
-          };
+          const departed = new Map(
+            [...known].filter(([key, before]) => {
+              const now = live.get(key);
+              return now === undefined || !sameCollection(before.path, now.path);
+            }),
+          );
+          for (const [key, before] of departed) {
+            if (departed.size <= departedLimit) break;
+            // A bounded ledger can drop a key only by replacing it with a stronger, persisted device refusal.
+            closed.add(before.device);
+            departed.delete(key);
+            known.delete(key);
+            dirty = true;
+          }
+          if (dirty) await save();
+          return { departed, closed: new Set(closed) };
         } catch {
           // Do not echo JSON, filesystem messages or any content. Retry the load/write on the next call.
           known = undefined;

@@ -13,18 +13,35 @@ afterEach(async () => {
 });
 
 for (const indexed of [true, false])
-  for (const destination of ['agent-homes', 'fleet', 'downloads', 'work'] as const)
+  for (const destination of [
+    'agent-homes',
+    'fleet',
+    'downloads',
+    'media',
+    'attachments',
+    'other-session',
+    'work',
+    'project-files',
+  ] as const)
     test(`SEC-PF2 ${indexed ? 'indexed' : 'folder-only'} move into ${destination} stays refused after renewal and restart`, async () => {
       const parent = await realpath(await mkdtemp('/tmp/fy-pf2-move-'));
       parents.push(parent);
       const home = `${parent}/home`;
       const source = `${home}/state/ferrets/sessions/S1`;
+      const sessionScope = destination === 'media' || destination === 'attachments' ? `f2/${destination}` : 'f2';
+      const session = destination === 'media' || destination === 'attachments' || destination === 'other-session';
+      const name =
+        destination === 'media' || destination === 'attachments' || destination === 'other-session'
+          ? 'sessions'
+          : destination;
       const base =
-        destination === 'work'
+        destination === 'work' || destination === 'project-files'
           ? `${parent}/work`
-          : destination === 'fleet'
-            ? `${home}/fleet/F1`
-            : `${home}/state/codex/${destination}${destination === 'agent-homes' ? '/F1' : ''}`;
+          : session
+            ? `${home}/state/ferrets/sessions/${sessionScope}`
+            : destination === 'fleet'
+              ? `${home}/fleet/F1`
+              : `${home}/state/codex/${destination}${destination === 'agent-homes' ? '/F1' : ''}`;
       for (const folder of [base, source]) await mkdir(folder, { recursive: true, mode: 0o700 });
       const credential = `${source}/environment.json`;
       if (indexed) await writeFile(credential, 'FAKE-moved-private', { mode: 0o600 });
@@ -32,14 +49,27 @@ for (const indexed of [true, false])
       const make = (fs: ReturnType<typeof nodeFs>) =>
         rootsPortFor(
           fs,
-          { home, plugin: destination === 'fleet' ? 'runtimes' : 'codex', worktrees: `${home}-worktrees` },
-          [destination],
+          {
+            home,
+            plugin: destination === 'fleet' ? 'runtimes' : session ? 'ferrets' : 'codex',
+            worktrees: `${home}-worktrees`,
+          },
+          [name],
           () => ({
             folderOf: () => base as FencedPath,
             check: (_ferret, path) => ({ ok: true, value: path as FencedPath }),
           }),
-          { privateFiles: files, privateRecheckMs: 5000 },
-        ).root(destination, destination === 'work' ? { ferret: 'F1' as FerretId } : { subfolder: 'F1' });
+          {
+            privateFiles: files,
+            privateRecheckMs: 5000,
+            ...(name === 'project-files' ? { projectFiles: ['own.txt', 'moved/**'] } : {}),
+          },
+        ).root(
+          name,
+          destination === 'work'
+            ? { ferret: 'F1' as FerretId }
+            : { subfolder: session ? sessionScope : destination === 'project-files' ? base : 'F1' },
+        );
       const fs = nodeFs(() => 'pf2');
       const root = make(fs);
       const read = (handle: typeof root, name: string) => {
@@ -59,6 +89,40 @@ for (const indexed of [true, false])
       await expect(read(restarted, 'moved/environment.json')).rejects.toBeInstanceOf(RootError);
       expect(await read(restarted, 'own.txt')).toBe('FAKE-own');
     });
+
+for (const destination of ['state/other-plugin', 'state', ''] as const)
+  test(`SEC-PF2 a move to the fenced home path ${destination || '.'} stays refused by every owner root`, async () => {
+    const parent = await realpath(await mkdtemp('/tmp/pf2-names-'));
+    parents.push(parent);
+    const home = `${parent}/home`,
+      base = `${home}/${destination}`,
+      source = `${home}/state/ferrets/sessions/s1`;
+    await mkdir(source, { recursive: true, mode: 0o700 });
+    await mkdir(base, { recursive: true, mode: 0o700 });
+    await writeFile(`${source}/environment.json`, 'FAKE-private');
+    const fs = nodeFs(() => 'pf2');
+    await privateGuardLookedAtNow(fs, home, parent, files, 5000);
+    await rename(source, `${base}/moved`);
+    const ask = async (disk: typeof fs) => {
+      for (const name of ['work', 'project-files'] as const) {
+        const root = rootsPortFor(
+          disk,
+          { home, plugin: 'codex', worktrees: `${home}-worktrees` },
+          [name],
+          () => ({
+            folderOf: () => parent as FencedPath,
+            check: (_ferret, path) => ({ ok: true, value: path as FencedPath }),
+          }),
+          { privateFiles: files, privateRecheckMs: 5000, projectFiles: ['**'] },
+        ).root(name, name === 'work' ? { ferret: 'f1' as FerretId } : { subfolder: parent });
+        expect(root.resolve(`${base}/moved/environment.json`).ok).toBe(false);
+      }
+    };
+    await ask(fs);
+    await privateGuardLookedAtNow(fs, home, parent, files, 5000);
+    await ask(fs);
+    await ask(nodeFs(() => 'restart'));
+  });
 
 test('SEC-PF2 an ancestor above a warm parent is checked immediately', async () => {
   const parent = await realpath(await mkdtemp('/tmp/fy-pf2-ancestor-'));

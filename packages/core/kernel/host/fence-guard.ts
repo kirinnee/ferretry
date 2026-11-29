@@ -180,6 +180,18 @@ export interface PinReport {
   readonly looked: () => void;
 }
 
+/** A history failure names its fixed ledger, never filesystem error text or file contents. */
+export function reportPrivateFailure(report: PinReport | undefined, error: unknown): void {
+  if ((error as { code?: string } | null)?.code === 'FENCE_DEPARTED')
+    report?.failed(
+      new ApiError(
+        503,
+        'Cannot read or preserve state/kernel/fence-departed.json; private openings are refused.',
+        'private_unpinned',
+      ),
+    );
+}
+
 /**
  * The one look: resolves the home, asks `at` (given the home's real path) for the path below `state/`, and, when a
  * private place touches it, looks at the index again. The home's resolving is inside the same try as the look, so a home
@@ -332,30 +344,39 @@ export async function fenceOf(
   const folders = [real];
   const parent = dirname(named);
   const name = basename(named);
-  for (const entry of await fs.list(parent))
+  const [siblings, stateEntries] = await Promise.all([fs.list(parent), fs.list(join(real, 'state'))]);
+  for (const entry of siblings)
     if (entry.startsWith(`${name}-before-`) && BEFORE_SUFFIX.test(entry)) folders.push(join(parent, entry));
-  const stateEntries = await fs.list(join(real, 'state'));
   for (const entry of stateEntries) if (BEFORE_SUFFIX.test(entry)) folders.push(join(real, 'state', entry));
-  const identities: FileIdentity[] = [];
-  for (const folder of folders) {
-    const identity = await fs.identity(folder);
-    if (folder === real && identity?.kind !== 'directory') throw new Error('the home cannot be identified');
-    if (identity !== undefined) identities.push(identity);
-  }
+  const [found, homes, snapshot] = await Promise.all([
+    Promise.all(
+      folders.map(async folder => {
+        const identity = await fs.identity(folder);
+        if (folder === real && identity?.kind !== 'directory') throw new Error('the home cannot be identified');
+        return identity;
+      }),
+    ),
+    Promise.all(
+      HOME_FOLDERS.map(async folder => {
+        const place = await fs.realpath(join(real, folder)).catch((error: unknown) => {
+          if (isAbsent(error)) return undefined;
+          throw error;
+        });
+        if (place === undefined) return undefined;
+        const identity = await fs.identity(place);
+        if (identity?.kind !== 'directory') throw new Error(`the home's ${folder} cannot be identified`);
+        return { place, identity };
+      }),
+    ),
+    indexOf(fs, real, privateFiles, recheckMs, watcher).snapshot(),
+  ]);
+  const identities: FileIdentity[] = found.filter((identity): identity is FileIdentity => identity !== undefined);
   const places: string[] = [];
-  for (const folder of HOME_FOLDERS) {
-    const place = await fs.realpath(join(real, folder)).catch((error: unknown) => {
-      if (isAbsent(error)) return undefined;
-      throw error;
-    });
-    if (place === undefined) continue;
-    // The folder itself, followed: a link's target is what holds the files, so its identity is the target's.
-    const identity = await fs.identity(place);
-    if (identity?.kind !== 'directory') throw new Error(`the home's ${folder} cannot be identified`);
-    places.push(place);
-    identities.push(identity);
+  for (const entry of homes) {
+    if (entry === undefined) continue;
+    places.push(entry.place);
+    identities.push(entry.identity);
   }
-  const snapshot = await indexOf(fs, real, privateFiles, recheckMs, watcher).snapshot();
   const own = new Set(identities.map(identityKey));
   const indexed = keysOf(snapshot);
   return {

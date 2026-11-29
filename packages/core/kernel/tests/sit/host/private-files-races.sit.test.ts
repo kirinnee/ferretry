@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { RootHandle } from '../../../contract/ports.ts';
 import { type HostFs, nodeFs } from '../../../host/adapters/node-fs.ts';
 import { RootError, rootsPortFor } from '../../../host/roots.ts';
+import { platformRootPinner } from '../../../host/adapters/pinned/index.ts';
+import { pinCreated } from '../../../host/fence-guard.ts';
+import { PinRegistry } from '../../../host/pins.ts';
 
 const parents: string[] = [];
 // Hold both the clear-folder window and the index interval open throughout each attack.
@@ -163,4 +166,32 @@ test('SEC-PF2 the opened private descriptor is refused even when the post-open p
   ).root('agent-homes', { subfolder: 'F1' });
   expect(await readOf(root, 'alias/environment.json')).toBe('refused:fenced');
   expect(opened).toBe(true);
+});
+
+test('SEC-PF2 a retained internal pin asks the current private index on its next open', async () => {
+  const l = await layout(),
+    fs = nodeFs(() => crypto.randomUUID());
+  const root = rootsPortFor(
+    fs,
+    { home: l.home, plugin: 'codex', worktrees: `${l.home}-worktrees` },
+    ['agent-homes'],
+    () => undefined,
+    { privateFiles: PRIVATE, privateRecheckMs: RECHECK_MS, pins: new PinRegistry(() => platformRootPinner()) },
+  ).root('agent-homes', { subfolder: 'F1' });
+  const at = root.resolve('.');
+  if (!at.ok) throw new Error(at.error);
+  const pin = await root.pin(at.value);
+  try {
+    const control = await pin.open('own.txt');
+    await control.close();
+    await writeFile(`${l.session}/environment.json`, 'FAKE-new-private');
+    await pinCreated(fs, l.home, PRIVATE, 'ferrets/sessions/S1/environment.json', RECHECK_MS);
+    await link(`${l.session}/environment.json`, `${l.base}/borrowed.txt`);
+    expect(await pin.fenced(['borrowed.txt'])).toEqual([true]);
+    await expect(pin.open('borrowed.txt')).rejects.toBeInstanceOf(RootError);
+    const stillPublic = await pin.open('own.txt');
+    await stillPublic.close();
+  } finally {
+    await pin.close();
+  }
 });
