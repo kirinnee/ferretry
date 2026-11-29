@@ -490,7 +490,7 @@ export function relayCarrierRemedy(source: RelayCarrierSource, configFile: strin
   const relayEntry = `the top-level "relay" entry in config/${configFile}`;
   const relay =
     source.kind === 'direct-only' && source.byChoice === true
-      ? `the relay is off by your choice (the discovery entry in ${relayEntry} says enabled: false), and nothing is asked of the hosted directory; to use a relay, set enabled: true on it or name a rendezvous you operate (docs/cloudflare-relay-self-hosting.md), then restart.`
+      ? `the relay is off by your choice (enabled: false on the discovery entry of ${relayEntry}), and nothing is asked of the hosted directory; to use a relay, set enabled: true on it or name a rendezvous you operate (docs/cloudflare-relay-self-hosting.md), then restart.`
       : source.kind === 'configured'
         ? `this relay is explicitly configured, so correct or remove ${relayEntry} (it is what this daemon dials), then restart.`
         : source.kind === 'direct-only' && source.retrying === true
