@@ -69,11 +69,18 @@ install **(owner's setup, not in the repo)**: binary `~/bin/fy5`, home `~/.ferre
 
 **Order matters (port clash).** The preview daemon and the new `fy`'s daemon can want the same port, and the
 `start` phase begins with `fyd --check`, which fails with exit 69 when something else holds the daemon address; `verify`
-needs `start` to have passed. So the preview is stopped **before `start`** (this is the one exception to "wait for
-`verify`" in the rules above), by its own verb, never `pkill`: `systemctl --user disable --now fy5.service` (for the
-repository's own preview, whose `fy5` refuses `daemon stop`, run `preview.sh stop`, which SIGTERMs only the process
-holding the preview home's lock). It only stops a process; `~/.ferretry5` is not deleted, and `disable --now` does not
-remove the `fy5.service` unit file either.
+needs `start` to have passed. So the preview is stopped **before `start`**, by its own verb, never `pkill` (this is the
+first of the two ordered exceptions in the rules above):
+
+- Where the owner's `fy5` is a user unit: `systemctl --user disable --now fy5.service`.
+- For the repository's own preview (no unit; its `fy5` refuses `daemon stop`): run
+  `migration/v4-to-v5/preview/preview.sh stop --target <the preview home read off the machine>` and require it to
+  **exit 0**. Always name the target: a bare `stop` defaults to `$HOME/.ferretry-v5` and can exit 0 on an idle default
+  home while a preview on a custom target keeps the port. It SIGTERMs only the process holding that home's
+  `run/daemon.lock`.
+
+It only stops a process; `~/.ferretry5` is not deleted, and `disable --now` does not remove the `fy5.service` unit
+file either.
 
 **Re-point** (the owner or an agent with the owner's yes; grep only the places the owner names, never a credential
 file): shell aliases and functions, scripts, cron or systemd timers, home-manager or other dotfile config, and any MCP
@@ -87,17 +94,23 @@ override) and the real port. A pattern to hand the owner:
    reports the client only; `fyd --print-config` likewise reports what a daemon started now would use, not what is
    running.
 2. `command -v fy5` is empty, or the owner confirms the leftover wrapper is intentional.
-3. **Run the next two checks in the environment `preflight` recorded.** `FY_URL` set in the owner's shell makes `fy`
-   talk to that address, so it can still select the preview or another daemon: have it **unset** for these calls
-   (`env -u FY_URL …`; `printenv FY_URL` shows a leftover pin, and the owner unsets it where it is set). Take `FY_HOME`
-   from the notes file's `H=` line, and `FY_PORT` from its `FY_PORT=` line only when `FY_PORT_STATE=set` (otherwise
-   leave `FY_PORT` unset), exactly as `migrate.sh` pins them for its own calls (`migrate.sh:129-143`).
-4. `env -u FY_URL FY_HOME=<H> [FY_PORT=<recorded>] fy daemon status` (add `--json` for scripts) answers with **running**,
-   a **5.x version** and a `baseUrl`. Compare that `baseUrl` with the home's own **run record**, `<H>/run/daemon.json`
-   (its `host` and `port`): they must agree. Compare with the record, not with `fyd --print-config`, when the recorded
-   `FY_PORT` is `0`: `--print-config` then shows `0` (an OS-assigned port is asked for) while the daemon binds a real
-   port and writes it to the run record, which is the one the client dials (`packages/cli/src/lib/address.ts:85-95`).
-   For any other port the record and `--print-config` should show the same number.
+3. **Run the next two checks in the environment `preflight` recorded**, and never in the owner's live shell.
+   `FY_URL` set in the owner's shell makes `fy` talk to that address, so it can still select the preview or another
+   daemon: always run with `env -u FY_URL` (`printenv FY_URL` shows a leftover pin; the owner unsets it where it is set).
+   Take `FY_HOME` from the notes file's `H=` line, and read `FY_PORT_STATE` from the notes file, exactly as
+   `migrate.sh` pins them for its own calls (`migrate.sh:129-143`). Two branches, and the same one applies to both
+   commands below (`fy daemon status` and `fyd --print-config`):
+   - `FY_PORT_STATE=set`: `env -u FY_URL FY_HOME=<H> FY_PORT=<the notes file's FY_PORT=> <command>`
+   - `FY_PORT_STATE=unset`: `env -u FY_URL -u FY_PORT FY_HOME=<H> <command>`. Without `-u FY_PORT` a stale
+     `FY_PORT` in the live shell would be inherited and point at the wrong port.
+4. Run `fy daemon status` in that environment (add `--json` for scripts). It answers with **running**, a **5.x
+   version** and a `baseUrl`. Compare that `baseUrl` with the home's own **run record**, `<H>/run/daemon.json` (its
+   `host` and `port`): they must agree. Run `fyd --print-config` in the same environment to see the port a daemon
+   started now would use. If that effective port is `0`, whether it comes from `FY_PORT` or from the home's
+   `direct.port` in `config/connections.yaml`, the daemon is **ephemeral**: `--print-config` shows `0` (an OS-assigned
+   port is asked for) while the daemon binds a real port and writes it to the run record, which is the one the client
+   dials (`packages/cli/src/lib/address.ts:85-95`). Compare `status` with the run record, never with `0`. For any other
+   port the record and `--print-config` should show the same number.
 5. **The preview is inactive**, checked on its own and for the preview that really ran. Where the owner's `fy5` is a
    user unit: `systemctl --user is-active fy5.service` prints `inactive` (or the unit is gone); `disable --now` leaves
    the unit file, so a unit still being listed is not a failure by itself. A unit check proves nothing about a preview
