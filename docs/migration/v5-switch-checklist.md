@@ -14,8 +14,11 @@ command that finds the real value, so nothing here is a guess.
 - **Never edit the owner's global `CLAUDE.md` (or `AGENTS.md`).** Show the owner each change and let them apply it.
 - **Never read** `~/.claude*`, `~/.codex*`, `~/.ferretry*`, `~/.kteam`, `~/.kfleet`, `~/.secrets` or any credential
   file to do this. Ask the owner for what you need; the owner may grep their own shell and service files.
-- Do nothing in sections 2 to 4 before `verify` of the data move has passed, with one exception: **stopping the
-  preview** (section 2, "Order matters") is done **before `start`**, because `start` and `verify` need its port free.
+- Do nothing in sections 2 to 4 before `verify` of the data move has passed, with two exceptions, both in section 2
+  and both ordered by the migration's own phases: **stopping the preview** is done **before `start`** (`start` and
+  `verify` need its port free), and, for the **manual** install kind only, **the owner's install of v5 `fy` and `fyd`**
+  is done **after `convert` and before `install`** (the `install` phase has nothing to install for that kind and only
+  verifies the programs, `migrate.sh:791-794`). Every other step in sections 2 to 4 still waits for `verify`.
 
 ## 1. The owner's global CLAUDE.md
 
@@ -44,7 +47,9 @@ Lines that name no Ferretry verb (git, PR, sudo, style) need nothing.
 ## 2. Command names: `fy5` → `fy`, and what must be re-pointed
 
 **What `migrate.sh` does.** `install` puts the released v5 programs in place as **`fy` and `fyd`** for the recorded
-install kind (Homebrew cask, nix profile element, or standalone) and proves `fy --version` prints the tag. For the **manual** kind (module repin, deb/rpm) it installs nothing: the owner installs v5 `fy` and `fyd` first, and the phase only verifies that they are the selected release. The v5 home
+install kind (Homebrew cask, nix profile element, or standalone) and proves `fy --version` prints the tag. For the **manual** kind (module repin, deb/rpm) it installs nothing: the owner installs v5 `fy` and `fyd` **after `convert` and before `install`** (an exception to
+"wait for `verify`", see the rules above), and the phase only verifies that they are the selected release (`fy` and
+`fyd` print 5.x and the converter's tag, or it fails). The `start` and `verify` gates then apply as for every kind. The v5 home
 is written **at the v4 home's own path** (`~/.ferretry` by default); v4's home is moved to `<home>-before-<stamp>`
 and kept. The v5 daemon uses unit name **`fyd.service`** (systemd user) or **`com.ferretry.fyd`** (launchd) if the owner
 installs one with `fy daemon install`. The port is `--port`, then `FY_PORT`, then the home's `direct.port` in
@@ -82,12 +87,24 @@ override) and the real port. A pattern to hand the owner:
    reports the client only; `fyd --print-config` likewise reports what a daemon started now would use, not what is
    running.
 2. `command -v fy5` is empty, or the owner confirms the leftover wrapper is intentional.
-3. **A stale `FY_URL` pin:** `FY_URL` set in the owner's shell makes `fy` talk to that address, so it can still select the
-   preview or another daemon. Ask the owner to check it (`printenv FY_URL`) and unset it where it is set.
-4. `fy daemon status` (add `--json` for scripts) answers with **running**, a **5.x version** and a `baseUrl` whose port is
-   the one `fyd --print-config` printed for the migrated home.
-5. **The preview is inactive**, checked on its own: `systemctl --user is-active fy5.service` prints `inactive` (or the unit is
-   gone). `disable --now` leaves the unit file, so a unit still being listed is not a failure by itself.
+3. **Run the next two checks in the environment `preflight` recorded.** `FY_URL` set in the owner's shell makes `fy`
+   talk to that address, so it can still select the preview or another daemon: have it **unset** for these calls
+   (`env -u FY_URL …`; `printenv FY_URL` shows a leftover pin, and the owner unsets it where it is set). Take `FY_HOME`
+   from the notes file's `H=` line, and `FY_PORT` from its `FY_PORT=` line only when `FY_PORT_STATE=set` (otherwise
+   leave `FY_PORT` unset), exactly as `migrate.sh` pins them for its own calls (`migrate.sh:129-143`).
+4. `env -u FY_URL FY_HOME=<H> [FY_PORT=<recorded>] fy daemon status` (add `--json` for scripts) answers with **running**,
+   a **5.x version** and a `baseUrl`. Compare that `baseUrl` with the home's own **run record**, `<H>/run/daemon.json`
+   (its `host` and `port`): they must agree. Compare with the record, not with `fyd --print-config`, when the recorded
+   `FY_PORT` is `0`: `--print-config` then shows `0` (an OS-assigned port is asked for) while the daemon binds a real
+   port and writes it to the run record, which is the one the client dials (`packages/cli/src/lib/address.ts:85-95`).
+   For any other port the record and `--print-config` should show the same number.
+5. **The preview is inactive**, checked on its own and for the preview that really ran. Where the owner's `fy5` is a
+   user unit: `systemctl --user is-active fy5.service` prints `inactive` (or the unit is gone); `disable --now` leaves
+   the unit file, so a unit still being listed is not a failure by itself. A unit check proves nothing about a preview
+   that has **no unit** (the repository's own `preview.sh`): there, require `migration/v4-to-v5/preview/preview.sh stop
+--target <the preview home read off the machine>` to **exit 0** for the same target as the preview. It exits 0 only
+   when no process holds that home's `run/daemon.lock` (nothing held, or the holder let go after SIGTERM) and 1 when the
+   lock is still held (`migration/v4-to-v5/preview/stop.ts:53-73`), so a clean exit confirms the lock was released.
 6. **Only if the owner installed a supervisor** (`fy daemon install`): `systemctl --user status fyd.service` (or the launchd
    label) shows it running. With none installed there is no unit and this check does not apply; the supervisor line of
    `fy daemon status` says what, if anything, supervises the daemon.
