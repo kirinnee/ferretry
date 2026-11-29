@@ -9,6 +9,7 @@ import { loginKindOf } from '../../../app/lib/logins-view.ts';
 import { REAL_PROVIDER_PRESET_CATALOG } from '../../../contract/testing/index.ts';
 import type { ProviderPresetCatalog } from '../../../contract/index.ts';
 import { login, loginList } from '../cli/fakes.ts';
+import { RouterProvider } from '@ferretry/app/testing';
 import { interact, mount, must } from '../support/dom.ts';
 import { scripted } from './support/client.ts';
 
@@ -29,7 +30,6 @@ const catalog = (): ProviderPresetCatalog => ({
     { key: 'codex', label: 'Codex' },
     { key: 'copilot', label: 'GitHub Copilot' },
     { key: 'antigravity', label: 'Google Antigravity', machine: true },
-    // No provider is made for it (it takes any key login): nothing to say, so it is not listed.
     { key: 'opencode', label: 'OpenCode' },
   ],
 });
@@ -46,10 +46,11 @@ describe('Add a login: the other tools on this machine', () => {
     const tools = [...view.container.querySelectorAll('[data-other-tool]')].map(node =>
       node.getAttribute('data-other-tool'),
     );
-    expect(tools).toEqual(['copilot', 'antigravity']);
+    expect(tools).toEqual(['copilot', 'antigravity', 'opencode']);
     const note = must(view.container.querySelector('[data-other-tool-note="antigravity"]'), 'the Antigravity note');
     expect(note.textContent).toContain('Google Antigravity signs in once for the whole machine');
     expect(note.textContent).toContain('no login to add here');
+    expect(view.container.querySelector('[data-other-tool-note="opencode"]')?.textContent).toContain('any key login');
     expect(view.container.querySelector('[data-other-tool-note="copilot"]')?.textContent).toContain(
       'GitHub Copilot token',
     );
@@ -81,5 +82,34 @@ describe('Add a login: the other tools on this machine', () => {
     const preset = { harness: 'codex' } as const;
     expect(loginKindOf('copilot', preset)).toBe('codex');
     expect(loginKindOf('claude-code', preset)).toBe('claude-code');
+  });
+});
+
+describe('Add a login: a tool that signs in once for the machine', () => {
+  it('leads on to Settings › Runtimes of the same machine, where its runtime is set up', async () => {
+    window.history.pushState({}, '', '/d/box/settings/logins');
+    const client = scripted({
+      'GET /v1/logins/presets': catalog(),
+      'GET /v1/logins': loginList(login()),
+      'GET /v1/grants': OPEN,
+    });
+    const view = await mount(
+      <RouterProvider>
+        <AddLoginPanel client={client} />
+      </RouterProvider>,
+    );
+    await settle();
+    const tile = must(
+      view.container.querySelector<HTMLAnchorElement>('a[data-other-tool-button="antigravity"]'),
+      'the Antigravity tile as a link',
+    );
+    expect(tile.getAttribute('href')).toBe('/d/box/settings/runtimes');
+    expect(tile.getAttribute('aria-disabled')).toBeNull();
+    expect(must(tile.querySelector('[data-other-tool-action]'), 'the action').textContent).toBe(
+      'Set up the Google Antigravity runtime',
+    );
+    await interact(() => tile.click());
+    expect(window.location.pathname).toBe('/d/box/settings/runtimes');
+    await view.unmount();
   });
 });

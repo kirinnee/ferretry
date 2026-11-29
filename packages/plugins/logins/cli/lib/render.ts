@@ -150,14 +150,16 @@ export function renderLoginList(list: LoginList, binaryName: string): string {
   return lines.join('\n').trimEnd();
 }
 
-/** The harnesses a preset is offered for, Claude Code first. */
-const offeredHarnesses = (preset: ProviderPresetView): readonly SupportedHarnessKey[] =>
-  supportedHarnessKeys().filter(harness =>
-    preset.halves.some(half => half.harness === harness && half.offered.available),
-  );
+/** The tools a preset is offered for: Claude Code and Codex first, then any other tool that spends it (GitHub Copilot). */
+const offeredHarnesses = (preset: ProviderPresetView): readonly string[] => {
+  const offered = preset.halves.filter(half => half.offered.available).map(half => half.harness);
+  const known = supportedHarnessKeys().filter(harness => offered.includes(harness));
+  return [...known, ...offered.filter(harness => !known.includes(harness as SupportedHarnessKey))];
+};
 
 /** The short name a scope chip says: "Claude". */
-const scopeWord = (harness: SupportedHarnessKey): string => harnessWords(harness)?.short ?? harness;
+const scopeWord = (harness: string): string =>
+  harnessWords(harness)?.short ?? `${harness.charAt(0).toUpperCase()}${harness.slice(1)}`;
 
 /** The scope chip `login presets` shows: "Claude + Codex", "Claude only", "Codex only", or "not offered". */
 function presetScopeChip(preset: ProviderPresetView): string {
