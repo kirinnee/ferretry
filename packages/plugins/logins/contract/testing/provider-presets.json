@@ -1357,7 +1357,7 @@
           "required": true,
           "allowEmpty": false,
           "description": "the fine-grained GitHub token, sent as a bearer token",
-          "harnesses": ["codex"]
+          "harnesses": ["copilot"]
         }
       ],
       "models": [],
@@ -1380,7 +1380,7 @@
       },
       "halves": [
         {
-          "harness": "codex",
+          "harness": "copilot",
           "offered": {
             "available": true
           },

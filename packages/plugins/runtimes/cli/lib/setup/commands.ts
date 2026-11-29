@@ -43,7 +43,7 @@ function renderMissingTool(tool: SetupScan['tools'][number]): string | undefined
   const how =
     tool.install.kind === 'runnable'
       ? `install it with: ${tool.install.command}`
-      : `${tool.install.reason} Install it by hand with: ${tool.install.manualCommand}`;
+      : `${tool.install.reason.replace(/([^.!?])$/u, '$1.')} Install it by hand with: ${tool.install.manualCommand}`;
   return `${tool.label} is not installed; ${how}`;
 }
 

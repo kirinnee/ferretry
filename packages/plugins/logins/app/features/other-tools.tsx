@@ -1,0 +1,124 @@
+/**
+ * Add a login's other tools: every tool the daemon's registry has beyond the two this page signs in to itself (Claude
+ * Code and Codex), read from `GET /v1/logins/presets` `tools`, so a harness plugin that arrives later is listed with no
+ * edit here. The registry is the installed plugins, so nothing is filtered out.
+ *
+ * - A tool that signs in with a login (a GitHub Copilot token) opens the providers that tool can spend.
+ * - A tool whose own CLI holds the machine's one sign-in (Google Antigravity) has no login to add: its tile leads on to
+ *   Settings › Runtimes, where its runtime is set up, and says the sign-in is then its own program's, once per machine.
+ * - A tool no provider is made for (OpenCode takes any key login) says so: the providers below are its logins.
+ */
+import { daemonSettingsHref, useOptionalRouter } from '@ferretry/app';
+import type { ProviderPresetCatalog } from '../../contract/index.ts';
+import { HARNESSES } from '../lib/logins-view.ts';
+import { usableHarnesses } from './provider-grid.tsx';
+
+export type RegisteredTool = NonNullable<ProviderPresetCatalog['tools']>[number];
+
+/** The offered providers a tool can spend. */
+export const providersOfTool = (catalog: ProviderPresetCatalog, key: string): ProviderPresetCatalog['presets'] =>
+  catalog.presets.filter(preset => preset.offered.available && usableHarnesses(preset).includes(key));
+
+/** Every registered tool this page does not sign in to itself. */
+const otherTools = (catalog: ProviderPresetCatalog): readonly RegisteredTool[] =>
+  (catalog.tools ?? []).filter(tool => !HARNESSES.includes(tool.key));
+
+/**
+ * Where Runtimes opens its add-runtime form with `tool` picked and a plain profile ticked: its Runtimes tab, and the page
+ * item `add:<tool>` (Runtimes reads only the item; the machine segment is the daemon, as this page does not know its name).
+ */
+const addRuntimeHref = (daemon: string, tool: string): string =>
+  `${daemonSettingsHref(daemon, 'runtimes', 'runtimes')}#machines/${encodeURIComponent(daemon)}/runtimes/${encodeURIComponent(`add:${tool}`)}`;
+
+const TILE =
+  'kt-panel flex min-h-control w-full min-w-0 flex-col items-start gap-1 p-panel text-left hover:border-accent focus-visible:border-accent';
+
+export function OtherTools({
+  catalog,
+  onPick,
+}: {
+  readonly catalog: ProviderPresetCatalog;
+  readonly onPick: (key: string) => void;
+}) {
+  const router = useOptionalRouter();
+  const daemon = router !== null && 'daemon' in router.route ? router.route.daemon : undefined;
+  const tools = otherTools(catalog);
+  if (tools.length === 0) return null;
+  return (
+    <div className="fy-lg-group" data-add-login-other-tools="">
+      <p className="m-0 text-row font-semibold text-fg">Other tools on this machine</p>
+      <ul className="fy-lg-tiles">
+        {tools.map(tool => {
+          const providers = providersOfTool(catalog, tool.key);
+          if (tool.machine === true) {
+            const to = daemon === undefined ? undefined : addRuntimeHref(daemon, tool.key);
+            const body = (
+              <>
+                <span className="text-row font-semibold text-fg">{tool.label}</span>
+                <span className="text-cell leading-base text-muted" data-other-tool-note={tool.key}>
+                  {`${tool.label} signs in once for the whole machine, through its own program, so there is no login to add here. Set up its runtime in Settings › Runtimes, then sign in with its own program.`}
+                </span>
+                <span className="text-cell font-semibold text-accent" data-other-tool-action={tool.key}>
+                  {`Set up the ${tool.label} runtime`}
+                </span>
+              </>
+            );
+            return (
+              <li key={tool.key} className="flex min-w-0" data-other-tool={tool.key}>
+                {to === undefined ? (
+                  <div className={TILE} data-other-tool-button={tool.key}>
+                    {body}
+                  </div>
+                ) : (
+                  <a
+                    className={TILE}
+                    href={to}
+                    data-other-tool-button={tool.key}
+                    onClick={event => {
+                      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+                        return;
+                      event.preventDefault();
+                      router?.navigate(to);
+                    }}
+                  >
+                    {body}
+                  </a>
+                )}
+              </li>
+            );
+          }
+          const note =
+            providers.length > 0
+              ? `${tool.label} signs in with ${providers.map(preset => preset.label).join(' or ')}.`
+              : `${tool.label} takes any key login: add one from the providers below.`;
+          const content = (
+            <>
+              <span className="text-row font-semibold text-fg">{tool.label}</span>
+              <span className="text-cell leading-base text-muted" data-other-tool-note={tool.key}>
+                {note}
+              </span>
+            </>
+          );
+          return (
+            <li key={tool.key} className="flex min-w-0" data-other-tool={tool.key}>
+              {providers.length > 0 ? (
+                <button
+                  type="button"
+                  className={TILE}
+                  data-other-tool-button={tool.key}
+                  onClick={() => onPick(tool.key)}
+                >
+                  {content}
+                </button>
+              ) : (
+                <div className={TILE} data-other-tool-button={tool.key}>
+                  {content}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
