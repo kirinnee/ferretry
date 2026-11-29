@@ -201,6 +201,30 @@ function world(frozen = false) {
   };
 }
 
+for (const retained of [true, false]) {
+  test(`unread rejection survives owner removal before learning; retained=${retained}`, async () => {
+    const w = world();
+    const first = w.restart();
+    expect((await first.call()).ok).toBe(false);
+    const [original] = await first.open();
+    expect((await w.reject(original!)).ok).toBe(true);
+    w.sessions.delete('lead');
+    w.sessions.get('child')!.parent = 'other';
+    if (!retained) w.forgetBoard('lead');
+    for (const next of [first, w.restart()]) {
+      expect((await next.call('child', 900_000)).ok).toBe(false);
+      expect(w.submissions()).toBe(0);
+      expect(w.lines()).toHaveLength(0);
+    }
+    const [fresh] = await w.restart().open();
+    expect(fresh?.ferret).toBe('other');
+    expect((await w.approve(fresh!)).ok).toBe(true);
+    expect((await w.restart().call('child', 900_000)).ok).toBe(true);
+    expect(w.submissions()).toBe(1);
+    expect(w.lines()).toHaveLength(1);
+  });
+}
+
 test.each(['reparented', 'stopped'] as const)(
   'a %s lead board keeps the original approval across restart',
   async change => {

@@ -1,6 +1,6 @@
 import { expect, it } from 'bun:test';
 import type { FerretId } from '@ferretry/kernel/contract';
-import type { AskDraft } from '../../../contract/index.ts';
+import type { AskDraft, SourceKey } from '../../../contract/index.ts';
 import { asksPort } from '../../../daemon/adapters/asks-port.ts';
 import { agendaService } from './routes/support.ts';
 
@@ -32,7 +32,7 @@ function counted() {
     unsnooze: inner.unsnooze.bind(inner),
     cardAsk: inner.cardAsk.bind(inner),
   };
-  return { agenda, reads };
+  return { agenda, reads, inner };
 }
 
 const draft = (entry: string): AskDraft => ({
@@ -123,4 +123,29 @@ it('complete snapshots read retained boards as the daemon rather than omitting r
   );
   expect(await api.snapshots()).toHaveLength(1);
   expect((await api.snapshots({ complete: true })).map(board => board.sessionId)).toEqual(['s1', 'b1']);
+});
+
+it('answers retain an unread rejection after its board owner is removed', async () => {
+  const { agenda, inner } = counted();
+  let removed = false;
+  const api = asksPort(
+    {
+      ...agenda,
+      list: async (id, actor) =>
+        removed && actor?.kind !== 'daemon'
+          ? { ok: false as const, error: { code: 'not-found' as const, message: 'removed' } }
+          : agenda.list(id),
+    },
+    { ferrets: async () => ['s1'] },
+    () => 'unavailable',
+  );
+  const ref = await api.raise({ ...draft('e1'), kind: 'permission' });
+  expect((await inner.answer('s1', ref.id, { kind: 'permission', decision: 'reject' }, { kind: 'human' })).ok).toBe(
+    true,
+  );
+  removed = true;
+  expect(await api.open({})).toEqual([]);
+  expect(await api.answers({ source: 'daemon' as SourceKey })).toMatchObject([
+    { ferret: 's1', ask: ref.id, entry: 'e1', effect: 'reject' },
+  ]);
 });

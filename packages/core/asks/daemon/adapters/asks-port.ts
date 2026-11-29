@@ -301,8 +301,8 @@ export function asksPort(
     if (spec === 'unavailable') throw new UnknownAskSourceError(draft.source);
     return spec.schema.parse(draft.ref);
   };
-  const snapshot = async (ferret: string): Promise<AgendaSnapshot | undefined> => {
-    const listed = await agenda.list(ferret);
+  const snapshot = async (ferret: string, actor?: AgendaActor): Promise<AgendaSnapshot | undefined> => {
+    const listed = await agenda.list(ferret, actor);
     return listed.ok ? listed.value : undefined;
   };
   // The obligations this port holds, (source, entry) -> board. Built from one pass over the boards the first time a
@@ -366,12 +366,13 @@ export function asksPort(
   const everyBoard = async <T>(
     read: (ferret: string, board: AgendaSnapshot) => readonly T[],
     only?: string,
+    actor?: AgendaActor,
   ): Promise<T[]> => {
     const out: T[] = [];
     const listed = await boards.ferrets();
     // One name is read only when the engine lists it: a file system that folds case would open `alice` for `Alice`.
     for (const ferret of only === undefined ? listed : listed.filter(name => name === only)) {
-      const board = await snapshot(ferret).catch(() => undefined);
+      const board = await snapshot(ferret, actor).catch(() => undefined);
       if (board !== undefined) out.push(...read(ferret, board));
     }
     return out;
@@ -461,8 +462,10 @@ export function asksPort(
       }),
     answers: async (filter, since) =>
       (
-        await everyBoard((ferret, board) =>
-          [...board.items, ...board.resolved].flatMap(item => answersOn(ferret, item)),
+        await everyBoard(
+          (ferret, board) => [...board.items, ...board.resolved].flatMap(item => answersOn(ferret, item)),
+          undefined,
+          PORT_ACTOR,
         )
       ).filter(
         answer =>

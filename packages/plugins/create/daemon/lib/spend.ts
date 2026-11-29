@@ -274,6 +274,19 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
         ...(answer.sequence === undefined ? {} : { answerSequence: answer.sequence }),
       });
     }
+    // An unread answer may have disappeared with its board. Preserve that uncertainty as a durable
+    // hold before considering cheaper calls or older approvals; only a fresh owner answer can clear it.
+    for (const record of decisions.values()) {
+      if (record.ferret !== details.ferret || !record.entry.startsWith(stem) || record.decision !== 'pending') continue;
+      if ((await readApproval(asks, record.ask ?? record.predecessor!)) !== undefined) continue;
+      await remember({
+        ...record,
+        ask: record.ask ?? record.predecessor,
+        decision: 'declined',
+        why: 'gone',
+        ...(asks.ownerAnswerBarrier === undefined ? {} : { answerSequence: await asks.ownerAnswerBarrier() }),
+      });
+    }
     // A rejection (or cancel) of this request holds at ANY price, checked before the threshold or an older approval.
     const { held } = await ledger.standing(details.ferret, details.request);
     if (details.below === true && !held) return { kind: 'approved' };
@@ -283,7 +296,7 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
         why: `A ferret asked again for ${details.what} at ${usdWords(details.cost)}. You rejected this same request earlier, so it asks again at any price. Nothing is spent until you approve.`,
       };
     const current = knownAt(entry.data);
-    if (current?.decision === 'declined') return { kind: 'declined' };
+    if (current?.decision === 'declined' && current.why !== 'gone') return { kind: 'declined' };
     if (current?.decision === 'closed') return { kind: 'closed', ask: current.ask!.id, why: current.why ?? 'unknown' };
     const covered = [...decisions.values()].some(
       record =>
