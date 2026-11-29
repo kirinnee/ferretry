@@ -482,6 +482,22 @@ describe('browser worker client — screencast', () => {
     should(frames).be.empty();
   });
 
+  it('should keep the existing viewer receiving frames when a newcomer restart fails', async () => {
+    const client = await connect();
+    const first: BrowserScreencastFrame[] = [];
+    const newcomer: BrowserScreencastFrame[] = [];
+    const viewer = (frame: BrowserScreencastFrame): void => void first.push(frame);
+    await client.startScreencast('p1', VIEWPORT, viewer);
+    const failure = await rejection(
+      client.startScreencast('p1', { width: 0, height: 0 }, frame => void newcomer.push(frame)),
+    );
+    should(failure.code).equal('upstream_failed');
+    await client.navigate('p1', 'emit-frames');
+    should(first.map(frame => frame.dataBase64)).deepEqual(['AAAA', 'BBBB']);
+    should(newcomer).be.empty();
+    await client.stopScreencast('p1', viewer);
+  });
+
   it('should let a later viewer start a fresh screencast after an earlier attempt failed', async () => {
     // Arrange
     const client = await connect({ requestTimeoutMs: 150, endpoint: 'ready' });

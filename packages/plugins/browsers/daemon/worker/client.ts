@@ -594,17 +594,29 @@ export class BrowserWorkerClient implements BrowserAutomation {
     // A viewer that joins a cast that is already running asks again, after the one in flight: Chrome sends a still page
     // no frame of its own, so the newcomer (a screen that reconnected while its old stream was still counted) would
     // otherwise wait for one for ever. The restart's first frame is inspected like any other and reaches every viewer.
-    if (cast.start === undefined) cast.governor.bind(this.newToken(cast));
-    cast.start = cast.start === undefined ? request() : cast.start.then(request);
-    const start = cast.start;
+    const previous = cast.start;
+    if (previous === undefined) cast.governor.bind(this.newToken(cast));
+    const start = previous === undefined ? request() : previous.then(request);
+    cast.start = start;
     try {
       await start;
     } catch (error) {
       cast.listeners.delete(listener);
-      // Every viewer waiting on this attempt fails together, and the next join starts a fresh one.
+      // A newcomer's restart that failed on top of a cast that had started is the newcomer's failure alone: the viewers
+      // already watching keep their stream. Otherwise every viewer waiting on this attempt fails together, and the next
+      // join starts a fresh one.
+      const running =
+        previous !== undefined &&
+        (await previous.then(
+          () => true,
+          () => false,
+        ));
       if (cast.start === start) {
-        cast.start = undefined;
-        cast.governor.stop();
+        if (running && cast.listeners.size > 0) cast.start = previous;
+        else {
+          cast.start = undefined;
+          cast.governor.stop();
+        }
       }
       throw error;
     }

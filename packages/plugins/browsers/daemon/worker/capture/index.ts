@@ -389,9 +389,23 @@ export class BrowserCapture {
     }
     // Native pixels have old geometry. A protected frame owns one frozen context scan and a fresh image.
     return await this.frozen(page, async (session, scan) => {
-      const { cssVisualViewport: viewport } = await session.send('Page.getLayoutMetrics');
+      const rects = scan.rects;
+      const generation = JSON.stringify(await session.send('Page.getFrameTree'));
+      const metrics = await session.send('Page.getLayoutMetrics');
+      const viewport = metrics.cssVisualViewport;
       const shot = await session.send('Page.captureScreenshot', { format: 'jpeg', quality: 50, fromSurface: true });
-      return await this.pixels.paint(shot.data, 'jpeg', scan.rects, {
+      // The masks were measured BEFORE the screenshot, and a page can still run between the two: a field that turned into
+      // a filled password field, moved, or appeared in that gap would be painted with no mask. Measure again and withhold
+      // the frame unless the picture of sensitive fields is unchanged; the cast re-arm asks for another.
+      const after = (await this.inspectContext(page.context())).get(page);
+      if (
+        after === undefined ||
+        JSON.stringify(after.rects) !== JSON.stringify(rects) ||
+        generation !== JSON.stringify(await session.send('Page.getFrameTree')) ||
+        JSON.stringify(metrics) !== JSON.stringify(await session.send('Page.getLayoutMetrics'))
+      )
+        throw new Error('the page changed during capture, so its pixels are withheld');
+      return await this.pixels.paint(shot.data, 'jpeg', rects, {
         x: 0,
         y: 0,
         w: viewport.clientWidth,
