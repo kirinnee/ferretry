@@ -63,6 +63,28 @@ export async function recoveryState(
   return item === 'unavailable' ? item : item?.state === 'open' ? 'open' : 'cancelled';
 }
 
+/** A task cancellation is an owner decision too. Its board snapshot retains the actual resolution time and order. */
+export async function recoveryAnswer(
+  asks: SpendAsks,
+  record: SpendDecision,
+): Promise<Pick<SpendDecision, 'answeredAt' | 'answerSequence'>> {
+  const ref = record.recovery!.ask!;
+  const boards = await asks.snapshots({ ferret: ref.ferret, complete: true }).catch(error => {
+    if (error instanceof AskOwnerActionError && error.code === 'owner-removed') return [];
+    throw error;
+  });
+  const board = boards.find(candidate => candidate.sessionId === ref.ferret);
+  const resolved = board?.parseErrors === 0 ? board.resolved.find(item => item.id === ref.id) : undefined;
+  return resolved === undefined
+    ? asks.ownerAnswerBarrier === undefined
+      ? {}
+      : { answerSequence: await asks.ownerAnswerBarrier() }
+    : {
+        answeredAt: resolved.resolvedAt,
+        ...(resolved.answerSequence === undefined ? {} : { answerSequence: resolved.answerSequence }),
+      };
+}
+
 /** Journal first; a lost receipt is reconciled from complete boards on the next retry. */
 export async function showRecovery(
   asks: SpendAsks,

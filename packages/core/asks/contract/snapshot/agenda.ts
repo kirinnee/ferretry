@@ -1267,11 +1267,8 @@ const AgendaTaskAskSchema = z.object({
 });
 export type AgendaTaskAsk = z.infer<typeof AgendaTaskAskSchema>;
 
-/**
- * THE OWNER'S LATEST ANSWER TO AN OPEN ITEM'S ASK (docs/agenda.md § States): an answer rests the item, it never
- * closes it, so the answer is kept on the item until the ferret replies or marks it done. `request` is the item's
- * request counter (`infoRequests`) when it was given: it names this answer's one delivery to the ferret.
- */
+/** The owner's answer rests an open item until the ferret replies or marks it done (docs/agenda.md § States).
+ * `request` is `infoRequests` when answered: it names this answer's one delivery to the ferret. */
 const AgendaOwnerAnswerSchema = z
   .object({
     at: InstantSchema,
@@ -1284,6 +1281,8 @@ const AgendaOwnerAnswerSchema = z
   });
 
 const AgendaItemBaseShape = {
+  /** Durable daemon order of the latest owner answer, including cancellation. Legacy items have only wall-clock time. */
+  answerSequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   id: AgendaIdSchema,
   source: AgendaSourceSchema,
   sourceRef: z.string().max(MAX_AGENDA_SOURCE_REF_LENGTH).nullable(),
@@ -1593,6 +1592,7 @@ const AGENDA_CONTROL_KEYS: ReadonlySet<string> = new Set([
   'stepsDone',
   'stage',
   'resolvedAt',
+  'answerSequence',
   'resolutionNote',
   'response',
   'answerReceipt',
