@@ -44,6 +44,15 @@ export function departedStore(fs: HostFs, home: string) {
   };
   const checksum = (places: unknown, closed: unknown): string =>
     createHash('sha256').update(JSON.stringify({ places, closed })).digest('hex');
+  const shardChecksum = (places: unknown, removed: unknown): string =>
+    createHash('sha256').update(JSON.stringify({ places, removed })).digest('hex');
+  const shardText = (page: ReadonlyMap<string, IndexedPlace | undefined>): string => {
+    const places = [...page.values()].filter((p): p is IndexedPlace => p !== undefined).map(rowOf);
+    const removed = [...page].filter(([, p]) => p === undefined).map(([key]) => key.split(':')[1]);
+    const text = JSON.stringify({ places, removed, checksum: shardChecksum(places, removed) });
+    if (page.size > Number(SHARD_ROWS) || Buffer.byteLength(text) > SHARD_BYTES) throw new Error();
+    return text;
+  };
   const checkpoint = (places: readonly IndexedPlace[]): string => {
     const rows = places.map(rowOf),
       closed: string[] = [];
@@ -113,45 +122,66 @@ export function departedStore(fs: HostFs, home: string) {
         checkpointKeys.add(place.key);
       }
     }
-    for (const name of await fs.list(shards)) {
-      // An interrupted atomic write leaves only a temp file, never an authoritative row.
-      if (name.endsWith('.tmp')) continue;
-      const match = /^(0|[1-9]\d*)-(0|[1-9]\d*)\.json$/u.exec(name);
-      if (match === null) throw new Error();
+    for (const name of [...(await fs.list(shards))].sort()) {
+      const match = /^(0|[1-9]\d*)-(0|[1-9]\d*)(\.seen-[a-f0-9]{32})?\.json$/u.exec(name);
+      // Stray files, noncanonical names, directories with unrelated names and interrupted writes are not history.
+      if (match === null) continue;
+      const bucket = `${match[1]}-${match[2]}.json`;
       try {
-        const page = (await read(join(shards, name), SHARD_BYTES)) as { places?: unknown; removed?: unknown };
+        if ((await fs.identity(join(shards, name)))?.kind !== 'file') throw new Error();
+        const page = (await read(join(shards, name), SHARD_BYTES)) as {
+          places?: unknown;
+          removed?: unknown;
+          checksum?: unknown;
+        };
         if (
           page === null ||
           !Array.isArray(page.places) ||
           !Array.isArray(page.removed) ||
-          page.places.length + page.removed.length > Number(SHARD_ROWS)
+          page.places.length + page.removed.length > Number(SHARD_ROWS) ||
+          page.checksum !== shardChecksum(page.places, page.removed) ||
+          (match[3] !== undefined && page.removed.length !== 0)
         )
           throw new Error();
         const entries = new Map<string, IndexedPlace | undefined>();
         for (const row of page.places) {
           const place = placeOf(row);
-          if (shardName(place.key) !== name || entries.has(place.key)) throw new Error();
+          if (shardName(place.key) !== bucket || entries.has(place.key)) throw new Error();
           entries.set(place.key, place);
         }
         for (const inode of page.removed) {
           if (typeof inode !== 'string' || !/^\d+$/u.test(inode)) throw new Error();
           const key = `${match[1]}:${inode}`;
-          if (shardName(key) !== name || entries.has(key)) throw new Error();
+          if (shardName(key) !== bucket || entries.has(key)) throw new Error();
           entries.set(key, undefined);
         }
-        pages.set(name, entries);
+        if (match[3] === undefined) pages.set(bucket, entries);
         for (const [key, place] of entries) {
           if (place === undefined) loaded.delete(key);
-          else loaded.set(key, place);
+          else {
+            const before = loaded.get(key);
+            // Fault-time observations are immutable additions, never deletion or inode-reuse proofs.
+            loaded.set(
+              key,
+              match[3] !== undefined && before !== undefined
+                ? { ...before, birthNs: before.birthNs && before.birthNs === place.birthNs ? before.birthNs : 0n }
+                : place,
+            );
+          }
         }
-      } catch {
+      } catch (error) {
+        // I/O failure says nothing about the bytes. Refuse this look and retry the complete load next time.
+        if (typeof (error as { code?: unknown }).code === 'string') throw error;
         // The filename bounds every identity the unreadable page could contain. Keep other buckets available.
-        corrupt.add(name);
+        corrupt.add(bucket);
       }
     }
     known = loaded;
   };
-  const save = async (changes: ReadonlyMap<string, IndexedPlace | undefined>): Promise<void> => {
+  const save = async (
+    changes: ReadonlyMap<string, IndexedPlace | undefined>,
+    observationsOnly = false,
+  ): Promise<void> => {
     if (changes.size === 0) return;
     await fs.mkdirp(shards, 0o700);
     const parent = await fs.openDirectory(folderPath);
@@ -160,11 +190,11 @@ export function departedStore(fs: HostFs, home: string) {
       const folder = await fs.openDirectory(shards);
       try {
         await folder.chmod(0o700);
-        if ((await fs.identity(path)) === undefined) {
+        if (!observationsOnly && (await fs.identity(path)) === undefined) {
           // Bootstrap once in one bounded checkpoint; subsequent observations write only changed shards.
           const first = [...(known?.values() ?? [])];
           const text = first.length <= checkpointLimit ? checkpoint(first) : '';
-          if (text !== '' && Buffer.byteLength(text) <= maxBytes) {
+          if (corrupt.size === 0 && text !== '' && Buffer.byteLength(text) <= maxBytes) {
             await fs.writeAtomic(path, text, 0o600);
             for (const place of first) checkpointKeys.add(place.key);
             await parent.sync();
@@ -173,10 +203,21 @@ export function departedStore(fs: HostFs, home: string) {
           await fs.writeAtomic(path, checkpoint([]), 0o600);
         }
         const dirty = new Set<string>();
+        const observations = new Map<string, Map<string, IndexedPlace>>();
         for (const [key, place] of changes) {
           const name = shardName(key);
-          // Never replace unknown history with just the identities observed since corruption.
-          if (corrupt.has(name)) continue;
+          if (observationsOnly || corrupt.has(name)) {
+            // Preserve new sightings beside unknown history, including across a later trusted shard repair.
+            if (place !== undefined) {
+              let page = observations.get(name);
+              if (page === undefined) {
+                page = new Map();
+                observations.set(name, page);
+              }
+              page.set(key, place);
+            }
+            continue;
+          }
           let page = pages.get(name);
           if (page === undefined) {
             page = new Map();
@@ -195,13 +236,12 @@ export function departedStore(fs: HostFs, home: string) {
             });
             pages.delete(name);
           } else {
-            const text = JSON.stringify({
-              places: [...page.values()].filter((p): p is IndexedPlace => p !== undefined).map(rowOf),
-              removed: [...page].filter(([, p]) => p === undefined).map(([key]) => key.split(':')[1]),
-            });
-            if (page.size > Number(SHARD_ROWS) || Buffer.byteLength(text) > SHARD_BYTES) throw new Error();
-            await fs.writeAtomic(join(shards, name), text, 0o600);
+            await fs.writeAtomic(join(shards, name), shardText(page), 0o600);
           }
+        }
+        for (const [name, page] of observations) {
+          const side = `${name.slice(0, -5)}.seen-${crypto.randomUUID().replaceAll('-', '')}.json`;
+          await fs.writeAtomic(join(shards, side), shardText(page), 0o600);
         }
         await folder.sync();
         await parent.sync();
@@ -288,7 +328,13 @@ export function departedStore(fs: HostFs, home: string) {
                 : 8;
             witnessSized = true;
           }
-          await load();
+          try {
+            await load();
+          } catch (error) {
+            // A failed look still saw these private objects: persist them before returning the refusal.
+            await save(new Map(places.map(place => [place.key, place])), true);
+            throw error;
+          }
           if (known === undefined) throw new Error();
           const changes = new Map<string, IndexedPlace | undefined>();
           const live = new Map(places.map(place => [place.key, place]));

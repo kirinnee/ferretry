@@ -52,10 +52,14 @@ refusal. Disk and startup-memory use can grow by one row per retained identity (
 overhead). Unlinks while the daemon is stopped, or after witness eviction, may retain stale rows. The checkpoint
 is read within its old 262,144-row / 64 MiB bounds; deleting one of its entries writes an inode-only removal override. Existing
 checkpoint device refusals remain because their discarded identities cannot be reconstructed.
-An unreadable or corrupt shard refuses its exact 64-identity bucket with unknown birth times; other buckets remain
-available, and later observations never overwrite its unknown history. Checkpoint rows and legacy device refusals
-are covered by a SHA-256 checksum. An unreadable, unchecked or checksum-mismatched checkpoint, unknown history
-filename or failed write refuses all guarded file reads, including public work/project files. Its diagnostic names
+Malformed or checksum-mismatched shards refuse their exact 64-identity bucket with unknown birth times; other buckets remain
+available. A directory at a canonical shard name also refuses that bucket; unrelated names and subdirectories are ignored.
+I/O errors refuse the current look and retry the complete load. Observations during failures, or in corrupt buckets,
+are written to immutable, checksummed 64-row side shards, unioned after the original shards on load. These additions
+survive trusted shard restoration; keep them during repair. Conflicting birth times retain an unknown-birth refusal.
+Repeated faults can grow this conservative history; side-shard rows are not automatically compacted by unlink witnesses.
+Both checkpoint and shard rows are covered by SHA-256 checksums. An unreadable, unchecked or checksum-mismatched checkpoint,
+shard I/O error or failed write refuses all guarded file reads, including public work/project files. Its diagnostic names
 that consequence and the trusted-backup restoration remedy; [grants.md](../grants.md) describes recovery. Unrelated
 state-port reads do not depend on it.
 

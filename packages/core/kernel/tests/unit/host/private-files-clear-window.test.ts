@@ -117,25 +117,39 @@ for (const way of ['rename with source bind', 'bind over clear path', 'rename ou
     expect(await readOf(root, 'own.txt')).toBe('served:FAKE-own');
   });
 
-test('SEC-PF1 a changed clear folder forces a look even when the kept guard does not know its identity', async () => {
-  const l = await layout();
-  let mount: { alias: string; source: string } | undefined;
-  const fs = bind(REAL, () => mount);
-  const root = rootsPortFor(
-    fs,
-    { home: l.home, plugin: 'codex', worktrees: `${l.home}-worktrees` },
-    ['agent-homes'],
-    () => undefined,
-    { privateFiles: PRIVATE, privateRecheckMs: RECHECK_MS },
-  ).root('agent-homes', { subfolder: 'F1' });
-  expect(await readOf(root, 'alias/environment.json')).toBe('served:FAKE-public-control');
-  const added = `${l.session}-new`;
-  await mkdir(added, { mode: 0o700 });
-  await writeFile(`${added}/environment.json`, 'FAKE-new-private-folder', { mode: 0o600 });
-  mount = { alias: l.alias, source: added };
-  const result = await readOf(root, 'alias/environment.json');
-  expect(result).toBe('refused:fenced');
-});
+for (const racy of [false, true])
+  test(`SEC-PF1 a changed clear folder forces a look even when the kept guard does not know its identity${racy ? ' within a filesystem clock tick' : ''}`, async () => {
+    const l = await layout();
+    const added = `${l.session}-new`;
+    const stamp = Date.now();
+    if (racy) spyOn(Date, 'now').mockReturnValue(stamp);
+    let mount: { alias: string; source: string } | undefined;
+    const fs = bind(
+      {
+        ...REAL,
+        identity: async path => {
+          const found = await REAL.identity(path);
+          return racy && path === added && found !== undefined
+            ? { ...found, ctimeNs: BigInt(stamp - 10) * 1_000_000n }
+            : found;
+        },
+      },
+      () => mount,
+    );
+    const root = rootsPortFor(
+      fs,
+      { home: l.home, plugin: 'codex', worktrees: `${l.home}-worktrees` },
+      ['agent-homes'],
+      () => undefined,
+      { privateFiles: PRIVATE, privateRecheckMs: RECHECK_MS },
+    ).root('agent-homes', { subfolder: 'F1' });
+    expect(await readOf(root, 'alias/environment.json')).toBe('served:FAKE-public-control');
+    await mkdir(added, { mode: 0o700 });
+    await writeFile(`${added}/environment.json`, 'FAKE-new-private-folder', { mode: 0o600 });
+    mount = { alias: l.alias, source: added };
+    const result = await readOf(root, 'alias/environment.json');
+    expect(result).toBe('refused:fenced');
+  });
 
 test('SEC-PF1 replacing a clear folder with another public folder still permits its read', async () => {
   const l = await layout();

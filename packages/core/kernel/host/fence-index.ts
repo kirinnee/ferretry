@@ -136,10 +136,10 @@ export interface PrivateSnapshot {
   readonly departedClosed?: ReadonlySet<bigint>;
 }
 
-/** Successful index observations, not a remembered clear path: every ancestor is still identified on every open. */
+/** Successful index observations; filesystem timestamp uncertainty still requires a new look on every open. */
 const OBSERVED = new WeakMap<PrivateSnapshot, bigint>();
 export const newerThanSnapshot = (snapshot: PrivateSnapshot, identity: FileIdentity): boolean =>
-  identity.ctimeNs > (OBSERVED.get(snapshot) ?? 0n);
+  racyAt(identity, OBSERVED.get(snapshot) ?? 0n);
 
 /** What a private place is declared as, relative to the home: a path, with at most one `*` meaning "each member". */
 export interface IndexInput {

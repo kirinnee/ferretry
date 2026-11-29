@@ -314,6 +314,100 @@ test('a corrupt shard refuses only its identity bucket across restart and leaves
   expect((await w.fs.identity(`${w.home}/state/kernel/fence-departed`))?.mode).toBe(0o700);
 });
 
+for (const code of ['EMFILE', 'EACCES', 'EIO'])
+  test(`a ${code} shard read retries without losing 25 new departures across restart`, async () => {
+    const w = await world();
+    const seed = departedStore(w.fs, w.home);
+    await seed.hold([place(w.home, 1n)], declarations);
+    await seed.hold([place(w.home, 2n)], declarations);
+    let failing = true;
+    const disk: HostFs = {
+      ...w.fs,
+      openRead: async path => {
+        if (failing && path.includes('/fence-departed/')) throw Object.assign(new Error('FAKE-transient'), { code });
+        return await w.fs.openRead(path);
+      },
+    };
+    const rows: IndexedPlace[] = [];
+    for (let at = 0; at < 25; at += 1) {
+      const path = `${w.source}/private-${at}`;
+      await writeFile(path, 'FAKE-private');
+      const id = await w.fs.identity(path);
+      if (id === undefined) throw new Error('missing fixture');
+      rows.push({ ...id, key: identityKey(id), path });
+    }
+    // Include identities in the unreadable bucket, independently of the filesystem's inode allocation.
+    rows.push(...Array.from({ length: 25 }, (_, at) => place(w.home, BigInt(at + 3))));
+    const store = departedStore(disk, w.home);
+    const failed = await store.hold(rows, declarations).then(
+      () => false,
+      () => true,
+    );
+    for (const [at, row] of rows.slice(0, 25).entries()) await rename(row.path, `${w.base}/moved-${at}`);
+    const refused = await w.read(w.make(disk)).then(
+      () => false,
+      () => true,
+    );
+    failing = false;
+    const history = await store.hold([], declarations);
+    for (const row of rows) expect(history.departed.has(row.key)).toBe(true);
+    const restarted = nodeFs(() => 'restart');
+    for (let at = 0; at < 25; at += 1)
+      await expect(w.read(w.make(restarted), `moved-${at}`)).rejects.toBeInstanceOf(RootError);
+    expect(await w.read(w.make(restarted))).toBe('FAKE-public');
+    expect(failed).toBe(true);
+    expect(refused).toBe(true);
+  });
+
+test('observations in a corrupt bucket survive restoration of its trusted original shard', async () => {
+  const w = await world();
+  const seed = departedStore(w.fs, w.home);
+  await seed.hold([place(w.home, 1n)], declarations);
+  await seed.hold([place(w.home, 2n)], declarations);
+  const shard = `${w.home}/state/kernel/fence-departed/1-0.json`;
+  const trusted = await readFile(shard, 'utf8');
+  await writeFile(shard, 'FAKE-damage');
+  const observed = place(w.home, 3n);
+  const during = await departedStore(w.fs, w.home).hold([observed], declarations);
+  expect(during.departed.get(observed.key)?.birthNs).toBe(0n);
+  expect(await readFile(shard, 'utf8')).toBe('FAKE-damage');
+  await writeFile(shard, trusted);
+  const repaired = await departedStore(w.fs, w.home).hold([], declarations);
+  expect(repaired.departed.has(observed.key)).toBe(true);
+  expect(repaired.departed.has('1:2')).toBe(true);
+  expect(repaired.departed.has('1:63')).toBe(false);
+});
+
+test('stray and noncanonical ledger entries are ignored; a canonical directory refuses only its bucket', async () => {
+  const w = await world();
+  await w.read(w.make());
+  const shards = `${w.home}/state/kernel/fence-departed`;
+  for (const name of ['.DS_Store', 'foo.tmp', '007-1.json']) await writeFile(`${shards}/${name}`, 'FAKE-stray');
+  await mkdir(`${shards}/subdir`);
+  await mkdir(`${shards}/1-0.json`);
+  const disk = nodeFs(() => 'restart');
+  expect(await w.read(w.make(disk))).toBe('FAKE-public');
+  const history = await departedStore(disk, w.home).hold([], declarations);
+  expect(history.departed.get('1:10')?.birthNs).toBe(0n);
+  expect(history.departed.has('1:64')).toBe(false);
+});
+
+test('shard checksum detects valid-JSON corruption without refusing unrelated buckets', async () => {
+  const w = await world();
+  const seed = departedStore(w.fs, w.home);
+  await seed.hold([place(w.home, 1n)], declarations);
+  await seed.hold([place(w.home, 128n)], declarations);
+  const shard = `${w.home}/state/kernel/fence-departed/1-2.json`;
+  const trusted = await readFile(shard, 'utf8');
+  expect(JSON.parse(trusted).checksum).toMatch(/^[0-9a-f]{64}$/u);
+  await writeFile(shard, trusted.replace('"128"', '"129"'));
+  const history = await departedStore(w.fs, w.home).hold([], declarations);
+  expect(history.departed.get('1:128')?.birthNs).toBe(0n);
+  expect(history.departed.get('1:129')?.birthNs).toBe(0n);
+  expect(history.departed.has('1:192')).toBe(false);
+  expect(await w.read(w.make(nodeFs(() => 'restart')))).toBe('FAKE-public');
+});
+
 test('removing a private declaration cannot declassify its live identity or its moved name', async () => {
   const w = await world();
   await w.read(w.make());
@@ -485,8 +579,8 @@ for (const contents of [
   });
 
 test('an unreadable ledger and an unwritable ledger both refuse openings', async () => {
-  const w = await world();
   for (const method of ['openRead', 'writeAtomic'] as const) {
+    const w = await world();
     const fs: HostFs = {
       ...w.fs,
       [method]: async () => {
