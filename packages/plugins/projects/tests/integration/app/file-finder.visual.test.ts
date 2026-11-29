@@ -365,7 +365,7 @@ describe('the project page file finder', () => {
           await open('view=ferret&find=entry-ts');
           const row = tab.locator('[data-finder-row="src/entry-ts"]');
           await row.waitFor({ timeout: 8_000 });
-          expect(await row.getAttribute('href')).toBe('/d/fake/ferrets/f-1?file=src%2Fentry-ts');
+          expect(await row.getAttribute('href')).toBe('/d/fake/ferrets/f-1/chat?file=src%2Fentry-ts');
           // The copy button is a SEPARATE control, as tall as the row, so a thumb can tell them apart.
           const sizes = await tab.evaluate(() => {
             const link = document.querySelector('[data-finder-row="src/entry-ts"]')?.getBoundingClientRect();
@@ -377,12 +377,12 @@ describe('the project page file finder', () => {
           );
           expect(sizes.copyHeight).toBeGreaterThanOrEqual(viewport.phone ? 40 : 28);
           await row.click();
-          await tab.waitForFunction(() => window.location.pathname === '/d/fake/ferrets/f-1', undefined, {
+          await tab.waitForFunction(() => window.location.pathname === '/d/fake/ferrets/f-1/chat', undefined, {
             timeout: 8_000,
           });
           const where2 = await tab.evaluate(() => `${window.location.pathname}${window.location.search}`);
           console.info(`[u7] row click ${where}: went to ${where2}`);
-          expect(where2).toBe('/d/fake/ferrets/f-1?file=src%2Fentry-ts');
+          expect(where2).toBe('/d/fake/ferrets/f-1/chat?file=src%2Fentry-ts');
         }));
 
       it(`outside the home, a refused look at the rebuild stops Updating…, says why, and offers Rescan again (${where})`, () =>

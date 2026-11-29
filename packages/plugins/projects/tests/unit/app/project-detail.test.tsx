@@ -145,7 +145,7 @@ describe('ProjectDetailPage', () => {
       must(mounted.container.querySelector('[data-project-files-ferret="f-1"] a'), 'the ferret link').getAttribute(
         'href',
       ),
-    ).toBe('/d/workstation/ferrets/f-1');
+    ).toBe('/d/workstation/ferrets/f-1/chat');
     await mounted.unmount();
   });
 
@@ -203,7 +203,7 @@ describe('ProjectDetailPage', () => {
     await settled(mounted, c => c.querySelector('[data-project-agents="ready"] a') !== null, 'the open link');
 
     await press(must(mounted.container.querySelector('[data-project-agents="ready"] a'), 'the open link'));
-    expect(window.location.pathname).toBe('/d/workstation/ferrets/f-1');
+    expect(window.location.pathname).toBe('/d/workstation/ferrets/f-1/chat');
     await mounted.unmount();
   });
 

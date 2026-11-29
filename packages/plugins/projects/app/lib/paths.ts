@@ -19,10 +19,11 @@ export const projectPath = (daemon: string, projectId: string): string => {
 
 /**
  * A ferret's page, for the "Open" a project's ferret list offers. The Ferrets screen is that plugin's to name; this is
- * the one address Projects needs from it (`/d/<daemon>/ferrets/<id>`, today's `/d/<daemon>/sessions/<id>`).
+ * the one address Projects needs from it: its chat (`/d/<daemon>/ferrets/<id>/chat`). `/ferrets/<id>` alone is no
+ * route, so a link to it lands on "Nothing is here".
  */
 export const ferretPath = (daemon: string, ferretId: string): string =>
-  `/d/${encodeURIComponent(daemon)}/ferrets/${encodeURIComponent(ferretId)}`;
+  `/d/${encodeURIComponent(daemon)}/ferrets/${encodeURIComponent(ferretId)}/chat`;
 
 /**
  * A ferret's page with one file of its folder named (`?file=<path relative to the folder>`): the ferret page's Files panel
