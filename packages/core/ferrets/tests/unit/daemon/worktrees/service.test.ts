@@ -6,6 +6,7 @@ import {
   type CheckManagedWorktreeRemovalInput,
   type CreatedManagedWorktree,
   type CreateManagedWorktreeInput,
+  ferretOccupancy,
   isWorktreeSessionActive,
   type ManagedWorktree,
   type ManagedWorktreeInspection,
@@ -1393,5 +1394,17 @@ describe('the terminal contributor exclusion bracket', () => {
     await subject.remove({ path: record().path, overrides: [], deleteBranch: false, confirmations: [] });
     should(held).equal(false);
     should(operations.removals).have.length(1);
+  });
+});
+
+describe('how a checkout says who stands in it', () => {
+  it('should name the worst proven state first, and call a ferret idle only when every one is proven idle', () => {
+    // Act + Assert
+    should(ferretOccupancy([])).be.undefined();
+    should(ferretOccupancy(['idle', 'starting', 'working'])).equal('a ferret is working in this checkout');
+    should(ferretOccupancy(['idle', 'starting'])).equal('a ferret is starting in this checkout');
+    should(ferretOccupancy(['idle', 'unknown'])).equal('a live ferret is in this checkout');
+    should(ferretOccupancy(['idle', undefined])).equal('a live ferret is in this checkout');
+    should(ferretOccupancy(['idle', 'idle'])).equal('an idle ferret is still in this checkout');
   });
 });
