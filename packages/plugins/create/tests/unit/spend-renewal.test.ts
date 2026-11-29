@@ -44,12 +44,12 @@ function world() {
   const ledger = () => new SpendLedger(folder.port(manifest.data.state));
   let submissions = 0;
   const serial = serialQueue();
-  const call = (port: Partial<SpendAsks> = asks, changes: Partial<typeof details> = {}) =>
+  const call = (port: Partial<SpendAsks> = asks, changes: Partial<typeof details> = {}, spendLedger = ledger()) =>
     serial(() =>
       paidCall(
         {
           asks: { ...asks, ...port },
-          ledger: ledger(),
+          ledger: spendLedger,
           now: () => new Date('2026-11-28T00:00:00.000Z'),
           config: () => ({ ...CreateConfigSchema.parse({}), timeZone: 'UTC' }),
         },
@@ -443,3 +443,190 @@ test.each(['approve', 'reject'] as const)(
     expect(w.lines()).toHaveLength(1);
   },
 );
+
+for (const mismatch of ['unavailable', 'wrong-board', 'wrong-id', 'wrong-attempt'] as const) {
+  test(`r8 keeps the owner cancellation open for ${mismatch} answers`, async () => {
+    const w = world();
+    await w.call();
+    const [original] = await w.open();
+    const ref = { ferret: 's1', id: original!.id };
+    await w.call({
+      get: async () => {
+        throw new Error('EIO');
+      },
+    });
+    const recovery = (await w.asks.open({})).find(item => item.kind === 'task')!;
+    const cancel = { ferret: 's1', id: recovery.id };
+    await w.answer(ref, 'approve');
+    const port = {
+      answers: async () => {
+        if (mismatch === 'unavailable') throw new Error('EIO');
+        return (await w.asks.answers({ source: 'create-spend' as SourceKey })).map(answer => ({
+          ...answer,
+          ...(mismatch === 'wrong-board' ? { ferret: 'ferret-own' } : {}),
+          ...(mismatch === 'wrong-id' ? { ask: recovery.id } : {}),
+          ...(mismatch === 'wrong-attempt' ? { entry: `${answer.entry}-r1` as EntryId } : {}),
+        }));
+      },
+    };
+    expect((await w.call(port, { cost: 900_000 })).ok).toBe(false);
+    expect((await w.asks.get(cancel))?.state).toBe('open');
+    expect(await w.finalDecisions()).toEqual([]);
+    expect(w.submissions()).toBe(0);
+    expect(w.lines()).toHaveLength(0);
+    // The still-open action remains usable after restart and wins over the older approval.
+    expect((await w.service.resolve(cancel.ferret, cancel.id, { kind: 'human' })).ok).toBe(true);
+    expect((await w.call(w.api(), { cost: 900_000 })).ok).toBe(false);
+    expect(w.submissions()).toBe(0);
+    expect(w.lines()).toHaveLength(0);
+  });
+}
+
+test.each(['snapshot', 'close'] as const)('r8 rechecks cancellation during verified answer %s', async race => {
+  const w = world();
+  await w.call();
+  const [original] = await w.open();
+  await w.call({
+    get: async () => {
+      throw new Error('EIO');
+    },
+  });
+  const recovery = (await w.asks.open({})).find(item => item.kind === 'task')!;
+  const cancel = { ferret: 's1', id: recovery.id };
+  await w.answer({ ferret: 's1', id: original!.id }, 'approve');
+  const resolve = async () => {
+    expect((await w.service.resolve(cancel.ferret, cancel.id, { kind: 'human' })).ok).toBe(true);
+  };
+  expect(
+    (
+      await w.call(
+        {
+          answers: async (...args) => {
+            const answers = await w.asks.answers(...args);
+            if (race === 'snapshot') await resolve();
+            return answers;
+          },
+          close: async (...args) => {
+            if (race === 'close') await resolve();
+            await w.asks.close(...args);
+          },
+        },
+        { cost: 900_000 },
+      )
+    ).ok,
+  ).toBe(false);
+  expect(await w.finalDecisions()).toEqual([expect.objectContaining({ decision: 'declined' })]);
+  expect((await w.call(w.api(), { cost: 900_000 })).ok).toBe(false);
+  expect(w.submissions()).toBe(0);
+  expect(w.lines()).toHaveLength(0);
+});
+
+test.each(['expired', 'source-gone', 'withdrawn'] as const)(
+  'r8 a daemon %s at another price permits the normal cheaper retry',
+  async reason => {
+    const w = world();
+    await w.call();
+    const [original] = await w.open();
+    await w.asks.close({ ferret: 's1', id: original!.id }, reason);
+    expect((await w.call(w.api(), { cost: 900_000 })).ok).toBe(true);
+    expect((await w.asks.open({})).filter(item => item.kind === 'task')).toEqual([]);
+    expect(w.submissions()).toBe(1);
+    expect(w.lines()).toHaveLength(1);
+  },
+);
+
+test('r8 an initial journal failure creates no orphaned permission ask', async () => {
+  const w = world();
+  const state = w.folder.port(manifest.data.state);
+  const ledger = new SpendLedger({
+    ...state,
+    append: async () => {
+      throw new Error('disk full');
+    },
+  });
+  expect((await w.call(w.asks, {}, ledger)).ok).toBe(false);
+  expect(await w.open()).toEqual([]);
+  expect(w.submissions()).toBe(0);
+  expect(w.lines()).toHaveLength(0);
+});
+
+test.each(['raise', 'receipt'] as const)(
+  'r8 interrupted initial %s retains an owner rejection across restart',
+  async crash => {
+    const w = world();
+    const state = w.folder.port(manifest.data.state);
+    let writes = 0;
+    const ledger = new SpendLedger({
+      ...state,
+      append: async (store, record) => {
+        if (++writes === 2 && crash === 'receipt') throw new Error('lost raise receipt');
+        await state.append(store, record);
+      },
+    });
+    expect(
+      (
+        await w.call(
+          {
+            raise: async draft => {
+              const ref = await w.asks.raise(draft);
+              if (crash === 'raise') throw new Error('lost raise return');
+              return ref;
+            },
+          },
+          {},
+          ledger,
+        )
+      ).ok,
+    ).toBe(false);
+    const [original] = await w.open();
+    expect(original).toBeDefined();
+    expect([...(await w.ledger().decisions()).values()]).toEqual([
+      expect.objectContaining({ decision: 'pending', attempt: 0 }),
+    ]);
+    await w.answer({ ferret: 's1', id: original!.id }, 'reject');
+    expect((await w.call(w.api(), { cost: 900_000 })).ok).toBe(false);
+    expect(w.submissions()).toBe(0);
+    expect(w.lines()).toHaveLength(0);
+  },
+);
+
+test('r8 an initial raise interrupted before creation retries the same ask', async () => {
+  const w = world();
+  expect(
+    (
+      await w.call({
+        raise: async () => {
+          throw new Error('raise offline');
+        },
+      })
+    ).ok,
+  ).toBe(false);
+  expect(await w.open()).toHaveLength(0);
+  expect((await w.call(w.api())).ok).toBe(false);
+  expect(await w.open()).toHaveLength(1);
+  expect((await w.asks.open({})).filter(item => item.kind === 'task')).toEqual([]);
+  const [original] = await w.open();
+  await w.answer({ ferret: 's1', id: original!.id }, 'approve');
+  expect((await w.call(w.api())).ok).toBe(true);
+  expect(w.submissions()).toBe(1);
+  expect(w.lines()).toHaveLength(1);
+});
+
+test('r8 a lost initial receipt keeps its original price when reconciled by a cheaper retry', async () => {
+  const w = world();
+  expect(
+    (
+      await w.call({
+        raise: async () => {
+          throw new Error('raise offline');
+        },
+      })
+    ).ok,
+  ).toBe(false);
+  expect((await w.call(w.api(), { cost: 900_000 })).ok).toBe(true);
+  const [original] = await w.open();
+  expect(original!.subject).toContain('$1.20');
+  expect(original!.entry).toEndWith('-1200000');
+  expect(w.submissions()).toBe(1);
+  expect(w.lines()).toHaveLength(1);
+});

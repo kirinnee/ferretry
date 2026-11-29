@@ -1,5 +1,5 @@
 import { AskSources, AsksPort, type SourceKey } from '@ferretry/core-asks/contract';
-import { FerretsPort } from '@ferretry/core-ferrets/contract';
+import { FerretsChanged, FerretsPort } from '@ferretry/core-ferrets/contract';
 import { cap } from '@ferretry/core-gate/contract';
 import { definePlugin, tool } from '@ferretry/kernel/manifest';
 import {
@@ -140,6 +140,7 @@ export default definePlugin({
   data: {
     state: [SPEND_DECISIONS, SPEND_LEDGER, VIDEO_JOBS, AVATAR_JOBS],
     config: [CreateConfigDef],
+    subscribes: [FerretsChanged],
   },
 
   // What was spent is the owner's to read, never a ferret's to edit.
