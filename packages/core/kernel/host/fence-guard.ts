@@ -13,7 +13,7 @@ import {
   type TruncationWatcher,
 } from './fence-index.ts';
 import { IDENTITY_FILE } from './identity.ts';
-import { DEPARTED_FAILURE, departedStore } from './fence-departed.ts';
+import { departedFailureSentence, departedStore } from './fence-departed.ts';
 import { INTERNAL_ROOT_FOLDERS } from '../contract/internal-roots.ts';
 
 /**
@@ -182,8 +182,8 @@ export interface PinReport {
 
 /** A history failure names its fixed ledger, never filesystem error text or file contents. */
 export function reportPrivateFailure(report: PinReport | undefined, error: unknown): void {
-  if ((error as { code?: string } | null)?.code === 'FENCE_DEPARTED')
-    report?.failed(new ApiError(503, DEPARTED_FAILURE, 'private_unpinned'));
+  const sentence = departedFailureSentence(error);
+  if (sentence !== undefined) report?.failed(new ApiError(503, sentence, 'private_unpinned'));
 }
 
 /**
@@ -272,7 +272,8 @@ export async function pinCreatedAt(
 /** The sentence for a look that could not be made: the errno code at most, never the message (it carries a path). */
 function unpinnedSentence(plugin: string, error: unknown): string {
   const code = (error as { readonly code?: unknown } | null)?.code;
-  if (code === 'FENCE_DEPARTED') return DEPARTED_FAILURE;
+  const sentence = departedFailureSentence(error);
+  if (sentence !== undefined) return sentence;
   const reason = typeof code === 'string' && /^E[A-Z0-9]{1,15}$/u.test(code) ? code : 'the disk could not be read';
   return `A private file of ${plugin} could not be pinned, so no folder is opened until it can be: ${reason}.`;
 }

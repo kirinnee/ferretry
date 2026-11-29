@@ -20,6 +20,51 @@ afterEach(async () => {
   for (const box of boxes.splice(0)) await rm(box, { recursive: true, force: true });
 });
 
+for (const fault of ['EACCES', 'corrupt checkpoint'])
+  test(`${fault}: 1,000 refused opens add one side shard per bucket and recovery folds them`, async () => {
+    const w = await world();
+    await w.read(w.make());
+    for (let at = 2; at < 35; at += 1) {
+      const source = `${w.home}/state/ferrets/sessions/s${at}`;
+      await mkdir(source);
+      await writeFile(`${source}/environment.json`, 'FAKE-private');
+    }
+    await privateGuardLookedAtNow(w.fs, w.home, w.base, declarations, 5000);
+    const trusted = await readFile(w.ledger, 'utf8');
+    if (fault === 'corrupt checkpoint') await writeFile(w.ledger, 'FAKE-corrupt-checkpoint');
+    let failing = true,
+      writes = 0;
+    const disk: HostFs = {
+      ...w.fs,
+      writeAtomic: async (path, text, mode) => {
+        writes += 1;
+        await w.fs.writeAtomic(path, text, mode);
+      },
+      openRead: async path => {
+        if (failing && fault === 'EACCES' && path.includes('/fence-departed/'))
+          throw Object.assign(new Error('FAKE-access'), { code: 'EACCES' });
+        return await w.fs.openRead(path);
+      },
+    };
+    const root = w.make(disk);
+    const shards = `${w.home}/state/kernel/fence-departed`;
+    const seen = async () => (await readdir(shards)).filter(name => name.includes('.seen-'));
+    for (let at = 0; at < 10; at += 1) await expect(w.read(root)).rejects.toBeInstanceOf(RootError);
+    const first = await seen();
+    const buckets = new Set(first.map(name => name.split('.seen-')[0]));
+    expect(first.length).toBeGreaterThan(0);
+    expect(first.length).toBeLessThanOrEqual(buckets.size);
+    const firstWrites = writes;
+    for (let at = 10; at < 1000; at += 1) await expect(w.read(root)).rejects.toBeInstanceOf(RootError);
+    expect(await seen()).toEqual(first);
+    expect(writes).toBe(firstWrites);
+    failing = false;
+    if (fault === 'corrupt checkpoint') await writeFile(w.ledger, trusted);
+    expect(await w.read(root)).toBe('FAKE-public');
+    expect(await seen()).toEqual([]);
+    expect(await w.read(w.make(nodeFs(() => crypto.randomUUID())))).toBe('FAKE-public');
+  }, 120_000);
+
 async function world() {
   const home = await mkdtemp('/tmp/pf2-ledger-');
   boxes.push(home);
@@ -30,10 +75,11 @@ async function world() {
   await writeFile(`${source}/environment.json`, 'FAKE-private', { mode: 0o600 });
   const fs = nodeFs(() => crypto.randomUUID());
   const ledger = `${home}/state/kernel/fence-departed.json`;
-  const make = (disk: HostFs = fs, files = declarations) =>
+  const make = (disk: HostFs = fs, files = declarations, failed: (error: Error) => void = () => undefined) =>
     rootsPortFor(disk, { home, plugin: 'codex', worktrees: `${home}-worktrees` }, ['agent-homes'], () => undefined, {
       privateFiles: files,
       privateRecheckMs: 5000,
+      privateReport: { failed, looked: () => undefined },
     }).root('agent-homes', { subfolder: 'f1' });
   const read = async (root: ReturnType<typeof make>, name = 'control.txt') => {
     const at = root.resolve(name);
@@ -49,6 +95,268 @@ const place = (
   birthNs = 1n,
   path = `state/ferrets/sessions/s${inode}/environment.json`,
 ): IndexedPlace => ({ key: `1:${inode}`, device: 1n, inode, birthNs, path: `${home}/${path}` });
+
+for (const loaded of [false, true])
+  test(`read AND write failure retains observations with prior load=${loaded}; dirty restart requires recovery`, async () => {
+    const w = await world();
+    const seed = departedStore(w.fs, w.home);
+    await seed.hold([place(w.home, 1n)], declarations);
+    await seed.hold([place(w.home, 2n)], declarations);
+    let failing = false;
+    const disk: HostFs = {
+      ...w.fs,
+      openRead: async path => {
+        if (failing && path.includes('/fence-departed/'))
+          throw Object.assign(new Error('FAKE-read-fault'), { code: 'EACCES' });
+        return await w.fs.openRead(path);
+      },
+      writeAtomic: async (path, text, mode) => {
+        if (failing && !path.endsWith('/fence-departed.dirty'))
+          throw Object.assign(new Error('FAKE-write-fault'), { code: 'EACCES' });
+        await w.fs.writeAtomic(path, text, mode);
+      },
+    };
+    const store = departedStore(disk, w.home);
+    if (loaded) await store.hold([], declarations);
+    const file = `${w.source}/environment.json`;
+    const id = await w.fs.identity(file);
+    if (id === undefined) throw new Error('missing fixture');
+    const row = { ...id, key: identityKey(id), path: file };
+    failing = true;
+    await expect(store.hold([row], declarations)).rejects.toThrow('all fenced file reads');
+    const marker = `${w.home}/state/kernel/fence-departed.dirty`;
+    expect((await w.fs.identity(marker))?.mode).toBe(0o600);
+    await rename(file, `${w.base}/moved`);
+    await expect(store.hold([], declarations)).rejects.toThrow();
+    // Simulated crash: neither a healthy disk nor a declaration-only scan may erase missing sightings.
+    const restarted = departedStore(
+      nodeFs(() => crypto.randomUUID()),
+      w.home,
+    );
+    for (let at = 0; at < 3; at += 1) await expect(restarted.hold([], declarations)).rejects.toThrow('Unfinished save');
+    const failures: string[] = [];
+    await expect(
+      w.read(
+        w.make(
+          nodeFs(() => crypto.randomUUID()),
+          declarations,
+          error => failures.push(error.message),
+        ),
+        'moved',
+      ),
+    ).rejects.toBeInstanceOf(RootError);
+    expect(failures.join()).toContain('state/kernel/fence-departed.dirty');
+    expect(failures.join()).toContain('public work/project files');
+    expect(failures.join()).toContain('quarantine all old served trees');
+    expect(failures.join()).toContain('Only after that recovery remove');
+    await expect(restarted.hold([], declarations)).rejects.toThrow('quarantine all old served trees');
+    expect(await w.fs.identity(marker)).toBeDefined();
+    // The original process still has the exact sightings and can recover by fully saving their union.
+    failing = false;
+    expect((await store.hold([], declarations)).departed.has(row.key)).toBe(true);
+    expect(await w.fs.identity(marker)).toBeUndefined();
+    const healthy = nodeFs(() => crypto.randomUUID());
+    await expect(w.read(w.make(healthy), 'moved')).rejects.toBeInstanceOf(RootError);
+    expect(await w.read(w.make(healthy))).toBe('FAKE-public');
+  });
+
+test('a total marker-write fault reports the restart gap and retains sightings for in-process recovery', async () => {
+  const w = await world();
+  const seed = departedStore(w.fs, w.home);
+  await seed.hold([place(w.home, 1n)], declarations);
+  await seed.hold([place(w.home, 2n)], declarations);
+  let failing = true;
+  const disk: HostFs = {
+    ...w.fs,
+    openRead: async path => {
+      if (failing && path.includes('/fence-departed/')) throw Object.assign(new Error('FAKE'), { code: 'EACCES' });
+      return await w.fs.openRead(path);
+    },
+    writeAtomic: async (path, text, mode) => {
+      if (failing) throw Object.assign(new Error('FAKE'), { code: 'EIO' });
+      await w.fs.writeAtomic(path, text, mode);
+    },
+  };
+  const store = departedStore(disk, w.home);
+  const row = place(w.home, 3n);
+  await expect(store.hold([row], declarations)).rejects.toThrow('total write fault followed by restart');
+  await expect(store.hold([], declarations)).rejects.toThrow('retained only in memory');
+  const failures: string[] = [];
+  await expect(w.read(w.make(disk, declarations, error => failures.push(error.message)))).rejects.toBeInstanceOf(
+    RootError,
+  );
+  expect(failures.join()).toContain('total write fault followed by restart');
+  expect(failures.join()).toContain('check ownership and permissions');
+  failing = false;
+  expect((await store.hold([], declarations)).departed.has(row.key)).toBe(true);
+  expect((await departedStore(w.fs, w.home).hold([], declarations)).departed.has(row.key)).toBe(true);
+});
+
+test('a shard disappearing between list and identity is skipped without poisoning its bucket', async () => {
+  const w = await world();
+  const seed = departedStore(w.fs, w.home);
+  await seed.hold([place(w.home, 1n)], declarations);
+  await seed.hold([place(w.home, 2n)], declarations);
+  let vanished = false;
+  const disk: HostFs = {
+    ...w.fs,
+    identity: async path => {
+      if (path.endsWith('/fence-departed/1-0.json')) {
+        vanished = true;
+        await rm(path);
+        return undefined;
+      }
+      return await w.fs.identity(path);
+    },
+  };
+  const store = departedStore(disk, w.home);
+  expect((await store.hold([], declarations)).departed.has('1:63')).toBe(false);
+  expect(vanished).toBe(true);
+});
+
+test('new sightings coalesce in one bounded side file and conflicting birth times survive folding', async () => {
+  const w = await world();
+  const seed = departedStore(w.fs, w.home);
+  await seed.hold([place(w.home, 1n)], declarations);
+  await seed.hold([place(w.home, 2n)], declarations);
+  let failing = true;
+  const disk: HostFs = {
+    ...w.fs,
+    openRead: async path => {
+      if (failing && path.includes('/fence-departed/')) throw Object.assign(new Error('FAKE'), { code: 'EACCES' });
+      return await w.fs.openRead(path);
+    },
+  };
+  const store = departedStore(disk, w.home);
+  for (let inode = 3n; inode < 64n; inode += 1n)
+    await expect(store.hold([place(w.home, inode)], declarations)).rejects.toThrow();
+  await expect(store.hold([place(w.home, 3n, 2n)], declarations)).rejects.toThrow();
+  const unknown = { ...place(w.home, 4n), birthNs: 0n };
+  await expect(store.hold([unknown], declarations)).rejects.toThrow();
+  const shards = `${w.home}/state/kernel/fence-departed`;
+  const sides = (await readdir(shards)).filter(name => name.includes('.seen-'));
+  expect(sides.length).toBe(1);
+  const page = JSON.parse(await readFile(`${shards}/${sides[0]}`, 'utf8'));
+  expect(page.places.length).toBe(61);
+  expect(page.places.length + page.removed.length).toBeLessThanOrEqual(64);
+  expect(page.checksum).toBe(
+    createHash('sha256')
+      .update(JSON.stringify({ places: page.places, removed: page.removed }))
+      .digest('hex'),
+  );
+  failing = false;
+  const recovered = await store.hold([], declarations);
+  for (let inode = 3n; inode < 64n; inode += 1n) expect(recovered.departed.has(`1:${inode}`)).toBe(true);
+  expect(recovered.departed.get('1:3')?.birthNs).toBe(0n);
+  expect(recovered.departed.get('1:4')?.birthNs).toBe(0n);
+  expect((await readdir(shards)).filter(name => name.includes('.seen-'))).toEqual([]);
+  expect((await departedStore(w.fs, w.home).hold([], declarations)).departed.get('1:3')?.birthNs).toBe(0n);
+});
+
+test('an unreadable startup marker is never overwritten or cleared by an emergency save', async () => {
+  const w = await world();
+  await w.read(w.make());
+  const marker = `${w.home}/state/kernel/fence-departed.dirty`;
+  await writeFile(marker, 'FAKE-unfinished-epoch', { mode: 0o600 });
+  let failing = true,
+    writes = 0;
+  const disk: HostFs = {
+    ...w.fs,
+    identity: async path => {
+      if (failing && path === marker) throw Object.assign(new Error('FAKE'), { code: 'EACCES' });
+      return await w.fs.identity(path);
+    },
+    writeAtomic: async (path, text, mode) => {
+      writes += 1;
+      await w.fs.writeAtomic(path, text, mode);
+    },
+  };
+  const store = departedStore(disk, w.home);
+  await expect(store.hold([place(w.home, 3n)], declarations)).rejects.toThrow();
+  expect(writes).toBe(0);
+  failing = false;
+  await expect(store.hold([], declarations)).rejects.toThrow('Unfinished save');
+  expect(await readFile(marker, 'utf8')).toBe('FAKE-unfinished-epoch');
+});
+
+test('the dirty marker is flushed before new history and absent after clean saves and ordinary restarts', async () => {
+  const w = await world();
+  const marker = `${w.home}/state/kernel/fence-departed.dirty`;
+  const events: string[] = [];
+  const disk: HostFs = {
+    ...w.fs,
+    writeAtomic: async (path, text, mode) => {
+      events.push(path === marker ? 'marker' : 'data');
+      await w.fs.writeAtomic(path, text, mode);
+    },
+    openDirectory: async path => {
+      const folder = await w.fs.openDirectory(path);
+      return {
+        ...folder,
+        sync: async () => {
+          events.push('sync');
+          await folder.sync();
+        },
+      };
+    },
+    unlink: async path => {
+      if (path === marker) events.push('clean');
+      await w.fs.unlink(path);
+    },
+  };
+  const store = departedStore(disk, w.home);
+  const row = place(w.home, 3n);
+  await store.hold([row], declarations);
+  expect(events.indexOf('marker')).toBeLessThan(events.indexOf('data'));
+  expect(events.slice(events.indexOf('marker') + 1, events.indexOf('data'))).toContain('sync');
+  expect(events.slice(events.indexOf('data') + 1, events.indexOf('clean'))).toContain('sync');
+  expect(events.at(-1)).toBe('sync');
+  expect(await w.fs.identity(marker)).toBeUndefined();
+  events.length = 0;
+  await store.hold([row], declarations);
+  expect(events).toEqual([]);
+  expect((await departedStore(w.fs, w.home).hold([], declarations)).departed.has(row.key)).toBe(true);
+  expect(await w.fs.identity(marker)).toBeUndefined();
+});
+
+test('a failed marker-removal flush rearms the marker before the next failed save', async () => {
+  const w = await world();
+  const marker = `${w.home}/state/kernel/fence-departed.dirty`;
+  let phase = 1,
+    removed = false;
+  const disk: HostFs = {
+    ...w.fs,
+    openDirectory: async path => {
+      const folder = await w.fs.openDirectory(path);
+      return {
+        ...folder,
+        sync: async () => {
+          if (phase === 1 && removed) throw Object.assign(new Error('FAKE-clean-sync'), { code: 'EIO' });
+          await folder.sync();
+        },
+      };
+    },
+    unlink: async path => {
+      await w.fs.unlink(path);
+      if (path === marker) removed = true;
+    },
+    writeAtomic: async (path, text, mode) => {
+      if (phase === 2 && path !== marker) throw Object.assign(new Error('FAKE-data-save'), { code: 'EIO' });
+      await w.fs.writeAtomic(path, text, mode);
+    },
+  };
+  const store = departedStore(disk, w.home);
+  await expect(store.hold([place(w.home, 1n)], declarations)).rejects.toThrow();
+  phase = 2;
+  await expect(store.hold([place(w.home, 2n)], declarations)).rejects.toThrow();
+  expect(await w.fs.identity(marker)).toBeDefined();
+  await expect(departedStore(w.fs, w.home).hold([], declarations)).rejects.toThrow('Unfinished save');
+  phase = 3;
+  const recovered = await store.hold([], declarations);
+  expect(recovered.departed.has('1:1')).toBe(true);
+  expect(recovered.departed.has('1:2')).toBe(true);
+  expect(await w.fs.identity(marker)).toBeUndefined();
+});
 
 test('the real adapter reads the same soft descriptor limit inherited by a child shell', async () => {
   const w = await world();

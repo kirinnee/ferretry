@@ -55,13 +55,25 @@ checkpoint device refusals remain because their discarded identities cannot be r
 Malformed or checksum-mismatched shards refuse their exact 64-identity bucket with unknown birth times; other buckets remain
 available. A directory at a canonical shard name also refuses that bucket; unrelated names and subdirectories are ignored.
 I/O errors refuse the current look and retry the complete load. Observations during failures, or in corrupt buckets,
-are written to immutable, checksummed 64-row side shards, unioned after the original shards on load. These additions
+are written to checksummed 64-row side shards, unioned after the original shards on load. These additions
 survive trusted shard restoration; keep them during repair. Conflicting birth times retain an unknown-birth refusal.
-Repeated faults can grow this conservative history; side-shard rows are not automatically compacted by unlink witnesses.
+One deterministic side filename per bucket per store epoch holds the conservative union; unchanged sightings do not
+write again. A complete healthy load folds sides into the main shard, flushes it before deleting the sides, and
+keeps corrupt buckets' sides. Repeated identical refusals cannot grow file count; distinct fault epochs and retained
+identities can still grow history. Normal unlink witnesses apply after folding.
 Both checkpoint and shard rows are covered by SHA-256 checksums. An unreadable, unchecked or checksum-mismatched checkpoint,
 shard I/O error or failed write refuses all guarded file reads, including public work/project files. Its diagnostic names
 that consequence and the trusted-backup restoration remedy; [grants.md](../grants.md) describes recovery. Unrelated
 state-port reads do not depend on it.
+
+New observations are saved inside a narrow dirty epoch: flush `state/kernel/fence-departed.dirty` before the
+first data write, then remove and flush the marker only after the full pending union is durable. Failed saves
+retain both the loaded history and pending observations in memory and keep refusing until their union is saved.
+A dirty startup refuses all fenced reads until explicit trusted-history recovery or quarantine; merely rescanning
+declarations cannot recover already moved identities. Clean saves leave no marker, so normal restarts are unaffected.
+If a total write fault also prevents the marker, the process reports the risk and keeps refusing, but restarting
+can lose those unsaved sightings. Restore storage in-process; this ruled gap and the exact dirty-start remedy are
+documented in [grants.md](../grants.md).
 
 ## Copies and remaining limits
 

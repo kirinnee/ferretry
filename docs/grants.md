@@ -109,15 +109,35 @@ under refusal also keeps its descendants private. The damaged shard is preserved
 Unrelated filenames, noncanonical filenames and subdirectories are ignored. A directory occupying a canonical
 shard filename refuses that bucket. Shard I/O errors (including descriptor exhaustion and access errors) fail the
 current look closed and retry on the next look; they never become cached corruption. Private objects observed
-during a failed look or in a corrupt bucket are preserved in immutable, checksummed `<device>-<bucket>.seen-<id>.json`
-side shards and unioned on load. Keep these side shards during repair: restoring an original shard must not discard
-later observations. They use the same 64-row, 0600-file bounds; repeated faults can add more side shards and retain
-conservative identity refusals until the history is recovered.
+during a failed look or in a corrupt bucket are preserved in checksummed `<device>-<bucket>.seen-<epoch>.json`
+side shards and unioned on load. Each store epoch writes at most one side file per observed bucket, with at most
+64 rows; repeated refusals with unchanged sightings add no files or writes. New sightings replace that file with
+the conservative union, preserving unknown birth times on conflicts. A successful complete load folds each healthy
+bucket's side files into its main shard, flushes the union, then deletes the folded sides. Corrupt buckets keep
+their sides. Keep these side shards during repair: restoring an original shard must not discard later observations.
 The checkpoint's SHA-256 checksum covers its identities, relative paths and legacy device refusals. A missing or
 incorrect checksum (including an older unchecked checkpoint), unreadable checkpoint or shard I/O error
 fails closed more widely: **all fenced file reads, including ordinary public work/project files and private
 openings, are refused**. State-port reads that do not use the file fence remain available. The error names the
 checkpoint, this consequence and the remedy, without echoing its contents.
+For `EACCES`, first check ownership and permissions of `state/kernel` and its ledger files; a permissions error
+alone does not prove corruption and is retried.
+
+Immediately before saving new observations, the store writes and flushes `state/kernel/fence-departed.dirty`
+(`0600` in the `0700` kernel folder). It removes and flushes that marker only after the entire pending union is
+durable, including side additions when existing history could not be loaded. Successful ordinary looks and clean
+restarts leave no marker. A failed write retains all pending observations and the loaded history in memory,
+continues refusing fenced reads, and retries their union when storage recovers.
+
+A marker present at startup means a save may have lost observations in a crash: **all fenced file reads, including
+public work/project files and private openings, remain refused**. A healthy declaration-only look cannot find an
+identity already moved elsewhere and must never clear this refusal. The error names the marker and these steps:
+
+1. Stop the daemon and preserve the ledger, shards, side files and dirty marker.
+2. Recover every unsaved identity into the trusted checkpoint and shards. A backup alone cannot recover sightings
+   made after that backup. Alternatively, quarantine **all** old served trees, including external work/project roots,
+   and establish a clean state home; do not expose those trees again without recovering their private identities.
+3. Only after completing that recovery, remove `state/kernel/fence-departed.dirty`, then restart.
 
 To recover, stop the daemon, restore the checkpoint **and its shards together from a trusted backup**, preserving
 `0600` files in `0700` directories, preserving any later `.seen-<id>.json` side shards, then restart.
@@ -125,6 +145,12 @@ Restore a damaged shard from that same consistent history, keeping those side sh
 delete or replace history with an empty ledger to clear the error: moved private files may still be in public
 folders. Without a trusted backup, keep those roots unavailable until the owner has recovered the history or
 quarantined the old served trees and established a clean state home.
+
+Known gaps: if a total write fault prevents even writing or flushing the dirty marker, the store reports that
+unsaved sightings survive only in memory and refuses fenced reads. Restore storage before restarting so that
+process can save its retained union. A restart after such a total write fault can lose unsaved sightings, like a
+file moved before it was ever observed. Real retained identities and repeated distinct fault epochs can still grow
+history; side files are bounded per bucket per epoch and compacted after a healthy complete load, not globally capped.
 
 An otherwise read-only root needs two independent permissions for an explicit `pin({ write: true })`:
 the plugin's `permissions.writePins` declaration must name the root and capability, and Gate's

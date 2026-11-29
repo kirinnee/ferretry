@@ -7,8 +7,20 @@ const WITNESS_LIMIT = 256;
 const ROW_BYTES = 16 * 1024;
 const SHARD_ROWS = 64n;
 const SHARD_BYTES = Number(SHARD_ROWS) * (ROW_BYTES + 256);
-export const DEPARTED_FAILURE =
-  'Cannot verify or preserve state/kernel/fence-departed.json; all fenced file reads, including public work/project files and private openings, are refused. Stop the daemon, restore this checkpoint from a trusted backup with its shards, then restart; see docs/grants.md.';
+const DEPARTED_FAILURE =
+  'Cannot verify or preserve state/kernel/fence-departed.json; all fenced file reads, including public work/project files and private openings, are refused. For EACCES, check ownership and permissions of state/kernel and its ledger files first. Stop the daemon, restore this checkpoint from a trusted backup with its shards, then restart; see docs/grants.md.';
+const DIRTY_FAILURE =
+  'Unfinished save at state/kernel/fence-departed.dirty; all fenced file reads, including public work/project files and private openings, are refused. Stop the daemon. Recover every unsaved identity into the trusted checkpoint and shards, or quarantine all old served trees (including external work/project roots) and establish a clean state home. Only after that recovery remove state/kernel/fence-departed.dirty and restart; see docs/grants.md. A declaration-only look cannot recover moved identities.';
+const MARKER_FAILURE =
+  'Cannot flush state/kernel/fence-departed.dirty; unsaved sightings are retained only in memory and fenced reads are refused. A total write fault followed by restart can lose them; restore storage before restarting. For EACCES, check ownership and permissions first. See docs/grants.md.';
+
+/** Fixed diagnostics only: never forward filesystem error text, private paths or history bytes. */
+export function departedFailureSentence(error: unknown): string | undefined {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === 'FENCE_DIRTY') return DIRTY_FAILURE;
+  if (code === 'FENCE_MARKER') return MARKER_FAILURE;
+  return code === 'FENCE_DEPARTED' ? DEPARTED_FAILURE : undefined;
+}
 const RELEASE = new FinalizationRegistry<Map<string, OpenedFile>>(held => {
   for (const file of held.values()) void file.close().catch(() => undefined);
 });
@@ -18,6 +30,7 @@ export function departedStore(fs: HostFs, home: string) {
   const folderPath = join(home, 'state/kernel');
   const path = join(folderPath, 'fence-departed.json');
   const shards = join(folderPath, 'fence-departed');
+  const dirtyPath = join(folderPath, 'fence-departed.dirty');
   // The old bounded file remains an immutable base. Each changed identity overrides it in one bounded shard.
   const checkpointLimit = 262_144;
   const maxBytes = 64 * 1024 * 1024;
@@ -26,6 +39,13 @@ export function departedStore(fs: HostFs, home: string) {
   const pages = new Map<string, Map<string, IndexedPlace | undefined>>();
   const corrupt = new Set<string>();
   const closed = new Set<bigint>();
+  const pending = new Map<string, IndexedPlace | undefined>();
+  const sideRows = new Map<string, Map<string, IndexedPlace>>();
+  const sideSaved = new Map<string, string>();
+  const epoch = crypto.randomUUID().replaceAll('-', '');
+  let started = false;
+  let dirtyStart = false;
+  let marked = false;
   const witnesses = new Map<string, OpenedFile>();
   let witnessCeiling = 8;
   let witnessSized = false;
@@ -89,8 +109,15 @@ export function departedStore(fs: HostFs, home: string) {
     }
   };
   const load = async (): Promise<void> => {
+    if (!started) {
+      dirtyStart = (await fs.identity(dirtyPath)) !== undefined;
+      started = true;
+    }
+    if (dirtyStart) throw Object.assign(new Error(DIRTY_FAILURE), { code: 'FENCE_DIRTY' });
     if (known !== undefined) return;
     const loaded = new Map<string, IndexedPlace>();
+    const sides = new Map<string, string[]>();
+    const sideKeys = new Map<string, Set<string>>();
     checkpointKeys.clear();
     pages.clear();
     corrupt.clear();
@@ -128,7 +155,9 @@ export function departedStore(fs: HostFs, home: string) {
       if (match === null) continue;
       const bucket = `${match[1]}-${match[2]}.json`;
       try {
-        if ((await fs.identity(join(shards, name)))?.kind !== 'file') throw new Error();
+        const identity = await fs.identity(join(shards, name));
+        if (identity === undefined) continue; // A vanished listed name is not corrupt history.
+        if (identity.kind !== 'file') throw new Error();
         const page = (await read(join(shards, name), SHARD_BYTES)) as {
           places?: unknown;
           removed?: unknown;
@@ -156,6 +185,14 @@ export function departedStore(fs: HostFs, home: string) {
           entries.set(key, undefined);
         }
         if (match[3] === undefined) pages.set(bucket, entries);
+        else {
+          const names = sides.get(bucket) ?? [];
+          names.push(name);
+          sides.set(bucket, names);
+          const keys = sideKeys.get(bucket) ?? new Set<string>();
+          for (const key of entries.keys()) keys.add(key);
+          sideKeys.set(bucket, keys);
+        }
         for (const [key, place] of entries) {
           if (place === undefined) loaded.delete(key);
           else {
@@ -176,17 +213,80 @@ export function departedStore(fs: HostFs, home: string) {
         corrupt.add(bucket);
       }
     }
+    // Fold additions only after the complete load succeeded. Flush the union BEFORE deleting any side file.
+    if ([...sides.keys()].some(bucket => !corrupt.has(bucket))) {
+      const folder = await fs.openDirectory(shards);
+      try {
+        for (const [bucket, names] of sides) {
+          if (corrupt.has(bucket)) continue;
+          const page = pages.get(bucket) ?? new Map<string, IndexedPlace | undefined>();
+          for (const key of sideKeys.get(bucket) ?? []) page.set(key, loaded.get(key));
+          await fs.writeAtomic(join(shards, bucket), shardText(page), 0o600);
+          await folder.sync();
+          for (const name of names) await fs.unlink(join(shards, name));
+          await folder.sync();
+          pages.set(bucket, page);
+          sideRows.delete(bucket);
+          sideSaved.delete(bucket);
+        }
+      } finally {
+        await folder.close();
+      }
+    }
     known = loaded;
   };
   const save = async (
     changes: ReadonlyMap<string, IndexedPlace | undefined>,
     observationsOnly = false,
   ): Promise<void> => {
-    if (changes.size === 0) return;
+    if (changes.size === 0 && !marked) return;
+    if (
+      observationsOnly &&
+      !marked &&
+      [...changes].every(([key, place]) => {
+        const name = shardName(key),
+          page = sideRows.get(name),
+          before = page?.get(key);
+        return (
+          place === undefined ||
+          (page !== undefined &&
+            before !== undefined &&
+            (!before.birthNs || before.birthNs === place.birthNs) &&
+            sideSaved.get(name) === shardText(page))
+        );
+      })
+    )
+      return;
     await fs.mkdirp(shards, 0o700);
     const parent = await fs.openDirectory(folderPath);
     try {
       await parent.chmod(0o700);
+      let synced = false;
+      const mark = async (): Promise<void> => {
+        if (synced) return;
+        try {
+          if (!marked) await fs.writeAtomic(dirtyPath, '{"format":1}', 0o600);
+          marked = true;
+          await parent.sync();
+          synced = true;
+        } catch {
+          throw Object.assign(new Error(MARKER_FAILURE), { code: 'FENCE_MARKER' });
+        }
+      };
+      const write = async (name: string, text: string): Promise<void> => {
+        await mark();
+        await fs.writeAtomic(name, text, 0o600);
+      };
+      const clean = async (): Promise<void> => {
+        if (!marked) return;
+        await fs.unlink(dirtyPath).catch((error: unknown) => {
+          if ((error as { code?: string }).code !== 'ENOENT') throw error;
+        });
+        // The name is already gone even if its directory flush fails: the next save must create it again.
+        marked = false;
+        await parent.sync();
+      };
+      await mark();
       const folder = await fs.openDirectory(shards);
       try {
         await folder.chmod(0o700);
@@ -195,12 +295,13 @@ export function departedStore(fs: HostFs, home: string) {
           const first = [...(known?.values() ?? [])];
           const text = first.length <= checkpointLimit ? checkpoint(first) : '';
           if (corrupt.size === 0 && text !== '' && Buffer.byteLength(text) <= maxBytes) {
-            await fs.writeAtomic(path, text, 0o600);
+            await write(path, text);
             for (const place of first) checkpointKeys.add(place.key);
             await parent.sync();
+            await clean();
             return;
           }
-          await fs.writeAtomic(path, checkpoint([]), 0o600);
+          await write(path, checkpoint([]));
         }
         const dirty = new Set<string>();
         const observations = new Map<string, Map<string, IndexedPlace>>();
@@ -209,12 +310,22 @@ export function departedStore(fs: HostFs, home: string) {
           if (observationsOnly || corrupt.has(name)) {
             // Preserve new sightings beside unknown history, including across a later trusted shard repair.
             if (place !== undefined) {
-              let page = observations.get(name);
+              let page = sideRows.get(name);
               if (page === undefined) {
                 page = new Map();
-                observations.set(name, page);
+                sideRows.set(name, page);
               }
-              page.set(key, place);
+              const before = page.get(key);
+              page.set(
+                key,
+                before === undefined
+                  ? place
+                  : {
+                      ...before,
+                      birthNs: before.birthNs && before.birthNs === place.birthNs ? before.birthNs : 0n,
+                    },
+              );
+              observations.set(name, page);
             }
             continue;
           }
@@ -231,20 +342,25 @@ export function departedStore(fs: HostFs, home: string) {
           const page = pages.get(name);
           if (page === undefined) throw new Error();
           if (page.size === 0) {
+            await mark();
             await fs.unlink(join(shards, name)).catch((error: unknown) => {
               if ((error as { code?: string }).code !== 'ENOENT') throw error;
             });
             pages.delete(name);
           } else {
-            await fs.writeAtomic(join(shards, name), shardText(page), 0o600);
+            await write(join(shards, name), shardText(page));
           }
         }
         for (const [name, page] of observations) {
-          const side = `${name.slice(0, -5)}.seen-${crypto.randomUUID().replaceAll('-', '')}.json`;
-          await fs.writeAtomic(join(shards, side), shardText(page), 0o600);
+          const text = shardText(page);
+          if (sideSaved.get(name) === text) continue;
+          const side = `${name.slice(0, -5)}.seen-${epoch}.json`;
+          await write(join(shards, side), text);
         }
         await folder.sync();
         await parent.sync();
+        await clean();
+        for (const [name, page] of observations) sideSaved.set(name, shardText(page));
       } finally {
         await folder.close();
       }
@@ -286,7 +402,12 @@ export function departedStore(fs: HostFs, home: string) {
     }
     witnesses.set(place.key, file);
   };
-  const failure = (): Error => Object.assign(new Error(DEPARTED_FAILURE), { code: 'FENCE_DEPARTED' });
+  const failure = (error: unknown): Error =>
+    error instanceof Error && ['FENCE_DIRTY', 'FENCE_MARKER'].includes((error as { code?: string }).code ?? '')
+      ? error
+      : Object.assign(new Error(pending.size > 0 && !marked ? MARKER_FAILURE : DEPARTED_FAILURE), {
+          code: pending.size > 0 && !marked ? 'FENCE_MARKER' : 'FENCE_DEPARTED',
+        });
   const store = {
     /** Only after a kernel deletion of this exact, last-linked object; an absent old path is never proof. */
     forget(identity: FileIdentity): Promise<void> {
@@ -301,11 +422,12 @@ export function departedStore(fs: HostFs, home: string) {
           return;
         try {
           known?.delete(key);
-          await save(new Map([[key, undefined]]));
+          pending.set(key, undefined);
+          await save(pending);
+          pending.clear();
           await release(key);
-        } catch {
-          known = undefined;
-          throw failure();
+        } catch (error) {
+          throw failure(error);
         }
       });
       tail = run.catch(() => undefined);
@@ -332,11 +454,29 @@ export function departedStore(fs: HostFs, home: string) {
             await load();
           } catch (error) {
             // A failed look still saw these private objects: persist them before returning the refusal.
-            await save(new Map(places.map(place => [place.key, place])), true);
+            for (const place of places) {
+              const before = pending.get(place.key);
+              pending.set(
+                place.key,
+                before === undefined
+                  ? place
+                  : {
+                      ...before,
+                      birthNs: before.birthNs && before.birthNs === place.birthNs ? before.birthNs : 0n,
+                    },
+              );
+            }
+            if (dirtyStart || !started) throw error; // Never overwrite an existing or unreadable startup marker.
+            await save(pending, true);
+            pending.clear();
             throw error;
           }
           if (known === undefined) throw new Error();
-          const changes = new Map<string, IndexedPlace | undefined>();
+          const changes = pending;
+          for (const [key, place] of changes) {
+            if (place === undefined) known.delete(key);
+            else known.set(key, place);
+          }
           const live = new Map(places.map(place => [place.key, place]));
           for (const [key, file] of witnesses) {
             const before = known.get(key),
@@ -375,6 +515,7 @@ export function departedStore(fs: HostFs, home: string) {
             if (witnessBudget-- > 0) await witness(place);
           }
           await save(changes);
+          pending.clear();
           const departed = new Map(
             [...known].filter(([key, before]) => {
               const now = live.get(key);
@@ -391,9 +532,8 @@ export function departedStore(fs: HostFs, home: string) {
             }
           }
           return { departed, closed: new Set(closed) };
-        } catch {
-          known = undefined;
-          throw failure();
+        } catch (error) {
+          throw failure(error);
         }
       });
       tail = run.catch(() => undefined);
