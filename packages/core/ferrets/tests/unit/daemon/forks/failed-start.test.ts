@@ -53,6 +53,7 @@ test('a failed fork start whose pane cannot stop retains its cut and the live co
     }),
     start: async (...args) => await launch.start(...args),
     worktrees: () => undefined,
+    inherit: async () => undefined,
     newId: () => 'unused',
   });
 

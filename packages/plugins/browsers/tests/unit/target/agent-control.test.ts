@@ -108,7 +108,10 @@ function page() {
       return 'cleared';
     },
   };
-  const host: PageInputHost = { inputOnPage: async (_ferret, _key, work) => await work(port, 'page-1') };
+  const host: PageInputHost = {
+    isTakenOver: async () => false,
+    inputOnPage: async (_ferret, _key, work) => await work(port, 'page-1'),
+  };
   return { host, calls };
 }
 
