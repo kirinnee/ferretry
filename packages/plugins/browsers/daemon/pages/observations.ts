@@ -1,6 +1,6 @@
 import type { BrowserPageSummary } from '../../contract/wire/browser.ts';
 
-/** Page lists can finish out of order across independent page queues. Only an older observation may be missing. */
+/** Page lists can finish out of order across independent page queues. Newer observations win. */
 export class PageObservations extends Map<string, BrowserPageSummary> {
   generation = 0;
   private readonly seenAt = new Map<string, number>();
@@ -10,11 +10,15 @@ export class PageObservations extends Map<string, BrowserPageSummary> {
     this.record(pages);
   }
 
-  /** Record positive sightings, then find omissions old enough for a list that began at `before` to end them. */
+  /** A list that began at `before` may neither replace nor end a page observed since then. */
   record(pages: readonly BrowserPageSummary[], before?: number): BrowserPageSummary[] {
     const generation = ++this.generation;
     for (const page of pages) {
-      this.set(page.id, page);
+      if (before !== undefined && (this.seenAt.get(page.id) ?? 0) > before) continue;
+      // Both fresh lists and capture-withheld act replies can omit Chrome's asynchronously resolved opener.
+      // Keep known lineage for this lifetime; delete() forgets it when the page ends.
+      const openerId = page.openerId ?? this.get(page.id)?.openerId;
+      this.set(page.id, openerId === undefined ? page : { ...page, openerId });
       this.seenAt.set(page.id, generation);
     }
     if (before === undefined) return [];
