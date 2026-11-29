@@ -911,7 +911,7 @@ describe('verify: Board and Agenda are off in 5.0 (fy board exits 69), so the ca
     const result = await sb.run('verify');
     expect(result.code).toBe(1);
     expect(result.out).toMatch(
-      /cards \(Board is off in 5\.0\)\s+FAIL\s+a carried card cannot be read: C1\.json is not a card/,
+      /cards \(Board is off in 5\.0\)\s+FAIL\s+a carried card cannot be read: C1.json is not a task/,
     );
     expect(result.out).not.toContain('were kept');
   });
@@ -955,9 +955,9 @@ describe('verify: Board and Agenda are off in 5.0 (fy board exits 69), so the ca
     });
 
     test('a nonzero exit WITH a stderr line still shows that line as the detail', async () => {
-      const result = await brokenHelper('echo "C1.json is not a card" >&2; exit 1');
+      const result = await brokenHelper('echo "C1.json is not a task" >&2; exit 1');
       refused(result, await sb.notesText());
-      expect(result.out).toContain('C1.json is not a card');
+      expect(result.out).toContain('C1.json is not a task');
     });
   });
 });
@@ -969,7 +969,7 @@ describe('carriedCardIds: the carried cards, read through the Board schema', () 
     expect(await run([dir])).toEqual({ out: 'C1\n', err: '', code: 0 });
     await writeFile(join(dir, 'C2.json'), '{}');
     expect((await run([dir])).code).toBe(1);
-    expect((await run([dir])).err).toContain('C2.json is not a card');
+    expect((await run([dir])).err).toContain('C2.json is not a task');
     expect((await run([])).err).toContain('usage');
     expect((await run([join(dir, 'C1.json')])).code).toBe(1);
     await rm(dir, { recursive: true });
@@ -991,11 +991,11 @@ describe('carriedCardIds: the carried cards, read through the Board schema', () 
   test('an unreadable folder, an invalid card, and a card filed under another id all throw', async () => {
     const file = await folder({ 'x.json': {} });
     await expect(carriedCardIds(join(file, 'x.json'))).rejects.toThrow();
-    await expect(carriedCardIds(file)).rejects.toThrow(/x\.json is not a card the Board can read/);
+    await expect(carriedCardIds(file)).rejects.toThrow(/x\.json is not a task the Board can read/);
     const both = await folder({ 'C1.json': { ...card('C1'), history: [] } });
-    await expect(carriedCardIds(both)).rejects.toThrow(/C1\.json is not a card the Board can read \(history/);
+    await expect(carriedCardIds(both)).rejects.toThrow(/C1.json is not a task the Board can read \(history/);
     const filed = await folder({ 'C9.json': card('C1') });
-    await expect(carriedCardIds(filed)).rejects.toThrow('C9.json holds card C1, filed under another id');
+    await expect(carriedCardIds(filed)).rejects.toThrow('C9.json holds task C1, filed under another id');
     for (const d of [file, both, filed]) await rm(d, { recursive: true });
   });
 

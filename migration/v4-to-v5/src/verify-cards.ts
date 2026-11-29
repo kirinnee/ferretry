@@ -24,10 +24,10 @@ export async function carriedCardIds(dir: string): Promise<string[]> {
     const parsed = CardSchema.safeParse(document);
     if (!parsed.success)
       throw new Error(
-        `${name} is not a card the Board can read (${parsed.error.issues[0]?.path.join('.') || 'document'}: ${parsed.error.issues[0]?.message})`,
+        `${name} is not a task the Board can read (${parsed.error.issues[0]?.path.join('.') || 'document'}: ${parsed.error.issues[0]?.message})`,
       );
     if (`${parsed.data.id}.json` !== name)
-      throw new Error(`${name} holds card ${parsed.data.id}, filed under another id`);
+      throw new Error(`${name} holds task ${parsed.data.id}, filed under another id`);
     ids.push(parsed.data.id);
   }
   return ids.sort();
@@ -38,7 +38,7 @@ export async function run(
   argv: readonly string[],
 ): Promise<{ readonly out: string; readonly err: string; readonly code: number }> {
   try {
-    if (argv[0] === undefined) throw new Error('usage: verify-cards.ts <cards folder>');
+    if (argv[0] === undefined) throw new Error('usage: <this script> <tasks folder>');
     const ids = await carriedCardIds(argv[0]);
     return { out: ids.map(id => `${id}\n`).join(''), err: '', code: 0 };
   } catch (error) {
