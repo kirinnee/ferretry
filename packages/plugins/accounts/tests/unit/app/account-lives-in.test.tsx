@@ -200,7 +200,7 @@ describe('the deliberate Link again action in Accounts', () => {
       await click(q(mounted.container, '[data-accounts-lives-in-forget]'));
       await settle();
       expect(mounted.container.querySelectorAll('[data-accounts-lives-in-forgotten]')).toHaveLength(1);
-      expect(text(mounted.container, '[data-accounts-lives-in-forgotten]')).toContain('Forgotten: work');
+      expect(text(mounted.container, '[data-accounts-lives-in-forgotten]')).toContain(` in work`);
       expect(mounted.container.querySelector('[data-accounts-lives-in-link]')).toBeNull();
       w.as({ use: true, configure: false });
       await click(q(mounted.container, '[data-accounts-lives-in-link-again]'));
@@ -256,6 +256,74 @@ describe('the deliberate Link again action in Accounts', () => {
       expect(calls.at(-1)?.body).toEqual({ forgottenAt });
       release();
       await settle();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('should tell two forgotten sign-ins of one account in one identity apart, and restore only the one pressed', async () => {
+    const first = 'si_0000000000000001';
+    const second = 'si_0000000000000002';
+    const stamp = '2026-11-27T09:00:00.000Z';
+    const signIn = (id: string, host: string) =>
+      ({
+        id,
+        account: 'GITHUB',
+        place: { kind: 'site', domains: [host], match: [] },
+        method: { kind: 'password' },
+        createdAt: stamp,
+        updatedAt: stamp,
+      }) as never;
+    const { calls, client } = fakeClient(call =>
+      call.method === 'GET'
+        ? {
+            v: 1,
+            links: [],
+            forgotten: [
+              { signIn: first, identity: 'work', forgottenAt: stamp },
+              { signIn: second, identity: 'work', forgottenAt: stamp },
+              { signIn: 'si_0000000000000003', identity: 'work', forgottenAt: stamp },
+            ],
+          }
+        : { signIn: first, identity: 'work', linked: true },
+    );
+    const mounted = await mount(
+      <AccountLivesIn
+        account={{
+          id: 'GITHUB',
+          label: 'GitHub',
+          signIns: [first, second, 'si_0000000000000003'],
+          fields: { password: false },
+          factors: [],
+          createdAt: stamp,
+          updatedAt: stamp,
+        }}
+        client={client}
+        signIns={[signIn(first, 'github.com'), signIn(second, 'gist.github.com')]}
+      />,
+    );
+    await settle();
+    try {
+      const rows = [...mounted.container.querySelectorAll('[data-accounts-lives-in-forgotten]')];
+      expect(rows.map(row => row.querySelector('p')?.textContent)).toEqual([
+        'Forgotten: github.com in work. Future sign-ins keep this link forgotten.',
+        'Forgotten: gist.github.com in work. Future sign-ins keep this link forgotten.',
+        'Forgotten: si_0000000000000003 in work. Future sign-ins keep this link forgotten.',
+      ]);
+      const buttons = [...mounted.container.querySelectorAll<HTMLButtonElement>('[data-accounts-lives-in-link-again]')];
+      expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual([
+        'Link again: github.com to work',
+        'Link again: gist.github.com to work',
+        'Link again: si_0000000000000003 to work',
+      ]);
+      expect(buttons.map(button => button.textContent)).toEqual([
+        'Link again: github.com',
+        'Link again: gist.github.com',
+        'Link again: si_0000000000000003',
+      ]);
+      await click(must(buttons[1], 'second button'));
+      const linked = calls.filter(call => call.method !== 'GET');
+      expect(linked.map(call => call.path)).toEqual([`/v1/accounts/sign-ins/${second}/identity-links/work/link-again`]);
     } finally {
       await mounted.unmount();
     }

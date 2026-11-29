@@ -8,7 +8,7 @@
  */
 import { relativeTime } from '@ferretry/app';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
-import type { AccountSummary, ForgottenEdge, IdentityLinkRow } from '../../../contract/routes/index.ts';
+import type { AccountSummary, ForgottenEdge, IdentityLinkRow, SignInSummary } from '../../../contract/routes/index.ts';
 import { placeTitle } from '../../lib/accounts-screen.ts';
 import { failureWords } from '../../lib/sign-in-rules.ts';
 import { type AccountsClient, forgetIdentityLink, linkIdentityAgain, readIdentityLinks } from './accounts-api.ts';
@@ -31,9 +31,12 @@ type Reading =
 export function AccountLivesIn({
   account,
   client,
+  signIns = [],
 }: {
   readonly account: AccountSummary;
   readonly client: AccountsClient;
+  /** The account's sign-ins, to name the site each forgotten link restores; a sign-in not listed is named by its id. */
+  readonly signIns?: readonly SignInSummary[];
 }): ReactNode {
   const [reading, setReading] = useState<Reading>({ kind: 'reading' });
   const [forgetting, setForgetting] = useState<string | null>(null);
@@ -89,6 +92,10 @@ export function AccountLivesIn({
   };
 
   if (reading.kind === 'reading') return null;
+  const siteOf = (signIn: ForgottenEdge['signIn']): string => {
+    const known = signIns.find(each => each.id === signIn);
+    return known === undefined ? signIn : placeTitle(known.place);
+  };
   const mine = reading.kind === 'ready' ? reading.links.filter(row => row.account.id === account.id) : [];
   const held = reading.kind === 'ready' ? reading.forgotten.filter(row => account.signIns?.includes(row.signIn)) : [];
   return (
@@ -145,18 +152,19 @@ export function AccountLivesIn({
               data-accounts-lives-in-forgotten=""
             >
               <p className="m-0 min-w-0 break-words text-cell text-muted">
-                Forgotten: <code className="mono">{row.identity}</code>. Future sign-ins keep this link forgotten.
+                Forgotten: <code className="mono">{siteOf(row.signIn)}</code> in{' '}
+                <code className="mono">{row.identity}</code>. Future sign-ins keep this link forgotten.
               </p>
               <div>
                 <button
-                  aria-label={`Link ${account.label} to ${row.identity} again`}
+                  aria-label={`Link again: ${siteOf(row.signIn)} to ${row.identity}`}
                   className="kt-btn min-h-[44px]"
                   data-accounts-lives-in-link-again=""
                   disabled={forgetting !== null || linking !== null}
                   onClick={() => linkAgain(row)}
                   type="button"
                 >
-                  {linking === `${row.signIn}:${row.identity}` ? 'Linking…' : 'Link again'}
+                  {linking === `${row.signIn}:${row.identity}` ? 'Linking…' : `Link again: ${siteOf(row.signIn)}`}
                 </button>
               </div>
             </li>
