@@ -385,4 +385,27 @@ describe('Claude Code fork', () => {
     await expect(harness.fork!('src' as FerretId, { turn: 1 }, { folder: FOLDER })).rejects.toThrow();
     expect(await readFile(outside, 'utf8')).toBe(`${JSON.stringify(prompt(1))}\n`);
   });
+
+  test('a harness-written (meta) user record is no turn boundary, so a cut through turn 1 keeps it and stops before turn 2', async () => {
+    // Core Ferrets mirrors this rule when it decides which turn documents a fork keeps (forks.feature.ts, deliveredTexts):
+    // if this cut ever counts a meta record as a turn, that mirror must move with it.
+    await seed([
+      prompt(1),
+      prompt(2, {
+        uuid: 'skill-body',
+        isMeta: true,
+        message: { role: 'user', content: [{ type: 'text', text: 'body' }] },
+      }),
+      { ...answer(1), uuid: 'a1-final' },
+      prompt(3, { uuid: 'p2' }),
+      answer(2),
+    ]);
+    const harness = build();
+    await harness.fork!('src' as FerretId, { turn: 1 }, { folder: FOLDER });
+    expect((await lines(pool(`projects/${spelled(FOLDER)}/${NEW_ID}.jsonl`))).map(r => r.uuid)).toEqual([
+      'p1',
+      'skill-body',
+      'a1-final',
+    ]);
+  });
 });
