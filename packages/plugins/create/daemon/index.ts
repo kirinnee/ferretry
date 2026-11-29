@@ -75,6 +75,12 @@ export default implementDaemon(manifest, {
         generate_avatar_video: forFerret(avatar.generate_avatar_video),
         avatar_video_status: forFerret(avatar.avatar_video_status),
       },
+      subscribers: {
+        // A ferret that ends takes its rejections with it: its holds are lifted, durably, on the one money queue.
+        'ferrets.changed': async ({ ferret, state, gone }) => {
+          if (gone === true || state === 'stopped') await deps.serial(() => deps.ledger.release(ferret));
+        },
+      },
       hooks: {
         'ask.sources:create-spend': { schema: CreateSpendRefSchema, title: 'Spend on a creative tool', form: false },
       },

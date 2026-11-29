@@ -53,7 +53,7 @@ function subWorld() {
     threshold: 1_000_000,
     prompt: 'a fox',
   });
-  const call = (ferret = 'child', port: AsksApi = api()) =>
+  const call = (ferret = 'child', port: AsksApi = api(), cost = 1_200_000, request = 'abcdef0123456789') =>
     serial(() =>
       paidCall(
         {
@@ -67,8 +67,8 @@ function subWorld() {
           what: 'one picture',
           promptLabel: 'Prompt',
           ferret,
-          request: 'abcdef0123456789',
-          cost: 1_200_000,
+          request,
+          cost,
           model: 'flux-pro',
           prompt: 'a fox',
           label: 'picture',
@@ -105,7 +105,19 @@ function subWorld() {
   const lines = () => (folder.files.get(SPEND_LEDGER.path) ?? '').trim().split('\n').filter(Boolean);
   const decisions = async () => (await folder.port(manifest.data.state).records(SPEND_DECISIONS)).records;
   const learn = (ferret = 'child') => approvalFor(api(), details(ferret), ledger());
-  return { call, open, answer, asks, service, archive, lines, decisions, learn, submissions: () => submissions };
+  return {
+    call,
+    ledger,
+    open,
+    answer,
+    asks,
+    service,
+    archive,
+    lines,
+    decisions,
+    learn,
+    submissions: () => submissions,
+  };
 }
 
 test('PROBE sub-ferret: owner approval of an ask that landed on the lead board lets the child spend once', async () => {
@@ -256,3 +268,71 @@ test.each(['ferret', 'ask'] as const)(
     expect((await w.call()).ok).toBe(true);
   },
 );
+
+const OTHER = 'fedcba9876543210';
+
+/** A $1.20 call asks; the owner rejects it. */
+async function rejected() {
+  const w = subWorld();
+  expect((await w.call('child', undefined, 1_200_000)).ok).toBe(false);
+  const [ask] = await w.open();
+  await w.answer({ ferret: ask!.ferret!, id: ask!.id }, 'reject');
+  return w;
+}
+
+test('a $0.90 retry of a rejected request asks and spends nothing, across restart', async () => {
+  const w = await rejected();
+  const retry = await w.call('child', undefined, 900_000);
+  expect(!retry.ok && retry.answer.text).toContain('rejected');
+  expect(await w.open()).toHaveLength(1);
+  const again = await w.call('child', undefined, 900_000);
+  expect(again.ok).toBe(false);
+  expect(await w.open()).toHaveLength(1);
+  expect({ submissions: w.submissions(), reservations: w.lines().length }).toEqual({ submissions: 0, reservations: 0 });
+});
+
+test('a $1.10 retry of a rejected request raises exactly one ask', async () => {
+  const w = await rejected();
+  for (let i = 0; i < 3; i++) expect((await w.call('child', undefined, 1_100_000)).ok).toBe(false);
+  expect(await w.open()).toHaveLength(1);
+  expect(w.submissions()).toBe(0);
+});
+
+test('approving the fresh ask clears the hold, and the call spends once', async () => {
+  const w = await rejected();
+  await w.call('child', undefined, 900_000);
+  const [fresh] = await w.open();
+  await w.answer({ ferret: fresh!.ferret!, id: fresh!.id }, 'approve');
+  expect((await w.call('child', undefined, 900_000)).ok).toBe(true);
+  // The hold is gone: the next cheap call of the same request goes through with no ask.
+  expect((await w.call('child', undefined, 900_000)).ok).toBe(true);
+  expect({ submissions: w.submissions(), open: await w.open() }).toEqual({ submissions: 2, open: [] });
+});
+
+test('a rejected request after an approval holds again', async () => {
+  const w = await rejected();
+  await w.call('child', undefined, 900_000);
+  await w.answer(await w.open().then(([a]) => ({ ferret: a!.ferret!, id: a!.id })), 'approve');
+  expect((await w.call('child', undefined, 900_000)).ok).toBe(true);
+  await w.call('child', undefined, 1_200_000);
+  await w.answer(await w.open().then(([a]) => ({ ferret: a!.ferret!, id: a!.id })), 'reject');
+  expect((await w.call('child', undefined, 900_000)).ok).toBe(false);
+  expect(w.submissions()).toBe(1);
+});
+
+test('the ferret ending clears the hold', async () => {
+  const w = await rejected();
+  await w.call('child', undefined, 900_000);
+  await w.ledger().release('child');
+  expect((await w.call('child', undefined, 900_000)).ok).toBe(true);
+  expect(w.submissions()).toBe(1);
+});
+
+test('a different request and a sibling ferret are unaffected', async () => {
+  const w = await rejected();
+  expect((await w.call('child', undefined, 900_000, OTHER)).ok).toBe(true);
+  expect((await w.call('sibling', undefined, 900_000)).ok).toBe(true);
+  await w.ledger().release('sibling');
+  expect((await w.call('child', undefined, 900_000)).ok).toBe(false);
+  expect(w.submissions()).toBe(2);
+});

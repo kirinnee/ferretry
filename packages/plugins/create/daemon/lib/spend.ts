@@ -4,7 +4,6 @@
  * Reject by the owner); Create raises it as the `create-spend` source and reads the owner's answer back. Nothing here
  * can spend: it says go, ask or refuse, and the caller does the one thing it says.
  */
-import { createHash } from 'node:crypto';
 import {
   type AskDraft,
   type AsksApi,
@@ -25,6 +24,7 @@ import {
   type SpendTool,
   usdWords,
 } from '../../contract/index.ts';
+import { holdsAny, requestStem, standingOf, type Standing } from './spend-holds.ts';
 import { bindRecovery, readApproval, recoveryState, showRecovery } from './spend-recovery.ts';
 
 const MICRO = 1_000_000;
@@ -82,6 +82,23 @@ export class SpendLedger {
     await this.state.append(SPEND_DECISIONS, decision);
   }
 
+  /** Where one ferret's request stands: held by a rejection, or asked and not yet answered. Read from the journal. */
+  async standing(ferret: string, request: string): Promise<Standing> {
+    return standingOf([...(await this.journal())], ferret, request);
+  }
+
+  /** The ferret ended: every rejection held against it is lifted (appended once, only when it held any). */
+  async release(ferret: string): Promise<void> {
+    if (holdsAny(await this.journal(), ferret))
+      await this.remember({ ferret, entry: EntryIdSchema.parse('released'), attempt: 0, decision: 'released' });
+  }
+
+  private async journal(): Promise<readonly SpendDecision[]> {
+    const { records, unreadable } = await this.state.records(SPEND_DECISIONS);
+    if (unreadable > 0) throw new Error('the creative approval history cannot be read, so nothing may be spent');
+    return records;
+  }
+
   /** Reserves a spend BEFORE the run: money that may be billed is counted from the moment it is risked. */
   async record(entry: SpendRecord): Promise<void> {
     await this.state.append(SPEND_LEDGER, entry);
@@ -106,14 +123,18 @@ export function judgeSpend(cost: MicroUsd, facts: SpendFacts, config: ResolvedCr
       kind: 'refuse',
       sentence: `this would pass the daily limit of ${usdWords(cap)} for creative tools (${usdWords(facts.spentToday)} spent so far today, this call ${usdWords(cost)}). It resets at midnight in ${config.timeZone}; only the owner can raise the limit.`,
     };
-  const threshold = Math.round(config.limits.askAboveUsd * MICRO);
+  const threshold = askThreshold(config);
   return cost > threshold ? { kind: 'ask', threshold } : { kind: 'go' };
 }
+
+/** The price above which one call asks the owner. */
+export const askThreshold = (config: ResolvedCreateConfig): MicroUsd => Math.round(config.limits.askAboveUsd * MICRO);
 
 export type Approval =
   | { readonly kind: 'approved' }
   | { readonly kind: 'declined' }
-  | { readonly kind: 'waiting'; readonly ask: string }
+  /** `held`: the owner rejected this request earlier, so it asks again whatever the price. */
+  | { readonly kind: 'waiting'; readonly ask: string; readonly held?: true }
   | { readonly kind: 'renewed'; readonly ask: string; readonly why: ClosedWhy }
   /** A terminal decision without approval. Rejections and dismissals are never renewed. */
   | { readonly kind: 'closed'; readonly ask: string; readonly why: ClosedWhy }
@@ -139,6 +160,8 @@ export interface AskDetails {
   readonly promptLabel: string;
   /** The ferret's own words for it, shown so the owner knows what they are paying for. */
   readonly prompt: string;
+  /** The price is under the ask threshold: only a standing rejection of this request makes it ask (and then at any price). */
+  readonly below?: true;
 }
 
 const PROMPT_SHOWN = 400;
@@ -151,12 +174,11 @@ const PROMPT_SHOWN = 400;
  */
 export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: SpendLedger): Promise<Approval> {
   // Asks obligations are globally keyed by (source, entry), even across different boards.
-  const owner = createHash('sha256').update(details.ferret).digest('hex').slice(0, 16);
-  const prefix = `${details.request}-${owner}-${details.receiptSequence}-`;
+  const prefix = `${requestStem(details.ferret, details.request)}${details.receiptSequence}-`;
   const entry = EntryIdSchema.safeParse(`${prefix}${details.cost}`);
   if (!entry.success) return { kind: 'unavailable', sentence: 'the approval could not be named, so nothing was sent' };
   const shown = details.prompt.length > PROMPT_SHOWN ? `${details.prompt.slice(0, PROMPT_SHOWN - 1)}…` : details.prompt;
-  const draft: AskDraft = {
+  let draft: AskDraft = {
     source: SOURCE,
     ref: { tool: details.tool, request: details.request },
     entry: entry.data as EntryId,
@@ -237,11 +259,20 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
         decision: answer.effect === 'approve' ? 'approved' : 'declined',
       });
     }
+    // A rejection (or cancel) of this request holds at ANY price, checked before the threshold or an older approval.
+    const { held } = await ledger.standing(details.ferret, details.request);
+    if (details.below === true && !held) return { kind: 'approved' };
+    if (held)
+      draft = {
+        ...draft,
+        why: `A ferret asked again for ${details.what} at ${usdWords(details.cost)}. You rejected this same request earlier, so it asks again at any price. Nothing is spent until you approve.`,
+      };
     const current = knownAt(entry.data);
     if (current?.decision === 'declined') return { kind: 'declined' };
     if (current?.decision === 'closed') return { kind: 'closed', ask: current.ask!.id, why: current.why ?? 'unknown' };
     const covered = [...decisions.values()].some(
       record =>
+        !held &&
         record.decision === 'approved' &&
         record.ferret === details.ferret &&
         record.entry.startsWith(prefix) &&
@@ -270,7 +301,7 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
     if (now === 'unavailable') return await recover();
     if (now?.state === 'open')
       return current?.why === undefined
-        ? { kind: 'waiting', ask: raised.id }
+        ? { kind: 'waiting', ask: raised.id, ...(held ? { held: true as const } : {}) }
         : { kind: 'renewed', ask: raised.id, why: current.why };
     // The answer list and item read can race or one board read can fail. An answered item without its
     // receipt cannot authorize spending and must not be remembered as a terminal refusal.

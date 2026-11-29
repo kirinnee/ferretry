@@ -144,7 +144,7 @@ function world() {
     return {
       asks,
       open: async () => (await asks.open({ source })).map(({ ferret, id }) => ({ ferret: ferret!, id })),
-      call: (ferret = 'child') =>
+      call: (ferret = 'child', cost = 1_200_000) =>
         serial(() =>
           paidCall(
             {
@@ -159,7 +159,7 @@ function world() {
               promptLabel: 'Prompt',
               ferret,
               request: 'abcdef0123456789',
-              cost: 1_200_000,
+              cost,
               model: 'flux-pro',
               prompt: 'a fox',
               label: 'picture',
@@ -565,3 +565,47 @@ test('an interrupted recovery cancellation survives removal of its home before t
   expect(w.submissions()).toBe(0);
   expect(w.lines()).toHaveLength(0);
 });
+
+/** The first call asks on `lead`; its home is lost, so a cancel-only recovery task is raised on the new home. */
+async function waitForRecovery(w: ReturnType<typeof world>) {
+  const first = w.restart();
+  expect((await first.call()).ok).toBe(false);
+  const [original] = await first.open();
+  expect(original?.ferret).toBe('lead');
+  w.sessions.get('child')!.parent = 'other';
+  w.fail('old-board');
+  const next = w.restart();
+  const unavailable = await next.call();
+  expect(!unavailable.ok && unavailable.answer.text).toContain('could not check');
+  const [recovery] = await next.open();
+  expect(recovery?.ferret).toBe('other');
+  expect(w.lines()).toHaveLength(0);
+  return { original: original!, recovery: recovery! };
+}
+
+test.each([900_000, 1_100_000])(
+  'after core CLI Done, a retry of the same request at %d microUSD asks afresh and spends nothing, across restart',
+  async cost => {
+    const w = world();
+    const { original, recovery } = await waitForRecovery(w);
+    expect((await w.cli(['answer', `${recovery.ferret}/${recovery.id}`], { done: true })).code).toBe(0);
+    w.fail('none');
+    expect((await w.approve(original)).ok).toBe(true);
+    const retry = await w.restart().call('child', cost);
+    expect(!retry.ok && retry.answer.text).toContain('rejected');
+    const open = await w.restart().open();
+    expect(open).toHaveLength(1);
+    expect(open[0]).not.toEqual(original);
+    // The same ask again: still one, and the late approval of the cancelled original never spends.
+    expect((await w.restart().call('child', cost)).ok).toBe(false);
+    expect(await w.restart().open()).toHaveLength(1);
+    expect({ submissions: w.submissions(), reservations: w.lines().length }).toEqual({
+      submissions: 0,
+      reservations: 0,
+    });
+    // Approving the fresh ask clears the hold: exactly one submission at this price.
+    expect((await w.approve(open[0]!)).ok).toBe(true);
+    expect((await w.restart().call('child', cost)).ok).toBe(true);
+    expect(w.submissions()).toBe(1);
+  },
+);
