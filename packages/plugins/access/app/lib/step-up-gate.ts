@@ -344,7 +344,7 @@ export class StepUpGate {
     if (waiting === undefined || waiting.unnamed || waiting.actIds.size !== 1) return undefined;
     const act = [...waiting.actIds][0];
     if (act === undefined) return undefined;
-    if (stepUpSkippableAtMachine(act)) return { act };
+    if (stepUpSkippableAtMachine(act) && waiting.subjects.size === 0) return { act };
     const subject = waiting.subjects.size === 1 ? [...waiting.subjects][0] : undefined;
     return subject === undefined ? undefined : { act, subject };
   }

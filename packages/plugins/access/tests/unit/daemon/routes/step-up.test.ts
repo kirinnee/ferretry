@@ -164,6 +164,26 @@ describe('the standing-rule step-up options', () => {
 });
 
 describe('the staged-subject step-up options', () => {
+  it('S-2 carries a login change id from the options route through the ceremony into the claimed proof', async () => {
+    const world = machine();
+    const issued = await world.ask(
+      'POST /v1/step-up/options',
+      { origin: ORIGIN, act: STEP_UP_ACTS.loosenConfig, subject: 'staged-a' },
+      { device: phone },
+    );
+    should(issued.status).equal(200);
+    const granted = await world.ask(
+      'POST /v1/step-up',
+      { credentialId: 'AQIDBA', clientDataJSON: 'Y2xpZW50', authenticatorData: 'YXV0aA', signature: 'c2ln' },
+      { device: phone },
+    );
+    should(granted.status).equal(200);
+    should(world.service.claimFresh(phone, STEP_UP_ACTS.loosenConfig, 'staged-b')).be.false();
+    should(world.service.claimFresh(phone, STEP_UP_ACTS.loosenConfig)).be.false();
+    should(world.service.claimFresh(phone, STEP_UP_ACTS.loosenConfig, 'staged-a')).be.true();
+    should(world.service.claimFresh(phone, STEP_UP_ACTS.loosenConfig, 'staged-a')).be.false();
+  });
+
   const SEED_STAGE = `st_${'a'.repeat(24)}` as const;
   const PLAN_STAGE = `tps_${'a'.repeat(24)}` as const;
   const PASTE_STAGE = `prs_${'a'.repeat(24)}` as const;

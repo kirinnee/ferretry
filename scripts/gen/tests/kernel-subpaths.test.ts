@@ -4,12 +4,57 @@
  * `@ferretry/kernel/host` stays the shells' and the test host's.
  */
 import { describe, expect, test } from 'bun:test';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { type ImportEdge, areaOf, resolveSpecifier } from '../lib/imports.ts';
 import { loadWorkspace } from '../lib/workspace.ts';
 import { refusal } from '../../validate/context-imports.ts';
 
 const ws = loadWorkspace(join(import.meta.dir, '..', '..', '..'));
+
+const moveRelayImports = {
+  'tests/support/relay-machine.ts': [
+    'app/carriers/router.ts',
+    'app/adapters/browser-relay-dial.ts',
+    'tests/support/browser-network.ts',
+    'tests/support/kernel-session.ts',
+    'tests/support/rendezvous-bridge.ts',
+  ],
+  'tests/integration/relay/resume.test.ts': ['tests/support/rendezvous-bridge.ts'],
+};
+
+function relayEdge(pkg: string, from: string, target: string): ImportEdge {
+  const source = ws.byId(pkg);
+  const connections = ws.byId('connections');
+  if (source === undefined || connections === undefined) throw new Error('missing fixture package');
+  return edge(pkg, from, relative(dirname(join(source.dir, from)), join(connections.dir, target)));
+}
+
+describe('context-imports: Move relay acceptance', () => {
+  test('only the two named Move fixtures may drive the exact production carrier and rendezvous fixtures', () => {
+    for (const [from, targets] of Object.entries(moveRelayImports))
+      for (const target of targets) {
+        const imported = relayEdge('relocate', from, target);
+        expect(imported.toPkg?.id).toBe('connections');
+        expect(refusal(imported)).toBeUndefined();
+      }
+  });
+
+  test('other tests, product halves, packages and Connections private modules remain refused', () => {
+    for (const target of moveRelayImports['tests/support/relay-machine.ts'])
+      for (const [pkg, from] of [
+        ['relocate', 'tests/support/other.ts'],
+        ['relocate', 'app/relay-machine.ts'],
+        ['relocate', 'daemon/relay-machine.ts'],
+        ['accounts', 'tests/support/relay-machine.ts'],
+      ])
+        expect(refusal(relayEdge(pkg!, from!, target))).toContain(
+          'another package is reached only through its contract',
+        );
+    expect(refusal(relayEdge('relocate', 'tests/support/relay-machine.ts', 'daemon/lib/relay/link.ts'))).toContain(
+      'another package is reached only through its contract',
+    );
+  });
+});
 
 function edge(fromPackage: string, fromFile: string, specifier: string): ImportEdge {
   const fromPkg = ws.byId(fromPackage);
@@ -145,5 +190,51 @@ describe('context-imports: the app shell public API', () => {
       expect(refusal(edge('connections', 'tests/unit/app/x.test.ts', specifier))).toContain(
         "not the app shell's public API",
       );
+  });
+});
+
+describe('context-imports: Create’s real paid-approval regressions', () => {
+  test('only the named regression may reach exactly the Asks adapter and its service fixture', () => {
+    for (const target of ['daemon/adapters/asks-port.ts', 'tests/unit/daemon/routes/support.ts']) {
+      const path = '../../../../core/asks/' + target;
+      expect(refusal(edge('create', 'tests/unit/spend-renewal.test.ts', path))).toBeUndefined();
+      expect(refusal(edge('create', 'tests/unit/another.test.ts', path))).toBeDefined();
+      expect(refusal(edge('agenda', 'tests/unit/spend-renewal.test.ts', path))).toBeDefined();
+      expect(
+        refusal(
+          edge('create', 'daemon/lib/tests/unit/spend-renewal.test.ts', join(ws.root, 'packages/core/asks', target)),
+        ),
+      ).toBeDefined();
+    }
+    expect(
+      refusal(edge('create', 'tests/unit/spend-renewal.test.ts', '../../../../core/asks/daemon/index.ts')),
+    ).toBeDefined();
+    expect(
+      refusal(edge('create', 'daemon/lib/spend.ts', '../../../../core/asks/daemon/adapters/asks-port.ts')),
+    ).toBeDefined();
+  });
+
+  test('only the sub-ferret regression can wire the real lineage service', () => {
+    for (const target of [
+      'daemon/adapters/asks-port.ts',
+      'daemon/lib/agenda/index.ts',
+      'tests/unit/daemon/routes/support.ts',
+    ]) {
+      const path = '../../../../core/asks/' + target;
+      expect(refusal(edge('create', 'tests/unit/spend-subferret.test.ts', path))).toBeUndefined();
+      expect(refusal(edge('create', 'tests/unit/another.test.ts', path))).toBeDefined();
+      expect(refusal(edge('agenda', 'tests/unit/spend-subferret.test.ts', path))).toBeDefined();
+      expect(
+        refusal(
+          edge('create', 'daemon/lib/tests/unit/spend-subferret.test.ts', join(ws.root, 'packages/core/asks', target)),
+        ),
+      ).toBeDefined();
+    }
+    expect(
+      refusal(edge('create', 'tests/unit/spend-subferret.test.ts', '../../../../core/asks/daemon/index.ts')),
+    ).toBeDefined();
+    expect(
+      refusal(edge('create', 'tests/unit/spend-renewal.test.ts', '../../../../core/asks/daemon/lib/agenda/index.ts')),
+    ).toBeDefined();
   });
 });

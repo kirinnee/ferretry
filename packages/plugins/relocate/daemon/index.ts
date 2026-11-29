@@ -12,6 +12,7 @@ import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { fromBase64Url, WebCryptoCloneCrypto } from '@ferretry/std/sealing';
 import {
+  BeginRequestSchema,
   ChunkUploadSchema,
   CompleteRequestSchema,
   ExportRequestSchema,
@@ -27,7 +28,7 @@ import manifest from '../manifest.ts';
 import { kernelCheckout } from './lib/checkout.ts';
 import { kernelWorkingTree } from './lib/git-bundle.ts';
 import { Importer } from './lib/import.ts';
-import { OfferBook, OfferError } from './lib/offer.ts';
+import { HOST_HOLDER, type Holder, OfferBook, OfferError } from './lib/offer.ts';
 import { type MovedLedger, Relocation, RelocateRefused } from './lib/relocation.ts';
 
 /** The request body as JSON, or `undefined` when it is missing or is not JSON (the route then answers 400). */
@@ -53,7 +54,11 @@ export default implementDaemon(manifest, {
         const found = Object.entries(read.value?.moved ?? {}).find(([, entry]) => entry.exportId === exportId);
         if (found === undefined) return undefined;
         const [ferretId, entry] = found;
-        return { ferretId, movedTo: { daemonId: entry.daemonId, ferretId: entry.ferretId, at: entry.at } };
+        return {
+          ferretId,
+          holder: entry.holder,
+          movedTo: { daemonId: entry.daemonId, ferretId: entry.ferretId, at: entry.at },
+        };
       },
       get: async ferret => {
         const read = await kernel.state.read(MOVED_STATE);
@@ -128,6 +133,7 @@ export default implementDaemon(manifest, {
     const cancelExpiry = kernel.clock.every(milliseconds(1_000), () => {
       void relocation.expire();
       offers.expire();
+      importer.expire();
     });
     kernel.lifecycle.onStop(cancelExpiry);
 
@@ -143,6 +149,11 @@ export default implementDaemon(manifest, {
       const decision = governance.decide({ capability: CAPABILITIES.filesystem, axis: 'use' });
       if (!decision.allowed)
         throw new ApiError(403, 'this device may not read a working tree, so it may not move a ferret', 'forbidden');
+    };
+    /** Whose transfer this is: the device the SESSION proved (a relayed phone included), never a name in a body. */
+    const holderOf = (call: CallContext): Holder => {
+      const principal = call.request.principal;
+      return principal === undefined ? HOST_HOLDER : `${principal.kind}:${String(principal.holder)}`;
     };
     const param = (call: CallContext, name: string): string => {
       const raw = call.params.get(name);
@@ -184,7 +195,9 @@ export default implementDaemon(manifest, {
         mayReadTree(call);
         const body = ExportRequestSchema.safeParse(await readJson(call));
         if (!body.success) throw new ApiError(400, 'export takes the other machine’s signed offer', 'bad_request');
-        return jsonResponse(await relocation.export(param(call, 'ferretId'), body.data.offer).catch(refused));
+        return jsonResponse(
+          await relocation.export(param(call, 'ferretId'), body.data.offer, holderOf(call)).catch(refused),
+        );
       },
       'GET /v1/relocate/exports/:exportId/chunks/:index': async (call: CallContext) => {
         mayReadTree(call);
@@ -192,7 +205,10 @@ export default implementDaemon(manifest, {
         if (!Number.isSafeInteger(index) || index < 0)
           throw new ApiError(400, 'a chunk index is a whole number', 'bad_request');
         try {
-          return bytesResponse(relocation.chunk(param(call, 'exportId'), index), 'application/octet-stream');
+          return bytesResponse(
+            relocation.chunk(param(call, 'exportId'), index, holderOf(call)),
+            'application/octet-stream',
+          );
         } catch (error) {
           return refused(error);
         }
@@ -201,17 +217,42 @@ export default implementDaemon(manifest, {
         mayReadTree(call);
         const body = CompleteRequestSchema.safeParse(await readJson(call));
         if (!body.success) throw new ApiError(400, 'complete takes where the ferret went', 'bad_request');
-        return jsonResponse(await relocation.complete(param(call, 'exportId'), body.data).catch(refused));
+        return jsonResponse(
+          await relocation.complete(param(call, 'exportId'), body.data, holderOf(call)).catch(refused),
+        );
       },
       'POST /v1/relocate/offers': async (call: CallContext) => {
         mayReadTree(call);
-        return jsonResponse(await offers.open().catch(refused));
+        return jsonResponse(await offers.open(holderOf(call)).catch(refused));
       },
       'POST /v1/relocate/offers/:offerId/preflight': async (call: CallContext) => {
         mayReadTree(call);
         const body = TargetPreflightRequestSchema.safeParse(await readJson(call));
         if (!body.success) throw new ApiError(400, 'preflight takes what the ferret needs', 'bad_request');
-        return jsonResponse(await importer.preflight(param(call, 'offerId'), body.data).catch(refused));
+        return jsonResponse(await importer.preflight(param(call, 'offerId'), body.data, holderOf(call)).catch(refused));
+      },
+      'POST /v1/relocate/offers/:offerId/begin': async (call: CallContext) => {
+        mayReadTree(call);
+        const body = BeginRequestSchema.safeParse(await readJson(call));
+        if (!body.success) throw new ApiError(400, 'begin takes the header the source sealed with', 'bad_request');
+        return jsonResponse(await importer.begin(param(call, 'offerId'), body.data, holderOf(call)).catch(refused));
+      },
+      'GET /v1/relocate/offers/:offerId/chunks': async (call: CallContext) => {
+        mayReadTree(call);
+        try {
+          return jsonResponse(importer.status(param(call, 'offerId'), holderOf(call)));
+        } catch (error) {
+          return refused(error);
+        }
+      },
+      'POST /v1/relocate/offers/:offerId/cancel': async (call: CallContext) => {
+        mayReadTree(call);
+        try {
+          importer.cancel(param(call, 'offerId'), holderOf(call));
+        } catch (error) {
+          return refused(error);
+        }
+        return jsonResponse({});
       },
       'PUT /v1/relocate/offers/:offerId/chunks/:index': async (call: CallContext) => {
         mayReadTree(call);
@@ -234,7 +275,7 @@ export default implementDaemon(manifest, {
         const bytes = body.success ? fromBase64Url(body.data.chunk) : null;
         if (bytes === null) throw new ApiError(400, 'a chunk is base64url ciphertext', 'bad_request');
         try {
-          importer.receive(param(call, 'offerId'), index, bytes);
+          await importer.receive(param(call, 'offerId'), index, bytes, holderOf(call));
         } catch (error) {
           return refused(error);
         }
@@ -244,7 +285,15 @@ export default implementDaemon(manifest, {
         mayReadTree(call);
         const body = ImportRequestSchema.safeParse(await readJson(call));
         if (!body.success) throw new ApiError(400, 'import takes the header the source sealed with', 'bad_request');
-        return jsonResponse(await importer.import(param(call, 'offerId'), body.data).catch(refused));
+        return jsonResponse(await importer.import(param(call, 'offerId'), body.data, holderOf(call)).catch(refused));
+      },
+      'GET /v1/relocate/offers/:offerId/outcome': async (call: CallContext) => {
+        mayReadTree(call);
+        try {
+          return jsonResponse(importer.outcome(param(call, 'offerId'), holderOf(call)));
+        } catch (error) {
+          return refused(error);
+        }
       },
       'POST /v1/relocate/imports/:ferretId/start': async (call: CallContext) => {
         mayReadTree(call);

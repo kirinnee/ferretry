@@ -23,6 +23,7 @@ import {
   type StepUpRefusal,
   type StepUpSubjectOf,
   STEP_UP_SUBJECTS,
+  STEP_UP_ACTS,
   type StoredProofStepUpAct,
   type StoredStepUpProof,
   StoredStepUpProofSchema,
@@ -306,7 +307,7 @@ export class StepUpService {
   claimFresh(
     subject: StepUpSubject,
     act?: MachineSkippableStepUpAct,
-    bound?: undefined,
+    bound?: string,
     notAfterMs?: number,
     spentAtAdmission?: boolean,
   ): boolean;
@@ -329,7 +330,7 @@ export class StepUpService {
       subject,
       now,
       act as MachineSkippableStepUpAct | undefined,
-      undefined,
+      bound,
       notAfterMs,
       spentAtAdmission,
     );
@@ -536,6 +537,7 @@ export class StepUpService {
     caller: StepUpCaller,
     origin: string,
     act?: MachineSkippableStepUpAct,
+    bound?: string,
   ): Promise<StepUpOutcome<StepUpOptions>>;
   /**
    * Options for an act every caller must prove: the challenge, and so the proof it buys, is bound to `bound` (the one
@@ -656,7 +658,7 @@ export class StepUpService {
         ? this.deps.registry.grantBound(device, now, proved.act, proved.stage, proved.kept)
         : proved?.kind === 'bound'
           ? this.deps.registry.grantBound(device, now, proved.act, proved.bound)
-          : this.deps.registry.grant(device, now, true, proved?.act);
+          : this.deps.registry.grant(device, now, true, proved?.act, proved?.bound);
     const expiresAt = instant(until);
     return { ok: true, value: done.rotated ? { expiresAt, keyRotated: true } : { expiresAt } };
   }
@@ -886,7 +888,8 @@ type Proved =
 
 /**
  * What a `step-up` challenge may be issued for, or a refusal. An act the machine may skip, or none, takes neither a
- * binding nor a challenge. An act every caller must prove names what its proof is bound to; when its proof is STORED it
+ * binding nor a challenge, except `loosen-config` may bind its random challenge to one staged login id.
+ * An act every caller must prove names what its proof is bound to; when its proof is STORED it
  * also takes the challenge DERIVED from that body (exactly {@link CHALLENGE_BYTES}) and is bound to a well-formed stage
  * of its own kind, and otherwise takes no challenge: the daemon draws its own.
  */
@@ -896,8 +899,14 @@ function challengeStampOf(
   challenge: Uint8Array | undefined,
 ): { readonly ok: true; readonly stamp?: ChallengeStamp } | { readonly ok: false } {
   if (act === undefined || stepUpSkippableAtMachine(act)) {
-    if ((bound !== undefined && bound !== '') || challenge !== undefined) return { ok: false };
-    return act === undefined ? { ok: true } : { ok: true, stamp: { kind: 'act', act } };
+    if (
+      challenge !== undefined ||
+      (bound !== undefined && (act !== STEP_UP_ACTS.loosenConfig || bound === '' || bound.length > 256))
+    )
+      return { ok: false };
+    return act === undefined
+      ? { ok: true }
+      : { ok: true, stamp: { kind: 'act', act, ...(bound === undefined ? {} : { bound }) } };
   }
   if (bound === undefined || bound === '') return { ok: false };
   if (!stepUpKeepsProof(act))

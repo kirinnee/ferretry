@@ -116,6 +116,9 @@ async function world(options: { targetRefuses?: string; completeFails?: boolean 
         project: 'found',
         missingSecrets: [],
       };
+    if (route === 'POST /v1/relocate/offers/:offerId/begin')
+      return { have: [], of: chunks.length, endsAt: new Date(Date.now() + 600_000).toISOString() };
+    if (route === 'POST /v1/relocate/offers/:offerId/cancel') return {};
     if (route === 'PUT /v1/relocate/offers/:offerId/chunks/:index') return { index: 0 };
     if (route === 'POST /v1/relocate/offers/:offerId/import')
       return {

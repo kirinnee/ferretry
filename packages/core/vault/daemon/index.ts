@@ -293,6 +293,8 @@ export default implementDaemon(manifest, {
       },
       // A person took a page over (Browsers): a paste still waiting for the owner into it is refused now (secure-clip-1 fix1, P2-5).
       pageTakenOver: async (ferret, keys) => await inputs.service.pageTakenOver(ferret, keys),
+      // Which identity's page is on which host, told by Browsers: handed to the saved-logins provider (Accounts), if one is bound.
+      pageNoticed: async report => await inputs.noticed(report),
       scriptedOn: host => {
         inputs.scripts.scriptedOn(host);
         inputs.grants.scriptedOn?.(host);
@@ -457,6 +459,7 @@ export default implementDaemon(manifest, {
         captureCommand,
         maskCopy,
         pageTakenOver,
+        pageNoticed,
         inputOpen,
         putNew,
         ...rest
@@ -465,7 +468,7 @@ export default implementDaemon(manifest, {
         ...rest,
         ...(needer.id === SECURE_COPY_OWNER ? { captureCommand, maskCopy } : {}),
         // Browsers alone reports a takeover: the report ends waiting pastes, so no other plugin may make one.
-        ...(needer.id === 'browsers' ? { pageTakenOver } : {}),
+        ...(needer.id === 'browsers' ? { pageTakenOver, pageNoticed } : {}),
         ...(needer.id === PHONE_APPROVAL_LOOKER ? { pushNumber, observeTerminal, tainted, inputOpen } : {}),
         ...(PHONE_APPROVAL_RAISERS.includes(needer.id) ? { raisePhoneApproval } : {}),
         // LIST reach: the secrets this needer may use or mints itself. WRITE reach is narrower: only the names it MINTS, so a

@@ -93,6 +93,51 @@ function daemon(
   return { transport, client, sends };
 }
 
+for (const final of [OK, STEP_UP]) {
+  test('a newly bound demand for the same act gets one stricter confirmation, then stops', async () => {
+    const { fake, asked } = handler([true, true, true]);
+    fake.need = refusal => {
+      if (refusal.status !== 403) return undefined;
+      return {
+        kind: 'step-up',
+        actId: 'loosen-config',
+        ...(refusal.body === STEP_UP.body ? {} : { subject: 'staged-a' }),
+      };
+    };
+    const bound = json({ code: 'grant_step_up_required', subject: 'staged-a' }, 403);
+    const { client, sends } = daemon([STEP_UP, bound, final], fake);
+    await client.start();
+    const result = await client
+      .forPackage('board')
+      .call('POST /v1/board', { body: { title: 'x' } })
+      .catch(error => error);
+    expect(asked.map(entry => entry.need)).toEqual([
+      { kind: 'step-up', actId: 'loosen-config' },
+      { kind: 'step-up', actId: 'loosen-config', subject: 'staged-a' },
+    ]);
+    expect(sends().map(request => request.body)).toEqual([{ title: 'x' }, { title: 'x' }, { title: 'x' }]);
+    if (final === OK) expect(result).toEqual({ cards: [] });
+    else expect(result).toBeInstanceOf(DaemonCallError);
+  });
+}
+
+test('a refusal naming a different act does not get an escalation retry', async () => {
+  const { fake, asked } = handler([true, true]);
+  fake.need = refusal =>
+    refusal.status === 403
+      ? {
+          kind: 'step-up',
+          actId: refusal.body === STEP_UP.body ? 'loosen-config' : 'add-device',
+          subject: refusal.body === STEP_UP.body ? undefined : 'staged-a',
+        }
+      : undefined;
+  const { client, sends } = daemon([STEP_UP, FORBIDDEN, OK], fake);
+  await client.start();
+  await expect(client.forPackage('board').call('POST /v1/board')).rejects.toBeInstanceOf(DaemonCallError);
+  expect(asked).toHaveLength(1);
+  expect(sends()).toHaveLength(2);
+});
+
 describe('G105 one prompt, one retry', () => {
   test('G105 a step-up refusal asks the handler once and sends the same call again once', async () => {
     const { fake, asked } = handler([true]);

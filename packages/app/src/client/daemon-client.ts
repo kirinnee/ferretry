@@ -718,7 +718,19 @@ export class DaemonClient {
     if (quiet || unasked) return answer;
     // Today's step-up wait is NOT abortable (only the unlock is), so the step-up prompt takes no signal.
     if (!(await this.#confirm(need, origin))) return answer;
-    return await resend();
+    answer = await resend();
+    const bound = this.#need(answer);
+    // Admission may ask for the act before its handler can name the staged change. Confirm that stricter subject once.
+    if (
+      need.subject === undefined &&
+      need.actId !== undefined &&
+      bound?.kind === 'step-up' &&
+      bound.actId === need.actId &&
+      bound.subject !== undefined &&
+      (await this.#confirm(bound, origin))
+    )
+      return await resend();
+    return answer;
   }
 
   /** One request, its answer told to the grants cache under the generation it was sent in. */

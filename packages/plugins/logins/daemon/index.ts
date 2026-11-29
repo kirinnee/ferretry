@@ -363,8 +363,13 @@ export function buildLoginsDaemon() {
       const api: Omit<LoginsApi, 'authorizeFetch'> = {
         launchRefusal: async (id, harness) => {
           const file = files().get(id);
-          if (supportedKindOfKey(harness) !== undefined) return undefined;
-          if (harness !== 'opencode') {
+          const fileKind = file === undefined ? undefined : supportedKindOfKey(file.harness);
+          const copilotOnly =
+            file !== undefined &&
+            fileKind !== undefined &&
+            credentialHarnessKeys({ ...file, harness: fileKind }).includes('copilot');
+          if (supportedKindOfKey(harness) !== undefined && !copilotOnly) return undefined;
+          if (harness !== 'opencode' || copilotOnly) {
             const kind = file === undefined ? undefined : supportedKindOfKey(file.harness);
             return file !== undefined &&
               kind !== undefined &&
@@ -464,7 +469,7 @@ export function buildLoginsDaemon() {
         signOut: id => credentials.signOut(id),
         // The owner's reviewed change: made to both versions of a login with an edit held, so it never puts another
         // caller's held edit (a raised budget) into effect.
-        write: (id, patch) => config.writeAsOwner(LOGINS_CONFIG, id, { patch }),
+        write: (id, patch) => config.writeAsCaller(LOGINS_CONFIG, id, { patch }),
         // A removal that the kernel would hold is refused instead: a held removal would leave the login in effect and be
         // put through later by a path that does not ask what uses it.
         remove: id => config.remove(LOGINS_CONFIG, id, { refuseIfHeld: true }),

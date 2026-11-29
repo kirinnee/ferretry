@@ -15,6 +15,10 @@ export async function hostile(
     head: string;
     extra?: readonly { kind: BundleEntryKind; path: string; bytes: Uint8Array }[];
     needs?: Partial<Needs>;
+    /** Plaintext bytes per chunk (default: the move's own); a small one makes a bundle of several chunks. */
+    chunkBytes?: number;
+    /** `false`: seal only. The caller begins the transfer and sends the chunks itself. */
+    upload?: boolean;
   },
 ) {
   const identity = await newIdentity();
@@ -52,9 +56,18 @@ export async function hostile(
     sourceDaemonId: identity.daemonId,
     signer: bundleSigner(identity),
     parts: [length, manifest, ...entries.map(entry => entry.bytes)],
-    chunkBytes: 1024 * 1024,
+    chunkBytes: input.chunkBytes ?? 1024 * 1024,
   });
-  for (const [i, chunk] of sealed.chunks.entries()) target.importer.receive(offer.offerId, i, chunk);
+  if (input.upload !== false) {
+    await target.importer.begin(offer.offerId, { header: sealed.header, sourceDaemonId: identity.daemonId });
+    for (const [i, chunk] of sealed.chunks.entries()) await target.importer.receive(offer.offerId, i, chunk);
+  }
   const request: ImportRequest = { header: sealed.header, sourceDaemonId: identity.daemonId };
-  return { offerId: offer.offerId, request };
+  return {
+    offerId: offer.offerId,
+    request,
+    chunks: sealed.chunks,
+    header: sealed.header,
+    sourceDaemonId: identity.daemonId,
+  };
 }

@@ -4,6 +4,7 @@ import {
   type IdentityLinkProposal,
   type IdentityLinksDocument,
   MAX_IDENTITY_LINK_PROPOSALS,
+  MAX_IDENTITY_LINKS,
   type SignInId,
 } from '../../contract/routes/index.ts';
 
@@ -54,6 +55,47 @@ export function withProposal(
   return { document: { ...document, proposals: [...others, proposal] }, filed: 'pending' };
 }
 
+/** What Accounts NOTICED: sign-in `signIn` is live in `identity`, and how it came to know. */
+export interface NoticedEdge {
+  readonly signIn: SignInId;
+  readonly identity: string;
+  readonly how: Exclude<IdentityLink['how'], 'owner'>;
+}
+
+/** The order edges are known in: a round trip through the provider says more than a fill, and the owner's word most. */
+const STRENGTH: Readonly<Record<IdentityLink['how'], number>> = { filled: 0, 'provider-round-trip': 1, owner: 2 };
+
+/**
+ * Takes noticed edges into the document: pure. An edge the graph holds is seen again (its time moves up; how it is known
+ * only gets stronger, and `lastSeenSignedOut` is U7's to set, so it is kept). A new one is added; a full list drops its
+ * oldest edge that is not the owner's. A proposal for a pair that is now an edge is no longer waiting.
+ */
+export function withEdges(
+  document: IdentityLinksDocument,
+  edges: readonly NoticedEdge[],
+  at: IdentityLink['seenAt'],
+): IdentityLinksDocument {
+  let links = [...document.links];
+  for (const edge of edges) {
+    const index = links.findIndex(link => link.signIn === edge.signIn && link.identity === edge.identity);
+    const known = links[index];
+    if (known !== undefined) {
+      links[index] = { ...known, seenAt: at, how: STRENGTH[edge.how] > STRENGTH[known.how] ? edge.how : known.how };
+      continue;
+    }
+    if (links.length >= MAX_IDENTITY_LINKS) {
+      const oldest = links.filter(link => link.how !== 'owner').sort((a, b) => a.seenAt.localeCompare(b.seenAt))[0];
+      if (oldest === undefined) continue;
+      links = links.filter(link => link !== oldest);
+    }
+    links.push({ signIn: edge.signIn, identity: edge.identity, seenAt: at, how: edge.how });
+  }
+  const proposals = document.proposals.filter(
+    each => !edges.some(edge => edge.signIn === each.signIn && edge.identity === each.identity),
+  );
+  return { ...document, links, proposals };
+}
+
 export interface IdentityLinksDeps {
   readonly store: IdentityLinksStore;
   /** The sign-ins that exist (a proposal names one that does). */
@@ -71,6 +113,18 @@ export class IdentityLinks {
 
   async links(): Promise<readonly IdentityLink[]> {
     return (await this.deps.store.read()).links;
+  }
+
+  /** Records what Accounts noticed, in the same one-at-a-time order as a proposal. Nothing changed, nothing written. */
+  async record(edges: readonly NoticedEdge[]): Promise<void> {
+    if (edges.length === 0) return;
+    const run = async (): Promise<void> => {
+      const document = await this.deps.store.read();
+      await this.deps.store.write(withEdges(document, edges, this.deps.clock.now() as IdentityLink['seenAt']));
+    };
+    const next = this.#writing.then(run, run);
+    this.#writing = next.catch(() => undefined);
+    await next;
   }
 
   async propose(ask: {

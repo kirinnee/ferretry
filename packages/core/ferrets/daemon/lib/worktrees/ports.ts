@@ -1,3 +1,5 @@
+import type { GitReadMetadata } from '@ferretry/kernel/contract';
+
 /**
  * A directory a child is to be started in, held OPEN rather than named.
  *
@@ -42,6 +44,7 @@ export interface WorktreeDirectoryPinner {
 }
 
 export interface GitInvocation {
+  readonly gitMetadata?: GitReadMetadata;
   readonly signal?: AbortSignal;
   readonly args: readonly string[];
   /**

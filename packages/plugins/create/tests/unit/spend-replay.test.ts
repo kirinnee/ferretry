@@ -18,9 +18,15 @@ test('E-422 a spent approval remains spent after more than 4 MiB of subsequent l
   const filler = JSON.stringify({ format: 1, ...entry, day: '2026-11-25', request: 'fedcba9876543210' });
   folder.plant(SPEND_LEDGER, `${old}\n${`${filler}\n`.repeat(Math.ceil((4 * 1024 * 1024) / filler.length) + 10)}`);
   const ledger = () => new SpendLedger(folder.port([SPEND_LEDGER]));
-  expect(await ledger().facts(entry.day, entry.request)).toEqual({ spentToday: 2, earlierSpends: 1 });
+  expect(await ledger().facts(entry.day, entry.request)).toEqual({
+    spentToday: 2,
+    receiptSequence: 1,
+  });
   await ledger().refund(entry as never);
-  expect(await ledger().facts(entry.day, entry.request)).toEqual({ spentToday: 0, earlierSpends: 0 });
+  expect(await ledger().facts(entry.day, entry.request)).toEqual({
+    spentToday: 0,
+    receiptSequence: 1,
+  });
 });
 test('E-422 unreadable spend history cannot resurrect an approval or lower the daily sum', async () => {
   const folder = new MemoryStateFolder();

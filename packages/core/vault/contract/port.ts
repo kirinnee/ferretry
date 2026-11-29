@@ -175,6 +175,13 @@ export interface VaultApi {
    */
   pageTakenOver?(ferret: FerretId, keys: readonly string[]): Promise<void>;
   /**
+   * WHICH PAGE A BROWSER IDENTITY IS ON, told by Browsers (W-124 U6): the identity's key, the top frame's host, the hosts it
+   * passed through and whether its address moved; keys, hosts and a time, never a path, a value or a page's text. It is
+   * handed on to whichever service provides `input.saved` (Accounts), which learns which identity a sign-in lives in.
+   * Browsers alone is handed it. Additive: absent, nothing is told. Never throws: a report nobody takes is dropped.
+   */
+  pageNoticed?(report: unknown): Promise<void>;
+  /**
    * A page script is about to run, anywhere on the machine (today's `RuleSignInGrants.running`): until the returned
    * call, every page card counts as scripted. Memory only: a restart ends every script.
    */

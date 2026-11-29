@@ -346,6 +346,7 @@ class LeasedBrowser implements BrowserAutomation {
     );
   }
   navigate: BrowserAutomation['navigate'] = (pageId, url) => this.worker.navigate(pageId, url);
+  onPageClosed = (listener: (pageId: string) => void): void => this.worker.onPageClosed(listener);
   click: BrowserAutomation['click'] = (pageId, target, options) => this.worker.click(pageId, target, options);
   type: BrowserAutomation['type'] = (pageId, target, text, options) => this.worker.type(pageId, target, text, options);
   pointer: BrowserAutomation['pointer'] = (pageId, act) => this.worker.pointer(pageId, act);

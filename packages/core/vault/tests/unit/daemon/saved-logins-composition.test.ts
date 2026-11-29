@@ -112,6 +112,34 @@ const provider = (over: Partial<SavedLoginsProvider> = {}): SavedLoginsProvider 
 });
 
 describe('the composed Vault’s saved logins', () => {
+  test('should forward page landings and closes, but drop every kind-tagged Browsers or core report', async () => {
+    const told: unknown[] = [];
+    const host = await testHost({
+      plugins: [
+        vault,
+        pages(new FakeInputTarget('page', 'app')),
+        accountsProviding(provider({ noticed: async report => void told.push(report) })),
+      ],
+      fakes: { asks: new FakeAsks(), gate: new FakeGate() },
+    });
+    hosts.push(host);
+    const notice = {
+      page: 'work-pg-1',
+      identity: 'work',
+      host: 'site.test',
+      trail: ['site.test'],
+      moved: false,
+      at: '2026-11-27T09:00:00.000Z',
+    };
+    const closed = { page: notice.page, identity: notice.identity, closed: true, at: notice.at };
+    for (const api of [host.provided(VaultPort, 'browsers'), host.provided(VaultPort)]) {
+      await api.pageNoticed?.(notice);
+      await api.pageNoticed?.(closed);
+      for (const kind of ['filled', 'other', undefined])
+        await api.pageNoticed?.({ kind, account: 'ALICE', page: notice.page, host: notice.host, at: notice.at });
+    }
+    expect(told).toEqual([notice, closed, notice, closed]);
+  });
   test('should read the accounts from the provider Accounts binds, while a typed value is still delivered', async () => {
     const listed: string[] = [];
 

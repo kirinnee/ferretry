@@ -59,6 +59,42 @@ required environment. The shared Git read declarations require `GIT_OPTIONAL_LOC
 they admit the declared queries, never `git` as a whole. This is a declaration contract, not an operating-system
 sandbox. Missing, malformed or undetermined authority refuses with `PermissionError.code = pin_write_required`.
 
+Git on a READ pin gets further guards, because Git runs programs a repository's own config names. What exactly is
+switched off, and what is not:
+
+- **Content filters, by name.** Before the child starts, the kernel lists the repository's config keys with a separate
+  `git config --list --includes --name-only -z` (which runs nothing; include files and `config.worktree` are listed too;
+  `-z` makes the listing NUL-separated, so a name holding a newline or any line terminator cannot split or hide a key),
+  and switches every `filter.<name>.clean`/`smudge`/`process` driver it finds off on the command line
+  (`-c filter.<name>.clean=` …, `required=false`). Git splits `-c key=value` at the FIRST `=`, so a name is only
+  switched off when the WHOLE key is `filter.[A-Za-z0-9_.-]+.[A-Za-z0-9-]+`. The listing is judged by one total function
+  with no skip branch: **every listed key that begins `filter.` (any case, any Unicode folding) and is not fully that
+  shape refuses the call** (an empty name, an `=`, a space, a quote, a tab, a line terminator such as U+2028/U+2029,
+  a control byte, non-ASCII), as does an empty key, a listing that is not well-formed UTF-8 or does not end in its last
+  NUL, and a listing that fails, times out or is cut off. A property test over generated hostile names pins this.
+- **Submodules never recurse.** A populated submodule's own config names drivers the superproject's listing never saw,
+  and `-c` overrides do not name them. So every shipped read shape that can recurse (`status`, and relocate's
+  worktree `diff`) carries `--ignore-submodules=all`; a shape with any other value is not in the exact list and
+  refuses. A guard test pins that every `status`/`diff` shape in `WORKTREE_GIT_READS` and `MOVE_SOURCE_GIT_READS` carries
+  it. The cost is that submodule state is not reported; the worktree gateway already refuses a populated gitlink, and
+  relocate refuses any non-regular-file mode, so no shipped caller loses an answer it had.
+- **Same view of config, by construction.** The listing runs with the exact global options, environment and cwd of the
+  real call, so it sees the same system, global, repository, include, `config.worktree` and (for a linked checkout) common-dir
+  config. `GIT_CONFIG_COUNT`/`GIT_CONFIG_PARAMETERS` and every other `GIT_*` name outside the exact allowlist are refused,
+  so an environment cannot name a driver either. The `-c` list (`core.fsmonitor`, `core.hooksPath`, `diff.external`,
+  `core.pager`, …) outranks every file, and `safe.bareRepository=explicit` keeps a bare-repository-shaped folder inside
+  the pin from being discovered by search.
+- **A long-lived `start` of Git on a read pin always refuses** (no shipped caller uses one).
+- **`--git-dir` outside the pin** is admitted only as the exact `gitMetadata` pair of two live pins the SAME plugin holds:
+  the git directory itself and the common directory its `commondir` names, each checked at admission by real path and
+  device:inode. A linked checkout on a read-only imports root reads through that pair.
+
+Not switched off, and said so: `diff.<name>.textconv` and `diff.<name>.command` (covered by the exact argv shapes,
+`--no-textconv`/`--no-ext-diff`, not by this preflight); `pager.<command>` (a pager only starts when stdout is a
+terminal, and the spawned child's stdout is always a pipe); repo-local `trace2.*` targets (Git reads those from system and
+global config only). Declared GAPs: the listing-to-start window is not atomic against a concurrent writer of the same
+folder, and `config --file` can read a file outside the pin (a read, never a write).
+
 An otherwise read-only root needs two independent permissions for an explicit `pin({ write: true })`:
 the plugin's `permissions.writePins` declaration must name the root and capability, and Gate's
 `Admission.judgeRootWrite` must confirm the **current caller's** configure grant for that capability.
@@ -68,7 +104,8 @@ The route still performs its usual confirmation; this extra check rechecks curre
 spending a second confirmation. It is repeated when the write pin is used, so retaining an owner's pin cannot
 lend that authority to a later read-only caller.
 
-An authenticated ungoverned host caller is allowed. A use-only device, missing standing, an unbound or throwing
+An authenticated ungoverned host caller with request governance is allowed. Even loopback is refused when its
+standing has no governance. A use-only device, missing standing, an unbound or throwing
 judge, or undetermined live grants is refused. A job has no request standing and cannot acquire an explicit write
 pin. `HeldRoot.withWritePin` makes the same explicit request for a scoped token on the descriptor already held:
 it verifies the original folder's identity, retains that descriptor through the operation, and revokes the token
@@ -914,6 +951,13 @@ admission, one for another act, or one on a copy of the app with no live session
 could never complete an act that claims its own proof. A route that names the passkey's act (`CapabilityDemand.act`, the
 first refusal's `demand.act`: an import's `loosen-config`) gets the proof stamped for that act on the FIRST ask, and
 claims exactly that proof; a passkey proved for any other act, or for none, never confirms it.
+
+Staged login adds and environment edits that carry a secret reference also bind `loosen-config` to their immutable
+staged id (`demand.subject`, carried into the passkey options and challenge). Runtimes credential changes through
+the Logins port bind their own staged proposal id. A matching act without that subject, or with another subject,
+cannot apply them. Import and clone confirmations remain unbound. If admission first asks for the act before the
+handler can resolve its staged subject, the app permits one further confirmation for that newly named subject of
+the same act; repeated refusals and changes to the act stop the retry.
 
 **What needs one** — which an unlock satisfies by default. A **governed** caller needs a current step-up for:
 

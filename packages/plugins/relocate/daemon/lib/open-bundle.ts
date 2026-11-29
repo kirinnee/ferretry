@@ -99,6 +99,66 @@ const AT_MOST_ONE: readonly BundleEntryKind[] = [
 ];
 
 /**
+ * Everything about a bundle that its HEADER can prove, before a single chunk is trusted: it is this offer's and this
+ * machine's, it was signed by the source the person chose, and its key agrees. Returns the bundle key. Throws a sentence.
+ */
+export async function bindBundle(input: {
+  readonly crypto: CloneCrypto;
+  readonly offer: RelocateOffer;
+  readonly privateKey: PrivateKeyHandle;
+  readonly header: BundleHeader;
+  readonly ownDaemonId: string;
+  readonly sourceDaemonId: string;
+}): Promise<Uint8Array> {
+  const { crypto, offer, header } = input;
+  if (header.offerId !== offer.offerId || header.expiresAt !== offer.expiresAt)
+    throw new BundleRefused('this bundle was sealed for another offer');
+  if (header.targetDaemonId !== input.ownDaemonId || offer.daemonId !== input.ownDaemonId)
+    throw new BundleRefused('this bundle was sealed for another machine');
+  if (header.sourceDaemonId === input.ownDaemonId)
+    throw new BundleRefused('a machine cannot receive a ferret from itself');
+  if (header.bytes > RELOCATE_MAX_BUNDLE_BYTES + header.chunks * 64)
+    throw new BundleRefused('this bundle is larger than a move can be');
+  const identity = fromBase64Url(header.identityKey);
+  const signature = fromBase64UrlFixed(header.signature, ED25519_SIGNATURE_BYTES);
+  if (
+    header.sourceDaemonId !== input.sourceDaemonId ||
+    identity === null ||
+    signature === null ||
+    !(await publicKeyMatchesDaemonId(crypto, identity, input.sourceDaemonId)) ||
+    !(await crypto.verifyEd25519(identity, signature, bundleSignedBytes(header)))
+  )
+    throw new BundleRefused('the bundle was not signed by the source machine you chose');
+  const ephemeral = fromBase64UrlFixed(header.ephemeralKey, X25519_PUBLIC_KEY_BYTES);
+  const shared = ephemeral === null ? null : await crypto.deriveSharedSecret(input.privateKey, ephemeral);
+  if (shared === null) throw new BundleRefused('this bundle carries a key no machine could hold');
+  try {
+    return await crypto.deriveKey(shared, utf8Bytes(offer.offerId), BUNDLE_KEY_LABEL, AEAD_KEY_BYTES);
+  } finally {
+    shared.fill(0);
+  }
+}
+
+/** One chunk opened under the bundle key: its tag covers the whole header and its own place, so a chunk of another offer, or moved, fails. */
+export async function openChunk(
+  crypto: CloneCrypto,
+  key: Uint8Array,
+  header: BundleHeader,
+  index: number,
+  chunk: Uint8Array,
+): Promise<Uint8Array> {
+  if (chunk.length <= AEAD_NONCE_BYTES) throw new BundleRefused(`chunk ${String(index)} is missing`);
+  const opened = await crypto.open(
+    key,
+    chunk.subarray(0, AEAD_NONCE_BYTES),
+    chunkAssociatedData(header, index),
+    chunk.subarray(AEAD_NONCE_BYTES),
+  );
+  if (opened === null) throw new BundleRefused(`chunk ${String(index)} did not authenticate: nothing was written`);
+  return opened;
+}
+
+/**
  * Opens a bundle for the offer that was spent on it, and checks EVERYTHING before the caller writes anything: the header
  * is this offer's and this machine's, every chunk authenticates (the tag covers its place and the whole header), the count
  * and the size are the header's, the manifest parses, each entry has its place and its hash, no path leaves its folder,
@@ -113,45 +173,17 @@ export async function openBundle(input: {
   readonly ownDaemonId: string;
   readonly sourceDaemonId: string;
 }): Promise<OpenedBundle> {
-  const { crypto, offer, header, chunks } = input;
-  if (header.offerId !== offer.offerId || header.expiresAt !== offer.expiresAt)
-    throw new BundleRefused('this bundle was sealed for another offer');
-  if (header.targetDaemonId !== input.ownDaemonId || offer.daemonId !== input.ownDaemonId)
-    throw new BundleRefused('this bundle was sealed for another machine');
-  if (header.sourceDaemonId === input.ownDaemonId)
-    throw new BundleRefused('a machine cannot receive a ferret from itself');
-  if (header.bytes > RELOCATE_MAX_BUNDLE_BYTES + header.chunks * 64)
-    throw new BundleRefused('this bundle is larger than a move can be');
+  const { crypto, header, chunks } = input;
+  const key = await bindBundle(input);
   if (chunks.size !== header.chunks)
     throw new BundleRefused(`${String(chunks.size)} of ${String(header.chunks)} chunks arrived; upload them all`);
-  const identity = fromBase64Url(header.identityKey);
-  const signature = fromBase64UrlFixed(header.signature, ED25519_SIGNATURE_BYTES);
-  if (
-    header.sourceDaemonId !== input.sourceDaemonId ||
-    identity === null ||
-    signature === null ||
-    !(await publicKeyMatchesDaemonId(crypto, identity, input.sourceDaemonId)) ||
-    !(await crypto.verifyEd25519(identity, signature, bundleSignedBytes(header)))
-  )
-    throw new BundleRefused('the bundle was not signed by the source machine you chose');
-  const ephemeral = fromBase64UrlFixed(header.ephemeralKey, X25519_PUBLIC_KEY_BYTES);
-  const shared = ephemeral === null ? null : await crypto.deriveSharedSecret(input.privateKey, ephemeral);
-  if (shared === null) throw new BundleRefused('this bundle carries a key no machine could hold');
-  const key = await crypto.deriveKey(shared, utf8Bytes(offer.offerId), BUNDLE_KEY_LABEL, AEAD_KEY_BYTES);
 
   const plain: Uint8Array[] = [];
   let total = 0;
   for (let index = 0; index < header.chunks; index += 1) {
     const chunk = chunks.get(index);
-    if (chunk === undefined || chunk.length <= AEAD_NONCE_BYTES)
-      throw new BundleRefused(`chunk ${String(index)} is missing`);
-    const opened = await crypto.open(
-      key,
-      chunk.subarray(0, AEAD_NONCE_BYTES),
-      chunkAssociatedData(header, index),
-      chunk.subarray(AEAD_NONCE_BYTES),
-    );
-    if (opened === null) throw new BundleRefused(`chunk ${String(index)} did not authenticate: nothing was written`);
+    if (chunk === undefined) throw new BundleRefused(`chunk ${String(index)} is missing`);
+    const opened = await openChunk(crypto, key, header, index, chunk);
     plain.push(opened);
     total += opened.length;
   }

@@ -1,6 +1,6 @@
 import { afterAll, describe, it } from 'bun:test';
 import path from 'node:path';
-import { mkdir, rename, symlink } from 'node:fs/promises';
+import { mkdir, rename, symlink, writeFile } from 'node:fs/promises';
 import should from 'should';
 import type { ProjectRepository, RepoWorktreeListResponse } from '../../../../contract/index.ts';
 import { worktreeRouteWorld } from '../../../support/daemon/worktree-world.ts';
@@ -70,11 +70,14 @@ describe('GET /v1/worktrees/repo for a registered project', () => {
     const main = world.repository.root;
     const linked = path.join(await tempDirectory('proj-linked-checkout'), 'checkout');
     await setupGit(main, 'worktree', 'add', '-b', 'feat/linked', linked);
+    await writeFile(path.join(linked, 'untracked.txt'), 'untracked\n');
     projects.set('p2', { folder: linked, commonDirectory: path.join(main, '.git') });
     const answer = await world.call('GET /v1/worktrees/repo', { query: { project: 'p2' } });
     should(answer.status).equal(200);
     should(rows(answer)).have.length(2);
     should(branches(answer)).containEql('feat/linked');
+    const checkout = rows(answer).find(row => row.live.branch === 'feat/linked');
+    should(checkout?.live.status?.untracked).equal(true);
   });
 
   it('should still refuse a path nobody registered, however it is named', async () => {

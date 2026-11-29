@@ -28,6 +28,7 @@ import {
   PasteRuleStageIdSchema,
   SignInRuleStageIdSchema,
   STEP_UP_REQUIRED_CODE,
+  STEP_UP_ACTS,
   StepUpActSchema,
   StepUpRequiredBodySchema,
   TaskPlanStageIdSchema,
@@ -71,6 +72,8 @@ const SubjectSchema = z.union([
   SignInRuleStageIdSchema,
   PasteRuleStageIdSchema,
 ]);
+const subjectFor = (act: unknown, subject: unknown) =>
+  (act === STEP_UP_ACTS.loosenConfig ? z.string().min(1).max(256) : SubjectSchema).safeParse(subject);
 
 /** The refusal's machine code, read from a copy of its body; anything else reads as none. */
 const codeOf = (body: unknown): unknown =>
@@ -88,7 +91,12 @@ export function passkeyNeed(refusal: PasskeyRefusal): PasskeyNeed | undefined {
   const named = StepUpRequiredBodySchema.safeParse(refusal.body);
   if (named.success) {
     const { demand } = named.data;
-    return { kind: 'step-up', act: stepUpAct(demand), ...(demand.act === undefined ? {} : { actId: demand.act }) };
+    return {
+      kind: 'step-up',
+      act: stepUpAct(demand),
+      ...(demand.act === undefined ? {} : { actId: demand.act }),
+      ...(demand.subject === undefined ? {} : { subject: demand.subject }),
+    };
   }
   return codeOf(refusal.body) === STEP_UP_REQUIRED_CODE ? { kind: 'step-up' } : undefined;
 }
@@ -175,18 +183,21 @@ export function accessPasskey(ports: PasskeyPorts): PasskeyProvision {
       const connection = connectionOf(daemon);
       if (need.kind === 'unlock') return await unlockGate.require(connection, undefined, gateOrigin(origin));
       const actId = need.actId === undefined ? undefined : StepUpActSchema.safeParse(need.actId);
+      const subject = need.subject === undefined ? undefined : subjectFor(actId?.data, need.subject);
+      if (subject?.success === false) return false;
       return await stepUp.require(
         connection,
         need.act,
         gateOrigin(origin),
         actId?.success === true ? actId.data : undefined,
+        subject?.data,
       );
     },
     ask: async (daemon: PairedDaemon, request: PasskeyAsk) => {
       // A bound ask the gate cannot stamp is refused here, never asked unbound: the save would refuse it anyway.
       const actId = request.actId === undefined ? undefined : StepUpActSchema.safeParse(request.actId);
       if (actId?.success === false || (actId === undefined && request.subject !== undefined)) return false;
-      const subject = request.subject === undefined ? undefined : SubjectSchema.safeParse(request.subject);
+      const subject = request.subject === undefined ? undefined : subjectFor(actId?.data, request.subject);
       if (subject?.success === false) return false;
       return await stepUp.require(
         connectionOf(daemon),

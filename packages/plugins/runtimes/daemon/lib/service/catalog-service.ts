@@ -32,6 +32,7 @@
  * then act — restoring it only while it is certain nothing was attempted.
  */
 import type { LoginLaunchStore } from '@ferretry/plugin-logins/contract';
+import { holdsSecretReference } from '@ferretry/std/secret-reference';
 import type { AccountModel } from '../account/schema.ts';
 import { standInsNamedBy, type StoodInLogin, stoodInLoginSentence } from '../account/runtimes-model.ts';
 import { type ClaudeStatuslineCommand, skillFrontmatterKeys, skillSourceReference } from '../account/adapt.ts';
@@ -49,25 +50,25 @@ import { type MaterialiseBodies, materialiseFleet } from '../account/materialise
 import { nextDisableExpiry } from '../account/disabled.ts';
 import type { BudgetHolds } from '../account/disabled-runtime.ts';
 import { parseSettings, settingsFormatOf, type SettingsObject } from '../settings.ts';
-import {
-  type AccountChange,
-  type ApplyOutcome,
-  type AutoResumeSummary,
-  type AccountChangeOutcome,
-  type AccountChangePreview,
-  type AccountChangeView,
-  type AgentControl,
-  type CatalogFormat,
-  type CatalogRefusalCode,
-  type ComponentCatalog,
-  type LayeredProfileCatalog,
-  type MachineAuthority,
-  type MachineView,
-  type ProfileDraftRequest,
-  type ProfileDraftView,
-  type RunningSession,
-  type RuntimeCatalog,
-  type RuntimesHarnessKit,
+import type {
+  AccountChange,
+  ApplyOutcome,
+  AutoResumeSummary,
+  AccountChangeOutcome,
+  AccountChangePreview,
+  AccountChangeView,
+  AgentControl,
+  CatalogFormat,
+  CatalogRefusalCode,
+  ComponentCatalog,
+  LayeredProfileCatalog,
+  MachineAuthority,
+  MachineView,
+  ProfileDraftRequest,
+  ProfileDraftView,
+  RunningSession,
+  RuntimeCatalog,
+  RuntimesHarnessKit,
 } from '../../../contract/index.ts';
 import { cap, type CallerGovernance } from '@ferretry/core-gate/contract';
 import { ApiError } from '@ferretry/kernel/contract';
@@ -745,7 +746,11 @@ export class FleetCatalogService {
     try {
       // The act opens HERE, in the serialised section, on the change as it is now: before any work, and before the
       // current-model check, so no path runs an import outside it.
-      act = bracket?.open?.(kind);
+      const change = record.mutation;
+      const addsSecretReference =
+        (change.kind === 'credential.add' || change.kind === 'credential.env') &&
+        Object.values(change.env ?? {}).some(value => typeof value === 'string' && holdsSecretReference(value));
+      act = bracket?.open?.(kind, addsSecretReference);
       const model = await this.#assertCurrent(record);
       assertRequestLive(bracket);
       if (record.mutation.kind === 'machine.settings') {

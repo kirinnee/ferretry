@@ -1,15 +1,10 @@
-/**
- * `context-imports` (§2.1, §7.9, spine §4): a package imports another's non-contract files; a contract imports anything
- * but `zod`, `@ferretry/std`, `@ferretry/kernel/contract` and other contracts; a manifest imports anything but the
- * kernel's manifest SDK, the kernel contract and contracts. `./daemon`, `./app`, `./cli`, `./manifest` are imported
- * only by the generated registries, except Runtimes' public `@ferretry/plugin-runtimes/import-kit` (an app half may import exactly
- * that) and the build seam: the shell's `vite.config.ts` imports a plugin's
- * `app/vite-<name>.ts`. Type-only imports count: a type edge is still an edge.
- */
+/** Cross-package code meets only through contracts (type edges too), except the registries and named seams below. */
 import { dirname, resolve } from 'node:path';
 import { type Check, type Finding, runMain } from '../gen/lib/check.ts';
 import type { Area, ImportEdge } from '../gen/lib/imports.ts';
-
+import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
+import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
+import { createSpendExemption } from './create-spend-exemption.ts';
 /** The packages whose tests drive Onboarding's real setup flow (see the second exemption in `refusal`). */
 const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
   '@ferretry/plugin-claude-code',
@@ -90,9 +85,7 @@ export function refusal(edge: ImportEdge): string | undefined {
     return `the ${from} half imports its own ${to} files; halves share only the manifest and the contract`;
   }
 
-  // The app shell's public API (lead decision 10, `packages/app/README.md`): an app half imports `@ferretry/app`,
-  // `@ferretry/app/ui` and `@ferretry/app/worker`; its tests may also import the test support in `/testing`, the real-browser
-  // support in `/testing/browser` (one shared Chromium per test process) and the test router in `/testing/router` and the real Settings shell for a plugin's browser scene in `/testing/settings-shell`.
+  // App halves use public shell APIs; their tests additionally use testing, browser, router and Settings-shell support.
   if (toPkg.kind === 'shell' && toPkg.name === '@ferretry/app' && edge.specifier.startsWith('@ferretry/app')) {
     const subpath = edge.specifier.slice('@ferretry/app'.length);
     if (
@@ -271,14 +264,22 @@ export function refusal(edge: ImportEdge): string | undefined {
   )
     return undefined;
 
-  // TENTH EXEMPTION: Antigravity's one delivery test drives Terminals' REAL tmux delivery with its own screen reader.
+  const journey = 'tests/integration/daemon/identity-edges-chrome.test.ts'; // Real Browsers and Vault delivery/masking.
+  const reaches =
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-accounts' &&
+    ['@ferretry/plugin-browsers', '@ferretry/core-vault'].includes(toPkg.name);
+  if (reaches && edge.from.endsWith(journey) && (to === 'daemon' || to === 'tests')) return undefined;
+  if (createSpendExemption(edge)) return undefined; // V-B35, named in its own file
+  // Antigravity's one delivery test drives Terminals' REAL tmux delivery with its own screen reader.
   if (
     from === 'tests' &&
     edge.from.endsWith('/antigravity/tests/unit/delivery.test.ts') &&
     /\/terminals\/daemon\/(adapters|lib)\/tmux\/(pane-delivery|contracts|harness-screen)\.ts$/u.test(edge.specifier)
   )
     return undefined;
-
+  if (isMoveRelayFixtureImport(edge)) return undefined;
+  if (copilotDeliveryExemption(edge)) return undefined; // the eleventh exemption, named in its own file
   // Another package.
   switch (to) {
     case 'kernel-contract':

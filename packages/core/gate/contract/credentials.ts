@@ -114,7 +114,7 @@ export interface ClaimFreshWitness {
   (
     subject: StepUpSubject,
     act?: MachineSkippableStepUpAct,
-    bound?: undefined,
+    bound?: string,
     notAfterMs?: number,
     spentAtAdmission?: boolean,
   ): boolean;

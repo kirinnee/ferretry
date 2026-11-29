@@ -1,0 +1,12 @@
+{"id":"e1","type":"session.start","timestamp":"2026-11-28T08:00:00.000Z","data":{"sessionId":"3f2b8c1e-9a4d-4e6f-8b7a-0c1d2e3f4a5b","context":{"cwd":"/work/project"}}}
+{"id":"e2","type":"user.message","timestamp":"2026-11-28T08:00:01.000Z","data":{"content":"List the files"}}
+{"id":"e3","type":"assistant.message","timestamp":"2026-11-28T08:00:03.000Z","data":{"content":"Looking.","toolRequests":[{"toolCallId":"call_1","name":"bash","arguments":{"command":"ls"}}]}}
+{"id":"e4","type":"assistant.usage","timestamp":"2026-11-28T08:00:03.100Z","data":{"model":"claude-sonnet-5.5","inputTokens":1200,"outputTokens":40,"cacheReadTokens":900,"cacheWriteTokens":0}}
+{"id":"e5","type":"tool.execution_complete","timestamp":"2026-11-28T08:00:04.000Z","data":{"toolCallId":"call_1","toolName":"bash","success":true,"result":{"content":"a.txt\nb.txt"}}}
+{"id":"e6","type":"assistant.message_delta","timestamp":"2026-11-28T08:00:04.500Z","data":{"deltaContent":"Tw"}}
+{"id":"e7","type":"assistant.message","timestamp":"2026-11-28T08:00:05.000Z","data":{"content":"Two files: a.txt and b.txt."}}
+{"id":"e8","type":"assistant.usage","timestamp":"2026-11-28T08:00:05.100Z","data":{"model":"claude-sonnet-5.5","inputTokens":1300,"outputTokens":20}}
+{"id":"e9","type":"session.title_changed","timestamp":"2026-11-28T08:00:06.000Z","data":{"title":"List files"}}
+{"id":"e10","type":"assistant.usage","timestamp":"2026-11-28T08:00:06.100Z","data":{"model":"claude-sonnet-5.5","inputTokens":"many"}}
+not json at all
+{"id":"e11","type":"assistant.mess

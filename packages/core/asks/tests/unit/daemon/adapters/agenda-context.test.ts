@@ -32,6 +32,16 @@ describe('M3 the agenda context Asks binds from agenda.context', () => {
     expect(await of(ferrets({ has: async () => Promise.reject(new Error('x')) })).sessions.has('lead')).toBe(false);
   });
 
+  test('only a successful registry read confirms removal; an unavailable provider gives no proof', async () => {
+    expect(await of(ferrets()).sessions.missing?.('ghost')).toBe(true);
+    expect(await of(ferrets()).sessions.missing?.('lead')).toBe(false);
+    expect(await of().sessions.missing?.('lead')).toBe(false);
+    expect(await of(ferrets()).sessions.missing?.('machine-agenda')).toBe(false);
+    await expect(
+      of(ferrets({ has: async () => Promise.reject(new Error('registry offline')) })).sessions.missing?.('lead'),
+    ).rejects.toThrow('registry offline');
+  });
+
   test('subFerrets: lineage from Ferrets; unreadable lineage is said, never read as "a lead"', async () => {
     const ctx = of(ferrets());
     expect(await ctx.subFerrets.leadOf('child')).toBe('lead');

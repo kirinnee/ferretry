@@ -1,13 +1,18 @@
 import {
+  CREDIT_WINDOW_FRAMES,
   completeClientHandshake,
+  decodeCreditPayload,
   decodeDaemonHello,
   decodeFrame,
   deviceAuthMessage,
+  encodeCreditPayload,
   encodeFrame,
   encodeHandshakeMessage,
   FRAME_KINDS,
   fromBase64Url,
+  MAX_PLAINTEXT_BYTES,
   openChannel,
+  partitionTunnelBody,
   openRecord,
   sealRecord,
   SESSION_PROTOCOL_ID,
@@ -23,12 +28,22 @@ export async function deviceClient(url: string, daemon: string, device: string, 
   const codec = new WebCryptoSessionCrypto();
   const socket = new WebSocket(`${url.replace(/^http/u, 'ws')}/v1/rendezvous/${daemon}/client`);
   socket.binaryType = 'arraybuffer';
-  const inbox: Uint8Array[] = [];
+  const inbox: SessionFrame[] = [];
   let wake: (() => void) | undefined;
   let ended = false;
+  // Flow control, as the app's own session client keeps it: a sender may have at most one window of frames outstanding, and a
+  // receiver hands credit back once it owes half a window. A chunk of a move is far more than one window of frames.
+  let allowance = CREDIT_WINDOW_FRAMES as number;
+  let consumed = 0;
+  let credited = 0;
   socket.onmessage = event => {
     if (typeof event.data === 'string') return;
-    inbox.push(new Uint8Array(event.data as ArrayBuffer));
+    const decoded = decodeFrame(new Uint8Array(event.data as ArrayBuffer));
+    if (!decoded.ok) return;
+    if (decoded.frame.kind === FRAME_KINDS.credit) {
+      const granted = decodeCreditPayload(decoded.frame.payload) ?? 0;
+      allowance = Math.min(CREDIT_WINDOW_FRAMES, allowance + granted);
+    } else inbox.push(decoded.frame);
     wake?.();
   };
   socket.onclose = () => {
@@ -50,11 +65,40 @@ export async function deviceClient(url: string, daemon: string, device: string, 
         };
       });
     }
-    const bytes = inbox.shift();
-    if (bytes === undefined) throw new Error('missing frame');
-    const decoded = decodeFrame(bytes);
-    if (!decoded.ok) throw new Error(decoded.reason);
-    return decoded.frame;
+    const frame = inbox.shift();
+    if (frame === undefined) throw new Error('missing frame');
+    consumed += 1;
+    if (consumed - credited >= CREDIT_WINDOW_FRAMES / 2) {
+      socket.send(
+        new Uint8Array(
+          encodeFrame({
+            kind: FRAME_KINDS.credit,
+            sessionId: frame.sessionId,
+            sequence: 0,
+            payload: encodeCreditPayload(consumed - credited),
+          }),
+        ),
+      );
+      credited = consumed;
+    }
+    return frame;
+  };
+  const credit = async (): Promise<void> => {
+    while (allowance <= 0) {
+      if (ended) throw new Error('the synthetic device session closed');
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          wake = undefined;
+          reject(new Error('device credit timed out'));
+        }, 5000);
+        wake = () => {
+          clearTimeout(timer);
+          wake = undefined;
+          resolve();
+        };
+      });
+    }
+    allowance -= 1;
   };
   try {
     const ready = await next();
@@ -77,6 +121,7 @@ export async function deviceClient(url: string, daemon: string, device: string, 
     if (!complete.ok) throw new Error(complete.reason);
     let channel = openChannel(ready.sessionId, complete.keys, 'client');
     const send = async (record: unknown) => {
+      await credit();
       const sealed = await sealRecord(codec, channel, utf8Bytes(JSON.stringify(record)));
       if (!sealed.ok) throw new Error(sealed.reason);
       channel = sealed.state;
@@ -107,13 +152,23 @@ export async function deviceClient(url: string, daemon: string, device: string, 
     return {
       close: () => socket.close(),
       request: async (method: string, path: string, body?: unknown) => {
-        await send({
-          t: 'req',
-          id: ++sequence,
-          method,
-          path,
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        });
+        // A body bigger than one record travels as ordered parts, cut by the protocol's own rule.
+        const id = ++sequence;
+        const head = { t: 'req', id, method, path };
+        const text = body === undefined ? undefined : JSON.stringify(body);
+        const parts =
+          text === undefined
+            ? []
+            : partitionTunnelBody(
+                text,
+                MAX_PLAINTEXT_BYTES - utf8Bytes(JSON.stringify({ ...head, body: '', more: true })).byteLength - 64,
+              );
+        if (parts.length <= 1) await send({ ...head, ...(text === undefined ? {} : { body: text }) });
+        else
+          for (const [index, part] of parts.entries()) {
+            const more = index < parts.length - 1 ? { more: true } : {};
+            await send(index === 0 ? { ...head, body: part, ...more } : { t: 'req-more', id, body: part, ...more });
+          }
         const response = await receive();
         if (response.t !== 'res') throw new Error('missing request response');
         let receivedBody = response.body ?? '';

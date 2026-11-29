@@ -137,6 +137,59 @@ describe('which providers get the key-only form', () => {
 });
 
 describe('the key-only form', () => {
+  it('S-2 keeps a held login on its form and tells the person where to confirm it', async () => {
+    const added: string[] = [];
+    const view = await mountForm(
+      scripted({
+        [LIST]: loginList(),
+        [GRANTS]: OPEN,
+        [HELD]: NONE_HELD,
+        [FILE]: { name: 'ZAI_API_KEY' },
+        [STAGE]: { ...staged, saves: ['logins/claude-zai-glm.yaml'] },
+        [APPLY]: { outcome: 'held', sentences: ['names the secret ZAI_API_KEY'] },
+      }),
+      added,
+    );
+    await type(view, KEY);
+    await press(view.container.querySelector('[data-change-submit]'), 'Add');
+    await until(() => view.container.querySelector('[data-change-refusal]') !== null, 'the hold');
+    expect(added).toEqual([]);
+    expect(view.container.textContent).toContain('Waiting for your confirmation');
+    expect(view.container.textContent).toContain('Settings › Configuration files');
+    expect(view.container.textContent).toContain('fy config confirm logins/claude-zai-glm.yaml');
+    expect(view.container.textContent).not.toContain('not on this machine any more');
+    await view.unmount();
+  });
+
+  it('S-2 a declined passkey keeps the filed key and explains how to finish without entering it again', async () => {
+    const added: string[] = [];
+    let accepted = false;
+    const refusal = Object.assign(new Error('confirm with a passkey'), { status: 403, code: 'grant_step_up_required' });
+    const view = await mountForm(
+      scripted({
+        [LIST]: loginList(),
+        [GRANTS]: OPEN,
+        [HELD]: NONE_HELD,
+        [FILE]: { name: 'ZAI_API_KEY' },
+        [STAGE]: staged,
+        [APPLY]: () => (accepted ? { outcome: 'applied' } : refusal),
+      }),
+      added,
+    );
+    await type(view, KEY);
+    await press(view.container.querySelector('[data-change-submit]'), 'Add');
+    await until(() => view.container.querySelector('[data-change-refusal]') !== null, 'the confirmation guidance');
+    expect(added).toEqual([]);
+    expect(view.container.textContent).toContain('Waiting for your confirmation');
+    expect(view.container.textContent).toContain('passkey');
+    expect(view.container.textContent).toContain('Add');
+    expect(view.container.querySelector('[data-quick-key-input]')).toBeNull();
+    accepted = true;
+    await press(view.container.querySelector('[data-change-submit]'), 'Add again');
+    await until(() => added.length === 1, 'the added login');
+    await view.unmount();
+  });
+
   it('files the key in the Vault under the preset’s secret name and adds a login that only names it', async () => {
     const calls: Call[] = [];
     const added: string[] = [];
