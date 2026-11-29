@@ -267,6 +267,7 @@ describe('changeRoutes — reading a held change', () => {
     const routes = changeRoutes({
       view: () => ({
         id: 'chg1',
+        addsSecretReferences: true,
         change: {
           kind: 'login.add',
           id: 'work',

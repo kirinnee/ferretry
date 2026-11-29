@@ -9,6 +9,7 @@
  * whether the caller may ask.
  */
 import type { ConfigWriteOutcome } from '@ferretry/kernel/contract';
+import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import { z } from 'zod';
 import {
@@ -53,6 +54,7 @@ type Payload =
 
 type Held = HeldChange<{
   readonly change: LoginChange;
+  readonly addsSecretReferences: boolean;
   readonly summary: string;
   readonly consequences: readonly string[];
   readonly orphanedSecrets: readonly string[];
@@ -131,8 +133,22 @@ export class LoginChangeService {
   async stage(change: LoginChange, options: StageOptions = {}): Promise<LoginChangeView> {
     const files = this.deps.files();
     try {
-      const staged = await this.#derive(files, change, options.usersMovedFirst ?? []);
-      const held = this.#holdOf(() => this.#held.open({ revision: fingerprint(files), payload: staged }));
+      const staged = structuredClone(await this.#derive(files, change, options.usersMovedFirst ?? []));
+      const run = staged.run;
+      // Scan only the detached derived patches that #run will write, including metadata copied from presets.
+      const addsSecretReferences =
+        run.kind === 'edit' &&
+        run.edit.writes.some(write => {
+          if ('remove' in write) return false;
+          const had = new Set(secretReferencesIn(JSON.stringify(files.get(write.id)) ?? ''));
+          return secretReferencesIn(JSON.stringify(write.patch)).some(name => !had.has(name));
+        });
+      const held = this.#holdOf(() =>
+        this.#held.open({
+          revision: fingerprint(files),
+          payload: { ...staged, addsSecretReferences },
+        }),
+      );
       return this.#view(held);
     } catch (error) {
       throw asError(error);
@@ -176,7 +192,7 @@ export class LoginChangeService {
     files: ReadonlyMap<string, LoginFile>,
     change: LoginChange,
     movedFirst: readonly string[],
-  ): Promise<Held['payload']> {
+  ): Promise<Omit<Held['payload'], 'addsSecretReferences'>> {
     if (change.kind === 'login.signout') {
       const login = await this.deps.view(change.id);
       if (login === undefined) throw new LoginChangeRefusal(`no login ${change.id} exists on this machine`);
@@ -312,6 +328,7 @@ export class LoginChangeService {
       id: held.id,
       change,
       summary,
+      ...(held.payload.addsSecretReferences ? { addsSecretReferences: true as const } : {}),
       consequences,
       ...(orphanedSecrets.length === 0 ? {} : { orphanedSecrets }),
       ...(saves.length === 0 ? {} : { saves }),

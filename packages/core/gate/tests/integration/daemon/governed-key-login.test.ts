@@ -12,7 +12,7 @@ import {
   state as kernelState,
 } from '@ferretry/kernel/host';
 import type { DaemonImplementation } from '@ferretry/kernel/manifest';
-import { LOGINS_CONFIG } from '../../../../../plugins/logins/contract/index.ts';
+import { ENDPOINTS_CONFIG, LOGINS_CONFIG } from '../../../../../plugins/logins/contract/index.ts';
 import { daemonImplementations } from '../../../../kernel/src/generated/plugins.ts';
 import { FakeVault } from '../../../../vault/contract/testing/index.ts';
 import { stepUpProvider } from '../../../../../plugins/access/daemon/step-up-provider.ts';
@@ -30,6 +30,8 @@ import { FailClosedStepUps } from '../../../daemon/lib/step-up/witness.ts';
 const NOW = Date.parse('2026-11-01T12:00:00Z');
 const loginCollection = LOGINS_CONFIG;
 if (loginCollection.shape !== 'collection') throw new Error('Logins must declare a collection');
+const endpointCollection = ENDPOINTS_CONFIG;
+if (endpointCollection.shape !== 'collection') throw new Error('Endpoints must declare a collection');
 const hosts: TestHost[] = [];
 afterEach(async () => {
   for (const host of hosts.splice(0)) await host.stop();
@@ -149,6 +151,135 @@ async function stage(m: Awaited<ReturnType<typeof machine>>, body: unknown = cha
 }
 const apply = (host: TestHost, id: string) =>
   host.request('POST', `/v1/logins/changes/${id}/apply`, { ...as, body: {} });
+
+for (const via of ['logins', 'runtimes'] as const) {
+  for (const halved of [false, true]) {
+    for (const perAct of [false, true]) {
+      test(`S-2b ${via} derived preset metadata requires its exact ES256 proof (per-act ${perAct}, halves ${halved})`, async () => {
+        const m = await machine(perAct, via === 'runtimes');
+        const provider = { id: 'ollama', model: '${secret:SYNTHETIC_PROVIDER}' };
+        const endpoint = {
+          label: 'Synthetic endpoint',
+          ...(halved
+            ? { claude: {}, codex: { codexProvider: provider } }
+            : { harness: 'codex', codexProvider: provider }),
+          summary: 'Synthetic local endpoint',
+          group: 'self-hosted',
+          docs: 'https://example.invalid/synthetic',
+          verified: '2026-11-01',
+          test: { kind: 'none', reason: 'No provider calls in this test' },
+          quota: { source: 'none', note: 'Synthetic quota' },
+        };
+        const seeded = await m.files.port('logins').writeAsOwner(endpointCollection, 'synthetic', { patch: endpoint });
+        expect(seeded.kind).toBe('held');
+        if (seeded.kind === 'held') expect(await m.files.writer().confirm(seeded.id)).toBe(true);
+        const prove = await passkeyStepUp(m.access, m.subject);
+        m.confirm();
+        const body = { kind: 'login.add', id: 'derived', harness: 'codex', store: 'environment', preset: 'synthetic' };
+        const staged = await m.host.request(
+          'POST',
+          via === 'logins' ? '/v1/logins/changes' : '/v1/runtimes/proposals',
+          {
+            ...as,
+            body: via === 'logins' ? body : { change: { ...body, kind: 'credential.add' } },
+          },
+        );
+        expect([staged.status, staged.status === 200 ? '' : staged.body]).toEqual([200, '']);
+        const id = staged.json<{ id: string }>().id;
+        const land = () =>
+          m.host.request('POST', `/v1/${via}/${via === 'logins' ? 'changes' : 'proposals'}/${id}/apply`, {
+            ...as,
+            body: {},
+          });
+        const before = [...m.files.port('logins').collection(loginCollection)];
+        m.confirm();
+        expect((await land()).status).toBe(403);
+        for (const [act, subject] of [
+          [STEP_UP_ACTS.addDevice, undefined],
+          [STEP_UP_ACTS.loosenConfig, undefined],
+          [STEP_UP_ACTS.loosenConfig, 'another-staged-change'],
+        ] as const) {
+          await prove(act, subject);
+          const refused = await land();
+          expect(refused.status).toBe(403);
+          expect(refused.json()).toMatchObject({ demand: { act: 'loosen-config', subject: id } });
+          expect([...m.files.port('logins').collection(loginCollection)]).toEqual(before);
+          expect(m.files.writer().held()).toHaveLength(0);
+        }
+        // A catalogue edit after staging cannot change either the check or the held provider that lands.
+        expect(
+          (
+            await m.files.port('logins').writeAsOwner(endpointCollection, 'synthetic', {
+              patch: {
+                ...(halved
+                  ? { codex: { codexProvider: { id: 'ollama', model: 'plain-model' } } }
+                  : { codexProvider: { id: 'ollama', model: 'plain-model' } }),
+              },
+            })
+          ).kind,
+        ).toBe('written');
+        await prove(STEP_UP_ACTS.loosenConfig, id);
+        expect((await land()).status).toBe(200);
+        expect(m.files.port('logins').collection(loginCollection).get('derived')).toMatchObject({
+          ...(halved ? { codex: { codexProvider: provider } } : { codexProvider: provider }),
+        });
+        expect(m.files.writer().held()).toHaveLength(0);
+        const propose = async (kind: 'add' | 'env', fields: Record<string, unknown>) => {
+          m.confirm();
+          const change = { kind: `login.${kind}`, ...fields };
+          const response = await m.host.request(
+            'POST',
+            via === 'logins' ? '/v1/logins/changes' : '/v1/runtimes/proposals',
+            {
+              ...as,
+              body: via === 'logins' ? change : { change: { ...change, kind: `credential.${kind}` } },
+            },
+          );
+          expect([response.status, response.status === 200 ? '' : response.body]).toEqual([200, '']);
+          const stagedId = response.json<{ id: string }>().id;
+          return {
+            id: stagedId,
+            land: () =>
+              m.host.request('POST', `/v1/${via}/${via === 'logins' ? 'changes' : 'proposals'}/${stagedId}/apply`, {
+                ...as,
+                body: {},
+              }),
+          };
+        };
+        // Editing a preset login with an already-stored provider reference needs only the ordinary unlock.
+        const edit = await propose('env', { id: 'derived', env: { MODEL: 'plain-model' } });
+        m.confirm();
+        expect((await edit.land()).status).toBe(200);
+        expect(m.files.writer().held()).toHaveLength(0);
+        // An edit that adds a new name still needs the exact proof, while preserving its derived provider metadata.
+        const keyed = await propose('env', { id: 'derived', env: { MODEL: '${secret:SYNTHETIC_EDIT}' } });
+        const beforeEdit = [...m.files.port('logins').collection(loginCollection)];
+        m.confirm();
+        expect((await keyed.land()).status).toBe(403);
+        for (const [act, subject] of [
+          [STEP_UP_ACTS.addDevice, undefined],
+          [STEP_UP_ACTS.loosenConfig, undefined],
+          [STEP_UP_ACTS.loosenConfig, 'another-staged-change'],
+        ] as const) {
+          await prove(act, subject);
+          expect((await keyed.land()).status).toBe(403);
+          expect([...m.files.port('logins').collection(loginCollection)]).toEqual(beforeEdit);
+          expect(m.files.writer().held()).toHaveLength(0);
+        }
+        await prove(STEP_UP_ACTS.loosenConfig, keyed.id);
+        expect((await keyed.land()).status).toBe(200);
+        // The now reference-free preset's add and subsequent edit do not acquire an extra named-act requirement.
+        const plain = await propose('add', { ...body, id: 'plain' });
+        m.confirm();
+        expect((await plain.land()).status).toBe(200);
+        const plainEdit = await propose('env', { id: 'plain', env: { MODEL: 'plain-model' } });
+        m.confirm();
+        expect((await plainEdit.land()).status).toBe(200);
+        expect(m.files.writer().held()).toHaveLength(0);
+      });
+    }
+  }
+}
 
 for (const via of ['logins', 'runtimes'] as const) {
   for (const perAct of [false, true]) {

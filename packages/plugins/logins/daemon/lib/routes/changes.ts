@@ -7,7 +7,6 @@
  */
 import { ApiError, decodeParameter, jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
 import { openLooseningAct } from '@ferretry/core-gate/contract';
-import { holdsSecretReference } from '@ferretry/std/secret-reference';
 import { LoginChangeOutcomeSchema, LoginChangeSchema, LoginChangeViewSchema } from '../../../contract/index.ts';
 import { LoginChangeError, type LoginChangeService } from '../changes/service.ts';
 import { parseBody } from './body.ts';
@@ -48,12 +47,9 @@ export function changeRoutes(subsystem: LoginChangesSubsystem) {
     'POST /v1/logins/changes/:changeId/apply': (async call => {
       try {
         const id = changeId(call.params);
-        const { change } = subsystem.view(id);
-        // References can enter through labels and disable reasons too, not only env. Scan the immutable wire
-        // payload (including nested fields) before consuming it; an unlock or another act's proof is not this proof.
-        const act = holdsSecretReference(JSON.stringify(change))
-          ? openLooseningAct(call, 'save this login change', id)
-          : undefined;
+        const { addsSecretReferences } = subsystem.view(id);
+        // This fact comes from the held derived writes, including preset metadata, never the request's input shape.
+        const act = addsSecretReferences === true ? openLooseningAct(call, 'save this login change', id) : undefined;
         if (act !== undefined && 'refused' in act) return act.refused;
         try {
           return jsonResponse(LoginChangeOutcomeSchema.parse(await subsystem.apply(id)));
