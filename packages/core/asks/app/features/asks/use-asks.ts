@@ -21,8 +21,8 @@ export interface AsksView {
   readonly read: AsksRead;
   /** Read again; `loud` is a press the owner made, so the passkey is asked for if the daemon wants it. */
   readonly refresh: (loud: boolean) => void;
-  /** Send one answer; resolves once it landed and the list is re-read, rejects with the daemon's sentence. */
-  readonly answer: (ask: WaitingAsk, response: AgendaResponse) => Promise<void>;
+  /** Send one answer (no response: the bare Done of a task that asks nothing); resolves once it landed and the list is re-read, rejects with the daemon's sentence. */
+  readonly answer: (ask: WaitingAsk, response: AgendaResponse | undefined) => Promise<void>;
 }
 
 export function useAsks(
@@ -58,7 +58,7 @@ export function useAsks(
   }, [client, only, refresh]);
 
   const answer = useCallback(
-    async (ask: WaitingAsk, response: AgendaResponse): Promise<void> => {
+    async (ask: WaitingAsk, response: AgendaResponse | undefined): Promise<void> => {
       await answerAsk(client, ask.ferret.id, answerBody(ask.item, response));
       refresh(false);
     },

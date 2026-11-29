@@ -14,7 +14,7 @@ import { type WaitingAsk, choiceResponse, controlOf, permissionResponse, replyRe
 
 export interface AskCardProps {
   readonly ask: WaitingAsk;
-  readonly answer: (ask: WaitingAsk, response: AgendaResponse) => Promise<void>;
+  readonly answer: (ask: WaitingAsk, response: AgendaResponse | undefined) => Promise<void>;
   /** Draws the ferret's name above the question (the list across ferrets); a ferret's own chat leaves it off. */
   readonly ferretLink?: ReactNode;
 }
@@ -36,7 +36,7 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
   const headingId = useId();
   const title = agendaTitle(item);
 
-  const send = (key: string, response: AgendaResponse): void => {
+  const send = (key: string, response: AgendaResponse | undefined): void => {
     setBusy(key);
     setFailure(null);
     answer(ask, response).then(
@@ -144,13 +144,25 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
           </Button>
         </form>
       ) : null}
+      {control.kind === 'cancel' ? (
+        <Button
+          busy={busy === 'cancel'}
+          className="min-h-[44px] w-full"
+          disabled={busy !== null}
+          onClick={() => send('cancel', undefined)}
+          type="button"
+          variant="outline"
+        >
+          Cancel
+        </Button>
+      ) : null}
       {control.kind === 'elsewhere' ? (
         <p className="m-0 min-w-0 break-words text-cell leading-base text-muted">
           This kind of ask is not answered here. Answer it with{' '}
           <code>
             fy ask answer {ask.ferret.id}/{item.id}
           </code>
-          , or in Agenda.
+          .
         </p>
       ) : null}
       {failure === null ? null : (

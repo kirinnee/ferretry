@@ -21,6 +21,7 @@ export interface WaitingScreenProps {
 const PAGE = 'mx-auto flex w-full min-w-0 max-w-prose flex-col gap-4 p-4';
 
 export function WaitingScreen({ client, daemon }: WaitingScreenProps) {
+  const router = useOptionalRouter();
   const agendaOn = useAppHook(daemon, AGENDA_PROVIDES, AGENDA_PLUGIN) !== undefined;
   const home = daemon === undefined ? '' : daemonHomeHref(daemon);
   if (agendaOn)
@@ -29,7 +30,11 @@ export function WaitingScreen({ client, daemon }: WaitingScreenProps) {
         <h1 className="m-0 text-lg font-semibold text-fg">Waiting on you</h1>
         <p className="m-0 text-cell leading-base text-muted">
           Agenda is on, so your asks are listed there, not here.{' '}
-          <RouteLink className="underline" to={`${home}/agenda`}>
+          <RouteLink
+            className="underline"
+            to={`${home}/agenda`}
+            {...(router === null ? {} : { onNavigate: router.navigate })}
+          >
             Open Agenda
           </RouteLink>
         </p>

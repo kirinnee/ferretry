@@ -3688,6 +3688,39 @@ describe('Agenda state machine: a question item is never lost to a Got it (the o
     should(agendaState(answered.item ?? {})).containDeep({ state: 'resting', sub: 'waiting-on-ferret', since: THIRD });
   });
 
+  it('should keep the FIRST answer: a second human answer while it rests is refused, and answerable again once the ferret replied', () => {
+    // Arrange — the same open choice answered once (tab one)
+    const humanAnswer = (ledger: AgendaLedger, choice: string, askVersion?: number) =>
+      applyAgendaCommand(ledger, {
+        action: 'answer',
+        actor: HUMAN,
+        id: 'A1',
+        response: { kind: 'multiple-choice', choice },
+        at: THIRD,
+        ...(askVersion === undefined ? {} : { askVersion }),
+      });
+    const first = succeeded(humanAnswer(raised(AGENT, REGION).ledger, 'EU', 1));
+
+    // Act — tab two answers the same ask with the same version
+    const second = failed(humanAnswer(first.ledger, 'US', 1));
+    const unversioned = failed(humanAnswer(first.ledger, 'US'));
+
+    // Assert — refused, and the first answer stays on the item
+    should(second.error.code).equal('ask_changed');
+    should(second.error.message).match(/already answered/u);
+    should(unversioned.error.code).equal('ask_changed');
+    should(activeEntry(first.ledger).item.ownerAnswer?.response).deepEqual({ kind: 'multiple-choice', choice: 'EU' });
+    should(activeEntry(first.ledger).item.infoRequests).equal(1);
+
+    // Act — the ferret hands the item back with its reply; the owner may answer again
+    const handedBack = succeeded(editing(first.ledger, { questionAnswer: 'EU keeps the data in Frankfurt.' }));
+    const again = succeeded(humanAnswer(handedBack.ledger, 'US', 1));
+
+    // Assert — a deliberate re-answer is delivered as the second request
+    should(again.item?.ownerAnswer?.response).deepEqual({ kind: 'multiple-choice', choice: 'US' });
+    should(again.item?.infoRequests).equal(2);
+  });
+
   it('should never let Got it on an info item resolve a question item, however the two relate', () => {
     // Arrange: the question, replied to; the ferret’s answer given as a separate info item
     const asked = succeeded(replying(raised(AGENT, REGION).ledger));

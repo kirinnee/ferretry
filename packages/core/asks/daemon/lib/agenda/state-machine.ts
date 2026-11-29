@@ -1391,7 +1391,18 @@ function addressById(
     }
     // THE OWNER'S ANSWER NEVER CLOSES A FERRET'S ITEM: it rests, waiting on the ferret, until the ferret answers on it
     // (back to the owner) or marks it done. A ferret's own answer to its item (`done --choice`) still closes it.
-    if (command.actor.kind === 'human' && restsOnAnswer(target)) return restAnswered(ledger, target.item, command);
+    if (command.actor.kind === 'human' && restsOnAnswer(target)) {
+      // THE FIRST ANSWER TO AN ASK WINS: while the item rests on the owner's answer (the ferret has not replied), a second
+      // answer to it — the same ask open in two tabs, a lost response sent again — is refused, never written over the
+      // first. It is answerable again once the ferret hands it back (`parked` ends), or replaces the ask (a new version).
+      if (target.item.ownerAnswer !== undefined && target.item.parked?.reason === 'replied') {
+        return failure(
+          'ask_changed',
+          `${command.id} is already answered: your answer is with the ferret, so nothing was sent; it can be answered again once the ferret replies`,
+        );
+      }
+      return restAnswered(ledger, target.item, command);
+    }
   }
   // A structured ask may still be RESOLVED without its response: the owner can reply in words instead
   // of picking (the note carries them to the ferret), and the raising ferret closes its own item once

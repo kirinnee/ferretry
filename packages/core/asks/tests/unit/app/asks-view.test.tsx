@@ -3,7 +3,16 @@
  * tapped lands on the core route, and the ferret reads it back. With Agenda on, neither view draws a second copy.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { WithAppHooks, interact, type Mounted, mount, must, noteClientDaemon } from '@ferretry/app/testing';
+import {
+  WithAppHooks,
+  RouterProvider,
+  interact,
+  type Mounted,
+  mount,
+  must,
+  noteClientDaemon,
+} from '@ferretry/app/testing';
+import { daemonHomeHref } from '@ferretry/app';
 import { FerretAsksPanel } from '../../../app/features/asks/ferret-asks-panel.tsx';
 import { WaitingScreen } from '../../../app/features/asks/waiting-screen.tsx';
 import { CHOICE, PERMISSION, REPLY, world } from './support.ts';
@@ -300,5 +309,130 @@ describe('Waiting on you', () => {
     expect(mounted.container.querySelector('[data-waiting-on-you="agenda"]')?.textContent).toContain('Agenda is on');
     expect(mounted.container.querySelector('[data-ask]')).toBeNull();
     expect(w.calls.length).toBe(before);
+  });
+});
+
+const buttons = (root: Element): string[] =>
+  [...root.querySelectorAll('button')].map(each => each.textContent?.trim() ?? '');
+
+describe('two tabs answering the same ask', () => {
+  it('records the first answer and tells the second tab it was already answered', async () => {
+    // Arrange — the same open choice read by two tabs
+    const w = await world();
+    await w.raise('f1', CHOICE);
+    const other = await mount(
+      <WithAppHooks provided={{}}>
+        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
+      </WithAppHooks>,
+    );
+    mounted = await mount(
+      <WithAppHooks provided={{}}>
+        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
+      </WithAppHooks>,
+    );
+    await settle();
+
+    // Act — tab one answers main, tab two (still showing the ask) answers develop
+    await press(other.container, 'main');
+    await press(mounted.container, 'develop');
+
+    // Assert — the first answer stands; the loser is told, in the daemon's words
+    const answered = (await w.board('f1')).items.find(item => item.id === 'A1');
+    expect(answered?.ownerAnswer?.response).toEqual({ kind: 'multiple-choice', choice: 'main' });
+    expect(must(mounted.container.querySelector('[role="alert"]'), 'the refusal').textContent).toContain(
+      'already answered',
+    );
+    await other.unmount();
+  });
+});
+
+describe('a standing recovery task', () => {
+  const RECOVERY = {
+    source: 'daemon' as never,
+    ref: {},
+    entry: 'paid-call-blocked' as never,
+    kind: 'task' as const,
+    subject: 'Paid call blocked — mark done to cancel',
+    why: 'The paid call could not be checked. Nothing was sent or reserved.',
+    howToResolve: 'Mark this recovery ask done to cancel this exact paid call. It cannot approve spending.',
+    raisedBy: { kind: 'daemon' as const },
+    ferret: 'f1' as never,
+    blocking: true,
+  };
+
+  it('shows exactly one Cancel, and cancelling it closes the task through the core route', async () => {
+    // Arrange
+    const w = await world();
+    await w.raise('f1', CHOICE);
+    const ref = await w.half.asks.standing(RECOVERY);
+    mounted = await mount(
+      <WithAppHooks provided={{}}>
+        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
+      </WithAppHooks>,
+    );
+    await settle();
+    const card = must(mounted.container.querySelector(`[data-ask="${ref.ferret}/${ref.id}"]`), 'the recovery card');
+
+    // Assert — one Cancel, no approval, no pointer to the CLI
+    expect(buttons(card)).toEqual(['Cancel']);
+    expect(card.getAttribute('data-ask-kind')).toBe('cancel');
+    expect(card.textContent).not.toContain('fy ask answer');
+
+    // Act
+    await press(card, 'Cancel');
+
+    // Assert — a bare resolve on the existing route, and the task is closed
+    const sent = w.calls.filter(call => call.route.startsWith('POST')).at(-1)?.body as Record<string, unknown>;
+    expect(sent).toMatchObject({ action: 'resolve', id: ref.id });
+    expect(sent).not.toHaveProperty('response');
+    expect((await w.board(ref.ferret)).items.some(item => item.id === ref.id)).toBe(false);
+  });
+
+  it('says where a kind it does not answer is answered, without pointing at Agenda while it is off', async () => {
+    // Arrange — a review is answered elsewhere (the CLI), not here
+    const w = await world();
+    await w.raise('f1', {
+      ...CHOICE,
+      title: 'Review the plan',
+      subject: 'Is the migration plan good?',
+      kind: 'review',
+      ask: { kind: 'answer-review' },
+    });
+    mounted = await mount(
+      <WithAppHooks provided={{}}>
+        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
+      </WithAppHooks>,
+    );
+    await settle();
+
+    // Assert
+    const card = must(mounted.container.querySelector('[data-ask-kind="elsewhere"]'), 'an unanswerable ask');
+    expect(card.textContent).toContain('fy ask answer f1/A1');
+    expect(card.textContent).not.toContain('Agenda');
+  });
+});
+
+describe('Open Agenda', () => {
+  it('moves the browser to Agenda when Agenda is on', async () => {
+    // Arrange
+    const w = await world();
+    mounted = await mount(
+      <RouterProvider>
+        <WithAppHooks provided={AGENDA_ON}>
+          <WaitingScreen client={w.client} daemon="alpha" />
+        </WithAppHooks>
+      </RouterProvider>,
+    );
+    await settle();
+    const home = daemonHomeHref('alpha');
+
+    // Act
+    const link = must(mounted.container.querySelector('a'), 'the Open Agenda link');
+    await interact(() => link.click());
+    await settle();
+
+    // Assert
+    expect(link.textContent).toBe('Open Agenda');
+    expect(window.location.pathname).toBe(`${home}/agenda`);
   });
 });

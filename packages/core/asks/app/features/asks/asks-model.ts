@@ -13,6 +13,7 @@ import {
   type AgendaResponse,
   agendaShape,
   agendaTurn,
+  hasOpenTaskAsk,
 } from '../../../contract/index.ts';
 
 /** One ask on one ferret's board. */
@@ -26,6 +27,8 @@ type AskControl =
   | { readonly kind: 'choice'; readonly options: readonly AgendaAskOption[] }
   | { readonly kind: 'permission' }
   | { readonly kind: 'reply' }
+  /** A standing recovery task: it asks nothing and cannot approve anything, so the one thing the owner can do is cancel it. */
+  | { readonly kind: 'cancel' }
   | { readonly kind: 'elsewhere' };
 
 /** The cards an ask can carry that are answered by their own form, never by a generic answer. */
@@ -38,9 +41,20 @@ const hasOwnForm = (item: AgendaItem): boolean =>
   item.phoneApproval !== undefined ||
   item.cards !== undefined;
 
+/**
+ * A daemon's standing task that asks nothing and has no steps (a blocked paid call's recovery, V-B35b): its Done is the
+ * cancel, sent as the route's bare resolve — exactly `fy ask answer --done`. It carries no approval, so none is drawn.
+ */
+const isStandingRecovery = (item: AgendaItem): boolean =>
+  item.sourceRef?.startsWith('standing:') === true &&
+  agendaShape(item) === 'todo' &&
+  (item.steps?.length ?? 0) === 0 &&
+  !hasOpenTaskAsk(item);
+
 /** The control an ask is answered with: by its shape, and only when its stored ask fits the response that control sends. */
 export function controlOf(item: AgendaItem): AskControl {
   if (hasOwnForm(item)) return { kind: 'elsewhere' };
+  if (isStandingRecovery(item)) return { kind: 'cancel' };
   const { ask } = item;
   switch (agendaShape(item)) {
     case 'choice':
@@ -69,10 +83,10 @@ export const newestFirst = (asks: readonly WaitingAsk[]): readonly WaitingAsk[] 
   );
 
 /** The route's body for one answer. The ask's version rides along, so an answer to a question the ferret has since replaced is refused, never applied. */
-export const answerBody = (item: AgendaItem, response: AgendaResponse): AgendaActionRequest => ({
+export const answerBody = (item: AgendaItem, response: AgendaResponse | undefined): AgendaActionRequest => ({
   action: 'resolve',
   id: item.id,
-  response,
+  ...(response === undefined ? {} : { response }),
   ...(item.askVersion === undefined ? {} : { askVersion: item.askVersion }),
 });
 
