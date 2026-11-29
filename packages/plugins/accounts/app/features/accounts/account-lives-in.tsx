@@ -151,14 +151,14 @@ export function AccountLivesIn({
               className="flex min-w-0 flex-col gap-1"
               data-accounts-lives-in-forgotten=""
             >
-              <p className="m-0 min-w-0 break-words text-cell text-muted">
+              <p className="m-0 min-w-0 whitespace-normal text-cell text-muted [overflow-wrap:anywhere]">
                 Forgotten: <code className="mono">{siteOf(row.signIn)}</code> in{' '}
                 <code className="mono">{row.identity}</code>. Future sign-ins keep this link forgotten.
               </p>
               <div>
                 <button
                   aria-label={`Link again: ${siteOf(row.signIn)} to ${row.identity}`}
-                  className="kt-btn min-h-[44px]"
+                  className="kt-btn !h-auto min-h-[44px] max-w-full !whitespace-normal py-2 text-left [overflow-wrap:anywhere]"
                   data-accounts-lives-in-link-again=""
                   disabled={forgetting !== null || linking !== null}
                   onClick={() => linkAgain(row)}
