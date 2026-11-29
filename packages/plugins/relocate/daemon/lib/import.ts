@@ -8,20 +8,24 @@ import { cloneFolderName, type ProjectsApi } from '@ferretry/plugin-projects/con
 import type { GitAccountsApi } from '@ferretry/plugin-git-accounts/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type {
+  BeginRequest,
   ImportRequest,
   ImportResponse,
+  ImportOutcome,
   Needs,
   RelocateOffer,
   TargetPreflightRequest,
   TargetPreflightResponse,
+  TransferStatus,
 } from '../../contract/index.ts';
 import type { Checkout } from './checkout.ts';
 import { approvedRemote } from './remote.ts';
 import { toHex } from './hex.ts';
-import type { OfferBook } from './offer.ts';
+import { HOST_HOLDER, type Holder, type OfferBook, sameHeader } from './offer.ts';
 import { BundleRefused, type OpenedBundle, openBundle } from './open-bundle.ts';
 import { RelocateRefused } from './relocation.ts';
 import { OfferError } from './offer.ts';
+import { ImportOutcomes } from './import-outcomes.ts';
 
 /** The ferrets this machine took from another: where each came from. The one thing the target keeps. */
 interface ReceivedLedger {
@@ -95,12 +99,31 @@ const sentence = (error: unknown, fallback: string): string =>
  */
 export class Importer {
   #busy = false;
+  readonly #outcomes: ImportOutcomes;
 
-  constructor(private readonly deps: ImporterDeps) {}
+  constructor(private readonly deps: ImporterDeps) {
+    this.#outcomes = new ImportOutcomes(() => Date.parse(deps.clock.now()));
+  }
+
+  expire(): void {
+    this.#outcomes.expire();
+  }
+
+  outcome(offerId: string, holder: Holder = HOST_HOLDER): ImportOutcome {
+    const found = this.#outcomes.get(offerId, holder);
+    if (found !== undefined) return found;
+    // Unknown/spent (including after restart) is NEVER permission to import again.
+    this.#guarded(() => this.deps.offers.check(offerId, holder));
+    return { state: 'not-started' };
+  }
 
   /** What this machine can take: nothing is written and the offer is not spent. */
-  async preflight(offerId: string, request: TargetPreflightRequest): Promise<TargetPreflightResponse> {
-    this.#guarded(() => this.deps.offers.check(offerId));
+  async preflight(
+    offerId: string,
+    request: TargetPreflightRequest,
+    holder: Holder = HOST_HOLDER,
+  ): Promise<TargetPreflightResponse> {
+    this.#guarded(() => this.deps.offers.check(offerId, holder));
     const found = await this.#evaluate(request.needs, request.cloneInto);
     return {
       ok: found.refusals.length === 0,
@@ -111,19 +134,39 @@ export class Importer {
     };
   }
 
-  /** Receives one sealed chunk for the offer. It is kept in memory only. */
-  receive(offerId: string, index: number, chunk: Uint8Array): void {
-    this.#guarded(() => this.deps.offers.receive(offerId, index, chunk));
+  /** Binds the offer to the source's signed header, so each chunk is authenticated as it arrives. */
+  async begin(offerId: string, request: BeginRequest, holder: Holder = HOST_HOLDER): Promise<TransferStatus> {
+    return await this.#guardedAsync(() => this.deps.offers.begin(offerId, request, holder));
   }
 
-  async import(offerId: string, request: ImportRequest): Promise<ImportResponse> {
+  /** The good chunks this machine holds for the offer: where an interrupted carrier resumes. */
+  status(offerId: string, holder: Holder = HOST_HOLDER): TransferStatus {
+    return this.#guarded(() => this.deps.offers.status(offerId, holder));
+  }
+
+  /** Gives the transfer up: its key and ciphertext are forgotten and the offer is spent. */
+  cancel(offerId: string, holder: Holder = HOST_HOLDER): void {
+    this.#guarded(() => this.deps.offers.cancel(offerId, holder));
+  }
+
+  /** Receives one sealed chunk for the offer, authenticated on arrival. It is kept in memory only. */
+  async receive(offerId: string, index: number, chunk: Uint8Array, holder: Holder = HOST_HOLDER): Promise<void> {
+    await this.#guardedAsync(() => this.deps.offers.receive(offerId, index, chunk, holder));
+  }
+
+  async import(offerId: string, request: ImportRequest, holder: Holder = HOST_HOLDER): Promise<ImportResponse> {
     if (this.#busy) throw new RelocateRefused(409, 'another move is being received on this machine', 'import_busy');
     this.#busy = true;
     try {
-      // From here the offer is spent, whatever happens next: one offer opens one bundle.
-      const spent = this.#guarded(() => this.deps.offers.take(offerId));
-      const bundle = await this.#open(spent, request);
-      return await this.#receive(bundle, request);
+      this.#guarded(() => this.deps.offers.check(offerId, holder));
+      return await this.#outcomes.run(offerId, holder, async () => {
+        // From here the offer is spent, whatever happens next: one offer opens one bundle.
+        const spent = this.#guarded(() => this.deps.offers.take(offerId, holder));
+        if (spent.header !== undefined && !sameHeader(spent.header, request.header))
+          throw new RelocateRefused(400, 'this is not the transfer the chunks were sent for', 'bundle_refused');
+        const bundle = await this.#open(spent, request);
+        return await this.#receive(bundle, request);
+      });
     } finally {
       this.#busy = false;
     }
@@ -332,6 +375,14 @@ export class Importer {
   #guarded<T>(work: () => T): T {
     try {
       return work();
+    } catch (error) {
+      throw error instanceof OfferError ? new RelocateRefused(error.status, error.message, error.code) : error;
+    }
+  }
+
+  async #guardedAsync<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
     } catch (error) {
       throw error instanceof OfferError ? new RelocateRefused(error.status, error.message, error.code) : error;
     }

@@ -257,6 +257,26 @@ describe('reading asks through the Asks port', () => {
     expect(await half.asks.get({ ferret: '../escape', id: 'A1' as never })).toBeUndefined();
   });
 
+  it("should say why the daemon closed an ask, for every close reason, and leave the owner's own act without one", async () => {
+    // Arrange
+    const half = await world();
+    const reasons = ['answered', 'withdrawn', 'superseded', 'source-gone', 'expired', 'dismissed'] as const;
+    const refs = await Promise.all(reasons.map(async (_reason, at) => await half.asks.raise(draft(`e${at}`, 'f1'))));
+    const ownerDismissed = await half.asks.raise(draft('owner', 'f1'));
+    const open = await half.asks.raise(draft('still-open', 'f1'));
+
+    // Act
+    for (const [at, reason] of reasons.entries()) await half.asks.close(refs[at]!, reason);
+    await half.asks.ownerDismiss(ownerDismissed, 'no thanks');
+
+    // Assert
+    expect(await Promise.all(refs.map(async ref => (await half.asks.get(ref))?.closedAs))).toEqual([...reasons]);
+    const dismissed = await half.asks.get(ownerDismissed);
+    expect(dismissed?.state).toBe('closed');
+    expect(dismissed?.closedAs).toBeUndefined();
+    expect((await half.asks.get(open))?.closedAs).toBeUndefined();
+  });
+
   it('should flag an ask whose source plugin is off, and not one whose source is built in', async () => {
     // Arrange
     const spec: AskSourceSpec = { schema: z.strictObject({}), title: 'Card', form: false };

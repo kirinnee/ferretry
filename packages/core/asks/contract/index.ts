@@ -300,6 +300,8 @@ export const AskSummarySchema = z.strictObject({
   raisedBy: AskRaiserSchema,
   ferret: z.string().optional(),
   state: AskStateSchema,
+  /** Why a CLOSED ask closed, when the board kept the reason (the daemon's own closes do; an owner's own act is an answer). */
+  closedAs: CloseReasonSchema.optional(),
   raisedAt: InstantSchema,
   /** Pings the owner: today's notice flag, read by notify's buzz decision. */
   blocking: z.boolean().optional(),

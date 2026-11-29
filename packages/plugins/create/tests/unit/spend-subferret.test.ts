@@ -1,0 +1,258 @@
+import { expect, test } from 'bun:test';
+import type { AskRef, AsksApi, EntryId, SourceKey } from '@ferretry/core-asks/contract';
+import { MemoryStateFolder } from '@ferretry/kernel/testing';
+import { asksPort } from '../../../../core/asks/daemon/adapters/asks-port.ts';
+import { AgendaService } from '../../../../core/asks/daemon/lib/agenda/index.ts';
+import { FakeLedgerRepository } from '../../../../core/asks/tests/unit/daemon/routes/support.ts';
+import { CreateConfigSchema, SPEND_DECISIONS, SPEND_LEDGER } from '../../contract/index.ts';
+import manifest from '../../manifest.ts';
+import { paidCall, serialQueue } from '../../daemon/lib/paid-call.ts';
+import { approvalFor, SpendLedger } from '../../daemon/lib/spend.ts';
+
+// `child` is a sub-ferret started by `lead`; daemon asks about it land on the lead's board (its agenda home).
+function subWorld() {
+  const repos = new Map<string, FakeLedgerRepository>();
+  const repo = (f: string) => {
+    if (!repos.has(f)) repos.set(f, new FakeLedgerRepository());
+    return repos.get(f)!;
+  };
+  const service = new AgendaService(
+    { read: async f => repo(f).read(), transact: async (f, apply) => repo(f).transact(f, apply) },
+    { now: () => '2026-11-28T00:00:00Z' },
+    { has: async s => ['lead', 'child', 'sibling'].includes(s) },
+    { raised: async () => undefined },
+    undefined,
+    undefined,
+    {
+      leadOf: async s => (s === 'child' || s === 'sibling' ? 'lead' : undefined),
+      addressOf: async s => s,
+    },
+    undefined,
+    { of: async s => (s === 'child' || s === 'sibling' ? 'lead' : s) },
+  );
+  const api = () =>
+    asksPort(
+      service,
+      { ferrets: async () => ['lead', 'child', 'sibling'] },
+      () => ({ schema: { parse: (r: unknown) => r } }) as never,
+    );
+  const asks = api();
+  const folder = new MemoryStateFolder();
+  let submissions = 0;
+  const serial = serialQueue();
+  const ledger = () => new SpendLedger(folder.port(manifest.data.state));
+  const details = (ferret: string) => ({
+    tool: 'generate_image' as const,
+    what: 'one picture',
+    promptLabel: 'Prompt',
+    ferret,
+    request: 'abcdef0123456789',
+    receiptSequence: 0,
+    cost: 1_200_000,
+    model: 'flux-pro',
+    threshold: 1_000_000,
+    prompt: 'a fox',
+  });
+  const call = (ferret = 'child', port: AsksApi = api()) =>
+    serial(() =>
+      paidCall(
+        {
+          asks: port,
+          ledger: ledger(),
+          now: () => new Date('2026-11-28T00:00:00.000Z'),
+          config: () => ({ ...CreateConfigSchema.parse({}), timeZone: 'UTC' }),
+        },
+        {
+          tool: 'generate_image',
+          what: 'one picture',
+          promptLabel: 'Prompt',
+          ferret,
+          request: 'abcdef0123456789',
+          cost: 1_200_000,
+          model: 'flux-pro',
+          prompt: 'a fox',
+          label: 'picture',
+          priced: 'table',
+          provider: 'p',
+          cheaper: 'Use a cheaper model',
+          run: async () => {
+            submissions += 1;
+            return { made: true };
+          },
+        },
+      ),
+    );
+  const open = () => asks.open({ source: 'create-spend' as SourceKey });
+  const answer = (ref: AskRef, decision: 'approve' | 'reject') =>
+    service.answer(ref.ferret, ref.id, { kind: 'permission', decision }, { kind: 'human' });
+  let later = 0;
+  const archive = async () => {
+    for (let i = 0; i < 100; i++) {
+      const ref = await asks.raise({
+        source: 'daemon' as SourceKey,
+        entry: `later-${later++}` as EntryId,
+        ref: {},
+        kind: 'permission',
+        subject: 'Later ask',
+        why: 'Synthetic archival test',
+        ferret: 'child',
+        raisedBy: { kind: 'daemon' },
+      });
+      expect(ref.ferret).toBe('lead');
+      await asks.close(ref, 'expired');
+    }
+  };
+  const lines = () => (folder.files.get(SPEND_LEDGER.path) ?? '').trim().split('\n').filter(Boolean);
+  const decisions = async () => (await folder.port(manifest.data.state).records(SPEND_DECISIONS)).records;
+  const learn = (ferret = 'child') => approvalFor(api(), details(ferret), ledger());
+  return { call, open, answer, asks, service, archive, lines, decisions, learn, submissions: () => submissions };
+}
+
+test('PROBE sub-ferret: owner approval of an ask that landed on the lead board lets the child spend once', async () => {
+  const w = subWorld();
+  const first = await w.call();
+  console.log('first:', first.ok ? 'SPENT' : first.answer.text);
+  const asksOpen = await w.open();
+  console.log(
+    'open asks:',
+    asksOpen.map(a => `${a.ferret}/${a.id}`),
+  );
+  expect(asksOpen).toHaveLength(1);
+  await w.answer({ ferret: asksOpen[0]!.ferret!, id: asksOpen[0]!.id }, 'approve');
+  for (let i = 0; i < 3; i++) {
+    const r = await w.call();
+    console.log(`retry ${i}:`, r.ok ? 'SPENT' : r.answer.text);
+  }
+  expect(w.submissions()).toBe(1);
+});
+
+test.each(['approve', 'reject', 'dismiss'] as const)(
+  'r4 a landed %s stays with its requester across sibling calls, archival and restart',
+  async effect => {
+    const w = subWorld();
+    await w.call();
+    const [first] = await w.open();
+    const ref: AskRef = { ferret: first!.ferret!, id: first!.id };
+    expect(ref.ferret).toBe('lead');
+    if (effect === 'dismiss') await w.service.dismiss(ref.ferret, ref.id, { kind: 'human' });
+    else await w.answer(ref, effect);
+    expect((await w.learn()).kind).toBe(effect === 'approve' ? 'approved' : 'declined');
+    expect(await w.decisions()).toContainEqual(expect.objectContaining({ ferret: 'child', ask: ref }));
+    // The identical request from a sibling lands on the SAME board, but is a different obligation.
+    const sibling = await w.call('sibling');
+    expect(sibling.ok).toBe(false);
+    if (!sibling.ok) expect(sibling.answer.text).toContain('waiting');
+    const [second] = await w.open();
+    expect(second!.ferret).toBe('lead');
+    expect(second!.id).not.toBe(first!.id);
+    expect(second!.entry).not.toBe(first!.entry);
+    await w.archive();
+    expect(await w.asks.get(ref)).toBeUndefined();
+    await Promise.all([w.call(), w.call(), w.call()]);
+    expect(w.submissions()).toBe(effect === 'approve' ? 1 : 0);
+    expect(w.lines()).toHaveLength(effect === 'approve' ? 1 : 0);
+    // The sibling's own fresh approval still authorizes only that sibling's call.
+    await w.answer({ ferret: 'lead', id: second!.id }, 'approve');
+    expect((await w.call('sibling')).ok).toBe(true);
+    expect(w.submissions()).toBe(effect === 'approve' ? 2 : 1);
+  },
+);
+
+test.each(['before', 'after'] as const)(
+  'r4 interruption %s successor raise preserves one landed successor',
+  async when => {
+    const w = subWorld();
+    await w.call();
+    const [first] = await w.open();
+    const ref: AskRef = { ferret: 'lead', id: first!.id };
+    await w.asks.close(ref, 'expired');
+    const broken = {
+      ...w.asks,
+      raise: async (draft: Parameters<AsksApi['raise']>[0]) => {
+        if (String(draft.entry).endsWith('-r1')) {
+          if (when === 'after') await w.asks.raise(draft);
+          throw new Error('synthetic interrupted successor raise');
+        }
+        return w.asks.raise(draft);
+      },
+    };
+    expect((await w.call('child', broken)).ok).toBe(false);
+    expect((await w.decisions()).at(-1)).toMatchObject({ decision: 'pending', attempt: 1, predecessor: ref });
+    await Promise.all([w.call(), w.call(), w.call()]);
+    const [successor] = await w.open();
+    expect(await w.open()).toHaveLength(1);
+    expect(successor!.ferret).toBe('lead');
+    expect((await w.decisions()).at(-1)).toMatchObject({ attempt: 1, ask: { ferret: 'lead', id: successor!.id } });
+    expect(w.submissions()).toBe(0);
+    await w.answer({ ferret: 'lead', id: successor!.id }, 'approve');
+    await Promise.all([w.call(), w.call(), w.call()]);
+    expect(w.submissions()).toBe(1);
+    expect(w.lines()).toHaveLength(1);
+  },
+);
+
+test.each(['expired', 'approve'] as const)(
+  'r4 two archived %s generations stay on the landed board and spend once',
+  async effect => {
+    const w = subWorld();
+    await w.call();
+    const seen: string[] = [];
+    for (let generation = 0; generation < 2; generation++) {
+      const [current] = await w.open();
+      expect(current!.ferret).toBe('lead');
+      seen.push(current!.id);
+      const ref: AskRef = { ferret: 'lead', id: current!.id };
+      // Cover both unanswered expiry and a never-read approval lost to archival.
+      if (effect === 'approve') await w.answer(ref, 'approve');
+      else await w.asks.close(ref, 'expired');
+      const stale = await w.asks.answers({ source: 'create-spend' as SourceKey });
+      await w.archive();
+      expect(await w.asks.get(ref)).toBeUndefined();
+      await Promise.all([w.call(), w.call(), w.call()]);
+      const [fresh] = await w.open();
+      expect(await w.open()).toHaveLength(1);
+      expect(fresh!.ferret).toBe('lead');
+      expect(seen).not.toContain(fresh!.id);
+      await w.call('child', { ...w.asks, answers: async () => stale });
+      expect((await w.open()).map(ask => ask.id)).toEqual([fresh!.id]);
+      expect(w.submissions()).toBe(0);
+      const pending = (await w.decisions()).at(-1)!;
+      expect(pending).toMatchObject({
+        attempt: generation + 1,
+        ask: { ferret: 'lead', id: fresh!.id },
+        predecessor: ref,
+      });
+    }
+    const [last] = await w.open();
+    await w.answer({ ferret: 'lead', id: last!.id }, 'approve');
+    await Promise.all([w.call(), w.call(), w.call()]);
+    expect(w.submissions()).toBe(1);
+    expect(w.lines()).toHaveLength(1);
+  },
+);
+
+test.each(['ferret', 'ask'] as const)(
+  'r4 an answer with a different landed %s cannot authorize the child',
+  async field => {
+    const w = subWorld();
+    await w.call();
+    const [first] = await w.open();
+    await w.answer({ ferret: 'lead', id: first!.id }, 'approve');
+    const answers = await w.asks.answers({ source: 'create-spend' as SourceKey });
+    for (const effect of ['approve', 'reject'] as const) {
+      const mixed = {
+        ...w.asks,
+        answers: async () =>
+          answers.map(answer => ({
+            ...answer,
+            effect,
+            ...(field === 'ferret' ? { ferret: 'sibling' } : { ask: 'A999' as typeof answer.ask }),
+          })),
+      };
+      expect((await w.call('child', mixed)).ok).toBe(false);
+      expect(w.submissions()).toBe(0);
+      expect(await w.decisions()).toHaveLength(0);
+    }
+    expect((await w.call()).ok).toBe(true);
+  },
+);
