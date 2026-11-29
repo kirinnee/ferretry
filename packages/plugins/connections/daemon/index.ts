@@ -99,7 +99,30 @@ export function buildConnections(
     document?.relay === undefined || document.relay.length === 0
       ? [DISCOVERED_RELAY_CARRIER]
       : document.relay.map(entry => ({ kind: 'relay', ...entry }));
-  const relays = relaysOf(config);
+  /**
+   * A FILE THAT IS PRESENT BUT INVALID IS NEVER A REASON TO ASK THE HOSTED DIRECTORY (owner ruling 2026-11-29). The kernel
+   * answers `undefined` (or a last good version) for a file it cannot read, and "no relay block" means discovery — so an
+   * operator who turned the relay OFF with one typo would have come up on the hosted relay. The file's STATE is asked as
+   * well as its value: an `invalid` file means direct-only — the relay carrier off, the directory not read, and a loud
+   * sentence naming the file, each problem (with its path in the file) and the remedy — whether it was already broken at
+   * boot or broke while running (a running relay carrier is stopped). A file that is simply absent keeps discovery.
+   * A held initial edit has no accepted value, so it is direct-only too. A valid, accepted repair rebuilds the relay set.
+   */
+  const invalidSentence = (sentences: readonly string[]): string =>
+    `config/${configFile.file} is present but invalid (${sentences.length === 0 ? 'it could not be read' : sentences.slice(0, 5).join('; ')}) — the relay is OFF: this daemon is direct-only and the hosted relay directory is not asked. Fix the file (its "fy config check" report gives the line), then confirm any held repair.`;
+  const invalidNow = (): string | undefined => {
+    try {
+      const status = ctx.kernel.config.fileState(configFile);
+      if (status.state === 'invalid') return invalidSentence(status.sentences);
+      return status.state === 'held' && !status.inEffect
+        ? `config/${configFile.file} is awaiting confirmation with no accepted value — the relay is OFF: this daemon is direct-only and the hosted relay directory is not asked. Review and confirm the held file with "fy config confirm".`
+        : undefined;
+    } catch {
+      return invalidSentence([]);
+    }
+  };
+  let closed: string | undefined = invalidNow();
+  let relays = closed === undefined ? relaysOf(config) : [];
   /** Key order never decides whether two lists say the same thing. */
   const canonical = (value: unknown): string =>
     JSON.stringify(value, (_key, inner: unknown) =>
@@ -107,21 +130,34 @@ export function buildConnections(
         ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : 1)))
         : inner,
     );
-  const bootRelays = canonical(relays);
-  /**
-   * THE FILE'S STATE AT BOOT, taken once. An `invalid` file whose accepted last good version is IN EFFECT governs this
-   * boot (the kernel says that version survives a restart): `config` above is that accepted document. An `invalid` file with
-   * no accepted version in effect has no authority at all, so discovery stays off. A state that cannot be read is no authority either.
-   */
-  const bootInvalid: { readonly inEffect: boolean } | undefined = (() => {
-    try {
-      const status = ctx.kernel.config.fileState(configFile);
-      return status.state === 'invalid' ? { inEffect: status.inEffect } : undefined;
-    } catch {
-      return { inEffect: false };
-    }
-  })();
-  const bootHasAuthority = bootInvalid === undefined || bootInvalid.inEffect;
+  let bootRelays = canonical(relays);
+  const closedSources = (reason: string): readonly RelayCarrierSource[] => [
+    { kind: 'direct-only', reason, switchedOff: true },
+  ];
+  /** Every relay socket's own stop, so a file that breaks while running can end them without the daemon stopping. */
+  const stops = new Set<AbortController>();
+  let generation = 0;
+  let repaired = false;
+  let readStop = new AbortController();
+  /** Retire this accepted configuration, including its first read and every socket. Late answers lose their generation. */
+  const retire = (): void => {
+    generation += 1;
+    readStop.abort();
+    retry.stop();
+    for (const stop of stops) stop.abort();
+    stops.clear();
+    built.clear();
+    held = [];
+  };
+  /** Close until a valid accepted repair: stop every read/socket, say why, publish direct-only. */
+  const failClosed = (reason: string): void => {
+    if (closed === reason && readStop.signal.aborted) return;
+    closed = reason;
+    ctx.kernel.log.error(reason);
+    retire();
+    sources = closedSources(reason);
+    if (!shuttingDown()) publishSources();
+  };
   /**
    * THE ONE GATE. A DISCOVERED RELAY IS PUBLISHED OR DIALLED ONLY WHEN THIS SAYS 'open', ASKED AT THE LAST MOMENT.
    *
@@ -132,9 +168,8 @@ export function buildConnections(
    * - `stopped`: discovery was aborted (the carrier's stop signal, which the Kernel aborts first, or the plugin's own stop).
    * - `unreadable`: the CURRENT configuration is not a clean read. The kernel's config service answers `undefined` or the
    *   last good version for a file it cannot read, never an exception, so the file's STATE is asked as well as its value:
-   *   an `invalid` file vetoes whatever its effective value says, EXCEPT the one that was already `invalid` at boot with its
-   *   accepted last good version in effect and still is: that accepted document governs (and with no accepted version
-   *   in effect at boot nothing governs, so it always vetoes). A file that is simply absent is a clean read.
+   *   an `invalid` file vetoes whatever its effective value says, and closes the relay (`failClosed`) — an accepted
+   *   last good version does NOT govern. A file that is simply absent is a clean read.
    * - `changed`: the current relay list differs from the one this boot resolved (a relay of the operator's own,
    *   `enabled: false` included, a discovery entry switched off or removed, any other edit).
    *
@@ -142,11 +177,13 @@ export function buildConnections(
    */
   const verdict = (): 'open' | 'stopped' | 'unreadable' | 'changed' => {
     if (shuttingDown()) return 'stopped';
-    if (!bootHasAuthority) return 'unreadable';
+    if (closed !== undefined) return 'unreadable';
+    const broken = invalidNow();
+    if (broken !== undefined) {
+      failClosed(broken);
+      return 'unreadable';
+    }
     try {
-      const status = ctx.kernel.config.fileState(configFile);
-      // Invalid NOW is a veto unless it was invalid at boot too and the accepted version it started from is still in effect.
-      if (status.state === 'invalid' && !(bootInvalid !== undefined && status.inEffect)) return 'unreadable';
       return canonical(relaysOf(ctx.kernel.config.file(configFile))) === bootRelays ? 'open' : 'changed';
     } catch {
       return 'unreadable';
@@ -197,6 +234,9 @@ export function buildConnections(
       }));
   /** Resolves `advertisement` into this boot's sources. A refusal changes nothing and is returned for the caller to say. */
   const adopt = (advertisement: RelayAdvertisement, announce: boolean) => {
+    // Check ALL sources before adoption: even an undetermined answer could otherwise republish a configured sibling.
+    const asked = verdict();
+    if (asked === 'stopped' || asked === 'unreadable') return { kind: 'resolved' as const, sources };
     const resolved = chooseRelayCarrierSources(relays, advertisement);
     if (resolved.kind === 'refused') return resolved;
     sources = resolved.sources;
@@ -242,50 +282,88 @@ export function buildConnections(
    * the relay configuration meanwhile (an explicit relay, `enabled: false` too) wins (`relaysUnchanged`) and stops it.
    * Shutdown stops it the moment the carrier's signal aborts, before any slower teardown reaches `onStop`.
    */
-  const retry = new RelayDirectoryRetry(
-    {
-      read: async signal => await directory().read(AbortSignal.any([signal, discovery.signal])),
-      after: (ms, fn) => ctx.kernel.clock.after(milliseconds(ms), fn),
-      random: Math.random,
-      nowMs: () => ctx.kernel.clock.nowMs(),
-      stillNeeded: mayDialDiscovered,
-    },
-    {
-      // Still failing: only the sentence changes (the next try's time), so nothing is republished.
-      waiting: failed => void adopt(failed, false),
-      settled: answer => {
-        // The gate before anything is resolved or published. The dial asks again right before each discovered carrier.
-        const asked = verdict();
-        if (asked === 'stopped') return;
-        if (asked !== 'open') return giveUp();
-        const resolved = adopt(answer, true);
-        if (resolved.kind === 'refused') {
-          // THE RULE, STATED ONCE: a relay the operator WROTE wins and is never torn down. A duplicate rendezvous found
-          // on recovery refuses only the DISCOVERED entry (it takes the refusal sentence); the configured source, the
-          // published carrier set, `resolvers.relay()` and the running socket are all left exactly as they were, so
-          // they cannot disagree. (At boot the same collision refuses the whole boot: there is nothing running yet.)
-          ctx.kernel.log.error(resolved.reason);
-          sources = sources.map(source =>
-            source.kind === 'direct-only' && source.retrying === true
-              ? { kind: 'direct-only' as const, reason: resolved.reason }
-              : source,
-          );
-        }
-        void dialRecovered().catch(() => ctx.kernel.log.warn('the recovered relay carrier could not start'));
+  const makeRetry = () =>
+    new RelayDirectoryRetry(
+      {
+        read: async signal => await directory().read(AbortSignal.any([signal, discovery.signal])),
+        after: (ms, fn) => ctx.kernel.clock.after(milliseconds(ms), fn),
+        random: Math.random,
+        nowMs: () => ctx.kernel.clock.nowMs(),
+        stillNeeded: mayDialDiscovered,
       },
-      abandoned: () => giveUp(),
-    },
-  );
+      {
+        // Still failing: only the sentence changes (the next try's time), so nothing is republished.
+        waiting: failed => void adopt(failed, false),
+        settled: answer => {
+          // The gate before anything is resolved or published. The dial asks again right before each discovered carrier.
+          const asked = verdict();
+          if (asked === 'stopped') return;
+          if (asked !== 'open') return giveUp();
+          const resolved = adopt(answer, true);
+          if (resolved.kind === 'refused') {
+            // THE RULE, STATED ONCE: a relay the operator WROTE wins and is never torn down. A duplicate rendezvous found
+            // on recovery refuses only the DISCOVERED entry (it takes the refusal sentence); the configured source, the
+            // published carrier set, `resolvers.relay()` and the running socket are all left exactly as they were, so
+            // they cannot disagree. (At boot the same collision refuses the whole boot: there is nothing running yet.)
+            ctx.kernel.log.error(resolved.reason);
+            sources = sources.map(source =>
+              source.kind === 'direct-only' && source.retrying === true
+                ? { kind: 'direct-only' as const, reason: resolved.reason }
+                : source,
+            );
+          }
+          void dialRecovered().catch(() => ctx.kernel.log.warn('the recovered relay carrier could not start'));
+        },
+        abandoned: () => giveUp(),
+      },
+    );
+  let retry = makeRetry();
   ctx.kernel.lifecycle.onStop(stopRecovery);
+  // State is authoritative even when the effective value did not move (invalid/held/accepted repairs included).
+  ctx.kernel.lifecycle.onStop(
+    ctx.kernel.config.watchState(configFile, () => {
+      if (shuttingDown()) return;
+      const broken = invalidNow();
+      if (broken !== undefined) return failClosed(broken);
+      // A held repair is not authority to reopen, even when a last good version remains in effect.
+      if (ctx.kernel.config.fileState(configFile).state === 'held') return;
+      // Preserve ordinary boot/retry semantics; a repair and its subsequent accepted edits form a fresh relay lifetime.
+      if (closed === undefined && !repaired) return;
+      const next = relaysOf(ctx.kernel.config.file(configFile));
+      if (closed === undefined && canonical(next) === bootRelays) return;
+      retire();
+      repaired = true;
+      closed = undefined;
+      relays = next;
+      bootRelays = canonical(next);
+      readStop = new AbortController();
+      retry = makeRetry();
+      initial = undefined;
+      sources = [];
+      publishSources();
+      void initialise()
+        .then(dialRecovered)
+        .catch(() => ctx.kernel.log.warn('the repaired relay carrier could not start'));
+    }),
+  );
   const initialise = (): Promise<void> =>
     (initial ??= (async () => {
+      // A file that was already invalid at boot: no directory read at all, one loud sentence, direct-only.
+      const broken = invalidNow() ?? closed;
+      if (broken !== undefined) return failClosed(broken);
+      if (shuttingDown()) return;
+      const version = generation;
       const asked = relayCarriersNeedDiscovery(relays);
-      let advertisement = asked ? await directory().read(discovery.signal) : NO_RELAY_DIRECTORY;
+      let advertisement =
+        asked && mayDialDiscovered()
+          ? await directory().read(AbortSignal.any([discovery.signal, readStop.signal]))
+          : NO_RELAY_DIRECTORY;
       // The gate applies to the FIRST read like every other path: once the daemon is stopping, whatever the read answered
       // is dropped and NOTHING is adopted or published (a configured sibling included); a relay the operator wrote
       // meanwhile (enabled:false too) or a configuration that cannot be read wins over the answer.
-      if (shuttingDown()) return;
+      if (shuttingDown() || version !== generation) return;
       if (asked && !mayDialDiscovered()) advertisement = { kind: 'undetermined', reason: relayWrittenMeanwhile };
+      if (version !== generation) return;
       if (isTransientAdvertisement(advertisement)) advertisement = retry.begin(advertisement);
       const resolved = adopt(advertisement, true);
       if (resolved.kind === 'refused') throw new ApiError(503, resolved.reason, 'plugin_failed');
@@ -367,16 +445,17 @@ export function buildConnections(
    */
   let dialling: Promise<void> = Promise.resolve();
   const dial = (layer: SessionLayer, signal: AbortSignal): Promise<void> => {
-    const next = dialling.then(
-      () => dialOne(layer, signal),
-      () => dialOne(layer, signal),
-    );
+    const next = dialling.then(() => dialOne(layer, signal));
     dialling = next.catch(() => undefined);
     return next;
   };
   const dialOne = async (layer: SessionLayer, signal: AbortSignal): Promise<void> => {
-    if (bindings === undefined) return;
+    if (bindings === undefined || closed !== undefined) return;
+    const version = generation;
     for (const source of sources) {
+      const broken = invalidNow();
+      if (broken !== undefined) return failClosed(broken);
+      if (version !== generation) return;
       if (source.kind === 'direct-only' || built.has(builtKey(source))) continue;
       if (signal.aborted || shuttingDown()) return;
       if (source.kind === 'discovered' && !mayDialDiscovered()) {
@@ -394,7 +473,11 @@ export function buildConnections(
       });
       built.set(builtKey(source), carrier);
       held = [...held, carrier];
-      await carrier.start(layer, signal);
+      // Its own stop, so a file that breaks while running ends this socket (`failClosed`) and shutdown still ends it too.
+      const stop = new AbortController();
+      stops.add(stop);
+      signal.addEventListener('abort', () => stop.abort(), { once: true });
+      await carrier.start(layer, stop.signal);
     }
     const statuses = new Map<string, CarrierStatus>();
     for (const source of sources) {
@@ -421,6 +504,7 @@ export function buildConnections(
     },
     status: () => {
       if (bindings === undefined) return { state: 'failed', sentence: 'The relay carrier is unavailable.' };
+      if (closed !== undefined) return { state: 'off', sentence: closed };
       // Ready first, then one that is dialling; a switched-off entry listed before an enabled one must not speak for the set.
       return (
         held.find(c => c.status().state === 'ready')?.status() ??
@@ -442,6 +526,15 @@ export function buildConnections(
     title: 'How other devices reach this daemon',
     run: async () => {
       await initialise();
+      const broken = closed ?? invalidNow();
+      if (broken !== undefined) {
+        if (closed === undefined) failClosed(broken);
+        return {
+          state: 'fail',
+          detail: `reachability ${broken}`,
+          fix: `correct config/${configFile.file} (run "fy config check" for the line), then confirm any held repair`,
+        };
+      }
       const { host } = listening();
       const dialled = sources.find(source => dialledRelayUrl(source) !== undefined);
       const reachable = !isLoopbackHost(host) || dialled !== undefined;
@@ -536,9 +629,7 @@ function relayBootTrail(
   const inactiveDetail = (source: RelayCarrierSource, detail?: string): string => {
     if (detail !== undefined) return detail;
     if (source.kind === 'direct-only') return source.reason;
-    if (!source.config.enabled)
-      return `the configured relay ${source.config.url} is switched off in this daemon's configuration`;
-    return `the relay ${source.config.url} did not produce an active carrier`;
+    return `the configured relay ${source.config.url} is switched off in this daemon's configuration`;
   };
   let globalAbsenceReported = false;
   for (const source of sources) {
