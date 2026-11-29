@@ -101,10 +101,14 @@ export async function applyAsOneAct(input: {
     known: () => {
       recognised = true;
     },
-    open: (named): ApplyAct | undefined => {
+    open: (named, addsSecretReference): ApplyAct | undefined => {
       known(named);
-      if (!ACT_KINDS.has(named)) return undefined;
-      const act = openLooseningAct(call, ACT_WORDS[named] ?? 'apply this change');
+      if (!ACT_KINDS.has(named) && addsSecretReference !== true) return undefined;
+      const act = openLooseningAct(
+        call,
+        ACT_WORDS[named] ?? 'save this API-key login',
+        addsSecretReference === true ? input.id : undefined,
+      );
       if ('refused' in act) throw new ActRefused(act.refused);
       let ended = false;
       const end = (): void => {

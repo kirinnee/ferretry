@@ -915,6 +915,13 @@ could never complete an act that claims its own proof. A route that names the pa
 first refusal's `demand.act`: an import's `loosen-config`) gets the proof stamped for that act on the FIRST ask, and
 claims exactly that proof; a passkey proved for any other act, or for none, never confirms it.
 
+Staged login adds and environment edits that carry a secret reference also bind `loosen-config` to their immutable
+staged id (`demand.subject`, carried into the passkey options and challenge). Runtimes credential changes through
+the Logins port bind their own staged proposal id. A matching act without that subject, or with another subject,
+cannot apply them. Import and clone confirmations remain unbound. If admission first asks for the act before the
+handler can resolve its staged subject, the app permits one further confirmation for that newly named subject of
+the same act; repeated refusals and changes to the act stop the retry.
+
 **What needs one** — which an unlock satisfies by default. A **governed** caller needs a current step-up for:
 
 - **every `configure` demand**, on every capability; and

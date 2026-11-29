@@ -371,7 +371,12 @@ export function stepUpRoutes(
         }
         return answer(
           context,
-          await service.stepUpOptions(caller(context), body.origin, body.act as MachineSkippableStepUpAct | undefined),
+          await service.stepUpOptions(
+            caller(context),
+            body.origin,
+            body.act as MachineSkippableStepUpAct | undefined,
+            body.subject,
+          ),
           value => StepUpOptionsSchema.parse(value),
         );
       },

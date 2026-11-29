@@ -77,7 +77,7 @@ export interface ApplyBracket {
    * Called once the change is resolved (consumed) and before any work, with its kind. Answers the act to run it in, or
    * `undefined` when the kind is not an act; THROWS to refuse (the change is put back, nothing was written).
    */
-  readonly open?: (kind: string) => ApplyAct | undefined;
+  readonly open?: (kind: string, addsSecretReference?: boolean) => ApplyAct | undefined;
   /** Told what the executor left held, refused or unfinished (see `ExecutorCaller.left`). */
   readonly left?: (state: ApplyLeft, kind: string) => void;
 }

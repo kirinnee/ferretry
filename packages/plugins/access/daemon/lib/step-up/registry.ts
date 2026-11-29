@@ -34,6 +34,7 @@ interface HeldStepUp {
 interface FreshProof {
   readonly provedAtMs: number;
   readonly act: MachineSkippableStepUpAct | undefined;
+  readonly bound?: string;
 }
 
 /**
@@ -73,7 +74,7 @@ export type SpentProofStepUpAct = Exclude<EveryCallerStepUpAct, StoredProofStepU
  * No stamp: an act-less proof.
  */
 export type ChallengeStamp =
-  | { readonly kind: 'act'; readonly act: MachineSkippableStepUpAct }
+  | { readonly kind: 'act'; readonly act: MachineSkippableStepUpAct; readonly bound?: string }
   | { readonly kind: 'bound'; readonly act: SpentProofStepUpAct; readonly bound: string }
   | { readonly kind: 'kept'; readonly act: StoredProofStepUpAct; readonly stage: string };
 
@@ -150,12 +151,12 @@ export class StepUpRegistry {
   /**
    * Records a verified step-up and returns when it lapses. `fresh` is whether the passkey was proved FOR
    * AN ACT (a step-up): the unlock opens the machine and is never one (`fresh: false`), so it can never
-   * be spent on an act that adds access. `act` stamps the proof with the act it was proved for.
+   * be spent on an act that adds access. `act` and optional `bound` stamp what its challenge was issued for.
    */
-  grant(subject: StepUpSubject, nowMs: number, fresh = true, act?: MachineSkippableStepUpAct): number {
+  grant(subject: StepUpSubject, nowMs: number, fresh = true, act?: MachineSkippableStepUpAct, bound?: string): number {
     const held: HeldStepUp = { grantedAtMs: nowMs };
     this.#held.set(key(subject), held);
-    if (fresh) this.#fresh.set(key(subject), { provedAtMs: nowMs, act });
+    if (fresh) this.#fresh.set(key(subject), { provedAtMs: nowMs, act, ...(bound === undefined ? {} : { bound }) });
     else this.#fresh.delete(key(subject));
     return this.#endOf(held);
   }
@@ -234,6 +235,7 @@ export class StepUpRegistry {
    *
    * Given an `act`, only a proof stamped for exactly that act is taken: a leftover proof for another act
    * (or none) stays where it is and does not count.
+   * A staged proof and claim must also name exactly the same `bound`; an unbound claim cannot spend it.
    *
    * Given `notAfterMs`, a proof proved AFTER that instant (epoch ms) stays where it is and does not count: every
    * standing's claim names the instant its call was admitted (inside the request or in work the call spawns), so it
@@ -248,7 +250,7 @@ export class StepUpRegistry {
     subject: StepUpSubject,
     nowMs: number,
     act?: MachineSkippableStepUpAct,
-    bound?: undefined,
+    bound?: string,
     notAfterMs?: number,
     spentAtAdmission?: boolean,
   ): boolean;
@@ -270,6 +272,7 @@ export class StepUpRegistry {
     const proof = this.#fresh.get(key(subject));
     if (notAfterMs !== undefined && (proof === undefined || proof.provedAtMs > notAfterMs)) return false;
     if (act !== undefined && proof?.act !== act) return false;
+    if (proof?.bound !== bound) return false;
     this.#fresh.delete(key(subject));
     return true;
   }

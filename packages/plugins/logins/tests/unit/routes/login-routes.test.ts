@@ -6,6 +6,7 @@ import { FleetCredentialRefusal } from '../../../daemon/lib/credentials/credenti
 import { HarnessLoginRefusal } from '../../../daemon/lib/harness-login/service.ts';
 import { parseBody } from '../../../daemon/lib/routes/body.ts';
 import { changeRoutes } from '../../../daemon/lib/routes/changes.ts';
+import { LoginChangeError } from '../../../daemon/lib/changes/service.ts';
 import { type LoginsSubsystem, loginRoutes } from '../../../daemon/lib/routes/logins.ts';
 import { type HarnessLoginSubsystem, signInRoutes } from '../../../daemon/lib/routes/sign-in.ts';
 import { call } from '../../support/call-route.ts';
@@ -261,6 +262,65 @@ describe('signInRoutes', () => {
 });
 
 describe('changeRoutes — reading a held change', () => {
+  it('S-2 asks a governed caller for the named passkey before consuming an API-key add; the local owner can apply', async () => {
+    let applied = 0;
+    const routes = changeRoutes({
+      view: () => ({
+        id: 'chg1',
+        change: {
+          kind: 'login.add',
+          id: 'work',
+          harness: 'claude-code',
+          store: 'environment',
+          env: { ANTHROPIC_API_KEY: '${secret:ANTHROPIC_API_KEY}' },
+        },
+        summary: 'Add work',
+        consequences: [],
+        expiresAt: AT,
+        state: 'pending',
+      }),
+      apply: async () => {
+        applied += 1;
+        return { outcome: 'applied' };
+      },
+    } as never);
+    const key = 'POST /v1/logins/changes/:changeId/apply';
+    const refused = await call(routes, key, { path: '/v1/logins/changes/chg1/apply', governance: { governed: true } });
+    should(refused.status).equal(403);
+    should(bodyOf(refused)).match({ code: 'grant_step_up_required', demand: { act: 'loosen-config' } });
+    should(applied).equal(0);
+    should(bodyOf(await call(routes, key, { path: '/v1/logins/changes/chg1/apply' }))).eql({ outcome: 'applied' });
+    should(applied).equal(1);
+  });
+
+  it('S-2 an unknown staged add answers 404 without writing', async () => {
+    const routes = changeRoutes({
+      view: () => {
+        throw new LoginChangeError('login_change_unknown', 'no such change');
+      },
+    } as never);
+    should(
+      await rejection(
+        call(routes, 'POST /v1/logins/changes/:changeId/apply', { path: '/v1/logins/changes/missing/apply' }),
+      ),
+    ).containDeep({ status: 404, code: 'login_change_unknown' });
+  });
+
+  it('S-2 an unexpected apply failure reaches the dispatcher unchanged', async () => {
+    const failure = new Error('the config writer failed');
+    const routes = changeRoutes({
+      view: () => ({ change: { kind: 'login.enable', id: 'work' } }),
+      apply: async () => {
+        throw failure;
+      },
+    } as never);
+    should(
+      await rejection(
+        call(routes, 'POST /v1/logins/changes/:changeId/apply', { path: '/v1/logins/changes/chg1/apply' }),
+      ),
+    ).equal(failure);
+  });
+
   it('should answer a held change as the contract shows it', async () => {
     const view = {
       id: 'chg1',
