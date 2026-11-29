@@ -53,7 +53,7 @@ import {
 } from '../protocol/agenda.ts';
 import { hasOpenTaskAsk, openTaskAsks, parseTaskAgendaReference } from '../protocol/agenda-task-asks.ts';
 import { agendaItemRevision } from '../protocol/agenda-patch.ts';
-import { firstAnswerRefusal } from './first-answer.ts';
+import { answerAwaitsDelivery, answerTime, firstAnswerRefusal } from './first-answer.ts';
 import {
   type AgendaResting,
   type AgendaStage,
@@ -1447,29 +1447,30 @@ function restAnswered(
   command: Extract<AgendaCommand, { action: 'answer' }>,
 ): AgendaMutation {
   const request = (item.infoRequests ?? 0) + 1;
+  const at = answerTime(item, command.at);
   const words = command.note?.trim() ?? '';
   const note = words === '' ? undefined : words.slice(0, MAX_AGENDA_REPLY_LENGTH);
   const { waitingOn: _w, askedAt: _a, waitingFor: _f, undelivered: _u, parked: _p, resting: _r, ...open } = item;
   const rested: AgendaItem = {
     ...open,
     infoRequests: request,
-    ownerAnswer: { at: command.at, response: command.response, ...(note === undefined ? {} : { note }), request },
+    ownerAnswer: { at, response: command.response, ...(note === undefined ? {} : { note }), request },
     // A task ask (a try-it) still waiting for the owner takes over as this item's ask: the item stays in Needs you.
     ...(taskAskWaits(item)
       ? {}
       : {
-          parked: { reason: 'replied' as const, at: command.at },
-          resting: { sub: 'waiting-on-ferret' as const, at: command.at },
+          parked: { reason: 'replied' as const, at },
+          resting: { sub: 'waiting-on-ferret' as const, at },
         }),
     history: withHistory(open.history, {
-      at: command.at,
+      at,
       kind: 'replied',
       ...(note === undefined ? {} : { note }),
       response: command.response,
     }),
-    ...said(open, ...responseWords(command.response, note).map(text => wordsOf(command.at, 'owner', 'answer', text))),
+    ...said(open, ...responseWords(command.response, note).map(text => wordsOf(at, 'owner', 'answer', text))),
   };
-  return replaceItem(ledger, rested, command.at, 'answered');
+  return replaceItem(ledger, rested, at, 'answered');
 }
 
 function isQuestionShape(item: AgendaItem): boolean {
@@ -2782,13 +2783,7 @@ function undelivered(ledger: AgendaLedger, command: UndeliveredCommand): AgendaM
     // answer kept for a retry — but only while it still rests, waiting on the ferret, from that very answer: the
     // ferret may have taken it on (`rest --why`) or the owner replied again since, and then the old failure is stale.
     const answer = target?.item.ownerAnswer;
-    if (
-      target !== undefined &&
-      answer?.request === command.request &&
-      target.item.parked?.reason === 'replied' &&
-      target.item.resting?.sub === 'waiting-on-ferret' &&
-      target.item.resting.at === answer.at
-    ) {
+    if (target !== undefined && answer?.request === command.request && answerAwaitsDelivery(target.item)) {
       const { parked: _p, resting: _r, ...open } = target.item;
       const item: AgendaItem = {
         ...open,

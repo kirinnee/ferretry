@@ -24,6 +24,7 @@ import {
   awaitsOwnAnswer,
   taskAgendaReference,
   openTaskAsks,
+  ownAnswerIsWithFerret,
 } from '../../../../daemon/lib/protocol/agenda-task-asks.ts';
 import { gateReference } from '../../../../daemon/lib/protocol/agenda-gate.ts';
 import should from 'should';
@@ -4294,6 +4295,117 @@ describe('card-ask (docs/agenda.md § Card asks)', () => {
 
       // Assert — a deliberate re-answer is delivered
       should(again.item?.ownerAnswer?.response).deepEqual({ kind: 'permission', decision: 'reject' });
+    });
+
+    const LATEST = '2026-07-31T11:00:00Z';
+    const permission = (decision: 'approve' | 'reject', at: string) =>
+      ({ action: 'answer', actor: HUMAN, id: 'A1', response: { kind: 'permission', decision }, at }) as const;
+    const ferretReplies = (ledger: AgendaLedger, at: string) =>
+      succeeded(
+        applyAgendaCommand(ledger, { action: 'edit', actor: AGENT, id: 'A1', patch: { questionAnswer: 'Seen.' }, at }),
+      );
+
+    it('reopens an own answer whose delivery failed while a card ask is still open: the card and Retry come back, the re-answer is allowed', () => {
+      // Arrange — an own permission beside an open try-it, answered once; the answer never reached the ferret
+      const carried = attach(raised(AGENT, { ask: { kind: 'permission' } }).ledger);
+      const first = humanAnswers(carried.ledger);
+      const request = first.item?.ownerAnswer?.request;
+
+      // Act — the daemon reports the failed delivery
+      const reopened = succeeded(
+        applyAgendaCommand(first.ledger, {
+          action: 'undelivered',
+          actor: { kind: 'daemon', cause: 'system' },
+          id: 'A1',
+          reason: 'it never appeared in the ferret’s transcript',
+          request,
+          at: LATER,
+        }),
+      );
+
+      // Assert — reported, with the answer to retry, and the ask is no longer "with the ferret"
+      should(reopened.changed).be.true();
+      should(reopened.item?.undelivered?.reply).deepEqual({
+        action: 'resolve',
+        response: { kind: 'permission', decision: 'approve' },
+      });
+      should(ownAnswerIsWithFerret(reopened.item!)).be.false();
+
+      // Act — the owner answers again
+      const again = succeeded(applyAgendaCommand(reopened.ledger, permission('reject', LATEST)));
+
+      // Assert — the re-answer is taken and the failure is cleared
+      should(again.item?.ownerAnswer?.response).deepEqual({ kind: 'permission', decision: 'reject' });
+      should(again.item).not.have.property('undelivered');
+    });
+
+    it('ignores a stale failed-delivery report once the owner has answered again beside the card ask', () => {
+      // Arrange — answered, ferret replied, answered again
+      const carried = attach(raised(AGENT, { ask: { kind: 'permission' } }).ledger);
+      const first = humanAnswers(carried.ledger);
+      const replied = ferretReplies(first.ledger, LATER);
+      const second = succeeded(applyAgendaCommand(replied.ledger, permission('reject', LATEST)));
+
+      // Act — the first answer's failure arrives late
+      const stale = succeeded(
+        applyAgendaCommand(second.ledger, {
+          action: 'undelivered',
+          actor: { kind: 'daemon', cause: 'system' },
+          id: 'A1',
+          reason: 'late',
+          request: first.item?.ownerAnswer?.request,
+          at: LATEST,
+        }),
+      );
+
+      // Assert
+      should(stale.changed).be.false();
+    });
+
+    it('never lets a duplicate of an earlier answer overwrite a re-answer after a same-millisecond ferret reply', () => {
+      // Arrange — answered; the ferret replies and the owner re-answers in the SAME millisecond
+      const carried = attach(raised(AGENT, { ask: { kind: 'permission' } }).ledger);
+      const first = humanAnswers(carried.ledger);
+      const replied = ferretReplies(first.ledger, LATER);
+      const second = succeeded(applyAgendaCommand(replied.ledger, permission('reject', LATER)));
+      should(second.item?.ownerAnswer?.response).deepEqual({ kind: 'permission', decision: 'reject' });
+
+      // Act — the first answer is sent again (a lost response, a second tab)
+      const duplicate = failed(applyAgendaCommand(second.ledger, permission('approve', LATER)));
+
+      // Assert — refused; the re-answer stands
+      should(duplicate.error.message).match(/already answered/u);
+      should(activeEntry(second.ledger).item.ownerAnswer?.response).deepEqual({
+        kind: 'permission',
+        decision: 'reject',
+      });
+    });
+
+    it('orders the ferret’s reply after an answer given in the same millisecond, and compares instants rather than text', () => {
+      // Arrange — an answer at THIRD
+      const carried = attach(raised(AGENT, { ask: { kind: 'permission' } }).ledger);
+      const first = humanAnswers(carried.ledger);
+
+      // Act — the ferret speaks at the answer's instant
+      const replied = ferretReplies(first.ledger, THIRD);
+
+      // Assert — it is recorded AFTER the answer, so the owner may answer again
+      should(ownAnswerIsWithFerret(replied.item!)).be.false();
+      // Assert — an equal instant (however spelled) is not newer; an earlier one is not either
+      should(
+        ownAnswerIsWithFerret({
+          ...first.item!,
+          conversation: [
+            { at: '2026-07-30T12:00:00.000Z', by: 'ferret', via: 'question-answer', text: 'same instant' },
+          ],
+        }),
+      ).be.true();
+      should(
+        ownAnswerIsWithFerret({
+          ...first.item!,
+          conversation: [{ at: '2026-07-30T11:59:59.999Z', by: 'ferret', via: 'question-answer', text: 'before' }],
+        }),
+      ).be.true();
     });
 
     it('rests on the card ask’s answer when the owner already answered its own ask', () => {

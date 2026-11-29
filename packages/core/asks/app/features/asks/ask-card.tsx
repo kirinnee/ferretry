@@ -159,16 +159,7 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
       {control.kind === 'answered' ? (
         <p className="m-0 min-w-0 break-words text-cell leading-base text-muted" data-ask-answered="">
           You answered this. Your answer is with the ferret.
-          {hasOpenTaskAsk(item) ? (
-            <>
-              {' '}
-              A try-it on it still waits for you: answer it with{' '}
-              <code>
-                fy ask answer {ask.ferret.id}/{item.id}
-              </code>
-              .
-            </>
-          ) : null}
+          {hasOpenTaskAsk(item) ? ' A try-it on it still waits for you.' : null}
         </p>
       ) : null}
       {control.kind === 'elsewhere' ? (

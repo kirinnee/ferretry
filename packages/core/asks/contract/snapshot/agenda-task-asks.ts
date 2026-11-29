@@ -282,6 +282,8 @@ export const ownAnswerIsWithFerret = (
   if (answer === undefined) return false;
   if (item.parked?.reason === 'replied') return true;
   const taskAskWaiting = openTaskAsks(item).some(ask => ask.notYet === undefined);
-  const ferretSpoke = (item.conversation ?? []).some(entry => entry.by === 'ferret' && entry.at >= answer.at);
+  const ferretSpoke = (item.conversation ?? []).some(
+    entry => entry.by === 'ferret' && Date.parse(entry.at) > Date.parse(answer.at),
+  );
   return taskAskWaiting && item.undelivered === undefined && !ferretSpoke;
 };

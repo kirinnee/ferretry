@@ -374,12 +374,13 @@ describe('an ask answered while a try-it task ask is still open on the same item
       'already answered',
     );
 
-    // Assert — once re-read, the answering tab has no answer controls left, and the try-it is still pointed at
+    // Assert — once re-read, the answering tab has no answer controls left, and says a try-it still waits (no CLI pointer: none can answer it)
     const card = must(other.container.querySelector('[data-ask]'), 'the answered card');
     expect(buttons(card)).toEqual([]);
     expect(card.getAttribute('data-ask-kind')).toBe('answered');
     expect(card.textContent).toContain('You answered this');
-    expect(card.textContent).toContain('fy ask answer f1/A1');
+    expect(card.textContent).toContain('A try-it on it still waits for you');
+    expect(card.textContent).not.toContain('fy ask answer');
     await other.unmount();
   });
 });
