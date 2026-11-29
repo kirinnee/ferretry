@@ -122,6 +122,12 @@ function departedOf(fs: HostFs, real: string): ReturnType<typeof departedStore> 
   return store;
 }
 
+/** Drain looks before stores: an in-flight look may not have queued its save yet. Called after host producers stop. */
+export async function settlePrivateSaves(fs: HostFs): Promise<void> {
+  await Promise.all([...(INDEXES.get(fs)?.values() ?? [])].map(index => index.forget()));
+  await Promise.all([...(DEPARTED.get(fs)?.values() ?? [])].map(store => store.settle()));
+}
+
 /** The kernel removed the proven object. A path that merely disappeared cannot call this. */
 export async function forgetPrivateRemoved(fs: HostFs, home: string, identity: FileIdentity): Promise<void> {
   const real = await fs.realpath(absolute(home, 'the home'));

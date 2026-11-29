@@ -273,7 +273,7 @@ test('an unreadable startup marker is never overwritten or cleared by an emergen
   };
   const store = departedStore(disk, w.home);
   await expect(store.hold([place(w.home, 3n)], declarations)).rejects.toThrow();
-  expect(writes).toBe(0);
+  expect(writes).toBeGreaterThan(0);
   failing = false;
   await expect(store.hold([], declarations)).rejects.toThrow('Unfinished save');
   expect(await readFile(marker, 'utf8')).toBe('FAKE-unfinished-epoch');

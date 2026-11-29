@@ -10,7 +10,9 @@ const SHARD_BYTES = Number(SHARD_ROWS) * (ROW_BYTES + 256);
 const DEPARTED_FAILURE =
   'Cannot verify or preserve state/kernel/fence-departed.json; all fenced file reads, including public work/project files and private openings, are refused. For EACCES, check ownership and permissions of state/kernel and its ledger files first. Stop the daemon, restore this checkpoint from a trusted backup with its shards, then restart; see docs/grants.md.';
 const DIRTY_FAILURE =
-  'Unfinished save at state/kernel/fence-departed.dirty; all fenced file reads, including public work/project files and private openings, are refused. Stop the daemon. Recover every unsaved identity into the trusted checkpoint and shards, or quarantine all old served trees (including external work/project roots) and establish a clean state home. Only after that recovery remove state/kernel/fence-departed.dirty and restart; see docs/grants.md. A declaration-only look cannot recover moved identities.';
+  'Unfinished save at state/kernel/fence-departed.dirty; all fenced file reads, including public work/project files and private openings, are refused. Stop the daemon and quarantine all old served trees (including external work/project roots), then establish a clean state home. There is no automatic identity-recovery tool. Only after that recovery remove state/kernel/fence-departed.dirty and restart; see docs/grants.md. A declaration-only look cannot recover moved identities.';
+const SAVE_FAILURE =
+  'Cannot finish saving state/kernel/fence-departed.json; the dirty marker is set and all fenced file reads are refused. Restore storage before restarting so this process can save its retained observations. For EACCES, check ownership and permissions first. If already restarted, follow the dirty-start quarantine steps in docs/grants.md.';
 const MARKER_FAILURE =
   'Cannot flush state/kernel/fence-departed.dirty; unsaved sightings are retained only in memory and fenced reads are refused. A total write fault followed by restart can lose them; restore storage before restarting. For EACCES, check ownership and permissions first. See docs/grants.md.';
 
@@ -19,6 +21,7 @@ export function departedFailureSentence(error: unknown): string | undefined {
   const code = (error as { code?: unknown } | null)?.code;
   if (code === 'FENCE_DIRTY') return DIRTY_FAILURE;
   if (code === 'FENCE_MARKER') return MARKER_FAILURE;
+  if (code === 'FENCE_UNSAVED') return SAVE_FAILURE;
   return code === 'FENCE_DEPARTED' ? DEPARTED_FAILURE : undefined;
 }
 const RELEASE = new FinalizationRegistry<Map<string, OpenedFile>>(held => {
@@ -46,6 +49,7 @@ export function departedStore(fs: HostFs, home: string) {
   let started = false;
   let dirtyStart = false;
   let marked = false;
+  let newSightings = false;
   const witnesses = new Map<string, OpenedFile>();
   let witnessCeiling = 8;
   let witnessSized = false;
@@ -110,7 +114,11 @@ export function departedStore(fs: HostFs, home: string) {
   };
   const load = async (): Promise<void> => {
     if (!started) {
-      dirtyStart = (await fs.identity(dirtyPath)) !== undefined;
+      // An unreadable marker may already cover lost observations. Never erase that uncertainty in this epoch.
+      dirtyStart = await fs.identity(dirtyPath).then(
+        id => id !== undefined,
+        () => true,
+      );
       started = true;
     }
     if (dirtyStart) throw Object.assign(new Error(DIRTY_FAILURE), { code: 'FENCE_DIRTY' });
@@ -242,7 +250,7 @@ export function departedStore(fs: HostFs, home: string) {
     if (changes.size === 0 && !marked) return;
     if (
       observationsOnly &&
-      !marked &&
+      (!marked || dirtyStart) &&
       [...changes].every(([key, place]) => {
         const name = shardName(key),
           page = sideRows.get(name),
@@ -255,17 +263,26 @@ export function departedStore(fs: HostFs, home: string) {
             sideSaved.get(name) === shardText(page))
         );
       })
-    )
+    ) {
+      newSightings = false; // Every sighting in this refused look is already durable in its side shard.
       return;
+    }
     await fs.mkdirp(shards, 0o700);
     const parent = await fs.openDirectory(folderPath);
     try {
       await parent.chmod(0o700);
       let synced = false;
       const mark = async (): Promise<void> => {
-        if (synced) return;
+        if (synced || (!newSightings && !marked)) return;
         try {
-          if (!marked) await fs.writeAtomic(dirtyPath, '{"format":1}', 0o600);
+          if (!marked) {
+            if (dirtyStart) {
+              // Exclusive creation preserves an existing epoch even when its startup lookup failed.
+              await fs.writeNew(dirtyPath, '{"format":1}', 0o600).catch((error: unknown) => {
+                if ((error as { code?: string }).code !== 'EEXIST') throw error;
+              });
+            } else await fs.writeAtomic(dirtyPath, '{"format":1}', 0o600);
+          }
           marked = true;
           await parent.sync();
           synced = true;
@@ -278,7 +295,7 @@ export function departedStore(fs: HostFs, home: string) {
         await fs.writeAtomic(name, text, 0o600);
       };
       const clean = async (): Promise<void> => {
-        if (!marked) return;
+        if (!marked || dirtyStart) return;
         await fs.unlink(dirtyPath).catch((error: unknown) => {
           if ((error as { code?: string }).code !== 'ENOENT') throw error;
         });
@@ -299,6 +316,7 @@ export function departedStore(fs: HostFs, home: string) {
             for (const place of first) checkpointKeys.add(place.key);
             await parent.sync();
             await clean();
+            newSightings = false;
             return;
           }
           await write(path, checkpoint([]));
@@ -360,6 +378,7 @@ export function departedStore(fs: HostFs, home: string) {
         await folder.sync();
         await parent.sync();
         await clean();
+        newSightings = false;
         for (const [name, page] of observations) sideSaved.set(name, shardText(page));
       } finally {
         await folder.close();
@@ -403,12 +422,17 @@ export function departedStore(fs: HostFs, home: string) {
     witnesses.set(place.key, file);
   };
   const failure = (error: unknown): Error =>
-    error instanceof Error && ['FENCE_DIRTY', 'FENCE_MARKER'].includes((error as { code?: string }).code ?? '')
+    error instanceof Error &&
+    ['FENCE_DIRTY', 'FENCE_MARKER', 'FENCE_UNSAVED'].includes((error as { code?: string }).code ?? '')
       ? error
-      : Object.assign(new Error(pending.size > 0 && !marked ? MARKER_FAILURE : DEPARTED_FAILURE), {
-          code: pending.size > 0 && !marked ? 'FENCE_MARKER' : 'FENCE_DEPARTED',
+      : Object.assign(new Error(newSightings ? (marked ? SAVE_FAILURE : MARKER_FAILURE) : DEPARTED_FAILURE), {
+          code: newSightings ? (marked ? 'FENCE_UNSAVED' : 'FENCE_MARKER') : 'FENCE_DEPARTED',
         });
   const store = {
+    /** Shutdown waits for queued saves; a failed save retains its marker and its original refusal. */
+    async settle(): Promise<void> {
+      await tail;
+    },
     /** Only after a kernel deletion of this exact, last-linked object; an absent old path is never proof. */
     forget(identity: FileIdentity): Promise<void> {
       const run = tail.then(async () => {
@@ -455,6 +479,7 @@ export function departedStore(fs: HostFs, home: string) {
           } catch (error) {
             // A failed look still saw these private objects: persist them before returning the refusal.
             for (const place of places) {
+              newSightings = true;
               const before = pending.get(place.key);
               pending.set(
                 place.key,
@@ -466,7 +491,6 @@ export function departedStore(fs: HostFs, home: string) {
                     },
               );
             }
-            if (dirtyStart || !started) throw error; // Never overwrite an existing or unreadable startup marker.
             await save(pending, true);
             pending.clear();
             throw error;
@@ -512,6 +536,7 @@ export function departedStore(fs: HostFs, home: string) {
             }
             known.set(place.key, place);
             changes.set(place.key, place);
+            newSightings = true;
             if (witnessBudget-- > 0) await witness(place);
           }
           await save(changes);

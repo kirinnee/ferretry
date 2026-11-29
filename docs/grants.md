@@ -128,18 +128,24 @@ Immediately before saving new observations, the store writes and flushes `state/
 durable, including side additions when existing history could not be loaded. Successful ordinary looks and clean
 restarts leave no marker. A failed write retains all pending observations and the loaded history in memory,
 continues refusing fenced reads, and retries their union when storage recovers.
+Removal proofs and path-only updates to an already held identity do not arm the marker. Normal daemon shutdown
+waits for in-flight private looks and saves before releasing the home lock. A marker lookup error is treated as a
+dirty start: new sightings still go into bounded side files; exclusive marker creation never replaces an existing
+marker, and successful side writes cannot clear the startup refusal.
 
 A marker present at startup means a save may have lost observations in a crash: **all fenced file reads, including
 public work/project files and private openings, remain refused**. A healthy declaration-only look cannot find an
 identity already moved elsewhere and must never clear this refusal. The error names the marker and these steps:
 
 1. Stop the daemon and preserve the ledger, shards, side files and dirty marker.
-2. Recover every unsaved identity into the trusted checkpoint and shards. A backup alone cannot recover sightings
-   made after that backup. Alternatively, quarantine **all** old served trees, including external work/project roots,
+2. Quarantine **all** old served trees, including external work/project roots,
    and establish a clean state home; do not expose those trees again without recovering their private identities.
-3. Only after completing that recovery, remove `state/kernel/fence-departed.dirty`, then restart.
+   This is the available recovery path: there is no tool to reconstruct every lost identity. A backup alone cannot
+   recover sightings made after that backup, and a declaration scan cannot find moved files.
+3. Only after completing that quarantine, remove `state/kernel/fence-departed.dirty`, then restart.
 
-To recover, stop the daemon, restore the checkpoint **and its shards together from a trusted backup**, preserving
+For damaged checkpoint/shard bytes (not an unfinished save), stop the daemon and restore the checkpoint
+**and its shards together from a trusted backup**, preserving
 `0600` files in `0700` directories, preserving any later `.seen-<id>.json` side shards, then restart.
 Restore a damaged shard from that same consistent history, keeping those side shards. Do not
 delete or replace history with an empty ledger to clear the error: moved private files may still be in public
