@@ -51,7 +51,7 @@ export type IdentityLinkProposal = z.infer<typeof IdentityLinkProposalSchema>;
  * An edge the owner FORGOT. It stays forgotten until the owner links it again on purpose: a later fill that would have
  * noticed it asks the owner instead (`identity-relink`). `forgottenAt` names this forgetting, so each one asks once.
  */
-const HeldForgottenSchema = z.strictObject({
+export const HeldForgottenSchema = z.strictObject({
   signIn: SignInIdSchema,
   identity: IdentityKeySchema,
   forgottenAt: InstantSchema,

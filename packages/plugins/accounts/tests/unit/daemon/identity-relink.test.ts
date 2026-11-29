@@ -54,11 +54,18 @@ class MemoryState {
 }
 
 /** One "daemon run": everything but the state file is rebuilt, as a restart does. */
-const boot = (state: MemoryState, clock: { ms: number }) => {
-  const raised: { ref: unknown; entry: string; kind: string; subject: string; context: string }[] = [];
+const boot = (state: MemoryState, clock: { ms: number }, listing = WORLD) => {
+  const raised: {
+    ref: unknown;
+    entry: string;
+    kind: string;
+    subject: string;
+    context: string;
+    howToResolve: string;
+  }[] = [];
   const links = new IdentityLinks({
     store: new StateIdentityLinksStore(state as never, {} as StateFileDef),
-    accounts: { listing: async () => WORLD },
+    accounts: { listing: async () => listing },
     clock: { now: () => new Date(clock.ms).toISOString() },
     redact: async text => text,
   });
@@ -75,7 +82,7 @@ const boot = (state: MemoryState, clock: { ms: number }) => {
   const observer = new IdentityObserver({
     links,
     relink,
-    accounts: { list: async () => WORLD },
+    accounts: { list: async () => listing },
     nowMs: () => clock.ms,
   });
   let n = 0;
@@ -118,6 +125,68 @@ const forgotten = async (state: MemoryState, clock: { ms: number }) => {
 };
 
 describe('a forgotten link stays forgotten', () => {
+  it('should name the matched delivery host, rather than the other hosts configured for the sign-in', async () => {
+    const state = new MemoryState();
+    const clock = { ms: T0 };
+    await forgotten(state, clock);
+    const listing = {
+      ...WORLD,
+      signIns: WORLD.signIns.map(each => ({ ...each, place: site('unmatched.test', 'plain.test') })),
+    };
+    const run = boot(state, clock, listing);
+    await run.freshFill();
+    should(run.raised[0]?.subject).containEql('plain.test').and.not.containEql('unmatched.test');
+  });
+
+  it('should bound the subject for a long host and never join every configured host into it', async () => {
+    const drafts: { subject: string; context: string }[] = [];
+    const relink = new IdentityRelink({
+      asks: {
+        raise: async (_ferret, ask) => {
+          drafts.push(ask);
+          return { ok: true, id: 'a1', ferret: 'owner-ferret' };
+        },
+      },
+      board: async () => 'owner-ferret',
+      links: { forgotten: async () => [] },
+    });
+    await relink.ask(
+      [{ signIn: SI(3) as never, identity: 'work', forgottenAt: new Date(T0).toISOString() as never }],
+      () => [`${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.test`, 'other.test'],
+    );
+    should(drafts).have.length(1);
+    should((drafts[0]?.subject.length ?? 0) <= 240).be.true();
+    should(drafts[0]?.subject).not.containEql('other.test');
+    should(drafts[0]?.context).containEql(`${'c'.repeat(63)}.test`);
+  });
+
+  it('should word a hostless ask and refuse approval when its state cannot be read', async () => {
+    const raised: string[] = [];
+    const relink = new IdentityRelink({
+      asks: {
+        raise: async (_ferret, ask) => {
+          raised.push(ask.subject);
+          return { ok: true, id: 'a1', ferret: 'owner-ferret' };
+        },
+      },
+      board: async () => 'owner-ferret',
+      links: {
+        forgotten: async () => {
+          throw new Error('damaged state');
+        },
+      },
+    });
+    await relink.ask(
+      [{ signIn: SI(3) as never, identity: 'work', forgottenAt: new Date(T0).toISOString() as never }],
+      () => [],
+    );
+    should(raised[0]).containEql('a site');
+    const run = boot(new MemoryState(), { ms: T0 });
+    should(
+      await relink.apply(run.answer(`identity-relink:${SI(3)}:work:${new Date(T0).toISOString()}`, 'approve')),
+    ).match({ refused: /could not be checked/u });
+  });
+
   it('should add no edge and raise one ask for a fresh fill after Forget', async () => {
     const state = new MemoryState();
     const clock = { ms: T0 };
@@ -127,6 +196,7 @@ describe('a forgotten link stays forgotten', () => {
     should(await run.links.links()).eql([]);
     should(run.raised).have.length(1);
     should(run.raised[0]?.kind).equal('permission');
+    should(run.raised[0]?.howToResolve).containEql('Settings > Accounts').and.containEql('Link again');
     should(run.raised[0]?.ref).eql({ kind: 'identity-relink', signIn: SI(3), identity: 'work' });
     // The words name the place and the identity, never the account.
     should(`${run.raised[0]?.subject} ${run.raised[0]?.context}`).containEql('plain.test').and.not.containEql('PLAIN');
@@ -143,13 +213,15 @@ describe('a forgotten link stays forgotten', () => {
     should(new Set(run.raised.map(each => each.entry)).size).equal(1);
   });
 
-  it('should link it again on the owner’s yes, with the owner as how, and survive a restart', async () => {
+  it('should leave it forgotten on an ask approval until Accounts explicitly links it again', async () => {
     const state = new MemoryState();
     const clock = { ms: T0 };
     await forgotten(state, clock);
     const run = boot(state, clock);
     await run.freshFill();
     should(await run.relink.apply(run.answer(run.raised[0]?.entry as string, 'approve'))).equal('applied');
+    should(await run.links.links()).eql([]);
+    should(await run.links.relink(SI(3) as never, 'work', new Date(T0).toISOString())).be.true();
     const restarted = boot(state, clock);
     const back = await restarted.links.links();
     should(back.map(each => [each.signIn, each.identity, each.how])).eql([[SI(3), 'work', 'owner']]);
@@ -171,7 +243,7 @@ describe('a forgotten link stays forgotten', () => {
     should(await restarted.links.links()).eql([]);
   });
 
-  it('should ignore a yes for a forgetting that is no longer current, and an entry it did not write', async () => {
+  it('should refuse a stale yes in words and ignore foreign entries', async () => {
     const state = new MemoryState();
     const clock = { ms: T0 };
     await forgotten(state, clock);
@@ -180,7 +252,8 @@ describe('a forgotten link stays forgotten', () => {
     const entry = run.raised[0]?.entry as string;
     should(
       await run.relink.apply(run.answer(entry.replace(/:[^:]+:[^:]+:[^:]+$/u, ':2020-01-01T00:00:00.000Z'), 'approve')),
-    ).equal('applied');
+    ).match({ refused: /no longer current/u });
+    should(await run.relink.apply(run.answer('identity-relink:bad:work:time', 'approve'))).equal('applied');
     should(await run.relink.apply(run.answer('something-else', 'approve'))).equal('applied');
     should(await run.links.links()).eql([]);
   });
@@ -192,12 +265,13 @@ describe('a forgotten link stays forgotten', () => {
     const lone = new IdentityRelink({
       asks: { raise: async () => ({ ok: true, id: 'a', ferret: 'x' }) },
       board: async () => undefined,
-      links: { relink: async () => true },
+      links: { forgotten: async () => [] },
     });
     await lone.ask(
       [{ signIn: SI(3) as never, identity: 'work', forgottenAt: new Date(T0).toISOString() as never }],
       () => [],
     );
     should(await boot(state, clock).links.links()).eql([]);
+    await lone.ask([], () => []);
   });
 });

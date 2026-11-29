@@ -21,6 +21,7 @@ import {
   ForgottenIdentityLinkSchema,
   type IdentityLinksView,
   IdentityLinksViewSchema,
+  LinkedAgainIdentitySchema,
   type AddTwoFactorKeyRequest,
   type PhoneApproval,
   type PhoneApprovalList,
@@ -153,6 +154,24 @@ export async function forgetIdentityLink(client: AccountsClient, signIn: SignInI
   await ask(client, 'DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity', ForgottenIdentityLinkSchema, {
     params: { signIn, identity },
   });
+}
+
+/** The owner's deliberate relink, behind the same secrets configure gate as Forget. */
+export async function linkIdentityAgain(
+  client: AccountsClient,
+  signIn: SignInId,
+  identity: string,
+  forgottenAt: string,
+): Promise<void> {
+  await ask(
+    client,
+    'POST /v1/accounts/sign-ins/:signIn/identity-links/:identity/link-again',
+    LinkedAgainIdentitySchema,
+    {
+      params: { signIn, identity },
+      body: { forgottenAt },
+    },
+  );
 }
 
 const PairSchema = z.unknown();

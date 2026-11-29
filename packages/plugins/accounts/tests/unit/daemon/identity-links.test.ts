@@ -283,3 +283,103 @@ describe('the links as the owner reads them', () => {
     should(rows.map(row => row.signIn)).eql([SI(2)]);
   });
 });
+
+describe('forgotten capacity and deliberate relinks', () => {
+  it('should refuse a new forget at the cap without losing any older forgetting', async () => {
+    const w = world();
+    const held = Array.from({ length: MAX_IDENTITY_LINKS }, (_, n) => ({
+      signIn: SI(n + 10),
+      identity: 'work',
+      forgottenAt: AT,
+    }));
+    const document = IdentityLinksDocumentSchema.parse({
+      ...EMPTY,
+      links: [{ signIn: SI(1), identity: 'home', seenAt: AT, how: 'filled' }],
+      forgotten: held,
+    });
+    w.state.value = document;
+    const refused = await rejection(w.links.forget(SI(1) as never, 'home'));
+    should(refused).be.instanceOf(IdentityLinkError).and.have.property('code', 'capacity');
+    should(refused.message).containEql('forgotten-link list is full');
+    should(w.state.value).equal(document);
+    should((await w.links.forgotten()).length).equal(MAX_IDENTITY_LINKS);
+    should(withEdges(document, [{ signIn: SI(10) as never, identity: 'work', how: 'filled' }], AT as never).links).eql(
+      document.links,
+    );
+    // Replacing the same held pair takes no extra capacity.
+    const duplicate = {
+      ...document,
+      links: [{ signIn: SI(10) as never, identity: 'work', seenAt: AT as never, how: 'owner' as const }],
+    };
+    should(withoutEdge(duplicate, SI(10) as never, 'work', AT as never).document.forgotten).have.length(
+      MAX_IDENTITY_LINKS,
+    );
+  });
+
+  it('should keep a pair forgotten when all slots belong to the owner, then admit it by evicting a noticed edge', async () => {
+    const w = world();
+    const held = { signIn: SI(1) as never, identity: 'home', forgottenAt: AT as never };
+    const document = IdentityLinksDocumentSchema.parse({
+      ...EMPTY,
+      forgotten: [held],
+      links: Array.from({ length: MAX_IDENTITY_LINKS }, (_, n) => ({
+        signIn: SI(n + 10),
+        identity: 'work',
+        seenAt: AT,
+        how: 'owner',
+      })),
+    });
+    w.state.value = document;
+    should((await rejection(w.links.relink(held.signIn, held.identity, AT))).message).containEql('stays forgotten');
+    should(w.state.value).equal(document);
+    w.state.value = {
+      ...document,
+      links: document.links.map((each, n) => (n === 0 ? { ...each, how: 'filled' } : each)),
+    };
+    should(await w.links.relink(held.signIn, held.identity, AT)).be.true();
+    const edges = await w.links.links();
+    should(edges.length).equal(MAX_IDENTITY_LINKS);
+    should(edges.some(each => each.signIn === SI(10))).be.false();
+    should(edges.at(-1)).match({ signIn: SI(1), identity: 'home', how: 'owner' });
+    should(await w.links.forgotten()).eql([]);
+    const written = w.state.value;
+    should(await w.links.relink(held.signIn, held.identity, AT)).be.false();
+    should(w.state.value).equal(written);
+  });
+
+  it('should keep proposals bounded after redaction and report nothing forgotten in an empty graph', async () => {
+    const w = world();
+    should(await w.links.forgotten()).eql([]);
+    await w.links.propose({ signIn: SI(1) as never, identity: 'home', why: 'x'.repeat(1000) });
+    should((w.state.value as IdentityLinksDocument).proposals[0]?.why).have.length(300);
+  });
+});
+
+describe('noticing a known or proposed pair', () => {
+  it('should refresh a known edge without weakening proof, and remove only proposals that became edges', () => {
+    const known = { signIn: SI(1) as never, identity: 'work', seenAt: AT as never, how: 'filled' as const };
+    const held = { signIn: SI(2) as never, identity: 'home', forgottenAt: AT as never };
+    const document = {
+      ...EMPTY,
+      links: [known],
+      forgotten: [held],
+      proposals: [proposal(1, 'work'), proposal(2, 'home'), proposal(1, 'home')],
+    };
+    const next = withEdges(
+      document,
+      [
+        { signIn: SI(1) as never, identity: 'work', how: 'provider-round-trip' },
+        { signIn: SI(2) as never, identity: 'home', how: 'filled' },
+      ],
+      AT as never,
+    );
+    should(next.links[0]?.how).equal('provider-round-trip');
+    should(next.proposals.map(each => [each.signIn, each.identity])).eql([
+      [SI(2), 'home'],
+      [SI(1), 'home'],
+    ]);
+    should(
+      withEdges(next, [{ signIn: SI(1) as never, identity: 'work', how: 'filled' }], AT as never).links[0]?.how,
+    ).equal('provider-round-trip');
+  });
+});

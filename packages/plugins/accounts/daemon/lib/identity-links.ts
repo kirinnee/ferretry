@@ -73,7 +73,12 @@ export function withoutEdge(
   const links = document.links.filter(link => !(link.signIn === signIn && link.identity === identity));
   if (links.length === document.links.length) return { document, removed: false };
   const others = (document.forgotten ?? []).filter(each => !(each.signIn === signIn && each.identity === identity));
-  const forgotten = [...others, { signIn, identity, forgottenAt: at }].slice(-MAX_IDENTITY_LINKS);
+  if (others.length >= MAX_IDENTITY_LINKS)
+    throw new IdentityLinkError(
+      'capacity',
+      'The forgotten-link list is full. Link an old pair again in Accounts before forgetting another. Nothing was changed.',
+    );
+  const forgotten = [...others, { signIn, identity, forgottenAt: at }];
   return { document: { ...document, links, forgotten }, removed: true };
 }
 
@@ -99,7 +104,11 @@ function withRelinked(
   let links = document.links.filter(link => !(link.signIn === signIn && link.identity === identity));
   if (links.length >= MAX_IDENTITY_LINKS) {
     const oldest = links.filter(link => link.how !== 'owner').sort((a, b) => a.seenAt.localeCompare(b.seenAt))[0];
-    if (oldest === undefined) return { ...document, forgotten };
+    if (oldest === undefined)
+      throw new IdentityLinkError(
+        'capacity',
+        'The identity-link list is full of links you chose. Forget one before linking another. This pair stays forgotten.',
+      );
     links = links.filter(link => link !== oldest);
   }
   return { ...document, links: [...links, { signIn, identity, seenAt: at, how: 'owner' }], forgotten };
@@ -204,6 +213,11 @@ export class IdentityLinks {
 
   async links(): Promise<readonly IdentityLink[]> {
     return (await this.deps.store.read()).links;
+  }
+
+  /** The held pairs, for the owner's Accounts panel and stale-ask checks. Never writes. */
+  async forgotten(): Promise<readonly ForgottenEdge[]> {
+    return (await this.deps.store.read()).forgotten ?? [];
   }
 
   /** Forgets one edge, in the same one-at-a-time order as a write. False: there was no such edge. */

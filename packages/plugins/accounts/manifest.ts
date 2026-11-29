@@ -240,6 +240,14 @@ export default definePlugin({
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
       }),
+      route('POST /v1/accounts/sign-ins/:signIn/identity-links/:identity/link-again', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+      }),
       route('GET /v1/accounts/look-alike', {
         minimum: 'operator',
         caller: 'person',

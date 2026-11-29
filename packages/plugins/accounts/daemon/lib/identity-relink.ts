@@ -23,13 +23,13 @@ export interface IdentityRelinkDeps {
   readonly asks: Pick<SignInApprovalAsks, 'raise'>;
   /** The ferret board the ask lands on (the owner's own most recent one); none: nothing can be asked and the link stays forgotten. */
   readonly board: () => Promise<string | undefined>;
-  readonly links: { relink(signIn: ForgottenEdge['signIn'], identity: string, forgottenAt: string): Promise<boolean> };
+  readonly links: { forgotten(): Promise<readonly ForgottenEdge[]> };
 }
 
 /**
  * A fresh fill would have noticed a link the owner forgot. It does not: it ASKS (docs/input-requests.md, "Where each
  * account lives"). The words name the place and the identity, never the account or a value (every ferret reads asks).
- * Approve links it again; Reject, or any other answer, keeps it forgotten.
+ * Every ask answer leaves it forgotten. Only the separately governed Accounts action can link it again.
  */
 export class IdentityRelink {
   constructor(private readonly deps: IdentityRelinkDeps) {}
@@ -42,28 +42,36 @@ export class IdentityRelink {
     const board = await this.deps.board();
     if (board === undefined) return;
     for (const each of held) {
-      const where = hostsOf(each.signIn).join(', ') || 'a site';
+      const where = hostsOf(each.signIn)[0] ?? 'a site';
+      const subjectHost = where.length > 120 ? `${where.slice(0, 119)}…` : where;
       await this.deps.asks.raise(board, {
         ref: { kind: 'identity-relink', signIn: each.signIn, identity: each.identity },
         entry: relinkEntry(each),
         kind: 'permission',
-        subject: `Link ${where} to browser identity '${each.identity}' again?`,
-        context: `You told Ferretry to forget that a saved sign-in for ${where} lives in browser identity '${each.identity}'. A saved login was just filled there. It stays forgotten until you say yes.`,
+        subject: `Link ${subjectHost} to browser identity '${each.identity}' again?`,
+        context: `You told Ferretry to forget that a saved sign-in for ${where} lives in browser identity '${each.identity}'. A saved login was just filled there. It stays forgotten until you choose Link again in Accounts.`,
         howToResolve:
-          'Approve to link it again; Reject keeps it forgotten. Nothing is signed in or changed either way.',
+          'Open Settings > Accounts, choose the account, then Link again under Where this account lives. This needs permission to change Accounts. Approve here only acknowledges this ask; it never restores the link. Reject keeps it forgotten.',
       });
     }
   }
 
-  /** The owner's answer, applied before the ask closes. Approve relinks; everything else leaves the link forgotten. */
+  /** Generic ask answers have no secrets grant. They may acknowledge, but NEVER write an Accounts edge. */
   readonly apply = async (answer: AskAnswer): Promise<'applied' | { readonly refused: string }> => {
     const named = relinkOf(answer.entry);
     if (named === undefined || answer.effect !== 'approve') return 'applied';
     try {
-      await this.deps.links.relink(named.signIn, named.identity, named.forgottenAt);
+      const held = await this.deps.links.forgotten();
+      if (
+        !held.some(
+          each =>
+            each.signIn === named.signIn && each.identity === named.identity && each.forgottenAt === named.forgottenAt,
+        )
+      )
+        return { refused: 'This forgetting is no longer current. Open Accounts to see the current link.' };
       return 'applied';
     } catch {
-      return { refused: 'The link could not be saved right now; try again.' };
+      return { refused: 'The forgotten link could not be checked right now; try again.' };
     }
   };
 }

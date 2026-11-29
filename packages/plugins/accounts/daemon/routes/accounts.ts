@@ -30,10 +30,12 @@ import {
 import {
   type AccountHintList,
   type ForgottenIdentityLink,
+  type ForgottenEdge,
   type IdentityAnswer,
   type IdentityLink,
   type IdentityLinksView,
   IdentityKeySchema,
+  LinkAgainRequestSchema,
   type AccountId,
   AccountIdSchema,
   LoginRecipeProposalIdSchema,
@@ -72,7 +74,7 @@ import { AccountDefaultNotUsable, type AccountDefaults, AccountDefaultsFileBroke
 import { type AccountDirectory, type AccountListing, type AccountVault, LoginEntryError } from '../lib/accounts.ts';
 import { parseBody } from '../lib/body.ts';
 import { resolveIdentity } from '../lib/identity-graph.ts';
-import { identityLinkRows } from '../lib/identity-links.ts';
+import { IdentityLinkError, identityLinkRows } from '../lib/identity-links.ts';
 import { SecretStoreError } from '../lib/seal.ts';
 import type { SignInChoicePort } from '../lib/sign-in-context.ts';
 import {
@@ -120,6 +122,8 @@ export interface AccountRoutesDeps {
     links(): Promise<readonly IdentityLink[]>;
     /** Takes one edge out of the graph and nothing else. Absent: the route answers 503. */
     forget?(signIn: SignInId, identity: string): Promise<boolean>;
+    forgotten?(): Promise<readonly ForgottenEdge[]>;
+    relink?(signIn: SignInId, identity: string, forgottenAt: string): Promise<boolean>;
   };
 }
 
@@ -165,6 +169,8 @@ const isRecipeValueError = (error: unknown): error is Error =>
 
 /** Re-raises a domain failure as its HTTP answer, and anything else as itself so a bug is still a 500. */
 function reraise(error: unknown): never {
+  if (error instanceof IdentityLinkError)
+    throw new ApiError(error.code === 'capacity' ? 409 : 503, error.message, error.code);
   if (error instanceof SecretStoreError) throw new ApiError(STORE_STATUS[error.failure], error.message, error.failure);
   if (error instanceof LoginEntryError) throw new ApiError(LOGIN_STATUS[error.refusal], error.message, error.refusal);
   if (isRecipeValueError(error)) throw new ApiError(400, error.message, 'recipe_holds_value');
@@ -436,10 +442,14 @@ export function accountRoutes(deps: AccountRoutesDeps) {
       const links = deps.links;
       if (links === undefined) throw new ApiError(503, 'this daemon does not keep the identity graph', 'unavailable');
       const list = await servedAccounts(accounts, deps.recipes);
-      return { v: 1, links: identityLinkRows(await links.links(), list) } satisfies IdentityLinksView;
+      return {
+        v: 1,
+        links: identityLinkRows(await links.links(), list),
+        forgotten: (await links.forgotten?.()) ?? [],
+      } satisfies IdentityLinksView;
     }),
     // "FORGET THIS LINK": takes the edge and ONLY the edge. The account, its sign-in and the login inside the browser
-    // identity stay; a later sign-in there may be noticed again, which is the graph working as it was built.
+    // identity stay. A later sign-in there asks; only Link again below can restore this edge.
     'DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity': owned(
       'forget where a sign-in lives',
       async call => {
@@ -453,6 +463,24 @@ export function accountRoutes(deps: AccountRoutesDeps) {
           identity,
           forgotten: await forget.call(deps.links, signIn, identity),
         } satisfies ForgottenIdentityLink;
+      },
+    ),
+    'POST /v1/accounts/sign-ins/:signIn/identity-links/:identity/link-again': owned(
+      'link a forgotten sign-in again',
+      async call => {
+        const links = deps.links;
+        if (links?.relink === undefined)
+          throw new ApiError(503, 'this daemon does not keep the identity graph', 'unavailable');
+        const signIn = pathSignInId(call);
+        const identity = pathIdentityKey(call);
+        const { forgottenAt } = await parseBody(call.request, LinkAgainRequestSchema);
+        if (!(await links.relink(signIn, identity, forgottenAt)))
+          throw new ApiError(
+            409,
+            'This forgetting is no longer current. Refresh Accounts before linking again.',
+            'stale_forgetting',
+          );
+        return { signIn, identity, linked: true };
       },
     ),
     // "THESE LOOK LIKE ONE ACCOUNT" is derived from passwords, so it is the owner's alone even though it only reads:

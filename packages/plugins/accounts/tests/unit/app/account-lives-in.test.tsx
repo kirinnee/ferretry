@@ -192,3 +192,72 @@ describe('where one account lives', () => {
     await settle();
   });
 });
+
+describe('the deliberate Link again action in Accounts', () => {
+  it('should show forgotten pairs for this account and restore one only after Link again is pressed', async () => {
+    const { w, mounted } = await screen('GITHUB');
+    try {
+      await click(q(mounted.container, '[data-accounts-lives-in-forget]'));
+      await settle();
+      expect(mounted.container.querySelectorAll('[data-accounts-lives-in-forgotten]')).toHaveLength(1);
+      expect(text(mounted.container, '[data-accounts-lives-in-forgotten]')).toContain('Forgotten: work');
+      expect(mounted.container.querySelector('[data-accounts-lives-in-link]')).toBeNull();
+      w.as({ use: true, configure: false });
+      await click(q(mounted.container, '[data-accounts-lives-in-link-again]'));
+      await settle();
+      expect(mounted.container.querySelector('[data-accounts-lives-in-link]')).toBeNull();
+      expect(mounted.container.querySelector('[data-accounts-lives-in-forgotten]')).not.toBeNull();
+      expect(q(mounted.container, '[data-accounts-lives-in-outcome]').getAttribute('role')).toBe('alert');
+      w.as({ use: true, configure: true });
+      await click(q(mounted.container, '[data-accounts-lives-in-link-again]'));
+      await settle();
+      expect(mounted.container.querySelector('[data-accounts-lives-in-forgotten]')).toBeNull();
+      expect(text(mounted.container, '[data-accounts-lives-in-line]')).toContain('work');
+      expect(text(mounted.container, '[data-accounts-lives-in-detail]')).toContain('you said so');
+      expect(text(mounted.container, '[data-accounts-lives-in-outcome]')).toContain('Linked again');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('should hold the Link again button while saving the exact forgetting the owner saw', async () => {
+    let release: () => void = () => undefined;
+    const pending = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const signIn = 'si_0000000000000001';
+    const forgottenAt = '2026-11-27T09:00:00.000Z';
+    const { calls, client } = fakeClient(call =>
+      call.method === 'GET'
+        ? { v: 1, links: [], forgotten: [{ signIn, identity: 'work', forgottenAt }] }
+        : pending.then(() => ({ signIn, identity: 'work', linked: true })),
+    );
+    const mounted = await mount(
+      <AccountLivesIn
+        account={{
+          id: 'GITHUB',
+          label: 'GitHub',
+          signIns: [signIn],
+          fields: { password: false },
+          factors: [],
+          createdAt: forgottenAt,
+          updatedAt: forgottenAt,
+        }}
+        client={client}
+      />,
+    );
+    await settle();
+    try {
+      const button = q<HTMLButtonElement>(mounted.container, '[data-accounts-lives-in-link-again]');
+      await click(button);
+      expect(button.textContent).toBe('Linking…');
+      expect(button.disabled).toBe(true);
+      expect(calls.at(-1)?.path).toBe(`/v1/accounts/sign-ins/${signIn}/identity-links/work/link-again`);
+      expect(calls.at(-1)?.body).toEqual({ forgottenAt });
+      release();
+      await settle();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});

@@ -7,7 +7,6 @@ import {
   SavedFillNoticeSchema,
   type SavedFillNotice,
   noticePageIdentity,
-  placeHosts,
   placeKeys,
 } from '../../contract/routes/index.ts';
 import type { NoticedEdge } from './identity-links.ts';
@@ -110,8 +109,11 @@ export class IdentityObserver {
     this.#fills = this.#fills.filter(fill => !spent.includes(fill));
     const held = await this.deps.links.record(edges);
     if (held.length > 0)
-      await this.deps.relink?.ask(held, signIn =>
-        placeHosts(list.signIns.find(each => each.id === signIn)?.place ?? { kind: 'site', domains: [], match: [] }),
-      );
+      await this.deps.relink?.ask(held, signIn => {
+        const row = list.signIns.find(each => each.id === signIn);
+        return spent
+          .filter(fill => row !== undefined && fill.account === row.account && placeKeys(row.place).includes(fill.host))
+          .map(fill => fill.host);
+      });
   }
 }
