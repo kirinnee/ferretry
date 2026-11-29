@@ -55,13 +55,17 @@ function InstallBlock({ model, wizard }: { readonly model: ToolModel; readonly w
       ) : model.install?.kind === 'no-package-manager' ? (
         <>
           <p className="m-0 text-cell text-muted">{model.install.reason}</p>
-          <p className="m-0 text-cell text-muted">Run this yourself, then check again:</p>
-          <code
-            className="block min-w-0 [overflow-wrap:anywhere] rounded-md bg-surface-2 p-2 text-cell"
-            data-install-command=""
-          >
-            {model.install.manualCommand}
-          </code>
+          {model.install.manualCommand === undefined ? null : (
+            <>
+              <p className="m-0 text-cell text-muted">Run this yourself, then check again:</p>
+              <code
+                className="block min-w-0 [overflow-wrap:anywhere] rounded-md bg-surface-2 p-2 text-cell"
+                data-install-command=""
+              >
+                {model.install.manualCommand}
+              </code>
+            </>
+          )}
         </>
       ) : null}
       {note === undefined ? null : (

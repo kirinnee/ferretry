@@ -139,8 +139,57 @@ describe('runtime verbs', () => {
     await should(runVerb(other, 'runtime add', ['x'], { harness: 'claude-code', profile: 'p' })).be.rejectedWith(
       /--login/,
     );
-    await should(runVerb(other, 'runtime add', ['x'], { harness: 'nope', profile: 'p' })).be.rejectedWith(/--login/);
+    await should(runVerb(other, 'runtime add', ['x'], { harness: 'nope', profile: 'p' })).be.rejectedWith(
+      /nope is not a tool this machine knows\. The tools are: claude-code, antigravity\./,
+    );
     should(other.gateway.called('stage')).be.empty();
+  });
+
+  it('should make a plain profile for a tool beyond Claude Code and Codex when none is named, and reuse it after', async () => {
+    const tools = [
+      { harness: 'claude-code', label: 'Claude Code', installed: true },
+      { harness: 'antigravity', label: 'Google Antigravity', installed: true, signIn: 'machine' as const },
+      { harness: 'copilot', label: 'GitHub Copilot', installed: true },
+    ];
+    const world = fakeWorld({ gateway: { machine: () => machine({ tools }) } });
+    await runVerb(world, 'runtime add', ['agy'], { harness: 'Google Antigravity' });
+    should(world.gateway.called('stage')[0]?.args[0]).eql({
+      kind: 'runtime.put',
+      name: 'agy',
+      credential: 'antigravity',
+      harness: 'antigravity',
+      profile: 'antigravity',
+      createPlainProfile: true,
+      create: true,
+      namedByOwner: true,
+    });
+    const login = fakeWorld({ gateway: { machine: () => machine({ tools }) } });
+    await runVerb(login, 'runtime add', ['cop'], { harness: 'copilot', login: 'tok' });
+    should(login.gateway.called('stage')[0]?.args[0]).eql({
+      kind: 'runtime.put',
+      name: 'cop',
+      credential: 'tok',
+      harness: 'copilot',
+      profile: 'copilot',
+      createPlainProfile: true,
+      create: true,
+      namedByOwner: true,
+    });
+    const again = fakeWorld({
+      gateway: {
+        machine: () => machine({ tools }),
+        profiles: () => ({
+          format: 'present',
+          profiles: [{ name: 'copilot', layers: [], usedBy: [], baseFor: [] } as never],
+        }),
+      },
+    });
+    await runVerb(again, 'runtime add', ['cop2'], { harness: 'copilot', login: 'tok', 'add-another': true });
+    should(again.gateway.called('stage')[0]?.args[0]).not.have.property('createPlainProfile');
+    // A tool signed in with a login and no login named says so, naming the tool in words.
+    await should(runVerb(world, 'runtime add', ['x'], { harness: 'copilot' })).be.rejectedWith(
+      /GitHub Copilot signs in with a login, not on this machine itself: say which one with --login <id>\./,
+    );
   });
 
   it('should refuse an add that does not say which login and profile', async () => {

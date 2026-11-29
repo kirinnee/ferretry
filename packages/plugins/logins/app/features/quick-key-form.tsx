@@ -16,7 +16,7 @@ import type { ProviderPresetView } from '../../contract/index.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { useLoginChanges } from '../lib/login-changes.ts';
 import { readLogins } from '../lib/logins-api.ts';
-import { type HarnessKind, suggestLoginId } from '../lib/logins-view.ts';
+import { type HarnessKind, loginKindOf, suggestLoginId } from '../lib/logins-view.ts';
 import { heldSecretNames, saveSecret } from '../lib/secrets-api.ts';
 import { Button, ChangeApplyPanel, SecretInput, useSecretField } from '../ui.ts';
 import { HarnessChoice } from './harness-choice.tsx';
@@ -117,11 +117,11 @@ export function QuickKeyForm({ client, preset, variable, onAdded, onCancel, onMo
       changes.refuse(refusalSentence(error));
       return;
     }
-    const id = suggestLoginId(harness, preset.id, taken);
+    const id = suggestLoginId(loginKindOf(harness, preset), preset.id, taken);
     const result = await changes.apply({
       kind: 'login.add',
       id,
-      harness,
+      harness: loginKindOf(harness, preset),
       store: 'environment',
       preset: preset.id,
       env: loginEnvironment(preset, variable, several ? harness : undefined),

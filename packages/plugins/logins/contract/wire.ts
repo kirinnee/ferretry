@@ -762,8 +762,11 @@ export const PresetVariableSchema = z.strictObject({
   allowEmpty: z.boolean(),
   /** What it is for, in a few words. */
   description: NonEmptyStringSchema.optional(),
-  /** The halves that set it, for a preset that drives both CLIs. Absent: the preset's one CLI. */
-  harnesses: z.array(HarnessKindSchema).min(1).readonly(),
+  /**
+   * The halves that set it, for a preset that drives both CLIs. Absent: the preset's one CLI. A key only one other tool spends (a GitHub
+   * Copilot token) names that tool, so any registered harness key is read here.
+   */
+  harnesses: z.array(HarnessKeySchema).min(1).readonly(),
 });
 export type PresetVariable = z.infer<typeof PresetVariableSchema>;
 
@@ -818,7 +821,8 @@ export const ProviderPresetViewSchema = z.strictObject({
   halves: z
     .array(
       z.strictObject({
-        harness: HarnessKindSchema,
+        /** The CLI this half is for, or the one other tool that spends the provider's login (a GitHub Copilot token). */
+        harness: HarnessKeySchema,
         offered: LoginActSchema,
         /** This CLI's own guide at the provider, when it has one apart from `docs`. */
         docs: NonEmptyStringSchema.optional(),
@@ -838,6 +842,14 @@ export type ProviderPresetView = z.infer<typeof ProviderPresetViewSchema>;
  */
 export const ProviderPresetCatalogSchema = z.strictObject({
   presets: z.array(ProviderPresetViewSchema).readonly(),
+  /**
+   * Every tool the daemon's registry has installed, in its own words: the tool beyond Claude Code and Codex is offered by the
+   * same list. `machine`: its own CLI holds the one sign-in for the whole machine, so there is no login to add for it.
+   */
+  tools: z
+    .array(z.strictObject({ key: HarnessKeySchema, label: NonEmptyStringSchema, machine: z.literal(true).optional() }))
+    .readonly()
+    .optional(),
 });
 export type ProviderPresetCatalog = z.infer<typeof ProviderPresetCatalogSchema>;
 

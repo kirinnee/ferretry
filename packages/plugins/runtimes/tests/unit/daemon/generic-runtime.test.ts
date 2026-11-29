@@ -73,10 +73,12 @@ async function fixture(
     allowWrite?: boolean;
     profile?: readonly string[];
     noInstall?: boolean;
+    binary?: string;
     noManagers?: boolean;
     invalidState?: object;
     files?: Readonly<Record<string, unknown>>;
     signIn?: 'machine';
+    solo?: boolean;
   } = {},
 ) {
   const key = options.key ?? 'fourth';
@@ -93,7 +95,7 @@ async function fixture(
   };
   const spawns: string[] = [];
   const runtime: HarnessRuntimeDescriptor = {
-    binary: 'fourth',
+    binary: options.binary ?? 'fourth',
     ...(options.signIn === undefined ? {} : { signIn: options.signIn }),
     homeEnv: { FOURTH_HOME: '' },
     ...(options.noInstall ? {} : { install: { npm: ['install', '-g', 'fixture-fourth'] } }),
@@ -128,7 +130,11 @@ async function fixture(
     }
   }
   const ferrets = new RegisteredFerrets();
-  const logins = fakeLogins([sampleLogin('key', { store: 'environment', harnesses: ['claude-code', key] })]);
+  const logins = fakeLogins([
+    sampleLogin('key', { store: 'environment', harnesses: ['claude-code', key] }),
+    // A login only this tool can spend (the shape of a GitHub Copilot token): the login names the tool.
+    ...(options.solo ? [sampleLogin('solo', { store: 'environment', harnesses: [key] })] : []),
+  ]);
   logins.setTemplates([
     {
       id: 'key',
@@ -492,7 +498,10 @@ test('settings, MCP, owned assets, history/clone and fixed-layer paths refuse be
     'profile/custom',
   ]) {
     const f = await fixture({ profile: [layer] });
-    expect(await f.start()).toEqual({ allow: false, reason: 'Fourth: not supported by Ferretry yet' });
+    expect(await f.start()).toEqual({
+      allow: false,
+      reason: `Profile plain holds ${layer}, which Fourth cannot use (it takes only model sets); use a plain profile, or leave the profile out and one is made`,
+    });
     const listed = await f.host.request('GET', '/v1/runtimes');
     expect(listed.status, JSON.stringify(listed.body)).toBe(200);
     expect(f.spawns).toEqual([]);
@@ -500,7 +509,7 @@ test('settings, MCP, owned assets, history/clone and fixed-layer paths refuse be
   const f = await fixture();
   expect(await f.start({ compactAt: 100_000 })).toEqual({
     allow: false,
-    reason: 'Fourth: not supported by Ferretry yet',
+    reason: 'Fourth does not take compaction settings or fast mode',
   });
   const settings = await f.proposal({
     kind: 'component.put',
@@ -717,7 +726,7 @@ test('a profile edit after review conflicts atomically, and removing a native de
   ready.host.setConfig('runtimes.yaml', { defaultRuntime: 'custom', browserPorts: 'random' });
   expect(await ready.api.changeProfileLayers({ kind: 'add', profile: 'plain', layer: 'mcp/custom' })).toMatchObject({
     kind: 'refused',
-    sentence: 'Fourth: not supported by Ferretry yet',
+    sentence: 'Fourth runs on profile plain and takes only model sets, so a layer cannot be added to it',
   });
   expect(
     (await ready.proposal({ kind: 'profile.put', name: 'plain', layers: ['modelSets/pinned'], create: false })).status,
@@ -749,7 +758,10 @@ test('install failure and missing install capability are typed, with no package 
     harness: 'fourth',
     label: 'Fourth',
     installed: false,
-    install: { kind: 'no-package-manager', reason: 'Fourth: not supported by Ferretry yet', manualCommand: 'fourth' },
+    install: {
+      kind: 'no-package-manager',
+      reason: 'Ferretry has no install step for Fourth: install its CLI so `fourth` is on PATH.',
+    },
   });
   expect(
     (await unsupported.host.request('POST', '/v1/runtimes/machine/tools/install', { body: { harnesses: ['fourth'] } }))
@@ -764,7 +776,7 @@ test('install failure and missing install capability are typed, with no package 
         harness: 'fourth',
         install: {
           kind: 'no-package-manager',
-          reason: 'No supported package manager is available for Fourth',
+          reason: 'No supported package manager is available for Fourth.',
           manualCommand: 'npm install -g fixture-fourth',
         },
       }),
@@ -942,5 +954,82 @@ test('a hand-written second runtime of a machine sign-in harness is refused wher
   expect(await f.source?.resolve('beta')).toMatchObject({
     ok: false,
     sentence: expect.stringContaining('use runtime alpha instead'),
+  });
+});
+
+test('a runtime added on a login only one registered tool can spend runs that tool, with no harness named', async () => {
+  const f = await fixture({ configured: false, solo: true });
+  const staged = await f.proposal({
+    kind: 'runtime.put',
+    name: 'solo-rt',
+    credential: 'solo',
+    profile: 'fourth-plain',
+    create: true,
+    createPlainProfile: true,
+  });
+  expect(staged.status, JSON.stringify(staged.body)).toBe(200);
+  expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+  expect(f.kernel.config.collection(RUNTIME_ITEMS as never).get('solo-rt')).toMatchObject({
+    harness: 'fourth',
+    login: 'solo',
+  });
+  expect((await f.api.get(RuntimeIdSchema.parse('solo-rt')))?.harness).toBe('fourth');
+});
+
+test('a login Claude Code can spend still makes a Claude Code runtime when no harness is named', async () => {
+  const f = await fixture({ configured: false });
+  const staged = await f.proposal({
+    kind: 'runtime.put',
+    name: 'claude-rt',
+    credential: 'key',
+    profile: 'plain',
+    create: true,
+  });
+  // Not the native path: it is the account provisioner's to answer, never a Fourth runtime.
+  expect(JSON.stringify(staged.body)).not.toContain('fourth');
+  expect(f.kernel.config.collection(RUNTIME_ITEMS as never).has('claude-rt')).toBe(false);
+});
+
+test('a refusal names the real cause: a built-in Claude Code and Codex profile, and a profile with instruction layers', async () => {
+  const f = await fixture({ configured: false, solo: true });
+  const builtin = await f.proposal({
+    kind: 'runtime.put',
+    name: 'custom',
+    credential: 'solo',
+    profile: 'ferretry-codex',
+    harness: 'fourth',
+    create: true,
+  });
+  expect(builtin.status).toBe(409);
+  expect(JSON.stringify(builtin.body)).toContain(
+    'Profile ferretry-codex is built in for Claude Code and Codex and holds their instructions and settings, which Fourth cannot use',
+  );
+  expect(JSON.stringify(builtin.body)).not.toContain('does not exist');
+  expect(JSON.stringify(builtin.body)).not.toContain('not supported by Ferretry yet');
+  const absent = await f.proposal({
+    kind: 'runtime.put',
+    name: 'custom',
+    credential: 'solo',
+    profile: 'nowhere',
+    harness: 'fourth',
+    create: true,
+  });
+  expect(absent.status).toBe(409);
+  expect(JSON.stringify(absent.body)).toContain('Profile nowhere does not exist');
+});
+
+test('a configured binary path that is not there is named, and the fix is that path or the override, never PATH', async () => {
+  const unsupported = await fixture({ noInstall: true, binary: '/nonexistent/fourth' });
+  unsupported.installed(false);
+  const scan = await unsupported.host.request('GET', '/v1/runtimes/setup/scan');
+  expect(scan.json<{ tools: unknown[] }>().tools).toContainEqual({
+    harness: 'fourth',
+    label: 'Fourth',
+    installed: false,
+    install: {
+      kind: 'no-package-manager',
+      reason:
+        'Fourth is set to run /nonexistent/fourth, which is not there: fix that path or change the binary setting.',
+    },
   });
 });

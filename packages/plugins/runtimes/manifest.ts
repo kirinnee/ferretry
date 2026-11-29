@@ -221,8 +221,14 @@ export default definePlugin({
         args: [{ name: 'name', help: 'the runtime name' }],
         options: [
           { flag: '--login <id>', help: 'the login it uses' },
-          { flag: '--harness <tool>', help: 'a tool signed in on this machine itself (no login): antigravity' },
-          { flag: '--profile <name>', help: 'the profile it uses' },
+          {
+            flag: '--harness <tool>',
+            help: 'the tool to run (see `fy runtime scan`): needed for one that signs in on this machine itself, or beyond Claude Code and Codex',
+          },
+          {
+            flag: '--profile <name>',
+            help: 'the profile it uses (left out for a tool beyond Claude Code and Codex, a plain one is made)',
+          },
           { flag: '--add-another', help: 'add it even when another runtime already uses this login and profile' },
           { flag: '--dry-run', help: 'show what would change, and change nothing' },
           { flag: '-y, --yes', help: 'do not ask before a change that removes or replaces something (for scripts)' },
