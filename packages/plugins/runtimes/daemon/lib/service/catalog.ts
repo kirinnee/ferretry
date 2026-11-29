@@ -987,19 +987,16 @@ function lastWordOf(line: string): string {
   return line.slice(start, end);
 }
 
-/** A component's text: named cuts, the write-rule line net, then the unnamed-copy heuristic. */
+/** Only component text exempts Git object ids; work, media and settings still mask hexadecimal credentials. */
 function shownComponentText(text: string, mode: TextMode): { readonly text: string; readonly redacted: boolean } {
   const cut = redactText(text);
   const netted = netTextLines(cut.text, mode);
-  // Only component prose exempts Git object ids. Work, media and settings still mask hexadecimal credentials.
   const unnamed = unnamedSecretRanges(netted.text).filter(
     ({ start, end }) => !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/iu.test(netted.text.slice(start, end)),
   );
+  const cuts = unnamed.map(({ start, end }) => [start, end] as const);
   return {
-    text: withCuts(
-      netted.text,
-      unnamed.map(({ start, end }) => [start, end] as const),
-    ),
+    text: withCuts(netted.text, cuts),
     redacted: cut.redacted || netted.withheld || unnamed.length > 0,
   };
 }
