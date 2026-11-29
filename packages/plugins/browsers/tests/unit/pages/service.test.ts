@@ -787,6 +787,163 @@ describe('the machine agent browser — a person and an agent at once', () => {
 });
 
 describe('the machine agent browser — its life', () => {
+  it('should keep the newer popup summary and resolved opener when an older status lists it', async () => {
+    const { tabs, service } = harness();
+    const app = await service.openPage('s1', 'app');
+    const popup = { id: 'popup', url: 'https://popup.test/old', title: 'old' };
+    tabs.pages.push(popup);
+    const location = tabs.automation.location;
+    const { promise: captured, resolve: capture } = Promise.withResolvers<void>();
+    const { promise: gate, resolve: resume } = Promise.withResolvers<void>();
+    tabs.automation.location = async (...args) => {
+      const answer = await location(...args);
+      capture();
+      await gate;
+      return answer;
+    };
+    const older = service.status('s1');
+    await captured;
+    const newer = { ...popup, url: 'https://popup.test/new', title: 'new', openerId: app.id };
+    tabs.pages = tabs.pages.map(page => (page.id === popup.id ? newer : page));
+    await service.actOnPage('s1', 'app', { action: 'read' });
+    const lifetime = service.pageLifetime(popup.id);
+    should(service.ownsId('s1', popup.id)).equal(true);
+    resume();
+    const status = await older;
+    should(service.pageLifetime(popup.id)).equal(lifetime);
+    should(lifetime?.live).equal(true);
+    should(status.pages.find(page => page.id === popup.id)).match(newer);
+    should(service.ownsId('s1', popup.id)).equal(true);
+    tabs.automation.location = location;
+    // A later fresh list may still lack the asynchronous opener; accept its fields without losing lineage.
+    tabs.pages = tabs.pages.map(page => (page.id === popup.id ? { ...popup, title: 'latest' } : page));
+    should((await service.status('s1')).pages.find(page => page.id === popup.id)).match({
+      ...popup,
+      title: 'latest',
+      openerId: app.id,
+    });
+  });
+
+  it('should keep a live popup owned after a delayed act returns a capture-withheld summary', async () => {
+    const { tabs, service } = harness();
+    const app = await service.openPage('s1', 'app');
+    const other = await service.openPage('s2', 'other');
+    const popup = { id: 'popup', url: 'https://popup.test/', title: '', openerId: app.id };
+    tabs.pages.push(popup);
+    const read = tabs.automation.read;
+    const { promise: captured, resolve: capture } = Promise.withResolvers<void>();
+    const { promise: gate, resolve: resume } = Promise.withResolvers<void>();
+    tabs.automation.read = async (...args) => {
+      const answer = await read(...args);
+      if (args[0] !== other.id) return answer;
+      // Production withheldPageStatus omits openerId for every page, including unrelated popups.
+      const withheld = {
+        ...answer,
+        pages: answer.pages.map(({ id }) => ({ id, url: 'about:blank', title: '[capture withheld]' })),
+      };
+      capture();
+      await gate;
+      return withheld;
+    };
+    const older = service.actOnPage('s2', 'other', { action: 'read' });
+    await captured;
+    await service.actOnPage('s1', 'app', { action: 'read' });
+    const lifetime = service.pageLifetime(popup.id);
+    should(service.ownsId('s1', popup.id)).equal(true);
+    resume();
+    await older;
+    should(lifetime?.live).equal(true);
+    should(service.pageLifetime(popup.id)).equal(lifetime);
+    should(service.ownsId('s1', popup.id)).equal(true);
+  });
+
+  it('should keep a live popup and its lifetime when an older status finishes after its first observation', async () => {
+    const { tabs, service } = harness();
+    const app = await service.openPage('s1', 'app');
+    await service.openPage('s2', 'other');
+    const location = tabs.automation.location;
+    let entered!: () => void;
+    let resume!: () => void;
+    const waiting = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>(resolve => {
+      resume = resolve;
+    });
+    tabs.automation.location = async (...args) => {
+      const answer = await location(...args);
+      entered();
+      await gate;
+      return answer;
+    };
+    const stale = service.status('s2');
+    await waiting;
+    tabs.pages.push({ id: 'popup', url: 'https://popup.test/', title: '', openerId: app.id });
+    await service.actOnPage('s1', 'app', { action: 'read' });
+    const lifetime = service.pageLifetime('popup');
+    should(lifetime?.live).equal(true);
+    resume();
+    await stale;
+    should(lifetime?.live).equal(true);
+    should(service.pageLifetime('popup')).equal(lifetime);
+    should(service.ownsId('s1', 'popup')).equal(true);
+    tabs.automation.location = location;
+    for (let refresh = 0; refresh < 2; refresh += 1)
+      should((await service.status('s1')).pages.map(page => page.id)).containEql('popup');
+    should(await service.inputOnPage('s1', 'popup', async (_fields, _id, current) => current)).equal(lifetime);
+  });
+
+  it('should not permanently tombstone a page just because a fresh list omitted it', async () => {
+    const { tabs, service } = harness();
+    const app = await service.openPage('s1', 'app');
+    const popup = { id: 'popup', url: 'https://popup.test/', title: '', openerId: app.id };
+    tabs.pages.push(popup);
+    await service.status('s1');
+    tabs.pages = tabs.pages.filter(page => page.id !== popup.id);
+    should((await service.status('s1')).pages.map(page => page.id)).not.containEql(popup.id);
+    tabs.pages.push(popup);
+    should((await service.status('s1')).pages.map(page => page.id)).containEql(popup.id);
+    should(service.pageLifetime(popup.id)?.live).equal(true);
+  });
+
+  it('should keep a newly reported popup owned when the same fresh list omits its opener', async () => {
+    const { tabs, service } = harness();
+    const app = await service.openPage('s1', 'app');
+    const popup = { id: 'popup', url: 'https://popup.test/', title: '', openerId: app.id };
+    tabs.pages = [...tabs.pages.filter(page => page.id !== app.id), popup];
+    should((await service.status('s1')).pages.map(page => page.id)).deepEqual([popup.id]);
+    should(service.ownsId('s1', popup.id)).equal(true);
+  });
+
+  it('should end the exact lifetime on a Chrome close and never resurrect it from an in-flight act', async () => {
+    const { tabs, service } = harness();
+    const app = await service.openPage('s1', 'app');
+    const lifetime = service.pageLifetime(app.id);
+    const read = tabs.automation.read;
+    let entered!: () => void;
+    let resume!: () => void;
+    const waiting = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>(resolve => {
+      resume = resolve;
+    });
+    tabs.automation.read = async (...args) => {
+      const answer = await read(...args);
+      entered();
+      await gate;
+      return answer;
+    };
+    const stale = service.actOnPage('s1', 'app', { action: 'read' });
+    await waiting;
+    tabs.chromeClose(app.id);
+    should(lifetime?.live).equal(false);
+    resume();
+    await stale;
+    should(service.pageLifetime(app.id)).be.undefined();
+    should((await service.status('s1')).pages).eql([]);
+  });
+
   it('should tell every viewer when the browser stops, or when its worker dies', async () => {
     // Arrange
     const stopped = harness();
@@ -827,7 +984,9 @@ describe('the machine agent browser — its life', () => {
       },
       () => Date.parse('2026-10-16T10:00:00.000Z'),
     );
-    await service.openPage('s1', 'app');
+    const original = await service.openPage('s1', 'app');
+    const lifetime = service.pageLifetime(original.id);
+    should(lifetime?.live).equal(true);
 
     // Act
     (launched[0] as Tabs).die();
@@ -837,6 +996,10 @@ describe('the machine agent browser — its life', () => {
 
     // Assert — stopped in between, then a second launch serves the page; the dead browser is never asked.
     should(stopped).match({ state: 'stopped' });
+    should(lifetime?.live).equal(false);
+    should(reopened.id).equal(original.id);
+    should(service.pageLifetime(reopened.id)?.live).equal(true);
+    should(service.pageLifetime(reopened.id)?.id).not.equal(lifetime?.id);
     should(launched).have.length(2);
     should(reopened).match({ name: 'app' });
     should((launched[1] as Tabs).calls.some(call => call.startsWith('new'))).be.true();

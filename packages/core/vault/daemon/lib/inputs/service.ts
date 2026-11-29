@@ -2129,6 +2129,10 @@ export class InputRequestService {
         );
       }
       this.signInMovedOn(request, seen.facts);
+      // Opening a saved value is not delivery. Only a saved credential (never a username alone), on THIS proved page,
+      // is told on, after the target answered typed. A reporting failure cannot undo or retry the write.
+      if (body.entry !== undefined && fields.some(field => !typed.has(field.id) && field.sensitivity !== 'plain'))
+        await this.deps.logins?.delivered?.(body.entry as LoginEntryId, seen.facts, deliveredAt).catch(() => undefined);
       if (clear !== undefined) grant?.typed(clear, clearMs, holdNames(request, held.names));
       if (pasted !== undefined) this.deps.sealed?.used(request.sessionId, pasted, request.target);
       await stored(false);

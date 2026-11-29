@@ -127,6 +127,14 @@ export class Tabs {
     this.exited(1);
   }
 
+  private readonly closedListeners = new Set<(pageId: string) => void>();
+
+  /** A person closes a tab in Chrome, without a daemon call or a fresh page snapshot. */
+  chromeClose(pageId: string): void {
+    this.pages = this.pages.filter(page => page.id !== pageId);
+    for (const listener of this.closedListeners) listener(pageId);
+  }
+
   /** Streams one frame from a page to whoever watches that page. */
   emit(pageId: string): void {
     for (const listener of this.casts.get(pageId) ?? []) listener({ dataBase64: 'AAAA', width: 1, height: 1, pageId });
@@ -154,6 +162,9 @@ export class Tabs {
 
   readonly automation: BrowserAutomation = {
     unexpectedExit: this.exit,
+    onPageClosed: listener => {
+      this.closedListeners.add(listener);
+    },
     clearClipboard: async () => this.clearAnswer,
     inputText: async pageId => {
       this.calls.push(`inputText:${pageId}`);

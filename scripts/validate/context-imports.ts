@@ -1,7 +1,4 @@
-/**
- * `context-imports` (§2.1, §7.9, spine §4): packages share contracts; registries wire private runtime halves.
- * The SDK, build and testing exceptions below are explicit. Type-only imports count as edges.
- */
+/** Cross-package code meets only through contracts (type edges too), except the registries and named seams below. */
 import { dirname, resolve } from 'node:path';
 import { type Check, type Finding, runMain } from '../gen/lib/check.ts';
 import type { Area, ImportEdge } from '../gen/lib/imports.ts';
@@ -88,9 +85,7 @@ export function refusal(edge: ImportEdge): string | undefined {
     return `the ${from} half imports its own ${to} files; halves share only the manifest and the contract`;
   }
 
-  // The app shell's public API (lead decision 10, `packages/app/README.md`): an app half imports `@ferretry/app`,
-  // `@ferretry/app/ui` and `@ferretry/app/worker`; its tests may also import the test support in `/testing`, the real-browser
-  // support in `/testing/browser` (one shared Chromium per test process) and the test router in `/testing/router` and the real Settings shell for a plugin's browser scene in `/testing/settings-shell`.
+  // App halves use public shell APIs; their tests additionally use testing, browser, router and Settings-shell support.
   if (toPkg.kind === 'shell' && toPkg.name === '@ferretry/app' && edge.specifier.startsWith('@ferretry/app')) {
     const subpath = edge.specifier.slice('@ferretry/app'.length);
     if (
@@ -269,9 +264,14 @@ export function refusal(edge: ImportEdge): string | undefined {
   )
     return undefined;
 
+  const journey = 'tests/integration/daemon/identity-edges-chrome.test.ts'; // Real Browsers and Vault delivery/masking.
+  const reaches =
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-accounts' &&
+    ['@ferretry/plugin-browsers', '@ferretry/core-vault'].includes(toPkg.name);
+  if (reaches && edge.from.endsWith(journey) && (to === 'daemon' || to === 'tests')) return undefined;
   if (createSpendExemption(edge)) return undefined; // V-B35, named in its own file
-
-  // TENTH EXEMPTION: Antigravity's one delivery test drives Terminals' REAL tmux delivery with its own screen reader.
+  // Antigravity's one delivery test drives Terminals' REAL tmux delivery with its own screen reader.
   if (
     from === 'tests' &&
     edge.from.endsWith('/antigravity/tests/unit/delivery.test.ts') &&

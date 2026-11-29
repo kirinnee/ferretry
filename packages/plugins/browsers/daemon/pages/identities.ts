@@ -1,4 +1,5 @@
 import { BrowserIdentityKeySchema, type BrowserStateView, DEFAULT_BROWSER_IDENTITY } from '../../contract/index.ts';
+import type { PageLifetime } from './lifetime.ts';
 import type {
   BrowserAction,
   BrowserActionResult,
@@ -173,6 +174,14 @@ export class IdentityBrowsers implements BrowserSubsystem {
     });
   }
 
+  pageLifetime(pageId: string): PageLifetime | undefined {
+    for (const service of this.services.values()) {
+      const lifetime = service.pageLifetime(pageId);
+      if (lifetime !== undefined) return lifetime;
+    }
+    return undefined;
+  }
+
   async actOnPage(
     sessionId: string,
     key: string,
@@ -220,7 +229,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
   async inputOnPage<T>(
     sessionId: string,
     key: string,
-    work: (fields: BrowserInputFieldsPort, pageId: string) => Promise<T>,
+    work: (fields: BrowserInputFieldsPort, pageId: string, lifetime?: PageLifetime) => Promise<T>,
   ): Promise<T> {
     return await this.pageService(sessionId, key).inputOnPage(sessionId, key, work);
   }

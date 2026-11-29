@@ -20,6 +20,7 @@ import type { AccountVault } from './accounts.ts';
 import type { LoginDirectory } from './logins.ts';
 import type { SignInGrantSource } from './sign-in-grants/plans.ts';
 import type { SignInChoicePort } from './sign-in-context.ts';
+import type { IdentityObserver } from './identity-observer.ts';
 
 /** What the Vault reports after a submit (`LoginObservation`): facts about a target, never a value. */
 const ObservationSchema = z.strictObject({
@@ -44,6 +45,8 @@ export interface SavedLoginsDeps {
   readonly choice: SignInChoicePort;
   /** What the owner approved in advance (plan lines and standing rules). Absent: no card is filled in advance. */
   readonly grants?: SignInGrantSource;
+  /** Which browser identity a sign-in lives in: told of every fill, and what Browsers reports of a page (W-124 U6). */
+  readonly identities?: Pick<IdentityObserver, 'noticed'>;
 }
 
 export class AccountsSavedLogins implements SavedLoginsProvider {
@@ -113,6 +116,11 @@ export class AccountsSavedLogins implements SavedLoginsProvider {
       ...(observation.secondFactor === undefined ? {} : { secondFactor: observation.secondFactor }),
       ...(observation.tapped === undefined ? {} : { tapped: observation.tapped }),
     });
+  }
+
+  /** What Browsers reported of a page (`VaultApi.pageNoticed`): parsed by the observer, which keeps keys, hosts and times. */
+  async noticed(report: unknown): Promise<void> {
+    await this.deps.identities?.noticed(report);
   }
 
   async checkedByUse(account: string, factor: string, worked: boolean): Promise<void> {

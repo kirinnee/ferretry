@@ -342,6 +342,10 @@ function handle({ id, method, params }) {
     case 'crashes':
       process.exit(3);
       return;
+    case 'chrome-closes-page':
+      emit({ type: 'page-closed', pageId: params.pageId });
+      reply(id, true, snapshot(method, params));
+      return;
     case 'cdp-round-trip':
       // One more request over the pipe AFTER launch: the daemon has closed its copies by now, so an answer
       // proves the pipe runs from this worker to Chrome and through nobody else.

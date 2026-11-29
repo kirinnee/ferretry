@@ -16,27 +16,27 @@ import {
   type BrowserClipboardRead,
   type BrowserCopyRead,
 } from '../pages/copy-contracts.ts';
-import {
-  type BrowserInputClearJob,
-  type BrowserInputClearOutcome,
-  type BrowserInputDocument,
-  type BrowserInputFacts,
-  type BrowserInputFieldPointer,
-  type BrowserInputObservation,
-  type BrowserInputOutcome,
-  type BrowserInputShot,
-  type BrowserInputValue,
-  type BrowserPushNumberRead,
+import type {
+  BrowserInputClearJob,
+  BrowserInputClearOutcome,
+  BrowserInputDocument,
+  BrowserInputFacts,
+  BrowserInputFieldPointer,
+  BrowserInputObservation,
+  BrowserInputOutcome,
+  BrowserInputShot,
+  BrowserInputValue,
+  BrowserPushNumberRead,
 } from '../target/lib/contracts.ts';
 import type { CaptchaAnswer, CaptchaWidget } from '../challenges/solver-page.ts';
 import { workerInputFields } from '../target/lib/worker-port.ts';
-import { type BrowserAutomation, type BrowserPageActed } from '../pages/automation.ts';
-import {
-  type BrowserClickOptions,
-  type BrowserReadOptions,
-  type BrowserScreenshotOptions,
-  type BrowserTypeOptions,
-  type BrowserUploadMode,
+import type { BrowserAutomation, BrowserPageActed } from '../pages/automation.ts';
+import type {
+  BrowserClickOptions,
+  BrowserReadOptions,
+  BrowserScreenshotOptions,
+  BrowserTypeOptions,
+  BrowserUploadMode,
 } from '../pages/page-acts.ts';
 import { BrowserFrameGovernor } from '../stream/frame-governor.ts';
 import {
@@ -54,9 +54,9 @@ import {
   type WorkerSnapshotResult,
   type WorkerStagedFile,
 } from './protocol.ts';
-import { type FrameClock } from '../stream/contracts.ts';
+import type { FrameClock } from '../stream/contracts.ts';
 import { PAGE_SCRIPT_ORIGIN_MAX_CHARS, type PageScript } from '../../contract/wire/page-script.ts';
-import { type PointerAct } from '../pages/pointer-acts.ts';
+import type { PointerAct } from '../pages/pointer-acts.ts';
 import { KernelFrameClock } from '../stream/frame-clock.ts';
 
 /** The longest a document id or an origin in a copy read may be, as the input bridge bounds them. */
@@ -284,6 +284,7 @@ function unwrap<TSnapshot>(result: WorkerSnapshotResult<TSnapshot>): TSnapshot {
  * and the clocks.
  */
 export class BrowserWorkerClient implements BrowserAutomation {
+  private readonly closedListeners = new Set<(pageId: string) => void>();
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   private readonly ready = deferred<void>();
@@ -317,6 +318,10 @@ export class BrowserWorkerClient implements BrowserAutomation {
   /** The child process id, so an operator (or a test) can confirm the worker is really gone. */
   get pid(): number {
     return this.child.pid;
+  }
+
+  onPageClosed(listener: (pageId: string) => void): void {
+    this.closedListeners.add(listener);
   }
 
   /** Spawns the worker and waits for its ready record, killing it if that never arrives. */
@@ -718,6 +723,15 @@ export class BrowserWorkerClient implements BrowserAutomation {
         cast.governor.capture(cast.token, event.frame, () => this.acknowledgeFrame(event.ackId));
         return;
       }
+      case 'page-closed':
+        for (const listener of this.closedListeners) {
+          try {
+            listener(event.pageId);
+          } catch {
+            // A failing close watcher must not stop stdout: other closes and pending acts still need their answers.
+          }
+        }
+        return;
       case 'result':
         this.pending.get(event.id)?.resolve(event.result);
         this.pending.delete(event.id);

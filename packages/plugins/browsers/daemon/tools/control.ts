@@ -312,12 +312,12 @@ export class SurfaceControl {
  */
 export function forgetsClosedPages(
   control: SurfaceControl,
-  then?: (sessionId: string, pageId: string) => void,
-): { closed(sessionId: string, pageId: string): void } {
+  then?: (sessionId: string, pageId: string, lifetime?: string) => void,
+): { closed(sessionId: string, pageId: string, lifetime?: string): void } {
   return {
-    closed: (sessionId, pageId) => {
+    closed: (sessionId, pageId, lifetime) => {
       control.closed(sessionId, { surface: 'browser', id: pageId }).catch(() => undefined);
-      then?.(sessionId, pageId);
+      then?.(sessionId, pageId, lifetime);
     },
   };
 }

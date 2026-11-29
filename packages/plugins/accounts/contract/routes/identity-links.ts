@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AccountIdSchema, SignInIdSchema } from './account-ids.ts';
 import { InstantSchema } from './foreign.ts';
-import { MAX_LOGIN_ENTRIES, oneLine } from './login-entries.ts';
+import { LoginDomainSchema, MAX_LOGIN_ENTRIES, oneLine } from './login-entries.ts';
 
 /**
  * THE ACCOUNT → BROWSER-IDENTITY GRAPH (W-124). An EDGE says "sign-in S is live in browser identity I, seen at T".
@@ -34,7 +34,7 @@ const IdentityLinkSchema = z.strictObject({
 });
 export type IdentityLink = z.infer<typeof IdentityLinkSchema>;
 
-const MAX_IDENTITY_LINKS = 1_024;
+export const MAX_IDENTITY_LINKS = 1_024;
 export const MAX_IDENTITY_LINK_PROPOSALS = 32;
 export const IDENTITY_LINK_WHY_MAX_LENGTH = 300;
 
@@ -75,3 +75,65 @@ export const IdentityAnswerSchema = z.union([
   }),
 ]);
 export type IdentityAnswer = z.infer<typeof IdentityAnswerSchema>;
+
+/** The longest host trail one notice carries: a login that goes through a provider and back is a handful of hops. */
+const MAX_NOTICE_TRAIL = 8;
+
+/** The daemon's own page id, never an agent-chosen page name. */
+const NoticePageSchema = z
+  .string()
+  .max(128)
+  .regex(/^(?:[a-z][a-z0-9-]{0,31}-)?pg-[1-9a-z][0-9a-z]*$/u);
+
+/** The identity encoded by a validated page id (Browsers owns this spelling; the wire test pins it). */
+export function noticePageIdentity(page: string): string {
+  const tag = page.lastIndexOf('pg-');
+  return tag === 0 ? 'agent' : page.slice(0, tag - 1);
+}
+
+const NoticeLifetimeSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[a-zA-Z0-9-]+$/u);
+
+/** Successful saved delivery, emitted by the Vault AFTER the target answered `typed`. Never a value lookup. */
+export const SavedFillNoticeSchema = z.strictObject({
+  kind: z.literal('filled'),
+  account: AccountIdSchema,
+  page: NoticePageSchema,
+  lifetime: NoticeLifetimeSchema,
+  host: LoginDomainSchema,
+  at: InstantSchema,
+});
+export type SavedFillNotice = z.infer<typeof SavedFillNoticeSchema>;
+
+/** A page ended (including a worker exit): pending deliveries must not survive reuse of its worker-local id. */
+export const PageClosedNoticeSchema = z
+  .strictObject({
+    page: NoticePageSchema,
+    lifetime: NoticeLifetimeSchema,
+    identity: IdentityKeySchema,
+    closed: z.literal(true),
+    at: InstantSchema,
+  })
+  .refine(notice => noticePageIdentity(notice.page) === notice.identity);
+
+/**
+ * WHAT BROWSERS REPORTS ABOUT ONE PAGE (the optional `noticed` member of `input.saved`): the identity's key, the host the
+ * page's top frame is on, the hosts it passed through to get there (oldest first, the last is `host`) and whether the
+ * address changed since the last report. Keys, hosts and a time only: never an address's path or query, a title, a
+ * value, a cookie or a page's text. It is a FACT about a page. Whether it proves a sign-in is Accounts' call.
+ */
+export const PageNoticeSchema = z
+  .strictObject({
+    page: NoticePageSchema,
+    lifetime: NoticeLifetimeSchema,
+    identity: IdentityKeySchema,
+    host: LoginDomainSchema,
+    trail: z.array(LoginDomainSchema).min(1).max(MAX_NOTICE_TRAIL).readonly(),
+    moved: z.boolean(),
+    at: InstantSchema,
+  })
+  .refine(notice => noticePageIdentity(notice.page) === notice.identity && notice.trail.at(-1) === notice.host);
+export type PageNotice = z.infer<typeof PageNoticeSchema>;

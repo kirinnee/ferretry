@@ -267,6 +267,7 @@ export function boundedScreenshot(value: unknown): string {
 export type WorkerEvent =
   | { readonly kind: 'ready' }
   | { readonly kind: 'fatal'; readonly message: string }
+  | { readonly kind: 'page-closed'; readonly pageId: string }
   | {
       readonly kind: 'frame';
       readonly frame: BrowserScreencastFrame;
@@ -332,6 +333,10 @@ export function parseWorkerLine(line: string): WorkerEvent {
       return { kind: 'fatal', message: workerErrorMessage(message['error']) };
     case 'screencast-frame':
       return parseFrame(message);
+    case 'page-closed': {
+      const pageId = pageIdentity(message['pageId']);
+      return pageId === undefined ? IGNORED : { kind: 'page-closed', pageId };
+    }
     default:
       break;
   }

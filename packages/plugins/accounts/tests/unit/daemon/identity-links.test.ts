@@ -5,9 +5,10 @@ import {
   IdentityLinksDocumentSchema,
   type IdentityLinksDocument,
   MAX_IDENTITY_LINK_PROPOSALS,
+  MAX_IDENTITY_LINKS,
 } from '../../../contract/routes/index.ts';
 import { StateIdentityLinksStore } from '../../../daemon/adapters/state-identity-links-store.ts';
-import { IdentityLinkError, IdentityLinks, withProposal } from '../../../daemon/lib/identity-links.ts';
+import { IdentityLinkError, IdentityLinks, withEdges, withProposal } from '../../../daemon/lib/identity-links.ts';
 
 /** The graph's edges at rest, and a ferret's "S lives in I" held for the owner: never an edge, never a value. */
 
@@ -128,5 +129,41 @@ describe('a ferret saying "S lives in I"', () => {
       links.propose({ signIn: SI(2) as never, identity: 'home', why: 'b' }),
     ]);
     should((state.value as IdentityLinksDocument).proposals).have.length(2);
+  });
+});
+
+describe('noticed edges', () => {
+  const full = (how: 'filled' | 'owner') =>
+    IdentityLinksDocumentSchema.parse({
+      format: 1,
+      links: Array.from({ length: MAX_IDENTITY_LINKS }, (_, index) => ({
+        signIn: SI(index + 10),
+        identity: 'work',
+        seenAt: `2026-11-27T09:${String(Math.floor(index / 60)).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}.000Z`,
+        how,
+      })),
+      proposals: [],
+    });
+  const fresh = { signIn: SI(1) as never, identity: 'home', how: 'filled' as const };
+
+  it('should drop the oldest edge that is not the owner’s when the graph is full', () => {
+    const next = withEdges(full('filled'), [fresh], AT as never);
+    should(next.links.length).equal(MAX_IDENTITY_LINKS);
+    should(next.links.some(link => link.signIn === SI(10))).equal(false);
+    should(next.links.some(link => link.signIn === fresh.signIn)).equal(true);
+  });
+
+  it('should never drop the owner’s word to make room', () => {
+    const next = withEdges(full('owner'), [fresh], AT as never);
+    should(next.links.length).equal(MAX_IDENTITY_LINKS);
+    should(next.links.some(link => link.signIn === fresh.signIn)).equal(false);
+  });
+
+  it('should write what was noticed through the store, and write nothing for nothing', async () => {
+    const { state, links } = world();
+    await links.record([]);
+    should(state.value).equal(undefined);
+    await links.record([{ signIn: SI(1) as never, identity: 'work', how: 'filled' }]);
+    should((await links.links()).map(link => [link.signIn, link.identity, link.how])).eql([[SI(1), 'work', 'filled']]);
   });
 });

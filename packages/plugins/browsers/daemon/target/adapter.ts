@@ -1,3 +1,4 @@
+import type { PageLifetime } from '../pages/lifetime.ts';
 import type {
   ClearJob,
   ClearOutcome,
@@ -24,7 +25,7 @@ export interface PageInputHost {
   inputOnPage<T>(
     ferret: FerretId,
     key: string,
-    work: (fields: BrowserInputFieldsPort, pageId: string) => Promise<T>,
+    work: (fields: BrowserInputFieldsPort, pageId: string, lifetime?: PageLifetime) => Promise<T>,
   ): Promise<T>;
 }
 
@@ -84,10 +85,15 @@ export class PageInputTarget implements InputTargetAdapter {
       pointers.push({ id: field.id, target: field.element });
     }
     try {
-      return await this.host.inputOnPage(ferret, target.key, async (port, pageId) => {
+      return await this.host.inputOnPage(ferret, target.key, async (port, pageId, lifetime) => {
         const seen = await port.inputObserve(pageId, pointers);
         if (!seen.ok || seen.facts.pageId !== pageId) return { ok: false, reason: 'target_gone' };
-        return { ok: true, facts: seen.facts, names: [pageId] };
+        if (lifetime !== undefined && !lifetime.live) return { ok: false, reason: 'target_gone' };
+        return {
+          ok: true,
+          facts: { ...seen.facts, ...(lifetime === undefined ? {} : { pageLifetime: lifetime.id }) },
+          names: [pageId],
+        };
       });
     } catch {
       return { ok: false, reason: 'target_gone' };
@@ -113,13 +119,17 @@ export class PageInputTarget implements InputTargetAdapter {
       pointers.push({ id: field.id, target: field.element });
     }
     try {
-      return await this.host.inputOnPage(ferret, target.key, async (port, pageId) => {
-        if (pageId !== expected.pageId) return { ok: false, reason: 'target_gone' };
+      return await this.host.inputOnPage(ferret, target.key, async (port, pageId, lifetime) => {
+        if (
+          pageId !== expected.pageId ||
+          (expected.pageLifetime !== undefined && expected.pageLifetime !== lifetime?.id)
+        )
+          return { ok: false, reason: 'target_gone' };
         const seen = await port.inputRefind(pageId, expected, pointers);
         if (!seen.ok || seen.facts.pageId !== pageId) return { ok: false, reason: 'target_gone' };
         return {
           ok: true,
-          facts: seen.facts,
+          facts: { ...seen.facts, ...(lifetime === undefined ? {} : { pageLifetime: lifetime.id }) },
           names: [pageId],
           ...(seen.ambiguous === true ? { ambiguous: true } : {}),
         };
@@ -144,8 +154,12 @@ export class PageInputTarget implements InputTargetAdapter {
     if (!(await this.browsersOn(ferret))) return 'target_gone';
     let began = false;
     try {
-      return await this.host.inputOnPage(ferret, target.key, async (port, pageId) => {
-        if (pageId !== expected.pageId) return 'target_changed';
+      return await this.host.inputOnPage(ferret, target.key, async (port, pageId, lifetime) => {
+        if (
+          pageId !== expected.pageId ||
+          (expected.pageLifetime !== undefined && expected.pageLifetime !== lifetime?.id)
+        )
+          return 'target_changed';
         // A grant fill that waited in this queue goes ahead only if its line is still held now.
         if (options?.proceed?.() === false) return 'target_changed';
         if (options?.armClear === 'try') {

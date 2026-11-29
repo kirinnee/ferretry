@@ -1,4 +1,6 @@
 import { openerGroup, sameOriginOrUnplaced } from './opener-group.ts';
+import { PageLifetime } from './lifetime.ts';
+import { PageObservations } from './observations.ts';
 import { mergeTotals, type NavigationEvidence, type NavigationTotals } from '../target/lib/navigation-evidence.ts';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import {
@@ -7,16 +9,16 @@ import {
   type BrowserStateView,
   DEFAULT_BROWSER_IDENTITY,
 } from '../../contract/index.ts';
-import {
-  type BrowserAction,
-  type BrowserActionResult,
-  type BrowserInputEvent,
-  type BrowserPageActionSnapshot,
-  type BrowserPageSnapshot,
-  type BrowserPageSummary,
-  type BrowserScreencastFrame,
-  type BrowserStatus,
-  type BrowserViewport,
+import type {
+  BrowserAction,
+  BrowserActionResult,
+  BrowserInputEvent,
+  BrowserPageActionSnapshot,
+  BrowserPageSnapshot,
+  BrowserPageSummary,
+  BrowserScreencastFrame,
+  BrowserStatus,
+  BrowserViewport,
 } from '../../contract/wire/browser.ts';
 import {
   type BrowserDialogInfo,
@@ -31,7 +33,7 @@ import {
   browserReadModeOf,
   browserTargetOf,
 } from '../../contract/wire/target.ts';
-import { type SurfaceOpener } from '../../contract/wire/surface.ts';
+import type { SurfaceOpener } from '../../contract/wire/surface.ts';
 import type { BrowserAutomation, BrowserPageActed } from './automation.ts';
 import type { BrowserCopyPort } from './copy-contracts.ts';
 import type { BrowserInputFieldsPort } from '../target/lib/contracts.ts';
@@ -173,7 +175,7 @@ export interface BrowserActOptions {
 
 /** Told when a page of a session closes, whoever closed it (a tool, the toolbar, the session's end, the browser stopping). */
 export interface BrowserPageClosed {
-  closed(sessionId: string, pageId: string): void;
+  closed(sessionId: string, pageId: string, lifetime?: string): void;
 }
 
 /** The ferrets the browser serves: whether one exists, and the spoken name a page is grouped under (Ferrets' own). */
@@ -256,6 +258,8 @@ export interface BrowserOpenOptions {
 }
 
 export interface BrowserSubsystem {
+  /** Capture before awaiting an act: a worker-local page id may be reused. */
+  pageLifetime(pageId: string): PageLifetime | undefined;
   /**
    * This session's view of the machine's browser: its own pages, and the one its person is viewing — the one the named
    * screen is viewing, when a screen is named (it must be attached to this session as the caller that holds it).
@@ -343,7 +347,7 @@ export interface BrowserSubsystem {
   inputOnPage<T>(
     sessionId: string,
     key: string,
-    work: (fields: BrowserInputFieldsPort, pageId: string) => Promise<T>,
+    work: (fields: BrowserInputFieldsPort, pageId: string, lifetime?: PageLifetime) => Promise<T>,
   ): Promise<T>;
   /**
    * The host of this session's page `key` and of every frame in it, read from the live page and not through its queue (nothing
@@ -380,11 +384,11 @@ interface Running {
   readonly startedAt: Instant;
   /** The last page list the browser reported, every session's pages together. */
   snapshot: BrowserPageSnapshot;
-  /**
-   * Every page this run has seen and not seen go: what a page that vanished from a fresh read is reconciled against.
-   * Kept apart from `snapshot` because an act's answer can carry an older page list than the one before it.
-   */
-  readonly seen: Map<string, BrowserPageSummary>;
+  /** All pages not seen go, with observation generations: an act's answer can carry an older list. */
+  readonly seen: PageObservations;
+  readonly lifetimes: Map<string, PageLifetime>;
+  /** Worker page serials never repeat within a run: a late snapshot must not resurrect a closed page. */
+  readonly closedPages: Set<string>;
   closed: boolean;
   readonly viewers: Set<Viewer>;
   /** Page id → the session it belongs to. A popup belongs to its opener's session. */
@@ -400,19 +404,8 @@ interface Running {
   idle?: BrowserIdleTimer;
 }
 
-/**
- * THE MACHINE'S ONE AGENT BROWSER, SHARED BY EVERY SESSION.
- *
- * One Chrome, over one dedicated agent profile (never a person's own Chrome profile): every agent on
- * the machine shares its cookies and sign-ins. Each page belongs to the session that opened it, opens
- * in its own window, and is visible to — and actable by — that session alone; an incognito page has its
- * own throwaway cookies and storage besides.
- *
- * THERE IS NO ACTIVE TAB. An agent's act names its page and moves nothing; a person's toolbar and
- * input go to the page THEIR session is viewing; a viewer streams that one page. So a person typing a
- * password into one tab and an agent driving another never cross, and neither waits for the other:
- * acts are serialized per PAGE, not per session or per browser.
- */
+/** One identity's Chrome, shared by sessions over a dedicated agent profile. Each session owns its pages;
+ * incognito pages use throwaway storage. Every act, input, stream and serial queue belongs to one page. */
 /** Most live displays one session has at once: a full session refuses the next attach, it never drops one that is watching. */
 export const MAX_VIEWERS_PER_SESSION = 64;
 
@@ -466,8 +459,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     const viewed = this.viewedPage(run, sessionId, viewer);
     if (viewed !== undefined) {
       // A viewed page that closed inside Chrome cannot describe the list: ask for the list itself.
-      const listed = await run.driver.location(viewed).catch(async () => await run.driver.location());
-      this.observe(run, pageOf(listed), true);
+      await this.refresh(run, viewed);
     }
     return this.project(run, sessionId, viewer);
   }
@@ -590,6 +582,10 @@ export class BrowserSessionService implements BrowserSubsystem {
     }
   }
 
+  pageLifetime(pageId: string): PageLifetime | undefined {
+    return this.run?.closed === false ? this.run.lifetimes.get(pageId) : undefined;
+  }
+
   async actOnPage(
     sessionId: string,
     key: string,
@@ -622,14 +618,16 @@ export class BrowserSessionService implements BrowserSubsystem {
   async inputOnPage<T>(
     sessionId: string,
     key: string,
-    work: (fields: BrowserInputFieldsPort, pageId: string) => Promise<T>,
+    work: (fields: BrowserInputFieldsPort, pageId: string, lifetime?: PageLifetime) => Promise<T>,
   ): Promise<T> {
     await this.requireSession(sessionId);
     const run = this.requireRunning();
     const page = this.requirePage(run, sessionId, key);
     return await this.exclusive(page.id, async () => {
       this.touch(run);
-      return await work(run.driver, page.id);
+      const lifetime = run.lifetimes.get(page.id);
+      if (lifetime?.live !== true) throw new Error('the page lifetime ended');
+      return await work(run.driver, page.id, lifetime);
     });
   }
 
@@ -690,7 +688,7 @@ export class BrowserSessionService implements BrowserSubsystem {
   async adoptPage(sessionId: string, key: string, name: string, openedBy?: SurfaceOpener): Promise<BrowserPageSummary> {
     await this.requireSession(sessionId);
     const run = this.requireRunning();
-    this.observe(run, pageOf(await run.driver.location()), true);
+    await this.refresh(run);
     const page = this.requirePage(run, sessionId, key);
     const named = run.names.get(page.id);
     if (named !== undefined) throw new BrowserSessionError('conflict', `that page already has the name ${named}`);
@@ -877,12 +875,23 @@ export class BrowserSessionService implements BrowserSubsystem {
     let driver: BrowserAutomation | undefined;
     try {
       driver = await this.launcher.launch(DEFAULT_BROWSER_VIEWPORT, this.identity);
-      const snapshot = pageOf(await driver.location());
+      const closedPages = new Set<string>();
+      driver.onPageClosed?.(pageId => {
+        closedPages.add(pageId);
+        const run = this.run;
+        if (run === undefined || run.closed || run.driver !== driver) return;
+        const page = run.seen.get(pageId);
+        if (page !== undefined) this.release(run, this.ownerOf(run, page), pageId);
+      });
+      const initial = pageOf(await driver.location());
+      const snapshot = { ...initial, pages: initial.pages.filter(page => !closedPages.has(page.id)) };
       const run: Running = {
         driver,
         startedAt: instantFromEpochMs(this.now()),
         snapshot,
-        seen: new Map(snapshot.pages.map(page => [page.id, page])),
+        seen: new PageObservations(snapshot.pages),
+        lifetimes: new Map(snapshot.pages.map(page => [page.id, new PageLifetime()])),
+        closedPages,
         closed: false,
         viewers: new Set(),
         owners: new Map(),
@@ -914,7 +923,7 @@ export class BrowserSessionService implements BrowserSubsystem {
   ): Promise<BrowserPageActionSnapshot> {
     return await this.exclusive('', async () => {
       // Read the pages fresh: a popup a click opened since the last act counts toward both caps.
-      this.observe(run, pageOf(await run.driver.location()), true);
+      await this.refresh(run);
       if ((this.quota?.session(sessionId) ?? this.owned(run, sessionId).length) >= BROWSER_MAX_PAGES)
         throw new BrowserSessionError(
           'capacity',
@@ -939,39 +948,49 @@ export class BrowserSessionService implements BrowserSubsystem {
   }
 
   private async closeIn(run: Running, sessionId: string, pageId: string): Promise<void> {
+    const before = run.seen.generation;
     const result = await run.driver.closePage(pageId);
-    // The close answers the page list without the page, and observing it ends the page; a page the answer still lists
-    // (a browser that lags) is ended here all the same.
-    this.observe(run, pageOf(result), true);
+    // A successful daemon close confirms this id ended even when its answer carries an older page list.
+    run.closedPages.add(pageId);
     if (run.seen.has(pageId) || run.owners.has(pageId)) this.release(run, sessionId, pageId);
+    this.observe(run, pageOf(result), before);
     this.touch(run);
   }
 
-  /**
-   * Takes in a page list the browser just described. A FRESH list (`status`, a new page, an adoption) is the whole
-   * truth about which pages exist, so a page this run saw before and that is not in it closed inside Chrome (the
-   * website, the real window, a crash): it ends like any other close. An act's answer only adds what it names.
-   */
-  private observe(run: Running, next: BrowserPageSnapshot, fresh = false): void {
-    for (const page of next.pages) run.seen.set(page.id, page);
-    if (fresh) {
-      const present = new Set(next.pages.map(page => page.id));
-      const gone = [...run.seen.values()].filter(page => !present.has(page.id));
-      // Who owned each is read before any of them is forgotten: a popup is its opener's, and the opener may be gone too.
-      const owners = gone.map(page => [page, this.ownerOf(run, page)] as const);
-      for (const [page, owner] of owners) this.release(run, owner, page.id);
-    }
-    run.snapshot = next;
+  /** Capture ordering BEFORE the asynchronous list, whose enrichment can finish after a different page's act. */
+  private async refresh(run: Running, viewed?: string): Promise<void> {
+    const before = run.seen.generation;
+    const listed =
+      viewed === undefined
+        ? await run.driver.location()
+        : await run.driver.location(viewed).catch(async () => await run.driver.location());
+    this.observe(run, pageOf(listed), before);
+  }
+
+  /** Fresh lists end only older observations; act answers only add pages. Confirmed closes win both. */
+  private observe(run: Running, next: BrowserPageSnapshot, before?: number): void {
+    if (run.closed) return;
+    next = { ...next, pages: next.pages.filter(page => !run.closedPages.has(page.id)) };
+    const gone = run.seen.record(next.pages, before);
+    for (const page of next.pages) if (!run.lifetimes.has(page.id)) run.lifetimes.set(page.id, new PageLifetime());
+    // Who owned each is read before any of them is forgotten: a popup is its opener's, and the opener may be gone too.
+    const owners = gone.map(page => [page, this.ownerOf(run, page)] as const);
+    for (const [page, owner] of owners) this.release(run, owner, page.id, false);
+    run.snapshot = { ...next, pages: [...run.seen.values()] };
   }
 
   /** A page ended, however it ended: its records, its viewers, and who watches for a close all hear of it. */
-  private release(run: Running, sessionId: string | undefined, pageId: string): void {
+  private release(run: Running, sessionId: string | undefined, pageId: string, confirmed = true): void {
     // A live popup is its opener's only by lineage; with the opener gone nothing resolves its session, so a stop or a
     // crash would skip it and leave its takeover standing. It keeps its session's ownership on itself before the
     // opener's records go.
     if (sessionId !== undefined)
       for (const page of run.seen.values())
         if (page.openerId === pageId && !run.owners.has(page.id)) run.owners.set(page.id, sessionId);
+    const lifetime = run.lifetimes.get(pageId);
+    if (confirmed) run.closedPages.add(pageId);
+    lifetime?.end();
+    run.lifetimes.delete(pageId);
     run.seen.delete(pageId);
     run.owners.delete(pageId);
     run.names.delete(pageId);
@@ -991,13 +1010,13 @@ export class BrowserSessionService implements BrowserSubsystem {
       if (next === undefined) run.viewed.delete(sessionId);
       else run.viewed.set(sessionId, next.id);
     }
-    this.told(sessionId, pageId);
+    this.told(sessionId, pageId, lifetime?.id);
   }
 
   /** Tells whoever watches that a page closed; a watcher that throws does not undo the close. */
-  private told(sessionId: string, pageId: string): void {
+  private told(sessionId: string, pageId: string, lifetime?: string): void {
     try {
-      this.pageClosed?.closed(sessionId, pageId);
+      this.pageClosed?.closed(sessionId, pageId, lifetime);
     } catch {
       // A wake-up only: the port is the truth.
     }
@@ -1010,7 +1029,8 @@ export class BrowserSessionService implements BrowserSubsystem {
       const owner = this.ownerOf(run, page);
       if (owner !== undefined) owned.set(page.id, owner);
     }
-    for (const [pageId, sessionId] of owned) this.told(sessionId, pageId);
+    for (const lifetime of run.lifetimes.values()) lifetime.end();
+    for (const [pageId, sessionId] of owned) this.told(sessionId, pageId, run.lifetimes.get(pageId)?.id);
   }
 
   /**
@@ -1135,12 +1155,12 @@ export class BrowserSessionService implements BrowserSubsystem {
     const run = this.run;
     if (run === undefined) return;
     run.closed = true;
+    this.toldAll(run);
     run.idle?.cancel();
     for (const viewer of run.viewers) viewer.terminal({ code: 1000, reason: 'browser stopped' });
     run.viewers.clear();
     await run.driver.close().catch(() => undefined);
     if (this.run === run) this.run = undefined;
-    this.toldAll(run);
   }
 
   private ended(run: Running): void {
@@ -1291,7 +1311,7 @@ export class BrowserSessionService implements BrowserSubsystem {
    */
   private async pairingStateOf(run: Running, pageId: string): Promise<BrowserPairingState> {
     try {
-      this.observe(run, pageOf(await run.driver.location()), true);
+      await this.refresh(run);
       // The opener group, and EVERY page of the browser on the named page's origin (or on one nobody can place): a window
       // with no opener can still be same-origin with a document that shows a code, and the lack of a link is no proof it
       // cannot reach it. Pages on other origins cannot script this one's documents and are left out.

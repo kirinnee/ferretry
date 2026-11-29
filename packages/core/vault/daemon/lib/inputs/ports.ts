@@ -290,6 +290,8 @@ export interface InputStoreAuditEntry {
  * or an error. Every other method answers names, labels and flags.
  */
 export interface InputLoginPort {
+  /** A saved credential was successfully typed: proved target facts only, never values. Optional fact reporting. */
+  delivered?(id: LoginEntryId, facts: InputTargetFacts, nowMs: number): Promise<void>;
   /**
    * Every account and every sign-in, as the owner's listing shows them (names, places, methods, which fields exist and
    * the facts the daemon saw; never a value). Rejects when the store cannot tell.

@@ -73,6 +73,48 @@ describe('the browsers daemon half', () => {
     host = undefined;
   });
 
+  it('should clear host trails and report closed pages when a worker exits before its page ids are reused', async () => {
+    const reports: unknown[] = [];
+    const vault = Object.assign(new FakeVault(), { pageNoticed: async (report: unknown) => void reports.push(report) });
+    let tabs = new Tabs();
+    tabs.pageText = 'Sign in';
+    const half = implementDaemon(daemon.manifest, {
+      build: ctx => buildBrowsers(ctx, { launcher: { launch: async () => tabs.automation } }),
+    });
+    host = await testHost({
+      plugins: [half],
+      uses: {
+        ferrets: FERRETS,
+        agentControl: ALL_ON,
+        connections: {
+          advertisement: () => ({ appOrigin: 'https://app.test', allowedOrigins: [], advertisement: { kind: 'none' } }),
+        },
+        pairingWindow: { liveSince: () => false },
+        shareWindow: { liveSince: () => false },
+      },
+      fakes: { vault, gate: new FakeGate() },
+      gate: new StandInAdmission(() => ferretStanding('f1' as FerretId)),
+    });
+    await host.tool('browser_open', { name: 'app', url: 'https://plain.test/login' }, as('f1'));
+    const read = await host.tool('browser_read', { name: 'app' }, as('f1'));
+    should(read).not.have.property('isError', true);
+    should(reports.at(-1)).containEql({ page: 'p1', moved: false });
+    tabs.die();
+    await Promise.resolve();
+    should(reports.at(-1)).containEql({ page: 'p1', identity: 'agent', closed: true });
+    tabs = new Tabs();
+    tabs.pageText = 'Home';
+    await host.tool('browser_open', { name: 'app', url: 'https://plain.test/home' }, as('f1'));
+    await host.tool('browser_read', { name: 'app' }, as('f1'));
+    should(reports.at(-1)).containEql({
+      page: 'p1',
+      identity: 'agent',
+      host: 'plain.test',
+      trail: ['plain.test'],
+      moved: false,
+    });
+  });
+
   it('should build over the test host and answer the machine browser state with nothing running', async () => {
     // Arrange
     host = await testHost({ plugins: [daemon], fakes: { vault: new FakeVault(), gate: new FakeGate() } });
