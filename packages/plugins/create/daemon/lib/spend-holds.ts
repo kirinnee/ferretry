@@ -14,34 +14,40 @@ export interface Standing {
 }
 
 /**
- * The owner's answer time decides their latest word, even when answers are learned out of order or after restart.
- * Legacy records and recovery cancels keep journal order; `released` lifts every hold the ferret had.
+ * Durable owner order wins over observation order. Without that order, a tied approval cannot clear a decline.
+ * An undated cancellation holds until an approval answered strictly after it was learned; `released` lifts all holds.
  */
 export function standingOf(records: readonly SpendDecision[], ferret: string, request: string): Standing {
   const stem = requestStem(ferret, request);
   const latest = new Map<string, SpendDecision>();
-  let held = false;
-  let answeredAt: number | undefined;
+  const declines: SpendDecision[] = [];
+  const approvals: SpendDecision[] = [];
   for (const record of records) {
     if (record.ferret !== ferret) continue;
     if (record.decision === 'released') {
-      held = false;
-      answeredAt = undefined;
+      declines.length = 0;
+      approvals.length = 0;
       latest.clear();
     } else if (record.entry.startsWith(stem)) {
       latest.set(record.entry, record);
-      if (record.decision === 'declined' || record.decision === 'approved') {
-        const at = record.answeredAt === undefined ? undefined : Date.parse(record.answeredAt);
-        if (at !== undefined && answeredAt !== undefined && at < answeredAt) continue;
-        answeredAt = at;
-        held = record.decision === 'declined';
-      }
+      if (record.decision === 'declined') declines.push(record);
+      if (record.decision === 'approved') approvals.push(record);
     }
   }
   const undecided = [...latest.values()].some(
     record => record.decision === 'pending' || (record.recovery !== undefined && record.decision !== 'declined'),
   );
+  const held = declines.some(decline => !approvals.some(approval => answeredAfter(approval, decline)));
   return { held, undecided };
+}
+
+function answeredAfter(approval: SpendDecision, decline: SpendDecision): boolean {
+  if (approval.answerSequence !== undefined && decline.answerSequence !== undefined)
+    return approval.answerSequence > decline.answerSequence;
+  const barrier = decline.answeredAt ?? decline.learnedAt;
+  return (
+    approval.answeredAt !== undefined && barrier !== undefined && Date.parse(approval.answeredAt) > Date.parse(barrier)
+  );
 }
 
 /** Whether a ferret has declined asks that no release has lifted yet. */

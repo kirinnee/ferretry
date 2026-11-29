@@ -1284,6 +1284,8 @@ const AgendaOwnerAnswerSchema = z
   });
 
 const AgendaItemBaseShape = {
+  /** Durable daemon order of the latest owner answer, including cancellation. Legacy items have only wall-clock time. */
+  answerSequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   id: AgendaIdSchema,
   source: AgendaSourceSchema,
   sourceRef: z.string().max(MAX_AGENDA_SOURCE_REF_LENGTH).nullable(),
@@ -1593,6 +1595,7 @@ const AGENDA_CONTROL_KEYS: ReadonlySet<string> = new Set([
   'stepsDone',
   'stage',
   'resolvedAt',
+  'answerSequence',
   'resolutionNote',
   'response',
   'answerReceipt',

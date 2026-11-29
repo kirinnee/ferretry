@@ -11,8 +11,12 @@ export const SpendDecisionSchema = z
     attempt: z.number().int().nonnegative(),
     /** `released`: the ferret ended, which lifts every rejection held against it (it names no ask). */
     decision: z.enum(['pending', 'approved', 'declined', 'closed', 'released']),
-    /** Owner answer time, not the time the daemon happened to learn it. Absent on legacy records and recovery cancels. */
+    /** Owner answer time, including recovery cancellations read from the resolved board item. */
     answeredAt: z.iso.datetime().optional(),
+    /** Daemon-assigned durable order, disambiguating answers in the same millisecond. */
+    answerSequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    /** Conservative barrier for a cancellation whose owner answer time could not be recovered. */
+    learnedAt: z.iso.datetime().optional(),
     /** The board and id returned by raise, which can differ from the requester. */
     ask: AskRefSchema.optional(),
     /** A pending renewal is journaled before raise; its predecessor binds that intent until raise returns. */

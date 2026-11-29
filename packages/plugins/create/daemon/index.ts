@@ -38,13 +38,14 @@ export default implementDaemon(manifest, {
       const [where] = await harness.deliverMedia([{ name, contents: bytes }]).catch(() => []);
       return where;
     };
+    const now = () => new Date(kernel.clock.nowMs());
     const deps = {
       secrets: kernel.secrets,
       fetch: kernel.fetch,
       config,
-      ledger: new SpendLedger(kernel.state),
+      ledger: new SpendLedger(kernel.state, now),
       asks: needs.asks,
-      now: () => new Date(kernel.clock.nowMs()),
+      now,
       deliver,
       serial: serialQueue(),
     };

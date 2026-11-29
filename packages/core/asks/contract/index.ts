@@ -279,6 +279,8 @@ export const AskAnswerSchema = z.strictObject({
   values: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,31}$/u), z.string().max(MAX_ASK_DETAIL_LENGTH)).optional(),
   by: AnswererSchema,
   at: InstantSchema,
+  /** Durable daemon-assigned owner answer order; absent on legacy answers. */
+  sequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
 });
 export type AskAnswer = z.infer<typeof AskAnswerSchema>;
 

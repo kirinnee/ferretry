@@ -66,7 +66,7 @@ async function world() {
    */
   const versions: AgendaVersionStore = {
     record: async (session, drafts) => {
-      if (fault === undefined) return await backing.record(session, drafts);
+      if (fault === undefined || session !== SESSION) return await backing.record(session, drafts);
       const failed = fault;
       fault = undefined;
       if (after) await backing.record(session, drafts);

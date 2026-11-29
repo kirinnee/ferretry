@@ -25,7 +25,7 @@ import {
   usdWords,
 } from '../../contract/index.ts';
 import { holdsAny, requestStem, standingOf, type Standing } from './spend-holds.ts';
-import { bindRecovery, readApproval, recoveryState, showRecovery } from './spend-recovery.ts';
+import { bindRecovery, readApproval, recoveryAnswer, recoveryState, showRecovery } from './spend-recovery.ts';
 
 const MICRO = 1_000_000;
 
@@ -52,7 +52,10 @@ export interface SpendFacts {
 }
 
 export class SpendLedger {
-  constructor(private readonly state: StatePort) {}
+  constructor(
+    private readonly state: StatePort,
+    private readonly now?: () => Date,
+  ) {}
 
   async facts(day: string, request: string, ferret?: string): Promise<SpendFacts> {
     // A tail forgets old spends and makes their approvals reusable. Read every record, including after a restart.
@@ -79,7 +82,12 @@ export class SpendLedger {
   }
 
   async remember(decision: SpendDecision): Promise<void> {
-    await this.state.append(SPEND_DECISIONS, decision);
+    await this.state.append(SPEND_DECISIONS, {
+      ...decision,
+      ...(decision.decision === 'declined' && decision.answeredAt === undefined && decision.learnedAt === undefined
+        ? { learnedAt: this.now?.().toISOString() }
+        : {}),
+    });
   }
 
   /** Where one ferret's request stands: held by a rejection, or asked and not yet answered. Read from the journal. */
@@ -233,7 +241,15 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
       }
       if (state === 'unavailable' || state === 'unbound') return await showRecovery(asks, draft, record, remember);
       if (state === 'cancelled')
-        await remember({ ...record, ask: record.ask ?? record.predecessor, decision: 'declined' });
+        await remember({
+          ...record,
+          ask: record.ask ?? record.predecessor,
+          decision: 'declined',
+          answeredAt: undefined,
+          answerSequence: undefined,
+          learnedAt: undefined,
+          ...(await recoveryAnswer(asks, record)),
+        });
     }
     // A rejection holds across ALL receipts; an approval covers only its own, still-unspent receipt.
     const all = await asks.answers({ source: SOURCE });
@@ -260,6 +276,7 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
         ask: landed,
         decision: answer.effect === 'approve' ? 'approved' : 'declined',
         answeredAt: answer.at,
+        ...(answer.sequence === undefined ? {} : { answerSequence: answer.sequence }),
       });
     }
     // A rejection (or cancel) of this request holds at ANY price, checked before the threshold or an older approval.

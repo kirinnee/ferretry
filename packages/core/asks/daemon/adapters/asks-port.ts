@@ -165,6 +165,7 @@ export function answerOf(ferret: string, item: ResolvedAgendaItem): AskAnswer | 
     // The engine records the owner, not which of their devices; the route that answered knew.
     by: { kind: 'host' },
     at: item.resolvedAt as AskAnswer['at'],
+    ...(item.answerSequence === undefined ? {} : { sequence: item.answerSequence }),
   };
 }
 
