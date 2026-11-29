@@ -28,6 +28,9 @@ import { AccountDefaults } from './lib/account-defaults.ts';
 import { AccountVault, LoginStoreLock, narrowAccountVault } from './lib/accounts.ts';
 import { IdentityLinks } from './lib/identity-links.ts';
 import { IdentityObserver } from './lib/identity-observer.ts';
+import { PROVIDER_LOGIN_HOSTS } from './lib/provider-hosts.ts';
+import { IdentityRecovery } from './lib/recovery.ts';
+import { AUDIT } from '../contract/policy.ts';
 import { LoginDirectory } from './lib/logins.ts';
 import type { AccountSealedStore } from './lib/seal.ts';
 import { SessionSignInContext } from './lib/sign-in-context.ts';
@@ -219,6 +222,25 @@ export function buildAccounts(
     links,
     accounts,
     nowMs: () => kernel.clock.nowMs(),
+  });
+  // Told to Browsers once everything is up (W-124 U7): which identity a site lives in, and the next step of a login page.
+  const recovery = new IdentityRecovery({
+    links,
+    accounts,
+    providerHosts: PROVIDER_LOGIN_HOSTS,
+    audit: async press =>
+      await ctx.needs.gate.audit({
+        event: AUDIT.signInRecovered,
+        actor: { kind: 'host' },
+        outcome: 'succeeded',
+        subject: press.ferret,
+        detail: { identity: press.identity, host: press.host, step: press.step, signIn: press.signIn },
+      }),
+  });
+  kernel.jobs.add({
+    id: 'accounts.identity-guide',
+    schedule: { onceAfterStart: true },
+    run: async () => ctx.uses.browsers.current()?.identities?.guide(recovery),
   });
   const core: AccountsCore = { logins, lock, choice, links, identities, ...(vault === undefined ? {} : { vault }) };
   return {

@@ -63,6 +63,7 @@ function livePage(): InputTargetSubject {
   };
   const port = workerInputFields(async (method, params) => wire(await serveInputMethod(pages, method, wire(params))));
   const host: PageInputHost = {
+    isTakenOver: async () => false,
     inputOnPage: async (_ferret, key, work) => {
       if (key !== LIVE) throw new Error('no such page in this session');
       return await work(port, pageId);

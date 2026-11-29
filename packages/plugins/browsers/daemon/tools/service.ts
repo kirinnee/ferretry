@@ -42,6 +42,8 @@ import { AGENT_TOOL_MAX_OUTPUT_CHARS } from './limits.ts';
 import type { ProtectionWindows } from '../pages/pairing-screen-guard.ts';
 import { pairingScreenGuard } from './pairing-screen.ts';
 import { type CheckSolver, HUMAN_CHECK_NOTE, solveCheck } from '../challenges/solver.ts';
+import type { LoginRecovery } from './recovery.ts';
+import { hostOf, surfaceOf } from './surface-facts.ts';
 import type { ResolvedSurface, ToolCaller } from './types.ts';
 import type { BrowserToolCall } from './wire.ts';
 
@@ -185,6 +187,8 @@ export interface BrowserToolPorts {
   /** When a credential was live and which origins are the app's: the evidence an agent's content act is held to. */
   readonly protection: ProtectionWindows;
   readonly typedIdentities?: TypedIdentityLedger;
+  /** Which identity holds a site, and a login page signed back in (W-124 U7). */
+  readonly recovery?: LoginRecovery;
   readonly scriptedOrigins?: ScriptedOrigins;
   /** Told of every page act a ferret makes, before it runs (the Vault's sign-in lock, I99 and I100). */
   readonly pageActs?: PageActs;
@@ -751,6 +755,10 @@ export class BrowserTools {
         const opener: SurfaceOpener | undefined =
           caller.kind === 'agent' ? { by: 'agent', sessionId } : caller.openedBy;
         let page: Awaited<ReturnType<BrowserToolPorts['browser']['openPage']>> | undefined;
+        let openedLifetime: PageLifetime | undefined;
+        const held = caller.kind === 'agent' ? await this.ports.recovery?.identityFor(call) : undefined;
+        if (held?.refused !== undefined) return { summary: held.refused };
+        const identity = call.identity ?? held?.identity;
         // Opening is a write on the session's browser; where the new page landed is read back under its own hold.
         await writeAct(this.ports.kernel.act, browserTarget(sessionId), 'open', async () => {
           page = await this.ports.browser.openPage(sessionId, call.name, {
@@ -758,8 +766,9 @@ export class BrowserTools {
             ...(opener === undefined ? {} : { openedBy: opener }),
             ...(call.incognito === true ? { incognito: true } : {}),
             // No identity named is the built-in `agent`: never whichever one this session happened to use last.
-            identity: call.identity ?? DEFAULT_BROWSER_IDENTITY,
+            identity: identity ?? DEFAULT_BROWSER_IDENTITY,
           });
+          openedLifetime = this.ports.browser.pageLifetime?.(page.id);
         });
         if (page === undefined) throw new BrowserToolError('upstream_failed', 'The browser opened no page.');
         const surface: ResolvedSurface = {
@@ -773,13 +782,29 @@ export class BrowserTools {
         await this.drove(caller, call, surface);
         await this.announce(caller, surface, call.askOwner);
         const kind = call.incognito === true ? 'an incognito page, ' : '';
-        const where =
-          call.identity === undefined || call.identity === DEFAULT_BROWSER_IDENTITY
-            ? ''
-            : ` in identity ${call.identity}`;
+        const where = identity === undefined || identity === DEFAULT_BROWSER_IDENTITY ? '' : ` in identity ${identity}`;
         const read = await this.readBack(surface, { url: page.url });
+        const back = await held?.recover?.(sessionId, surface.id, {
+          lifetime: openedLifetime,
+          guard: (selector, revalidate) =>
+            this.browserGuard(
+              caller,
+              surface,
+              selector === undefined
+                ? { tool: 'browser.read', name: surface.id }
+                : { tool: 'browser.click', name: surface.id, selector },
+              undefined,
+              revalidate,
+            ),
+          handOver: async () =>
+            await this.askOwner(
+              caller,
+              surface,
+              'Complete the passkey or identity verification on this page, then hand it back.',
+            ),
+        });
         return {
-          summary: `Opened ${kind}${surfaceReference(call.name)}${where}${read?.url === undefined ? '' : ` at ${read.url}`}${handedNote(call.askOwner)}.${page.challenge === undefined ? '' : HUMAN_CHECK_NOTE}`,
+          summary: `Opened ${kind}${surfaceReference(call.name)}${where}${read?.url === undefined ? '' : ` at ${read.url}`}${handedNote(call.askOwner)}.${page.challenge === undefined ? '' : HUMAN_CHECK_NOTE}${back === undefined ? '' : ` ${back}`}`,
         };
       }
       default: {
@@ -1323,16 +1348,19 @@ export class BrowserTools {
     call?: BrowserToolCall,
     /** What a page tool outside `call` (type, fill) is, for the gate: its tool and every selector it names. */
     facts?: SealedFacts,
+    revalidate?: (page: BrowserGuardPage) => Promise<void>,
   ): BrowserActGuard | undefined {
     if (caller.kind !== 'agent') return undefined;
-    // An agent's READ of a page is also refused while the page shows a live pairing code (`./pairing-screen.ts`): asked
-    // right after the takeover and sealed checks, and its after-check runs once the act is over.
+    // Reads also refuse live pairing codes (`./pairing-screen.ts`), with an after-check once the act is over.
+    // Takeover is checked last, including when it lands during the sealed or pairing reads.
     const pairing = pairingScreenGuard(call, this.ports.protection);
     return async page => {
-      await this.assertFree(caller.sessionId, surface);
       if (call !== undefined) await this.assertSealedOpen(caller, call.tool, surface, page, call);
       else if (facts !== undefined) await this.assertSealedOpen(caller, facts.tool, surface, page, undefined, facts);
-      return await pairing?.(page);
+      const after = await pairing?.(page);
+      await revalidate?.(page);
+      await this.assertFree(caller.sessionId, surface);
+      return after;
     };
   }
 
@@ -1774,21 +1802,6 @@ const CLIPPED_SNAPSHOT_NOTE =
 const handedNote = (askOwner: true | string | undefined): string =>
   askOwner === undefined ? '' : ' and asked the owner to take over (wait for them)';
 
-/** A listing's result: the rows the caller may see, and a sentence naming them. */
-/** One page row of a status as the surface the checks read. */
-function surfaceOf(found: PageRows[number]): ResolvedSurface {
-  return {
-    surface: 'browser',
-    id: found.id,
-    ...(found.name === undefined ? {} : { name: found.name }),
-    ...(found.openedBy === undefined ? {} : { openedBy: found.openedBy }),
-    ...(found.incognito === true ? { incognito: true } : {}),
-    ...(found.openerId === undefined ? {} : { openerId: found.openerId }),
-    ...(found.identity === undefined ? {} : { identity: found.identity }),
-    url: found.url,
-  };
-}
-
 function shown(surfaces: readonly AgentSurface[]): BrowserToolAnswer {
   if (surfaces.length === 0) return { summary: 'No browser pages are open for you in this session.', surfaces };
   // A page in an identity other than the built-in one says which, so two identities' pages are never mistaken for each other.
@@ -1853,17 +1866,4 @@ function humanCheckNote(answer: BrowserActionResult, pageId: string): string {
   if (!('result' in answer)) return '';
   const page = answer.result.pages.find(candidate => candidate.id === (answer.result.actedPageId ?? pageId));
   return page?.challenge === undefined ? '' : HUMAN_CHECK_NOTE;
-}
-
-/**
- * The host a page is on, as a standing rule's login domains name it (`github.com`, a port when there is one), or
- * `undefined` when there is none to read (`about:blank` inherits its opener's origin, so it may be any).
- */
-function hostOf(url: string | undefined): string | undefined {
-  if (url === undefined) return undefined;
-  try {
-    return new URL(url).host.toLowerCase() || undefined;
-  } catch {
-    return undefined;
-  }
 }
