@@ -47,10 +47,23 @@ const IdentityLinkProposalSchema = z.strictObject({
 });
 export type IdentityLinkProposal = z.infer<typeof IdentityLinkProposalSchema>;
 
+/**
+ * An edge the owner FORGOT. It stays forgotten until the owner links it again on purpose: a later fill that would have
+ * noticed it asks the owner instead (`identity-relink`). `forgottenAt` names this forgetting, so each one asks once.
+ */
+const HeldForgottenSchema = z.strictObject({
+  signIn: SignInIdSchema,
+  identity: IdentityKeySchema,
+  forgottenAt: InstantSchema,
+});
+export type ForgottenEdge = z.infer<typeof HeldForgottenSchema>;
+
 /** `state/accounts/identity-links.json` (format 1, mode 0600). */
 export const IdentityLinksDocumentSchema = z.strictObject({
   format: z.literal(1),
   links: z.array(IdentityLinkSchema).max(MAX_IDENTITY_LINKS).readonly(),
+  /** Absent: nothing is forgotten. */
+  forgotten: z.array(HeldForgottenSchema).max(MAX_IDENTITY_LINKS).readonly().optional(),
   proposals: z.array(IdentityLinkProposalSchema).max(MAX_IDENTITY_LINK_PROPOSALS).readonly().default([]),
 });
 export type IdentityLinksDocument = z.infer<typeof IdentityLinksDocumentSchema>;

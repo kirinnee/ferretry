@@ -28,6 +28,8 @@ import { AccountDefaults } from './lib/account-defaults.ts';
 import { AccountVault, LoginStoreLock, narrowAccountVault } from './lib/accounts.ts';
 import { IdentityLinks } from './lib/identity-links.ts';
 import { IdentityObserver } from './lib/identity-observer.ts';
+import { IdentityRelink } from './lib/identity-relink.ts';
+import { SignInApprovalAsks } from './lib/sign-in-approval/asks.ts';
 import { PROVIDER_LOGIN_HOSTS } from './lib/provider-hosts.ts';
 import { IdentityRecovery } from './lib/recovery.ts';
 import { AUDIT } from '../contract/policy.ts';
@@ -50,6 +52,8 @@ export interface AccountsCore {
   readonly lock: LoginStoreLock;
   /** The identity graph's edges and a ferret's "S lives in I" proposals (W-124). */
   readonly links: IdentityLinks;
+  /** Asks the owner before a link they forgot comes back; its `apply` is the sign-in-approval source's answer. */
+  readonly relink: IdentityRelink;
   /** Notices which browser identity a sign-in lives in, from fills and what Browsers reports of a page (W-124 U6). */
   readonly identities: IdentityObserver;
   /** Who is asking, for the order of a sign-in card (`input.saved`). */
@@ -218,8 +222,14 @@ export function buildAccounts(
     },
   };
 
+  const relink = new IdentityRelink({
+    asks: new SignInApprovalAsks(ctx.needs.asks),
+    board: async () => await ownerFerretOf(ctx.uses.ferrets),
+    links,
+  });
   const identities = new IdentityObserver({
     links,
+    relink,
     accounts,
     nowMs: () => kernel.clock.nowMs(),
   });
@@ -242,7 +252,15 @@ export function buildAccounts(
     schedule: { onceAfterStart: true },
     run: async () => ctx.uses.browsers.current()?.identities?.guide(recovery),
   });
-  const core: AccountsCore = { logins, lock, choice, links, identities, ...(vault === undefined ? {} : { vault }) };
+  const core: AccountsCore = {
+    logins,
+    lock,
+    choice,
+    links,
+    relink,
+    identities,
+    ...(vault === undefined ? {} : { vault }),
+  };
   return {
     routes,
     tools: { account_hint: accountHintTool },

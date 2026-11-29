@@ -189,18 +189,18 @@ describe('forgetting a link', () => {
   };
 
   it('should take exactly one edge, whoever knew it, and nothing else of the document', () => {
-    const taken = withoutEdge(DOC, SI(1) as never, 'work');
+    const taken = withoutEdge(DOC, SI(1) as never, 'work', AT as never);
     should(taken.removed).be.true();
     should(taken.document.links.map(each => [each.signIn, each.identity])).eql([
       [SI(1), 'home'],
       [SI(2), 'work'],
     ]);
     should(taken.document.proposals).eql(DOC.proposals);
-    should(withoutEdge(DOC, SI(2) as never, 'work').removed).be.true();
+    should(withoutEdge(DOC, SI(2) as never, 'work', AT as never).removed).be.true();
   });
 
   it('should say nothing was taken, and hand the same document back, for an edge that is not there', () => {
-    const none = withoutEdge(DOC, SI(3) as never, 'work');
+    const none = withoutEdge(DOC, SI(3) as never, 'work', AT as never);
     should(none.removed).be.false();
     should(none.document).equal(DOC);
   });

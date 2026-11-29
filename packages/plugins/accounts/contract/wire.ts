@@ -150,6 +150,12 @@ export const SignInApprovalRefSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('rule-suspended'), rule: SignInRuleIdSchema }),
   z.strictObject({ kind: z.literal('phone-approval'), id: PhoneApprovalIdSchema }),
   z.strictObject({ kind: z.literal('recipe-proposal'), signIn: SignInIdSchema, proposal: LoginRecipeProposalIdSchema }),
+  /** A forgotten account<->identity link a fresh fill would have restored: yes links it again, no keeps it forgotten. */
+  z.strictObject({
+    kind: z.literal('identity-relink'),
+    signIn: SignInIdSchema,
+    identity: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/u),
+  }),
   /** A staged 2FA seed waiting for the owner's passkey (S101): the stage alone, never the account. */
   z.strictObject({ kind: z.literal('two-factor-seed'), stage: TwoFactorStageIdSchema }),
 ]);

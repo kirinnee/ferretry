@@ -1,11 +1,13 @@
 import {
   type AccountList,
+  type ForgottenEdge,
   PageClosedNoticeSchema,
   PageNoticeSchema,
   type PageNotice,
   SavedFillNoticeSchema,
   type SavedFillNotice,
   noticePageIdentity,
+  placeHosts,
   placeKeys,
 } from '../../contract/routes/index.ts';
 import type { NoticedEdge } from './identity-links.ts';
@@ -59,7 +61,11 @@ export function noticedEdges({ notice, fills, list }: NoticeInput): {
 }
 
 export interface IdentityObserverDeps {
-  readonly links: { record(edges: readonly NoticedEdge[]): Promise<void> };
+  /** `record` answers the forgotten pairs it did not take: the owner is asked about each (`relink`). */
+  readonly links: { record(edges: readonly NoticedEdge[]): Promise<readonly ForgottenEdge[]> };
+  readonly relink?: {
+    ask(held: readonly ForgottenEdge[], hostsOf: (signIn: ForgottenEdge['signIn']) => readonly string[]): Promise<void>;
+  };
   readonly accounts: { list(): Promise<Listing> };
   readonly nowMs: () => number;
 }
@@ -102,6 +108,10 @@ export class IdentityObserver {
       list,
     });
     this.#fills = this.#fills.filter(fill => !spent.includes(fill));
-    await this.deps.links.record(edges);
+    const held = await this.deps.links.record(edges);
+    if (held.length > 0)
+      await this.deps.relink?.ask(held, signIn =>
+        placeHosts(list.signIns.find(each => each.id === signIn)?.place ?? { kind: 'site', domains: [], match: [] }),
+      );
   }
 }

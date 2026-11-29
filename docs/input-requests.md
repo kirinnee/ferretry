@@ -1599,12 +1599,20 @@ secret fields exist or anything a browser profile holds**, and an edge whose sig
 (it stays in the file until something forgets it).
 
 **Forget this link** takes that one edge and nothing else. The account, its sign-in, its standing rules and the login inside the
-browser identity's profile all stay: Accounts cannot touch a profile, and a forgotten link is not a sign-out. The link can be
-noticed again the next time a ferret signs in with that account in that identity, which is the graph working as built. A
-ferret's own "S lives in I" proposal is separate and is not removed by forgetting.
+browser identity's profile all stay: Accounts cannot touch a profile, and a forgotten link is not a sign-out. A ferret's own
+"S lives in I" proposal is separate and is not removed by forgetting.
+
+**A forgotten link stays forgotten.** Forget writes the pair (sign-in, identity, and when) into the same file's `forgotten`
+list, and nothing the daemon notices puts the edge back: not a fresh saved fill, not a provider round trip. Only the owner
+can, on purpose. When a saved login is filled in that identity on that site, Accounts raises ONE ask for that forgetting
+(source `sign-in-approval`, kind `permission`, ref `identity-relink`; it names the place and the identity, never the account).
+**Approve** links it again, as the owner's word (`how: owner`); **Reject** (or dismissing it) keeps it forgotten, and no further
+ask comes for that forgetting. Forgetting it a second time is a new forgetting and asks again. The pair is in the file, so a
+restart changes none of this; if no ferret board is live to hold the ask, nothing is asked and the link stays forgotten.
 
 **Honest limits.** The graph only knows what Browsers reported and Accounts accepted, so a login the owner did by hand in an
-identity is not listed until a ferret uses that sign-in there. The Browsers list shows what Accounts says and works nothing out
+identity is not listed until a ferret uses that sign-in there. A provider's chooser-only sign-in (no direct row after recovery) is a declared gap, and so is a forgotten
+link on a machine whose owner never sees the ask (it simply stays forgotten). The Browsers list shows what Accounts says and works nothing out
 itself: on a machine without Accounts, or for a device that may not read it, the list is simply absent.
 
 ## Who reads the terminal

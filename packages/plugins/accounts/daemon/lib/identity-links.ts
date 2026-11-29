@@ -1,5 +1,6 @@
 import {
   type AccountList,
+  type ForgottenEdge,
   IDENTITY_LINK_WHY_MAX_LENGTH,
   type IdentityLink,
   type IdentityLinkRow,
@@ -58,18 +59,50 @@ export function withProposal(
 }
 
 /**
- * Takes one edge out of the document: pure. It is the ONLY thing taken: no sign-in, no account, no proposal and no
- * login in any browser profile is touched. `removed` is false when there was no such edge (forgetting twice is not an error).
+ * Takes one edge out of the document and writes it down as FORGOTTEN: pure. A forgotten edge is not noticed again
+ * (`withEdges`); only the owner's yes (`withRelinked`) brings it back. It is the ONLY thing taken: no sign-in, no
+ * account, no proposal and no login in any browser profile is touched. `removed` is false when there was no such
+ * edge (forgetting twice is not an error, and writes nothing).
  */
 export function withoutEdge(
   document: IdentityLinksDocument,
   signIn: SignInId,
   identity: string,
+  at: IdentityLink['seenAt'],
 ): { readonly document: IdentityLinksDocument; readonly removed: boolean } {
   const links = document.links.filter(link => !(link.signIn === signIn && link.identity === identity));
-  return links.length === document.links.length
-    ? { document, removed: false }
-    : { document: { ...document, links }, removed: true };
+  if (links.length === document.links.length) return { document, removed: false };
+  const others = (document.forgotten ?? []).filter(each => !(each.signIn === signIn && each.identity === identity));
+  const forgotten = [...others, { signIn, identity, forgottenAt: at }].slice(-MAX_IDENTITY_LINKS);
+  return { document: { ...document, links, forgotten }, removed: true };
+}
+
+/** The forgotten record for one pair, if the owner forgot it. */
+const forgottenEdge = (
+  document: Pick<IdentityLinksDocument, 'forgotten'>,
+  signIn: SignInId,
+  identity: string,
+): ForgottenEdge | undefined =>
+  (document.forgotten ?? []).find(each => each.signIn === signIn && each.identity === identity);
+
+/**
+ * The owner said yes: the pair is no longer forgotten and is an edge the owner vouched for (`how: 'owner'`): pure.
+ * A full list drops its oldest edge that is not the owner's, as a noticed one does.
+ */
+function withRelinked(
+  document: IdentityLinksDocument,
+  signIn: SignInId,
+  identity: string,
+  at: IdentityLink['seenAt'],
+): IdentityLinksDocument {
+  const forgotten = (document.forgotten ?? []).filter(each => !(each.signIn === signIn && each.identity === identity));
+  let links = document.links.filter(link => !(link.signIn === signIn && link.identity === identity));
+  if (links.length >= MAX_IDENTITY_LINKS) {
+    const oldest = links.filter(link => link.how !== 'owner').sort((a, b) => a.seenAt.localeCompare(b.seenAt))[0];
+    if (oldest === undefined) return { ...document, forgotten };
+    links = links.filter(link => link !== oldest);
+  }
+  return { ...document, links: [...links, { signIn, identity, seenAt: at, how: 'owner' }], forgotten };
 }
 
 /**
@@ -117,7 +150,8 @@ const STRENGTH: Readonly<Record<IdentityLink['how'], number>> = { filled: 0, 'pr
 /**
  * Takes noticed edges into the document: pure. An edge the graph holds is seen again (its time moves up; how it is known
  * only gets stronger, and `lastSeenSignedOut` is U7's to set, so it is kept). A new one is added; a full list drops its
- * oldest edge that is not the owner's. A proposal for a pair that is now an edge is no longer waiting.
+ * oldest edge that is not the owner's. A proposal for a pair that is now an edge is no longer waiting. An edge the
+ * owner forgot is NOT taken: it waits for the owner's yes.
  */
 export function withEdges(
   document: IdentityLinksDocument,
@@ -126,6 +160,8 @@ export function withEdges(
 ): IdentityLinksDocument {
   let links = [...document.links];
   for (const edge of edges) {
+    // A forgotten link stays forgotten: only the owner's yes brings it back (`withRelinked`).
+    if (forgottenEdge(document, edge.signIn, edge.identity) !== undefined) continue;
     const index = links.findIndex(link => link.signIn === edge.signIn && link.identity === edge.identity);
     const known = links[index];
     if (known !== undefined) {
@@ -140,7 +176,13 @@ export function withEdges(
     links.push({ signIn: edge.signIn, identity: edge.identity, seenAt: at, how: edge.how });
   }
   const proposals = document.proposals.filter(
-    each => !edges.some(edge => edge.signIn === each.signIn && edge.identity === each.identity),
+    each =>
+      !edges.some(
+        edge =>
+          edge.signIn === each.signIn &&
+          edge.identity === each.identity &&
+          forgottenEdge(document, edge.signIn, edge.identity) === undefined,
+      ),
   );
   return { ...document, links, proposals };
 }
@@ -167,7 +209,12 @@ export class IdentityLinks {
   /** Forgets one edge, in the same one-at-a-time order as a write. False: there was no such edge. */
   async forget(signIn: SignInId, identity: string): Promise<boolean> {
     const run = async (): Promise<boolean> => {
-      const taken = withoutEdge(await this.deps.store.read(), signIn, identity);
+      const taken = withoutEdge(
+        await this.deps.store.read(),
+        signIn,
+        identity,
+        this.deps.clock.now() as IdentityLink['seenAt'],
+      );
       if (taken.removed) await this.deps.store.write(taken.document);
       return taken.removed;
     };
@@ -176,16 +223,36 @@ export class IdentityLinks {
     return await next;
   }
 
-  /** Records what Accounts noticed, in the same one-at-a-time order as a proposal. Nothing changed, nothing written. */
-  async record(edges: readonly NoticedEdge[]): Promise<void> {
-    if (edges.length === 0) return;
-    const run = async (): Promise<void> => {
+  /**
+   * Records what Accounts noticed, in the same one-at-a-time order as a proposal. Nothing changed, nothing written.
+   * Answers the forgotten pairs it did NOT take, so the caller can ask the owner about each.
+   */
+  async record(edges: readonly NoticedEdge[]): Promise<readonly ForgottenEdge[]> {
+    if (edges.length === 0) return [];
+    const run = async (): Promise<readonly ForgottenEdge[]> => {
       const document = await this.deps.store.read();
+      const held = edges.flatMap(edge => forgottenEdge(document, edge.signIn, edge.identity) ?? []);
       await this.deps.store.write(withEdges(document, edges, this.deps.clock.now() as IdentityLink['seenAt']));
+      return held;
     };
     const next = this.#writing.then(run, run);
     this.#writing = next.catch(() => undefined);
-    await next;
+    return await next;
+  }
+
+  /** The owner's yes to one forgetting (named by when it was forgotten): the link is back. False: that forgetting is not current. */
+  async relink(signIn: SignInId, identity: string, forgottenAt: string): Promise<boolean> {
+    const run = async (): Promise<boolean> => {
+      const document = await this.deps.store.read();
+      if (forgottenEdge(document, signIn, identity)?.forgottenAt !== forgottenAt) return false;
+      await this.deps.store.write(
+        withRelinked(document, signIn, identity, this.deps.clock.now() as IdentityLink['seenAt']),
+      );
+      return true;
+    };
+    const next = this.#writing.then(run, run);
+    this.#writing = next.catch(() => undefined);
+    return await next;
   }
 
   async propose(ask: {
