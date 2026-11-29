@@ -42,6 +42,7 @@ const hub = async (daemon: FakeLessonsDaemon, props: Partial<LessonsPageProps> =
     <LessonsPage
       connection={daemon.connection}
       ferrets={SESSIONS}
+      daemon="box-1"
       timeZone="UTC"
       estimateDelayMs={0}
       scanPollMs={5}
@@ -128,15 +129,27 @@ describe('the Lessons hub', () => {
     expect(textOf(body)).toContain('· turn 41');
     expect(textOf(body)).toContain('· 2026-10-16 09:40');
     const link = byText<HTMLAnchorElement>(body, 'a', 'Hadi');
-    expect(link.getAttribute('href')).toBe('/ferrets/ferret-hadi');
+    expect(link.getAttribute('href')).toBe('/d/box-1/ferrets/ferret-hadi/chat');
     await click(link);
-    expect(navigated).toEqual(['/ferrets/ferret-hadi']);
+    expect(navigated).toEqual(['/d/box-1/ferrets/ferret-hadi/chat']);
     // A second click closes it.
     await open(view.container, 'gate');
     expect(row(view.container, 'gate').querySelector('textarea')).toBeNull();
     // Evidence without a turn says nothing about one.
     await open(view.container, 'biome');
     expect(textOf(row(view.container, 'biome'))).not.toContain('turn');
+    await view.unmount();
+  });
+
+  it('names the session without a link when no machine is on screen', async () => {
+    const view = await mount(
+      <LessonsPage connection={fakeLessonsDaemon(LESSONS).connection} ferrets={SESSIONS} timeZone="UTC" />,
+    );
+    await waitForText(view.container, 'Run the gate before pushing.');
+    await open(view.container, 'gate');
+    const body = row(view.container, 'gate');
+    expect(maybeByText(body, 'a', 'Hadi')).toBeUndefined();
+    expect(textOf(body)).toContain('Hadi');
     await view.unmount();
   });
 
