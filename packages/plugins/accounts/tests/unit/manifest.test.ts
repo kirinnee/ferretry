@@ -9,7 +9,7 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
 
 describe('accounts manifest', () => {
   test("declares today's account, rule, secure-copy, task-plan and phone-approval routes", () => {
-    expect(routes).toHaveLength(62);
+    expect(routes).toHaveLength(64);
   });
   test('the removed saved-login routes and secret entry verbs are not declared (S84)', () => {
     expect(routes.some(entry => entry.key.includes('/v1/secrets/logins'))).toBe(false);
@@ -72,5 +72,19 @@ describe('accounts manifest', () => {
   test('viewing sign-in plans asks to show them, never to open a terminal', () => {
     const claim = routes.find(route => route.key === 'GET /v1/accounts/plans')?.capability;
     expect(claim?.act).toBe(STEP_UP_ACTS.showSignInPlans);
+  });
+});
+
+describe('accounts manifest: where each account lives (G4 U8)', () => {
+  test('the graph is read with secrets use and forgotten with secrets configure, by a person only, and no value is its answer', () => {
+    const read = routes.find(route => route.key === 'GET /v1/accounts/identity-links');
+    expect(read).toMatchObject({ minimum: 'operator', caller: 'person', capability: USE.secrets, audit: SKIP_READ });
+    const forget = routes.find(route => route.key === 'DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity');
+    expect(forget).toMatchObject({
+      minimum: 'operator',
+      caller: 'person',
+      capability: CONFIGURE.secrets,
+      audit: { record: AUDIT.secretsChanged },
+    });
   });
 });

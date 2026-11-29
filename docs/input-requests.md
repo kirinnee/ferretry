@@ -1576,6 +1576,37 @@ What it does NOT do, said plainly:
 > process gave itself. A ferret starts that program, so it could start another program root installed under the name
 > sudo.
 
+### Where each account lives: the identity graph
+
+A browser **identity** is its own Chrome with its own profile ([browser-mode.md](browser-mode.md)). Accounts keeps a small
+graph that says which sign-ins are live in which identity, because Accounts owns sign-ins and Browsers only reports what it
+saw. An **edge** is one record: sign-in S is live in identity I, seen at T, and how Accounts came to know (`filled` after a
+saved fill that worked, `provider-round-trip` after signing in through a provider, or `owner`). It is kept in
+`state/accounts/identity-links.json` (mode `0600`). It holds keys, ids and times, never a value, a cookie or a page's text.
+
+**The owner reads it** on the account's page ("Lives in: `work` (via Google alice), seen 2h ago") and under each identity in
+Settings › Browser › Identities ("Signed-in accounts"). Both read one route:
+
+| Route                                                           | Who                                                    | What it answers                                                                                                                       |
+| --------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/accounts/identity-links`                               | a person, `secrets` **use**; a ferret is refused       | each edge joined to its account (id and label), its place (hosts), the provider account it goes via, the identity, `seenAt` and `how` |
+| `DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity` | a person, `secrets` **configure**; a ferret is refused | `{ signIn, identity, forgotten }`; `forgotten` is `false` when there was no such edge (forgetting twice is not an error)              |
+
+A governed device is decided per [grants.md](grants.md) like every other `/v1/accounts` route: a device without `secrets` use is
+refused the read with `403 grant_device_not_granted`, one without `secrets` configure is refused the forget. A ferret reads the
+one identity `account_hint` names and never this list. **No answer has a field for a credential, a token, a username, which
+secret fields exist or anything a browser profile holds**, and an edge whose sign-in or account is gone is left out of the answer
+(it stays in the file until something forgets it).
+
+**Forget this link** takes that one edge and nothing else. The account, its sign-in, its standing rules and the login inside the
+browser identity's profile all stay: Accounts cannot touch a profile, and a forgotten link is not a sign-out. The link can be
+noticed again the next time a ferret signs in with that account in that identity, which is the graph working as built. A
+ferret's own "S lives in I" proposal is separate and is not removed by forgetting.
+
+**Honest limits.** The graph only knows what Browsers reported and Accounts accepted, so a login the owner did by hand in an
+identity is not listed until a ferret uses that sign-in there. The Browsers list shows what Accounts says and works nothing out
+itself: on a machine without Accounts, or for a device that may not read it, the list is simply absent.
+
 ## Who reads the terminal
 
 A secret input's green flag, the code exception, a secure-copy rule's destination and a saved login's

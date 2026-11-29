@@ -57,12 +57,40 @@ const IDENTITIES = {
   ],
 };
 
+/**
+ * What ACCOUNTS answers (`GET /v1/accounts/identity-links`), in the shape its daemon answers it: GitHub signs in through Google alice and
+ * both are live in `work`; nothing is noticed in `agent` or `docs`. Names and hosts only, synthetic.
+ */
+const SIGNED_IN = {
+  v: 1,
+  links: [
+    {
+      signIn: 'si_0000000000000001',
+      account: { id: 'GITHUB', label: 'GitHub' },
+      place: { kind: 'site', domains: ['github.com'], match: [] },
+      identity: 'work',
+      seenAt: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+      how: 'filled',
+      via: { id: 'GOOGLE', label: 'Google alice' },
+    },
+    {
+      signIn: 'si_0000000000000002',
+      account: { id: 'GOOGLE', label: 'Google alice' },
+      place: { kind: 'site', domains: ['accounts.google.com'], match: [] },
+      identity: 'work',
+      seenAt: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+      how: 'provider-round-trip',
+    },
+  ],
+};
+
 const client: CallClient = {
   call: (async (route: string) => {
     if (route === 'GET /v1/config/file')
       return { path: 'browsers.yaml', exists: true, text: CONFIG_TEXT, etag: 'e1', state: 'pending' };
     if (route === 'GET /v1/config/status') return { directory: '/x', files: [], issues: [], pending: [] };
     if (route === 'GET /v1/browser/identities') return IDENTITIES;
+    if (route === 'GET /v1/accounts/identity-links') return SIGNED_IN;
     if (route === 'GET /v1/browser/state') return { state: 'running' };
     if (route === 'GET /v1/grants')
       return { capabilities: [{ capability: 'fleet', configure: true, configureRefusal: 'granted' }] };

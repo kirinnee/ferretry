@@ -43,6 +43,7 @@ import {
 import { SecretInput, SelectBox, useSecretField } from '@ferretry/app/ui';
 import { AutomaticCodesPanel } from '../two-factor/automatic-codes.tsx';
 import { type AccountOps, INPUT, Refusal, SelectField, Tabs } from './accounts-parts.tsx';
+import { AccountLivesIn } from './account-lives-in.tsx';
 import { AccountRulesRevoke } from './account-rules.tsx';
 import { MethodFields } from './method-fields.tsx';
 import type { RulesBinding } from './use-sign-in-rules.ts';
@@ -104,7 +105,7 @@ export function AccountDetail(props: AccountDetailProps): ReactNode {
   );
 }
 
-function DetailsTab({ account, ops, busy, error, onClosed, rules }: AccountDetailProps): ReactNode {
+function DetailsTab({ account, ops, busy, error, onClosed, rules, client }: AccountDetailProps): ReactNode {
   const [label, setLabel] = useState(account.label);
   const [username, setUsername] = useState(account.username ?? '');
   // The new password lives only in the field's own value (read on Save); state knows how long it is, never what it says.
@@ -206,6 +207,7 @@ function DetailsTab({ account, ops, busy, error, onClosed, rules }: AccountDetai
           )}
         </div>
       </form>
+      <AccountLivesIn account={account} client={client} />
       {rules === undefined ? null : <AccountRulesRevoke account={account} rules={rules} />}
     </div>
   );

@@ -29,8 +29,11 @@ import {
 } from '@ferretry/kernel/contract';
 import {
   type AccountHintList,
+  type ForgottenIdentityLink,
   type IdentityAnswer,
   type IdentityLink,
+  type IdentityLinksView,
+  IdentityKeySchema,
   type AccountId,
   AccountIdSchema,
   LoginRecipeProposalIdSchema,
@@ -69,6 +72,7 @@ import { AccountDefaultNotUsable, type AccountDefaults, AccountDefaultsFileBroke
 import { type AccountDirectory, type AccountListing, type AccountVault, LoginEntryError } from '../lib/accounts.ts';
 import { parseBody } from '../lib/body.ts';
 import { resolveIdentity } from '../lib/identity-graph.ts';
+import { identityLinkRows } from '../lib/identity-links.ts';
 import { SecretStoreError } from '../lib/seal.ts';
 import type { SignInChoicePort } from '../lib/sign-in-context.ts';
 import {
@@ -112,7 +116,11 @@ export interface AccountRoutesDeps {
   /** Staged 2FA seeds, waiting for the passkey bound to each. It never answers a seed. */
   readonly seeds?: TwoFactorSeedStages;
   /** The graph's edges, for the browser identity a hint names. Unreadable edges leave the hint without one. */
-  readonly links?: { links(): Promise<readonly IdentityLink[]> };
+  readonly links?: {
+    links(): Promise<readonly IdentityLink[]>;
+    /** Takes one edge out of the graph and nothing else. Absent: the route answers 503. */
+    forget?(signIn: SignInId, identity: string): Promise<boolean>;
+  };
 }
 
 const SECRETS_CONFIGURE: CapabilityDemand = { capability: CAPABILITIES.secrets, axis: 'configure' };
@@ -187,6 +195,13 @@ function pathAccountId(call: Call): AccountId {
 function pathSignInId(call: Call): SignInId {
   const parsed = SignInIdSchema.safeParse(decodeParameter(call.params.get('signIn') ?? '') ?? '');
   if (!parsed.success) throw new ApiError(400, 'the sign-in in the path is not usable', 'invalid_sign_in');
+  return parsed.data;
+}
+
+/** The browser identity key in the path: a folder-safe short name, or the request names nothing real. */
+function pathIdentityKey(call: Call): string {
+  const parsed = IdentityKeySchema.safeParse(decodeParameter(call.params.get('identity') ?? '') ?? '');
+  if (!parsed.success) throw new ApiError(400, 'the browser identity in the path is not usable', 'invalid_identity');
   return parsed.data;
 }
 
@@ -415,6 +430,31 @@ export function accountRoutes(deps: AccountRoutesDeps) {
     },
     'GET /v1/accounts/hint': async (call: Call) =>
       jsonResponse(await accountHint(deps, call.request.query.get('site')?.[0] ?? '', callingSession(call))),
+    // WHERE EACH ACCOUNT LIVES (W-124 U8): the graph's edges joined to their sign-ins. The owner's view, like the listing it
+    // is joined to; a ferret reads the one identity `account_hint` names. Keys, names, places and times: no value.
+    'GET /v1/accounts/identity-links': owned('see where accounts live', async () => {
+      const links = deps.links;
+      if (links === undefined) throw new ApiError(503, 'this daemon does not keep the identity graph', 'unavailable');
+      const list = await servedAccounts(accounts, deps.recipes);
+      return { v: 1, links: identityLinkRows(await links.links(), list) } satisfies IdentityLinksView;
+    }),
+    // "FORGET THIS LINK": takes the edge and ONLY the edge. The account, its sign-in and the login inside the browser
+    // identity stay; a later sign-in there may be noticed again, which is the graph working as it was built.
+    'DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity': owned(
+      'forget where a sign-in lives',
+      async call => {
+        const forget = deps.links?.forget;
+        if (forget === undefined)
+          throw new ApiError(503, 'this daemon does not keep the identity graph', 'unavailable');
+        const signIn = pathSignInId(call);
+        const identity = pathIdentityKey(call);
+        return {
+          signIn,
+          identity,
+          forgotten: await forget.call(deps.links, signIn, identity),
+        } satisfies ForgottenIdentityLink;
+      },
+    ),
     // "THESE LOOK LIKE ONE ACCOUNT" is derived from passwords, so it is the owner's alone even though it only reads:
     // a ferret is refused, and the answer is handles only (S82).
     'GET /v1/accounts/look-alike':

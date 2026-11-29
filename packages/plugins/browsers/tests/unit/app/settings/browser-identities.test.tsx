@@ -13,6 +13,7 @@ const CONFIG_GET = 'GET /v1/config/file';
 const CONFIG_PUT = 'PUT /v1/config/file';
 const IDENTITIES = 'GET /v1/browser/identities';
 const STOP = 'POST /v1/browser/identities/:identity/stop';
+const LINKS = 'GET /v1/accounts/identity-links';
 
 /** Synthetic identities as the daemon would say them: `agent` stopped, `work` running behind a proxy of its own. */
 const REAL = {
@@ -56,6 +57,8 @@ interface Script {
   readonly identities?: unknown;
   readonly put?: unknown;
   readonly stopped?: unknown;
+  /** What Accounts answers for where each account lives; without it the route is not there (no Accounts, or not allowed). */
+  readonly links?: unknown;
   readonly readsBackWhatWasWritten?: boolean;
 }
 
@@ -73,6 +76,7 @@ const tab = async (script: Script = {}) => {
     }
     if (route === 'GET /v1/config/status') return { directory: '/x', files: [], issues: [], pending: [] };
     if (route === IDENTITIES) return script.identities ?? REAL;
+    if (route === LINKS) return script.links ?? new Error('this device may not read accounts');
     if (route === STOP) return script.stopped ?? { ...REAL.identities[1], running: false, startedAt: undefined };
     if (route === 'GET /v1/browser/state') return { state: 'running' };
     if (route === 'GET /v1/grants')
@@ -314,5 +318,61 @@ describe('Settings › Browser › Identities', () => {
       'never carries a user name',
     );
     expect(newIdentityProblem('', 'docs', 'not a url')).toContain('proxy address');
+  });
+});
+
+/** One link as Accounts' daemon answers it (the strict view is Accounts'; this tab reads only what it draws). */
+const link = (identity: string, label: string, host: string, extra: object = {}) => ({
+  signIn: `si_${label.length.toString(16).padStart(16, '0')}`,
+  account: { id: label.toUpperCase(), label },
+  place: { kind: 'site', domains: [host], match: [] },
+  identity,
+  seenAt: '2026-11-27T09:00:00.000Z',
+  how: 'filled',
+  ...extra,
+});
+
+describe('Settings › Browser › Identities: Signed-in accounts (read from Accounts)', () => {
+  it('lists, under each identity, the accounts Accounts says are signed in there, with who they go through and the host', async () => {
+    const { calls, view } = await tab({
+      links: {
+        v: 1,
+        links: [
+          link('work', 'GitHub', 'github.com', { via: { id: 'GOOGLE', label: 'Google alice' } }),
+          link('work', 'Google alice', 'accounts.google.com'),
+          link('work', 'Some terminal', 'build.example.test', {
+            place: { kind: 'terminal', tool: 'ssh', host: 'build' },
+          }),
+        ],
+      },
+    });
+    expect(calls.some(call => call.route === LINKS)).toBe(true);
+    const work = must(view.container.querySelector('[data-browser-identity="work"]'), 'work');
+    expect([...work.querySelectorAll('[data-browser-identity-account]')].map(each => each.textContent)).toEqual([
+      'GitHub via Google alice · github.com',
+      'Google alice · accounts.google.com',
+    ]);
+    expect(work.textContent).toContain('Signed-in accounts');
+    const agent = must(view.container.querySelector('[data-browser-identity="agent"]'), 'agent');
+    expect(agent.querySelector('[data-browser-identity-accounts-none]')?.textContent).toBe('None noticed yet');
+    await view.unmount();
+  });
+
+  it('says nothing about accounts where Accounts cannot be read, and the identities still list', async () => {
+    const { view } = await tab();
+    expect(view.container.querySelector('[data-browser-identity-accounts]')).toBeNull();
+    expect(rows(view.container)).toEqual(['agent', 'work']);
+    await view.unmount();
+  });
+
+  it('draws a site with no host and keeps going when a link names one the daemon does not run', async () => {
+    const bare = link('work', 'Bare', 'x.test', { place: { kind: 'site', match: [] } });
+    const { view } = await tab({ links: { v: 1, links: [bare, link('ghost', 'Ghost', 'ghost.test')] } });
+    const work = must(view.container.querySelector('[data-browser-identity="work"]'), 'work');
+    expect([...work.querySelectorAll('[data-browser-identity-account]')].map(each => each.textContent)).toEqual([
+      'Bare',
+    ]);
+    expect(rows(view.container)).toEqual(['agent', 'work']);
+    await view.unmount();
   });
 });

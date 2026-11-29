@@ -8,7 +8,14 @@ import {
   MAX_IDENTITY_LINKS,
 } from '../../../contract/routes/index.ts';
 import { StateIdentityLinksStore } from '../../../daemon/adapters/state-identity-links-store.ts';
-import { IdentityLinkError, IdentityLinks, withEdges, withProposal } from '../../../daemon/lib/identity-links.ts';
+import {
+  IdentityLinkError,
+  IdentityLinks,
+  identityLinkRows,
+  withEdges,
+  withoutEdge,
+  withProposal,
+} from '../../../daemon/lib/identity-links.ts';
 
 /** The graph's edges at rest, and a ferret's "S lives in I" held for the owner: never an edge, never a value. */
 
@@ -165,5 +172,114 @@ describe('noticed edges', () => {
     should(state.value).equal(undefined);
     await links.record([{ signIn: SI(1) as never, identity: 'work', how: 'filled' }]);
     should((await links.links()).map(link => [link.signIn, link.identity, link.how])).eql([[SI(1), 'work', 'filled']]);
+  });
+});
+
+describe('forgetting a link', () => {
+  const link = (n: number, identity: string, how: 'filled' | 'owner' = 'filled') => ({
+    signIn: SI(n) as never,
+    identity,
+    seenAt: AT as never,
+    how,
+  });
+  const DOC: IdentityLinksDocument = {
+    format: 1,
+    links: [link(1, 'work'), link(1, 'home'), link(2, 'work', 'owner')],
+    proposals: [proposal(1, 'work')],
+  };
+
+  it('should take exactly one edge, whoever knew it, and nothing else of the document', () => {
+    const taken = withoutEdge(DOC, SI(1) as never, 'work');
+    should(taken.removed).be.true();
+    should(taken.document.links.map(each => [each.signIn, each.identity])).eql([
+      [SI(1), 'home'],
+      [SI(2), 'work'],
+    ]);
+    should(taken.document.proposals).eql(DOC.proposals);
+    should(withoutEdge(DOC, SI(2) as never, 'work').removed).be.true();
+  });
+
+  it('should say nothing was taken, and hand the same document back, for an edge that is not there', () => {
+    const none = withoutEdge(DOC, SI(3) as never, 'work');
+    should(none.removed).be.false();
+    should(none.document).equal(DOC);
+  });
+
+  it('should write the forgotten edge through the store and write nothing for an edge that is not there', async () => {
+    const w = world();
+    w.state.value = DOC;
+    should(await w.links.forget(SI(1) as never, 'home')).be.true();
+    should((await w.links.links()).map(each => [each.signIn, each.identity])).eql([
+      [SI(1), 'work'],
+      [SI(2), 'work'],
+    ]);
+    const written = w.state.value;
+    should(await w.links.forget(SI(1) as never, 'home')).be.false();
+    should(w.state.value).equal(written);
+  });
+
+  it('should not lose a forget that arrives with a record', async () => {
+    const w = world();
+    w.state.value = DOC;
+    await Promise.all([
+      w.links.forget(SI(1) as never, 'work'),
+      w.links.record([{ signIn: SI(2) as never, identity: 'home', how: 'filled' }]),
+      w.links.forget(SI(1) as never, 'home'),
+    ]);
+    should((await w.links.links()).map(each => [each.signIn, each.identity])).eql([
+      [SI(2), 'work'],
+      [SI(2), 'home'],
+    ]);
+  });
+});
+
+describe('the links as the owner reads them', () => {
+  const place = (host: string) => ({ kind: 'site', domains: [host], match: [] }) as never;
+  const list = {
+    accounts: [
+      { id: 'GITHUB', label: 'GitHub' },
+      { id: 'GOOGLE', label: 'Google alice' },
+    ],
+    signIns: [
+      {
+        id: SI(1),
+        account: 'GITHUB',
+        place: place('github.com'),
+        via: { account: { id: 'GOOGLE', label: 'Google alice' } },
+      },
+      { id: SI(2), account: 'GOOGLE', place: place('accounts.google.com') },
+      { id: SI(3), account: 'GONE', place: place('orphan.test') },
+    ],
+  } as never;
+  const edge = (n: number, identity: string, extra: object = {}) =>
+    ({ signIn: SI(n), identity, seenAt: AT, how: 'filled', ...extra }) as never;
+
+  it('should join each edge to its account, place and provider, by identity then sign-in, with no value', () => {
+    const rows = identityLinkRows(
+      [edge(2, 'work'), edge(1, 'work', { lastSeenSignedOut: '2026-11-27T10:00:00.000Z' }), edge(1, 'home')],
+      list,
+    );
+    should(rows.map(row => [row.identity, row.signIn])).eql([
+      ['home', SI(1)],
+      ['work', SI(1)],
+      ['work', SI(2)],
+    ]);
+    should(rows[1]).eql({
+      signIn: SI(1),
+      account: { id: 'GITHUB', label: 'GitHub' },
+      place: place('github.com'),
+      identity: 'work',
+      seenAt: AT,
+      how: 'filled',
+      lastSeenSignedOut: '2026-11-27T10:00:00.000Z',
+      via: { id: 'GOOGLE', label: 'Google alice' },
+    });
+    should('via' in (rows[2] as object)).be.false();
+    should('lastSeenSignedOut' in (rows[2] as object)).be.false();
+  });
+
+  it('should leave out an edge whose sign-in or account is gone, and keep every other', () => {
+    const rows = identityLinkRows([edge(9, 'work'), edge(3, 'work'), edge(2, 'work')], list);
+    should(rows.map(row => row.signIn)).eql([SI(2)]);
   });
 });

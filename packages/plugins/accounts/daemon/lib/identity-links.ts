@@ -1,6 +1,8 @@
 import {
+  type AccountList,
   IDENTITY_LINK_WHY_MAX_LENGTH,
   type IdentityLink,
+  type IdentityLinkRow,
   type IdentityLinkProposal,
   type IdentityLinksDocument,
   MAX_IDENTITY_LINK_PROPOSALS,
@@ -53,6 +55,53 @@ export function withProposal(
   if (others.length >= MAX_IDENTITY_LINK_PROPOSALS)
     throw new IdentityLinkError('capacity', 'Too many proposals are waiting for the owner; do not file more.');
   return { document: { ...document, proposals: [...others, proposal] }, filed: 'pending' };
+}
+
+/**
+ * Takes one edge out of the document: pure. It is the ONLY thing taken: no sign-in, no account, no proposal and no
+ * login in any browser profile is touched. `removed` is false when there was no such edge (forgetting twice is not an error).
+ */
+export function withoutEdge(
+  document: IdentityLinksDocument,
+  signIn: SignInId,
+  identity: string,
+): { readonly document: IdentityLinksDocument; readonly removed: boolean } {
+  const links = document.links.filter(link => !(link.signIn === signIn && link.identity === identity));
+  return links.length === document.links.length
+    ? { document, removed: false }
+    : { document: { ...document, links }, removed: true };
+}
+
+/**
+ * The edges as the owner reads them: each joined to its sign-in's account, place and provider, in a fixed order
+ * (identity, then sign-in). An edge whose sign-in or account is gone is left out of the view, not out of the file:
+ * it names nothing a screen could show. Names, places, keys and times only.
+ */
+export function identityLinkRows(
+  links: readonly IdentityLink[],
+  list: Pick<AccountList, 'accounts' | 'signIns'>,
+): readonly IdentityLinkRow[] {
+  const rows: IdentityLinkRow[] = [];
+  for (const link of links) {
+    const signIn = list.signIns.find(each => each.id === link.signIn);
+    const account = list.accounts.find(each => each.id === signIn?.account);
+    if (signIn === undefined || account === undefined) continue;
+    rows.push({
+      signIn: link.signIn,
+      account: { id: account.id, label: account.label },
+      place: signIn.place,
+      identity: link.identity,
+      seenAt: link.seenAt,
+      how: link.how,
+      ...(link.lastSeenSignedOut === undefined ? {} : { lastSeenSignedOut: link.lastSeenSignedOut }),
+      ...(signIn.via === undefined ? {} : { via: signIn.via.account }),
+    });
+  }
+  return rows.sort(
+    (a, b) =>
+      (a.identity < b.identity ? -1 : a.identity > b.identity ? 1 : 0) ||
+      (a.signIn < b.signIn ? -1 : a.signIn > b.signIn ? 1 : 0),
+  );
 }
 
 /** What Accounts NOTICED: sign-in `signIn` is live in `identity`, and how it came to know. */
@@ -113,6 +162,18 @@ export class IdentityLinks {
 
   async links(): Promise<readonly IdentityLink[]> {
     return (await this.deps.store.read()).links;
+  }
+
+  /** Forgets one edge, in the same one-at-a-time order as a write. False: there was no such edge. */
+  async forget(signIn: SignInId, identity: string): Promise<boolean> {
+    const run = async (): Promise<boolean> => {
+      const taken = withoutEdge(await this.deps.store.read(), signIn, identity);
+      if (taken.removed) await this.deps.store.write(taken.document);
+      return taken.removed;
+    };
+    const next = this.#writing.then(run, run);
+    this.#writing = next.catch(() => undefined);
+    return await next;
   }
 
   /** Records what Accounts noticed, in the same one-at-a-time order as a proposal. Nothing changed, nothing written. */

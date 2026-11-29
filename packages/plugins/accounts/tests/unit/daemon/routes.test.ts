@@ -574,3 +574,35 @@ describe('a ferret reading the hint', () => {
     should(unknown.hints).eql([]);
   });
 });
+
+describe('where each account lives, on a daemon that keeps no graph', () => {
+  it('should answer 503 for the read and for forgetting, never an empty graph', async () => {
+    const w = await seedWorld();
+    const routes = accountRoutes({ accounts: w.directory });
+    const call = (path: string, params: Map<string, string> = new Map()) =>
+      ({ request: request('GET', path), params, ...ownerStanding() }) as CallContext;
+    const read = routes['GET /v1/accounts/identity-links'](call('/v1/accounts/identity-links'));
+    await should(read).be.rejectedWith({ status: 503, code: 'unavailable' });
+    const forget = routes['DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity'](
+      call(
+        '/x',
+        new Map([
+          ['signIn', 'si_0000000000000001'],
+          ['identity', 'work'],
+        ]),
+      ),
+    );
+    await should(forget).be.rejectedWith({ status: 503, code: 'unavailable' });
+    const readOnly = accountRoutes({ accounts: w.directory, links: { links: async () => [] } });
+    const refused = readOnly['DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity'](
+      call(
+        '/x',
+        new Map([
+          ['signIn', 'si_0000000000000001'],
+          ['identity', 'work'],
+        ]),
+      ),
+    );
+    await should(refused).be.rejectedWith({ status: 503, code: 'unavailable' });
+  });
+});

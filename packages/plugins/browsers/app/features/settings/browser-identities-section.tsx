@@ -1,6 +1,7 @@
 import { relativeTime } from '@ferretry/app';
 import { type ChangeAuthority, Button, Loading, SetupNote, SetupSection } from '@ferretry/app/ui';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { z } from 'zod';
 import type { BrowserIdentitiesView, BrowserIdentityRow } from '../../../contract/index.ts';
 import { readBrowserIdentities, stopBrowserIdentity } from '../../lib/browser-identities.ts';
 import { type BrowsersChange, type BrowsersDocument, newIdentityProblem } from '../../lib/browsers-config.ts';
@@ -17,6 +18,40 @@ const STARTING_READ_MS = 1000;
 /** What the section says about what an identity is for, once, above the list. */
 const IDENTITIES_INTRO =
   'Each identity is its own Chrome with its own sign-ins, so two accounts on one site can be open at once. Stopping one closes only its pages; everything it signed in to is kept.';
+
+/**
+ * WHICH ACCOUNTS ARE SIGNED IN WHERE, as ACCOUNTS says it (`GET /v1/accounts/identity-links`): Accounts owns sign-ins and the
+ * graph that ties them to an identity, so this list is read from its route and never worked out here. A plugin app does not
+ * import another's contract, so this holds only the part it draws (a label, a host, a provider's label) and reads the rest loosely.
+ * It is optional: a machine without Accounts, or a device that may not read it, simply has no list.
+ */
+const SignedInSchema = z.looseObject({
+  links: z.array(
+    z.looseObject({
+      identity: z.string(),
+      account: z.looseObject({ label: z.string() }),
+      place: z.looseObject({ kind: z.string(), domains: z.array(z.string()).optional() }),
+      via: z.looseObject({ label: z.string() }).optional(),
+    }),
+  ),
+});
+
+/** One signed-in account as a line: its label, who it goes through, and the host it signs in at. */
+interface SignedIn {
+  readonly words: string;
+}
+type SignedInByIdentity = ReadonlyMap<string, readonly SignedIn[]>;
+
+const signedInByIdentity = (answer: unknown): SignedInByIdentity => {
+  const found = new Map<string, SignedIn[]>();
+  for (const link of SignedInSchema.parse(answer).links) {
+    if (link.place.kind !== 'site') continue;
+    const host = link.place.domains?.[0];
+    const words = `${link.account.label}${link.via === undefined ? '' : ` via ${link.via.label}`}${host === undefined ? '' : ` · ${host}`}`;
+    found.set(link.identity, [...(found.get(link.identity) ?? []), { words }]);
+  }
+  return found;
+};
 
 type Reading =
   | { readonly kind: 'reading' }
@@ -66,6 +101,28 @@ function DetailLine({ parts }: { readonly parts: readonly string[] }) {
   );
 }
 
+/** "Signed-in accounts": what Accounts has noticed live in this identity (names and hosts, never what signs them in). */
+function SignedInList({ accounts }: { readonly accounts: readonly SignedIn[] }) {
+  return (
+    <div className="fy-browser-identity__accounts" data-browser-identity-accounts="">
+      <p className="fy-browser-identity__label">Signed-in accounts</p>
+      {accounts.length === 0 ? (
+        <p className="fy-browser-identity__line" data-browser-identity-accounts-none="">
+          None noticed yet
+        </p>
+      ) : (
+        <ul className="fy-browser-identity__list">
+          {accounts.map(account => (
+            <li key={account.words} className="fy-browser-identity__line" data-browser-identity-account="">
+              {account.words}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** An identity the file holds for the owner: named in `browsers.yaml`, not yet one the daemon opens. */
 function waitingKeys(document: BrowsersDocument, view: BrowserIdentitiesView): readonly string[] {
   if (!document.held) return [];
@@ -97,8 +154,17 @@ export function BrowserIdentitiesSection({
   const [stopping, setStopping] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<SaveOutcome | null>(null);
   const [stopFailed, setStopFailed] = useState<string | null>(null);
+  const [signedIn, setSignedIn] = useState<SignedInByIdentity | null>(null);
   const load = useCallback((): (() => void) => {
     let current = true;
+    client.call('GET /v1/accounts/identity-links').then(
+      answer => {
+        if (current) setSignedIn(signedInByIdentity(answer));
+      },
+      () => {
+        if (current) setSignedIn(null);
+      },
+    );
     readBrowserIdentities(client).then(
       view => {
         if (current) setReading({ kind: 'shown', view });
@@ -205,6 +271,7 @@ export function BrowserIdentitiesSection({
                   ...(row.running || row.starting === true ? [] : [lastUsedWords(row)]),
                 ]}
               />
+              {signedIn === null ? null : <SignedInList accounts={signedIn.get(row.identity) ?? []} />}
             </li>
           ))}
           {waiting.map(waits => (
