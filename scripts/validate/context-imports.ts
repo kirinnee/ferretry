@@ -264,17 +264,12 @@ export function refusal(edge: ImportEdge): string | undefined {
   )
     return undefined;
 
-  // Real Browsers and Vault delivery/masking: the two journeys of the identity graph (U6 notices edges, U7 recovers with them).
-  const journeys = [
-    'tests/integration/daemon/identity-edges-chrome.test.ts',
-    'tests/integration/daemon/identity-recovery-chrome.test.ts',
-  ];
+  const journey = /tests\/integration\/daemon\/identity-(edges|recovery)-chrome\.test\.ts$/u; // Real Browsers and Vault delivery/masking.
   const reaches =
     from === 'tests' &&
     edge.fromPkg.name === '@ferretry/plugin-accounts' &&
     ['@ferretry/plugin-browsers', '@ferretry/core-vault'].includes(toPkg.name);
-  if (reaches && journeys.some(journey => edge.from.endsWith(journey)) && (to === 'daemon' || to === 'tests'))
-    return undefined;
+  if (reaches && journey.test(edge.from) && (to === 'daemon' || to === 'tests')) return undefined;
   if (createSpendExemption(edge)) return undefined; // V-B35, named in its own file
   // Antigravity's one delivery test drives Terminals' REAL tmux delivery with its own screen reader.
   if (

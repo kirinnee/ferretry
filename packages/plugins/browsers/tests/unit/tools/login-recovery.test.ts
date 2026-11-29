@@ -136,26 +136,28 @@ describe('which identity a site is opened in, as the tools ask', () => {
     });
 
   it('should open in the identity the graph names when none is named, and recover there', async () => {
-    const held = await answering({ identity: 'work' }).identityFor('http://code.example/path', undefined);
+    const held = await answering({ identity: 'work' }).identityFor({ url: 'http://code.example/path' });
 
     should(held?.identity).equal('work');
     should(held?.refused).equal(undefined);
   });
 
   it('should refuse, naming the candidates, when several hold the site and none is named', async () => {
-    const held = await answering({ ambiguous: ['home', 'work'] }).identityFor('http://code.example/', undefined);
+    const held = await answering({ ambiguous: ['home', 'work'] }).identityFor({ url: 'http://code.example/' });
 
     should(held?.refused).containEql('(home, work)');
   });
 
   it('should leave a named identity alone, and say nothing for a site the graph does not hold or a non-web address', async () => {
-    should(await answering({ ambiguous: ['home', 'work'] }).identityFor('http://code.example/', 'work')).equal(
+    should(
+      await answering({ ambiguous: ['home', 'work'] }).identityFor({ url: 'http://code.example/', identity: 'work' }),
+    ).equal(undefined);
+    should(await answering({ identity: 'work' }).identityFor({ url: 'http://code.example/', identity: 'home' })).equal(
       undefined,
     );
-    should(await answering({ identity: 'work' }).identityFor('http://code.example/', 'home')).equal(undefined);
-    should(await answering({ none: true }).identityFor('http://code.example/', undefined)).equal(undefined);
-    should(await answering({ identity: 'work' }).identityFor('about:blank', undefined)).equal(undefined);
-    should(await answering({ identity: 'work' }).identityFor(undefined, undefined)).equal(undefined);
+    should(await answering({ none: true }).identityFor({ url: 'http://code.example/' })).equal(undefined);
+    should(await answering({ identity: 'work' }).identityFor({ url: 'about:blank' })).equal(undefined);
+    should(await answering({ identity: 'work' }).identityFor({})).equal(undefined);
   });
 });
 

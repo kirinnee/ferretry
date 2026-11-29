@@ -83,8 +83,12 @@ export class LoginRecovery {
    * is the answer when several identities hold it and none was named: nothing is opened or pressed. `undefined`: nothing
    * can say (no guide yet, no address, no site held), and `browser_open` is what it was.
    */
-  async identityFor(url: string | undefined, named: string | undefined): Promise<HeldSite | undefined> {
-    const host = hostOf(url);
+  async identityFor(call: {
+    readonly url?: string | undefined;
+    readonly identity?: string | undefined;
+  }): Promise<HeldSite | undefined> {
+    const { identity: named } = call;
+    const host = hostOf(call.url);
     const guide = this.ports.guide();
     if (host === undefined || guide === undefined) return undefined;
     const answer = await guide.identityFor(host).catch(() => undefined);
