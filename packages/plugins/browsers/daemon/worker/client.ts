@@ -589,12 +589,13 @@ export class BrowserWorkerClient implements BrowserAutomation {
   ): Promise<void> {
     const cast = this.castOf(pageId);
     cast.listeners.add(listener);
-    if (cast.start === undefined) {
-      cast.governor.bind(this.newToken(cast));
-      cast.start = this.request('startScreencast', { pageId, width: viewport.width, height: viewport.height }).then(
-        () => undefined,
-      );
-    }
+    const request = (): Promise<void> =>
+      this.request('startScreencast', { pageId, width: viewport.width, height: viewport.height }).then(() => undefined);
+    // A viewer that joins a cast that is already running asks again, after the one in flight: Chrome sends a still page
+    // no frame of its own, so the newcomer (a screen that reconnected while its old stream was still counted) would
+    // otherwise wait for one for ever. The restart's first frame is inspected like any other and reaches every viewer.
+    if (cast.start === undefined) cast.governor.bind(this.newToken(cast));
+    cast.start = cast.start === undefined ? request() : cast.start.then(request);
     const start = cast.start;
     try {
       await start;

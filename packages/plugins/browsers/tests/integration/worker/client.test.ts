@@ -411,13 +411,28 @@ describe('browser worker client — screencast', () => {
 
     // Act
     await client.startScreencast('p1', VIEWPORT, frame => void first.push(frame));
-    // A second viewer joins an already-running screencast, so the worker is not asked twice.
+    // A second viewer joins an already-running screencast.
     await client.startScreencast('p1', VIEWPORT, frame => void second.push(frame));
     await client.navigate('p1', 'emit-frames');
 
     // Assert: the identity-free frame the worker emitted never reaches a viewer.
     should(first.map(frame => frame.dataBase64)).deepEqual(['AAAA', 'BBBB']);
     should(second.map(frame => frame.dataBase64)).deepEqual(['AAAA', 'BBBB']);
+  });
+
+  it('should give a viewer that joins a running screencast of a still page a frame of its own', async () => {
+    // Arrange: the worker sends one frame when a cast starts and none after, as Chrome does for a page that is not moving.
+    const client = await connect({ endpoint: 'frame-on-start' });
+    const first: BrowserScreencastFrame[] = [];
+    const second: BrowserScreencastFrame[] = [];
+    await client.startScreencast('p1', VIEWPORT, frame => void first.push(frame));
+    await waitFor(() => first.length === 1, 'the first viewer to receive the cast’s one frame');
+
+    // Act: a screen that reconnected while its old stream was still counted joins the running cast.
+    await client.startScreencast('p1', VIEWPORT, frame => void second.push(frame));
+
+    // Assert: without asking again, the newcomer would wait for a frame the page never sends.
+    await waitFor(() => second.length > 0, 'the newcomer to receive a frame of the restarted cast');
   });
 
   it('should keep serving actions when a viewer callback throws', async () => {
