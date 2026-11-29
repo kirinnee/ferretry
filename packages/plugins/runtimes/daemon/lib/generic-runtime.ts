@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { basename } from 'node:path';
+import { basename, isAbsolute } from 'node:path';
 import {
   ApiError,
   type HookDecision,
@@ -759,10 +759,12 @@ export class GenericRuntimes {
                     ? {
                         kind: 'no-package-manager' as const,
                         reason:
-                          manualCommand === undefined
-                            ? `${item.label} is not installed, and Ferretry has no install command for it.`
-                            : `No supported package manager is available for ${item.label}.`,
-                        manualCommand: manualCommand ?? item.runtime.binary,
+                          manualCommand !== undefined
+                            ? `No supported package manager is available for ${item.label}.`
+                            : isAbsolute(item.runtime.binary)
+                              ? `${item.label} is set to run ${item.runtime.binary}, which is not there: fix that path or change the binary setting.`
+                              : `Ferretry has no install step for ${item.label}: install its CLI so \`${item.runtime.binary}\` is on PATH.`,
+                        ...(manualCommand === undefined ? {} : { manualCommand }),
                       }
                     : { kind: 'runnable' as const, command },
               };

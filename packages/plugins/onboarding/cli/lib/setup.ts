@@ -165,7 +165,7 @@ async function installMissing(deps: SetupDeps, scan: SetupScan, missing: readonl
       deps.out.report(
         tool.install.kind === 'runnable'
           ? `${tool.label} will be installed with: ${tool.install.command}`
-          : `${tool.label} cannot be installed from here: ${tool.install.reason}\n  Run it yourself: ${tool.install.manualCommand}`,
+          : `${tool.label} cannot be installed from here: ${tool.install.reason}${tool.install.manualCommand === undefined ? '' : `\n  Run it yourself: ${tool.install.manualCommand}`}`,
       );
   deps.out.report('Installing… this can take a few minutes.');
   const body = ToolInstallRequestSchema.parse({ harnesses: [...missing] });

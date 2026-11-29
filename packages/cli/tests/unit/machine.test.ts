@@ -398,6 +398,17 @@ describe('fy machine install (V-0315)', () => {
     should(text()).containEql('cannot be installed from here: no npm');
     should(out.exitCode).equal(1);
   });
+
+  it('a tool with no known install step says what to install once, with no command line to run', async () => {
+    const reason = 'Ferretry has no install step for Codex: install its CLI so `codex` is on PATH.';
+    const { gateway } = fakeGateway({
+      scan: { tools: [missing('codex', { kind: 'no-package-manager', reason })] },
+    });
+    const { deps, text } = depsOf(gateway);
+    should(await installTools(deps, ['codex'], { yes: true })).equal(false);
+    should(text()).containEql(`cannot be installed from here: ${reason}`);
+    should(text()).not.containEql('Run it yourself');
+  });
 });
 
 describe('fy machine clone (V-0313)', () => {
