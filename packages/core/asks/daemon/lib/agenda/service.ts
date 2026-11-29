@@ -12,6 +12,7 @@ import type { AgendaConversationPage, AgendaVersion, AgendaVersionSummary } from
 import type { TaskRef } from '../protocol/board-refs.ts';
 import { agendaTaskKind, clipAtWord } from '../protocol/agenda-task.ts';
 import { MACHINE_AGENDA_ID, MAX_AGENDA_TITLE_LENGTH } from '../protocol/agenda.ts';
+import { nextOwnerAnswerSequence, orderedOwnerAnswer } from './owner-answer-order.ts';
 import { MAX_AGENDA_CONVERSATION_FRAGMENT_LENGTH } from '../protocol/agenda-versions.ts';
 import { formatTaskRef } from '../protocol/board-refs.ts';
 import type { TaskAskOperation } from './task-asks.ts';
@@ -263,6 +264,13 @@ export class AgendaService {
   async missing(sessionId: string): Promise<boolean> {
     if (sessionId === MACHINE_AGENDA_ID || invalidSession(sessionId) !== null) return false;
     return (await this.sessions.missing?.(sessionId)) === true;
+  }
+
+  /** A conservative learning barrier shares the durable allocator used before every owner answer. */
+  async ownerAnswerBarrier(): Promise<number> {
+    const sequence = await nextOwnerAnswerSequence(this.repository, this.clock.now());
+    if (typeof sequence !== 'number') throw new Error(sequence.error.message);
+    return sequence;
   }
 
   async list(sessionId: string, actor?: AgendaActor): Promise<AgendaQueryResult<AgendaSnapshot>> {
@@ -960,9 +968,19 @@ export class AgendaService {
         ? null
         : await this.limitSubFerret(command.actor, command.action);
     if (limited !== null) return { ok: false, error: limited };
+    const sequence =
+      command.actor.kind === 'human' && ['answer', 'resolve', 'dismiss'].includes(command.action)
+        ? await nextOwnerAnswerSequence(this.repository, command.at)
+        : undefined;
+    if (typeof sequence === 'object') return sequence;
     const mutation = await this.repository.transact(
       sessionId,
-      current => applyAgendaCommandToSession(current, sessionId, command),
+      current =>
+        applyAgendaCommandToSession(
+          orderedOwnerAnswer(current, 'id' in command ? command.id : undefined, sequence),
+          sessionId,
+          command,
+        ),
       versionAuthor(command.actor),
       { actor: command.actor, via },
     );

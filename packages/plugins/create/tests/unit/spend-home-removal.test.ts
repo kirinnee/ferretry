@@ -18,7 +18,9 @@ import manifest from '../../manifest.ts';
 import { paidCall, serialQueue } from '../../daemon/lib/paid-call.ts';
 import { SpendLedger } from '../../daemon/lib/spend.ts';
 
-function world() {
+function world(frozen = false, boardError = 'board offline') {
+  let tick = 0;
+  let rollback = 0;
   const now = '2026-11-28T00:00:00Z';
   const root = (id: string) => ({
     id,
@@ -35,6 +37,7 @@ function world() {
     ['sibling', { ...root('sibling'), origin: 'session' as const, parent: 'other' }],
   ]);
   let failure: 'none' | 'registry' | 'provider' | 'board' | 'old-board' = 'none';
+  let failedReads = 0;
   const context = agendaContext(
     key =>
       key === 'ferrets' && failure !== 'provider'
@@ -59,15 +62,21 @@ function world() {
   const service = new AgendaService(
     {
       read: async id => {
-        if (failure === 'board' || (failure === 'old-board' && id === 'lead')) throw new Error('board offline');
+        if (id === 'lead' && failedReads > 0) {
+          failedReads--;
+          throw Object.assign(new Error('EIO'), { code: 'EIO' });
+        }
+        if (failure === 'board' || (failure === 'old-board' && id === 'lead'))
+          throw Object.assign(new Error(boardError), { code: boardError });
         return repos.get(id)?.read() ?? null;
       },
       transact: async (id, apply) => {
-        if (failure === 'board' || (failure === 'old-board' && id === 'lead')) throw new Error('board offline');
+        if (failure === 'board' || (failure === 'old-board' && id === 'lead'))
+          throw Object.assign(new Error(boardError), { code: boardError });
         return repo(id).transact(id, apply);
       },
     },
-    { now: () => now },
+    { now: () => (frozen ? now : new Date(Date.UTC(2026, 10, 28) + ++tick + rollback).toISOString()) },
     context.sessions,
     { raised: async () => undefined },
     undefined,
@@ -144,7 +153,7 @@ function world() {
     return {
       asks,
       open: async () => (await asks.open({ source })).map(({ ferret, id }) => ({ ferret: ferret!, id })),
-      call: (ferret = 'child') =>
+      call: (ferret = 'child', cost = 1_200_000) =>
         serial(() =>
           paidCall(
             {
@@ -159,7 +168,7 @@ function world() {
               promptLabel: 'Prompt',
               ferret,
               request: 'abcdef0123456789',
-              cost: 1_200_000,
+              cost,
               model: 'flux-pro',
               prompt: 'a fox',
               label: 'picture',
@@ -180,6 +189,17 @@ function world() {
   const lines = () => (folder.files.get(SPEND_LEDGER.path) ?? '').trim().split('\n').filter(Boolean);
   return {
     sessions,
+    rollback: () => {
+      rollback = -86_400_000;
+    },
+    forgetBoard: (id: string) => repos.delete(id),
+    reject: (ref: AskRef) =>
+      service.answer(ref.ferret, ref.id, { kind: 'permission', decision: 'reject' }, { kind: 'human' }),
+    restReject: async (ref: AskRef) => {
+      const ledger = await repo(ref.ferret).read();
+      const item = ledger!.entries.find(entry => entry.item.id === ref.id)!.item;
+      item.ownerAnswer = { at: now, response: { kind: 'permission', decision: 'reject' }, request: 1 };
+    },
     context,
     restart,
     approve,
@@ -189,8 +209,154 @@ function world() {
     fail: (value: typeof failure) => {
       failure = value;
     },
+    failOnce: () => {
+      failedReads = 1;
+    },
     submissions: () => submissions,
   };
+}
+
+for (const resting of [false, true]) {
+  test.each([false, true])(`one bulk read fails after rejection; resting=${resting}, restart=%s`, async restart => {
+    const w = world();
+    const first = w.restart();
+    expect((await first.call()).ok).toBe(false);
+    const [original] = await first.open();
+    if (resting) await w.restReject(original!);
+    else expect((await w.reject(original!)).ok).toBe(true);
+    const next = restart ? w.restart() : first;
+    w.failOnce();
+    const blocked = await next.call('child', 900_000);
+    expect(!blocked.ok && blocked.answer.text).toContain('nothing was sent');
+    expect(tally(w)).toEqual({ submissions: 0, reservations: 0 });
+    // The bulk read alone failed: a targeted read already works, including a resting answer reported as open.
+    expect((await next.asks.get(original!))?.state).toBe(resting ? 'open' : 'answered');
+    expect((await w.restart().call('child', 900_000)).ok).toBe(false);
+    expect(tally(w)).toEqual({ submissions: 0, reservations: 0 });
+    const fresh = (await w.restart().open()).find(ref => ref.id !== original!.id)!;
+    expect((await w.approve(fresh)).ok).toBe(true);
+    expect((await w.restart().call('child', 900_000)).ok).toBe(true);
+    expect(tally(w)).toEqual({ submissions: 1, reservations: 1 });
+  });
+}
+
+test.each(['reject', 'dismiss'] as const)(
+  'a pending ask %s after the answer snapshot enters recovery',
+  async action => {
+    const w = world();
+    const next = w.restart();
+    expect((await next.call()).ok).toBe(false);
+    const [original] = await next.open();
+    const answers = next.asks.answers;
+    next.asks.answers = async (...args) => {
+      const snapshot = await answers(...args);
+      if (action === 'reject') expect((await w.reject(original!)).ok).toBe(true);
+      else expect((await w.service.dismiss(original!.ferret, original!.id, { kind: 'human' })).ok).toBe(true);
+      return snapshot;
+    };
+    const blocked = await next.call('child', 900_000);
+    expect(!blocked.ok && blocked.answer.text).toContain('could not check');
+    expect(tally(w)).toEqual({ submissions: 0, reservations: 0 });
+  },
+);
+
+test('cancellation wins while retiring recovery for a resting owner answer', async () => {
+  const w = world();
+  const next = w.restart();
+  await next.call();
+  const [original] = await next.open();
+  await w.restReject(original!);
+  w.failOnce();
+  await next.call('child', 900_000);
+  const close = next.asks.close;
+  next.asks.close = async (ref, ...args) => {
+    expect((await w.service.resolve(ref.ferret, ref.id, { kind: 'human' })).ok).toBe(true);
+    await close(ref, ...args);
+  };
+  expect((await next.call('child', 900_000)).ok).toBe(false);
+  expect((await w.restart().call('child', 900_000)).ok).toBe(false);
+  expect(tally(w)).toEqual({ submissions: 0, reservations: 0 });
+});
+
+test('Y5 a rejected request whose owner is gone and remaining boards are unreadable never spends', async () => {
+  const w = world();
+  const first = w.restart();
+  await first.call();
+  const [original] = await first.open();
+  await w.reject(original!);
+  w.sessions.delete('lead');
+  w.sessions.get('child')!.parent = 'other';
+  w.forgetBoard('lead');
+  w.fail('board');
+  const next = w.restart();
+  const retries = await Promise.all([next.call('child', 900_000), next.call('child', 900_000)]);
+  expect(retries.every(result => !result.ok)).toBe(true);
+  expect(tally(w)).toEqual({ submissions: 0, reservations: 0 });
+});
+
+for (const failure of ['old-board', 'registry', 'provider'] as const) {
+  for (const code of failure === 'old-board' ? ['EIO', 'EACCES'] : ['offline']) {
+    test.each([false, true])(`unread rejection fails closed during ${failure}/${code}; restart=%s`, async restart => {
+      const w = world(false, code);
+      const first = w.restart();
+      expect((await first.call()).ok).toBe(false);
+      const [original] = await first.open();
+      expect((await w.reject(original!)).ok).toBe(true);
+      w.fail(failure);
+      const next = restart ? w.restart() : first;
+      for (let retry = 0; retry < 2; retry++) {
+        expect((await next.call('child', 900_000)).ok).toBe(false);
+        expect(w.submissions()).toBe(0);
+        expect(w.lines()).toHaveLength(0);
+      }
+      w.fail('none');
+      expect((await w.restart().call('child', 900_000)).ok).toBe(false);
+      expect(w.submissions()).toBe(0);
+      expect(w.lines()).toHaveLength(0);
+      const [fresh] = await w.restart().open();
+      expect(fresh).toBeDefined();
+      expect(fresh).not.toEqual(original);
+      expect((await w.approve(fresh!)).ok).toBe(true);
+      expect((await w.restart().call('child', 900_000)).ok).toBe(true);
+      expect(w.submissions()).toBe(1);
+      expect(w.lines()).toHaveLength(1);
+    });
+  }
+}
+
+test('a verified open ask still permits a cheaper call below the threshold', async () => {
+  const w = world();
+  const first = w.restart();
+  expect((await first.call()).ok).toBe(false);
+  const [original] = await first.open();
+  expect((await w.restart().call('child', 900_000)).ok).toBe(true);
+  expect(await first.open()).toEqual([original!]);
+  expect(w.submissions()).toBe(1);
+  expect(w.lines()).toHaveLength(1);
+});
+
+for (const retained of [true, false]) {
+  test(`unread rejection survives owner removal before learning; retained=${retained}`, async () => {
+    const w = world();
+    const first = w.restart();
+    expect((await first.call()).ok).toBe(false);
+    const [original] = await first.open();
+    expect((await w.reject(original!)).ok).toBe(true);
+    w.sessions.delete('lead');
+    w.sessions.get('child')!.parent = 'other';
+    if (!retained) w.forgetBoard('lead');
+    for (const next of [first, w.restart()]) {
+      expect((await next.call('child', 900_000)).ok).toBe(false);
+      expect(w.submissions()).toBe(0);
+      expect(w.lines()).toHaveLength(0);
+    }
+    const [fresh] = await w.restart().open();
+    expect(fresh?.ferret).toBe('other');
+    expect((await w.approve(fresh!)).ok).toBe(true);
+    expect((await w.restart().call('child', 900_000)).ok).toBe(true);
+    expect(w.submissions()).toBe(1);
+    expect(w.lines()).toHaveLength(1);
+  });
 }
 
 test.each(['reparented', 'stopped'] as const)(
@@ -565,3 +731,269 @@ test('an interrupted recovery cancellation survives removal of its home before t
   expect(w.submissions()).toBe(0);
   expect(w.lines()).toHaveLength(0);
 });
+
+/** The first call asks on `lead`; its home is lost, so a cancel-only recovery task is raised on the new home. */
+async function waitForRecovery(w: ReturnType<typeof world>) {
+  const first = w.restart();
+  expect((await first.call()).ok).toBe(false);
+  const [original] = await first.open();
+  expect(original?.ferret).toBe('lead');
+  w.sessions.get('child')!.parent = 'other';
+  w.fail('old-board');
+  const next = w.restart();
+  const unavailable = await next.call();
+  expect(!unavailable.ok && unavailable.answer.text).toContain('could not check');
+  const [recovery] = await next.open();
+  expect(recovery?.ferret).toBe('other');
+  expect(w.lines()).toHaveLength(0);
+  return { original: original!, recovery: recovery! };
+}
+
+test.each([900_000, 1_100_000])(
+  'after core CLI Done, a retry of the same request at %d microUSD asks afresh and spends nothing, across restart',
+  async cost => {
+    const w = world();
+    const { original, recovery } = await waitForRecovery(w);
+    expect((await w.cli(['answer', `${recovery.ferret}/${recovery.id}`], { done: true })).code).toBe(0);
+    w.fail('none');
+    expect((await w.approve(original)).ok).toBe(true);
+    const retry = await w.restart().call('child', cost);
+    expect(!retry.ok && retry.answer.text).toContain('rejected');
+    const open = await w.restart().open();
+    expect(open).toHaveLength(1);
+    expect(open[0]).not.toEqual(original);
+    // The same ask again: still one, and the late approval of the cancelled original never spends.
+    expect((await w.restart().call('child', cost)).ok).toBe(false);
+    expect(await w.restart().open()).toHaveLength(1);
+    expect({ submissions: w.submissions(), reservations: w.lines().length }).toEqual({
+      submissions: 0,
+      reservations: 0,
+    });
+    // Approving the fresh ask clears the hold: exactly one submission at this price.
+    expect((await w.approve(open[0]!)).ok).toBe(true);
+    expect((await w.restart().call('child', cost)).ok).toBe(true);
+    expect(w.submissions()).toBe(1);
+  },
+);
+
+type W = ReturnType<typeof world>;
+const tally = (w: W) => ({ submissions: w.submissions(), reservations: w.lines().length });
+async function byPrice(w: W, cost: number) {
+  const items = await w.restart().asks.open({ source: 'create-spend' as SourceKey });
+  const found = items.find(item => String((item as { entry?: string }).entry ?? '').endsWith(`-${cost}`));
+  return found === undefined ? undefined : { ferret: found.ferret!, id: found.id };
+}
+/** A restart whose answers() lists in a chosen order. */
+function ordered(w: W, order: 'asc' | 'desc') {
+  const n = w.restart();
+  const answers = n.asks.answers;
+  n.asks.answers = async (...args) => {
+    const all = [...(await answers(...args))].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    return order === 'asc' ? all : all.reverse();
+  };
+  return n;
+}
+
+for (const order of ['asc', 'desc'] as const) {
+  test(`A1 [${order}] approve $1.50 THEN reject $1.20 (same receipt), both unread -> nothing spends`, async () => {
+    const w = world();
+    expect((await w.restart().call('child', 1_200_000)).ok).toBe(false);
+    expect((await w.restart().call('child', 1_500_000)).ok).toBe(false);
+    const a120 = (await byPrice(w, 1_200_000))!;
+    const a150 = (await byPrice(w, 1_500_000))!;
+    expect((await w.approve(a150)).ok).toBe(true);
+    expect((await w.reject(a120)).ok).toBe(true);
+    const r = await ordered(w, order).call('child', 1_500_000);
+    expect(r.ok).toBe(false);
+    for (let i = 0; i < 2; i++) {
+      expect((await w.restart().call('child', 900_000)).ok).toBe(false);
+      expect((await ordered(w, order).call('child', 1_500_000)).ok).toBe(false);
+    }
+    expect(tally(w)).toEqual({ submissions: 0, reservations: 0 });
+  });
+  test(`A2 [${order}] reject $1.20 THEN approve $1.50 -> $1.50 spends once (owner's last word = yes)`, async () => {
+    const w = world();
+    expect((await w.restart().call('child', 1_200_000)).ok).toBe(false);
+    expect((await w.restart().call('child', 1_500_000)).ok).toBe(false);
+    const a120 = (await byPrice(w, 1_200_000))!;
+    const a150 = (await byPrice(w, 1_500_000))!;
+    expect((await w.reject(a120)).ok).toBe(true);
+    expect((await w.approve(a150)).ok).toBe(true);
+    expect((await ordered(w, order).call('child', 1_500_000)).ok).toBe(true);
+    expect(tally(w)).toEqual({ submissions: 1, reservations: 1 });
+  });
+  test(`A3 [${order}] receipt advance: approve $1.30@r1, THEN reject $1.20@r0 -> $1.30, $0.90, $1.10 never spend`, async () => {
+    const w = world();
+    expect((await w.restart().call('child', 1_200_000)).ok).toBe(false);
+    expect((await w.restart().call('child', 900_000)).ok).toBe(true);
+    expect((await w.restart().call('child', 1_300_000)).ok).toBe(false);
+    const a = (await byPrice(w, 1_200_000))!;
+    const b = (await byPrice(w, 1_300_000))!;
+    expect((await w.approve(b)).ok).toBe(true);
+    expect((await w.reject(a)).ok).toBe(true);
+    for (const cost of [1_300_000, 900_000, 1_100_000, 1_300_000])
+      expect((await ordered(w, order).call('child', cost)).ok).toBe(false);
+    expect(tally(w)).toEqual({ submissions: 1, reservations: 1 });
+  });
+}
+
+test('A4 recovery CANCEL (newer) vs approval of current receipt (older), learned together', async () => {
+  const w = world();
+  const first = w.restart();
+  expect((await first.call()).ok).toBe(false);
+  w.sessions.get('child')!.parent = 'other';
+  w.fail('old-board');
+  const unavailable = await w.restart().call();
+  expect(!unavailable.ok && unavailable.answer.text).toContain('could not check');
+  const [recovery] = await w.restart().open();
+  w.fail('none');
+  expect((await w.restart().call('child', 900_000)).ok).toBe(true);
+  expect((await w.restart().call('child', 1_500_000)).ok).toBe(false);
+  const a150 = await byPrice(w, 1_500_000);
+  expect(a150).toBeDefined();
+  expect((await w.approve(a150!)).ok).toBe(true); // t1
+  expect((await w.cli(['answer', `${recovery!.ferret}/${recovery!.id}`], { done: true })).code).toBe(0); // t2: cancel
+  const r = await w.restart().call('child', 1_500_000);
+  expect(r.ok).toBe(false);
+  expect(tally(w)).toEqual({ submissions: 1, reservations: 1 });
+});
+
+test.each(['asc', 'desc'] as const)('A5 same-ms answers in %s order: approve $1.50 then reject $1.20', async order => {
+  const w = world(true);
+  expect((await w.restart().call('child', 1_200_000)).ok).toBe(false);
+  expect((await w.restart().call('child', 1_500_000)).ok).toBe(false);
+  const a120 = (await byPrice(w, 1_200_000))!;
+  const a150 = (await byPrice(w, 1_500_000))!;
+  expect((await w.approve(a150)).ok).toBe(true);
+  expect((await w.reject(a120)).ok).toBe(true);
+  const r = await ordered(w, order).call('child', 1_500_000);
+  expect(r.ok).toBe(false);
+  expect(tally(w)).toEqual({ submissions: 0, reservations: 0 });
+});
+
+test('A6 restart between: reject learned, older approval of current receipt learned on a later restart', async () => {
+  const w = world();
+  expect((await w.restart().call('child', 1_200_000)).ok).toBe(false);
+  expect((await w.restart().call('child', 1_500_000)).ok).toBe(false);
+  const a120 = (await byPrice(w, 1_200_000))!;
+  const a150 = (await byPrice(w, 1_500_000))!;
+  expect((await w.approve(a150)).ok).toBe(true);
+  expect((await w.reject(a120)).ok).toBe(true);
+  // first restart sees only the reject
+  const n = w.restart();
+  const answers = n.asks.answers;
+  n.asks.answers = async (...args) => (await answers(...args)).filter(a => a.effect !== 'approve');
+  expect((await n.call('child', 900_000)).ok).toBe(false);
+  for (let i = 0; i < 3; i++) expect((await w.restart().call('child', 1_500_000)).ok).toBe(false);
+  expect(tally(w)).toEqual({ submissions: 0, reservations: 0 });
+  // the owner then approves the fresh held ask -> clears
+  const open = await w.restart().open();
+  expect(open.length).toBeGreaterThan(0);
+});
+
+test('A4b cancel learned FIRST (separate pass + restart), older current-receipt approval learned later', async () => {
+  const w = world();
+  expect((await w.restart().call()).ok).toBe(false);
+  w.sessions.get('child')!.parent = 'other';
+  w.fail('old-board');
+  expect((await w.restart().call()).ok).toBe(false);
+  const [recovery] = await w.restart().open();
+  w.fail('none');
+  expect((await w.restart().call('child', 900_000)).ok).toBe(true);
+  expect((await w.restart().call('child', 1_500_000)).ok).toBe(false);
+  const a150 = (await byPrice(w, 1_500_000))!;
+  expect((await w.approve(a150)).ok).toBe(true); // t1
+  expect((await w.cli(['answer', `${recovery!.ferret}/${recovery!.id}`], { done: true })).code).toBe(0); // t2 cancel
+  const n = w.restart();
+  const answers = n.asks.answers;
+  n.asks.answers = async (...args) => (await answers(...args)).filter(a => a.effect !== 'approve');
+  const first = await n.call('child', 1_100_000);
+  const r = await w.restart().call('child', 1_500_000);
+  expect(first.ok).toBe(false);
+  expect(r.ok).toBe(false);
+  expect(tally(w)).toEqual({ submissions: 1, reservations: 1 });
+});
+
+for (const order of ['asc', 'desc'] as const) {
+  test(`same-millisecond legacy ties ask with zero submissions, ${order}`, async () => {
+    const w = world();
+    await w.restart().call('child', 1_200_000);
+    await w.restart().call('child', 1_500_000);
+    await w.approve((await byPrice(w, 1_500_000))!);
+    await w.reject((await byPrice(w, 1_200_000))!);
+    const legacy = () => {
+      const n = ordered(w, order);
+      const answers = n.asks.answers;
+      n.asks.answers = async (...args) =>
+        (await answers(...args)).map(({ sequence: _sequence, ...answer }) => ({
+          ...answer,
+          at: '2026-11-28T00:00:00.000Z' as typeof answer.at,
+        }));
+      return n;
+    };
+    for (const price of [1_500_000, 900_000, 1_100_000]) expect((await legacy().call('child', price)).ok).toBe(false);
+    expect(tally(w)).toEqual({ submissions: 0, reservations: 0 });
+    const fresh = (await byPrice(w, 1_100_000))!;
+    await w.approve(fresh);
+    expect((await w.restart().call('child', 1_100_000)).ok).toBe(true);
+    expect(tally(w)).toEqual({ submissions: 1, reservations: 1 });
+  });
+
+  test(`same-millisecond latest approval clears a sequenced rejection, ${order}`, async () => {
+    const w = world(true);
+    await w.restart().call('child', 1_200_000);
+    await w.restart().call('child', 1_500_000);
+    await w.reject((await byPrice(w, 1_200_000))!);
+    await w.approve((await byPrice(w, 1_500_000))!);
+    expect((await ordered(w, order).call('child', 1_500_000)).ok).toBe(true);
+    expect(tally(w)).toEqual({ submissions: 1, reservations: 1 });
+  });
+}
+
+for (const retained of [true, false]) {
+  test(`cancelled recovery on a removed owner board asks afresh; retained=${retained}`, async () => {
+    const w = world();
+    const { recovery } = await waitForRecovery(w);
+    expect((await w.cli(['answer', `${recovery.ferret}/${recovery.id}`], { done: true })).code).toBe(0);
+    w.sessions.delete('other');
+    w.sessions.get('child')!.parent = 'lead';
+    w.fail('none');
+    if (!retained) w.forgetBoard('other');
+    const retry = await w.restart().call('child', 900_000);
+    expect(!retry.ok && retry.answer.text).toContain('rejected');
+    const fresh = await byPrice(w, 900_000);
+    expect(fresh?.ferret).toBe('lead');
+    expect(tally(w)).toEqual({ submissions: 0, reservations: 0 });
+    expect((await w.approve(fresh!)).ok).toBe(true);
+    expect((await w.restart().call('child', 900_000)).ok).toBe(true);
+    expect(tally(w)).toEqual({ submissions: 1, reservations: 1 });
+  });
+}
+
+for (const split of [false, true]) {
+  test(`undated cancellation survives clock rollback; approval learned after restart=${split}`, async () => {
+    const w = world();
+    const { recovery } = await waitForRecovery(w);
+    w.fail('none');
+    expect((await w.restart().call('child', 900_000)).ok).toBe(true);
+    expect((await w.restart().call('child', 1_500_000)).ok).toBe(false);
+    expect((await w.approve((await byPrice(w, 1_500_000))!)).ok).toBe(true);
+    w.rollback();
+    expect((await w.cli(['answer', `${recovery.ferret}/${recovery.id}`], { done: true })).code).toBe(0);
+    const n = w.restart();
+    const snapshots = n.asks.snapshots;
+    n.asks.snapshots = async filter => (await snapshots(filter)).map(board => ({ ...board, resolved: [] }));
+    if (split) {
+      const answers = n.asks.answers;
+      n.asks.answers = async (...args) => (await answers(...args)).filter(answer => answer.effect !== 'approve');
+    }
+    const before = tally(w);
+    expect((await n.call('child', split ? 1_100_000 : 1_500_000)).ok).toBe(false);
+    for (const cost of [1_500_000, 900_000, 1_100_000]) expect((await w.restart().call('child', cost)).ok).toBe(false);
+    expect(tally(w)).toEqual(before);
+    const fresh = (await byPrice(w, 1_100_000))!;
+    expect((await w.approve(fresh)).ok).toBe(true);
+    expect((await w.restart().call('child', 1_100_000)).ok).toBe(true);
+    expect(tally(w)).toEqual({ submissions: before.submissions + 1, reservations: before.reservations + 1 });
+  });
+}

@@ -9,8 +9,15 @@ export const SpendDecisionSchema = z
     ferret: z.string().min(1),
     entry: EntryIdSchema,
     attempt: z.number().int().nonnegative(),
-    decision: z.enum(['pending', 'approved', 'declined', 'closed']),
-    /** The board and id returned by raise, which can differ from the requester. */
+    /** `released`: the ferret ended, which lifts every rejection held against it (it names no ask). */
+    decision: z.enum(['pending', 'approved', 'declined', 'closed', 'released']),
+    /** Owner answer time, including recovery cancellations read from the resolved board item. */
+    answeredAt: z.iso.datetime().optional(),
+    /** Durable owner order, or a conservative machine-order barrier when cancellation metadata is absent. */
+    answerSequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    /** Legacy observation time; retained for journal compatibility, never proof of owner order. */
+    learnedAt: z.iso.datetime().optional(),
+    /** The board and id returned by raise, which can differ from the requester; absent until raise returns. */
     ask: AskRefSchema.optional(),
     /** A pending renewal is journaled before raise; its predecessor binds that intent until raise returns. */
     predecessor: AskRefSchema.optional(),
@@ -18,8 +25,8 @@ export const SpendDecisionSchema = z
     recovery: z.strictObject({ ask: AskRefSchema.optional(), interrupted: z.literal(true).optional() }).optional(),
     why: z.union([CloseReasonSchema, z.literal('gone'), z.literal('unknown')]).optional(),
   })
-  .refine(record => record.ask !== undefined || (record.decision === 'pending' && record.predecessor !== undefined), {
-    message: 'a decision names its landed ask; an unraised successor names its predecessor',
+  .refine(record => record.ask !== undefined || record.decision === 'released' || record.decision === 'pending', {
+    message: 'a final decision names its landed ask; a pending obligation can precede raise',
   });
 export type SpendDecision = z.infer<typeof SpendDecisionSchema>;
 

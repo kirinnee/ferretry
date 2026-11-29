@@ -38,13 +38,14 @@ export default implementDaemon(manifest, {
       const [where] = await harness.deliverMedia([{ name, contents: bytes }]).catch(() => []);
       return where;
     };
+    const now = () => new Date(kernel.clock.nowMs());
     const deps = {
       secrets: kernel.secrets,
       fetch: kernel.fetch,
       config,
       ledger: new SpendLedger(kernel.state),
       asks: needs.asks,
-      now: () => new Date(kernel.clock.nowMs()),
+      now,
       deliver,
       serial: serialQueue(),
     };
@@ -74,6 +75,12 @@ export default implementDaemon(manifest, {
         generation_status: forFerret(video.generation_status),
         generate_avatar_video: forFerret(avatar.generate_avatar_video),
         avatar_video_status: forFerret(avatar.avatar_video_status),
+      },
+      subscribers: {
+        // A ferret that ends takes its rejections with it: its holds are lifted, durably, on the one money queue.
+        'ferrets.changed': async ({ ferret, state, gone }) => {
+          if (gone === true || state === 'stopped') await deps.serial(() => deps.ledger.release(ferret));
+        },
       },
       hooks: {
         'ask.sources:create-spend': { schema: CreateSpendRefSchema, title: 'Spend on a creative tool', form: false },

@@ -47,7 +47,7 @@ export const V4LoginId = z
 /** What `heldFrom` keeps: each field only when it has its type. `last` (the last check's outcome) is not carried. */
 export const V4ModelCatalog = z.object({
   version: z.number().optional().catch(undefined),
-  document: z.unknown(),
+  document: z.unknown().optional(),
   fetchedAt: z.string().optional().catch(undefined),
   checkedAt: z.string().optional().catch(undefined),
 });
