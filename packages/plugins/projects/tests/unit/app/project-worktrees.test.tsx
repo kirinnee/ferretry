@@ -146,6 +146,51 @@ describe('the project page: Branches & worktrees (F-120, F-121)', () => {
     await mounted.unmount();
   });
 
+  it('drops a delayed older reply: an idle event reply is never reverted by the slow mount read', async () => {
+    const calls: Call[] = [];
+    const withActivity = (dir: string, activity: 'working' | 'idle') =>
+      listAnswer(
+        dir,
+        (ANSWERS[dir] ?? []).map(r =>
+          r.path === '/work/ferretry/site' ? { ...r, ferrets: [{ id: 'f0', active: true, activity }] } : r,
+        ),
+      );
+    // The mount read is sent first but answers last; the read an event sends answers at once.
+    let releaseMount: () => void = () => undefined;
+    const mountReply = new Promise<void>(resolve => {
+      releaseMount = resolve;
+    });
+    let siteReads = 0;
+    const client = page(
+      {
+        [LIST]: async (call: Call) => {
+          const dir = call.query?.commonDir ?? '';
+          if (!(ANSWERS[dir] ?? []).some(r => r.path === '/work/ferretry/site')) return withActivity(dir, 'idle');
+          siteReads += 1;
+          if (siteReads > 1) return withActivity(dir, 'idle');
+          await mountReply;
+          return withActivity(dir, 'working');
+        },
+      },
+      calls,
+    );
+    const mounted = await open(client);
+    const line = () =>
+      mounted.container.querySelector('[data-project-worktree="/work/ferretry/site"]')?.textContent ?? '';
+    await settleUntil(() => calls.filter(c => c.route === LIST).length > 0, 'the mount read', interact);
+
+    emit(client, { ferret: 'f0', generation: 2, state: 'idle' });
+    await settleUntil(() => line().includes('1 ferret idle'), 'the idle reply', interact);
+
+    releaseMount();
+    await interact(async () => {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+    expect(line()).toContain('1 ferret idle');
+    expect(line()).not.toContain('working');
+    await mounted.unmount();
+  });
+
   it('F-121: offers to adopt only a stray checkout, never a tracked one or the main checkout', async () => {
     const mounted = await open(page({}, []));
     await ready(mounted);

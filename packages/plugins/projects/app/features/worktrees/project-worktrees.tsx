@@ -8,7 +8,7 @@
  * it is (Ferrets never moves one), so the offer is the one existing in-place act and the list is read again after it.
  */
 import { Spinner } from '@ferretry/app/ui';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FerretsChanged, type RepoWorktreeListResponse, type RepoWorktreeRow } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
@@ -147,19 +147,28 @@ function RepoGroup({
   const [adopting, setAdopting] = useState<string | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
 
+  // Every read takes a ticket when it is sent. Replies can arrive in any order (the daemon snapshots who is working before
+  // its async Git inspection), so a reply older than the newest one already shown is dropped, never drawn over it.
+  const issued = useRef(0);
+  const shown = useRef(0);
   const read = useCallback(
-    (alive: () => boolean) =>
-      readRepoWorktrees(client, source, project).then(
+    (alive: () => boolean) => {
+      const ticket = ++issued.current;
+      const current = (): boolean => alive() && ticket > shown.current;
+      return readRepoWorktrees(client, source, project).then(
         list => {
-          if (alive()) setReading({ kind: 'ready', list });
+          if (!current()) return;
+          shown.current = ticket;
+          setReading({ kind: 'ready', list });
         },
         (cause: unknown) => {
-          if (alive())
+          if (current())
             setReading(previous =>
               previous.kind === 'ready' ? previous : { kind: 'failed', reason: reasonOf(cause) },
             );
         },
-      ),
+      );
+    },
     [client, source, project],
   );
   useEffect(() => {
