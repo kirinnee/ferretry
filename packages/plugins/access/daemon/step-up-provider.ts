@@ -23,11 +23,13 @@ export function stepUpProvider(current: () => StepUpService | undefined): StepUp
       if (service === undefined) return false;
       return bound === undefined
         ? service.claimFresh(subject, act, undefined, notAfterMs, spentAtAdmission)
-        : (service.claimFresh as (s: StepUpSubject, a: unknown, b: string) => boolean).call(
+        : (service.claimFresh as (s: StepUpSubject, a: unknown, b: string, n?: number, p?: boolean) => boolean).call(
             service,
             subject,
             act,
             bound,
+            notAfterMs,
+            spentAtAdmission,
           );
     }) as StepUpWitness['claimFresh'],
     claimStoredProof: <Act extends StoredProofStepUpAct>(

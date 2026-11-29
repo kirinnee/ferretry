@@ -105,6 +105,10 @@ that is not there). Three rules, in order:
    `fy agenda add --confirms <file>` ([agenda.md](agenda.md#confirming-a-configuration-change)) — so a
    confirmation can never put into effect an edit nobody saw. The same item's **Discard change** drops a held
    edit: the file goes back to the version in effect, or is removed when it never was in effect.
+   A staged login add or environment edit that names a secret reference asks for `loosen-config` bound to that
+   immutable staged id, including credential changes applied through Runtimes' Logins port. Its challenge records
+   that id; an unbound proof, another staged id or another act is refused before the change lands. Import and clone
+   acts keep their existing unbound `loosen-config` confirmation (rule 4).
 3. **The daemon's own writes are acknowledged.** A reviewed fleet change, a first-run import, a clone and
    the Warden settings form record the text they write as accepted before writing it, so the owner's own
    act is never held as if somebody else made it. **A save never discards a held edit:** while an edit to

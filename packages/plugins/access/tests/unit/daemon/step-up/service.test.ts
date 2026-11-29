@@ -98,6 +98,22 @@ async function enrol(service: StepUpService, authenticator: Authenticator, calle
 }
 
 describe('StepUpService', () => {
+  it('S-2 stamps the real passkey challenge with exactly one staged login id, claimed once', async () => {
+    const { service } = fixture();
+    const authenticator = await es256Authenticator();
+    should((await enrol(service, authenticator)).ok).be.true();
+    const options = await service.stepUpOptions(remote(), ORIGIN, STEP_UP_ACTS.loosenConfig, 'staged-a');
+    should(options.ok).be.true();
+    const signed = await assertionBody(authenticator);
+    should((await service.stepUp(remote(), signed)).ok).be.true();
+    should(service.claimFresh(phone, STEP_UP_ACTS.loosenConfig, 'staged-b')).be.false();
+    should(service.claimFresh(phone, STEP_UP_ACTS.addDevice, 'staged-a')).be.false();
+    should(service.claimFresh(phone, STEP_UP_ACTS.loosenConfig)).be.false();
+    should(service.claimFresh(phone, STEP_UP_ACTS.loosenConfig, 'staged-a')).be.true();
+    should(service.claimFresh(phone, STEP_UP_ACTS.loosenConfig, 'staged-a')).be.false();
+    should((await service.stepUp(remote(), signed)).ok).be.false();
+  });
+
   describe('a caller that is not a device', () => {
     it('G103 should refuse every ceremony with not-a-device', async () => {
       // Arrange

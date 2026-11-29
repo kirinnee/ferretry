@@ -15,7 +15,8 @@ import type { DaemonList, PairedDaemon } from '../daemons/daemon-list.ts';
  * 2. the handler raises its ONE prompt and answers `true` once the person has confirmed and the daemon accepted it;
  * 3. the same request is sent again exactly once. A dismissed prompt returns the refusal unchanged, and a second
  *    refusal of the same kind is the answer. The unlock comes first — while it is wanted nothing else can be read —
- *    then a step-up for the act, each at most once.
+ *    then a step-up for the act, each at most once. If that act then names its staged subject, one stricter
+ *    confirmation is allowed; the act cannot change and a repeated bound refusal is final.
  *
  * A READ NEVER OPENS THE PROMPT BY ITSELF; A PRESS DOES (G95, A555 r7). A write is a press, `explicit`, and asks at
  * once; so is a read a person is pressing for (`quiet: false`: a Retry, an Unlock press). Transient user activation alone
@@ -63,7 +64,7 @@ export interface PasskeyRefusal {
  */
 export type PasskeyNeed =
   | { readonly kind: 'unlock' }
-  | { readonly kind: 'step-up'; readonly act?: string; readonly actId?: string };
+  | { readonly kind: 'step-up'; readonly act?: string; readonly actId?: string; readonly subject?: string };
 
 /**
  * What a bound passkey shows, as STRUCTURE (the daemon's one plain line, its label/value rows, the red warnings and the

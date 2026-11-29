@@ -39,14 +39,24 @@ type StageResult =
   | { readonly kind: 'staged'; readonly staged: LoginChangeView }
   | Extract<ChangeResult, { kind: 'refused' }>;
 
+const heldSentence = (sentences: readonly string[], staged: LoginChangeView): string =>
+  `Waiting for your confirmation. Review the held change in Settings › Configuration files${staged.saves?.length ? `, or run ${staged.saves.map(path => `fy config confirm ${path}`).join(' and ')} at the machine` : ''}. It takes effect only after you confirm: ${sentences.join('; ')}.`;
+
+/** An add cannot open a login that is still held. Existing editors need the held outcome to wipe typed fields. */
+function changeResult(staged: LoginChangeView, outcome: LoginChangeOutcome): ChangeResult {
+  return outcome.outcome === 'held' && staged.change.kind === 'login.add'
+    ? { kind: 'refused', sentence: heldSentence(outcome.sentences, staged) }
+    : { kind: 'applied', staged, outcome };
+}
+
 /** What a finished change says to the person: nothing for a plain apply, the owner's hold or a failed sign-out otherwise. */
-function outcomeSentence(outcome: LoginChangeOutcome): string | null {
+function outcomeSentence(outcome: LoginChangeOutcome, staged: LoginChangeView): string | null {
   switch (outcome.outcome) {
     case 'applied':
     case 'signed-out':
       return null;
     case 'held':
-      return `Saved, but this loosens something, so the owner has to confirm it before it takes effect. The tighter version stays in effect until then: ${outcome.sentences.join('; ')}.`;
+      return heldSentence(outcome.sentences, staged);
     case 'sign-out-failed':
       return `Could not sign out: ${outcome.reason}`;
   }
@@ -84,10 +94,13 @@ export function useLoginChanges(client: LoginsClient): LoginChanges {
       try {
         const result = await work();
         if (result.kind === 'refused') setRefusal(result.sentence);
-        else if ('outcome' in result) setRefusal(outcomeSentence(result.outcome));
+        else if ('outcome' in result) setRefusal(outcomeSentence(result.outcome, result.staged));
         return result;
       } catch (error) {
-        const sentence = refusalSentence(error);
+        const sentence =
+          typeof error === 'object' && error !== null && 'code' in error && error.code === 'grant_step_up_required'
+            ? 'Waiting for your confirmation. Try again and confirm with your passkey. If this device cannot confirm, finish from a device with a passkey for this machine, or at the machine with fy login.'
+            : refusalSentence(error);
         setRefusal(sentence);
         return { kind: 'refused', sentence };
       } finally {
@@ -99,7 +112,7 @@ export function useLoginChanges(client: LoginsClient): LoginChanges {
 
   const applyStaged = useCallback(
     (staged: LoginChangeView): Promise<ChangeResult> =>
-      run(async () => ({ kind: 'applied', staged, outcome: await applyLoginChange(client, staged.id) })),
+      run(async () => changeResult(staged, await applyLoginChange(client, staged.id))),
     [client, run],
   );
 
@@ -110,7 +123,7 @@ export function useLoginChanges(client: LoginsClient): LoginChanges {
     apply: change =>
       run(async () => {
         const staged = await stageLoginChange(client, change);
-        return { kind: 'applied', staged, outcome: await applyLoginChange(client, staged.id) } as const;
+        return changeResult(staged, await applyLoginChange(client, staged.id));
       }),
     stage: change => run(async () => ({ kind: 'staged', staged: await stageLoginChange(client, change) }) as const),
     applyStaged,

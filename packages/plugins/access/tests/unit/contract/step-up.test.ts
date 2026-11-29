@@ -385,7 +385,7 @@ describe('the passkey step-up wire', () => {
       {
         name: "a plan's stage on an act the machine may skip",
         schema: stepUp.StepUpOptionsRequestSchema,
-        value: { origin: ORIGIN, act: 'loosen-config', subject: planStage },
+        value: { origin: ORIGIN, act: 'add-device', subject: planStage },
       },
       {
         name: "a plan's stage with no act",
@@ -444,7 +444,7 @@ describe('the passkey step-up wire', () => {
       {
         name: "a rule's stage on an act the machine may skip",
         schema: stepUp.StepUpOptionsRequestSchema,
-        value: { origin: ORIGIN, act: 'loosen-config', subject: ruleStage },
+        value: { origin: ORIGIN, act: 'add-device', subject: ruleStage },
       },
       {
         name: "a rule's stage with no act",

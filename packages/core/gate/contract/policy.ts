@@ -376,6 +376,7 @@ export const StepUpDemandSchema = z.strictObject({
   capability: CapabilityNameSchema,
   axis: CapabilityAxisSchema,
   act: z.enum(STEP_UP_ACT_NAMES).optional(),
+  subject: z.string().min(1).max(256).optional(),
 });
 export type StepUpDemand = z.infer<typeof StepUpDemandSchema>;
 
