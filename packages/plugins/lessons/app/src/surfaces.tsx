@@ -43,10 +43,15 @@ export function lessonsSurfaces(connection: LessonsConnection) {
     const ferrets = useLessonsFerrets(connection);
     const router = useOptionalRouter();
     const navigate = useMemo(() => (router === null ? undefined : router.navigate), [router]);
+    const daemon =
+      router !== null && 'daemon' in router.route && typeof router.route.daemon === 'string'
+        ? router.route.daemon
+        : undefined;
     return (
       <LessonsPage
         connection={connection}
         ferrets={ferrets}
+        {...(daemon === undefined ? {} : { daemon })}
         {...(navigate === undefined ? {} : { onNavigate: to => navigate(to) })}
       />
     );

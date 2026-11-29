@@ -45,6 +45,8 @@ export interface LessonRowProps extends LessonActions {
   readonly open: boolean;
   readonly onToggle: () => void;
   readonly ferrets: ReadonlyMap<string, LessonsFerret>;
+  /** The machine the lesson is on: a ferret is linked only under it. */
+  readonly daemon?: string;
   readonly onNavigate?: (to: string) => void;
   /** The zone times are shown in; the reader's own when absent. */
   readonly timeZone?: string;
@@ -92,6 +94,7 @@ export function LessonRow({
   open,
   onToggle,
   ferrets,
+  daemon,
   onNavigate,
   timeZone,
   act,
@@ -244,13 +247,19 @@ export function LessonRow({
                   <blockquote className="m-0 rounded-control bg-surface-2 px-3 py-2">
                     <p className="m-0 break-words text-ui text-fg-soft">“{evidence.quote}”</p>
                     <footer className="flex flex-wrap items-center gap-x-1.5 text-meta text-faint">
-                      <RouteLink
-                        className="inline-flex min-h-[44px] items-center text-accent underline-offset-2 hover:underline sm:min-h-0"
-                        to={ferretPath(evidence.ferretId)}
-                        {...(onNavigate === undefined ? {} : { onNavigate })}
-                      >
-                        {sessionName(evidence.ferretId, ferrets, evidence.teammate)}
-                      </RouteLink>
+                      {daemon === undefined ? (
+                        <span className="inline-flex items-center text-fg-soft">
+                          {sessionName(evidence.ferretId, ferrets, evidence.teammate)}
+                        </span>
+                      ) : (
+                        <RouteLink
+                          className="inline-flex min-h-[44px] items-center text-accent underline-offset-2 hover:underline sm:min-h-0"
+                          to={ferretPath(daemon, evidence.ferretId)}
+                          {...(onNavigate === undefined ? {} : { onNavigate })}
+                        >
+                          {sessionName(evidence.ferretId, ferrets, evidence.teammate)}
+                        </RouteLink>
+                      )}
                       {evidence.turn === undefined ? null : <span>· turn {evidence.turn}</span>}
                       <span>· {lessonTime(evidence.at, timeZone)}</span>
                     </footer>
