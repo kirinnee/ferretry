@@ -243,11 +243,20 @@ export const InputHoldsPort = defineBoundPort<InputHolds>('input-holds', 'vault'
 export interface RedactionScope {
   /** Daemon-only byte inspection for outbound transfers: names only, never matched values or digests. */
   secretNamesIn?(bytes: Uint8Array): readonly string[];
+  /**
+   * Whole-value file inspection in UTF-8, latin1 and UTF-16 LE/BE (either byte alignment), including LF/CRLF
+   * spellings. Returns only a verdict; `wideOnly` inspects UTF-16 alone. The minimum filters each value first.
+   * Absent on providers without this optimization: callers must retain their encoding-aware masking scan.
+   */
+  holdsEncodedValue?(bytes: Uint8Array, minimumValueLength?: number, wideOnly?: boolean): boolean;
   text(s: string): string;
   /** Same-width `*` over exactly the matched cells. */
   cells(grid: CellGrid): CellGrid;
-  /** A value wrapped across rows is masked in each row. */
-  lines(lines: readonly string[]): readonly string[];
+  /**
+   * A value wrapped across rows is masked in each row. A minimum filters individual values BEFORE merging matches:
+   * media may ignore incidental short values without mistaking adjacent short matches for a credential.
+   */
+  lines(lines: readonly string[], minimumValueLength?: number): readonly string[];
   /**
    * A keyed digest of every value this scope would mask, in this daemon process only: equal exactly when the set of
    * values is equal, so a caller may keep a verdict about some bytes for as long as it is. It is not a value, cannot
