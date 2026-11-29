@@ -1,6 +1,8 @@
 import { openerGroup, sameOriginOrUnplaced } from './opener-group.ts';
 import { PageLifetime } from './lifetime.ts';
-import { PageObservations } from './observations.ts';
+import { loginEvidenceSource, recogniseLogin } from '../challenges/recognise.ts';
+import type { BrowserLoginFacts } from '../../contract/port.ts';
+import { pageOf, PageObservations } from './observations.ts';
 import { mergeTotals, type NavigationEvidence, type NavigationTotals } from '../target/lib/navigation-evidence.ts';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import {
@@ -90,6 +92,8 @@ export interface BrowserIdlePolicy {
  */
 export interface BrowserGuardPage {
   document(): Promise<string | undefined>;
+  /** Fixed isolated-world login read, within the queued action; cannot type or invalidate sign-in provenance. */
+  login?(names: readonly string[]): Promise<BrowserLoginFacts | undefined>;
   /** The host the page is on now, read from the live page inside its queue; `undefined` when it can't be read. */
   host?(): Promise<string | undefined>;
   /** The host of the page AND of every frame in it (`undefined` when any cannot be told), read inside its queue. */
@@ -1279,6 +1283,10 @@ export class BrowserSessionService implements BrowserSubsystem {
 
   private guardPage(run: Running, pageId: string): BrowserGuardPage {
     return {
+      login: async names => {
+        const read = await run.driver.evaluate(pageId, { source: loginEvidenceSource(names) });
+        return recogniseLogin(JSON.parse(read.text ?? 'null'));
+      },
       pairingState: async () => await this.pairingStateOf(run, pageId),
       document: async () =>
         await run.driver
@@ -1455,25 +1463,6 @@ function withoutDialog<T extends BrowserPageActionSnapshot>(result: T): T {
 export function pendingDialogOf(result: unknown): BrowserDialogInfo | undefined {
   const dialog = BrowserDialogInfoSchema.safeParse((result as { dialog?: unknown } | undefined)?.dialog);
   return dialog.success ? dialog.data : undefined;
-}
-
-/**
- * The page a STATUS reports, and nothing an action added to it. What an action acted on, the text it
- * read and the screenshot it took belong to that one response: carried into the remembered snapshot
- * they made every later status fail the strict wire schema (`actedPageId` is not a status field), and
- * kept a multi-megabyte screenshot alive for the life of the browser.
- */
-function pageOf(result: BrowserPageSnapshot): BrowserPageSnapshot {
-  return {
-    url: result.url,
-    title: result.title,
-    pages: result.pages,
-    activePageId: result.activePageId,
-    pageState: result.pageState,
-    ...(result.pageError === undefined ? {} : { pageError: result.pageError }),
-    canGoBack: result.canGoBack,
-    canGoForward: result.canGoForward,
-  };
 }
 
 /**

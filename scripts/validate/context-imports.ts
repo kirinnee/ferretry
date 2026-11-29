@@ -4,6 +4,7 @@ import { type Check, type Finding, runMain } from '../gen/lib/check.ts';
 import type { Area, ImportEdge } from '../gen/lib/imports.ts';
 import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
 import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
+import { identityJourneyExemption } from './identity-journey-exemption.ts';
 import { createSpendExemption } from './create-spend-exemption.ts';
 /** The packages whose tests drive Onboarding's real setup flow (see the second exemption in `refusal`). */
 const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
@@ -264,12 +265,7 @@ export function refusal(edge: ImportEdge): string | undefined {
   )
     return undefined;
 
-  const journey = 'tests/integration/daemon/identity-edges-chrome.test.ts'; // Real Browsers and Vault delivery/masking.
-  const reaches =
-    from === 'tests' &&
-    edge.fromPkg.name === '@ferretry/plugin-accounts' &&
-    ['@ferretry/plugin-browsers', '@ferretry/core-vault'].includes(toPkg.name);
-  if (reaches && edge.from.endsWith(journey) && (to === 'daemon' || to === 'tests')) return undefined;
+  if (identityJourneyExemption(edge)) return undefined;
   if (createSpendExemption(edge)) return undefined; // V-B35, named in its own file
   // Antigravity's one delivery test drives Terminals' REAL tmux delivery with its own screen reader.
   if (

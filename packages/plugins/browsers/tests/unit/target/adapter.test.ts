@@ -71,6 +71,10 @@ function host(
     cleared?: 'cleared' | 'moved' | 'unknown' | Error;
     /** Runs while the work waits its turn in the page's queue, before it starts. */
     onQueue?: () => void;
+    onArm?: () => void;
+    onDocument?: () => void;
+    isTakenOver?: () => Promise<boolean>;
+    control?: AgentControlPolicy;
     /** The hosts of the frames inside the page, and whether one of them cannot be told. */
     frames?: readonly string[];
     framesUnreadable?: boolean;
@@ -81,6 +85,7 @@ function host(
   const port: BrowserInputFieldsPort = {
     inputDocument: async pageId => {
       calls.push(`document:${pageId}`);
+      options.onDocument?.();
       if (options.hostless === true) return { navigationId: 'loader-2' };
       return {
         navigationId: 'loader-2',
@@ -121,6 +126,7 @@ function host(
       : {
           inputArm: async (pageId: string, _expected: unknown, fieldIds: readonly string[]) => {
             calls.push(`arm:${pageId}:${fieldIds.join(',')}`);
+            options.onArm?.();
             if (options.arm instanceof Error) throw options.arm;
             return options.arm ?? 'armed';
           },
@@ -139,6 +145,7 @@ function host(
         }),
   };
   const pages: PageInputHost = {
+    isTakenOver: options.isTakenOver ?? (async () => false),
     inputOnPage: async (sessionId, key, work) => {
       calls.push(`page:${sessionId}:${key}`);
       if (options.refuse === true) throw new Error('no such page in this session');
@@ -147,7 +154,7 @@ function host(
     },
   };
   return {
-    target: new PageInputTarget(pages, ALL_ON),
+    target: new PageInputTarget(pages, options.control ?? ALL_ON),
     calls,
     answer: (next: BrowserInputOutcome | Error) => {
       outcome = next;
@@ -156,6 +163,17 @@ function host(
 }
 
 describe('PageInputTarget', () => {
+  it('should fail closed before entering the page queue if its control reader throws', async () => {
+    const { target, calls } = host({
+      control: {
+        allows: async () => {
+          throw new Error('unavailable');
+        },
+      },
+    });
+    await should(target.observe(S1, APP, FIELDS)).be.rejectedWith(/control browsers/);
+    should(calls).eql([]);
+  });
   it('should ask the browser about each field by the pointer the agent gave, and name the page by its id', async () => {
     const { target, calls } = host();
 
@@ -335,6 +353,7 @@ describe('PageInputTarget page lifetime', () => {
 describe('PageInputTarget.pushNumber', () => {
   const READ = { origin: 'https://company.okta.com', navigationId: 'loader-1', provider: 'okta' } as const;
   const pages = (port: Partial<BrowserInputFieldsPort>, refuse = false): PageInputHost => ({
+    isTakenOver: async () => false,
     inputOnPage: async (_session, _key, work) => {
       if (refuse) throw new Error('no such page in this session');
       return await work(port as BrowserInputFieldsPort, 'page-7');
@@ -565,6 +584,73 @@ describe("PageInputTarget: an owner's value Ferretry does not submit (secrev-133
 describe('PageInputTarget: a takeover that lands before the write (secure-clip-1 fix1, P1-1)', () => {
   const VALUES = [{ field: 'password', text: 'FAKE-SC-7f3a91' }];
   const TAKEN = 'A person has taken over the page; wait or ask them.';
+
+  it('should type nothing after takeover in the queue or while arming a grant, even without a secure-copy refusal', async () => {
+    for (const during of ['queue', 'arm', 'document'] as const) {
+      let taken = false;
+      const take = () => {
+        taken = true;
+      };
+      const { target, calls } = host({
+        onQueue: during === 'queue' ? take : undefined,
+        onArm: during === 'arm' ? take : undefined,
+        onDocument: during === 'document' ? take : undefined,
+        isTakenOver: async () => taken,
+      });
+      // The earlier page check passed. The ordinary card has no refuse/protect options at all.
+      should(taken).be.false();
+      const outcome = await target.type(
+        S1,
+        APP,
+        VALUES,
+        false,
+        FACTS_PAGE,
+        during === 'queue'
+          ? undefined
+          : {
+              armClear: true,
+              ...(during === 'document' ? { protect: () => undefined } : {}),
+            },
+      );
+      should(outcome).equal('target_changed');
+      should(calls.some(call => call.startsWith('type:'))).be.false();
+    }
+  });
+
+  for (const change of ['revoke', 'expire'] as const)
+    it(`should type nothing when a grant ends by ${change} during the final takeover await`, async () => {
+      let active = true;
+      let now = 0;
+      let checked = 0;
+      const { target, calls } = host({
+        isTakenOver: async () => {
+          should(checked).be.above(0);
+          await Promise.resolve();
+          if (change === 'revoke') active = false;
+          else now = 1;
+          return false;
+        },
+      });
+      const outcome = await target.type(S1, APP, VALUES, false, FACTS_PAGE, {
+        armClear: true,
+        proceed: () => {
+          checked += 1;
+          return active && now < 1;
+        },
+      });
+      should(outcome).equal('target_changed');
+      should(calls.some(call => call.startsWith('type:'))).be.false();
+    });
+
+  it('should fail closed when the queued takeover reader fails', async () => {
+    const { target, calls } = host({
+      isTakenOver: async () => {
+        throw new Error('control unavailable');
+      },
+    });
+    should(await target.type(S1, APP, VALUES, false, FACTS_PAGE)).equal('target_gone');
+    should(calls.some(call => call.startsWith('type:'))).be.false();
+  });
 
   it('should ask the refusal inside the page turn and type nothing when a person holds the page', async () => {
     const { target, calls } = host();
