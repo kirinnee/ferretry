@@ -82,6 +82,12 @@ describe('verify: compares each field with its own v5 destination', () => {
 
   test('R2.2: callsign is compared with the v5 name and title with the v5 title (a title is NOT a callsign)', async () => {
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(0);
     expect(result.out).toMatch(/callsigns .* OK/);
     expect(result.out).toMatch(/titles .* OK/);
@@ -93,6 +99,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { id: 'f2', name: 'f2', title: 'Child task', parent: 'f1' },
     ]);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(0);
     expect(result.out).toMatch(/callsigns .* REVIEW/);
   });
@@ -103,6 +115,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { id: 'f2', name: 'bob', title: 'Child task', parent: 'f1' },
     ]);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/callsigns .* FAIL/);
   });
@@ -113,6 +131,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { id: 'f2', name: 'bob', title: 'Child task' },
     ]);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/parents .* FAIL/);
     expect(result.out).toMatch(/titles .* REVIEW/);
@@ -129,6 +153,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { match: 'doctor', code: 7 },
     ]);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     for (const row of ['ferrets', 'board open', 'secret names', 'asks', 'fy doctor'])
       expect(result.out).toMatch(new RegExp(`${row}.* FAIL`));
@@ -159,6 +189,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { match: 'doctor' },
     ]);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/panes .* FAIL/);
     expect(result.out).toMatch(/logins .* FAIL/);
@@ -199,6 +235,12 @@ describe('verify: compares each field with its own v5 destination', () => {
     await panesNow('fy-f1 %7');
     await history('session.created', 'session.stopped', 'session.resumed', 'session.restarted');
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(0);
     expect(result.out).toMatch(/panes +OK +0 baseline panes still present, 1 restarted by v5 in a new pane/);
   });
@@ -207,6 +249,12 @@ describe('verify: compares each field with its own v5 destination', () => {
     await panesNow('fy-f1 %7');
     await history('session.created');
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/panes +FAIL +1 baseline panes missing/);
   });
@@ -215,6 +263,12 @@ describe('verify: compares each field with its own v5 destination', () => {
     // A failed restart leaves the ferret stopped in v5; its old pane surviving proves nothing.
     await history('session.restarted', 'session.restart_gave_up');
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/panes +FAIL +v5 could not restart: f1 .*session.restart_gave_up/);
   });
@@ -223,6 +277,12 @@ describe('verify: compares each field with its own v5 destination', () => {
     await panesNow('fy-f1 %8');
     await history('session.restart_gave_up', 'session.resumed', 'session.restarted');
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(0);
     expect(result.out).toMatch(/panes +OK .*1 restarted by v5/);
   });
@@ -239,6 +299,12 @@ describe('verify: compares each field with its own v5 destination', () => {
     );
     await history('session.created', 'session.restart_blocked');
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(0);
     expect(result.out).toMatch(
       /panes +REVIEW +1 baseline panes still present \(1 not restarted yet: f1 \(still on v4 until codex-main is signed in\)\), 0 restarted by v5 in a new pane\. Sign each in \(fy login signin codex-main\)/,
@@ -268,6 +334,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { type: 'session.exited', data: { status: 'stopped', pane: 'dead', exitCode: 0, signal: null } },
     );
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(0);
     expect(result.out).toMatch(/panes +REVIEW +.*f1 exited cleanly after v5 restarted it .*the work is done/);
     expect(result.out).not.toMatch(/panes +FAIL/);
@@ -315,6 +387,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { type: 'session.restarted' },
     );
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/panes +FAIL +1 baseline panes missing/);
   });
@@ -377,6 +455,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { type: 'session.exited', data: { status: 'stopped', pane: 'dead', exitCode: 0, signal: null } },
     );
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(0);
     expect(result.out).toMatch(/panes +REVIEW +.*f1 exited cleanly after v5 restarted it .*the work is done/);
     expect(result.out).not.toMatch(/panes +OK/);
@@ -389,6 +473,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { type: 'session.exited', data: { status: 'failed', pane: 'dead', exitCode: 7, signal: null } },
     );
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/panes +FAIL +1 baseline panes missing/);
   });
@@ -397,6 +487,12 @@ describe('verify: compares each field with its own v5 destination', () => {
     await privateDeadPane(0, true);
     await history('session.created', 'session.restarted');
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/panes +FAIL +1 baseline panes missing/);
   });
@@ -410,6 +506,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { type: 'session.exited', data: { status: 'stopped', pane: 'dead', exitCode: 0, signal: null } },
     );
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(0);
     expect(result.out).toMatch(/panes +REVIEW +.*f1 exited cleanly after v5 restarted it/);
     expect(result.out).not.toMatch(/panes +FAIL/);
@@ -442,6 +544,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { match: '*window_activity*', out: '%1 1' },
     ]);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/panes +FAIL +tmux could not be read/);
   });
@@ -450,6 +558,12 @@ describe('verify: compares each field with its own v5 destination', () => {
     await panesNow('fy-f1 %8');
     await history('session.restart_blocked', 'session.resumed', 'session.restarted');
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(0);
     expect(result.out).toMatch(/panes +OK .*1 restarted by v5/);
   });
@@ -464,6 +578,12 @@ describe('verify: compares each field with its own v5 destination', () => {
     ]);
     await sb.state('board-open.json', '{"cards":[],"nextCursor":null}');
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.out).toMatch(/asks .* REVIEW .*v5 lists 2, the owner counted 0/);
   });
 });
@@ -529,6 +649,12 @@ describe('verify: the Claude connector (Claude stays signed in)', () => {
     await toStart();
     await inEffect(true, [grant('cg_a', false), grant('cg_b', true)]);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code, result.all).toBe(0);
     expect(result.out).toMatch(/claude connector .* OK .*1 live grants/);
   });
@@ -538,6 +664,12 @@ describe('verify: the Claude connector (Claude stays signed in)', () => {
     await toStart();
     await inEffect(true, [grant('cg_b', true)]);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/claude connector .* FAIL .*1 in v4, 0 in v5/);
   });
@@ -547,6 +679,12 @@ describe('verify: the Claude connector (Claude stays signed in)', () => {
     await toStart();
     await inEffect(false, [grant('cg_a', false)], false);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code, result.all).toBe(0);
     expect(result.out).toMatch(/claude connector .* REVIEW .*on=true in v4, on=false in v5/);
   });
@@ -558,6 +696,12 @@ describe('verify: the Claude connector (Claude stays signed in)', () => {
     await put('config/connector.yaml', 'enabled: true\npublicUrl: https://c.example\n');
     await inEffect(false, [grant('cg_a', false)], true);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.out).toMatch(/claude connector .* REVIEW .*on=true in v4, on=false in v5/);
     expect(result.out).not.toMatch(/claude connector .* OK/);
   });
@@ -576,12 +720,24 @@ describe('verify: the Claude connector (Claude stays signed in)', () => {
       { match: '*', code: 0 },
     ]);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.out).toMatch(/claude connector .* FAIL .*fy connector --json/);
   });
 
   test('a home with no connector at all verifies as 0 grants, off, as in v4', async () => {
     await toStart();
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.out).toMatch(/claude connector .* OK .*on=false, 0 live grants/);
   });
 
@@ -592,5 +748,70 @@ describe('verify: the Claude connector (Claude stays signed in)', () => {
     expect(result.err).toContain('state/connector/connector.json');
     expect(result.err).toContain('restore it from your v4 backup');
     expect(result.err).toContain('mv state/connector/connector.json state/connector/connector.json.damaged');
+  });
+});
+
+describe('verify: Board and Agenda are off in 5.0 (fy board exits 69), so the carried data is counted', () => {
+  let sb: Sandbox;
+  beforeEach(async () => {
+    sb = await makeSandbox();
+    await advance(sb, 'start');
+  });
+  afterEach(async () => {
+    await sb.cleanup();
+  });
+
+  /** v5 with Board and Agenda off: every read answers as usual except `fy board`, which exits 69. */
+  const boardOff = () =>
+    sb.fake('fy', [
+      { match: 'ps -a --json', run: 'cat "$D/ps.v5.json"' },
+      { match: 'board *', code: 69 },
+      { match: 'secret ls --json', out: '{"health":"ready","secrets":[{"name":"API_KEY"}]}' },
+      { match: 'connector --json', run: 'cat "$D/connector.v5.json"' },
+      { match: 'ask', out: 'no asks are waiting' },
+      { match: 'doctor' },
+    ]);
+
+  /** The v4 backup the notes record, where v4's own agenda files sit. */
+  const backup = async (): Promise<string> => /^B=(.*)$/mu.exec(await sb.notesText())?.[1] ?? '';
+
+  const carry = async (options: {
+    cards: readonly string[];
+    v4Items: readonly string[];
+    v5Items: readonly string[];
+  }) => {
+    const b = await backup();
+    const ledger = (ids: readonly string[]) => JSON.stringify({ entries: ids.map(id => ({ item: { id } })) });
+    await mkdir(join(sb.v4home, 'state', 'board', 'cards'), { recursive: true });
+    for (const id of options.cards)
+      await writeFile(join(sb.v4home, 'state', 'board', 'cards', `${id}.json`), JSON.stringify({ id }));
+    await mkdir(join(b, 'state', 'sessions', 'f1'), { recursive: true });
+    await writeFile(join(b, 'state', 'sessions', 'f1', 'agenda.json'), ledger(options.v4Items));
+    await mkdir(join(sb.v4home, 'state', 'asks', 'ferrets', 'f1'), { recursive: true });
+    await writeFile(join(sb.v4home, 'state', 'asks', 'ferrets', 'f1', 'agenda.json'), ledger(options.v5Items));
+  };
+
+  test('exit 69 from fy board is not a FAIL: the carried cards and agenda items are counted and the owner is told plainly', async () => {
+    await boardOff();
+    await carry({ cards: ['C1'], v4Items: ['A1', 'A2'], v5Items: ['A1', 'A2', 'A9'] });
+    const result = await sb.run('verify');
+    expect(result.code, result.all).toBe(0);
+    expect(result.out).toMatch(
+      /cards \(Board is off in 5\.0\)\s+OK\s+1 cards carried, same ids \(id-list hash [0-9a-f]{12}\)/,
+    );
+    expect(result.out).toMatch(/agenda items \(Agenda is off in 5\.0\)\s+OK\s+2 items carried/);
+    expect(result.out).toContain(
+      'Your 1 cards and 2 agenda items were kept. Board and Agenda are off in 5.0 for now; open questions from ferrets appear under Waiting on you.',
+    );
+    expect(result.out).not.toMatch(/board open .* FAIL/);
+  });
+
+  test('a card or an agenda item that did not arrive is still a FAIL', async () => {
+    await boardOff();
+    await carry({ cards: [], v4Items: ['A1', 'A2'], v5Items: ['A1'] });
+    const result = await sb.run('verify');
+    expect(result.code).toBe(1);
+    expect(result.out).toMatch(/cards \(Board is off in 5\.0\)\s+FAIL/);
+    expect(result.out).toMatch(/agenda items \(Agenda is off in 5\.0\)\s+FAIL\s+1 of 2/);
   });
 });
