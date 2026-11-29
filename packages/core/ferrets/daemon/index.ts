@@ -146,25 +146,23 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   // `hydrated` answers immediately: never clear a ferret's state on the strength of an incomplete roster.
   let hydrated = false;
   let missingRecord = false;
+  // The pane each live record named WHEN THE DAEMON FOUND IT ON DISK: the only incarnations the boot re-attach may adopt.
+  const persistedPanes = new Map<FerretId, string>();
+  // Every ferret THIS daemon has opened a pane for since it booted. A pane id is not an incarnation: tmux hands the same
+  // ids out again when its server restarts, so a fresh launch can carry the very handle the record held on disk. Only a
+  // launch changes the incarnation, so a ferret in here is never adopted again; its launch already bound its own pane.
+  const launchedHere = new Set<FerretId>();
   const loaded = (async () => {
     for (const name of await kernel.state.list(FerretFiles)) {
       const read = await kernel.state.read(FerretFiles, name);
-      if (read.ok && read.value !== undefined) registry.put(read.value);
-      else if (!read.ok) log.warn('a ferret record could not be read', { file: read.error.file });
+      if (read.ok && read.value !== undefined) {
+        registry.put(read.value);
+        if (read.value.handle !== undefined && read.value.state !== 'stopped')
+          persistedPanes.set(read.value.id, read.value.handle);
+      } else if (!read.ok) log.warn('a ferret record could not be read', { file: read.error.file });
       if (!read.ok || read.value === undefined) {
         missingRecord = true;
         continue;
-      }
-      // A fresh runner has no launch bindings. Restore the persisted registered key before any pane reads or sends.
-      if (read.value.handle !== undefined) {
-        const attached = await runnerOf()?.attach(
-          read.value.handle as RunnerHandle,
-          read.value.harness,
-          harnessOf(read.value.harness)?.screenReader,
-          read.value.id,
-        );
-        if (attached !== undefined && !attached.ok)
-          log.warn('a persisted pane could not be attached', { ferret: read.value.id, reason: attached.error });
       }
       // Its start options and title, kept beside the record so a list or a read stays memory-only.
       const details = await kernel.state.read(FerretDetailsFile, name);
@@ -185,6 +183,40 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     if (held.ok && held.value !== undefined) for (const entry of held.value.tokens) tokens.add(entry as TokenEntry);
     hydrated = true;
   })();
+  // A fresh runner has no launch bindings. Restore each persisted pane's registered key so its screen can be read and a
+  // send can type. This cannot run while the records load: the Runners provider is built AFTER Ferrets (Terminals needs
+  // Ferrets), so it is 'unavailable' there. A job runs once the daemon has started, when every provider is in place.
+  // Each adoption takes the ferret's own lifecycle queue (the one start, stop and resume use) and adopts only the pane the
+  // daemon found on disk: a stop or resume that replaced it meanwhile (even onto the same recycled pane id) has launched a pane that already holds its binding,
+  // and adopting THAT would overwrite the launch chain the runner proved it by.
+  kernel.jobs.add({
+    id: 'ferrets.reattach-panes',
+    schedule: { onceAfterStart: true },
+    run: async () => {
+      await ready();
+      const runner = runnerOf();
+      for (const [ferret, found] of persistedPanes) {
+        const record = registry.get(ferret);
+        if (record === undefined) continue;
+        if (runner === undefined) {
+          log.warn('a persisted pane could not be attached: no runner is available', { ferret });
+          continue;
+        }
+        await sessionFiles.serial.run(ferret, async () => {
+          const current = registry.get(ferret);
+          if (current === undefined || current.handle !== found || current.state === 'stopped') return;
+          if (launchedHere.has(ferret)) return;
+          const attached = await runner.attach(
+            found as RunnerHandle,
+            current.harness,
+            harnessOf(current.harness)?.screenReader,
+            ferret,
+          );
+          if (!attached.ok) log.warn('a persisted pane could not be attached', { ferret, reason: attached.error });
+        });
+      }
+    },
+  });
   // Until loading settles, Gate answers a ferret bearer retryable 503; afterwards an unknown digest is a stranger's.
   let settled = false;
   void loaded.then(
@@ -470,6 +502,13 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   };
   // What features add to a launch (a pane variable each); sealed once they have registered, below.
   const launch = new LaunchStepRegistry();
+  launch.guard({
+    id: 'ferrets.launched-here',
+    paneOpened: async ({ record }) => {
+      launchedHere.add(record.id);
+      return { allow: true };
+    },
+  });
   const servicePorts = {
     launchEnvironment,
     recordLaunchSecrets: async (ferret, names) => {
