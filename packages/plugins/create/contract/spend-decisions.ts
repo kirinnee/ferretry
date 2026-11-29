@@ -14,6 +14,8 @@ export const SpendDecisionSchema = z
     ask: AskRefSchema.optional(),
     /** A pending renewal is journaled before raise; its predecessor binds that intent until raise returns. */
     predecessor: AskRefSchema.optional(),
+    /** Cancel-only recovery task. An interrupted raise stays cancel-only: an earlier dismissal may be unreadable. */
+    recovery: z.strictObject({ ask: AskRefSchema.optional(), interrupted: z.literal(true).optional() }).optional(),
     why: z.union([CloseReasonSchema, z.literal('gone'), z.literal('unknown')]).optional(),
   })
   .refine(record => record.ask !== undefined || (record.decision === 'pending' && record.predecessor !== undefined), {

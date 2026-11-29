@@ -25,6 +25,7 @@ import {
   type SpendTool,
   usdWords,
 } from '../../contract/index.ts';
+import { readApproval, recoveryState, showRecovery } from './spend-recovery.ts';
 
 const MICRO = 1_000_000;
 
@@ -122,7 +123,7 @@ export type Approval =
 export type ClosedWhy = CloseReason | 'gone' | 'unknown';
 
 /** What this plugin asks of Asks. */
-export type SpendAsks = Pick<AsksApi, 'raise' | 'answers' | 'get' | 'snapshots'>;
+export type SpendAsks = Pick<AsksApi, 'raise' | 'answers' | 'get' | 'snapshots' | 'standing' | 'close'>;
 
 export interface AskDetails {
   readonly tool: SpendTool;
@@ -182,6 +183,34 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
       await ledger.remember(record);
       decisions.set(key, record);
     };
+    // Cancellation wins over a late approval, including after restart and across successor generations.
+    for (const record of decisions.values()) {
+      if (
+        record.ferret !== details.ferret ||
+        !record.entry.startsWith(prefix) ||
+        record.recovery === undefined ||
+        record.decision === 'declined'
+      )
+        continue;
+      let state = await recoveryState(asks, record);
+      // Retire the cancel action BEFORE learning/consuming an approval. A failed close cannot leave
+      // a misleading "nothing spent" action open after money is risked; human cancellation still wins.
+      if (state === 'open' && record.recovery.interrupted !== true) {
+        const original = await readApproval(asks, record.ask ?? record.predecessor!);
+        if (original !== 'unavailable' && original?.state === 'answered') {
+          await asks.close(record.recovery.ask!, 'superseded');
+          state = await recoveryState(asks, record);
+        }
+      }
+      if (state === 'cleared') {
+        await remember({ ...record, recovery: undefined });
+        continue;
+      }
+      if (state === 'unavailable' || state === 'unbound' || (state === 'open' && record.recovery.interrupted === true))
+        return await showRecovery(asks, draft, record, remember);
+      if (state === 'cancelled')
+        await remember({ ...record, ask: record.ask ?? record.predecessor, decision: 'declined' });
+    }
     // Learn answers BEFORE selecting a price: an unused lower-price approval must survive archival too.
     const all = await asks.answers({ source: SOURCE });
     for (const answer of all) {
@@ -191,6 +220,8 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
       const base = EntryIdSchema.parse(prefix + parsed[1]);
       const attempt = Number(parsed[2] ?? 0);
       const known = knownAt(base);
+      if (known?.decision === 'declined' || known?.decision === 'closed') continue;
+      if (known?.recovery !== undefined) continue;
       // Once renewed, only the successor can authorize the call; late answers to its predecessor do not.
       if (attempt !== (known?.attempt ?? 0)) continue;
       // A daemon ask about a child lands on its lineage home. Match BOTH parts of the returned
@@ -218,34 +249,31 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
     if (covered) return { kind: 'approved' };
     const attempt = current?.attempt ?? 0;
     const raised = current?.ask ?? (await asks.raise(draftFor(attempt)));
-    if (current?.decision === 'pending' && current.ask === undefined) await remember({ ...current, ask: raised });
-    const now = await asks.get(raised);
-    if (now === undefined) {
-      // `get` also returns undefined on a failed read. Only an explicit, successful board read can
-      // confirm absence; an incomplete board or an item still present is transient, never a renewal.
-      const boards = await asks.snapshots({ ferret: raised.ferret }).catch(() => []);
-      const board = boards.find(candidate => candidate.sessionId === raised.ferret);
-      if (
-        board === undefined ||
-        board.parseErrors !== 0 ||
-        [...board.items, ...board.resolved].some(item => item.id === raised.id)
-      )
-        return {
-          kind: 'unavailable',
-          sentence: 'could not check the owner’s approval; try the same request again, nothing was sent',
-        };
-    }
+    if (current === undefined || (current.decision === 'pending' && current.ask === undefined))
+      await remember({
+        ...current,
+        ferret: details.ferret,
+        entry: entry.data,
+        attempt,
+        decision: 'pending',
+        ask: raised,
+      });
+    const now = await readApproval(asks, raised);
+    const recover = () =>
+      showRecovery(
+        asks,
+        draft,
+        { ...current, ferret: details.ferret, entry: entry.data, attempt, ask: raised, decision: 'pending' },
+        remember,
+      );
+    if (now === 'unavailable') return await recover();
     if (now?.state === 'open')
       return current?.why === undefined
         ? { kind: 'waiting', ask: raised.id }
         : { kind: 'renewed', ask: raised.id, why: current.why };
     // The answer list and item read can race or one board read can fail. An answered item without its
     // receipt cannot authorize spending and must not be remembered as a terminal refusal.
-    if (now?.state === 'answered')
-      return {
-        kind: 'unavailable',
-        sentence: 'the owner’s answer could not be read; retry the same request, nothing was sent',
-      };
+    if (now?.state === 'answered') return await recover();
     const why = now?.closedAs ?? (now === undefined ? 'gone' : 'unknown');
     if (why === 'dismissed' || why === 'answered' || why === 'unknown') {
       await remember({ ferret: details.ferret, entry: entry.data, attempt, ask: raised, decision: 'closed', why });
@@ -257,6 +285,7 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
       attempt: attempt + 1,
       decision: 'pending',
       predecessor: raised,
+      ...(current?.recovery === undefined ? {} : { recovery: current.recovery }),
       why,
     };
     // Write the deterministic successor name BEFORE raising it: a crash/retry still raises the same ask.

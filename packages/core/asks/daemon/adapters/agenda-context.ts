@@ -73,6 +73,11 @@ export function agendaContext(source: AgendaContextSource, warn: (message: strin
   );
   return {
     sessions: {
+      missing: async id => {
+        if (id === MACHINE_AGENDA_ID) return false;
+        const found = ferrets();
+        return found !== undefined && !(await found.has(id));
+      },
       // The machine agenda is the daemon's own board, not a ferret: Ferrets knows no such session, and the owner's
       // machine routes and the Warden's standing notices write it. A ferret cannot reach it: an agent is confined to
       // its own session, and the ferret routes refuse its id.

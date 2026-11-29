@@ -102,6 +102,8 @@ export interface AgendaLedgerRepository {
  */
 export interface AgendaSessionDirectory {
   has(sessionId: string): Promise<boolean>;
+  /** Authoritative absence only; unavailable registry reads must never report removal. */
+  missing?(sessionId: string): Promise<boolean>;
 }
 
 /** Told only after a newly created item has durably committed. Total: implementations never reject. */
@@ -256,6 +258,12 @@ export class AgendaService {
     /** Which version of an item each device last opened. */
     private readonly seen: AgendaSeenStore = NO_AGENDA_SEEN,
   ) {}
+
+  /** A missing board owner, confirmed by its registry rather than a failed board read. */
+  async missing(sessionId: string): Promise<boolean> {
+    if (sessionId === MACHINE_AGENDA_ID || invalidSession(sessionId) !== null) return false;
+    return (await this.sessions.missing?.(sessionId)) === true;
+  }
 
   async list(sessionId: string, actor?: AgendaActor): Promise<AgendaQueryResult<AgendaSnapshot>> {
     // The Warden reads a redirected machine home explicitly as the daemon. Session routes never supply this actor.
