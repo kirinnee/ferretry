@@ -21,6 +21,8 @@ export interface ForkSource {
   readonly runtime?: string;
   readonly login?: string;
   readonly folder: string;
+  /** The task title it was given, when it has one. */
+  readonly title?: string;
   /** Whether the ferret is writing its conversation right now (starting or working). */
   readonly running: boolean;
 }
@@ -53,13 +55,32 @@ export interface ForkPorts {
   ) => Promise<Result<FerretId, StartFailure>>;
   /** `undefined`: this daemon hosts no managed worktrees. */
   readonly worktrees: () => ForkWorktrees | undefined;
+  /**
+   * Gives the NEW ferret what the cut conversation points at that lives in the source ferret's own session folder
+   * (its turn documents), so a message handed over as a file still reads as the person's words in the fork. It reads the
+   * source and writes only the fork; it never throws (a failure is the port's to say), because the fork already exists.
+   */
+  readonly inherit: (from: FerretId, to: FerretId) => Promise<void>;
   readonly newId: () => string;
 }
+
+/** What a title may hold (`FerretTitleSchema`: 120) less the ' (fork)' it ends with. */
+const TITLE_ROOM = 112;
 
 const refuse = (code: Exclude<ForkFailure['code'], 'start'>, reason: string): Result<never, ForkFailure> =>
   err({ code, reason });
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** The title a fork shows in lists: its source's task, else the folder the source works in. Never the fork's own checkout. */
+const forkTitle = (source: ForkSource): string => {
+  const folder = source.folder
+    .split(/[\\/]/u)
+    .filter(part => part !== '')
+    .at(-1);
+  const named = (source.title?.trim() || folder || source.name).slice(0, TITLE_ROOM);
+  return `${named} (fork)`;
+};
 
 /** One path-safe, branch-safe word from a ferret's name. */
 const slug = (name: string): string =>
@@ -130,6 +151,7 @@ export class ForkService {
           ...(source.login === undefined ? {} : { login: source.login }),
           folder,
           harnessConversation: plan.harnessConversation,
+          options: { title: forkTitle(source) },
           by: caller.kind === 'agent' ? 'ferret' : 'owner',
         },
         caller,
@@ -146,6 +168,7 @@ export class ForkService {
         start: started.error,
       });
     }
+    await this.ports.inherit(from, started.value);
     return ok({
       ferret: started.value,
       harnessConversation: plan.harnessConversation,

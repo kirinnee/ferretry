@@ -1,4 +1,4 @@
-import type { BrowserPageSummary } from '../../contract/wire/browser.ts';
+import type { BrowserPageSnapshot, BrowserPageSummary } from '../../contract/wire/browser.ts';
 
 /** Page lists can finish out of order across independent page queues. Newer observations win. */
 export class PageObservations extends Map<string, BrowserPageSummary> {
@@ -30,4 +30,23 @@ export class PageObservations extends Map<string, BrowserPageSummary> {
     this.seenAt.delete(pageId);
     return super.delete(pageId);
   }
+}
+
+/**
+ * The page a STATUS reports, and nothing an action added to it. What an action acted on, the text it
+ * read and the screenshot it took belong to that one response: carried into the remembered snapshot
+ * they made every later status fail the strict wire schema (`actedPageId` is not a status field), and
+ * kept a multi-megabyte screenshot alive for the life of the browser.
+ */
+export function pageOf(result: BrowserPageSnapshot): BrowserPageSnapshot {
+  return {
+    url: result.url,
+    title: result.title,
+    pages: result.pages,
+    activePageId: result.activePageId,
+    pageState: result.pageState,
+    ...(result.pageError === undefined ? {} : { pageError: result.pageError }),
+    canGoBack: result.canGoBack,
+    canGoForward: result.canGoForward,
+  };
 }

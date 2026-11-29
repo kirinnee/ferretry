@@ -2,6 +2,7 @@ import type { ConfigFileDef, FerretId } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import { type DaemonContext, type DaemonHalf, implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
 import {
+  type BrowserIdentityGuide,
   type BrowsersApi,
   type BrowsersConfig,
   type BrowserStreamHello,
@@ -35,6 +36,7 @@ import { rootFiles } from './tools/files.ts';
 import { controlRoutes, refusing, toolHandlers } from './tools/index.ts';
 import { pageToolHost } from './tools/page-host.ts';
 import { agentControlPolicy } from './tools/agent-control.ts';
+import { LoginRecovery } from './tools/recovery.ts';
 import { BrowserTools } from './tools/service.ts';
 import { SealedPages } from './sealed/page-guards.ts';
 import { SealedGate } from './sealed/gate.ts';
@@ -362,8 +364,24 @@ export function buildBrowsers(
   // "What agents may control" is read from core's AgentControlPort on every call; unbound, or an answer that is not a
   // plain yes, refuses (fail closed). ONE policy for the browser tools and the page target.
   const policy = agentControlPolicy(() => ctx.uses.agentControl.current());
+  // Accounts' guide to which identity a site lives in and the next step of a login page, told after start (W-124 U7).
+  let identityGuide: BrowserIdentityGuide | undefined;
+  const recovery = new LoginRecovery({
+    guide: () => identityGuide,
+    browser: pages,
+    act: kernel.act,
+    sleep: async delay => await kernel.clock.sleep(milliseconds(delay)),
+    // The Vault's ordinary input card on the page: a standing rule types it, else it waits for the owner (never bypassed).
+    raise: async (ferret, raise) => {
+      const made = await vault.raiseInput(ferret as FerretId, raise);
+      if (!made.ok) return 'refused';
+      const state = await vault.inputState(made.value);
+      return state === 'delivered' ? 'filled' : state === 'pending' || state === 'delivering' ? 'asked' : 'refused';
+    },
+  });
   const tools = new BrowserTools({
     browser: pages,
+    recovery,
     control,
     kernel,
     policy,
@@ -394,7 +412,10 @@ export function buildBrowsers(
   // The `page` input target and the four tools that type into a page or hand it over, on the same checks as the rest.
   const target = pageTarget({
     kernel,
-    pages,
+    pages: {
+      inputOnPage: (ferret, key, work) => pages.inputOnPage(ferret, key, work),
+      isTakenOver: (ferret, page) => tools.isTakenOver(ferret, page),
+    },
     // The Browsers switch, at the one boundary every write into a page on a ferret's behalf passes (S2): the same policy,
     // which reads the port fresh per call and never captures it, because the port binds after build.
     control: policy,
@@ -466,6 +487,11 @@ export function buildBrowsers(
             ? {
                 copy: secureCopy,
                 pageAddressOf: async (ferret: FerretId, name: string) => await tools.pageAddressOf(ferret, name),
+                identities: {
+                  guide: (guide: BrowserIdentityGuide) => {
+                    identityGuide = guide;
+                  },
+                },
               }
             : {}),
           state: async () => pages.overview(),

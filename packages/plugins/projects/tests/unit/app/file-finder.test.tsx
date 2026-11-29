@@ -298,10 +298,10 @@ describe('FileFinder', () => {
 
     const row = must(mounted.container.querySelector('[data-finder-row="README.md"]'), 'the README row');
     expect(row.tagName).toBe('A');
-    expect(row.getAttribute('href')).toBe('/d/workstation/ferrets/f-1?file=README.md');
+    expect(row.getAttribute('href')).toBe('/d/workstation/ferrets/f-1/chat?file=README.md');
     expect(row.getAttribute('aria-label')).toBe('Open README.md in the files of hayden');
     await interact(() => row.dispatchEvent(clickEvent()));
-    expect(navigated).toEqual(['/d/workstation/ferrets/f-1?file=README.md']);
+    expect(navigated).toEqual(['/d/workstation/ferrets/f-1/chat?file=README.md']);
     expect(mounted.container.querySelector('[data-finder-copy="README.md"]')).not.toBeNull();
     await mounted.unmount();
   });

@@ -77,6 +77,16 @@ export async function startSyntheticIdp(bind: <T>(start: (port: number) => T) =>
         const url = new URL(request.url);
         const signedIn = sessions.has(cookieOf(request, 'idp_sid') ?? '');
         const next = url.searchParams.get('next') ?? '/home';
+        if (url.pathname === '/username-link') return page('IdP project', '<a href="/choose">alice/x</a>');
+        if (url.pathname === '/verify')
+          return page('IdP verification', '<h1>Verify it is you</h1><p>Use your passkey</p>');
+        if (url.pathname === '/authorize-prefix')
+          return page(
+            'Choose an account',
+            '<h1>Choose an account</h1><form action="/choose"><button>Continue as alice-other</button></form>',
+          );
+        if (url.pathname === '/authorize/profile') return redirect('/username-link');
+        if (url.pathname === '/authorize/escape') return redirect(`${siteOrigin()}/escaped`);
         if (url.pathname === '/login' && request.method === 'GET')
           return page(
             'IdP sign in',
@@ -152,6 +162,26 @@ export async function startSyntheticIdp(bind: <T>(start: (port: number) => T) =>
       fetch: async request => {
         const url = new URL(request.url);
         const signedIn = siteSessions.has(cookieOf(request, 'site_sid') ?? '');
+        if (url.pathname === '/signed-in-provider-link')
+          return page(
+            'Site signed in',
+            `<p>Site: signed in as alice. Manage your passkeys in settings.</p><a href="${idpOrigin()}/logout">Star us on GitHub</a>`,
+          );
+        if (url.pathname === '/provider-profile') return redirect(`${idpOrigin()}/username-link`);
+        if (url.pathname === '/verify') return redirect(`${idpOrigin()}/verify`);
+        if (url.pathname === '/prefix') return redirect(`${idpOrigin()}/authorize-prefix`);
+        if (url.pathname === '/escaped')
+          return page('Unexpected login', '<input type="password" id="password"><button>Sign in</button>');
+        if (url.pathname === '/wrong-destination' || url.pathname === '/wrong-path')
+          return page(
+            'Site sign in',
+            `<a href="${idpOrigin()}/${url.pathname === '/wrong-path' ? 'authorize/profile' : 'authorize/escape'}">Sign in with IdP</a>`,
+          );
+        if (url.pathname === '/hijacked')
+          return page(
+            'Site sign in',
+            `<a href="${idpOrigin()}/authorize" onclick="event.preventDefault(); location.href='/escaped'">Sign in with IdP</a>`,
+          );
         if (url.pathname === '/')
           return page(
             'Site',

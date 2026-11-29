@@ -7,7 +7,6 @@
  */
 import { ApiError, decodeParameter, jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
 import { openLooseningAct } from '@ferretry/core-gate/contract';
-import { holdsSecretReference } from '@ferretry/std/secret-reference';
 import { LoginChangeOutcomeSchema, LoginChangeSchema, LoginChangeViewSchema } from '../../../contract/index.ts';
 import { LoginChangeError, type LoginChangeService } from '../changes/service.ts';
 import { parseBody } from './body.ts';
@@ -48,13 +47,9 @@ export function changeRoutes(subsystem: LoginChangesSubsystem) {
     'POST /v1/logins/changes/:changeId/apply': (async call => {
       try {
         const id = changeId(call.params);
-        const { change } = subsystem.view(id);
-        // Ask before consuming the staged change or writing its secret reference. An unlock is not this proof.
-        const act =
-          (change.kind === 'login.add' || change.kind === 'login.env') &&
-          Object.values(change.env ?? {}).some(value => typeof value === 'string' && holdsSecretReference(value))
-            ? openLooseningAct(call, 'save this API-key login', id)
-            : undefined;
+        const { addsSecretReferences } = subsystem.view(id);
+        // This fact comes from the held derived writes, including preset metadata, never the request's input shape.
+        const act = addsSecretReferences === true ? openLooseningAct(call, 'save this login change', id) : undefined;
         if (act !== undefined && 'refused' in act) return act.refused;
         try {
           return jsonResponse(LoginChangeOutcomeSchema.parse(await subsystem.apply(id)));

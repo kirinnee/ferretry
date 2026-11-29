@@ -7,6 +7,7 @@ import { projectsCommands } from './command-bar.ts';
 import type { ProjectsClient } from './lib/client.ts';
 import { lazyComponent } from './lazy.ts';
 import { createListScope, ferretListRoutes } from './lib/list-scope.ts';
+import { readManagedCheckouts } from './features/worktrees/worktrees-api.ts';
 import { browserScopeNavigation } from './lib/project-scope.ts';
 import { workProjectNamesList } from './lib/work-project-names.ts';
 import { projectsStoreFor } from './views/context.ts';
@@ -31,6 +32,7 @@ const listScopeOf = (client: ProjectsClient): FerretsListScope => {
     },
     routes: ferretListRoutes(daemonHomeHref),
     navigation: browserScopeNavigation(),
+    worktrees: () => readManagedCheckouts(client),
   });
   listScopes.set(client, made);
   return made;

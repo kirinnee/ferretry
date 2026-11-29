@@ -106,7 +106,7 @@ export async function applyAsOneAct(input: {
       if (!ACT_KINDS.has(named) && addsSecretReference !== true) return undefined;
       const act = openLooseningAct(
         call,
-        ACT_WORDS[named] ?? 'save this API-key login',
+        ACT_WORDS[named] ?? 'save this login change',
         addsSecretReference === true ? input.id : undefined,
       );
       if ('refused' in act) throw new ActRefused(act.refused);
