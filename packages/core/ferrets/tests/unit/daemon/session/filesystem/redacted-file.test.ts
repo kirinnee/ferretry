@@ -22,6 +22,34 @@ const mask = async (bytes: Buffer, value: string): Promise<Buffer> =>
   );
 
 describe('the outbound file projection, base64 (R-0151)', () => {
+  it('V-B37 binary previews carry the floor into the encoded provider and honor its refusal', async () => {
+    const redaction = new FakeRedaction(new Map([['SHORT' as never, 'y']]));
+    for (const holds of [false, true]) {
+      const bytes = Buffer.from('\0y');
+      let inspected = false;
+      const result = await redaction.read(scope =>
+        redactedFileBase64(
+          bytes.toString('base64'),
+          {
+            ...scope,
+            holdsEncodedValue: (input, minimum, wideOnly) => {
+              should(minimum).equal(8);
+              should(wideOnly).equal(true);
+              should(Buffer.from(input).equals(bytes)).be.true();
+              inspected = true;
+              return holds;
+            },
+          },
+          true,
+        ),
+      );
+      should(inspected).be.true();
+      should(result.withheld === true).equal(holds);
+      should(result.covered).equal(holds);
+      should(holds ? result.base64 === '' : Buffer.from(result.base64, 'base64').equals(bytes)).be.true();
+    }
+  });
+
   it('R-0151 a value inside a file with a NUL byte is masked in the base64 read', async () => {
     const bytes = Buffer.concat([Buffer.from(`${FIRST}\n${SECOND}\n`), Buffer.from([0])]);
     const out = await mask(bytes, `${FIRST}\n${SECOND}`);
@@ -155,7 +183,7 @@ describe('the outbound file projection, base64 (R-0151)', () => {
     should(Buffer.from(out.base64, 'base64')[0] === 0).be.true();
   });
 
-  it('R-0151 bytes that are not UTF-8 keep the latin1 pass: an ASCII value is masked, a non-ASCII one is the declared gap', async () => {
+  it('R-0151 bytes that are not UTF-8 mask ASCII in place and withhold a non-ASCII UTF-8 match', async () => {
     const ascii = Buffer.concat([Buffer.from([0xff, 0]), Buffer.from(`KEY=${ONE_LINE}\n`)]);
     const out = await new FakeRedaction(new Map([['V' as never, ONE_LINE]])).read(scope =>
       redactedFileBase64(ascii.toString('base64'), scope),
@@ -164,10 +192,11 @@ describe('the outbound file projection, base64 (R-0151)', () => {
     should(Buffer.from(out.base64, 'base64').toString('latin1').includes(ONE_LINE)).be.false();
     const value = 'fixture-é-value-0015';
     const wide = Buffer.concat([Buffer.from([0xff, 0]), Buffer.from(`KEY=${value}\n`, 'utf8')]);
-    const gap = await new FakeRedaction(new Map([['V' as never, value]])).read(scope =>
+    const guarded = await new FakeRedaction(new Map([['V' as never, value]])).read(scope =>
       redactedFileBase64(wide.toString('base64'), scope),
     );
-    should(gap.covered).be.false();
+    should(guarded.covered && guarded.withheld).be.true();
+    should(guarded.base64 === '').be.true();
   });
 
   it('R-0151 fileHoldsValue answers for UTF-8 text, text with a NUL, and bytes that are not UTF-8', async () => {
