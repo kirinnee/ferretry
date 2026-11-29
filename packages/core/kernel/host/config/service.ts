@@ -73,7 +73,7 @@ import {
 } from './evaluate.ts';
 import { assertDistinctSchemaNames, schemaModeline, schemaPublications } from './schemas.ts';
 import { type ConfigTreeEvents, watchConfigFiles } from './watcher.ts';
-import { readConfigDisk } from './disk.ts';
+import { leftoverRelayIssues, readConfigDisk, V4_DAEMON_DOCUMENT } from './disk.ts';
 import { CONFIG_FILE_MAX_BYTES, editConfigText, readConfigTextToEdit, SCHEMA_FOLDER } from '@ferretry/std/yaml';
 import { isWithinList, patchedValue } from './patch.ts';
 import {
@@ -536,7 +536,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
           fix: 'check its name, or move it out of the config folder',
         });
     }
-    return found;
+    return [...found, ...(await leftoverRelayIssues(fs, root))];
   };
 
   const report = (all: readonly ConfigIssue[], held: readonly HeldConfigEdit[]): void => {
@@ -545,7 +545,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       const key = issueKey(issue);
       seen.add(key);
       if (!reported.has(key))
-        log[issue.severity === 'error' ? 'warn' : 'info'](
+        log[issue.severity === 'error' || issue.path === V4_DAEMON_DOCUMENT ? 'warn' : 'info'](
           `config ${issue.path}${issue.line === undefined ? '' : `:${issue.line}`}: ${issue.message}`,
         );
     }

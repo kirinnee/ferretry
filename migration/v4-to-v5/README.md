@@ -17,10 +17,20 @@ machine. What it reads is [`docs/migration/v4-formats.md`](../../docs/migration/
 
 ## Use
 
+Run the phases of [`migrate.sh`](migrate.sh) in the order [the prompt](../../docs/migration/v4-to-v5-prompt.md) gives:
+`preflight`, `baseline`, `quiet`, `backup`, `convert`, `install`, `start`, `verify`. `backup` proves v4 stopped and takes a
+cutover lease (`src/cutover-lease.ts`); the converter reads that lease through `--cutover-lease <file>` instead of scanning
+`/proc`.
+
 ```bash
 cd migration/v4-to-v5 && bun install
-bun src/main.ts --from <stopped v4 home> --to <new folder> [--report <file>] [--dry-run]
+./migrate.sh preflight   # prints NOTES=<file>; give every later phase --notes <that file>
 ```
+
+Do not call `bun src/main.ts --from … --to …` by hand on a machine with other users: without a lease it scans `/proc` for a v4
+daemon holding `daemon.lock`, gets EACCES on another user's file descriptors and refuses ("cannot tell whether a v4 daemon
+holds daemon.lock"). The converter's options are `--from`, `--to`, `--report`, `--dry-run` and `--cutover-lease`; a sandbox on a
+fake home may call it directly.
 
 | Exit | Meaning                                                                                              |
 | ---- | ---------------------------------------------------------------------------------------------------- |

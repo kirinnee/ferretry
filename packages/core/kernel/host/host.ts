@@ -183,6 +183,7 @@ const NO_SCRATCH: ScratchPort = {
   },
 };
 import { buildSnapshot, type DataPluginManifest } from './snapshot.ts';
+import { V4_DAEMON_DOCUMENT } from './config/disk.ts';
 import { configEtagKey } from './config/etag.ts';
 import { type DaemonIdentity, daemonNameOf, loadIdentity } from './identity.ts';
 import {
@@ -664,6 +665,16 @@ async function bootLocked(
   let enabled = yamlEnabled;
   let plan = planWith(enabled);
   const bootNotes: DoctorLine[] = [];
+  /** A setting left in v4's `config/daemon.json` that 5.0 ignores: a standing doctor line while it is there. Never its value. */
+  const leftoverNotes = (): readonly DoctorLine[] =>
+    (config.status?.().issues ?? [])
+      .filter(issue => issue.path === V4_DAEMON_DOCUMENT)
+      .map(({ message, fix }) => ({
+        plugin: 'kernel',
+        state: 'warn',
+        detail: `config/${V4_DAEMON_DOCUMENT} ${message}`,
+        fix,
+      }));
   // Said once here, never per call: a host that cannot hold every folder it reads by descriptor.
   const reachNote = await descriptorReachNote(adapters.fs);
   if (reachNote !== undefined) bootNotes.push(reachNote);
@@ -1422,6 +1433,7 @@ async function bootLocked(
     doctor: async () =>
       doctorReport([
         ...bootNotes,
+        ...leftoverNotes(),
         ...pastBudgetLines(home, pastBudget.current),
         ...(await doctorLines(records, hooks, jobs, data.refused)),
         ...(await programLines()),
@@ -1668,6 +1680,7 @@ async function bootLocked(
     callTool,
     doctor: async () => [
       ...bootNotes,
+      ...leftoverNotes(),
       ...pastBudgetLines(home, pastBudget.current),
       ...(await doctorLines(records, hooks, jobs, data.refused)),
       ...(await programLines()),
