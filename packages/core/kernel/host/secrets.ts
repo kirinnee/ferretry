@@ -9,6 +9,7 @@
  * call. Read `docs/secrets.md` before changing it.
  */
 import type { SecretResolver } from '../contract/bound.ts';
+import { secretReferenceNamesIn as secretReferencesIn } from '@ferretry/std/secret-reference';
 import type { Log } from '../contract/ports.ts';
 import {
   allowedDestination,
@@ -19,7 +20,6 @@ import {
   OutboundSecretRequestSchema,
   OwnSecret,
   type OwnSecretRefusal,
-  SECRET_REFERENCE_SOURCE,
   type SecretsPort,
 } from '../contract/secrets.ts';
 import type { PermissionEntry } from '../manifest/types.ts';
@@ -28,16 +28,7 @@ import type { OutboundSecretTransport } from './adapters/outbound-secret.ts';
 
 const WHOLE_NAME = /^[A-Z][A-Z0-9_]{0,63}$/u;
 
-/** Every `${secret:NAME}` named by any string anywhere in a configuration value. */
-export function secretReferencesIn(value: unknown, into = new Set<string>()): Set<string> {
-  if (typeof value === 'string') {
-    for (const match of value.matchAll(new RegExp(SECRET_REFERENCE_SOURCE, 'gu')))
-      if (match[1] !== undefined) into.add(match[1]);
-  } else if (Array.isArray(value)) for (const item of value) secretReferencesIn(item, into);
-  else if (value !== null && typeof value === 'object')
-    for (const item of Object.values(value as Record<string, unknown>)) secretReferencesIn(item, into);
-  return into;
-}
+export { secretReferencesIn };
 
 /**
  * The sentence for each `${secret:NAME}` that `after` names and `before` (what is in effect) does not: adding one is
