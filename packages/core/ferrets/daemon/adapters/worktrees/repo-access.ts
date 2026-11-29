@@ -26,9 +26,12 @@ export interface RepoCheckoutPin extends RepoDirectoryPin {
 
 export interface RepoWorktreeAccess {
   commonDirectory(folder: string): Promise<string>;
-  repository(commonDirectory: string): Promise<RepoDirectoryPin>;
-  checkout(folder: string, repository: RepoDirectoryPin): Promise<RepoCheckoutPin>;
+  repository(commonDirectory: string, authorize?: RepoPathCheck): Promise<RepoDirectoryPin>;
+  checkout(folder: string, repository: RepoDirectoryPin, authorize?: RepoPathCheck): Promise<RepoCheckoutPin>;
 }
+
+/** Request scope is narrower than the host's roots. Check before opening metadata and again on every reinspection. */
+export type RepoPathCheck = (folder: string) => Promise<void>;
 
 type Route = (target: string) => { readonly root: RootHandle; readonly fenced: FencedPath };
 
@@ -60,7 +63,11 @@ async function text(held: HeldRoot, relative: string): Promise<string | undefine
 
 /** Authorize and HOLD repository and checkout identities before the first Git process. */
 export function createRepoWorktreeAccess(route: Route): RepoWorktreeAccess {
-  const hold = async (folder: string): Promise<{ pin: RepoDirectoryPin; held: HeldRoot }> => {
+  const hold = async (
+    folder: string,
+    authorize?: RepoPathCheck,
+  ): Promise<{ pin: RepoDirectoryPin; held: HeldRoot }> => {
+    await authorize?.(folder);
     const { root, fenced } = route(folder);
     const held = await root.pin(fenced);
     try {
@@ -79,6 +86,7 @@ export function createRepoWorktreeAccess(route: Route): RepoWorktreeAccess {
         cwd: held.policyCwd,
         identity,
         verify: async () => {
+          await authorize?.(folder);
           const current = await root.pin(fenced);
           try {
             const target = await current.open('');
@@ -137,9 +145,9 @@ export function createRepoWorktreeAccess(route: Route): RepoWorktreeAccess {
         );
       }
     },
-    repository: async folder => {
+    repository: async (folder, authorize) => {
       try {
-        const { pin, held } = await hold(folder);
+        const { pin, held } = await hold(folder, authorize);
         try {
           // A real common directory cannot redirect Git to a second common directory.
           if ((await text(held, 'commondir')) !== undefined) throw refused();
@@ -158,11 +166,12 @@ export function createRepoWorktreeAccess(route: Route): RepoWorktreeAccess {
         throw refused();
       }
     },
-    checkout: async (folder, repository) => {
-      const { pin, held } = await hold(folder);
+    checkout: async (folder, repository, authorize) => {
+      const { pin, held } = await hold(folder, authorize);
       let metadata: Awaited<ReturnType<typeof hold>> | undefined;
       try {
         const gitPath = path.join(folder, '.git');
+        await authorize?.(gitPath);
         const routed = route(gitPath);
         const kind = await routed.root.lstat(routed.fenced);
         let gitDirectory: string;
@@ -173,16 +182,19 @@ export function createRepoWorktreeAccess(route: Route): RepoWorktreeAccess {
           if (pointer === undefined || !pointer.startsWith('gitdir: ')) throw refused();
           gitDirectory = path.resolve(folder, pointer.slice(8));
         } else throw refused();
-        metadata = await hold(gitDirectory);
+        metadata = await hold(gitDirectory, authorize);
         const commonPointer = await text(metadata.held, 'commondir');
         const common = commonPointer === undefined ? gitDirectory : path.resolve(gitDirectory, commonPointer);
+        await authorize?.(common);
         if (common !== repository.rootReal) throw refused();
         await repository.verify();
         const git = metadata;
         const verify = async () => {
           await pin.verify();
+          await authorize?.(gitPath);
           await git.pin.verify();
           await repository.verify();
+          await authorize?.(common);
           if ((await text(git.held, 'commondir')) !== commonPointer) throw refused();
           if (pointer !== undefined && (await text(held, '.git')) !== pointer) throw refused();
         };

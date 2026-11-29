@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { CAPABILITIES } from '@ferretry/core-gate/contract';
-import { ApiError, type CallStanding } from '@ferretry/kernel/contract';
+import { ApiError, type CallContext, type CallStanding } from '@ferretry/kernel/contract';
+import { repoListScope } from '../../../../../daemon/lib/runtime/mounts/repo-list-gate.ts';
 import actions from '../../../../../manifest/actions/90-worktrees.actions.ts';
 import { type WorktreeSubsystem, worktreeRoutes } from '../../../../../daemon/lib/runtime/mounts/worktrees.ts';
 import { requestOf } from '../../support/requests.ts';
@@ -70,6 +71,54 @@ const list = async (worktrees: WorktreeSubsystem, standing: CallStanding | undef
   );
 
 const WORK = ['/work/alpha'];
+
+describe('scoped path decisions and live proof claims', () => {
+  const paths = {
+    home: '/work',
+    realPath: async (folder: string) => {
+      if (folder.endsWith('/gone')) throw new Error('missing folder');
+      return folder;
+    },
+  };
+  test('a missing registration excludes itself without hiding healthy roots, and missing rows are excluded', async () => {
+    const scope = await repoListScope(
+      remote('step-up-required').standing as CallContext,
+      async () => ['/work/gone', ...WORK],
+      paths,
+      false,
+    );
+    expect(await scope.contains('/work/alpha/src')).toBe(true);
+    expect(await scope.contains('/work/alpha/gone')).toBe(false);
+    expect(await scope.contains('/work/gone')).toBe(false);
+    expect(await scope.contains('relative')).toBe(false);
+  });
+  test('an unavailable home proves no scope', async () => {
+    const scope = await repoListScope(
+      remote('step-up-required').standing as CallContext,
+      async () => WORK,
+      { ...paths, home: '/work/gone' },
+      false,
+    );
+    expect(await scope.contains('/work/alpha')).toBe(false);
+  });
+  test('an already-admitted request must claim a live proof; an exhausted proof leaves only the scoped view', async () => {
+    const standing = remote('granted').standing;
+    const call = {
+      ...standing,
+      presentation: { stepUp: true },
+      governance: { governed: true, decide: () => ({ allowed: true, steppedUp: true }) },
+      claimStepUp: () => false,
+    } as unknown as CallContext;
+    const scope = await repoListScope(call, async () => WORK, paths, false);
+    expect(scope.full).toBe(false);
+    expect(await scope.contains('/work/alpha')).toBe(true);
+    expect(await refusalOf(scope.require('/external'))).toMatchObject({ status: 403, code: 'grant_step_up_required' });
+    const full = await repoListScope({ ...call, claimStepUp: () => true }, async () => WORK, paths, true);
+    expect(full.full).toBe(true);
+    expect(await full.contains('/external')).toBe(true);
+    await full.require('/external');
+  });
+});
 
 describe('the repository worktree list is a read: it asks no passkey for a registered project', () => {
   test('the route declares filesystem.use, so a remote device is not stepped up by the spine', () => {

@@ -58,6 +58,8 @@ const client = scripted({
       dir,
       [...(ANSWERS[dir] ?? []), ...extra].map(r => {
         if (mode.startsWith('move')) {
+          if (mode === 'move-scoped' && call.query?.full !== '1')
+            return r.path === FROM ? row(FROM, 'feat/nav', { tracked: 'adopted' }) : r;
           if (r.path === FROM)
             return row(moved ? TO : FROM, 'feat/nav', {
               ferrets: [{ id: 'stopped-fixture', active: false }],

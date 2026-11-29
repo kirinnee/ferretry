@@ -69,8 +69,12 @@ export async function repoListScope(
       for (const root of await (projectRoots?.() ?? Promise.resolve([]))) {
         // Registering / or /home cannot turn an outside-home project into use-level disk mapping.
         if (!path.isAbsolute(root) || !within(path.resolve(root), path.resolve(paths.home))) continue;
-        const real = await paths.realPath(root);
-        if (within(real, home)) roots.push(real);
+        try {
+          const real = await paths.realPath(root);
+          if (within(real, home)) roots.push(real);
+        } catch {
+          // One stale registration proves nothing about that root, but cannot revoke healthy projects.
+        }
       }
     } catch {
       roots.length = 0;

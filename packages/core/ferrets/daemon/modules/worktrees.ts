@@ -20,7 +20,7 @@ import type { WorktreeDirectoryPinner, WorktreeFileSystem } from '../lib/worktre
 import { GitRepoWorktreeRows } from '../adapters/worktrees/repo-git.ts';
 import type { ProjectRepository, RepoWorktreeListResponse } from '../../contract/index.ts';
 import path from 'node:path';
-import type { RepoWorktreeAccess } from '../adapters/worktrees/repo-access.ts';
+import type { RepoPathCheck, RepoWorktreeAccess } from '../adapters/worktrees/repo-access.ts';
 import { InPlaceWorktrees } from '../adapters/worktrees/in-place.ts';
 import { ProjectWorktreeMoves } from '../adapters/worktrees/project-move.ts';
 import type { ProjectListPaths, RepoListScope } from '../lib/runtime/mounts/repo-list-gate.ts';
@@ -103,6 +103,15 @@ const NO_HOST_OPERATIONS: ManagedWorktreeOperations = new Proxy({} as ManagedWor
   },
 });
 
+/** A scoped row never escalates on its own: unauthorized metadata is omitted before host IO. */
+const metadataCheck = (scope?: RepoListScope): RepoPathCheck | undefined =>
+  scope === undefined || scope.full
+    ? undefined
+    : async folder => {
+        if (!(await scope.contains(folder)))
+          throw new WorktreeError('invalid_common_directory', 'repository metadata is outside the authorized projects');
+      };
+
 export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
   const clock = new KernelWorktreeClock(needs.clock);
   const io = needs.io;
@@ -160,7 +169,11 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
     if (host === undefined || runner === undefined)
       throw new WorktreeError('no_managed_root', 'this daemon hosts no managed worktrees');
     const io = host;
-    const reader = new GitRepoWorktreeRows(new KernelGitRunner(io.git, { killOnOutputLimit: true }), io.repoAccess);
+    const reader = new GitRepoWorktreeRows(
+      new KernelGitRunner(io.git, { killOnOutputLimit: true }),
+      io.repoAccess,
+      metadataCheck(scope),
+    );
     const lister = new RepoWorktreeLister({
       rows: async (directory, signal) => await reader.rows(directory, signal),
       ...(scope === undefined || scope.full
@@ -237,14 +250,25 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
     const host = needs.ioFor(folders);
     if (host === undefined) throw new WorktreeError('no_managed_root', 'this daemon hosts no managed worktrees');
     // V-B3c: prove the registered folder itself, including a linked checkout whose common directory never moved.
-    const repository = await host.repoAccess.repository(recorded.commonDirectory);
+    const authorize = metadataCheck(scope);
+    const repository = await host.repoAccess.repository(recorded.commonDirectory, authorize);
     try {
-      const checkout = await host.pinner.pin(recorded.folder);
+      const checkout =
+        authorize === undefined
+          ? await host.pinner.pin(recorded.folder)
+          : await host.repoAccess.checkout(recorded.folder, repository, authorize);
       try {
         if (checkout.rootReal !== path.resolve(recorded.folder)) throw new Error('project folder was replaced');
+        if ('verify' in checkout) await checkout.verify();
         const proof = await new KernelGitRunner(host.git).run({
-          cwd: checkout.policyCwd,
-          args: ['rev-parse', '--path-format=absolute', '--git-common-dir'],
+          cwd: 'cwd' in checkout ? checkout.cwd : checkout.policyCwd,
+          ...('gitMetadata' in checkout ? { gitMetadata: checkout.gitMetadata } : {}),
+          args: [
+            ...('gitDirectory' in checkout ? [`--git-dir=${checkout.gitDirectory}`, '--work-tree=.'] : []),
+            'rev-parse',
+            '--path-format=absolute',
+            '--git-common-dir',
+          ],
         });
         if (
           proof.exitCode !== 0 ||
@@ -253,6 +277,7 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
           new TextDecoder().decode(proof.stdout).trim() !== recorded.commonDirectory
         )
           throw new Error('project repository changed');
+        if ('verify' in checkout) await checkout.verify();
         await repository.verify();
       } finally {
         await checkout.close();

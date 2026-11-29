@@ -8,7 +8,7 @@ import { type ProjectRepository, WorktreesFile } from '../../../contract/index.t
 import { buildWorktrees } from '../../../daemon/modules/worktrees.ts';
 import type { WorktreeSessionFact } from '../../../daemon/lib/worktrees/service.ts';
 import type { WorktreeRouteKey } from '../../../daemon/lib/runtime/mounts/worktrees.ts';
-import type { FencedPath, FerretId } from '@ferretry/kernel/contract';
+import type { FencedPath, FerretId, RootHandle } from '@ferretry/kernel/contract';
 import { bunSpawn } from '../../../../kernel/host/adapters/process.ts';
 import { PinRegistry } from '../../../../kernel/host/pins.ts';
 import { restrictSpawn } from '../../../../kernel/host/permissions.ts';
@@ -37,6 +37,7 @@ const spawn = restrictSpawn('ferrets', ['git'], processes, undefined, pins, unde
 /** `ferret: false` stands NO ferret in the repository: the daemon has nothing but its project registry to reach it by. */
 export interface WorktreeWorldOptions {
   readonly ferret?: boolean;
+  readonly repoPins?: string[];
 }
 
 export async function composeWorktreeWorld(label: string, options: WorktreeWorldOptions = {}) {
@@ -67,16 +68,25 @@ export async function composeWorktreeWorld(label: string, options: WorktreeWorld
     { pins },
   );
   const inputs = {
-    worktrees: roots.root('worktrees'),
-    work: (ferret: FerretId) => roots.root('work', { ferret }),
+    worktrees: observed(roots.root('worktrees')),
+    work: (ferret: FerretId) => observed(roots.root('work', { ferret })),
     ferrets: () => (options.ferret === false ? [] : [{ id: WORLD_FERRET, folder: repository.root }]),
     spawn,
   };
+  function observed(root: RootHandle): RootHandle {
+    return {
+      ...root,
+      pin: async (...args) => {
+        options.repoPins?.push(args[0]);
+        return await root.pin(...args);
+      },
+    };
+  }
   const io = createKernelWorktreeHostIo(inputs);
   const ioFor = (registered: readonly string[]) =>
     createKernelWorktreeHostIo({
       ...inputs,
-      registered: { folders: registered, root: folder => roots.root('imports', { subfolder: folder }) },
+      registered: { folders: registered, root: folder => observed(roots.root('imports', { subfolder: folder })) },
     });
   return { parent, repository, io, ioFor };
 }

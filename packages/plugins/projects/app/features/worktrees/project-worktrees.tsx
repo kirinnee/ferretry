@@ -64,6 +64,7 @@ function Row({
   onAdopt,
   client,
   project,
+  source,
   onMoved,
 }: {
   readonly row: RepoWorktreeRow;
@@ -71,6 +72,7 @@ function Row({
   readonly onAdopt: (path: string) => void;
   readonly client: ProjectsClient;
   readonly project: string;
+  readonly source: WorktreeSource;
   readonly onMoved: () => Promise<void>;
 }) {
   const stray = isStray(row);
@@ -112,7 +114,7 @@ function Row({
           </button>
         </span>
       )}
-      <WorktreeMove row={row} client={client} project={project} onMoved={onMoved} />
+      <WorktreeMove row={row} client={client} project={project} source={source} onMoved={onMoved} />
     </li>
   );
 }
@@ -201,6 +203,7 @@ function RepoGroup({
                 onAdopt={adopt}
                 client={client}
                 project={project}
+                source={source}
                 onMoved={() => read(() => true)}
               />
             ))}

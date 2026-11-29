@@ -1,6 +1,6 @@
 /** Real Gate admission, Access proof ledger, worktree handlers, pinned roots and Git. Synthetic disk only. */
 import { afterAll, describe, expect, test } from 'bun:test';
-import { rm, symlink } from 'node:fs/promises';
+import { mkdir, rename, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { instantFromEpochMs } from '../../../packages/std/src/index.ts';
 import { ApiError, type CallContext, type ScopedRoute } from '../../../packages/core/kernel/contract/index.ts';
@@ -42,8 +42,10 @@ const route = descriptor(actions.routes!.find(candidate => candidate.path === '/
 
 async function machine() {
   const projects = new Map<string, ProjectRepository>();
+  const repoPins: string[] = [];
   const disk = await worktreeRouteWorld('scoped-project-read', undefined, undefined, {
     projects,
+    repoPins,
     projectHome: root => root,
   });
   const root = disk.repository.root;
@@ -112,6 +114,7 @@ async function machine() {
     outside,
     missing,
     projects,
+    repoPins,
     gate,
     devices,
     access,
@@ -123,6 +126,126 @@ async function machine() {
 }
 
 describe('paired project reads keep their output inside the authorized project', () => {
+  test.each(['before', 'after'])(
+    'an unresolved registered root %s a healthy project does not block ordinary reads',
+    async order => {
+      const m = await machine();
+      const healthy = m.projects.get('alpha')!;
+      m.projects.clear();
+      const gone = {
+        folder: path.join(m.root, 'unresolved-project'),
+        commonDirectory: path.join(m.root, 'unresolved-project', '.git'),
+      };
+      if (order === 'before') m.projects.set('gone', gone);
+      m.projects.set('alpha', healthy);
+      if (order === 'after') m.projects.set('gone', gone);
+      const answer = await m.run(m.admit({ project: 'alpha' }));
+      expect(answer.status).toBe(200);
+      expect(answer.json?.worktrees.map(row => row.path)).toEqual([m.root, m.inside]);
+      expect(await m.run(m.admit({ project: 'gone' }))).toMatchObject({ status: 403, code: 'grant_step_up_required' });
+    },
+  );
+
+  test.each(['gitdir', 'commondir', 'symlink'])(
+    '%s metadata outside the request scope is never opened or inspected',
+    async kind => {
+      const m = await machine();
+      // The real host can reach both registered roots; the request may reach only roots under its home.
+      m.projects.set('external', { folder: path.dirname(m.outside), commonDirectory: path.join(m.root, '.git') });
+      const pointer = await Bun.file(path.join(m.inside, '.git')).text();
+      const gitDirectory = pointer.trim().slice(8);
+      const externalMetadata = path.join(m.io.managedRoot, 'metadata');
+      await rename(gitDirectory, externalMetadata);
+      await Bun.write(path.join(externalMetadata, 'commondir'), `${m.root}/.git\n`);
+      // Keep Git's worktree-list record in scope; only the checkout's metadata attempts to leave it.
+      await mkdir(gitDirectory);
+      await Bun.write(path.join(gitDirectory, 'gitdir'), `${m.inside}/.git\n`);
+      if (kind === 'gitdir') await Bun.write(path.join(m.inside, '.git'), `gitdir: ${externalMetadata}\n`);
+      if (kind === 'commondir') {
+        await Bun.write(path.join(m.inside, '.git'), pointer);
+        await Bun.write(path.join(gitDirectory, 'commondir'), `${externalMetadata}\n`);
+      }
+      if (kind === 'symlink') {
+        await rm(path.join(m.inside, '.git'));
+        await symlink(externalMetadata, path.join(m.inside, '.git'));
+      }
+      m.repoPins.length = 0;
+      const answer = await m.run(m.admit({ project: 'alpha' }));
+      expect(answer.status).toBe(200);
+      expect(answer.json?.worktrees.map(row => row.path)).toEqual([m.root]);
+      expect(m.repoPins.filter(folder => folder.startsWith(externalMetadata))).toEqual([]);
+    },
+  );
+
+  test('reinspection repeats the metadata scope check before opening a newly redirected gitdir', async () => {
+    const m = await machine();
+    const externalMetadata = path.join(m.io.managedRoot, 'metadata');
+    const checkout = m.io.repoAccess.checkout;
+    let inspections = 0;
+    m.io.repoAccess.checkout = async (...args) => {
+      if (args[0] === m.inside && ++inspections === 2) {
+        const pointer = await Bun.file(path.join(m.inside, '.git')).text();
+        await rename(pointer.trim().slice(8), externalMetadata);
+        await Bun.write(path.join(externalMetadata, 'commondir'), `${m.root}/.git\n`);
+        await Bun.write(path.join(m.inside, '.git'), `gitdir: ${externalMetadata}\n`);
+      }
+      return await checkout(...args);
+    };
+    const answer = await m.run(m.admit({ commonDir: path.join(m.root, '.git') }));
+    expect(answer.status).toBe(200);
+    expect(inspections).toBe(2);
+    expect(m.repoPins.filter(folder => folder.startsWith(externalMetadata))).toEqual([]);
+    expect(answer.json?.worktrees.find(row => row.path === m.inside)?.live.status).toBeUndefined();
+  });
+
+  test('Move on an adopted scoped checkout asks for configure, then returns the existing offer and applies through Gate', async () => {
+    const m = await machine();
+    expect((await m.call('POST /v1/worktrees/adopt', { body: { path: m.inside } })).status).toBe(200);
+    const scoped = await m.run(m.admit({ project: 'alpha' }));
+    expect(scoped.json?.worktrees.find(row => row.path === m.inside)?.tracked).toBe('adopted');
+    expect(scoped.json?.worktrees.find(row => row.path === m.inside)?.move).toBeUndefined();
+    const query = { project: 'alpha', full: '1' };
+    expect(await m.run(m.admit(query))).toMatchObject({ status: 403, code: 'grant_step_up_required' });
+    m.prove();
+    const full = await m.run(m.admit(query));
+    const offer = full.json?.worktrees.find(row => row.path === m.inside)?.move;
+    expect(offer?.destination).toBeDefined();
+    expect(offer?.reviewedIdentity).toBeDefined();
+    expect(m.access.service.held(m.subject)).toBe(false);
+    const declared = descriptor(actions.routes!.find(candidate => candidate.path === '/v1/worktrees/move')!);
+    const call = request({
+      method: 'POST',
+      path: '/v1/worktrees/move',
+      device: phone.deviceId,
+      appSession: m.subject.appSession,
+    });
+    expect(m.gate.admit({ table: 'route', descriptor: declared, request: call, params: new Map() }).outcome).toBe(
+      'refused',
+    );
+    m.prove();
+    const admitted = m.gate.admit({ table: 'route', descriptor: declared, request: call, params: new Map() });
+    expect(admitted.outcome).toBe('admitted');
+    if (admitted.outcome !== 'admitted') return;
+    const context = {
+      request: {
+        ...call,
+        text: async () =>
+          JSON.stringify({
+            project: 'alpha',
+            worktreeId: offer!.worktreeId,
+            reviewedIdentity: offer!.reviewedIdentity,
+          }),
+      },
+      params: new Map(),
+      ...admitted.standing,
+    } as CallContext;
+    const moved = await runInCall({ actor: 'owner-viewer', standing: context }, () =>
+      m.built.routes['POST /v1/worktrees/move'](context),
+    );
+    expect(moved.status).toBe(200);
+    expect(JSON.parse(moved.body)).toEqual({ from: m.inside, to: offer!.destination });
+  });
+
   test.each(['project', 'moveProject', 'commonDir'])(
     '%s: use reads without a proof omit external and unreachable rows and their metadata',
     async selector => {

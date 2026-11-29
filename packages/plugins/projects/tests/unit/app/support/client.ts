@@ -17,6 +17,7 @@ export interface Call {
   readonly query: Readonly<Record<string, string>> | undefined;
   readonly body: unknown;
   readonly headers: Readonly<Record<string, string>> | undefined;
+  readonly quiet?: boolean;
 }
 
 export type Route = unknown | Error | ((call: Call) => unknown);
@@ -29,9 +30,17 @@ export const scripted = (routes: Readonly<Record<string, Route>>, calls: Call[] 
       readonly query?: Readonly<Record<string, string>>;
       readonly body?: unknown;
       readonly headers?: Readonly<Record<string, string>>;
+      readonly quiet?: boolean;
     },
   ): Promise<Answer> => {
-    const call: Call = { route, params: init?.params, query: init?.query, body: init?.body, headers: init?.headers };
+    const call: Call = {
+      route,
+      params: init?.params,
+      query: init?.query,
+      body: init?.body,
+      headers: init?.headers,
+      ...(init?.quiet === undefined ? {} : { quiet: init.quiet }),
+    };
     calls.push(call);
     if (!(route in routes)) throw new Error(`no route ${route}`);
     const answer = routes[route];
