@@ -266,8 +266,10 @@ for a fake home, never a real one) and is never used on the owner's machine.
 2. Resume one stopped ferret with the owner. It resumes its real conversation from the shared history pool (!A516). A ferret
    whose v4 conversation was never recorded still starts a NEW one, never a failed launch, and its history has
    `session.conversation_not_found`.
-3. Open one card with history and links. Show the owner every `REVIEW` row of `verify` (lane differences, fallback
-   callsigns, dropped titles) and let them decide.
+3. Only when Board is on (`fy board` answers; after conversion it is off, and `verify` then says "Board and Agenda are off in
+   5.0"): open one card with history and links. With Board off there is no card to open: the card and agenda counts from
+   `verify` are the check. Show the owner every `REVIEW` row of `verify` (lane differences, fallback callsigns, dropped
+   titles) and let them decide.
 4. `fy ask show <id>` for the answered ask the owner named: the answer is there. `fy login ls` lists every login by name, Codex ones included. Anything under "Needs sign-in:" is signed in again as in the Logins section above; name each `store: host` Codex login the converter moved until the owner has run `fy login signin <name>` for it. A `store: host` Claude login needs nothing and shows as shared with the terminal.
 5. Reload the app on one paired phone: it connects without pairing and unlocks with its passkey.
 6. `fy secret use --with <NAME> -- true` (owner's yes) for one secret by name. It must succeed; you never see the value.

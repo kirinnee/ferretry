@@ -406,6 +406,11 @@ async function installDefaults(sb: Sandbox): Promise<void> {
   await sb.fake('bun', [
     { match: 'src/cutover-lease.ts*', run: `exec ${quote(process.execPath)} "$@"` },
     { match: 'src/recovery-copy.ts*', run: `exec ${quote(process.execPath)} "$@"` },
+    // The real card check, run from this checkout (the sandbox copy has no node_modules to resolve the Board schema).
+    {
+      match: 'src/verify-cards.ts*',
+      run: `shift; exec ${quote(process.execPath)} ${quote(join(import.meta.dir, '../../src/verify-cards.ts'))} "$@"`,
+    },
     { match: '--version', run: `cat ${D}/bun.version` },
     { match: 'install --frozen-lockfile' },
     {

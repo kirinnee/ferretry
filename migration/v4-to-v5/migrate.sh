@@ -155,6 +155,8 @@ fy4() { orig_env "$(resolve "$(note_get ORIG_PATH)" fy)" "$@"; }
 # fy of v5: its PATH, no FY_URL (it talks to the v5 daemon); `pinned` adds the dummy address so nothing starts a daemon.
 v5_fy() { resolve "$(v5_path)" fy; }
 v5_fyd() { resolve "$(v5_path)" fyd; }
+# The SHA-256 of a file, first 12 hex digits (the id-list hashes verify prints; no value is ever hashed here).
+sha256_of() { { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -c1-12; }
 fy5() { fy_pin "$(v5_path)" - "$(v5_fy)" "$@"; }
 fy5_pinned() { fy_pin "$(v5_path)" "${PIN_URL}" "$(v5_fy)" "$@"; }
 fyd5_pinned() { fy_pin "$(v5_path)" "${PIN_URL}" "$(v5_fyd)" "$@"; }
@@ -1046,21 +1048,77 @@ verify)
     fi
   fi
 
-  # Board: ids exactly (FAIL), lanes shown to the owner (REVIEW).
-  for s in open closed dropped; do
-    if fy5 board --project all --state "${s}" --all --json >"${work}/board-${s}.raw" && jq -S '{truncated: (.nextCursor != null), cards: ([.cards[] | {id, laneId}] | sort_by(.id))}' "${work}/board-${s}.raw" >"${work}/board-${s}.json"; then
-      if [ "$(jq -c '[.cards[].id]' "${base}/board-${s}.json")" != "$(jq -c '[.cards[].id]' "${work}/board-${s}.json")" ] || [ "$(jq -r '.truncated' "${work}/board-${s}.json")" != false ]; then
-        row "board ${s}: task ids" FAIL "differ from the baseline (or the board is truncated)"
-      elif [ "$(jq -c '.cards' "${base}/board-${s}.json")" != "$(jq -c '.cards' "${work}/board-${s}.json")" ]; then
-        row "board ${s}: task ids" OK "$(jq '.cards | length' "${base}/board-${s}.json") tasks"
-        row "board ${s}: lanes" REVIEW "some tasks sit in another lane: show the owner, who decides"
-      else
-        row "board ${s}" OK "$(jq '.cards | length' "${base}/board-${s}.json") tasks, same lanes"
-      fi
-    else
-      row "board ${s}" FAIL "v5 'fy board --state ${s}' failed"
+  # Board and Agenda are OFF in 5.0 on purpose (`work` in config/plugins.yaml; owner rule 2026-11-22: they stay off until the loops
+  # redesign), so `fy board` answers exit 69 "turned off". That is not a failure, and nothing here may read the data through a surface
+  # that is off: the carried files are counted instead (the card ids against the v4 baseline, the agenda items against v4's files).
+  board_rc=0
+  fy5 board --project all --state open --all --json >/dev/null 2>&1 || board_rc=$?
+  if [ "${board_rc}" = 69 ]; then
+    : >"${work}/cards.v4"
+    for s in open closed dropped; do jq -r '.cards[].id' "${base}/board-${s}.json" >>"${work}/cards.v4" || fail "cannot read the baseline board (${s})"; done
+    sort -o "${work}/cards.v4" "${work}/cards.v4"
+    # Each carried card is read through the schema the Board itself reads with (a file that only has an id was not kept).
+    : >"${work}/cards.v5"
+    cards_bad=""
+    # Judged by the helper's EXIT STATUS (any nonzero, signals included): stderr is only the detail, so a silent exit 1 or a SIGKILL fails too.
+    cards_rc=0
+    (cd "${CONVERTER_DIR}" && bun src/verify-cards.ts "${H}/state/board/cards") >"${work}/cards.v5" 2>"${work}/cards.err" || cards_rc=$?
+    if [ "${cards_rc}" != 0 ]; then
+      cards_bad="$(head -n 1 "${work}/cards.err")"
+      [ -n "${cards_bad}" ] || cards_bad="the card check exited ${cards_rc} without saying why"
     fi
-  done
+    sort -o "${work}/cards.v5" "${work}/cards.v5"
+    cards_n="$(wc -l <"${work}/cards.v4" | tr -d ' ')"
+    if [ -n "${cards_bad}" ]; then
+      row "cards (Board is off in 5.0)" FAIL "a carried card cannot be read: ${cards_bad}"
+    elif cmp -s "${work}/cards.v4" "${work}/cards.v5"; then
+      cards_ok=1
+      row "cards (Board is off in 5.0)" OK "${cards_n} cards carried, same ids (id-list hash $(sha256_of "${work}/cards.v4"))"
+    else
+      row "cards (Board is off in 5.0)" FAIL "carried card ids differ from the baseline (${cards_n} in v4, $(wc -l <"${work}/cards.v5" | tr -d ' ') in v5)"
+    fi
+    # Agenda items, keyed by ferret and item id, from v4's own files: every one must be in the carried ledgers (v5 may add its own).
+    # v4 (and the converter) read a folder's agenda.json, and only when it has none its older name attention.json: never both.
+    : >"${work}/agenda.v4"
+    for d in "$(note_get B)"/state/sessions/* "$(note_get B)"/state/machine-agenda; do
+      f="${d}/agenda.json"
+      [ -e "${f}" ] || f="${d}/attention.json"
+      [ -e "${f}" ] || continue
+      jq -r --arg ferret "$(basename "$(dirname "${f}")")" '.entries[]? | "\($ferret)/\(.item.id // .id)"' "${f}" >>"${work}/agenda.v4" || fail "cannot read the v4 agenda ${f}"
+    done
+    sort -o "${work}/agenda.v4" "${work}/agenda.v4"
+    : >"${work}/agenda.v5"
+    for f in "${H}"/state/asks/ferrets/*/agenda.json; do
+      [ -e "${f}" ] || continue
+      jq -r --arg ferret "$(basename "$(dirname "${f}")")" '.entries[]? | "\($ferret)/\(.item.id // .id)"' "${f}" >>"${work}/agenda.v5" || fail "cannot read the carried agenda ${f}"
+    done
+    sort -o "${work}/agenda.v5" "${work}/agenda.v5"
+    agenda_n="$(wc -l <"${work}/agenda.v4" | tr -d ' ')"
+    if [ -z "$(comm -23 "${work}/agenda.v4" "${work}/agenda.v5")" ]; then
+      agenda_ok=1
+      row "agenda items (Agenda is off in 5.0)" OK "${agenda_n} items carried (id-list hash $(sha256_of "${work}/agenda.v4"))"
+    else
+      row "agenda items (Agenda is off in 5.0)" FAIL "$(comm -23 "${work}/agenda.v4" "${work}/agenda.v5" | wc -l | tr -d ' ') of ${agenda_n} v4 agenda items are not in the carried ledgers"
+    fi
+    [ "${cards_ok:-0}" = 1 ] && [ "${agenda_ok:-0}" = 1 ] &&
+      board_note="Your ${cards_n} cards and ${agenda_n} agenda items were kept. Board and Agenda are off in 5.0 for now; open questions from ferrets appear under Waiting on you."
+  else
+    # Board: ids exactly (FAIL), lanes shown to the owner (REVIEW).
+    for s in open closed dropped; do
+      if fy5 board --project all --state "${s}" --all --json >"${work}/board-${s}.raw" && jq -S '{truncated: (.nextCursor != null), cards: ([.cards[] | {id, laneId}] | sort_by(.id))}' "${work}/board-${s}.raw" >"${work}/board-${s}.json"; then
+        if [ "$(jq -c '[.cards[].id]' "${base}/board-${s}.json")" != "$(jq -c '[.cards[].id]' "${work}/board-${s}.json")" ] || [ "$(jq -r '.truncated' "${work}/board-${s}.json")" != false ]; then
+          row "board ${s}: task ids" FAIL "differ from the baseline (or the board is truncated)"
+        elif [ "$(jq -c '.cards' "${base}/board-${s}.json")" != "$(jq -c '.cards' "${work}/board-${s}.json")" ]; then
+          row "board ${s}: task ids" OK "$(jq '.cards | length' "${base}/board-${s}.json") tasks"
+          row "board ${s}: lanes" REVIEW "some tasks sit in another lane: show the owner, who decides"
+        else
+          row "board ${s}" OK "$(jq '.cards | length' "${base}/board-${s}.json") tasks, same lanes"
+        fi
+      else
+        row "board ${s}" FAIL "v5 'fy board --state ${s}' failed"
+      fi
+    done
+  fi
 
   # Logins by name and secrets by NAME (never a value).
   : >"${work}/logins.raw"
@@ -1125,13 +1183,17 @@ verify)
     printf 'CHECK\tRESULT\tDETAIL\n'
     cat "${rows}"
   } | awk -F'\t' '{printf "%-34s %-8s %s\n", $1, $2, $3}'
+  [ -z "${board_note:-}" ] || say "📝 ${board_note}"
   grep -q $'\tREVIEW\t' "${rows}" && say "⚠️ REVIEW rows are not failures: show them to the owner, who decides."
   # A ferret whose restart is blocked on a login runs on in its v4 harness: the one thing to do is said on its own line.
   [ -z "${signins:-}" ] || say "🔑 Some running ferrets are still on v4 until a login is signed in: ${signins}. Nothing was stopped; v5 restarts each by itself (within about 2 minutes) once its login is signed in."
   [ "${bad}" = 0 ] || fail "verify found a difference (FAIL rows above): stop, tell the owner, offer the rollback"
   mark verified
   left_behind "$(note_get B)"
-  say "✅ verify: no FAIL row. By eye, with the owner: message one running ferret, resume one stopped ferret, open one task with history, reload the app on a phone"
+  # Opening a card needs Board: with it off (fy board exited 69) there is no card to open, so the check is not asked for.
+  open_card="open one task with history, "
+  [ "${board_rc}" != 69 ] || open_card=""
+  say "✅ verify: no FAIL row. By eye, with the owner: message one running ferret, resume one stopped ferret, ${open_card}reload the app on a phone"
   ;;
 
 # ================================================================ rollback

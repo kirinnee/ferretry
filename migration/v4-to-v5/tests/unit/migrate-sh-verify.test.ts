@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { carriedCardIds, run } from '../../src/verify-cards.ts';
 import { advance, baselineArgs, makeSandbox, type Sandbox } from './migrate-harness.ts';
 
 setDefaultTimeout(60_000);
@@ -82,6 +85,12 @@ describe('verify: compares each field with its own v5 destination', () => {
 
   test('R2.2: callsign is compared with the v5 name and title with the v5 title (a title is NOT a callsign)', async () => {
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(0);
     expect(result.out).toMatch(/callsigns .* OK/);
     expect(result.out).toMatch(/titles .* OK/);
@@ -93,6 +102,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { id: 'f2', name: 'f2', title: 'Child task', parent: 'f1' },
     ]);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(0);
     expect(result.out).toMatch(/callsigns .* REVIEW/);
   });
@@ -103,6 +118,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { id: 'f2', name: 'bob', title: 'Child task', parent: 'f1' },
     ]);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/callsigns .* FAIL/);
   });
@@ -113,6 +134,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { id: 'f2', name: 'bob', title: 'Child task' },
     ]);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/parents .* FAIL/);
     expect(result.out).toMatch(/titles .* REVIEW/);
@@ -129,6 +156,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { match: 'doctor', code: 7 },
     ]);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     for (const row of ['ferrets', 'board open', 'secret names', 'asks', 'fy doctor'])
       expect(result.out).toMatch(new RegExp(`${row}.* FAIL`));
@@ -159,6 +192,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { match: 'doctor' },
     ]);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/panes .* FAIL/);
     expect(result.out).toMatch(/logins .* FAIL/);
@@ -199,6 +238,12 @@ describe('verify: compares each field with its own v5 destination', () => {
     await panesNow('fy-f1 %7');
     await history('session.created', 'session.stopped', 'session.resumed', 'session.restarted');
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(0);
     expect(result.out).toMatch(/panes +OK +0 baseline panes still present, 1 restarted by v5 in a new pane/);
   });
@@ -207,6 +252,12 @@ describe('verify: compares each field with its own v5 destination', () => {
     await panesNow('fy-f1 %7');
     await history('session.created');
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/panes +FAIL +1 baseline panes missing/);
   });
@@ -215,6 +266,12 @@ describe('verify: compares each field with its own v5 destination', () => {
     // A failed restart leaves the ferret stopped in v5; its old pane surviving proves nothing.
     await history('session.restarted', 'session.restart_gave_up');
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/panes +FAIL +v5 could not restart: f1 .*session.restart_gave_up/);
   });
@@ -223,6 +280,12 @@ describe('verify: compares each field with its own v5 destination', () => {
     await panesNow('fy-f1 %8');
     await history('session.restart_gave_up', 'session.resumed', 'session.restarted');
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(0);
     expect(result.out).toMatch(/panes +OK .*1 restarted by v5/);
   });
@@ -239,6 +302,12 @@ describe('verify: compares each field with its own v5 destination', () => {
     );
     await history('session.created', 'session.restart_blocked');
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(0);
     expect(result.out).toMatch(
       /panes +REVIEW +1 baseline panes still present \(1 not restarted yet: f1 \(still on v4 until codex-main is signed in\)\), 0 restarted by v5 in a new pane\. Sign each in \(fy login signin codex-main\)/,
@@ -268,6 +337,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { type: 'session.exited', data: { status: 'stopped', pane: 'dead', exitCode: 0, signal: null } },
     );
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(0);
     expect(result.out).toMatch(/panes +REVIEW +.*f1 exited cleanly after v5 restarted it .*the work is done/);
     expect(result.out).not.toMatch(/panes +FAIL/);
@@ -315,6 +390,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { type: 'session.restarted' },
     );
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/panes +FAIL +1 baseline panes missing/);
   });
@@ -377,6 +458,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { type: 'session.exited', data: { status: 'stopped', pane: 'dead', exitCode: 0, signal: null } },
     );
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(0);
     expect(result.out).toMatch(/panes +REVIEW +.*f1 exited cleanly after v5 restarted it .*the work is done/);
     expect(result.out).not.toMatch(/panes +OK/);
@@ -389,6 +476,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { type: 'session.exited', data: { status: 'failed', pane: 'dead', exitCode: 7, signal: null } },
     );
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/panes +FAIL +1 baseline panes missing/);
   });
@@ -397,6 +490,12 @@ describe('verify: compares each field with its own v5 destination', () => {
     await privateDeadPane(0, true);
     await history('session.created', 'session.restarted');
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/panes +FAIL +1 baseline panes missing/);
   });
@@ -410,6 +509,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { type: 'session.exited', data: { status: 'stopped', pane: 'dead', exitCode: 0, signal: null } },
     );
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(0);
     expect(result.out).toMatch(/panes +REVIEW +.*f1 exited cleanly after v5 restarted it/);
     expect(result.out).not.toMatch(/panes +FAIL/);
@@ -442,6 +547,12 @@ describe('verify: compares each field with its own v5 destination', () => {
       { match: '*window_activity*', out: '%1 1' },
     ]);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/panes +FAIL +tmux could not be read/);
   });
@@ -450,6 +561,12 @@ describe('verify: compares each field with its own v5 destination', () => {
     await panesNow('fy-f1 %8');
     await history('session.restart_blocked', 'session.resumed', 'session.restarted');
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(0);
     expect(result.out).toMatch(/panes +OK .*1 restarted by v5/);
   });
@@ -464,6 +581,12 @@ describe('verify: compares each field with its own v5 destination', () => {
     ]);
     await sb.state('board-open.json', '{"cards":[],"nextCursor":null}');
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.out).toMatch(/asks .* REVIEW .*v5 lists 2, the owner counted 0/);
   });
 });
@@ -529,6 +652,12 @@ describe('verify: the Claude connector (Claude stays signed in)', () => {
     await toStart();
     await inEffect(true, [grant('cg_a', false), grant('cg_b', true)]);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code, result.all).toBe(0);
     expect(result.out).toMatch(/claude connector .* OK .*1 live grants/);
   });
@@ -538,6 +667,12 @@ describe('verify: the Claude connector (Claude stays signed in)', () => {
     await toStart();
     await inEffect(true, [grant('cg_b', true)]);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/claude connector .* FAIL .*1 in v4, 0 in v5/);
   });
@@ -547,6 +682,12 @@ describe('verify: the Claude connector (Claude stays signed in)', () => {
     await toStart();
     await inEffect(false, [grant('cg_a', false)], false);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.code, result.all).toBe(0);
     expect(result.out).toMatch(/claude connector .* REVIEW .*on=true in v4, on=false in v5/);
   });
@@ -558,6 +699,12 @@ describe('verify: the Claude connector (Claude stays signed in)', () => {
     await put('config/connector.yaml', 'enabled: true\npublicUrl: https://c.example\n');
     await inEffect(false, [grant('cg_a', false)], true);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.out).toMatch(/claude connector .* REVIEW .*on=true in v4, on=false in v5/);
     expect(result.out).not.toMatch(/claude connector .* OK/);
   });
@@ -576,12 +723,24 @@ describe('verify: the Claude connector (Claude stays signed in)', () => {
       { match: '*', code: 0 },
     ]);
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.out).toMatch(/claude connector .* FAIL .*fy connector --json/);
   });
 
   test('a home with no connector at all verifies as 0 grants, off, as in v4', async () => {
     await toStart();
     const result = await sb.run('verify');
+    console.log(
+      result.all
+        .split('\n')
+        .filter(l => /FAIL|REVIEW/.test(l))
+        .join('\n'),
+    );
     expect(result.out).toMatch(/claude connector .* OK .*on=false, 0 live grants/);
   });
 
@@ -592,5 +751,261 @@ describe('verify: the Claude connector (Claude stays signed in)', () => {
     expect(result.err).toContain('state/connector/connector.json');
     expect(result.err).toContain('restore it from your v4 backup');
     expect(result.err).toContain('mv state/connector/connector.json state/connector/connector.json.damaged');
+  });
+});
+
+/** A card the Board can read (the schema the converter writes with). */
+const card = (id: string) => ({
+  format: 1,
+  id,
+  machineId: 'm1',
+  projectId: '00000000-0000-4000-8000-000000000001',
+  laneId: 'backlog',
+  kind: 'chore',
+  title: 'T',
+  summary: '',
+  ask: { text: 'x', source: 's' },
+  clarifications: [],
+  premise: '',
+  context: '',
+  terms: [],
+  brief: '',
+  owner: 'f1',
+  assignee: null,
+  parent: null,
+  dependsOn: [],
+  blocked: null,
+  dropped: null,
+  workflow: 'quick',
+  links: { prs: [], branch: null, commits: [], docs: [] },
+  files: [],
+  order: null,
+  createdAt: '2026-11-01T00:00:00.000Z',
+  createdBy: { kind: 'owner' },
+  history: [{ seq: 1, type: 'created', at: '2026-11-01T00:00:00.000Z', actor: { kind: 'owner' }, laneId: 'backlog' }],
+});
+
+describe('verify: Board and Agenda are off in 5.0 (fy board exits 69), so the carried data is counted', () => {
+  let sb: Sandbox;
+  beforeEach(async () => {
+    sb = await makeSandbox();
+    await advance(sb, 'start');
+  });
+  afterEach(async () => {
+    await sb.cleanup();
+  });
+
+  /** v5 with Board and Agenda off: every read answers as usual except `fy board`, which exits 69. */
+  const boardOff = () =>
+    sb.fake('fy', [
+      { match: 'ps -a --json', run: 'cat "$D/ps.v5.json"' },
+      { match: 'board *', code: 69 },
+      { match: 'secret ls --json', out: '{"health":"ready","secrets":[{"name":"API_KEY"}]}' },
+      { match: 'connector --json', run: 'cat "$D/connector.v5.json"' },
+      { match: 'ask', out: 'no asks are waiting' },
+      { match: 'doctor' },
+    ]);
+
+  /** The v4 backup the notes record, where v4's own agenda files sit. */
+  const backup = async (): Promise<string> => /^B=(.*)$/mu.exec(await sb.notesText())?.[1] ?? '';
+
+  const carry = async (options: {
+    cards: readonly string[];
+    v4Items: readonly string[];
+    v5Items: readonly string[];
+    /** The v4 file name each folder keeps its ledger under (`attention.json` before the agenda rename). */
+    v4Name?: string;
+    /** The v4 folder holding the ledger: a ferret's session, or the machine agenda. */
+    v4Dir?: readonly string[];
+    /** What each carried card file holds: a real card by default. */
+    cardBody?: (id: string) => unknown;
+  }) => {
+    const b = await backup();
+    const ledger = (ids: readonly string[]) => JSON.stringify({ entries: ids.map(id => ({ item: { id } })) });
+    await mkdir(join(sb.v4home, 'state', 'board', 'cards'), { recursive: true });
+    for (const id of options.cards)
+      await writeFile(
+        join(sb.v4home, 'state', 'board', 'cards', `${id}.json`),
+        JSON.stringify((options.cardBody ?? card)(id)),
+      );
+    const dir = join(b, ...(options.v4Dir ?? ['state', 'sessions', 'f1']));
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, options.v4Name ?? 'agenda.json'), ledger(options.v4Items));
+    await mkdir(join(sb.v4home, 'state', 'asks', 'ferrets', 'f1'), { recursive: true });
+    await writeFile(join(sb.v4home, 'state', 'asks', 'ferrets', 'f1', 'agenda.json'), ledger(options.v5Items));
+  };
+
+  test('exit 69 from fy board is not a FAIL: the carried cards and agenda items are counted and the owner is told plainly', async () => {
+    await boardOff();
+    await carry({ cards: ['C1'], v4Items: ['A1', 'A2'], v5Items: ['A1', 'A2', 'A9'] });
+    const result = await sb.run('verify');
+    expect(result.code, result.all).toBe(0);
+    expect(result.out).toMatch(
+      /cards \(Board is off in 5\.0\)\s+OK\s+1 cards carried, same ids \(id-list hash [0-9a-f]{12}\)/,
+    );
+    expect(result.out).toMatch(/agenda items \(Agenda is off in 5\.0\)\s+OK\s+2 items carried/);
+    expect(result.out).toContain(
+      'Your 1 cards and 2 agenda items were kept. Board and Agenda are off in 5.0 for now; open questions from ferrets appear under Waiting on you.',
+    );
+    expect(result.out).not.toMatch(/board open .* FAIL/);
+  });
+
+  test('a card or an agenda item that did not arrive is still a FAIL', async () => {
+    await boardOff();
+    await carry({ cards: [], v4Items: ['A1', 'A2'], v5Items: ['A1'] });
+    const result = await sb.run('verify');
+    expect(result.code).toBe(1);
+    expect(result.out).toMatch(/cards \(Board is off in 5\.0\)\s+FAIL/);
+    expect(result.out).toMatch(/agenda items \(Agenda is off in 5\.0\)\s+FAIL\s+1 of 2/);
+  });
+
+  test('the closing by-eye list does not ask to open a card when Board is off', async () => {
+    await boardOff();
+    await carry({ cards: ['C1'], v4Items: ['A1'], v5Items: ['A1'] });
+    const off = await sb.run('verify');
+    expect(off.out).toContain('resume one stopped ferret, reload the app on a phone');
+    expect(off.out).not.toContain('open one task');
+  });
+
+  test('MUST 1: a v4 ledger still named attention.json is read, so an item missing from the carried ledgers is a FAIL and a carried one is counted', async () => {
+    await boardOff();
+    await carry({ cards: ['C1'], v4Items: ['A1', 'A2'], v5Items: ['A1', 'A2'], v4Name: 'attention.json' });
+    const kept = await sb.run('verify');
+    expect(kept.code, kept.all).toBe(0);
+    expect(kept.out).toMatch(/agenda items \(Agenda is off in 5\.0\)\s+OK\s+2 items carried/);
+    await carry({ cards: ['C1'], v4Items: ['A1', 'A2'], v5Items: ['A1'], v4Name: 'attention.json' });
+    const lost = await sb.run('verify');
+    expect(lost.code).toBe(1);
+    expect(lost.out).toMatch(/agenda items \(Agenda is off in 5\.0\)\s+FAIL\s+1 of 2/);
+  });
+
+  test('MUST 1: the machine agenda falls back to attention.json too, and agenda.json wins when a folder has both', async () => {
+    await boardOff();
+    await carry({
+      cards: ['C1'],
+      v4Items: ['M1'],
+      v5Items: [],
+      v4Name: 'attention.json',
+      v4Dir: ['state', 'machine-agenda'],
+    });
+    const lost = await sb.run('verify');
+    expect(lost.code).toBe(1);
+    expect(lost.out).toMatch(/agenda items \(Agenda is off in 5\.0\)\s+FAIL\s+1 of 1/);
+  });
+
+  test('MUST 1: with both names in one folder only agenda.json counts (v4 and the converter never read both)', async () => {
+    await boardOff();
+    await carry({ cards: ['C1'], v4Items: ['A1'], v5Items: ['A1'] });
+    await writeFile(
+      join(await backup(), 'state', 'sessions', 'f1', 'attention.json'),
+      JSON.stringify({ entries: [{ item: { id: 'STALE' } }] }),
+    );
+    const both = await sb.run('verify');
+    expect(both.code, both.all).toBe(0);
+    expect(both.out).toMatch(/agenda items \(Agenda is off in 5\.0\)\s+OK\s+1 items carried/);
+  });
+
+  test('MUST 2: a carried card that is only {"id": ...} is a FAIL naming the file, never "kept"', async () => {
+    await boardOff();
+    await carry({ cards: ['C1'], v4Items: ['A1'], v5Items: ['A1'], cardBody: id => ({ id }) });
+    const result = await sb.run('verify');
+    expect(result.code).toBe(1);
+    expect(result.out).toMatch(
+      /cards \(Board is off in 5\.0\)\s+FAIL\s+a carried card cannot be read: C1.json is not a task/,
+    );
+    expect(result.out).not.toContain('were kept');
+  });
+
+  describe('MUST (r2): the card check is judged by its EXIT STATUS, never by whether it wrote to stderr', () => {
+    /** Board off, a ZERO-card baseline, one invalid carried C1.json, and a card check that ends as `ending` says. */
+    const brokenHelper = async (ending: string) => {
+      await boardOff();
+      const base = join(dirname(sb.notes), `v4-baseline-${/^STAMP=(.*)$/mu.exec(await sb.notesText())?.[1] ?? ''}`);
+      for (const s of ['open', 'closed', 'dropped']) await writeFile(join(base, `board-${s}.json`), '{"cards":[]}');
+      await carry({ cards: ['C1'], v4Items: [], v5Items: [], cardBody: id => ({ id }) });
+      await sb.fake('bun', [
+        { match: 'src/verify-cards.ts*', run: ending },
+        { match: '--version', run: `cat "$D/bun.version"` },
+      ]);
+      return sb.run('verify');
+    };
+    const refused = (result: { code: number; out: string }, notes: string) => {
+      expect(result.code).toBe(1);
+      expect(result.out).toMatch(/cards \(Board is off in 5\.0\)\s+FAIL\s+a carried card cannot be read/);
+      expect(result.out).not.toContain('were kept');
+      expect(notes).not.toContain('# verified');
+    };
+
+    test('a SILENT exit 1 (no stderr) is a FAIL, not "0 cards were kept"', async () => {
+      const result = await brokenHelper('exit 1');
+      refused(result, await sb.notesText());
+      expect(result.out).toContain('exited 1');
+    });
+
+    test('a SIGKILL (exit 137) is a FAIL', async () => {
+      const result = await brokenHelper('kill -9 $$');
+      refused(result, await sb.notesText());
+      expect(result.out).toContain('exited 137');
+    });
+
+    test('any nonzero exit with an empty stderr is a FAIL (here exit 3)', async () => {
+      const result = await brokenHelper('exit 3');
+      refused(result, await sb.notesText());
+      expect(result.out).toContain('exited 3');
+    });
+
+    test('a nonzero exit WITH a stderr line still shows that line as the detail', async () => {
+      const result = await brokenHelper('echo "C1.json is not a task" >&2; exit 1');
+      refused(result, await sb.notesText());
+      expect(result.out).toContain('C1.json is not a task');
+    });
+  });
+});
+
+describe('carriedCardIds: the carried cards, read through the Board schema', () => {
+  test('the command prints the ids, and names the first problem on stderr with exit 1', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'verify-cards-'));
+    await writeFile(join(dir, 'C1.json'), JSON.stringify(card('C1')));
+    expect(await run([dir])).toEqual({ out: 'C1\n', err: '', code: 0 });
+    await writeFile(join(dir, 'C2.json'), '{}');
+    expect((await run([dir])).code).toBe(1);
+    expect((await run([dir])).err).toContain('C2.json is not a task');
+    expect((await run([])).err).toContain('usage');
+    expect((await run([join(dir, 'C1.json')])).code).toBe(1);
+    await rm(dir, { recursive: true });
+  });
+
+  const folder = async (files: Record<string, unknown>): Promise<string> => {
+    const dir = await mkdtemp(join(tmpdir(), 'verify-cards-'));
+    for (const [name, body] of Object.entries(files)) await writeFile(join(dir, name), JSON.stringify(body));
+    return dir;
+  };
+
+  test('lists the ids sorted, ignores other files, and a missing folder holds no cards', async () => {
+    const dir = await folder({ 'C2.json': card('C2'), 'C1.json': card('C1'), 'note.txt': 'x' });
+    expect(await carriedCardIds(dir)).toEqual(['C1', 'C2']);
+    expect(await carriedCardIds(join(dir, 'nowhere'))).toEqual([]);
+    await rm(dir, { recursive: true });
+  });
+
+  test('an unreadable folder, an invalid card, and a card filed under another id all throw', async () => {
+    const file = await folder({ 'x.json': {} });
+    await expect(carriedCardIds(join(file, 'x.json'))).rejects.toThrow();
+    await expect(carriedCardIds(file)).rejects.toThrow(/x\.json is not a task the Board can read/);
+    const both = await folder({ 'C1.json': { ...card('C1'), history: [] } });
+    await expect(carriedCardIds(both)).rejects.toThrow(/C1.json is not a task the Board can read \(history/);
+    const filed = await folder({ 'C9.json': card('C1') });
+    await expect(carriedCardIds(filed)).rejects.toThrow('C9.json holds task C1, filed under another id');
+    for (const d of [file, both, filed]) await rm(d, { recursive: true });
+  });
+
+  test('cheap add (r2): a card file that is not JSON is named in the error', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'verify-cards-'));
+    await writeFile(join(dir, 'C7.json'), '{"id": ');
+    await expect(carriedCardIds(dir)).rejects.toThrow(/^C7\.json is not valid JSON/);
+    const result = await run([dir]);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('C7.json is not valid JSON');
+    await rm(dir, { recursive: true });
   });
 });
