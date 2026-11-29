@@ -288,7 +288,7 @@ export function asksPort(
     | 'raisedObligations'
     | 'cardAsk'
   > &
-    Partial<Pick<AgendaService, 'missing'>>,
+    Partial<Pick<AgendaService, 'missing' | 'ownerAnswerBarrier'>>,
   boards: AskBoards,
   sources: (key: SourceKey) => AskSourceSpec | 'unavailable',
   tell?: NonNullable<AsksApi['tell']>,
@@ -377,9 +377,10 @@ export function asksPort(
     return out;
   };
   return {
+    ...(agenda.ownerAnswerBarrier === undefined ? {} : { ownerAnswerBarrier: agenda.ownerAnswerBarrier.bind(agenda) }),
     snapshots: async (filter = {}) => {
       if (filter.ferret !== undefined) {
-        const listed = await agenda.list(filter.ferret);
+        const listed = await agenda.list(filter.ferret, filter.complete === true ? PORT_ACTOR : undefined);
         if (!listed.ok) {
           if (listed.error.code === 'not-found' && (await agenda.missing?.(filter.ferret)) === true)
             throw new AskOwnerActionError('owner-removed', listed.error.message);

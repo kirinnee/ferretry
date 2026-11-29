@@ -349,6 +349,8 @@ export interface AsksApi {
     filter: { readonly source: SourceKey; readonly entry?: EntryId },
     since?: string,
   ): Promise<readonly AskAnswer[]>;
+  /** Reserve a durable owner-order barrier. Legacy ports may omit it; then undated decisions must stay held. */
+  ownerAnswerBarrier?(): Promise<number>;
   /**
    * Closes an ask. For a card ask CARRIED on an agenda item, `entry` names the one gate entry to withdraw: only that
    * carried ask goes, and the carrier and its other carried asks stay. Without it every carried ask is withdrawn.
@@ -360,7 +362,7 @@ export interface AsksApi {
    * All boards, or one board (including an empty one); open and parked items are complete.
    * A filtered read throws AskOwnerActionError('owner-removed') only after authoritative registry removal.
    * Other failures and missing snapshots carry no proof of removal.
-   * `complete` refuses a partial all-board read and includes retained boards of authoritatively removed owners.
+   * `complete` refuses partial reads and includes retained boards of authoritatively removed owners, also when filtered.
    */
   snapshots(filter?: { readonly ferret?: string; readonly complete?: boolean }): Promise<readonly AgendaSnapshot[]>;
   /** Apply a machine-board owner verb with the owner as actor. Ferret-board answers still use Asks' own route. */

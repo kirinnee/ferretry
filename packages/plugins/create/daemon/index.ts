@@ -43,7 +43,7 @@ export default implementDaemon(manifest, {
       secrets: kernel.secrets,
       fetch: kernel.fetch,
       config,
-      ledger: new SpendLedger(kernel.state, now),
+      ledger: new SpendLedger(kernel.state),
       asks: needs.asks,
       now,
       deliver,

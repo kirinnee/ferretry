@@ -11,6 +11,7 @@ import {
   parseAgendaLedger,
 } from '../../../daemon/lib/agenda/state-machine.ts';
 import type { AgendaLedgerRepository } from '../../../daemon/lib/agenda/service.ts';
+import { agendaService } from './routes/support.ts';
 
 const at = '2026-11-28T00:00:00.000Z';
 
@@ -54,6 +55,9 @@ test('owner order reserves durable machine ids across concurrent answers, restar
 test('a failed durable reservation and an exhausted counter cannot assign an order', async () => {
   const refusal = { ok: false as const, error: { code: 'corrupt' as const, message: 'cannot commit' } };
   expect(await nextOwnerAnswerSequence({ read: async () => null, transact: async () => refusal }, at)).toEqual(refusal);
+  await expect(
+    agendaService({ read: async () => null, transact: async () => refusal }).ownerAnswerBarrier(),
+  ).rejects.toThrow('cannot commit');
   await expect(
     nextOwnerAnswerSequence(
       {

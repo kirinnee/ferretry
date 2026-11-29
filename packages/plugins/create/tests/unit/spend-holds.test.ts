@@ -1,7 +1,11 @@
 import { expect, test } from 'bun:test';
-import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import { EntryIdSchema } from '@ferretry/core-asks/contract';
+import { MemoryStateFolder, testHost } from '@ferretry/kernel/testing';
+import { AskOwnerActionError, EntryIdSchema } from '@ferretry/core-asks/contract';
+import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { SPEND_DECISIONS, type SpendDecision } from '../../contract/index.ts';
+import daemon from '../../daemon/index.ts';
+import manifest from '../../manifest.ts';
 import { requestStem, standingOf } from '../../daemon/lib/spend-holds.ts';
 import { recoveryAnswer } from '../../daemon/lib/spend-recovery.ts';
 import { SpendLedger } from '../../daemon/lib/spend.ts';
@@ -37,17 +41,16 @@ test('daemon order remains authoritative through wall-clock rollback and duplica
   expect(standingOf([approval, decision({ answeredAt: at, answerSequence: 3 })], ferret, request).held).toBe(true);
 });
 
-test('undated cancellation persists its learning barrier and only a later owner answer can clear it after restart', async () => {
+test('undated cancellation persists its durable barrier; clock rollback never makes an older approval later', async () => {
   const folder = new MemoryStateFolder();
-  const before = new Date().toISOString();
-  const ledger = () => new SpendLedger(folder.port([SPEND_DECISIONS]), () => new Date(before));
-  await ledger().remember(decision({}));
+  const ledger = () => new SpendLedger(folder.port([SPEND_DECISIONS]));
+  await ledger().remember(decision({ answerSequence: 2 }));
   const records = (await folder.port([SPEND_DECISIONS]).records(SPEND_DECISIONS)).records;
-  expect(records[0]?.learnedAt).toBeDefined();
-  expect(records[0]!.learnedAt! >= before).toBe(true);
-  await ledger().remember(decision({ decision: 'approved', answeredAt: at }));
+  expect(records[0]?.answerSequence).toBe(2);
+  expect(records[0]?.learnedAt).toBeUndefined();
+  await ledger().remember(decision({ decision: 'approved', answeredAt: later, answerSequence: 1 }));
   expect((await ledger().standing(ferret, request)).held).toBe(true);
-  await ledger().remember(decision({ decision: 'approved', answeredAt: new Date(Date.now() + 1_000).toISOString() }));
+  await ledger().remember(decision({ decision: 'approved', answeredAt: at, answerSequence: 3 }));
   expect((await ledger().standing(ferret, request)).held).toBe(false);
 });
 
@@ -58,6 +61,13 @@ test('a completely undated legacy decline cannot be cleared by an unverifiable a
   expect(standingOf([decision({ answeredAt: at }), decision({ decision: 'approved' })], ferret, request).held).toBe(
     true,
   );
+  expect(
+    standingOf(
+      [decision({ learnedAt: at }), decision({ decision: 'approved', answeredAt: later, answerSequence: 9 })],
+      ferret,
+      request,
+    ).held,
+  ).toBe(true);
 });
 
 test('missing and unreadable recovery snapshots supply no invented owner time or order', async () => {
@@ -68,5 +78,68 @@ test('missing and unreadable recovery snapshots supply no invented owner time or
     [{ sessionId: 'lead', parseErrors: 0, resolved: [] }],
   ]) {
     expect(await recoveryAnswer({ snapshots: async () => boards } as never, record)).toEqual({});
+  }
+});
+
+test('missing recovery metadata reserves durable order, including confirmed removed owners; transient failures stay unavailable', async () => {
+  const record = decision({ recovery: { ask: { ferret: 'lead', id: 'A2' as never } } });
+  let order = 10;
+  const asks = {
+    snapshots: async (filter: unknown) => {
+      expect(filter).toEqual({ ferret: 'lead', complete: true });
+      return [];
+    },
+    ownerAnswerBarrier: async () => ++order,
+  };
+  expect(await recoveryAnswer(asks as never, record)).toEqual({ answerSequence: 11 });
+  const removed = {
+    ...asks,
+    snapshots: async () => {
+      throw new AskOwnerActionError('owner-removed', 'removed');
+    },
+  };
+  expect(await recoveryAnswer(removed as never, record)).toEqual({ answerSequence: 12 });
+  const unavailable = {
+    ...asks,
+    snapshots: async () => {
+      throw new Error('offline');
+    },
+  };
+  await expect(recoveryAnswer(unavailable as never, record)).rejects.toThrow('offline');
+  expect(order).toBe(12);
+  const refused = {
+    ...asks,
+    ownerAnswerBarrier: async () => {
+      throw new Error('cannot reserve');
+    },
+  };
+  await expect(recoveryAnswer(refused as never, record)).rejects.toThrow('cannot reserve');
+});
+
+test('ending a ferret lifts an unverifiable legacy cancellation durably; siblings and live ferrets stay held', async () => {
+  for (const end of [{ state: 'stopped' as const }, { gone: true as const }]) {
+    const host = await testHost({
+      plugins: [daemon],
+      fakes: { asks: new FakeAsks(), ferrets: {} },
+      fetch: async () => {
+        throw new Error('no provider calls');
+      },
+    });
+    const ledger = new SpendLedger(host.state('create').port(manifest.data.state));
+    await ledger.remember(decision({ learnedAt: at }));
+    await ledger.remember(
+      decision({ ferret: 'sibling', entry: EntryIdSchema.parse(`${requestStem('sibling', request)}0-1200000`) }),
+    );
+    host.emit(FerretsChanged, { ferret, generation: 1, state: 'working' });
+    await host.settle();
+    expect((await ledger.standing(ferret, request)).held).toBe(true);
+    host.emit(FerretsChanged, { ferret, generation: 2, ...end });
+    await host.settle();
+    const restarted = await host.restart();
+    expect(
+      (await new SpendLedger(restarted.state('create').port(manifest.data.state)).standing(ferret, request)).held,
+    ).toBe(false);
+    expect((await ledger.standing('sibling', request)).held).toBe(true);
+    await restarted.stop();
   }
 });

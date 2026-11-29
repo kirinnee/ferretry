@@ -52,10 +52,7 @@ export interface SpendFacts {
 }
 
 export class SpendLedger {
-  constructor(
-    private readonly state: StatePort,
-    private readonly now?: () => Date,
-  ) {}
+  constructor(private readonly state: StatePort) {}
 
   async facts(day: string, request: string, ferret?: string): Promise<SpendFacts> {
     // A tail forgets old spends and makes their approvals reusable. Read every record, including after a restart.
@@ -82,12 +79,7 @@ export class SpendLedger {
   }
 
   async remember(decision: SpendDecision): Promise<void> {
-    await this.state.append(SPEND_DECISIONS, {
-      ...decision,
-      ...(decision.decision === 'declined' && decision.answeredAt === undefined && decision.learnedAt === undefined
-        ? { learnedAt: this.now?.().toISOString() }
-        : {}),
-    });
+    await this.state.append(SPEND_DECISIONS, decision);
   }
 
   /** Where one ferret's request stands: held by a rejection, or asked and not yet answered. Read from the journal. */
@@ -152,7 +144,10 @@ export type Approval =
 export type ClosedWhy = CloseReason | 'gone' | 'unknown';
 
 /** What this plugin asks of Asks. */
-export type SpendAsks = Pick<AsksApi, 'raise' | 'answers' | 'get' | 'snapshots' | 'standing' | 'close'>;
+export type SpendAsks = Pick<
+  AsksApi,
+  'raise' | 'answers' | 'get' | 'snapshots' | 'standing' | 'close' | 'ownerAnswerBarrier'
+>;
 
 export interface AskDetails {
   readonly tool: SpendTool;

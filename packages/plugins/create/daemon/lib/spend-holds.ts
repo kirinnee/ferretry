@@ -15,7 +15,7 @@ export interface Standing {
 
 /**
  * Durable owner order wins over observation order. Without that order, a tied approval cannot clear a decline.
- * An undated cancellation holds until an approval answered strictly after it was learned; `released` lifts all holds.
+ * Undated cancellations require durable order; a wall-clock learning time proves nothing. `released` lifts all holds.
  */
 export function standingOf(records: readonly SpendDecision[], ferret: string, request: string): Standing {
   const stem = requestStem(ferret, request);
@@ -44,7 +44,7 @@ export function standingOf(records: readonly SpendDecision[], ferret: string, re
 function answeredAfter(approval: SpendDecision, decline: SpendDecision): boolean {
   if (approval.answerSequence !== undefined && decline.answerSequence !== undefined)
     return approval.answerSequence > decline.answerSequence;
-  const barrier = decline.answeredAt ?? decline.learnedAt;
+  const barrier = decline.answeredAt;
   return (
     approval.answeredAt !== undefined && barrier !== undefined && Date.parse(approval.answeredAt) > Date.parse(barrier)
   );

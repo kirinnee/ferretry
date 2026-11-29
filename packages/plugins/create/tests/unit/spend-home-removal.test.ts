@@ -20,6 +20,7 @@ import { SpendLedger } from '../../daemon/lib/spend.ts';
 
 function world(frozen = false) {
   let tick = 0;
+  let rollback = 0;
   const now = '2026-11-28T00:00:00Z';
   const root = (id: string) => ({
     id,
@@ -68,7 +69,7 @@ function world(frozen = false) {
         return repo(id).transact(id, apply);
       },
     },
-    { now: () => (frozen ? now : new Date(Date.UTC(2026, 10, 28) + ++tick).toISOString()) },
+    { now: () => (frozen ? now : new Date(Date.UTC(2026, 10, 28) + ++tick + rollback).toISOString()) },
     context.sessions,
     { raised: async () => undefined },
     undefined,
@@ -181,6 +182,10 @@ function world(frozen = false) {
   const lines = () => (folder.files.get(SPEND_LEDGER.path) ?? '').trim().split('\n').filter(Boolean);
   return {
     sessions,
+    rollback: () => {
+      rollback = -86_400_000;
+    },
+    forgetBoard: (id: string) => repos.delete(id),
     reject: (ref: AskRef) =>
       service.answer(ref.ferret, ref.id, { kind: 'permission', decision: 'reject' }, { kind: 'human' }),
     context,
@@ -784,5 +789,53 @@ for (const order of ['asc', 'desc'] as const) {
     await w.approve((await byPrice(w, 1_500_000))!);
     expect((await ordered(w, order).call('child', 1_500_000)).ok).toBe(true);
     expect(tally(w)).toEqual({ submissions: 1, reservations: 1 });
+  });
+}
+
+for (const retained of [true, false]) {
+  test(`cancelled recovery on a removed owner board asks afresh; retained=${retained}`, async () => {
+    const w = world();
+    const { recovery } = await waitForRecovery(w);
+    expect((await w.cli(['answer', `${recovery.ferret}/${recovery.id}`], { done: true })).code).toBe(0);
+    w.sessions.delete('other');
+    w.sessions.get('child')!.parent = 'lead';
+    w.fail('none');
+    if (!retained) w.forgetBoard('other');
+    const retry = await w.restart().call('child', 900_000);
+    expect(!retry.ok && retry.answer.text).toContain('rejected');
+    const fresh = await byPrice(w, 900_000);
+    expect(fresh?.ferret).toBe('lead');
+    expect(tally(w)).toEqual({ submissions: 0, reservations: 0 });
+    expect((await w.approve(fresh!)).ok).toBe(true);
+    expect((await w.restart().call('child', 900_000)).ok).toBe(true);
+    expect(tally(w)).toEqual({ submissions: 1, reservations: 1 });
+  });
+}
+
+for (const split of [false, true]) {
+  test(`undated cancellation survives clock rollback; approval learned after restart=${split}`, async () => {
+    const w = world();
+    const { recovery } = await waitForRecovery(w);
+    w.fail('none');
+    expect((await w.restart().call('child', 900_000)).ok).toBe(true);
+    expect((await w.restart().call('child', 1_500_000)).ok).toBe(false);
+    expect((await w.approve((await byPrice(w, 1_500_000))!)).ok).toBe(true);
+    w.rollback();
+    expect((await w.cli(['answer', `${recovery.ferret}/${recovery.id}`], { done: true })).code).toBe(0);
+    const n = w.restart();
+    const snapshots = n.asks.snapshots;
+    n.asks.snapshots = async filter => (await snapshots(filter)).map(board => ({ ...board, resolved: [] }));
+    if (split) {
+      const answers = n.asks.answers;
+      n.asks.answers = async (...args) => (await answers(...args)).filter(answer => answer.effect !== 'approve');
+    }
+    const before = tally(w);
+    expect((await n.call('child', split ? 1_100_000 : 1_500_000)).ok).toBe(false);
+    for (const cost of [1_500_000, 900_000, 1_100_000]) expect((await w.restart().call('child', cost)).ok).toBe(false);
+    expect(tally(w)).toEqual(before);
+    const fresh = (await byPrice(w, 1_100_000))!;
+    expect((await w.approve(fresh)).ok).toBe(true);
+    expect((await w.restart().call('child', 1_100_000)).ok).toBe(true);
+    expect(tally(w)).toEqual({ submissions: before.submissions + 1, reservations: before.reservations + 1 });
   });
 }

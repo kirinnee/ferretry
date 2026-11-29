@@ -266,6 +266,13 @@ export class AgendaService {
     return (await this.sessions.missing?.(sessionId)) === true;
   }
 
+  /** A conservative learning barrier shares the durable allocator used before every owner answer. */
+  async ownerAnswerBarrier(): Promise<number> {
+    const sequence = await nextOwnerAnswerSequence(this.repository, this.clock.now());
+    if (typeof sequence !== 'number') throw new Error(sequence.error.message);
+    return sequence;
+  }
+
   async list(sessionId: string, actor?: AgendaActor): Promise<AgendaQueryResult<AgendaSnapshot>> {
     // The Warden reads a redirected machine home explicitly as the daemon. Session routes never supply this actor.
     if (sessionId === MACHINE_AGENDA_ID && this.machine !== undefined && actor?.kind === 'daemon')

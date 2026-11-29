@@ -13,9 +13,9 @@ export const SpendDecisionSchema = z
     decision: z.enum(['pending', 'approved', 'declined', 'closed', 'released']),
     /** Owner answer time, including recovery cancellations read from the resolved board item. */
     answeredAt: z.iso.datetime().optional(),
-    /** Daemon-assigned durable order, disambiguating answers in the same millisecond. */
+    /** Durable owner order, or a conservative machine-order barrier when cancellation metadata is absent. */
     answerSequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
-    /** Conservative barrier for a cancellation whose owner answer time could not be recovered. */
+    /** Legacy observation time; retained for journal compatibility, never proof of owner order. */
     learnedAt: z.iso.datetime().optional(),
     /** The board and id returned by raise, which can differ from the requester. */
     ask: AskRefSchema.optional(),
