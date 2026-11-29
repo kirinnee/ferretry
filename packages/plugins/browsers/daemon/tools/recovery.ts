@@ -189,7 +189,9 @@ export class LoginRecovery {
   ): Promise<RecoverySnapshot | undefined> {
     let snapshot: RecoverySnapshot | undefined;
     for (let attempt = 0; attempt < SETTLE_TRIES; attempt += 1) {
-      snapshot = await page.read(names);
+      // Navigation can temporarily make the guard unreadable. Every retry runs the full guard afresh;
+      // a refusal never supplies facts, and the previous document's facts are never reused.
+      snapshot = await page.read(names).catch(() => undefined);
       if (
         snapshot !== undefined &&
         (before === undefined || snapshot.document !== before.document || shape(snapshot.facts) !== shape(before.facts))

@@ -1,4 +1,5 @@
 import { type Duration, milliseconds } from '@ferretry/std';
+import type { GitReadMetadata } from '@ferretry/kernel/contract';
 import type { GitExecution, GitInvocation, GitRunner, GitWorkingDirectory } from '../../lib/worktrees/ports.ts';
 import {
   checkedLimit,
@@ -34,6 +35,7 @@ export interface GitByteSpawn {
     args: readonly string[],
     options: {
       readonly cwd?: GitWorkingDirectory;
+      readonly gitMetadata?: GitReadMetadata;
       readonly env?: Readonly<Record<string, string>>;
       readonly stdin?: string | Uint8Array;
       readonly timeout?: Duration;
@@ -59,6 +61,7 @@ export class KernelGitRunner implements GitRunner {
     try {
       return await this.spawn.runBytes('git', [...HARDENED_GIT_ARGUMENTS, ...invocation.args], {
         cwd: invocation.cwd,
+        ...(invocation.gitMetadata === undefined ? {} : { gitMetadata: invocation.gitMetadata }),
         // The kernel's spawn starts from its own scrubbed base; nothing of the daemon's environment is inherited here.
         env: gitEnvironment({}, invocation.literalPathspecs ?? true, invocation.readsGlobalConfig === true),
         ...(invocation.stdin === undefined ? {} : { stdin: invocation.stdin }),

@@ -755,6 +755,7 @@ export class BrowserTools {
         const opener: SurfaceOpener | undefined =
           caller.kind === 'agent' ? { by: 'agent', sessionId } : caller.openedBy;
         let page: Awaited<ReturnType<BrowserToolPorts['browser']['openPage']>> | undefined;
+        let openedLifetime: PageLifetime | undefined;
         const held = caller.kind === 'agent' ? await this.ports.recovery?.identityFor(call) : undefined;
         if (held?.refused !== undefined) return { summary: held.refused };
         const identity = call.identity ?? held?.identity;
@@ -767,9 +768,9 @@ export class BrowserTools {
             // No identity named is the built-in `agent`: never whichever one this session happened to use last.
             identity: identity ?? DEFAULT_BROWSER_IDENTITY,
           });
+          openedLifetime = this.ports.browser.pageLifetime?.(page.id);
         });
         if (page === undefined) throw new BrowserToolError('upstream_failed', 'The browser opened no page.');
-        const openedLifetime = this.ports.browser.pageLifetime?.(page.id);
         const surface: ResolvedSurface = {
           surface: 'browser',
           id: page.id,

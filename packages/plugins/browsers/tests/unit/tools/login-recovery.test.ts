@@ -27,12 +27,13 @@ const runner: LoginRecoveryPorts['act'] = async (_target, _op, work) => ({ ok: t
 const asked = { sessionId: 's1', page: 'site', identity: 'work', from: 'site.example', origin: 'https://site.example' };
 
 /** A world of pages: each step of the guide moves to the next page; the guide answers from `script`. */
-function world(pages: readonly BrowserLoginFacts[], script: readonly BrowserRecoveryAct[]) {
+function world(pages: readonly BrowserLoginFacts[], script: readonly BrowserRecoveryAct[], readFailures = 0) {
   const seen: string[] = [];
   let at = 0;
   const raised: unknown[] = [];
   const handed: string[] = [];
   const lifetime = new PageLifetime();
+  let reads = 0;
   const guide: BrowserIdentityGuide = {
     identityFor: async () => ({ none: true }),
     names: async () => ['gee'],
@@ -49,6 +50,7 @@ function world(pages: readonly BrowserLoginFacts[], script: readonly BrowserReco
       pageLifetime: () => lifetime,
       status: async () => ({ state: 'running', pages: [{ id: 'site', identity: 'work' }] }) as never,
       actOnPage: async (_s, _k, action, guard) => {
+        if (action.action === 'read' && ++reads <= readFailures) throw new Error('navigation not settled');
         const current = pages[Math.min(at, pages.length - 1)] as BrowserLoginFacts;
         const after = await guard?.({
           document: async () => String(at),
@@ -72,6 +74,7 @@ function world(pages: readonly BrowserLoginFacts[], script: readonly BrowserReco
   });
   return {
     ports,
+    reads: () => reads,
     seen,
     raised,
     handed,
@@ -80,6 +83,11 @@ function world(pages: readonly BrowserLoginFacts[], script: readonly BrowserReco
 }
 
 describe('the recovery loop of a page that opened on a login', () => {
+  it('should retry a guarded read during navigation and never reuse stale facts', async () => {
+    const { ports, control, reads } = world([facts('site.example')], [{ do: 'none' }], 2);
+    should(await new LoginRecovery(ports(async () => 'refused')).recover(asked, control)).equal(undefined);
+    should(reads()).equal(3);
+  });
   it('should press what the guide names, then raise the Vault’s card for a login form, and say it is back in', async () => {
     const { ports, seen, raised, control } = world(
       [

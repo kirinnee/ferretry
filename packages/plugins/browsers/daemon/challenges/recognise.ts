@@ -231,12 +231,12 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
   });
   const buttons = [...document.querySelectorAll('a[href], button, [role=button], input[type=submit], input[type=button]')]
     .filter(shown).slice(0, 40).map(element => {
-      const label = (element.innerText || element.value || element.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
+      const label = (element.innerText || element.value || element.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
       const form = element.closest('form');
       const target = element.tagName === 'A' ? element.href : (element.formAction || (form ? form.action : ''));
       const exact = label.toLowerCase().replace(/^(?:continue as|sign in as|use)\\s+/, '');
       const mentions = names.flatMap((name, index) => (exact === name ? [index] : []));
-      return { selector: path(element), label, host: target ? hostOf(target) : '', url: target, mentions };
+      return { selector: path(element), label: label.slice(0, 120), host: target ? hostOf(target) : '', url: target, mentions };
     });
   return { host: location.host, url: location.href, fields, buttons, text: (document.body ? document.body.innerText : '').slice(0, 32000) };
 }`;
