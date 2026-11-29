@@ -1,0 +1,556 @@
+import { afterAll, beforeAll, describe, it } from 'bun:test';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import should from 'should';
+import { padInputValue } from '@ferretry/core-vault/contract';
+import { InputRequestService } from '../../../../../core/vault/daemon/lib/inputs/service.ts';
+import { SavedLoginsThroughHook } from '../../../../../core/vault/daemon/adapters/inputs/saved-logins.ts';
+import { SignInGrantsThroughHook } from '../../../../../core/vault/daemon/adapters/inputs/grants.ts';
+import { LoginObserver } from '../../../../../core/vault/daemon/lib/inputs/login-observer.ts';
+import { EphemeralValues } from '../../../../../core/vault/daemon/lib/inputs/ephemeral-values.ts';
+import { QuarantineRegistry } from '../../../../../core/vault/daemon/lib/inputs/quarantine.ts';
+import {
+  type AccountKey,
+  type AccountList,
+  AccountListSchema,
+  type IdentityLink,
+  type IdentityLinksDocument,
+} from '../../../contract/routes/index.ts';
+import { IdentityLinks } from '../../../daemon/lib/identity-links.ts';
+import { IdentityObserver } from '../../../daemon/lib/identity-observer.ts';
+import { IdentityRecovery } from '../../../daemon/lib/recovery.ts';
+import { SignInGrantLedger } from '../../../daemon/lib/sign-in-grants/ledger.ts';
+import { PlanSignInGrants } from '../../../daemon/lib/sign-in-grants/plans.ts';
+import { AccountsSavedLogins } from '../../../daemon/lib/saved-logins-hook.ts';
+import type { ApprovedSignInLine } from '../../../daemon/lib/task-plans/service.ts';
+import { totpCode } from '../../../daemon/lib/totp.ts';
+// The one named exemption of `scripts/validate/context-imports.ts`: the REAL Browsers stack, a real Chrome per identity.
+import { IdentityBrowsers } from '../../../../browsers/daemon/pages/identities.ts';
+import { BrowserSessionService } from '../../../../browsers/daemon/pages/service.ts';
+import { HostTrail } from '../../../../browsers/daemon/target/sign-in/host-trail.ts';
+import { TypedIdentities } from '../../../../browsers/daemon/target/sign-in/identities.ts';
+import { PageInputTarget } from '../../../../browsers/daemon/target/adapter.ts';
+import { nodeStagedFiles } from '../../../../browsers/daemon/tools/adapters/staged-files.ts';
+import { SurfaceControl } from '../../../../browsers/daemon/tools/control.ts';
+import { rootFiles } from '../../../../browsers/daemon/tools/files.ts';
+import { LoginRecovery } from '../../../../browsers/daemon/tools/recovery.ts';
+import { BrowserTools, type BrowserToolPorts } from '../../../../browsers/daemon/tools/service.ts';
+import { XvfbDisplay } from '../../../../browsers/daemon/worker/control/adapters/login-runtime.ts';
+import { BrowserProfileStore } from '../../../../browsers/daemon/worker/control/adapters/profile-store.ts';
+import { NodeSessionBrowserLauncher } from '../../../../browsers/daemon/worker/launcher.ts';
+import { browserKernel } from '../../../../browsers/tests/support/kernel.ts';
+import { quietProtection } from '../../../../browsers/tests/support/no-pairing-screen.ts';
+import { unprovenListenerProver } from '../../../../browsers/tests/support/listener-prover.ts';
+import { launcherPorts, loginProcesses, REAL_WORKER } from '../../../../browsers/tests/support/process-workers.ts';
+import { workRoots } from '../../../../browsers/tests/support/work-root.ts';
+import { CLOCK, CountingSealed, FakeSecretCipher, MemoryLoginIndex } from '../../unit/daemon/support.ts';
+import { AccountVault, LoginDirectory } from '../../unit/daemon/lib.ts';
+import {
+  IDP_PASSWORD,
+  IDP_TOTP_PARAMETERS,
+  IDP_TOTP_SEED,
+  IDP_USERNAME,
+  type SyntheticIdp,
+  startSyntheticIdp,
+} from '../../support/synthetic-idp.ts';
+
+/**
+ * THE JOURNEY OF W-124 U7, AGAINST A REAL CHROME AND A SYNTHETIC IDENTITY PROVIDER (loopback only, ports 7480-7499):
+ * logged out → back in, automatically, with the agent never seeing a value.
+ *
+ * Alice signs into the IdP in the browser identity `work`, then the site through the IdP (the setup of U6). The site logs out.
+ * An agent opens the site naming no identity: the graph says `work`, the real tools open it there, Browsers reads the login
+ * page and Accounts' recovery presses the provider's button and alice on the chooser, with no owner card. Then the IdP logs
+ * out too: with a sign-in plan line the owner approved for alice the Vault fills her password and code on the page itself;
+ * without one, ONE owner card is raised and nothing is typed. With alice in two identities the agent is told which, and
+ * nothing is opened or pressed.
+ *
+ * Everything on the Browsers and Accounts sides is production (real launcher, real tools, real recovery loop, real hook, graph and
+ * grant source), and so is the Vault's input service. Fixtures: agenda, journal, clocks, and one seam: the loopback page is
+ * `http`, which the matcher's https check (docs/input-requests.md, check 10) refuses for ANY grant, so the page target claims
+ * `https` for `*.localhost` while a grant is in force (the page it types into is the real one).
+ */
+
+const chrome = Bun.which('google-chrome') ?? Bun.which('chromium');
+const WORKERS = REAL_WORKER();
+const SESSION = 's1';
+const PAGE = 'p';
+const agent = { kind: 'agent', sessionId: SESSION } as const;
+const owner = { kind: 'owner', actor: { kind: 'host' }, carrier: 'loopback' } as const;
+
+let nextPort = Math.floor(Math.random() * 20);
+async function inRange<T>(bind: (port: number) => T): Promise<T> {
+  for (let step = 0; step < 20; step += 1) {
+    try {
+      return bind(7480 + (nextPort++ % 20));
+    } catch (error) {
+      if ((error as { code?: string }).code !== 'EADDRINUSE') throw error;
+    }
+  }
+  throw new Error('no free port in 7480-7499');
+}
+
+let root = '';
+let fixture: SyntheticIdp;
+let pages: IdentityBrowsers;
+let tools: BrowserTools;
+
+/** What the agent was shown: every tool result and card view, as the agent tools would answer it. */
+const transcript: string[] = [];
+/** Every synthetic credential the real Vault typed, captured inside the test's account vault seam only. */
+const typed: string[] = [];
+const presses: unknown[] = [];
+let document: IdentityLinksDocument = { format: 1, links: [], proposals: [] };
+let hook: AccountsSavedLogins;
+let logins: LoginDirectory;
+let trail: HostTrail;
+let identities: TypedIdentities;
+let inputs: InputRequestService;
+let listing: AccountList;
+let planLines: ApprovedSignInLine[] = [];
+let claimsHttps = false;
+const pending: Promise<void>[] = [];
+
+/** One act of the agent through the setup path: the result is what the agent reads. */
+async function act(action: Parameters<IdentityBrowsers['actOnPage']>[2]): Promise<string> {
+  const answer = await pages.actOnPage(SESSION, PAGE, action);
+  transcript.push(inputs.scrub(SESSION, JSON.stringify(answer)));
+  const page = (await pages.status(SESSION)).pages.find(each => each.name === PAGE);
+  if (page !== undefined) {
+    const lifetime = pages.pageLifetime(page.id);
+    if (lifetime?.live === true) identities.landed(page.id, page.url, lifetime.id);
+  }
+  await Promise.all(pending.splice(0));
+  const read = await pages.actOnPage(SESSION, PAGE, { action: 'read' });
+  transcript.push(inputs.scrub(SESSION, JSON.stringify(read)));
+  return 'result' in read && 'text' in read.result ? String(read.result.text) : '';
+}
+
+/** The tool an agent calls: what comes back is what it reads, so it joins the transcript. */
+async function tool(call: Parameters<BrowserTools['call']>[1]): Promise<string> {
+  const answer = await tools.call(agent, call);
+  const said = inputs.scrub(SESSION, JSON.stringify(answer));
+  transcript.push(said);
+  return said;
+}
+
+/** What a page shows, as an agent's read of it. */
+const pageText = async (name: string): Promise<string> =>
+  await tool({ tool: 'browser.read', name }).then(said => JSON.parse(said).summary + (JSON.parse(said).output ?? ''));
+
+const pendingCards = async () => (await inputs.list(owner, SESSION)).filter(each => each.state === 'pending');
+
+/** The normal Vault card path, setup only: the agent raises by selector, the synthetic owner chooses the saved account. */
+async function typeSaved(selector: string, role: 'username' | 'password' | 'totp'): Promise<void> {
+  transcript.push(
+    JSON.stringify(
+      await inputs.raise(SESSION, {
+        target: { kind: 'page', key: PAGE },
+        prompt: 'Sign in to the synthetic IdP',
+        fields: [
+          {
+            id: 'value',
+            label: role,
+            sensitivity: role === 'username' ? 'plain' : role === 'totp' ? 'code' : 'secret',
+            element: { kind: 'selector', selector },
+          },
+        ],
+        submit: 'agent',
+      }),
+    ),
+  );
+  const request = (await pendingCards()).at(-1);
+  if (request === undefined) throw new Error('no synthetic input card');
+  // This fixture uses HTTP loopback, where production refuses an automatic saved code: the synthetic owner supplies it.
+  const code = role === 'totp' ? fixture.currentCode() : undefined;
+  if (code !== undefined) typed.push(code);
+  const delivered = await inputs.deliver(
+    SESSION,
+    request.id,
+    {
+      deliveryId: crypto.randomUUID(),
+      observedDigest: request.observedDigest ?? '',
+      submit: false,
+      ...(code === undefined ? { entry: 'ALICE' as never } : { padded: padInputValue(code) }),
+    },
+    owner,
+  );
+  should(delivered.state).equal('delivered');
+  transcript.push(JSON.stringify(delivered), JSON.stringify(await inputs.agentView(SESSION, request.agendaItemId, 0)));
+}
+
+/** The loopback page's facts as an https page's (and back): the one seam of this test, see the header. */
+function scheme<T>(facts: T, to: 'http' | 'https'): T {
+  const page = facts as unknown as {
+    kind?: string;
+    origin?: string;
+    secure?: boolean;
+    fields?: { frameOrigin: string }[];
+  };
+  if (page?.kind !== 'page' || page.origin === undefined || page.fields === undefined) return facts;
+  const swapped = (origin: string): string => origin.replace(/^https?:/u, `${to}:`);
+  return {
+    ...page,
+    secure: to === 'https',
+    origin: swapped(page.origin),
+    fields: page.fields.map(each => ({ ...each, frameOrigin: swapped(each.frameOrigin) })),
+  } as unknown as T;
+}
+
+/** The graph's edges for alice's IdP sign-in in `identity` (the setup: she signed in there by hand). */
+const aliceIn = (identity: string): IdentityLink => {
+  const sign = listing.signIns.find(each => each.account === 'ALICE');
+  return { signIn: sign?.id as never, identity, seenAt: new Date().toISOString() as never, how: 'filled' };
+};
+
+describe.if(process.platform === 'linux')('logged out → back in, with no value reaching the agent (W-124 U7)', () => {
+  beforeAll(async () => {
+    if (chrome === null) throw new Error('this test needs a real Chrome on PATH (the dev shell has it)');
+    root = await mkdtemp(join(tmpdir(), 'ferretry-identity-recovery-'));
+    await mkdir(join(root, 'work', '.fy'), { recursive: true });
+    fixture = await startSyntheticIdp(inRange);
+
+    // Accounts: alice at the IdP (password + a one-time-code key) and the site that goes through her.
+    const index = new MemoryLoginIndex();
+    const sealed = new CountingSealed();
+    const cipher = new FakeSecretCipher();
+    logins = new LoginDirectory(index, sealed, cipher, CLOCK);
+    await logins.accounts.putAccount('ALICE', {
+      label: 'Alice at the IdP',
+      username: IDP_USERNAME,
+      password: IDP_PASSWORD,
+    });
+    const target = await logins.accounts.seedTarget('ALICE');
+    await logins.accounts.addSeed(target.key, IDP_TOTP_SEED, { params: IDP_TOTP_PARAMETERS });
+    await logins.accounts.addSignIn('ALICE', {
+      place: { kind: 'site', domains: [fixture.idpHost], match: [fixture.idpHost] },
+    });
+    await logins.accounts.putAccount('THE_SITE', { label: 'The site, with the IdP' });
+    await logins.accounts.addSignIn('THE_SITE', {
+      place: { kind: 'site', domains: [fixture.siteHost], match: [fixture.siteHost] },
+      method: { kind: 'google', via: 'ALICE' },
+    });
+    const real = await logins.accounts.list();
+    const aliceSignIn = real.signIns.find(each => each.account === 'ALICE');
+    // `via.signIn` is the listing's own word, from the real provider table; the test's provider is not in it, so it is named here.
+    listing = AccountListSchema.parse({
+      v: 1,
+      health: 'ready',
+      accounts: real.accounts,
+      signIns: real.signIns.map(each =>
+        each.account === 'THE_SITE' ? { ...each, via: { ...each.via, signIn: aliceSignIn?.id } } : each,
+      ),
+    });
+    const links = new IdentityLinks({
+      store: {
+        read: async () => document,
+        write: async next => {
+          document = next;
+        },
+      },
+      accounts: { listing: async () => listing },
+      clock: CLOCK,
+      redact: async text => text,
+    });
+    const observer = new IdentityObserver({ links, accounts: { list: async () => listing }, nowMs: Date.now });
+    const accountVault = new AccountVault(index, sealed, cipher);
+    // The owner's sign-in plan line for alice at the IdP, held in `planLines` (empty: nothing is approved in advance).
+    const plans = {
+      signInLines: () => planLines,
+      signInLineHeld: () => true,
+      lineUsed: () => undefined,
+      lineStopped: async () => undefined,
+    };
+    const grants = new PlanSignInGrants(
+      plans,
+      async account =>
+        (await logins.accounts.seedTarget(account).catch(() => undefined))?.key as AccountKey | undefined,
+      new SignInGrantLedger(),
+    );
+    hook = new AccountsSavedLogins({
+      logins,
+      vault: {
+        fill: async (...args) => {
+          const value = await accountVault.fill(...args);
+          if (args[1] !== 'username') typed.push(value);
+          return value;
+        },
+      },
+      choice: { of: async () => ({ defaults: {} }) },
+      identities: observer,
+      grants,
+    });
+    // The recovery Accounts hands Browsers; its provider-host table is the test's, the product's names real providers.
+    const recovery = new IdentityRecovery({
+      links,
+      accounts: { list: async () => listing },
+      audit: async press => void presses.push(press),
+      providerHosts: { google: [fixture.idpHost] },
+    });
+
+    // Browsers: the real launcher and a real Chrome per identity.
+    trail = new HostTrail(
+      report => void pending.push(observer.noticed(report)),
+      () => new Date().toISOString(),
+    );
+    identities = new TypedIdentities(Date.now, trail);
+    const launcher = new NodeSessionBrowserLauncher(
+      new BrowserProfileStore(root),
+      WORKERS.start,
+      launcherPorts(),
+      {
+        FY_CHROME_BIN: chrome,
+        PATH: process.env.PATH,
+        HOME: join(root, 'home'),
+        FONTCONFIG_FILE: process.env.FONTCONFIG_FILE,
+      },
+      undefined,
+      {
+        stageDirectory: join(root, 'stage'),
+        listenerProver: unprovenListenerProver(),
+        mode: async () => 'headless',
+        cdpPort: async () => await inRange(port => port),
+        ports: async () => ({
+          kind: 'fixed',
+          ports: {
+            cdp: await inRange(port => port),
+            relay: await inRange(port => port),
+            vnc: await inRange(port => port),
+          },
+        }),
+        proxy: async () => undefined,
+        identityDisplay: () =>
+          new XvfbDisplay({
+            executable: () => undefined,
+            authorityDirectory: join(root, 'display'),
+            processes: loginProcesses(),
+          }),
+        display: new XvfbDisplay({
+          executable: () => undefined,
+          authorityDirectory: join(root, 'display'),
+          processes: loginProcesses(),
+        }),
+      },
+    );
+    pages = new IdentityBrowsers({
+      maxRunning: () => 2,
+      configured: () => true,
+      make: (identity, quota) =>
+        new BrowserSessionService(
+          { get: async id => (id === SESSION ? {} : undefined) },
+          launcher,
+          () => Date.now(),
+          undefined,
+          undefined,
+          { closed: (_session, page, lifetime) => identities.closed(page, lifetime) },
+          identity,
+          quota,
+        ),
+    });
+    const pageTarget = new PageInputTarget(pages, { allows: async () => true });
+    const clock = { now: Date.now };
+    const values = new EphemeralValues(clock);
+    const saved = new SavedLoginsThroughHook(() => hook);
+    let card = 0;
+    // The Vault's real login observer: it hears what the agent does to a page (below), as the daemon wires it.
+    const watcher = new LoginObserver({
+      sink: { observeSignIn: async () => undefined },
+      probe: { where: async () => undefined, shows: async () => undefined },
+      now: Date.now,
+      sleep: async ms => await Bun.sleep(ms),
+    });
+    inputs = new InputRequestService({
+      observer: watcher,
+      target: {
+        observe: async (session, targetSpec, fields) => {
+          const looked = await pageTarget.observe(session as never, targetSpec, fields);
+          return claimsHttps && looked.ok ? { ...looked, facts: scheme(looked.facts, 'https') } : looked;
+        },
+        type: async (session, targetSpec, fields, submit, expected, options) =>
+          await pageTarget.type(session as never, targetSpec, fields, submit, scheme(expected, 'http'), options),
+      },
+      agenda: {
+        raise: async () => ({ ok: true, id: `A${++card}` as never }),
+        close: async () => undefined,
+        promptOf: async () => 'Synthetic IdP',
+      },
+      notifier: {
+        tell: async (_session, _card, message) => {
+          transcript.push(message);
+        },
+      },
+      journal: {
+        publish: async (_session, event) => {
+          transcript.push(JSON.stringify(event));
+        },
+        history: async () => [],
+        quarantine: async () => undefined,
+        quarantines: async () => [],
+      },
+      audit: {
+        record: async entry => {
+          transcript.push(JSON.stringify(entry));
+        },
+        saved: async () => undefined,
+        stored: async () => undefined,
+      },
+      clock,
+      ids: { requestId: () => crypto.randomUUID().replaceAll('-', '') },
+      timers: { after: async () => await new Promise<void>(() => undefined) },
+      sessions: { ended: async session => session !== SESSION, all: async () => [SESSION] },
+      values,
+      quarantine: new QuarantineRegistry(clock),
+      redact: async text => values.scrubAll(text),
+      logins: saved,
+      choice: saved,
+      grants: new SignInGrantsThroughHook(() => hook),
+    });
+
+    // The real agent tools over the real pages, with the recovery wired as the daemon wires it.
+    const kernel = browserKernel({ secrets: [] });
+    const work = join(root, 'work');
+    tools = new BrowserTools({
+      browser: pages as unknown as BrowserToolPorts['browser'],
+      control: new SurfaceControl(
+        { publish: async () => undefined, history: async () => [] },
+        { now: () => Date.now() },
+      ),
+      kernel: kernel.kernel,
+      policy: { allows: async () => true },
+      files: rootFiles(workRoots(work, join(work, '.fy')), nodeStagedFiles(join(root, 'upload'), clock as never)),
+      binaryName: 'fy',
+      protection: quietProtection(),
+      typedIdentities: identities,
+      pageActs: { acted: (session, script) => watcher.acted(session, 'browser', script) },
+      recovery: new LoginRecovery({
+        guide: () => recovery,
+        browser: pages,
+        sleep: async ms => await Bun.sleep(ms),
+        raise: async (ferret, raise) => {
+          const view = await inputs.raise(ferret, raise);
+          transcript.push(JSON.stringify(view));
+          return view.state === 'delivered' ? 'filled' : view.state === 'pending' ? 'asked' : 'refused';
+        },
+      }),
+    });
+  }, 60_000);
+
+  afterAll(async () => {
+    await pages?.closeAll();
+    fixture?.stop();
+    if (root !== '') await rm(root, { recursive: true, force: true });
+  });
+
+  it('should sign the site back in through the chooser, with no owner card, when the site logs out and the agent names no identity', async () => {
+    // Arrange — the setup of U6: alice signs into the IdP in the identity `work` (saved password, then her code), then the site through it.
+    const opened = await pages.openPage(SESSION, PAGE, { identity: 'work', url: fixture.idpUrl('/login') });
+    const lifetime = pages.pageLifetime(opened.id);
+    if (lifetime === undefined) throw new Error('expected the opened page lifetime');
+    identities.landed(opened.id, opened.url, lifetime.id);
+    await typeSaved('#username', 'username');
+    await typeSaved('#password', 'password');
+    await act({ action: 'click', selector: '#submit' });
+    await typeSaved('#code', 'totp');
+    await act({ action: 'click', selector: '#submit' });
+    should(await act({ action: 'navigate', url: fixture.idpUrl('/home') })).containEql('IdP: signed in as');
+    should(document.links.map(each => each.identity)).eql(['work']);
+    await act({ action: 'navigate', url: fixture.siteUrl('/') });
+    await act({ action: 'click', selector: '#signin' });
+    should(await act({ action: 'click', selector: '#choose-alice' })).containEql('Site: signed in as');
+
+    // Act — the site logs out; the agent opens it naming no identity.
+    await act({ action: 'navigate', url: fixture.siteUrl('/logout') });
+    const opening = await tool({ tool: 'browser.open', name: 'site', url: fixture.siteUrl('/') });
+
+    // Assert — it landed in `work` and was signed back in through the provider's button and alice on the chooser; no card.
+    should(opening).containEql('in identity work');
+    should(opening).containEql('signed back in');
+    should(await pageText('site')).containEql('Site: signed in as');
+    should((await pages.status(SESSION)).pages.find(each => each.name === 'site')?.identity).equal('work');
+    should(await pendingCards()).eql([]);
+    should(presses.map(each => (each as { step: string }).step)).eql(['provider-button', 'account-chooser']);
+    should(JSON.stringify(presses)).not.containEql(IDP_PASSWORD);
+  }, 180_000);
+
+  it('should raise ONE owner card and type nothing when the IdP is logged out too and no sign-in plan covers alice', async () => {
+    // Arrange — the IdP logs out (in `work`) and the site too; no plan line, no rule.
+    const typedBefore = typed.length;
+    await act({ action: 'navigate', url: fixture.idpUrl('/logout') });
+    await act({ action: 'navigate', url: fixture.siteUrl('/logout') });
+
+    // Act
+    const opening = await tool({ tool: 'browser.open', name: 'site2', url: fixture.siteUrl('/') });
+
+    // Assert — recovery reached the IdP's login, raised the Vault's card for the owner and typed nothing.
+    should(opening).containEql('No standing rule covers it');
+    const cards = await pendingCards();
+    should(cards).have.length(1);
+    should(typed.length).equal(typedBefore);
+    const username = await pages.scriptOnPage(SESSION, 'site2', {
+      source: '() => document.querySelector("#username").value',
+    });
+    should(username.text).equal('""');
+    await inputs.cancel(SESSION, (cards[0] as { id: string }).id, owner);
+  }, 120_000);
+
+  it('should fill alice’s password and code through the Vault under an approved sign-in plan, and the agent sees no value', async () => {
+    // Arrange — the owner approved alice's IdP sign-in for this session (one use, password and code); still logged out at the IdP.
+    const aliceSignIn = listing.signIns.find(each => each.account === 'ALICE');
+    const key = (await logins.accounts.seedTarget('ALICE')).key as AccountKey;
+    planLines = [
+      {
+        planId: 'ab'.repeat(16),
+        sessionId: SESSION,
+        line: 0,
+        kind: 'sign-in',
+        state: 'approved',
+        signIn: aliceSignIn?.id as never,
+        fields: ['username', 'password', 'totp'],
+        remaining: 3,
+        pins: { accountKey: key, placeKeys: [fixture.idpHost] } as never,
+        expiresAt: Date.now() + 3_600_000,
+      },
+    ];
+    claimsHttps = true;
+    const typedBefore = typed.length;
+    await act({ action: 'navigate', url: fixture.siteUrl('/logout') });
+
+    // Act
+    const opening = await tool({ tool: 'browser.open', name: 'site3', url: fixture.siteUrl('/') });
+    claimsHttps = false;
+
+    // Assert — signed back in at the site, her password and a code were typed by the Vault, and none reached the agent.
+    should(await pageText('site3')).containEql('Site: signed in as');
+    should(opening).containEql('signed back in');
+    should(typed.length).be.aboveOrEqual(typedBefore + 2);
+    should(await pendingCards()).eql([]);
+    const everything = [transcript.join('\n'), JSON.stringify(presses), JSON.stringify(document)].join('\n');
+    for (const value of [
+      IDP_PASSWORD,
+      IDP_TOTP_SEED,
+      ...typed,
+      totpCode(IDP_TOTP_SEED, IDP_TOTP_PARAMETERS, Date.now()) ?? '?',
+    ])
+      should(everything).not.containEql(value);
+  }, 180_000);
+
+  it('should tell the agent which identities hold alice, and open and press nothing, when two do', async () => {
+    // Arrange — alice is signed into the IdP in a second identity as well.
+    document = { ...document, links: [...document.links, aliceIn('other')] };
+    const before = presses.length;
+    const pagesBefore = (await pages.status(SESSION)).pages.length;
+
+    // Act
+    const opening = await tool({ tool: 'browser.open', name: 'site4', url: fixture.siteUrl('/') });
+
+    // Assert
+    should(opening).containEql('more than one browser identity (other, work)');
+    should(presses.length).equal(before);
+    should((await pages.status(SESSION)).pages.length).equal(pagesBefore);
+    // Naming one is the agent's choice, and it still opens there.
+    should(
+      await tool({ tool: 'browser.open', name: 'site5', identity: 'other', url: fixture.siteUrl('/') }),
+    ).containEql('in identity other');
+  }, 120_000);
+});

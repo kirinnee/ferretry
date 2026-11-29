@@ -42,6 +42,7 @@ import { AGENT_TOOL_MAX_OUTPUT_CHARS } from './limits.ts';
 import type { ProtectionWindows } from '../pages/pairing-screen-guard.ts';
 import { pairingScreenGuard } from './pairing-screen.ts';
 import { type CheckSolver, HUMAN_CHECK_NOTE, solveCheck } from '../challenges/solver.ts';
+import type { LoginRecovery } from './recovery.ts';
 import type { ResolvedSurface, ToolCaller } from './types.ts';
 import type { BrowserToolCall } from './wire.ts';
 
@@ -185,6 +186,8 @@ export interface BrowserToolPorts {
   /** When a credential was live and which origins are the app's: the evidence an agent's content act is held to. */
   readonly protection: ProtectionWindows;
   readonly typedIdentities?: TypedIdentityLedger;
+  /** Which identity holds a site, and a login page signed back in (W-124 U7). */
+  readonly recovery?: LoginRecovery;
   readonly scriptedOrigins?: ScriptedOrigins;
   /** Told of every page act a ferret makes, before it runs (the Vault's sign-in lock, I99 and I100). */
   readonly pageActs?: PageActs;
@@ -751,6 +754,10 @@ export class BrowserTools {
         const opener: SurfaceOpener | undefined =
           caller.kind === 'agent' ? { by: 'agent', sessionId } : caller.openedBy;
         let page: Awaited<ReturnType<BrowserToolPorts['browser']['openPage']>> | undefined;
+        const held =
+          caller.kind === 'agent' ? await this.ports.recovery?.identityFor(call.url, call.identity) : undefined;
+        if (held?.refused !== undefined) return { summary: held.refused };
+        const identity = call.identity ?? held?.identity;
         // Opening is a write on the session's browser; where the new page landed is read back under its own hold.
         await writeAct(this.ports.kernel.act, browserTarget(sessionId), 'open', async () => {
           page = await this.ports.browser.openPage(sessionId, call.name, {
@@ -758,7 +765,7 @@ export class BrowserTools {
             ...(opener === undefined ? {} : { openedBy: opener }),
             ...(call.incognito === true ? { incognito: true } : {}),
             // No identity named is the built-in `agent`: never whichever one this session happened to use last.
-            identity: call.identity ?? DEFAULT_BROWSER_IDENTITY,
+            identity: identity ?? DEFAULT_BROWSER_IDENTITY,
           });
         });
         if (page === undefined) throw new BrowserToolError('upstream_failed', 'The browser opened no page.');
@@ -773,13 +780,11 @@ export class BrowserTools {
         await this.drove(caller, call, surface);
         await this.announce(caller, surface, call.askOwner);
         const kind = call.incognito === true ? 'an incognito page, ' : '';
-        const where =
-          call.identity === undefined || call.identity === DEFAULT_BROWSER_IDENTITY
-            ? ''
-            : ` in identity ${call.identity}`;
+        const where = identity === undefined || identity === DEFAULT_BROWSER_IDENTITY ? '' : ` in identity ${identity}`;
         const read = await this.readBack(surface, { url: page.url });
+        const back = await held?.recover?.(sessionId, call.name);
         return {
-          summary: `Opened ${kind}${surfaceReference(call.name)}${where}${read?.url === undefined ? '' : ` at ${read.url}`}${handedNote(call.askOwner)}.${page.challenge === undefined ? '' : HUMAN_CHECK_NOTE}`,
+          summary: `Opened ${kind}${surfaceReference(call.name)}${where}${read?.url === undefined ? '' : ` at ${read.url}`}${handedNote(call.askOwner)}.${page.challenge === undefined ? '' : HUMAN_CHECK_NOTE}${back === undefined ? '' : ` ${back}`}`,
         };
       }
       default: {

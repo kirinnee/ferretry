@@ -1,4 +1,5 @@
 import type { PageFacts } from '@ferretry/core-vault/contract';
+import type { BrowserLoginFacts } from '../../contract/port.ts';
 import { getDomain } from 'tldts';
 
 /** A challenge a page shows, as the card and the view name it (`PageFacts.challenge`). */
@@ -185,4 +186,92 @@ export function recogniseBrowserChallenge(evidence: BrowserChallengeEvidence): B
     if (provider !== undefined) return { provider };
   }
   return undefined;
+}
+
+/**
+ * WHAT A PAGE SHOWS WHEN IT ASKS TO SIGN IN (W-124 U7), as facts for Accounts, which decides what to do: a password or
+ * one-time-code box, the visible username box, what can be pressed with where it leads, and whether the page asks for a
+ * passkey or "to verify it's you" (a person's step). It answers FACTS ONLY: it presses nothing, types nothing and names no
+ * provider. Which button is a provider's is Accounts' table's to say, never this file's.
+ *
+ * {@link loginEvidenceSource} is a fixed read of the document (no write, no value of any field; a selector is a structural path
+ * so a masked value can never edit it), run in the
+ * page's isolated world by the tool service on its own behalf, never from an agent's call; {@link recogniseLogin} bounds and
+ * checks what it handed back, so a page that answers nonsense reads as "no login page". `names` are the account names Accounts
+ * asks about: the worker masks any value it ever typed out of a page's text, so a button that shows one reads as "[redacted]"
+ * there; the page says which names a button's label mentions (by position) and the label itself stays masked.
+ */
+export const loginEvidenceSource = (names: readonly string[]): string => `() => {
+  const names = ${JSON.stringify(names.map(name => name.toLowerCase()))};
+  const shown = element => {
+    const box = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    return box.width > 0 && box.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+  };
+  const path = element => {
+    const parts = [];
+    for (let node = element; node && node.nodeType === 1 && node !== document.documentElement; node = node.parentElement) {
+      let index = 1;
+      for (let before = node.previousElementSibling; before; before = before.previousElementSibling)
+        if (before.tagName === node.tagName) index += 1;
+      parts.unshift(node.tagName.toLowerCase() + ':nth-of-type(' + index + ')');
+    }
+    return parts.join(' > ');
+  };
+  const hostOf = value => { try { return new URL(value, location.href).host; } catch { return ''; } };
+  const fields = [...document.querySelectorAll('input')].filter(shown).flatMap(input => {
+    const type = (input.getAttribute('type') || 'text').toLowerCase();
+    const hint = (input.getAttribute('autocomplete') || '').toLowerCase();
+    const name = ((input.name || '') + ' ' + (input.id || '')).toLowerCase();
+    if (type === 'password') return [{ selector: path(input), role: 'password' }];
+    if (hint.includes('one-time-code')) return [{ selector: path(input), role: 'code' }];
+    if (type === 'email' || hint.includes('username') || hint.includes('email') || (type === 'text' && /user|email|login/.test(name)))
+      return [{ selector: path(input), role: 'username' }];
+    return [];
+  });
+  const buttons = [...document.querySelectorAll('a[href], button, [role=button], input[type=submit], input[type=button]')]
+    .filter(shown).slice(0, 40).map(element => {
+      const label = (element.innerText || element.value || element.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
+      const form = element.closest('form');
+      const target = element.tagName === 'A' ? element.href : (element.formAction || (form ? form.action : ''));
+      const mentions = names.flatMap((name, index) => (label.toLowerCase().includes(name) ? [index] : []));
+      return { selector: path(element), label, host: target ? hostOf(target) : '', mentions };
+    });
+  return { host: location.host, fields, buttons, text: (document.body ? document.body.innerText : '').slice(0, 4000) };
+}`;
+
+/** A passkey, a security key or "confirm it's you": the page wants a person, so nothing is pressed for them. */
+const VERIFY_WORDING =
+  /\b(?:passkeys?|security key|touch id|windows hello|(?:verify|confirm) (?:that )?it(?:'|’)?s you)\b/i;
+const MAX_LOGIN_FIELDS = 8;
+const MAX_LOGIN_BUTTONS = 40;
+const LOGIN_FIELD_ROLES: ReadonlySet<unknown> = new Set(['username', 'password', 'code']);
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+const nonEmpty = (value: unknown, max: number): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= max;
+
+/** The login facts of what the page read answered, or `undefined` when it is not an answer this file knows. */
+export function recogniseLogin(read: unknown): BrowserLoginFacts | undefined {
+  if (!isRecord(read) || !nonEmpty(read.host, 255)) return undefined;
+  const fields: BrowserLoginFacts['fields'][number][] = [];
+  for (const each of Array.isArray(read.fields) ? read.fields.slice(0, MAX_LOGIN_FIELDS) : [])
+    if (isRecord(each) && nonEmpty(each.selector, 512) && LOGIN_FIELD_ROLES.has(each.role))
+      fields.push({ selector: each.selector, role: each.role as BrowserLoginFacts['fields'][number]['role'] });
+  const buttons: BrowserLoginFacts['buttons'][number][] = [];
+  for (const each of Array.isArray(read.buttons) ? read.buttons.slice(0, MAX_LOGIN_BUTTONS) : [])
+    if (isRecord(each) && nonEmpty(each.selector, 512) && typeof each.label === 'string')
+      buttons.push({
+        selector: each.selector,
+        label: each.label.slice(0, 120),
+        ...(nonEmpty(each.host, 255) ? { host: each.host } : {}),
+        ...(Array.isArray(each.mentions) ? { mentions: each.mentions.filter(Number.isSafeInteger).slice(0, 8) } : {}),
+      });
+  return {
+    host: read.host.toLowerCase(),
+    passwordForm: fields.some(field => field.role === 'password'),
+    fields,
+    buttons,
+    verify: typeof read.text === 'string' && VERIFY_WORDING.test(read.text),
+  };
 }

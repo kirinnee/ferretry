@@ -9,7 +9,7 @@ export type ProviderHosts = Readonly<Partial<Record<LoginMethodKind, readonly st
  * only sign-in that proves a provider session (identity graph, W-124 U5). `sso` and `password` have no fixed host, so
  * nothing proves their provider and the graph withholds rather than guesses.
  */
-const PROVIDER_LOGIN_HOSTS: ProviderHosts = {
+export const PROVIDER_LOGIN_HOSTS: ProviderHosts = {
   google: ['accounts.google.com'],
   github: ['github.com'],
   microsoft: ['login.microsoftonline.com', 'login.live.com'],

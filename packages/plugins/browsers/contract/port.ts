@@ -120,9 +120,76 @@ export interface BrowsersCopyApi {
   takenOver(ferret: FerretId, key: string): Promise<boolean>;
 }
 
+/**
+ * WHAT A PAGE SHOWS WHEN IT ASKS TO SIGN IN (W-124 U7): facts only, read by Browsers' recogniser (`challenges/recognise.ts`)
+ * from the page's own document and handed to Accounts, which decides. It carries hosts, labels the page shows and selectors:
+ * never a value a field holds. It reaches Accounts alone and no tool answer, so a label stays inside the daemon.
+ */
+export interface BrowserLoginFacts {
+  /** `host[:port]` of the page's top frame. */
+  readonly host: string;
+  /** A visible password box is on the page. */
+  readonly passwordForm: boolean;
+  /** The visible boxes a sign-in types into, by what each takes. */
+  readonly fields: readonly { readonly selector: string; readonly role: 'username' | 'password' | 'code' }[];
+  /** What can be pressed: a link, a button or a form's submit, with where it leads (`host`) when it leads anywhere. */
+  readonly buttons: readonly {
+    readonly selector: string;
+    readonly label: string;
+    readonly host?: string;
+    /** Which of the `names` Accounts asked about the label mentions, by position (the label itself may read masked). */
+    readonly mentions?: readonly number[];
+  }[];
+  /** The page asks for a passkey, a security key or "to verify it's you": a person's step, never an automated one. */
+  readonly verify: boolean;
+}
+
+/** The identity that holds a site's sign-in, several (never a silent pick) or none (the built-in `agent`). */
+export type BrowserIdentityAnswer =
+  | { readonly identity: string }
+  | { readonly ambiguous: readonly string[] }
+  | { readonly none: true };
+
+/** The one step Accounts asks of the page next. A step names a selector or a sign-in; it never carries a value. */
+export type BrowserRecoveryAct =
+  | { readonly do: 'click'; readonly selector: string }
+  /** Raise the Vault's input card for this sign-in on the page: a standing rule fills it, else the owner's card waits. */
+  | { readonly do: 'raise'; readonly signIn: string }
+  /** The page needs a person (a passkey, "verify it's you"): hand it to the owner, press nothing. */
+  | { readonly do: 'hand-over' }
+  | { readonly do: 'none' };
+
+/**
+ * WHAT ACCOUNTS ANSWERS BROWSERS ABOUT WHICH IDENTITY A SITE LIVES IN AND HOW A LOGIN PAGE IS SIGNED BACK IN, told to Browsers
+ * by Accounts alone (`BrowsersApi.identities`). Absent, `browser_open` is what it was: the built-in `agent`, nothing clicked.
+ */
+export interface BrowserIdentityGuide {
+  /** `browser_open` with no identity named: which identity holds `host`'s sign-in. */
+  identityFor(host: string): Promise<BrowserIdentityAnswer>;
+  /** The account names a login page's buttons may show for a recovery of `from` in `identity`: asked about, never answered back. */
+  names(ask: { readonly identity: string; readonly from: string }): Promise<readonly string[]>;
+  /**
+   * The next step for a page in `identity` that began at `from` (the site the ferret opened) and now shows `facts`; only for
+   * an identity and host the graph already proved. Every click it asks for is on the security log before it is answered.
+   */
+  next(ask: {
+    readonly ferret: string;
+    readonly identity: string;
+    readonly from: string;
+    readonly facts: BrowserLoginFacts;
+  }): Promise<BrowserRecoveryAct>;
+}
+
+/** Where Accounts hands Browsers its guide. */
+export interface BrowsersIdentities {
+  guide(guide: BrowserIdentityGuide): void;
+}
+
 export interface BrowsersApi {
   /** Secure copy's reach (docs/secure-copy.md): present for Accounts only. */
   readonly copy?: BrowsersCopyApi;
+  /** Which identity a site lives in and how a login page is signed back in (W-124 U7): present for Accounts only. */
+  readonly identities?: BrowsersIdentities;
   state(): Promise<BrowserStateView>;
   /** The pages one ferret holds, by id and name only. */
   pagesOf(ferret: FerretId): Promise<readonly BrowserPageRef[]>;
