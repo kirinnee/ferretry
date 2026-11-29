@@ -1,13 +1,6 @@
 /**
- * Who uses what in a machine's account model: the one reading of "used by" that the catalogue shows
- * and every change refuses or warns with (K1, K7, P6, E20, E21), so a list and the refusal of a delete
- * can never count differently.
- *
- * Below the usage helpers are the catalogue's projections — what the machine, component, profile and
- * runtime reads answer — so the layering module decides what a stack IS and this only says it in the
- * product's words (§4.2).
- *
- * Pure.
+ * Pure catalog projections and usage counts (K1, K7, P6, E20, E21): every view and deletion warning share one model.
+ * Layering owns stack composition; this module expresses the machine, component, profile and runtime views (§4.2).
  */
 import {
   type AccountModel,
@@ -888,10 +881,7 @@ function withCuts(text: string, cuts: readonly (readonly [number, number])[]): s
   return out + text.slice(open?.[1] ?? from);
 }
 
-/**
- * A component's text with every secret-looking value replaced by {@link HIDDEN_TEXT}. `isSecret` is the rule for
- * a value beside its name (the fleet's `looksSecret` unless a caller needs a stricter one).
- */
+/** Cuts named values and unnamed runs from outbound component text; isSecret chooses the named-value rule. */
 function redactText(
   text: string,
   isSecret: (name: string, value: string) => boolean = looksSecret,

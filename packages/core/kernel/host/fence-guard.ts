@@ -430,6 +430,8 @@ export async function fencedReal(fs: HostFs, fence: Fence, real: string): Promis
  * (its base, a folder above it, or anything below it) is the root's own and is left out.
  */
 export interface PrivateGuard {
+  /** Lost history closes the device even at the opening itself; a collection budget may exempt its proven base. */
+  readonly departedClosed?: ReadonlySet<bigint>;
   readonly holds?: (identity: Pick<FileIdentity, 'device' | 'inode' | 'birthNs'>) => boolean;
   readonly needsLook?: (identity: FileIdentity) => boolean;
   readonly keys: KeyLookup;
@@ -553,6 +555,7 @@ export async function privateGuardOf(
         };
   const made = {
     keys,
+    departedClosed: snapshot.departedClosed,
     holds: (identity: Pick<FileIdentity, 'device' | 'inode' | 'birthNs'>) =>
       (snapshot.departed?.has(identityKey(identity)) || !own.has(identityKey(identity))) && indexed.holds(identity),
     needsLook: (identity: FileIdentity) => newerThanSnapshot(snapshot, identity),
@@ -612,6 +615,7 @@ export async function privatelyHeld(
     const path = paths[at] as string,
       entry = entries[at];
     if (entry === undefined) return true;
+    if (guard.departedClosed?.has(entry.device)) return true;
     const expected = opening?.ancestors.get(path);
     if (expected !== undefined) {
       if (!same(expected, entry) || (guard.holds?.(entry) ?? guard.keys.has(identityKey(entry)))) return true;

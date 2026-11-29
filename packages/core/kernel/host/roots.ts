@@ -326,7 +326,6 @@ function privateCheckOf(
     try {
       guard ??= privateGuardOf(fs, home, real, privateFiles.files, privateFiles.recheckMs, privateFiles.watch);
       const kept = await guard;
-      privateFiles.report?.looked();
       return await ask(kept);
     } catch (error) {
       reportPrivateFailure(privateFiles.report, error);
@@ -354,7 +353,9 @@ function privateCheckOf(
       }),
     heldIdentity: async identity =>
       await answer(kept =>
-        identity.device === baseIdentity.device && identity.inode === baseIdentity.inode
+        identity.device === baseIdentity.device &&
+        identity.inode === baseIdentity.inode &&
+        !kept.departedClosed?.has(identity.device)
           ? (kept.holds?.(identity) ?? kept.keys.has(identityKey(identity)))
           : heldByIdentity(kept, identity),
       ),

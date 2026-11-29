@@ -81,12 +81,11 @@ test('a member parent replaced around the same private file keeps the file priva
   expect((await privateGuardOf(w.fs, w.home, w.base, declarations, 5000)).holds?.(id)).toBe(true);
 });
 
-test('a corrupted history diagnostic names its ledger, and recovery clears the report', async () => {
+test('a corrupted history diagnostic names its ledger, and repair permits reads again', async () => {
   const w = await world();
   await mkdir(`${w.home}/state/kernel`, { mode: 0o700 });
   await writeFile(w.ledger, 'FAKE-corruption');
-  const failed: string[] = [],
-    good: boolean[] = [];
+  const failed: string[] = [];
   const root = rootsPortFor(
     w.fs,
     { home: w.home, plugin: 'codex', worktrees: `${w.home}-worktrees` },
@@ -94,7 +93,7 @@ test('a corrupted history diagnostic names its ledger, and recovery clears the r
     () => undefined,
     {
       privateFiles: declarations,
-      privateReport: { failed: error => failed.push(error.message), looked: () => good.push(true) },
+      privateReport: { failed: error => failed.push(error.message), looked: () => undefined },
     },
   ).root('agent-homes', { subfolder: 'f1' });
   await expect(w.read(root)).rejects.toBeInstanceOf(RootError);
@@ -102,7 +101,6 @@ test('a corrupted history diagnostic names its ledger, and recovery clears the r
   expect(failed.join()).not.toContain('FAKE-corruption');
   await writeFile(w.ledger, '{"format":1,"places":[],"closed":[]}');
   expect(await w.read(root)).toBe('FAKE-public');
-  expect(good.length).toBeGreaterThan(0);
 });
 
 test('redeclaration inside the same collection adds no departed identity, including after restart', async () => {
@@ -257,4 +255,18 @@ test('overflow announces its ledger once per transition through the existing tru
   await index.snapshot();
   await index.renew();
   expect(notices).toEqual([[w.ledger]]);
+});
+
+test('a history-closed device refuses even the scoped opening itself, including metadata', async () => {
+  const w = await world();
+  const id = await w.fs.identity(w.base);
+  if (id === undefined) throw new Error('missing fixture');
+  await mkdir(`${w.home}/state/kernel`, { mode: 0o700 });
+  await writeFile(w.ledger, JSON.stringify({ format: 1, places: [], closed: [String(id.device)] }), { mode: 0o600 });
+  const root = w.make(),
+    at = root.resolve('.');
+  if (!at.ok) throw new Error(at.error);
+  await expect(root.stat(at.value)).rejects.toBeInstanceOf(RootError);
+  await expect(root.entries(at.value)).rejects.toBeInstanceOf(RootError);
+  await expect(w.read(root)).rejects.toBeInstanceOf(RootError);
 });
