@@ -406,19 +406,8 @@ interface Running {
   idle?: BrowserIdleTimer;
 }
 
-/**
- * THE MACHINE'S ONE AGENT BROWSER, SHARED BY EVERY SESSION.
- *
- * One Chrome, over one dedicated agent profile (never a person's own Chrome profile): every agent on
- * the machine shares its cookies and sign-ins. Each page belongs to the session that opened it, opens
- * in its own window, and is visible to — and actable by — that session alone; an incognito page has its
- * own throwaway cookies and storage besides.
- *
- * THERE IS NO ACTIVE TAB. An agent's act names its page and moves nothing; a person's toolbar and
- * input go to the page THEIR session is viewing; a viewer streams that one page. So a person typing a
- * password into one tab and an agent driving another never cross, and neither waits for the other:
- * acts are serialized per PAGE, not per session or per browser.
- */
+/** One identity's Chrome, shared by sessions over a dedicated agent profile. Each session owns its pages;
+ * incognito pages use throwaway storage. Every act, input, stream and serial queue belongs to one page. */
 /** Most live displays one session has at once: a full session refuses the next attach, it never drops one that is watching. */
 export const MAX_VIEWERS_PER_SESSION = 64;
 
@@ -971,9 +960,7 @@ export class BrowserSessionService implements BrowserSubsystem {
   }
 
   /**
-   * Takes in a page list the browser just described. A FRESH list (`status`, a new page, an adoption) is the whole
-   * truth about which pages exist, so a page this run saw before and that is not in it closed inside Chrome (the
-   * website, the real window, a crash): it ends like any other close. An act's answer only adds what it names.
+   * A fresh list ends missing pages; an act's answer only adds pages. Neither can resurrect a closed page.
    */
   private observe(run: Running, next: BrowserPageSnapshot, fresh = false): void {
     if (run.closed) return;

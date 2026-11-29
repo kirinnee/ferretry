@@ -21,8 +21,7 @@
  *
  * Each page opens in its OWN WINDOW, in the background, because Chrome only renders — and only
  * screencasts — a tab that is visible in its window: two tabs sharing a window could not both stream.
- * An INCOGNITO page gets its own browser context (its own cookies and storage, shared with nothing),
- * closed with the page.
+ * An INCOGNITO page gets its own cookies and storage in a browser context closed with the page.
  */
 import { closeSync } from 'node:fs';
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
