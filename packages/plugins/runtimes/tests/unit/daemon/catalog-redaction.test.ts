@@ -12,6 +12,13 @@ import { s25Shapes } from '../../support/s25-shapes.ts';
 import { HIDDEN, shownFor } from './redact-support.ts';
 
 describe('component text redaction', () => {
+  it('SEC-PF2 hides copied unnamed random-looking runs without a provider prefix or credential name', () => {
+    const fake = '0123456789abcdefABCDEF9876543210azQWERTYuiopASDFGHjklZXCVBNm';
+    should(shownFor(`copied file:\n${fake}\npublic note`)).eql({
+      text: `copied file:\n${HIDDEN}\npublic note`,
+      redacted: true,
+    });
+  });
   describe('a value beside its name on one line', () => {
     it.each([
       ['password = hunter2-fake-value', `password = ${HIDDEN}`],

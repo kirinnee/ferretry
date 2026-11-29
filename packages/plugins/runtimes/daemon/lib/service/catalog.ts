@@ -41,7 +41,13 @@ import {
 } from '../account/layering.ts';
 import { componentPartialSupport, describePartialSupport, runtimeKitRefusal } from '../account/adapt.ts';
 import { freeName } from '../account/import.ts';
-import { findFlagSecrets, looksSecret, rawTextHoldsSecret, SECRET_TOKEN_SOURCE } from '@ferretry/std/credential-words';
+import {
+  findFlagSecrets,
+  looksSecret,
+  rawTextHoldsSecret,
+  SECRET_TOKEN_SOURCE,
+  unnamedSecretRanges,
+} from '@ferretry/std/credential-words';
 import { hooksDocumentRefusedLines } from './hooks-document-net.ts';
 import { displayNameOf, supportedKinds } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
@@ -938,7 +944,14 @@ function redactText(
     redacted = true;
     return HIDDEN_TEXT;
   });
-  return { text: cut, redacted: redacted || lines.redacted };
+  const unnamed = unnamedSecretRanges(cut);
+  return {
+    text: withCuts(
+      cut,
+      unnamed.map(({ start, end }) => [start, end] as const),
+    ),
+    redacted: redacted || lines.redacted || unnamed.length > 0,
+  };
 }
 
 /** What stands in place of a line of an instructions or hooks text that the write rule still refuses after the cut. */
@@ -1026,7 +1039,9 @@ const settingsValueText = (value: unknown): string => (typeof value === 'string'
 function settingsEntries(settings: SettingsObject): SettingsEntry[] {
   return flattenSettings(settings).map(([key, value]) => {
     const text = settingsValueText(value);
-    return looksSecret(key, text) || valueWithheld(key, value) ? { key, hidden: true as const } : { key, value: text };
+    return looksSecret(key, text) || valueWithheld(key, value) || unnamedSecretRanges(text).length > 0
+      ? { key, hidden: true as const }
+      : { key, value: text };
   });
 }
 

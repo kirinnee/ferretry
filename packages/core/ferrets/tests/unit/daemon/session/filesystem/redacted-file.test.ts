@@ -13,6 +13,20 @@ const ONE_LINE = 'fixture-one-line-secret-0002';
 const FIRST = 'fixture-first-row-0003';
 const SECOND = 'fixture-second-row-0004';
 
+it('SEC-PF2 copied unnamed random-looking runs are masked even when no vault knows them', async () => {
+  const fake = '0123456789abcdefABCDEF9876543210azQWERTYuiopASDFGHjklZXCVBNm';
+  await new FakeRedaction(new Map()).read(scope => {
+    const text = redactedFile(`copied: ${fake}\npublic note`, scope);
+    should(text.covered).be.true();
+    should(text.text.includes(fake)).be.false();
+    should(text.text.endsWith('\npublic note')).be.true();
+    const encoded = redactedFileBase64(Buffer.from(fake).toString('base64'), scope);
+    should(encoded.covered).be.true();
+    should(Buffer.from(encoded.base64, 'base64').includes(fake)).be.false();
+    should(fileHoldsValue(Buffer.from(fake), scope)).be.true();
+  });
+});
+
 const mask = async (bytes: Buffer, value: string): Promise<Buffer> =>
   Buffer.from(
     await new FakeRedaction(new Map([['V' as never, value]])).read(

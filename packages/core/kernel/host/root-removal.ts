@@ -18,6 +18,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
   readonly heldMember: (scope: S, identity: FileIdentity) => Promise<boolean>;
   readonly refuseHeldName: (scope: S, path: string) => Promise<void>;
   readonly refuse: (reason: RootRefusal) => never;
+  readonly removed: (scope: S, identity: FileIdentity) => Promise<void>;
 }): (
   scope: S,
   full: string,
@@ -25,7 +26,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
   expectedIdentity?: RootIdentity,
   beforeDelete?: () => Promise<void>,
 ) => Promise<void | 'deleted' | 'already_missing'> {
-  const { openCheckedFolder, folderProblem, heldMember, refuseHeldName, refuse } = checks;
+  const { openCheckedFolder, folderProblem, heldMember, refuseHeldName, refuse, removed } = checks;
   const errnoOf = (error: unknown): string | undefined => (error as { code?: string }).code;
 
   /** Today's `removeEntryWithin`: one name at a time, each folder opened without following a link and proven. */
@@ -42,6 +43,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
       if (!inspect) {
         await beforeDelete?.();
         await scope.fs.unlink(through);
+        await removed(scope, expected);
       }
       return;
     }
@@ -61,7 +63,10 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     }
     if (!inspect) await beforeDelete?.();
     if (!same(expected, await scope.fs.identity(through))) refuse('changed');
-    if (!inspect) await scope.fs.rmdir(through);
+    if (!inspect) {
+      await scope.fs.rmdir(through);
+      await removed(scope, expected);
+    }
   }
 
   /**
@@ -86,6 +91,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
       if (!inspect) {
         await beforeDelete?.();
         await steps.unlink(name).catch(error => heldFailure(error));
+        await removed(scope, expected);
       }
       return;
     }
@@ -104,7 +110,10 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     }
     if (!inspect) await beforeDelete?.();
     if (!same(expected, await removal.lstat(name).catch(error => heldFailure(error)))) refuse('changed');
-    if (!inspect) await removal.rmdir(name).catch(error => heldFailure(error));
+    if (!inspect) {
+      await removal.rmdir(name).catch(error => heldFailure(error));
+      await removed(scope, expected);
+    }
   }
 
   /** What a step through a held folder that failed means to the caller: a folder that is no longer the proven one is `changed`; anything else is the host's own error. */
@@ -131,7 +140,9 @@ export function rootRemoval<S extends RemovalScope>(checks: {
       refuse('changed');
     if (onlyIfEmpty && identity.kind === 'directory') {
       await beforeDelete?.();
-      return await removeEmptyFolder(() => removal.rmdir(leaf).catch(error => heldFailure(error)));
+      const result = await removeEmptyFolder(() => removal.rmdir(leaf).catch(error => heldFailure(error)));
+      if (result === 'deleted') await removed(scope, identity);
+      return result;
     }
     // Inspect the entire tree first: a known mount must not cost even an earlier sibling's contents.
     if (expectedIdentity !== undefined)
@@ -207,6 +218,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
         if (found.kind === 'directory') return refuse('no_descriptor_reach');
         await beforeDelete?.();
         await scope.fs.unlink(join(parent, leaf));
+        await removed(scope, found);
         return;
       }
       const identity = await scope.fs.identity(through);
@@ -215,7 +227,9 @@ export function rootRemoval<S extends RemovalScope>(checks: {
         refuse('changed');
       if (onlyIfEmpty && identity.kind === 'directory') {
         await beforeDelete?.();
-        return await removeEmptyFolder(() => scope.fs.rmdir(through));
+        const result = await removeEmptyFolder(() => scope.fs.rmdir(through));
+        if (result === 'deleted') await removed(scope, identity);
+        return result;
       }
       if (expectedIdentity !== undefined) await removeWithin(scope, through, identity, identity.device, true);
       await removeWithin(scope, through, identity, identity.device, false, beforeDelete);

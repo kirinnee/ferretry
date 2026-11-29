@@ -68,7 +68,8 @@ describe('a private place held by a stale key', () => {
     // The credential goes; the staged folder now answers the identity it had. The index still lists that identity.
     await rm(w.credential);
 
-    reuse(`${w.fleet}/${STAGING}`, credential);
+    if (credential === undefined) throw new Error('fixture credential missing');
+    reuse(`${w.fleet}/${STAGING}`, { ...credential, birthNs: (credential.birthNs ?? 0n) + 1n });
     const staged = await asked(fs, w, STAGING);
 
     expect(staged.ok).toBe(true);

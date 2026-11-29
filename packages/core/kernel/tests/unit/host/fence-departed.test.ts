@@ -1,0 +1,223 @@
+import { afterEach, expect, test } from 'bun:test';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { nodeFs, type FileIdentity, type HostFs } from '../../../host/adapters/node-fs.ts';
+import { departedStore } from '../../../host/fence-departed.ts';
+import { privateGuardLookedAtNow, privateGuardOf } from '../../../host/fence-guard.ts';
+import { identityKey, privateIndexOf, type IndexedPlace } from '../../../host/fence-index.ts';
+import { RootError, rootsPortFor } from '../../../host/roots.ts';
+
+const boxes: string[] = [];
+const declarations = ['state/ferrets/sessions/*/environment.json'];
+afterEach(async () => {
+  for (const box of boxes.splice(0)) await rm(box, { recursive: true, force: true });
+});
+
+async function world() {
+  const home = await mkdtemp('/tmp/pf2-ledger-');
+  boxes.push(home);
+  const base = `${home}/state/codex/agent-homes/f1`;
+  const source = `${home}/state/ferrets/sessions/s1`;
+  for (const folder of [base, source]) await mkdir(folder, { recursive: true, mode: 0o700 });
+  await writeFile(`${base}/control.txt`, 'FAKE-public');
+  await writeFile(`${source}/environment.json`, 'FAKE-private', { mode: 0o600 });
+  const fs = nodeFs(() => crypto.randomUUID());
+  const ledger = `${home}/state/kernel/fence-departed.json`;
+  const make = (disk: HostFs = fs, files = declarations) =>
+    rootsPortFor(disk, { home, plugin: 'codex', worktrees: `${home}-worktrees` }, ['agent-homes'], () => undefined, {
+      privateFiles: files,
+      privateRecheckMs: 5000,
+    }).root('agent-homes', { subfolder: 'f1' });
+  const read = async (root: ReturnType<typeof make>, name = 'control.txt') => {
+    const at = root.resolve(name);
+    if (!at.ok) throw new Error(at.error);
+    return await root.readText(at.value);
+  };
+  return { home, base, source, fs, ledger, make, read };
+}
+
+const place = (
+  home: string,
+  inode: bigint,
+  birthNs = 1n,
+  path = `state/ferrets/sessions/s${inode}/environment.json`,
+): IndexedPlace => ({ key: `1:${inode}`, device: 1n, inode, birthNs, path: `${home}/${path}` });
+
+test('ledger persists identities and relative paths only, in a 0600 file and 0700 folder', async () => {
+  const w = await world(),
+    store = departedStore(w.fs, w.home),
+    row = place(w.home, 10n);
+  await store.hold([row], declarations);
+  const saved = await readFile(w.ledger, 'utf8');
+  expect(saved).not.toContain(w.home);
+  expect(saved).not.toContain('FAKE-private');
+  expect((await w.fs.identity(w.ledger))?.mode).toBe(0o600);
+  expect((await w.fs.identity(`${w.home}/state/kernel`))?.mode).toBe(0o700);
+  expect(
+    (
+      await departedStore(
+        nodeFs(() => 'restart'),
+        w.home,
+      ).hold([], declarations)
+    ).departed.get(row.key),
+  ).toEqual(row);
+});
+
+test('restart directly after a move retains the identities recorded while they were live', async () => {
+  const w = await world();
+  await w.read(w.make());
+  await rename(w.source, `${w.base}/moved`);
+  await expect(w.read(w.make(nodeFs(() => 'restart')), 'moved/environment.json')).rejects.toBeInstanceOf(RootError);
+});
+
+test('redeclaration inside the same collection adds no departed identity, including after restart', async () => {
+  const w = await world();
+  await w.read(w.make());
+  await rename(w.source, `${w.source}-renamed`);
+  await privateGuardLookedAtNow(w.fs, w.home, w.base, declarations, 5000);
+  const store = departedStore(
+    nodeFs(() => 'restart'),
+    w.home,
+  );
+  const folder = await w.fs.identity(`${w.source}-renamed`);
+  const file = await w.fs.identity(`${w.source}-renamed/environment.json`);
+  if (folder === undefined || file === undefined) throw new Error('missing fixture');
+  const live = [folder, file].map(
+    (id, at): IndexedPlace => ({
+      key: identityKey(id),
+      device: id.device,
+      inode: id.inode,
+      birthNs: id.birthNs,
+      path: `${w.source}-renamed${at === 0 ? '' : '/environment.json'}`,
+    }),
+  );
+  const answer = await store.hold(live, declarations);
+  expect(answer.departed.has(identityKey(folder))).toBe(false);
+  expect(answer.departed.has(identityKey(file))).toBe(false);
+});
+
+test('a newly declared own subtree cannot exempt a departed identity from another collection', async () => {
+  const w = await world();
+  await w.read(w.make());
+  await rename(w.source, `${w.base}/moved`);
+  const files = [...declarations, 'state/codex/agent-homes'];
+  await privateGuardLookedAtNow(w.fs, w.home, w.base, files, 5000);
+  const guard = await privateGuardOf(w.fs, w.home, w.base, files, 5000);
+  const id = await w.fs.identity(`${w.base}/moved/environment.json`);
+  if (id === undefined) throw new Error('missing fixture');
+  expect(guard.keys.has(identityKey(id))).toBe(true);
+  await expect(w.read(w.make(w.fs, files), 'moved/environment.json')).rejects.toBeInstanceOf(RootError);
+});
+
+for (const birthNs of [0n, undefined])
+  test(`unknown birth time ${String(birthNs)} never proves a recorded inode was reused`, async () => {
+    const w = await world(),
+      store = departedStore(w.fs, w.home);
+    const before = { ...place(w.home, 42n), birthNs };
+    await store.hold([before], declarations);
+    const current = place(w.home, 42n, 100n, 'state/codex/agent-homes/f1/file');
+    expect((await store.hold([current], declarations)).departed.get(before.key)?.path).toBe(before.path);
+  });
+
+test('known different birth times permit reuse and kernel deletion forgets only the removed last link', async () => {
+  const w = await world(),
+    store = departedStore(w.fs, w.home);
+  const before = place(w.home, 42n);
+  await store.hold([before], declarations);
+  const reused = place(w.home, 42n, 2n);
+  expect((await store.hold([reused], declarations)).departed.size).toBe(0);
+  const base = await w.fs.identity(w.source);
+  if (base === undefined) throw new Error('missing fixture');
+  const id: FileIdentity = { ...base, kind: 'file', device: 1n, inode: 42n, birthNs: 2n, links: 2 };
+  await store.forget(id);
+  expect((await store.hold([], declarations)).departed.size).toBe(1);
+  await store.forget({ ...id, links: 1 });
+  expect(
+    (
+      await departedStore(
+        nodeFs(() => 'restart'),
+        w.home,
+      ).hold([], declarations)
+    ).departed.size,
+  ).toBe(0);
+});
+
+test('a kernel root deletion shrinks the persisted identity history', async () => {
+  const w = await world();
+  const root = rootsPortFor(
+    w.fs,
+    { home: w.home, plugin: 'ferrets', worktrees: `${w.home}-worktrees` },
+    ['sessions'],
+    () => undefined,
+    { privateFiles: declarations },
+  ).root('sessions', { subfolder: 's1' });
+  const at = root.resolve('environment.json');
+  if (!at.ok) throw new Error(at.error);
+  await root.readText(at.value);
+  const identity = await w.fs.identity(at.value);
+  if (identity === undefined) throw new Error('missing fixture');
+  await root.remove(at.value);
+  const saved = JSON.parse(await readFile(w.ledger, 'utf8')) as { places: string[][] };
+  expect(saved.places.some(row => row[0] === String(identity.device) && row[1] === String(identity.inode))).toBe(false);
+});
+
+for (const contents of [
+  'not json',
+  'null',
+  '{"format":2,"places":[],"closed":[]}',
+  '{"format":1,"places":[["1","2","3","../outside"]],"closed":[]}',
+])
+  test(`a corrupt ledger refuses openings without echoing its bytes: ${contents.slice(0, 12)}`, async () => {
+    const w = await world();
+    await mkdir(`${w.home}/state/kernel`, { mode: 0o700 });
+    await writeFile(w.ledger, contents, { mode: 0o600 });
+    await expect(departedStore(w.fs, w.home).hold([], declarations)).rejects.toThrow(
+      'state/kernel/fence-departed.json',
+    );
+    await expect(w.read(w.make())).rejects.toBeInstanceOf(RootError);
+    // Unrelated state reads do not go through an opening or depend on this ledger.
+    expect(await w.fs.readText(`${w.source}/environment.json`)).toBe('FAKE-private');
+  });
+
+test('an unreadable ledger and an unwritable ledger both refuse openings', async () => {
+  const w = await world();
+  for (const method of ['openRead', 'writeAtomic'] as const) {
+    const fs: HostFs = {
+      ...w.fs,
+      [method]: async () => {
+        throw Object.assign(new Error('FAKE-I/O'), { code: 'EACCES' });
+      },
+    };
+    await expect(w.read(w.make(fs))).rejects.toBeInstanceOf(RootError);
+  }
+});
+
+test('ledger overflow holds the new device closed and survives restart', async () => {
+  const w = await world(),
+    store = departedStore(w.fs, w.home);
+  const rows = Array.from({ length: 65_536 }, (_, at) => place(w.home, BigInt(at + 1)));
+  const overflow: IndexedPlace = { ...place(w.home, 70_000n), device: 2n, key: '2:70000' };
+  expect((await store.hold([...rows, overflow], declarations)).closed.has(2n)).toBe(true);
+  const after = await departedStore(
+    nodeFs(() => 'restart'),
+    w.home,
+  ).hold([], declarations);
+  expect(after.departed.size).toBe(65_536);
+  expect(after.closed.has(2n)).toBe(true);
+});
+
+test('overflow announces its ledger once per transition through the existing truncation watcher', async () => {
+  const w = await world();
+  const index = privateIndexOf(
+    w.fs,
+    w.home,
+    { pins: () => [], private: declarations },
+    {
+      departed: { hold: async () => ({ departed: new Map(), closed: new Set([1n]) }) },
+    },
+  );
+  const notices: string[][] = [];
+  index.watch(budgets => notices.push(budgets.map(budget => budget.path)));
+  await index.snapshot();
+  await index.renew();
+  expect(notices).toEqual([[w.ledger]]);
+});

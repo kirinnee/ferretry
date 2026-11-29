@@ -104,6 +104,8 @@ export interface ComponentIdentity {
   /** Exact, as a `bigint` stat gives it: an inode past 2^53 rounded to a number could match another, or miss. */
   readonly dev: bigint;
   readonly ino: bigint;
+  /** Creation time where available; separates a reused inode from its former private object. */
+  readonly birthNs?: bigint;
   /** Nanoseconds, from the same `bigint` stat: the millisecond figure would hide a change the kernel recorded. */
   readonly ctimeNs: bigint;
   readonly mode: number;
