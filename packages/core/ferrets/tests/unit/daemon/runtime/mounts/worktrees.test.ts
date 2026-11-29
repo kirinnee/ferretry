@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { ApiError, type ApiResponse } from '@ferretry/kernel/contract';
+import { ApiError, type ApiResponse, type CallStanding } from '@ferretry/kernel/contract';
 import type {
   AdoptWorktreeRequest,
   CreatedWorktree,
@@ -23,6 +23,11 @@ import {
 import { WorktreeError, type WorktreeErrorCode } from '../../../../../daemon/lib/worktrees/index.ts';
 import { type RequestOf, jsonOf, requestOf } from '../../support/requests.ts';
 import { refusalOf } from '../../support/calls.ts';
+
+/** The owner at the machine: ungoverned, so a repository named by path is listed with no passkey (the route gate decides). */
+const AT_THE_MACHINE = {
+  governance: { governed: false, decide: () => ({ allowed: true, refusal: 'granted' }) },
+} as unknown as CallStanding;
 
 const PATH = '/managed/repo/feat-one';
 
@@ -286,7 +291,10 @@ describe('the managed-worktree mount', () => {
     const worktrees = new FakeWorktrees();
 
     // Act
-    const response = await call(worktrees, 'GET /v1/worktrees/repo', { query: { commonDir: ' /work/ferretry/.git ' } });
+    const response = await call(worktrees, 'GET /v1/worktrees/repo', {
+      query: { commonDir: ' /work/ferretry/.git ' },
+      standing: AT_THE_MACHINE,
+    });
 
     // Assert
     should(response.status).equal(200);
@@ -331,7 +339,10 @@ describe('the managed-worktree mount', () => {
 
     // Act
     const refused = await refusalOf(
-      call(new FakeWorktrees(failure), 'GET /v1/worktrees/repo', { query: { commonDir: 'x' } }),
+      call(new FakeWorktrees(failure), 'GET /v1/worktrees/repo', {
+        query: { commonDir: 'x' },
+        standing: AT_THE_MACHINE,
+      }),
     );
 
     // Assert

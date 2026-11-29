@@ -1413,21 +1413,26 @@ command says so at the moment somebody might be tempted to do that instead.
   `filesystem.configure` (which registering already needs) is the only gate on that choice. Registering `/` or `/home`
   does **not** widen it: those are outside the home, so the three file routes refuse a use-only device with the
   outside-home gate's `403` (the file routes never answer a partial index for a refused caller).
-- **The repository worktree list (`GET /v1/worktrees/repo?commonDir=`) is `filesystem.configure`**, at the `operator` minimum, `caller: any`,
-  `noStore`, audit skipped (a read lists nothing it did not already hold). It names an authorized repository by its git
-  common directory and answers the paths, branches, heads and ferret ids of every worktree Git lists for it, so it maps the
-  disk the way an outside-home folder read does and asks the same axis: a use-only or `--limited` device is refused, and a
-  remote device needs the passkey step-up. The absolute common directory must be inside the managed root or a ferret's
-  folder, without a symlink escape or redirected `commondir`. A REGISTERED project is asked about as `?project=<id>`
-  instead (never together with `commonDir`): the daemon looks the id up in its own project registry (Projects, through
-  `launch.roots`) and reads only the folders that record names (the project folder, its common directory and the main
-  checkout beside it) through the read-only `imports` root; an unknown id is `422`, a path nobody registered stays
-  refused, and the caller never names a directory for it. Its device/inode identity is held before Git reads it;
+- **The repository worktree list (`GET /v1/worktrees/repo`) is `filesystem.use`**, at the `operator` minimum, `caller: any`,
+  `noStore`, audit skipped (a read lists nothing it did not already hold, and it writes nothing). It answers the paths,
+  branches, heads and ferret ids of every worktree Git lists for a repository, never file contents. A REGISTERED project is
+  asked about as `?project=<id>` (never together with `commonDir`; or `?moveProject=<id>&commonDir=` for the move offer):
+  the daemon looks the id up in its own project registry (Projects, through `launch.roots`) and reads only the folders that
+  record names (the project folder, its common directory and the main checkout beside it) through the read-only
+  `imports` root; an unknown id is `422`, and the caller never names a directory for it. These forms take no passkey from a
+  paired device. **The one form that takes a path from the caller (`?commonDir=`) is `use` only when that path lies inside
+  a registered project's folder**; anywhere else it maps any repository on the machine the way an outside-home folder read
+  does, so the handler asks `filesystem.configure` (a use-only or `--limited` device is refused; a remote device needs the
+  passkey step-up) and says it is a read: "reading the worktrees of a repository that is not one of your projects needs a
+  passkey confirmation from this device". A project list that cannot be read is not "inside". A call the daemon cannot
+  decide is `503 repo_list_gate_unavailable`. The absolute common directory must be inside the managed root or a ferret's
+  folder, without a symlink escape or redirected `commondir`. Its device/inode identity is held before Git reads it;
   Git must also prove it is a common directory (`422 invalid_common_directory` otherwise, a missing query `400`).
   Each checkout's metadata must belong to that same repository before inspection or a managed label. At most 500 rows.
   A row whose folder this daemon may not reach (outside
   every ferret's folder and the managed root) is still listed with Git's own facts and `live.undetermined` saying so.
-  The owner's `fy` with the admin token over loopback is ungoverned, as everywhere.
+  The owner's `fy` with the admin token over loopback is ungoverned, as everywhere. Every worktree WRITE
+  (`POST /v1/worktrees`, `…/adopt`, `…/move`, `…/remove`) stays `filesystem.configure`.
 - **Tidy worktree verdicts (`GET /v1/tidy/worktrees/:project`) also ask `filesystem.configure`** because they expose
   the repository worktree list above, including paths outside the project folder. The read changes no registry or
   checkout and fetches no Git refs. `POST …/remove` and `POST …/clean-merged` are `filesystem.configure`, operator,

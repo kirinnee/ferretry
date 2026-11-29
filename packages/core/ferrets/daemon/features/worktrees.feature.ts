@@ -38,6 +38,10 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       const found = hooks.provider(LaunchRoots, LAUNCH_ROOTS_KEY);
       return found === 'unavailable' ? undefined : await found.repository?.(project, commonDirectory);
     },
+    projectRoots: async () => {
+      const found = hooks.provider(LaunchRoots, LAUNCH_ROOTS_KEY);
+      return found === 'unavailable' ? [] : await found.roots();
+    },
     state: kernel.state,
     clock: kernel.clock,
     stateHomeHolding: async folder => await kernel.paths.stateHomeHolding(folder),

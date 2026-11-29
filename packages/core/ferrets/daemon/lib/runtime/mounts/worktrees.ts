@@ -24,6 +24,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { parseBody } from '../../http/body.ts';
 import { WorktreeError, type WorktreeErrorCode } from '../../worktrees/index.ts';
+import { repoListByPathGate } from './repo-list-gate.ts';
 
 type RouteContext = CallContext;
 
@@ -66,6 +67,8 @@ export interface WorktreeSubsystem {
   listRepo(commonDirectory: string): Promise<RepoWorktreeListResponse>;
   /** The same list for the repository a REGISTERED project records, named by the project's id. */
   listProjectRepo(project: string, commonDirectory?: string): Promise<RepoWorktreeListResponse>;
+  /** The folders of the registered projects; absent or unreadable means none, so a path-named listing asks `configure`. */
+  readonly projectRoots?: () => Promise<readonly string[]>;
 }
 
 /**
@@ -162,6 +165,9 @@ async function listRepo(worktrees: WorktreeSubsystem, context: RouteContext): Pr
   if (commonDirectory === undefined || commonDirectory === '') {
     throw new ApiError(400, 'query parameter "commonDir" or "project" is required', 'invalid_common_directory');
   }
+  // The only form that takes a path from the caller: the route declares `use`, and this asks `configure` unless the path
+  // is inside a registered project (see `repoListByPathGate`).
+  await repoListByPathGate(context, commonDirectory, worktrees.projectRoots);
   return jsonResponse(await worktrees.listRepo(commonDirectory).catch(refuse));
 }
 

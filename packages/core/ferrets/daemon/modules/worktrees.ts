@@ -62,6 +62,8 @@ export interface WorktreesNeeds {
    * project, or Projects is not running). A client names the project; it never names the directory.
    */
   readonly projectRepository?: (project: string, commonDirectory?: string) => Promise<ProjectRepository | undefined>;
+  /** The folders of the registered projects, so a repository named by path inside one needs no passkey to list. */
+  readonly projectRoots?: () => Promise<readonly string[]>;
   /**
    * Which ferrets are standing in which folders (from Ferrets' registry). `undefined` when unreadable, which the
    * domain turns into an un-forceable refusal.
@@ -246,6 +248,7 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
     adopt: async request => await service.adopt(request.path),
     listRepo,
     listProjectRepo,
+    ...(needs.projectRoots === undefined ? {} : { projectRoots: needs.projectRoots }),
     moveProject: async request => await service.runExclusive(async () => await moves.move(request)),
   };
   return {
