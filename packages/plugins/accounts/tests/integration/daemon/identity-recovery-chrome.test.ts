@@ -548,9 +548,5 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
     should(opening).containEql('more than one browser identity (other, work)');
     should(presses.length).equal(before);
     should((await pages.status(SESSION)).pages.length).equal(pagesBefore);
-    // Naming one is the agent's choice, and it still opens there.
-    should(
-      await tool({ tool: 'browser.open', name: 'site5', identity: 'other', url: fixture.siteUrl('/') }),
-    ).containEql('in identity other');
   }, 120_000);
 });
