@@ -47,13 +47,23 @@ const edge = (n: number, identity: string): IdentityLink => ({ signIn: SI(n), id
 
 const page = (host: string, over: Partial<BrowserLoginFacts> = {}): BrowserLoginFacts => ({
   host,
+  url: `https://${host}/home`,
+  login: false,
+  chooser: false,
   passwordForm: false,
   fields: [],
   buttons: [],
   verify: false,
   ...over,
 });
-const providerButton = { selector: 'a:nth-of-type(1)', label: 'Sign in with IdP', host: 'idp.example' };
+const providerButton = {
+  selector: 'a:nth-of-type(1)',
+  label: 'Sign in with IdP',
+  host: 'idp.example',
+  url: 'https://idp.example/authorize',
+  signIn: true,
+  auth: true,
+};
 
 function recovery(links: readonly IdentityLink[], over: { audit?: () => Promise<void> } = {}) {
   const presses: unknown[] = [];
@@ -84,9 +94,11 @@ describe('the next step of a login page', () => {
   it('should press the provider button on the site, and log that press before answering', async () => {
     const { guide, presses } = recovery([edge(1, 'work')]);
 
-    const act = await guide.next(ask('work', 'code.example', page('code.example', { buttons: [providerButton] })));
+    const act = await guide.next(
+      ask('work', 'code.example', page('code.example', { login: true, buttons: [providerButton] })),
+    );
 
-    should(act).eql({ do: 'click', selector: 'a:nth-of-type(1)' });
+    should(act).eql({ do: 'click', selector: 'a:nth-of-type(1)', origins: ['https://idp.example'], provider: true });
     should(presses).eql([
       { ferret: 'f1', identity: 'work', host: 'code.example', step: 'provider-button', signIn: SI(2) },
     ]);
@@ -99,7 +111,9 @@ describe('the next step of a login page', () => {
       },
     });
 
-    const act = guide.next(ask('work', 'code.example', page('code.example', { buttons: [providerButton] })));
+    const act = guide.next(
+      ask('work', 'code.example', page('code.example', { login: true, buttons: [providerButton] })),
+    );
 
     await should(act).be.rejectedWith('the log is full');
   });
@@ -116,13 +130,23 @@ describe('the next step of a login page', () => {
 
   it('should press alice’s own entry on the chooser, found by the page’s word that a button names her', async () => {
     const { guide } = recovery([edge(1, 'work')]);
-    const entry = { selector: 'button:nth-of-type(1)', label: 'Continue as [redacted]', mentions: [0] };
+    const entry = {
+      selector: 'button:nth-of-type(1)',
+      label: 'Continue as [redacted]',
+      mentions: [0],
+      url: 'https://idp.example/choose',
+      auth: true,
+    };
     const other = { selector: 'button:nth-of-type(2)', label: 'Continue as someone else', mentions: [] };
 
     should(await guide.names({ identity: 'work', from: 'code.example' })).eql(['gee']);
-    should(await guide.next(ask('work', 'code.example', page('idp.example', { buttons: [other, entry] })))).eql({
+    should(
+      await guide.next(ask('work', 'code.example', page('idp.example', { chooser: true, buttons: [other, entry] }))),
+    ).eql({
       do: 'click',
       selector: 'button:nth-of-type(1)',
+      origins: ['https://idp.example'],
+      provider: false,
     });
   });
 
@@ -149,13 +173,15 @@ describe('the next step of a login page', () => {
 
   it('should do nothing for an identity or a host the graph has not proved', async () => {
     const { guide, presses } = recovery([edge(1, 'work')]);
-    const facts = page('code.example', { buttons: [providerButton] });
+    const facts = page('code.example', { login: true, buttons: [providerButton] });
 
     should(await guide.next(ask('home', 'code.example', facts))).eql({ do: 'none' });
     should(await guide.next(ask('work', 'plain.example', page('plain.example', { passwordForm: true })))).eql({
       do: 'none',
     });
-    should(await guide.next(ask('work', 'code.example', page('evil.example', { buttons: [providerButton] })))).eql({
+    should(
+      await guide.next(ask('work', 'code.example', page('evil.example', { login: true, buttons: [providerButton] }))),
+    ).eql({
       do: 'none',
     });
     should(presses).eql([]);
@@ -170,5 +196,52 @@ describe('the next step of a login page', () => {
 
     should(await guide.next(ask('work', 'plain.example', form))).eql({ do: 'raise', signIn: SI(3) });
     should(await guide.next(ask('work', 'plain.example', page('plain.example')))).eql({ do: 'none' });
+  });
+
+  it('should leave a signed-in site’s unrelated provider link alone', async () => {
+    const { guide, presses } = recovery([edge(1, 'work')]);
+    const link = { ...providerButton, label: 'Star us on GitHub' };
+    should(await guide.next(ask('work', 'code.example', page('code.example', { buttons: [link] })))).eql({
+      do: 'none',
+    });
+    should(presses).eql([]);
+  });
+
+  it('should leave username-named links outside a provider chooser alone', async () => {
+    const { guide, presses } = recovery([edge(1, 'work')]);
+    const link = { selector: 'a', label: 'gee/x', mentions: [0], host: 'idp.example' };
+    should(await guide.next(ask('work', 'code.example', page('idp.example', { buttons: [link] })))).eql({ do: 'none' });
+    should(presses).eql([]);
+  });
+
+  it('should hand over a direct sign-in’s verification page even without a password form', async () => {
+    const { guide, presses } = recovery([edge(3, 'work')]);
+    should(await guide.next(ask('work', 'plain.example', page('plain.example', { verify: true })))).eql({
+      do: 'hand-over',
+    });
+    should(presses).eql([]);
+  });
+
+  it('should refuse logout destinations and ambiguous or foreign chooser entries', async () => {
+    const { guide, presses } = recovery([edge(1, 'work')]);
+    const logout = { ...providerButton, url: 'https://idp.example/Logout', auth: false };
+    should(await guide.next(ask('work', 'code.example', page('code.example', { login: true, buttons: [logout] })))).eql(
+      { do: 'none' },
+    );
+    const entry = {
+      selector: 'button',
+      label: '[redacted]',
+      url: 'https://idp.example/choose',
+      auth: true,
+      mentions: [0],
+    };
+    for (const buttons of [
+      [entry, { ...entry, selector: 'button:nth-of-type(2)' }],
+      [{ ...entry, url: 'https://evil.example/choose' }],
+    ])
+      should(await guide.next(ask('work', 'code.example', page('idp.example', { chooser: true, buttons })))).eql({
+        do: 'none',
+      });
+    should(presses).eql([]);
   });
 });

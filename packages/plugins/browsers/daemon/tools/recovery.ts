@@ -1,7 +1,8 @@
 import type { InputRaise } from '@ferretry/core-vault/contract';
-import { loginEvidenceSource, recogniseLogin } from '../challenges/recognise.ts';
+import type { ActRunner } from '@ferretry/kernel/contract';
+import { loginAddress } from '../challenges/recognise.ts';
 import type { BrowserIdentityGuide, BrowserLoginFacts, BrowserRecoveryAct } from '../../contract/port.ts';
-import type { BrowserAction } from '../../contract/wire/browser.ts';
+import { RecoveryPage, type RecoveryBrowser, type RecoveryControl, type RecoverySnapshot } from './recovery-page.ts';
 
 /**
  * A PAGE THAT OPENS ON A LOGIN IS SIGNED BACK IN, STEP BY STEP, BY WHAT ACCOUNTS SAYS (W-124 U7). Browsers' half of the
@@ -27,14 +28,8 @@ type RecoveryRaised = 'filled' | 'asked' | 'refused';
 export interface LoginRecoveryPorts {
   /** Accounts' guide, told to Browsers after start; absent until then, and `browser_open` is what it was. */
   readonly guide: () => BrowserIdentityGuide | undefined;
-  readonly browser: {
-    scriptOnPage(
-      sessionId: string,
-      key: string,
-      script: { readonly source: string },
-    ): Promise<{ readonly text?: string }>;
-    actOnPage(sessionId: string, key: string, action: BrowserAction): Promise<unknown>;
-  };
+  readonly browser: RecoveryBrowser;
+  readonly act: ActRunner;
   readonly raise: (ferret: string, raise: InputRaise) => Promise<RecoveryRaised>;
   readonly sleep: (ms: number) => Promise<void>;
 }
@@ -43,16 +38,17 @@ export interface LoginRecoveryPorts {
 export interface HeldSite {
   readonly identity?: string;
   readonly refused?: string;
-  readonly recover?: (sessionId: string, page: string) => Promise<string | undefined>;
+  readonly recover?: (sessionId: string, page: string, control: RecoveryControl) => Promise<string | undefined>;
 }
 
 /** The page a recovery signs back in: the ferret's own, by its key, in the identity that holds the site it opened. */
 export interface LoginRecoveryAsk {
   readonly sessionId: string;
-  /** The page the ferret just opened, by its key (name). */
+  /** Immutable id of the page the ferret just opened. */
   readonly page: string;
   readonly identity: string;
   readonly from: string;
+  readonly origin: string;
 }
 
 const hostOf = (url: string | undefined): string | undefined => {
@@ -103,35 +99,56 @@ export class LoginRecovery {
     const { identity } = answer;
     return {
       identity,
-      recover: async (sessionId, page) => await this.recover({ sessionId, page, identity, from: host }),
+      recover: async (sessionId, page, control) =>
+        await this.recover(
+          { sessionId, page, identity, from: host, origin: new URL(call.url as string).origin },
+          control,
+        ),
     };
   }
 
   /** Signs the page back in when it shows a login the graph holds; the line to tell the ferret, or nothing to say. */
-  async recover(ask: LoginRecoveryAsk): Promise<string | undefined> {
+  async recover(ask: LoginRecoveryAsk, control: RecoveryControl): Promise<string | undefined> {
     const guide = this.ports.guide();
     if (guide === undefined) return undefined;
     const seen = new Set<string>();
     const names = await guide.names({ identity: ask.identity, from: ask.from }).catch(() => []);
-    let last: BrowserLoginFacts | undefined;
+    const page = new RecoveryPage(this.ports.browser, this.ports.act, ask, control);
+    let last: RecoverySnapshot | undefined;
+    let destination: Extract<BrowserRecoveryAct, { do: 'click' }> | undefined;
     let did = 0;
     for (let step = 0; step < MAX_STEPS; step += 1) {
-      const facts = (await this.settled(ask, names, last)) ?? last;
-      if (facts === undefined) return undefined;
-      last = facts;
+      const snapshot = await this.settled(page, names, last);
+      if (snapshot === undefined) return 'Sign-in recovery stopped: the page could not be verified. Read the page.';
+      const { facts } = snapshot;
+      last = snapshot;
+      const origin = new URL(facts.url).origin;
+      if (facts.host === ask.from && origin !== ask.origin)
+        return 'Sign-in recovery stopped: the site origin changed. Read the page.';
+      if (
+        destination !== undefined &&
+        ((!destination.origins.includes(origin) && (destination.provider || origin !== ask.origin)) ||
+          (destination.provider && !loginAddress(facts.url)))
+      )
+        return 'Sign-in recovery stopped: the provider click landed outside the authorized sign-in destination. Read the page.';
       const act = await guide.next({ ferret: ask.sessionId, identity: ask.identity, from: ask.from, facts });
       if (act.do === 'none') return did === 0 ? undefined : this.ended(ask, facts);
       const key = JSON.stringify([act, shape(facts)]);
       if (seen.has(key)) return `Sign-in recovery stopped at ${facts.host}: the page did not change. Read the page.`;
       seen.add(key);
-      if (act.do === 'hand-over')
-        return `Sign-in recovery stopped at ${facts.host}: it asks for a passkey or to verify it is you, which only the owner can do. Hand the page to the owner.`;
+      if (act.do === 'hand-over') {
+        await page.handOver(snapshot);
+        return `Sign-in recovery stopped at ${facts.host}: it asks for a passkey or to verify it is you. The page was handed to the owner; wait for them.`;
+      }
       did += 1;
       if (act.do === 'click') {
-        await this.ports.browser.actOnPage(ask.sessionId, ask.page, { action: 'click', selector: act.selector });
+        await page.click(act, snapshot);
+        destination = act;
         continue;
       }
+      await page.check(snapshot);
       const raised = await this.ports.raise(ask.sessionId, this.card(ask, facts, act));
+      destination = undefined;
       if (raised === 'asked')
         return `Sign-in recovery reached the login at ${facts.host}. No standing rule covers it, so the owner has an input request to answer; wait with input_wait. Nothing was typed.`;
       if (raised === 'refused') return `Sign-in recovery stopped at ${facts.host}: the input request was refused.`;
@@ -166,28 +183,20 @@ export class LoginRecovery {
 
   /** The page's facts, read again until they differ from `before` (a step has landed) or the wait is over. */
   private async settled(
-    ask: LoginRecoveryAsk,
+    page: RecoveryPage,
     names: readonly string[],
-    before: BrowserLoginFacts | undefined,
-  ): Promise<BrowserLoginFacts | undefined> {
-    let facts: BrowserLoginFacts | undefined;
+    before: RecoverySnapshot | undefined,
+  ): Promise<RecoverySnapshot | undefined> {
+    let snapshot: RecoverySnapshot | undefined;
     for (let attempt = 0; attempt < SETTLE_TRIES; attempt += 1) {
-      facts = await this.read(ask, names);
-      if (facts !== undefined && (before === undefined || shape(facts) !== shape(before))) return facts;
+      snapshot = await page.read(names);
+      if (
+        snapshot !== undefined &&
+        (before === undefined || snapshot.document !== before.document || shape(snapshot.facts) !== shape(before.facts))
+      )
+        return snapshot;
       await this.ports.sleep(SETTLE_MS);
     }
-    return facts;
-  }
-
-  /** The facts of the page now. A page in the middle of a navigation, or one that answers nonsense, is `undefined`. */
-  private async read(ask: LoginRecoveryAsk, names: readonly string[]): Promise<BrowserLoginFacts | undefined> {
-    try {
-      const run = await this.ports.browser.scriptOnPage(ask.sessionId, ask.page, {
-        source: loginEvidenceSource(names),
-      });
-      return recogniseLogin(JSON.parse(run.text ?? 'null'));
-    } catch {
-      return undefined;
-    }
+    return snapshot;
   }
 }

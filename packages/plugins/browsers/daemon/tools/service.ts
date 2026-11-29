@@ -43,6 +43,7 @@ import type { ProtectionWindows } from '../pages/pairing-screen-guard.ts';
 import { pairingScreenGuard } from './pairing-screen.ts';
 import { type CheckSolver, HUMAN_CHECK_NOTE, solveCheck } from '../challenges/solver.ts';
 import type { LoginRecovery } from './recovery.ts';
+import { hostOf, surfaceOf } from './surface-facts.ts';
 import type { ResolvedSurface, ToolCaller } from './types.ts';
 import type { BrowserToolCall } from './wire.ts';
 
@@ -768,6 +769,7 @@ export class BrowserTools {
           });
         });
         if (page === undefined) throw new BrowserToolError('upstream_failed', 'The browser opened no page.');
+        const openedLifetime = this.ports.browser.pageLifetime?.(page.id);
         const surface: ResolvedSurface = {
           surface: 'browser',
           id: page.id,
@@ -781,7 +783,23 @@ export class BrowserTools {
         const kind = call.incognito === true ? 'an incognito page, ' : '';
         const where = identity === undefined || identity === DEFAULT_BROWSER_IDENTITY ? '' : ` in identity ${identity}`;
         const read = await this.readBack(surface, { url: page.url });
-        const back = await held?.recover?.(sessionId, call.name);
+        const back = await held?.recover?.(sessionId, surface.id, {
+          lifetime: openedLifetime,
+          guard: selector =>
+            this.browserGuard(
+              caller,
+              surface,
+              selector === undefined
+                ? { tool: 'browser.read', name: surface.id }
+                : { tool: 'browser.click', name: surface.id, selector },
+            ),
+          handOver: async () =>
+            await this.askOwner(
+              caller,
+              surface,
+              'Complete the passkey or identity verification on this page, then hand it back.',
+            ),
+        });
         return {
           summary: `Opened ${kind}${surfaceReference(call.name)}${where}${read?.url === undefined ? '' : ` at ${read.url}`}${handedNote(call.askOwner)}.${page.challenge === undefined ? '' : HUMAN_CHECK_NOTE}${back === undefined ? '' : ` ${back}`}`,
         };
@@ -1778,21 +1796,6 @@ const CLIPPED_SNAPSHOT_NOTE =
 const handedNote = (askOwner: true | string | undefined): string =>
   askOwner === undefined ? '' : ' and asked the owner to take over (wait for them)';
 
-/** A listing's result: the rows the caller may see, and a sentence naming them. */
-/** One page row of a status as the surface the checks read. */
-function surfaceOf(found: PageRows[number]): ResolvedSurface {
-  return {
-    surface: 'browser',
-    id: found.id,
-    ...(found.name === undefined ? {} : { name: found.name }),
-    ...(found.openedBy === undefined ? {} : { openedBy: found.openedBy }),
-    ...(found.incognito === true ? { incognito: true } : {}),
-    ...(found.openerId === undefined ? {} : { openerId: found.openerId }),
-    ...(found.identity === undefined ? {} : { identity: found.identity }),
-    url: found.url,
-  };
-}
-
 function shown(surfaces: readonly AgentSurface[]): BrowserToolAnswer {
   if (surfaces.length === 0) return { summary: 'No browser pages are open for you in this session.', surfaces };
   // A page in an identity other than the built-in one says which, so two identities' pages are never mistaken for each other.
@@ -1857,17 +1860,4 @@ function humanCheckNote(answer: BrowserActionResult, pageId: string): string {
   if (!('result' in answer)) return '';
   const page = answer.result.pages.find(candidate => candidate.id === (answer.result.actedPageId ?? pageId));
   return page?.challenge === undefined ? '' : HUMAN_CHECK_NOTE;
-}
-
-/**
- * The host a page is on, as a standing rule's login domains name it (`github.com`, a port when there is one), or
- * `undefined` when there is none to read (`about:blank` inherits its opener's origin, so it may be any).
- */
-function hostOf(url: string | undefined): string | undefined {
-  if (url === undefined) return undefined;
-  try {
-    return new URL(url).host.toLowerCase() || undefined;
-  } catch {
-    return undefined;
-  }
 }

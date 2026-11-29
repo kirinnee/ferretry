@@ -76,33 +76,45 @@ export class IdentityRecovery implements BrowserIdentityGuide {
     const site = list.signIns.filter(signIn => placeHosts(signIn.place).includes(from));
 
     // A password sign-in the site holds itself: a login form on the site's own page.
-    if (step.do === 'fill' || step.do === 'ask-owner')
-      return host === from && formShown(facts) ? this.verified(facts, { do: 'raise', signIn: step.signIn }) : NONE;
+    if (step.do === 'fill' || step.do === 'ask-owner') {
+      if (host !== from) return NONE;
+      if (facts.verify) return { do: 'hand-over' };
+      return formShown(facts) ? { do: 'raise', signIn: step.signIn } : NONE;
+    }
     if (step.do !== 'click-provider') return NONE;
 
     // Through a provider: the button on the site, then the provider account's entry on the provider's own pages.
     const viaSite = site.find(signIn => signIn.method.via === step.provider && signIn.via?.signIn !== undefined);
     const provider = list.signIns.find(signIn => signIn.id === viaSite?.via?.signIn);
     if (viaSite === undefined || provider === undefined) return NONE;
+    if (host !== from && !here(provider)) return NONE;
     if (facts.verify) return { do: 'hand-over' };
     if (host === from) {
+      if (!facts.login) return NONE;
       const hosts = this.deps.providerHosts[viaSite.method.kind] ?? [];
-      const button = facts.buttons.find(each => each.host !== undefined && hosts.includes(lower(each.host)));
+      const button = facts.buttons.find(
+        each =>
+          each.signIn === true &&
+          each.auth === true &&
+          each.host !== undefined &&
+          hosts.includes(lower(each.host)) &&
+          hostOf(each.url) === lower(each.host) &&
+          originOf(each.url) !== undefined,
+      );
       if (button === undefined) return NONE;
       await this.pressed(ask, 'provider-button', viaSite.id);
-      return { do: 'click', selector: button.selector };
+      return { do: 'click', selector: button.selector, origins: [originOf(button.url) as string], provider: true };
     }
-    if (!here(provider)) return NONE;
     if (formShown(facts)) return { do: 'raise', signIn: provider.id };
     // The page says which button mentions the account (its label may read masked once the Vault typed the name there).
-    const entry = facts.buttons.find(each => each.mentions?.includes(0) === true);
+    if (!facts.chooser) return NONE;
+    const entries = facts.buttons.filter(
+      each => each.mentions?.includes(0) === true && each.auth === true && originOf(each.url) === originOf(facts.url),
+    );
+    const entry = entries.length === 1 ? entries[0] : undefined;
     if (entry === undefined) return NONE;
     await this.pressed({ ferret, identity, from, facts }, 'account-chooser', provider.id);
-    return { do: 'click', selector: entry.selector };
-  }
-
-  private verified(facts: BrowserLoginFacts, act: BrowserRecoveryAct): BrowserRecoveryAct {
-    return facts.verify ? { do: 'hand-over' } : act;
+    return { do: 'click', selector: entry.selector, origins: [originOf(facts.url) as string], provider: false };
   }
 
   private async pressed(
@@ -120,3 +132,22 @@ const usernameOf = (list: Listing, account: string): string | undefined =>
 /** A login form is on the page: a password box, or a box that takes a one-time code. */
 const formShown = (facts: BrowserLoginFacts): boolean =>
   facts.passwordForm || facts.fields.some(field => field.role === 'code');
+
+const originOf = (url: string | undefined): string | undefined => {
+  try {
+    const parsed = new URL(url ?? '');
+    return ['https:', 'http:'].includes(parsed.protocol) && !parsed.username && !parsed.password
+      ? parsed.origin
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const hostOf = (url: string | undefined): string | undefined => {
+  try {
+    return new URL(url ?? '').host.toLowerCase();
+  } catch {
+    return undefined;
+  }
+};

@@ -126,6 +126,7 @@ export interface BrowsersCopyApi {
  * never a value a field holds. It reaches Accounts alone and no tool answer, so a label stays inside the daemon.
  */
 export interface BrowserLoginFacts {
+  readonly url: string;
   /** `host[:port]` of the page's top frame. */
   readonly host: string;
   /** A visible password box is on the page. */
@@ -137,11 +138,17 @@ export interface BrowserLoginFacts {
     readonly selector: string;
     readonly label: string;
     readonly host?: string;
-    /** Which of the `names` Accounts asked about the label mentions, by position (the label itself may read masked). */
+    readonly url?: string;
+    /** Sign-in wording or an authentication destination, rather than an unrelated provider link. */
+    readonly signIn?: boolean;
+    readonly auth?: boolean;
+    /** Exact account entries matching `names`, by position (the label itself may read masked). */
     readonly mentions?: readonly number[];
   }[];
   /** The page asks for a passkey, a security key or "to verify it's you": a person's step, never an automated one. */
   readonly verify: boolean;
+  readonly login: boolean;
+  readonly chooser: boolean;
 }
 
 /** The identity that holds a site's sign-in, several (never a silent pick) or none (the built-in `agent`). */
@@ -152,7 +159,13 @@ export type BrowserIdentityAnswer =
 
 /** The one step Accounts asks of the page next. A step names a selector or a sign-in; it never carries a value. */
 export type BrowserRecoveryAct =
-  | { readonly do: 'click'; readonly selector: string }
+  | {
+      readonly do: 'click';
+      readonly selector: string;
+      /** Actual landing origins, checked before any further recovery step. */
+      readonly origins: readonly string[];
+      readonly provider: boolean;
+    }
   /** Raise the Vault's input card for this sign-in on the page: a standing rule fills it, else the owner's card waits. */
   | { readonly do: 'raise'; readonly signIn: string }
   /** The page needs a person (a passkey, "verify it's you"): hand it to the owner, press nothing. */

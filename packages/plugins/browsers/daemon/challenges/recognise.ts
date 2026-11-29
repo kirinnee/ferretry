@@ -234,18 +234,27 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
       const label = (element.innerText || element.value || element.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
       const form = element.closest('form');
       const target = element.tagName === 'A' ? element.href : (element.formAction || (form ? form.action : ''));
-      const mentions = names.flatMap((name, index) => (label.toLowerCase().includes(name) ? [index] : []));
-      return { selector: path(element), label, host: target ? hostOf(target) : '', mentions };
+      const exact = label.toLowerCase().replace(/^(?:continue as|sign in as|use)\\s+/, '');
+      const mentions = names.flatMap((name, index) => (exact === name ? [index] : []));
+      return { selector: path(element), label, host: target ? hostOf(target) : '', url: target, mentions };
     });
-  return { host: location.host, fields, buttons, text: (document.body ? document.body.innerText : '').slice(0, 4000) };
+  return { host: location.host, url: location.href, fields, buttons, text: (document.body ? document.body.innerText : '').slice(0, 32000) };
 }`;
 
 /** A passkey, a security key or "confirm it's you": the page wants a person, so nothing is pressed for them. */
 const VERIFY_WORDING =
-  /\b(?:passkeys?|security key|touch id|windows hello|(?:verify|confirm) (?:that )?it(?:'|’)?s you)\b/i;
+  /\b(?:passkeys?|security key|touch id|windows hello|(?:verify|confirm) (?:that )?it(?:(?:'|’)?s| is) you)\b/i;
 const MAX_LOGIN_FIELDS = 8;
 const MAX_LOGIN_BUTTONS = 40;
 const LOGIN_FIELD_ROLES: ReadonlySet<unknown> = new Set(['username', 'password', 'code']);
+const SIGN_IN_WORDING = /\b(?:sign\s*in|log\s*in|continue with)\b/i;
+/** Known authentication endpoints; a logout or ordinary profile/repository URL never qualifies. */
+export const loginAddress = (url: string): boolean => {
+  const path = parsed(url)?.pathname ?? '';
+  return /(?:^|\/)(?:authorize|authorization|oauth2?|login|signin|sign-in|sessions?|choose|chooser|accountchooser|selectaccount|identifier|challenge|passkey|verify|totp)(?:\/|$)/i.test(
+    path,
+  );
+};
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 const nonEmpty = (value: unknown, max: number): value is string =>
@@ -253,7 +262,14 @@ const nonEmpty = (value: unknown, max: number): value is string =>
 
 /** The login facts of what the page read answered, or `undefined` when it is not an answer this file knows. */
 export function recogniseLogin(read: unknown): BrowserLoginFacts | undefined {
-  if (!isRecord(read) || !nonEmpty(read.host, 255)) return undefined;
+  if (!isRecord(read) || !nonEmpty(read.host, 255) || !nonEmpty(read.url, 8192)) return undefined;
+  const address = parsed(read.url);
+  if (
+    address === undefined ||
+    !['http:', 'https:'].includes(address.protocol) ||
+    address.host !== read.host.toLowerCase()
+  )
+    return undefined;
   const fields: BrowserLoginFacts['fields'][number][] = [];
   for (const each of Array.isArray(read.fields) ? read.fields.slice(0, MAX_LOGIN_FIELDS) : [])
     if (isRecord(each) && nonEmpty(each.selector, 512) && LOGIN_FIELD_ROLES.has(each.role))
@@ -265,13 +281,22 @@ export function recogniseLogin(read: unknown): BrowserLoginFacts | undefined {
         selector: each.selector,
         label: each.label.slice(0, 120),
         ...(nonEmpty(each.host, 255) ? { host: each.host } : {}),
+        ...(nonEmpty(each.url, 8192) ? { url: each.url } : {}),
+        signIn: SIGN_IN_WORDING.test(each.label) || (typeof each.url === 'string' && loginAddress(each.url)),
+        auth: typeof each.url === 'string' && loginAddress(each.url),
         ...(Array.isArray(each.mentions) ? { mentions: each.mentions.filter(Number.isSafeInteger).slice(0, 8) } : {}),
       });
   return {
+    url: address.href,
     host: read.host.toLowerCase(),
     passwordForm: fields.some(field => field.role === 'password'),
     fields,
     buttons,
     verify: typeof read.text === 'string' && VERIFY_WORDING.test(read.text),
+    login:
+      fields.some(field => field.role === 'password') || buttons.some(button => SIGN_IN_WORDING.test(button.label)),
+    chooser:
+      loginAddress(address.href) ||
+      (typeof read.text === 'string' && /\b(?:choose|select) an account\b/i.test(read.text)),
   };
 }

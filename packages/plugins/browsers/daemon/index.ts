@@ -369,6 +369,7 @@ export function buildBrowsers(
   const recovery = new LoginRecovery({
     guide: () => identityGuide,
     browser: pages,
+    act: kernel.act,
     sleep: async delay => await kernel.clock.sleep(milliseconds(delay)),
     // The Vault's ordinary input card on the page: a standing rule types it, else it waits for the owner (never bypassed).
     raise: async (ferret, raise) => {

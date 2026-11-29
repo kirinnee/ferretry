@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
 import { padInputValue } from '@ferretry/core-vault/contract';
+import type { BrowserIdentityGuide } from '@ferretry/plugin-browsers/contract';
 import { InputRequestService } from '../../../../../core/vault/daemon/lib/inputs/service.ts';
 import { SavedLoginsThroughHook } from '../../../../../core/vault/daemon/adapters/inputs/saved-logins.ts';
 import { SignInGrantsThroughHook } from '../../../../../core/vault/daemon/adapters/inputs/grants.ts';
@@ -95,6 +96,9 @@ let root = '';
 let fixture: SyntheticIdp;
 let pages: IdentityBrowsers;
 let tools: BrowserTools;
+let control: SurfaceControl;
+const surfaceEvents: { type: string; data: unknown }[] = [];
+let duringDecision: (() => Promise<void>) | undefined;
 
 /** What the agent was shown: every tool result and card view, as the agent tools would answer it. */
 const transcript: string[] = [];
@@ -410,12 +414,13 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
     // The real agent tools over the real pages, with the recovery wired as the daemon wires it.
     const kernel = browserKernel({ secrets: [] });
     const work = join(root, 'work');
+    control = new SurfaceControl(
+      { publish: async (_session, type, data) => void surfaceEvents.push({ type, data }), history: async () => [] },
+      { now: () => Date.now() },
+    );
     tools = new BrowserTools({
       browser: pages as unknown as BrowserToolPorts['browser'],
-      control: new SurfaceControl(
-        { publish: async () => undefined, history: async () => [] },
-        { now: () => Date.now() },
-      ),
+      control,
       kernel: kernel.kernel,
       policy: { allows: async () => true },
       files: rootFiles(workRoots(work, join(work, '.fy')), nodeStagedFiles(join(root, 'upload'), clock as never)),
@@ -424,8 +429,20 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
       typedIdentities: identities,
       pageActs: { acted: (session, script) => watcher.acted(session, 'browser', script) },
       recovery: new LoginRecovery({
-        guide: () => recovery,
+        guide: () =>
+          ({
+            identityFor: async host => await recovery.identityFor(host),
+            names: async ask => await recovery.names(ask),
+            next: async ask => {
+              const next = await recovery.next(ask);
+              const intervene = duringDecision;
+              duringDecision = undefined;
+              await intervene?.();
+              return next;
+            },
+          }) satisfies BrowserIdentityGuide,
         browser: pages,
+        act: kernel.kernel.act,
         sleep: async ms => await Bun.sleep(ms),
         raise: async (ferret, raise) => {
           const view = await inputs.raise(ferret, raise);
@@ -534,6 +551,73 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
     ])
       should(everything).not.containEql(value);
   }, 180_000);
+
+  it('should leave signed-in pages and provider username links alone', async () => {
+    for (const path of ['/signed-in-provider-link', '/provider-profile', '/prefix']) {
+      const before = presses.length;
+      const cards = (await pendingCards()).length;
+      await tool({ tool: 'browser.open', name: 'unrelated', url: fixture.siteUrl(path) });
+      should(presses.length).equal(before);
+      should((await pendingCards()).length).equal(cards);
+      await pages.closePage(SESSION, 'unrelated');
+    }
+  }, 120_000);
+
+  it('should stop after a provider click whose real landing origin or path differs from its declared destination', async () => {
+    for (const path of ['/wrong-destination', '/wrong-path', '/hijacked']) {
+      const before = presses.length;
+      const typedBefore = typed.length;
+      const opening = await tool({ tool: 'browser.open', name: 'misdirected', url: fixture.siteUrl(path) });
+      should(opening).containEql('outside the authorized sign-in destination');
+      should(presses.length).equal(before + 1);
+      should(typed.length).equal(typedBefore);
+      should(await pendingCards()).eql([]);
+      await pages.closePage(SESSION, 'misdirected');
+    }
+  }, 120_000);
+
+  it('should deliver verification to the existing owner handoff without a form or an automated tap', async () => {
+    const before = presses.length;
+    const askedBefore = surfaceEvents.filter(each => each.type === 'surface.asked').length;
+    const opening = await tool({ tool: 'browser.open', name: 'verification', url: fixture.siteUrl('/verify') });
+    should(opening).containEql('handed to the owner');
+    should(surfaceEvents.filter(each => each.type === 'surface.asked').length).equal(askedBefore + 1);
+    should(presses.length).equal(before);
+    should(await pendingCards()).eql([]);
+    await pages.closePage(SESSION, 'verification');
+  }, 120_000);
+
+  it('should refuse a queued recovery press after owner takeover', async () => {
+    await act({ action: 'navigate', url: fixture.siteUrl('/logout') });
+    duringDecision = async () => {
+      const row = (await pages.status(SESSION)).pages.find(each => each.name === 'taken');
+      if (row === undefined) throw new Error('expected recovery page');
+      await control.takeover(SESSION, { surface: 'browser', id: row.id }, { by: 'local' });
+    };
+    await should(tool({ tool: 'browser.open', name: 'taken', url: fixture.siteUrl('/') })).be.rejectedWith(
+      /taken over/,
+    );
+    const read = await pages.actOnPage(SESSION, 'taken', { action: 'read' });
+    should('result' in read ? read.result.url : '').equal(fixture.siteUrl('/'));
+    should(await pendingCards()).eql([]);
+    await pages.closePage(SESSION, 'taken');
+  }, 120_000);
+
+  it('should refuse a decision after the document changes or its page name is reused', async () => {
+    for (const replace of [false, true]) {
+      duringDecision = async () => {
+        if (replace) {
+          await pages.closePage(SESSION, 'changed');
+          await pages.openPage(SESSION, 'changed', { identity: 'work', url: fixture.siteUrl('/escaped') });
+        } else await pages.actOnPage(SESSION, 'changed', { action: 'navigate', url: fixture.siteUrl('/escaped') });
+      };
+      await should(tool({ tool: 'browser.open', name: 'changed', url: fixture.siteUrl('/') })).be.rejected();
+      should(await pendingCards()).eql([]);
+      const read = await pages.actOnPage(SESSION, 'changed', { action: 'read' });
+      should('result' in read ? read.result.url : '').equal(fixture.siteUrl('/escaped'));
+      await pages.closePage(SESSION, 'changed');
+    }
+  }, 120_000);
 
   it('should tell the agent which identities hold alice, and open and press nothing, when two do', async () => {
     // Arrange — alice is signed into the IdP in a second identity as well.
