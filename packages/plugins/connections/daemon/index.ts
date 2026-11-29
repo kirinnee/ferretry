@@ -483,7 +483,7 @@ export function buildConnections(
         if (closed === undefined) failClosed(broken);
         return {
           state: 'fail',
-          detail: `reachability the relay is OFF — ${broken}`,
+          detail: `reachability ${broken}`,
           fix: `correct config/${configFile.file} (run "fy config check" for the line), then restart the daemon`,
         };
       }
