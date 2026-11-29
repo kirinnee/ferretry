@@ -177,3 +177,42 @@ for (const failure of ['timeout', 'crash', 'navigation'] as const) {
     await expect(capture.frame(target, 'unsafe-native-frame')).rejects.toThrow();
   });
 }
+
+it('a frozen live frame is withheld when a password field appears between the field scan and the screenshot', async () => {
+  // A context that already held a sensitive field sends every live frame through the frozen screenshot. The page can still
+  // run between that frame's field scan and its screenshot; a field that turns into a filled password field in that gap
+  // must not reach the viewer with the mask measured before it existed.
+  const context = { pages: () => [page], on: () => undefined } as unknown as BrowserContext;
+  const page = { context: () => context, isClosed: () => false, on: () => undefined } as unknown as Page;
+  let flipped = false;
+  const sent: string[] = [];
+  const session = {
+    async send(method: string) {
+      sent.push(method);
+      if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main' } } };
+      if (method === 'Page.createIsolatedWorld') return { executionContextId: 1 };
+      if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { clientWidth: 800, clientHeight: 600 } };
+      if (method === 'Page.captureScreenshot') {
+        flipped = true; // the page's own script ran while Chrome painted this picture
+        return { data: 'picture-with-an-unmasked-password-field' };
+      }
+      return {};
+    },
+  } as unknown as CDPSession;
+  const capture = new BrowserCapture(
+    async () => session,
+    async () => {
+      throw new Error('no mask is painted on a frame that is withheld');
+    },
+    work => work,
+    () => Date.now(),
+  );
+  const fields = capture.of(page);
+  fields.captureSessions = async () => [];
+  fields.hasKnownNodes = () => true;
+  fields.scan = async () => ({ rects: flipped ? [{ x: 30, y: 40, w: 240, h: 40 }] : [], filled: flipped });
+  await capture.inspect([page]);
+
+  await expect(capture.frame(page, 'native-frame')).rejects.toThrow(/changed during capture/u);
+  expect(sent).toContain('Page.captureScreenshot');
+});

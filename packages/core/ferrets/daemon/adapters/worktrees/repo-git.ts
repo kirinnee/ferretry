@@ -4,7 +4,7 @@ import { parseWorktreeList } from '../../lib/worktrees/parser.ts';
 import type { GitRunner } from '../../lib/worktrees/ports.ts';
 import type { WorktreeListEntry } from '../../lib/worktrees/types.ts';
 import { decodeGitOutput, stripFinalLineFeed } from '../git/result.ts';
-import type { RepoCheckoutPin, RepoDirectoryPin, RepoWorktreeAccess } from './repo-access.ts';
+import type { RepoCheckoutPin, RepoDirectoryPin, RepoPathCheck, RepoWorktreeAccess } from './repo-access.ts';
 
 /** `git worktree list` is a few hundred bytes a row; this holds thousands before it would call the output truncated. */
 const LIST_OUTPUT_LIMIT = 8 * 1024 * 1024;
@@ -21,12 +21,13 @@ export class GitRepoWorktreeRows {
   constructor(
     private readonly runner: GitRunner,
     private readonly access: RepoWorktreeAccess,
+    private readonly authorize?: RepoPathCheck,
   ) {}
 
   async rows(commonDirectory: string, signal?: AbortSignal): Promise<readonly WorktreeListEntry[]> {
     if (!isListableCommonDirectory(commonDirectory)) throw notACommonDirectory();
     signal?.throwIfAborted();
-    const repository = await this.access.repository(commonDirectory);
+    const repository = await this.access.repository(commonDirectory, this.authorize);
     if (signal?.aborted === true) {
       await repository.close();
       signal.throwIfAborted();
@@ -73,7 +74,7 @@ export class GitRepoWorktreeRows {
   /** Every read uses the held checkout, after proving its metadata belongs to the held common directory. */
   async holdCheckout(folder: string): Promise<RepoCheckoutPin> {
     if (this.repository === undefined) throw notACommonDirectory();
-    return await this.access.checkout(folder, this.repository);
+    return await this.access.checkout(folder, this.repository, this.authorize);
   }
 
   async verifyRepository(expected?: string): Promise<void> {

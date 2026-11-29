@@ -42,6 +42,8 @@ const REPO_INSPECT_PARALLEL = 4;
 export interface RepoWorktreeEvidence {
   /** `git worktree list` of the repository this directory is the common directory of, refusing anything that is not one. */
   rows(commonDirectory: string, signal?: AbortSignal): Promise<readonly WorktreeListEntry[]>;
+  /** A use-level projection: omit unauthorized or unreachable rows BEFORE inspecting or deriving counts. */
+  include?(folder: string): Promise<boolean>;
   /** The managed list's own inspection (live state), so a row here and a row there never disagree. */
   examine(input: CheckManagedWorktreeRemovalInput, signal?: AbortSignal): Promise<ManagedWorktreeInspection>;
   /** The registry's durable facts. */
@@ -172,10 +174,15 @@ export class RepoWorktreeLister {
     signal: AbortSignal,
     ready: () => void,
   ): Promise<RepoWorktreeListResponse> {
-    const entries = await this.evidence.rows(commonDirectory, signal);
+    const all = await this.evidence.rows(commonDirectory, signal);
+    const entries: WorktreeListEntry[] = [];
+    for (const entry of all) {
+      signal.throwIfAborted();
+      if (this.evidence.include === undefined || (await this.evidence.include(entry.path))) entries.push(entry);
+    }
     signal.throwIfAborted();
     const listed = entries.slice(0, REPO_WORKTREE_LIMIT);
-    const mainPath = listed[0]?.path ?? '';
+    const mainPath = listed.find(entry => entry.path === all[0]?.path)?.path ?? '';
     const [records, sessions] = await Promise.all([
       this.evidence.records().catch(() => undefined),
       this.evidence.sessions().catch(() => undefined),
@@ -205,7 +212,7 @@ export class RepoWorktreeLister {
     );
     const worktrees: RepoWorktreeRow[] = listed.map((entry, index) => ({
       path: entry.path,
-      main: index === 0,
+      main: entry.path === mainPath,
       bare: entry.bare,
       tracked: verified.has(entry.path) ? (tracked.get(path.resolve(entry.path)) ?? 'none') : 'none',
       live: lives[index] ?? gitFacts(entry, ['this row was not inspected']),

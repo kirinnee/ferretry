@@ -3,17 +3,19 @@ import type { RepoWorktreeRow, WorktreeMoveOffer } from '@ferretry/core-ferrets/
 import { useState } from 'react';
 import type { ProjectsClient } from '../../lib/client.ts';
 import { reasonOf } from '../../lib/client.ts';
-import { moveWorktree } from './worktrees-api.ts';
+import { moveWorktree, readRepoWorktrees, type WorktreeSource } from './worktrees-api.ts';
 
 /** The daemon supplies both paths; opening, cancelling or dismissing the sheet never sends a move. */
 export function WorktreeMove({
   row,
   project,
+  source,
   client,
   onMoved,
 }: {
   readonly row: RepoWorktreeRow;
   readonly project: string;
+  readonly source: WorktreeSource;
   readonly client: ProjectsClient;
   readonly onMoved: () => Promise<void>;
 }) {
@@ -21,6 +23,27 @@ export function WorktreeMove({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const offer = row.move;
+  const canReview = offer === undefined && row.tracked !== 'none' && !row.main && !row.bare;
+  const review = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      // Only this press asks for configure and its passkey; ordinary scoped reads reveal no destination paths.
+      const current =
+        offer ??
+        (await readRepoWorktrees(client, source, project, true)).worktrees.find(
+          candidate => candidate.path === row.path,
+        )?.move;
+      if (current?.destination === undefined || current.reviewedIdentity === undefined || current.reason !== undefined)
+        throw new Error(current?.reason ?? 'This checkout can no longer be offered for a move.');
+      setReviewed(current);
+    } catch (cause) {
+      setError(reasonOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
   const close = () => {
     if (!busy) {
       setReviewed(null);
@@ -48,15 +71,23 @@ export function WorktreeMove({
           {offer.reason}
         </span>
       )}
-      {offer?.reason === undefined && offer?.destination !== undefined && offer.reviewedIdentity !== undefined && (
+      {(canReview ||
+        (offer?.reason === undefined && offer?.destination !== undefined && offer.reviewedIdentity !== undefined)) && (
         <button
           type="button"
           className="kt-btn kt-btn--sm h-auto max-w-full justify-self-start whitespace-normal text-left"
           data-project-worktree-move={row.path}
-          onClick={() => setReviewed(offer)}
+          disabled={busy}
+          onClick={() => void review()}
         >
+          {busy && <Spinner />}
           Move to the project’s worktree root
         </button>
+      )}
+      {error !== null && reviewed === null && (
+        <p className="m-0 text-meta text-err" role="alert">
+          This daemon refused it: {error}
+        </p>
       )}
       <Dialog
         open={reviewed !== null}

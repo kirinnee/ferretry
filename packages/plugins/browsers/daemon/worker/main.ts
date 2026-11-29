@@ -92,6 +92,7 @@ import { type PointerPosition, pointerAfter, pointerSequence } from '../pages/po
 import { type PointerPage, performPointerAct, pointerActParam } from '../pages/pointer-acts.ts';
 import type { PushNumberPage } from '../challenges/push-number-read.ts';
 import { BrowserCapture, type CaptureFrameEvent, withheldPageStatus } from './capture/index.ts';
+import { CastRearm } from './cast-rearm.ts';
 import { browserPageId } from '../pages/page-id.ts';
 
 const endpoint = process.argv[2];
@@ -166,6 +167,12 @@ const heldFrames = new Map<number, HeldFrame>();
 const castEpochs = new Map<string, number>();
 const framesInFlight = new Set<string>();
 const castListeners = new Map<string, (event: CaptureFrameEvent) => void>();
+const rearm = new CastRearm({
+  restart: async (page, id) => await startScreencast(page, viewports.get(id) ?? DEFAULT_VIEWPORT),
+  epoch: id => castEpochs.get(id),
+  queue: queued,
+  timers: { set: setTimeout, clear: clearTimeout },
+});
 let global: Promise<unknown> = Promise.resolve();
 /** What each page is holding, logging and emulating — all of it forgotten with the page. */
 const dialogs = new PageDialogs();
@@ -913,7 +920,7 @@ async function lifecycle(params: Readonly<Record<string, unknown>>): Promise<Rec
 
 async function resizeTo(page: Page, viewport: Viewport): Promise<void> {
   if (screencasts.has(pageId(page))) await startScreencast(page, viewport);
-  else await applyViewport(page, viewport);
+  else await capture.write(page, async () => await applyViewport(page, viewport));
 }
 
 /** Opens a page in its own background window — in the shared profile, or in a new incognito context. */
@@ -972,15 +979,15 @@ async function startScreencast(page: Page, viewport: Viewport): Promise<void> {
         // A failed inspection/paint drops the pixels. Acknowledge so a later safe frame can still arrive.
         if (typeof event.sessionId === 'number')
           void session.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
+        rearm.withheld(page, id, epoch);
       })
       .finally(() => framesInFlight.delete(id));
   };
   castListeners.set(id, listener);
   session.on('Page.screencastFrame', listener);
   await session.send('Page.enable');
-  await applyViewport(page, viewport);
-  // A discovery failure primes nothing; the first frame still inspects and fails closed.
-  await capture.prepareFrames(page).catch(() => undefined);
+  await capture.write(page, async () => await applyViewport(page, viewport));
+  await capture.prepareFrames(page).catch(() => rearm.refused());
   await session.send('Page.startScreencast', {
     format: 'jpeg',
     quality: 50,
@@ -1020,6 +1027,7 @@ async function frame(event: CaptureFrameEvent, session: CDPSession, page: Page, 
     pageId: id,
     ackId: frameSerial,
   });
+  rearm.settled(id);
 }
 
 /** One input event, to exactly the page it names — never to "whatever is active". A bare press first moves
@@ -1085,16 +1093,7 @@ function unqueued(request: Request): boolean {
   return op === 'dialog' || op === 'console' || op === 'network';
 }
 
-const RENDERER_WRITES = new Set([
-  'navigate',
-  'evaluate',
-  'upload',
-  'back',
-  'forward',
-  'reload',
-  'resize',
-  'startScreencast',
-]);
+const RENDERER_WRITES = new Set(['navigate', 'evaluate', 'upload', 'back', 'forward', 'reload']);
 async function run(request: Request): Promise<Record<string, unknown>> {
   if (request.method === 'lifecycle') {
     const work = async () => await lifecycle(request.params);
@@ -1367,6 +1366,7 @@ async function act(request: Request): Promise<Record<string, unknown>> {
       });
       return {};
     case 'stopScreencast':
+      rearm.settled(text(params.pageId, 'pageId'));
       await stopScreencast(text(params.pageId, 'pageId'));
       return {};
     case 'ackFrame': {

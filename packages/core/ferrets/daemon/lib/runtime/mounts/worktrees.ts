@@ -24,6 +24,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { parseBody } from '../../http/body.ts';
 import { WorktreeError, type WorktreeErrorCode } from '../../worktrees/index.ts';
+import { repoListScope, type ProjectListPaths, type RepoListScope } from './repo-list-gate.ts';
 
 type RouteContext = CallContext;
 
@@ -63,9 +64,12 @@ export interface WorktreeSubsystem {
   remove(request: WorktreeRemovalRequest): Promise<RemovedWorktree>;
   create(request: CreateWorktreeRequest): Promise<CreatedWorktree>;
   /** Every worktree of the repository whose git common directory this is, hand-made ones included. */
-  listRepo(commonDirectory: string): Promise<RepoWorktreeListResponse>;
+  listRepo(commonDirectory: string, scope?: RepoListScope): Promise<RepoWorktreeListResponse>;
   /** The same list for the repository a REGISTERED project records, named by the project's id. */
-  listProjectRepo(project: string, commonDirectory?: string): Promise<RepoWorktreeListResponse>;
+  listProjectRepo(project: string, commonDirectory?: string, scope?: RepoListScope): Promise<RepoWorktreeListResponse>;
+  /** The folders of the registered projects; absent or unreadable means none, so a path-named listing asks `configure`. */
+  readonly projectRoots?: () => Promise<readonly string[]>;
+  readonly projectPaths?: ProjectListPaths;
 }
 
 /**
@@ -144,6 +148,12 @@ async function listRepo(worktrees: WorktreeSubsystem, context: RouteContext): Pr
   const commonDirectory = queryValue(context.request, 'commonDir')?.trim();
   const project = queryValue(context.request, 'project')?.trim();
   const moveProject = queryValue(context.request, 'moveProject')?.trim();
+  const scope = await repoListScope(
+    context,
+    worktrees.projectRoots,
+    worktrees.projectPaths,
+    queryValue(context.request, 'full') === '1',
+  );
   if (moveProject !== undefined && moveProject !== '') {
     if (project !== undefined || commonDirectory === undefined || commonDirectory === '')
       throw new ApiError(
@@ -151,18 +161,19 @@ async function listRepo(worktrees: WorktreeSubsystem, context: RouteContext): Pr
         'moveProject needs exactly one registered repository commonDir',
         'invalid_common_directory',
       );
-    return jsonResponse(await worktrees.listProjectRepo(moveProject, commonDirectory).catch(refuse));
+    return jsonResponse(await worktrees.listProjectRepo(moveProject, commonDirectory, scope).catch(refuse));
   }
   if (project !== undefined && project !== '') {
     // A project is named by its id and its directory is the registry's, so a path beside it would be a second answer.
     if (commonDirectory !== undefined && commonDirectory !== '')
       throw new ApiError(400, 'name a project or a "commonDir", not both', 'invalid_common_directory');
-    return jsonResponse(await worktrees.listProjectRepo(project).catch(refuse));
+    return jsonResponse(await worktrees.listProjectRepo(project, undefined, scope).catch(refuse));
   }
   if (commonDirectory === undefined || commonDirectory === '') {
     throw new ApiError(400, 'query parameter "commonDir" or "project" is required', 'invalid_common_directory');
   }
-  return jsonResponse(await worktrees.listRepo(commonDirectory).catch(refuse));
+  await scope.require(commonDirectory);
+  return jsonResponse(await worktrees.listRepo(commonDirectory, scope).catch(refuse));
 }
 
 async function create(worktrees: WorktreeSubsystem, context: RouteContext): Promise<ApiResponse> {

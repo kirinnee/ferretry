@@ -67,13 +67,17 @@ export const readRepoWorktrees = async (
   client: ProjectsClient,
   source: WorktreeSource,
   project?: string,
+  full = false,
 ): Promise<RepoWorktreeListResponse> =>
   RepoWorktreeListResponseSchema.parse(
     await client.call(LIST_ROUTE, {
-      query:
-        source.project === undefined
+      query: {
+        ...(source.project === undefined
           ? { commonDir: source.commonDir, ...(project === undefined ? {} : { moveProject: project }) }
-          : { project: source.project },
+          : { project: source.project }),
+        ...(full ? { full: '1' } : {}),
+      },
+      ...(full ? { quiet: false } : {}),
     }),
   );
 
