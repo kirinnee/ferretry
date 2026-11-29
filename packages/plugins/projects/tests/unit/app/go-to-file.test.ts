@@ -121,7 +121,7 @@ describe('Go to file', () => {
     source.list('scan', {});
     await nextChange(changes, 0);
     entriesOf(source.list('scan', {}))[0]?.run();
-    expect(await navigatedTo(navigated)).toBe(`/d/${DAEMON}/ferrets/newer?file=${encodeURIComponent(SCAN)}`);
+    expect(await navigatedTo(navigated)).toBe(`/d/${DAEMON}/ferrets/newer/chat?file=${encodeURIComponent(SCAN)}`);
   });
 
   it('with no ferret working there a chosen file opens the project page with its finder seeded', async () => {
