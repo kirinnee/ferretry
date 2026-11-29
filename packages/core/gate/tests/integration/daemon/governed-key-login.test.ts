@@ -16,7 +16,7 @@ import { LOGINS_CONFIG } from '../../../../../plugins/logins/contract/index.ts';
 import { daemonImplementations } from '../../../../kernel/src/generated/plugins.ts';
 import { FakeVault } from '../../../../vault/contract/testing/index.ts';
 import { stepUpProvider } from '../../../../../plugins/access/daemon/step-up-provider.ts';
-import { fixture, phone } from '../../../../../plugins/access/tests/support/daemon/step-up-fixture.ts';
+import { fixture, passkeyStepUp, phone } from '../../../../../plugins/access/tests/support/daemon/step-up-fixture.ts';
 import {
   DEFAULT_GATE_CONFIG,
   DEFAULT_GATE_SECURITY,
@@ -149,6 +149,70 @@ async function stage(m: Awaited<ReturnType<typeof machine>>, body: unknown = cha
 }
 const apply = (host: TestHost, id: string) =>
   host.request('POST', `/v1/logins/changes/${id}/apply`, { ...as, body: {} });
+
+for (const via of ['logins', 'runtimes'] as const) {
+  for (const perAct of [false, true]) {
+    for (const edit of [
+      { kind: 'login.label', id: change.id, label: 'Team ${secret:SYNTHETIC_LABEL}' },
+      { kind: 'login.disable', id: change.id, reason: 'Paused ${secret:SYNTHETIC_REASON}' },
+      { kind: 'login.add', id: 'label-only', harness: 'claude-code', label: '${secret:SYNTHETIC_LABEL}' },
+    ]) {
+      test(`S-2b ${via} ${edit.kind} outside env requires its exact ES256 proof (per-act ${perAct})`, async () => {
+        const m = await machine(perAct, via === 'runtimes');
+        const seed = await stage(m);
+        m.prove(seed);
+        expect((await apply(m.host, seed)).status).toBe(200);
+        const prove = await passkeyStepUp(m.access, m.subject);
+        m.confirm();
+        const staged = await m.host.request(
+          'POST',
+          via === 'logins' ? '/v1/logins/changes' : '/v1/runtimes/proposals',
+          {
+            ...as,
+            body: via === 'logins' ? edit : { change: { ...edit, kind: edit.kind.replace('login.', 'credential.') } },
+          },
+        );
+        expect(staged.status).toBe(200);
+        const id = staged.json<{ id: string }>().id;
+        const land = () =>
+          m.host.request('POST', `/v1/${via}/${via === 'logins' ? 'changes' : 'proposals'}/${id}/apply`, {
+            ...as,
+            body: {},
+          });
+        const before = [...m.files.port('logins').collection(loginCollection)];
+        for (const [act, subject] of [
+          [STEP_UP_ACTS.addDevice, undefined],
+          [STEP_UP_ACTS.loosenConfig, undefined],
+          [STEP_UP_ACTS.loosenConfig, 'another-staged-change'],
+        ] as const) {
+          await prove(act, subject);
+          const refused = await land();
+          expect(refused.status).toBe(403);
+          expect(refused.json()).toMatchObject({
+            code: 'grant_step_up_required',
+            demand: { act: 'loosen-config', subject: id },
+          });
+          expect([...m.files.port('logins').collection(loginCollection)]).toEqual(before);
+          expect(m.files.writer().held()).toHaveLength(0);
+        }
+        await prove(STEP_UP_ACTS.loosenConfig, id);
+        const landed = await land();
+        expect(landed.status).toBe(200);
+        expect(landed.json()).toMatchObject(
+          via === 'logins' ? { outcome: 'applied' } : { outcome: 'login-changed', result: 'applied' },
+        );
+        expect([...m.files.port('logins').collection(loginCollection)]).not.toEqual(before);
+        expect(m.files.writer().held()).toHaveLength(0);
+        // A zero-minute window first refuses at admission; an ordinary step-up then reaches the consumed stage.
+        if (perAct) {
+          expect((await land()).status).toBe(403);
+          m.confirm();
+        }
+        expect((await land()).status).toBe(409);
+      });
+    }
+  }
+}
 
 test('S-2 an unlocked device asks loosen-config before writing; declining leaves the staged login retryable', async () => {
   const m = await machine();

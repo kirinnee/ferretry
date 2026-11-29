@@ -747,9 +747,9 @@ export class FleetCatalogService {
       // The act opens HERE, in the serialised section, on the change as it is now: before any work, and before the
       // current-model check, so no path runs an import outside it.
       const change = record.mutation;
-      const addsSecretReference =
-        (change.kind === 'credential.add' || change.kind === 'credential.env') &&
-        Object.values(change.env ?? {}).some(value => typeof value === 'string' && holdsSecretReference(value));
+      // Every Logins port write uses writeAsCaller: labels and disable reasons can introduce references too.
+      // Bind all reference-bearing login payloads; imports and clones retain their existing unbound act.
+      const addsSecretReference = isLoginAccountChange(change) && holdsSecretReference(JSON.stringify(change));
       act = bracket?.open?.(kind, addsSecretReference);
       const model = await this.#assertCurrent(record);
       assertRequestLive(bracket);

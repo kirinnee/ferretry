@@ -49,12 +49,11 @@ export function changeRoutes(subsystem: LoginChangesSubsystem) {
       try {
         const id = changeId(call.params);
         const { change } = subsystem.view(id);
-        // Ask before consuming the staged change or writing its secret reference. An unlock is not this proof.
-        const act =
-          (change.kind === 'login.add' || change.kind === 'login.env') &&
-          Object.values(change.env ?? {}).some(value => typeof value === 'string' && holdsSecretReference(value))
-            ? openLooseningAct(call, 'save this API-key login', id)
-            : undefined;
+        // References can enter through labels and disable reasons too, not only env. Scan the immutable wire
+        // payload (including nested fields) before consuming it; an unlock or another act's proof is not this proof.
+        const act = holdsSecretReference(JSON.stringify(change))
+          ? openLooseningAct(call, 'save this login change', id)
+          : undefined;
         if (act !== undefined && 'refused' in act) return act.refused;
         try {
           return jsonResponse(LoginChangeOutcomeSchema.parse(await subsystem.apply(id)));
