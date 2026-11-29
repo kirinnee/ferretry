@@ -99,7 +99,27 @@ export function buildConnections(
     document?.relay === undefined || document.relay.length === 0
       ? [DISCOVERED_RELAY_CARRIER]
       : document.relay.map(entry => ({ kind: 'relay', ...entry }));
-  const relays = relaysOf(config);
+  /**
+   * A FILE THAT IS PRESENT BUT INVALID IS NEVER A REASON TO ASK THE HOSTED DIRECTORY (owner ruling 2026-11-29). The kernel
+   * answers `undefined` (or a last good version) for a file it cannot read, and "no relay block" means discovery — so an
+   * operator who turned the relay OFF with one typo would have come up on the hosted relay. The file's STATE is asked as
+   * well as its value: an `invalid` file means direct-only — the relay carrier off, the directory not read, and a loud
+   * sentence naming the file, each problem (with its path in the file) and the remedy — whether it was already broken at
+   * boot or broke while running (a running relay carrier is stopped). A file that is simply absent keeps discovery.
+   * Once closed it stays closed until a restart, as the sentence says.
+   */
+  const invalidSentence = (sentences: readonly string[]): string =>
+    `config/${configFile.file} is present but invalid (${sentences.length === 0 ? 'it could not be read' : sentences.slice(0, 5).join('; ')}) — the relay is OFF: this daemon is direct-only and the hosted relay directory is not asked. Fix the file (its "fy config check" report gives the line), then restart.`;
+  const invalidNow = (): string | undefined => {
+    try {
+      const status = ctx.kernel.config.fileState(configFile);
+      return status.state === 'invalid' ? invalidSentence(status.sentences) : undefined;
+    } catch {
+      return invalidSentence([]);
+    }
+  };
+  let closed: string | undefined = invalidNow();
+  const relays = closed === undefined ? relaysOf(config) : [];
   /** Key order never decides whether two lists say the same thing. */
   const canonical = (value: unknown): string =>
     JSON.stringify(value, (_key, inner: unknown) =>
@@ -108,20 +128,21 @@ export function buildConnections(
         : inner,
     );
   const bootRelays = canonical(relays);
-  /**
-   * THE FILE'S STATE AT BOOT, taken once. An `invalid` file whose accepted last good version is IN EFFECT governs this
-   * boot (the kernel says that version survives a restart): `config` above is that accepted document. An `invalid` file with
-   * no accepted version in effect has no authority at all, so discovery stays off. A state that cannot be read is no authority either.
-   */
-  const bootInvalid: { readonly inEffect: boolean } | undefined = (() => {
-    try {
-      const status = ctx.kernel.config.fileState(configFile);
-      return status.state === 'invalid' ? { inEffect: status.inEffect } : undefined;
-    } catch {
-      return { inEffect: false };
-    }
-  })();
-  const bootHasAuthority = bootInvalid === undefined || bootInvalid.inEffect;
+  const closedSources = (reason: string): readonly RelayCarrierSource[] => [
+    { kind: 'direct-only', reason, switchedOff: true },
+  ];
+  /** Every relay socket's own stop, so a file that breaks while running can end them without the daemon stopping. */
+  const stops = new Set<AbortController>();
+  /** Closes the relay for good: stop discovery and its retries, stop every socket, say so out loud, publish direct-only. */
+  const failClosed = (reason: string): void => {
+    closed = reason;
+    ctx.kernel.log.error(reason);
+    retry.stop();
+    for (const stop of stops) stop.abort();
+    stops.clear();
+    sources = closedSources(reason);
+    if (!shuttingDown()) publishSources();
+  };
   /**
    * THE ONE GATE. A DISCOVERED RELAY IS PUBLISHED OR DIALLED ONLY WHEN THIS SAYS 'open', ASKED AT THE LAST MOMENT.
    *
@@ -132,9 +153,8 @@ export function buildConnections(
    * - `stopped`: discovery was aborted (the carrier's stop signal, which the Kernel aborts first, or the plugin's own stop).
    * - `unreadable`: the CURRENT configuration is not a clean read. The kernel's config service answers `undefined` or the
    *   last good version for a file it cannot read, never an exception, so the file's STATE is asked as well as its value:
-   *   an `invalid` file vetoes whatever its effective value says, EXCEPT the one that was already `invalid` at boot with its
-   *   accepted last good version in effect and still is: that accepted document governs (and with no accepted version
-   *   in effect at boot nothing governs, so it always vetoes). A file that is simply absent is a clean read.
+   *   an `invalid` file vetoes whatever its effective value says, and closes the relay for good (`failClosed`) — an accepted
+   *   last good version does NOT govern. A file that is simply absent is a clean read.
    * - `changed`: the current relay list differs from the one this boot resolved (a relay of the operator's own,
    *   `enabled: false` included, a discovery entry switched off or removed, any other edit).
    *
@@ -142,11 +162,13 @@ export function buildConnections(
    */
   const verdict = (): 'open' | 'stopped' | 'unreadable' | 'changed' => {
     if (shuttingDown()) return 'stopped';
-    if (!bootHasAuthority) return 'unreadable';
+    if (closed !== undefined) return 'unreadable';
+    const broken = invalidNow();
+    if (broken !== undefined) {
+      failClosed(broken);
+      return 'unreadable';
+    }
     try {
-      const status = ctx.kernel.config.fileState(configFile);
-      // Invalid NOW is a veto unless it was invalid at boot too and the accepted version it started from is still in effect.
-      if (status.state === 'invalid' && !(bootInvalid !== undefined && status.inEffect)) return 'unreadable';
       return canonical(relaysOf(ctx.kernel.config.file(configFile))) === bootRelays ? 'open' : 'changed';
     } catch {
       return 'unreadable';
@@ -277,8 +299,17 @@ export function buildConnections(
     },
   );
   ctx.kernel.lifecycle.onStop(stopRecovery);
+  // A file that breaks while the daemon runs closes the relay at once, not at the next dial.
+  ctx.kernel.lifecycle.onStop(
+    ctx.kernel.config.watchState(configFile, change => {
+      const broken = change.state === 'invalid' ? invalidNow() : undefined;
+      if (broken !== undefined && closed === undefined) failClosed(broken);
+    }),
+  );
   const initialise = (): Promise<void> =>
     (initial ??= (async () => {
+      // A file that was already invalid at boot: no directory read at all, one loud sentence, direct-only.
+      if (closed !== undefined) return failClosed(closed);
       const asked = relayCarriersNeedDiscovery(relays);
       let advertisement = asked ? await directory().read(discovery.signal) : NO_RELAY_DIRECTORY;
       // The gate applies to the FIRST read like every other path: once the daemon is stopping, whatever the read answered
@@ -375,7 +406,7 @@ export function buildConnections(
     return next;
   };
   const dialOne = async (layer: SessionLayer, signal: AbortSignal): Promise<void> => {
-    if (bindings === undefined) return;
+    if (bindings === undefined || closed !== undefined) return;
     for (const source of sources) {
       if (source.kind === 'direct-only' || built.has(builtKey(source))) continue;
       if (signal.aborted || shuttingDown()) return;
@@ -394,7 +425,11 @@ export function buildConnections(
       });
       built.set(builtKey(source), carrier);
       held = [...held, carrier];
-      await carrier.start(layer, signal);
+      // Its own stop, so a file that breaks while running ends this socket (`failClosed`) and shutdown still ends it too.
+      const stop = new AbortController();
+      stops.add(stop);
+      signal.addEventListener('abort', () => stop.abort(), { once: true });
+      await carrier.start(layer, stop.signal);
     }
     const statuses = new Map<string, CarrierStatus>();
     for (const source of sources) {
@@ -421,6 +456,7 @@ export function buildConnections(
     },
     status: () => {
       if (bindings === undefined) return { state: 'failed', sentence: 'The relay carrier is unavailable.' };
+      if (closed !== undefined) return { state: 'off', sentence: closed };
       // Ready first, then one that is dialling; a switched-off entry listed before an enabled one must not speak for the set.
       return (
         held.find(c => c.status().state === 'ready')?.status() ??
@@ -442,6 +478,15 @@ export function buildConnections(
     title: 'How other devices reach this daemon',
     run: async () => {
       await initialise();
+      const broken = closed ?? invalidNow();
+      if (broken !== undefined) {
+        if (closed === undefined) failClosed(broken);
+        return {
+          state: 'fail',
+          detail: `reachability the relay is OFF — ${broken}`,
+          fix: `correct config/${configFile.file} (run "fy config check" for the line), then restart the daemon`,
+        };
+      }
       const { host } = listening();
       const dialled = sources.find(source => dialledRelayUrl(source) !== undefined);
       const reachable = !isLoopbackHost(host) || dialled !== undefined;
