@@ -53,6 +53,7 @@ import {
 } from '../protocol/agenda.ts';
 import { hasOpenTaskAsk, openTaskAsks, parseTaskAgendaReference } from '../protocol/agenda-task-asks.ts';
 import { agendaItemRevision } from '../protocol/agenda-patch.ts';
+import { answerAwaitsDelivery, answerTime, firstAnswerRefusal } from './first-answer.ts';
 import {
   type AgendaResting,
   type AgendaStage,
@@ -1389,9 +1390,11 @@ function addressById(
           : `${command.id} asks for a ${target.item.ask.kind} response`;
       return failure('invalid', message);
     }
-    // THE OWNER'S ANSWER NEVER CLOSES A FERRET'S ITEM: it rests, waiting on the ferret, until the ferret answers on it
-    // (back to the owner) or marks it done. A ferret's own answer to its item (`done --choice`) still closes it.
-    if (command.actor.kind === 'human' && restsOnAnswer(target)) return restAnswered(ledger, target.item, command);
+    // THE OWNER'S ANSWER NEVER CLOSES A FERRET'S ITEM: it rests, waiting on the ferret, until the ferret answers on it or marks it done; the first answer wins.
+    if (command.actor.kind === 'human' && restsOnAnswer(target)) {
+      const taken = firstAnswerRefusal(command.id, target.item);
+      return taken === undefined ? restAnswered(ledger, target.item, command) : failure('ask_changed', taken);
+    }
   }
   // A structured ask may still be RESOLVED without its response: the owner can reply in words instead
   // of picking (the note carries them to the ferret), and the raising ferret closes its own item once
@@ -1422,10 +1425,8 @@ function addressById(
 }
 
 /**
- * Whether the owner's ANSWER rests an item rather than closing it (docs/agenda.md § States): an item a ferret speaks
- * for — one it raised, or a gate's follow-up conversation opened on its behalf — that waits on the ferret's next move.
- * Exempt, and still closed by the answer, are the items whose answer the DAEMON acts on: a task's gate (until task
- * asks move into agendas), a held configuration change, an input card, and every item the daemon raised for itself.
+ * Whether the owner's ANSWER rests an item rather than closing it (docs/agenda.md § States): one a ferret speaks for
+ * that waits on its next move. Not those whose answer the DAEMON acts on (a gate, a held change, an input card).
  */
 function restsOnAnswer(entry: Pick<AgendaEntry, 'origin' | 'item'>): boolean {
   const speaksForFerret = entry.origin.kind === 'agent' || isOnBehalfAgenda(entry) || isCarriedQuestionItem(entry.item);
@@ -1436,10 +1437,9 @@ function restsOnAnswer(entry: Pick<AgendaEntry, 'origin' | 'item'>): boolean {
 
 /**
  * The owner answered a ferret's item: it RESTS, waiting on the ferret (`parked: replied` for every app, `resting` for
- * this one), the answer kept on it (`ownerAnswer`) and its words in the history. Whatever the item waited on before
- * (more information, a discussion, a snooze) ends with it. The answer's place in the request counter names its one
- * delivery (`needsInfoReplyKey`), so a second answer after the ferret replied is delivered too. Its place in the
- * queue (`waitingSince`) is kept, for the ferret's answer to bring it back to.
+ * this one), the answer kept on it (`ownerAnswer`) and its words in the history; whatever it waited on before ends. The
+ * answer's place in the request counter names its one delivery (`needsInfoReplyKey`), so a second answer after the
+ * ferret replied is delivered too. Its queue place (`waitingSince`) is kept, for the ferret's answer to return to.
  */
 function restAnswered(
   ledger: AgendaLedger,
@@ -1447,29 +1447,30 @@ function restAnswered(
   command: Extract<AgendaCommand, { action: 'answer' }>,
 ): AgendaMutation {
   const request = (item.infoRequests ?? 0) + 1;
+  const at = answerTime(item, command.at);
   const words = command.note?.trim() ?? '';
   const note = words === '' ? undefined : words.slice(0, MAX_AGENDA_REPLY_LENGTH);
   const { waitingOn: _w, askedAt: _a, waitingFor: _f, undelivered: _u, parked: _p, resting: _r, ...open } = item;
   const rested: AgendaItem = {
     ...open,
     infoRequests: request,
-    ownerAnswer: { at: command.at, response: command.response, ...(note === undefined ? {} : { note }), request },
+    ownerAnswer: { at, response: command.response, ...(note === undefined ? {} : { note }), request },
     // A task ask (a try-it) still waiting for the owner takes over as this item's ask: the item stays in Needs you.
     ...(taskAskWaits(item)
       ? {}
       : {
-          parked: { reason: 'replied' as const, at: command.at },
-          resting: { sub: 'waiting-on-ferret' as const, at: command.at },
+          parked: { reason: 'replied' as const, at },
+          resting: { sub: 'waiting-on-ferret' as const, at },
         }),
     history: withHistory(open.history, {
-      at: command.at,
+      at,
       kind: 'replied',
       ...(note === undefined ? {} : { note }),
       response: command.response,
     }),
-    ...said(open, ...responseWords(command.response, note).map(text => wordsOf(command.at, 'owner', 'answer', text))),
+    ...said(open, ...responseWords(command.response, note).map(text => wordsOf(at, 'owner', 'answer', text))),
   };
-  return replaceItem(ledger, rested, command.at, 'answered');
+  return replaceItem(ledger, rested, at, 'answered');
 }
 
 function isQuestionShape(item: AgendaItem): boolean {
@@ -2782,13 +2783,7 @@ function undelivered(ledger: AgendaLedger, command: UndeliveredCommand): AgendaM
     // answer kept for a retry — but only while it still rests, waiting on the ferret, from that very answer: the
     // ferret may have taken it on (`rest --why`) or the owner replied again since, and then the old failure is stale.
     const answer = target?.item.ownerAnswer;
-    if (
-      target !== undefined &&
-      answer?.request === command.request &&
-      target.item.parked?.reason === 'replied' &&
-      target.item.resting?.sub === 'waiting-on-ferret' &&
-      target.item.resting.at === answer.at
-    ) {
+    if (target !== undefined && answer?.request === command.request && answerAwaitsDelivery(target.item)) {
       const { parked: _p, resting: _r, ...open } = target.item;
       const item: AgendaItem = {
         ...open,

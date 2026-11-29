@@ -7,6 +7,7 @@ import {
   accountsTab,
   alwaysUsePanel,
   deviceRuleNotePanel,
+  identityAccountsPanel,
   inputCodesPanel,
   secureCopyTab,
   signInApprovalRenderer,
@@ -35,6 +36,8 @@ export default provideToShell(
         // ...and "Always use for <project>" after a hand tap; `vault.input-card-codes`, under a code card: "Set up automatic codes".
         'always-use': alwaysUsePanel(client),
         'input-codes': inputCodesPanel(client),
+        // Browsers' Identities page offers `browsers.identity-accounts` under each identity: "Signed-in accounts".
+        'identity-accounts': identityAccountsPanel(client),
       },
     }),
   }),

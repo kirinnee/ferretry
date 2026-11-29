@@ -1,7 +1,12 @@
-import { relativeTime } from '@ferretry/app';
+import { daemonOfClient, PanelSlot, relativeTime } from '@ferretry/app';
 import { type ChangeAuthority, Button, Loading, SetupNote, SetupSection } from '@ferretry/app/ui';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import type { BrowserIdentitiesView, BrowserIdentityRow } from '../../../contract/index.ts';
+import {
+  BROWSER_IDENTITY_ACCOUNTS_SLOT,
+  type BrowserIdentitiesView,
+  type BrowserIdentityAccountsSlotProps,
+  type BrowserIdentityRow,
+} from '../../../contract/index.ts';
 import { readBrowserIdentities, stopBrowserIdentity } from '../../lib/browser-identities.ts';
 import { type BrowsersChange, type BrowsersDocument, newIdentityProblem } from '../../lib/browsers-config.ts';
 import { type CallClient, reasonOf } from '../../lib/clients.ts';
@@ -161,6 +166,7 @@ export function BrowserIdentitiesSection({
   };
 
   const waiting = reading.kind === 'shown' ? waitingKeys(document, reading.view) : [];
+  const daemon = daemonOfClient(client);
   return (
     <SetupSection title="Identities" name="browser-identities" saves="on-save">
       <p className="m-0 max-w-xl text-meta leading-base text-muted" data-browser-identities-intro="">
@@ -205,6 +211,14 @@ export function BrowserIdentitiesSection({
                   ...(row.running || row.starting === true ? [] : [lastUsedWords(row)]),
                 ]}
               />
+              {/* "Signed-in accounts": Accounts fills this (browsers.identity-accounts); without it the row has no list. */}
+              {daemon === undefined ? null : (
+                <PanelSlot
+                  daemon={daemon}
+                  slot={BROWSER_IDENTITY_ACCOUNTS_SLOT}
+                  props={{ identity: row.identity } satisfies BrowserIdentityAccountsSlotProps}
+                />
+              )}
             </li>
           ))}
           {waiting.map(waits => (

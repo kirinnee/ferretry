@@ -21,7 +21,7 @@ export const IDENTITY_KEY_PATTERN = /^[a-z][a-z0-9-]{0,31}$/u;
 export const IdentityKeySchema = z.string().regex(IDENTITY_KEY_PATTERN);
 
 /** How an edge came to be known: a saved fill that worked, a round trip through the provider, or the owner's word. */
-const IdentityLinkHowSchema = z.enum(['filled', 'provider-round-trip', 'owner']);
+export const IdentityLinkHowSchema = z.enum(['filled', 'provider-round-trip', 'owner']);
 
 /** One edge: sign-in `signIn` is live in `identity`. A sign-in may be live in several identities, never twice in one. */
 const IdentityLinkSchema = z.strictObject({

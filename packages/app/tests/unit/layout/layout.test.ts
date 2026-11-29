@@ -25,6 +25,7 @@ const surfaces = [
     screens: [{ id: 'agenda', path: 'agenda', nav: { label: 'Agenda', order: 1 } }],
     panels: [{ id: 'ferret-agenda', slot: 'ferret.side', order: 10 }],
   }),
+  plugin('asks', { screens: [{ id: 'asks', path: 'asks', nav: { label: 'Waiting on you', order: 11 } }] }),
   plugin('warden', { panels: [{ id: 'ferret-warden', slot: 'ferret.side', order: 30 }] }),
   // The ids the real manifests declare: Ferrets declares the list screen and the new-ferret and move ones.
   plugin('ferrets', {
@@ -150,7 +151,7 @@ describe('the layout item', () => {
       side: 'bottom',
       style: 'dock',
       labels: 'icons',
-      items: ['ferrets', 'agenda', 'board', 'projects', 'insights', 'settings'],
+      items: ['ferrets', 'agenda', 'asks', 'board', 'projects', 'insights', 'settings'],
     });
     // The ferret list is the first bottom-nav item on a phone (S-0231: no Ferrets drawer).
     const bottom = planFrame(phone, views).nav.entries[0];
@@ -255,6 +256,7 @@ describe('the frame plan', () => {
     expect(plan.nav.entries.map(e => (e.kind === 'screen' ? `${e.screen.plugin}.${e.screen.id}` : e.item))).toEqual([
       'ferrets.ferrets',
       'agenda.agenda',
+      'asks.asks',
       'board.board',
       'projects.projects',
       'usage.insights',
