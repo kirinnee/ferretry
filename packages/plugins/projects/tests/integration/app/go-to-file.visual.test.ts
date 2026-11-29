@@ -4,7 +4,7 @@
  *  - the options of `src/entry.ts` and `src/entry-ts` have DIFFERENT DOM ids, and ArrowDown moves `aria-activedescendant`
  *    onto the option that is selected (the one whose text is on the highlighted row), for every row;
  *  - Enter on `src/entry-ts` goes to THAT file in the file view of the ferret working in the project
- *    (`/d/<daemon>/ferrets/<id>?file=src%2Fentry-ts`), or to the seeded project page when no ferret works there;
+ *    (`/d/<daemon>/ferrets/<id>/chat?file=src%2Fentry-ts`), or to the seeded project page when no ferret works there;
  *  - a refused (403) or unavailable (503) search says so in the list instead of "no results", and is not kept: clearing the
  *    box and typing the same text again reads again and answers once access is given.
  * Set `FY_FINDER_SHOTS_DIR` to keep `<viewport>-<scheme>-bar-<shot>.png`.
@@ -166,7 +166,7 @@ describe('Go to file in the command bar', () => {
           await tab.keyboard.press('Enter');
           await tab.waitForFunction(() => document.body.hasAttribute('data-went'), undefined, { timeout: 8_000 });
           expect(await tab.evaluate(() => document.body.getAttribute('data-went'))).toBe(
-            '/d/fake/ferrets/f-1?file=src%2Fentry-ts',
+            '/d/fake/ferrets/f-1/chat?file=src%2Fentry-ts',
           );
         }));
 
