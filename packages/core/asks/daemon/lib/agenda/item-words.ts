@@ -33,12 +33,26 @@ export function wordsOf(
   };
 }
 
-/** The item's conversation with the entries appended; the fields to spread onto the item (none when nothing was said). */
+/**
+ * The item's conversation with the entries appended; the fields to spread onto the item (none when nothing was said).
+ * A ferret's words are always AFTER the owner's standing answer (never at its instant or before it): "the ferret has
+ * replied since the answer" is a strict comparison of instants, so a same-millisecond reply must not read as simultaneous.
+ */
 export function said(
-  item: { readonly conversation?: readonly AgendaConversationEntry[] | undefined },
+  item: {
+    readonly conversation?: readonly AgendaConversationEntry[] | undefined;
+    readonly ownerAnswer?: { readonly at: string } | undefined;
+  },
   ...entries: readonly (AgendaConversationEntry | undefined)[]
 ): { conversation?: AgendaConversationEntry[] } {
-  const added = entries.filter((entry): entry is AgendaConversationEntry => entry !== undefined);
+  const answered = item.ownerAnswer === undefined ? Number.NEGATIVE_INFINITY : Date.parse(item.ownerAnswer.at);
+  const added = entries
+    .filter((entry): entry is AgendaConversationEntry => entry !== undefined)
+    .map(entry =>
+      entry.by === 'ferret' && Date.parse(entry.at) <= answered
+        ? { ...entry, at: new Date(answered + 1).toISOString() }
+        : entry,
+    );
   return added.length === 0 ? {} : { conversation: [...(item.conversation ?? []), ...added].sort(byTime) };
 }
 

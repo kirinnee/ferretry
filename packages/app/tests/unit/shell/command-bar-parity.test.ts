@@ -101,6 +101,7 @@ describe('Ctrl+K at rest', () => {
     expect(places.map(entry => entry.label)).toEqual([
       'Ferrets',
       'Agenda',
+      'Waiting on you',
       'Queue',
       'Board',
       'Projects',
@@ -251,6 +252,7 @@ describe('the app nav', () => {
     expect(plan.nav.entries.map(entry => (entry.kind === 'screen' ? entry.screen.label : entry.item))).toEqual([
       'Ferrets',
       'Agenda',
+      'Waiting on you',
       'Board',
       'Projects',
       'Insights',

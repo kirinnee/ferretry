@@ -18,6 +18,9 @@ import {
   AccountSummarySchema,
   type AddSignInRequest,
   AddSignInRequestSchema,
+  ForgottenIdentityLinkSchema,
+  type IdentityLinksView,
+  IdentityLinksViewSchema,
   type AddTwoFactorKeyRequest,
   type PhoneApproval,
   type PhoneApprovalList,
@@ -138,6 +141,18 @@ export async function removeTwoFactorKey(client: AccountsClient, id: AccountId, 
 /** Handles only: which accounts the daemon thinks are one. A daemon without the route answers an error, never "none". */
 export async function readLookAlike(client: AccountsClient): Promise<AccountLookAlike> {
   return await ask(client, 'GET /v1/accounts/look-alike', AccountLookAlikeSchema);
+}
+
+/** Where each account lives (the browser identities its sign-ins are live in): keys, names and times, never a value. */
+export async function readIdentityLinks(client: AccountsClient, read: ReadMode = {}): Promise<IdentityLinksView> {
+  return await ask(client, 'GET /v1/accounts/identity-links', IdentityLinksViewSchema, quietInit(read));
+}
+
+/** "Forget this link": the graph's edge only. The account, its sign-in and the login in the browser all stay. */
+export async function forgetIdentityLink(client: AccountsClient, signIn: SignInId, identity: string): Promise<void> {
+  await ask(client, 'DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity', ForgottenIdentityLinkSchema, {
+    params: { signIn, identity },
+  });
 }
 
 const PairSchema = z.unknown();
