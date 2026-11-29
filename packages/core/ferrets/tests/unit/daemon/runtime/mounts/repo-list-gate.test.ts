@@ -101,6 +101,35 @@ describe('scoped path decisions and live proof claims', () => {
     );
     expect(await scope.contains('/work/alpha')).toBe(false);
   });
+  test('an ordinary scoped read never claims a held proof or upgrades to the full view', async () => {
+    const { standing, demands } = remote('granted');
+    let claims = 0;
+    const scope = await repoListScope(
+      {
+        ...standing,
+        presentation: { stepUp: true },
+        governance: {
+          governed: true,
+          decide: (demand: unknown) => {
+            demands.push(demand);
+            return { allowed: true, steppedUp: true };
+          },
+        },
+        claimStepUp: () => {
+          claims += 1;
+          return true;
+        },
+      } as unknown as CallContext,
+      async () => WORK,
+      paths,
+      false,
+    );
+    expect(claims).toBe(0);
+    expect(scope.full).toBe(false);
+    expect(await scope.contains('/work/alpha')).toBe(true);
+    expect(await scope.contains('/external')).toBe(false);
+    expect(demands).toEqual([]);
+  });
   test('an already-admitted request must claim a live proof; an exhausted proof leaves only the scoped view', async () => {
     const standing = remote('granted').standing;
     const call = {

@@ -292,14 +292,14 @@ describe('paired project reads keep their output inside the authorized project',
     expect(m.access.service.held(m.subject)).toBe(false);
   });
 
-  test('an already-confirmed device retains the full view, and a second admitted call gets only the safe projection', async () => {
+  test('ordinary reads retain a held proof and return only the safe projection', async () => {
     const m = await machine();
     m.prove();
     const calls = [m.admit({ project: 'alpha' }), m.admit({ project: 'alpha' })];
     const answers = await Promise.all(calls.map(m.run));
     expect(answers.every(answer => answer.status === 200)).toBe(true);
-    expect(answers.filter(answer => answer.json?.worktrees.some(row => row.path === m.outside))).toHaveLength(1);
-    expect(m.access.service.held(m.subject)).toBe(false);
+    expect(m.access.service.held(m.subject)).toBe(true);
+    for (const answer of answers) expect(answer.json?.worktrees.map(row => row.path)).toEqual([m.root, m.inside]);
   });
 
   test('registering an outside-home ancestor does not authorize a use-only device to map it', async () => {

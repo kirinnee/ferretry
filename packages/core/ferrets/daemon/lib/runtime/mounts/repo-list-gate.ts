@@ -34,7 +34,7 @@ export async function repoListScope(
   full: boolean,
 ): Promise<RepoListScope> {
   let configured = false;
-  const configure = (required = true): void => {
+  const configure = (): void => {
     if (configured) return;
     if (call.governance === undefined)
       throw new ApiError(
@@ -47,7 +47,6 @@ export async function repoListScope(
       configured = true;
       return;
     }
-    if (!required) return;
     const stepUp = decision.allowed || decision.refusal === 'step-up-required';
     throw new ApiError(
       403,
@@ -59,8 +58,6 @@ export async function repoListScope(
   };
   // Remote admin and connector credentials have no device proof: lowering the descriptor must not open a new route.
   if (full || call.credential?.tokenClass !== 'device') configure();
-  // Preserve the full view for a device already authorized at configure, without prompting a use-only read.
-  else if (call.presentation?.stepUp === true) configure(false);
   const roots: string[] = [];
   let home: string | undefined;
   if (!configured && paths !== undefined && path.isAbsolute(paths.home)) {
