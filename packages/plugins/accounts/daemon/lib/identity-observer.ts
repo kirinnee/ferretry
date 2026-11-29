@@ -1,5 +1,6 @@
 import {
   type AccountList,
+  type ForgottenEdge,
   PageClosedNoticeSchema,
   PageNoticeSchema,
   type PageNotice,
@@ -59,7 +60,11 @@ export function noticedEdges({ notice, fills, list }: NoticeInput): {
 }
 
 export interface IdentityObserverDeps {
-  readonly links: { record(edges: readonly NoticedEdge[]): Promise<void> };
+  /** `record` answers the forgotten pairs it did not take: the owner is asked about each (`relink`). */
+  readonly links: { record(edges: readonly NoticedEdge[]): Promise<readonly ForgottenEdge[]> };
+  readonly relink?: {
+    ask(held: readonly ForgottenEdge[], hostsOf: (signIn: ForgottenEdge['signIn']) => readonly string[]): Promise<void>;
+  };
   readonly accounts: { list(): Promise<Listing> };
   readonly nowMs: () => number;
 }
@@ -102,6 +107,13 @@ export class IdentityObserver {
       list,
     });
     this.#fills = this.#fills.filter(fill => !spent.includes(fill));
-    await this.deps.links.record(edges);
+    const held = await this.deps.links.record(edges);
+    if (held.length > 0)
+      await this.deps.relink?.ask(held, signIn => {
+        const row = list.signIns.find(each => each.id === signIn);
+        return spent
+          .filter(fill => row !== undefined && fill.account === row.account && placeKeys(row.place).includes(fill.host))
+          .map(fill => fill.host);
+      });
   }
 }

@@ -172,7 +172,12 @@ export function signInApprovalCard(client: AccountsClient, value: unknown, asks:
     if (card.kind === 'recipe-proposal')
       return <RecipeProposalHost client={client} signIn={card.signIn} proposal={card.proposal} />;
   }
-  const where = ref.success && ref.data.kind === 'rule-suspended' ? ANSWER_ELSEWHERE[ref.data.kind] : PLAIN_FALLBACK;
+  const where =
+    ref.success && ref.data.kind === 'identity-relink'
+      ? 'Open Settings > Accounts, choose the account, then Link again under Where this account lives. Approve here only acknowledges the ask; it never restores the link.'
+      : ref.success && ref.data.kind === 'rule-suspended'
+        ? ANSWER_ELSEWHERE[ref.data.kind]
+        : PLAIN_FALLBACK;
   return (
     <section className="kt-panel p-panel" role="status" aria-label="Sign-in approval">
       <h3 className="m-0 text-row font-semibold text-fg">{subject}</h3>

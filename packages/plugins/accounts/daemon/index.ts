@@ -58,7 +58,8 @@ export default implementDaemon(manifest, {
       // One source for every Accounts card: a plan, a rule suggestion or suspension, a phone approval, a recipe
       // proposal, a staged 2FA seed. Its refs name an id only; Asks' generic answer creates nothing.
       hooks: {
-        [SIGN_IN_APPROVAL_HOOK]: b.hooks['ask.sources:sign-in-approval'],
+        // The one answer that does something: yes to "link it again" (every other card's answer approves nothing).
+        [SIGN_IN_APPROVAL_HOOK]: { ...b.hooks['ask.sources:sign-in-approval'], apply: a.core.relink.apply },
         'input.phone-approval:phone': b.hooks['input.phone-approval:phone'],
         'input.secure-copy:copy': b.hooks['input.secure-copy:copy'],
         // The Vault's input card reads saved logins from the account store only through this hook (no route, no tool).

@@ -1587,10 +1587,11 @@ saved fill that worked, `provider-round-trip` after signing in through a provide
 **The owner reads it** on the account's page ("Lives in: `work` (via Google alice), seen 2h ago") and under each identity in
 Settings › Browser › Identities ("Signed-in accounts"). Both read one route:
 
-| Route                                                           | Who                                                    | What it answers                                                                                                                       |
-| --------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /v1/accounts/identity-links`                               | a person, `secrets` **use**; a ferret is refused       | each edge joined to its account (id and label), its place (hosts), the provider account it goes via, the identity, `seenAt` and `how` |
-| `DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity` | a person, `secrets` **configure**; a ferret is refused | `{ signIn, identity, forgotten }`; `forgotten` is `false` when there was no such edge (forgetting twice is not an error)              |
+| Route                                                                    | Who                                                    | What it answers                                                                                                                       |
+| ------------------------------------------------------------------------ | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/accounts/identity-links`                                        | a person, `secrets` **use**; a ferret is refused       | each edge joined to its account (id and label), its place (hosts), the provider account it goes via, the identity, `seenAt` and `how` |
+| `DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity`          | a person, `secrets` **configure**; a ferret is refused | `{ signIn, identity, forgotten }`; `forgotten` is `false` when there was no such edge (forgetting twice is not an error)              |
+| `POST /v1/accounts/sign-ins/:signIn/identity-links/:identity/link-again` | a person, `secrets` **configure**; a ferret is refused | `{ signIn, identity, linked: true }`; body `{ forgottenAt }` must name the current forgetting, otherwise `409 stale_forgetting`       |
 
 A governed device is decided per [grants.md](grants.md) like every other `/v1/accounts` route: a device without `secrets` use is
 refused the read with `403 grant_device_not_granted`, one without `secrets` configure is refused the forget. A ferret reads the
@@ -1599,12 +1600,27 @@ secret fields exist or anything a browser profile holds**, and an edge whose sig
 (it stays in the file until something forgets it).
 
 **Forget this link** takes that one edge and nothing else. The account, its sign-in, its standing rules and the login inside the
-browser identity's profile all stay: Accounts cannot touch a profile, and a forgotten link is not a sign-out. The link can be
-noticed again the next time a ferret signs in with that account in that identity, which is the graph working as built. A
-ferret's own "S lives in I" proposal is separate and is not removed by forgetting.
+browser identity's profile all stay: Accounts cannot touch a profile, and a forgotten link is not a sign-out. A ferret's own
+"S lives in I" proposal is separate and is not removed by forgetting.
+
+**A forgotten link stays forgotten.** Forget writes the pair (sign-in, identity, and when) into the same file's `forgotten`
+list, and nothing the daemon notices puts the edge back: not a fresh saved fill, not a provider round trip. Only the owner
+can, on purpose. When a saved login is filled in that identity on that site, Accounts raises ONE ask for that forgetting
+(source `sign-in-approval`, kind `permission`, ref `identity-relink`; it names the place and the identity, never the account).
+**Approve** only acknowledges the ask and writes nothing. The ask points to Settings › Accounts: choose the account, then
+**Link again** under "Where this account lives". This is the only relink writer, requires `secrets` **configure** (the same
+grant as Forget), and records `AUDIT.secretsChanged`. The read also answers the held `forgotten` pairs so the account's
+page can offer that action, even if no ask was raised. A device with only `fleet` use, or with `secrets` configure narrowed
+away, cannot relink by approving an ask. A stale approval is refused in words. **Reject** (or dismissing it) keeps it forgotten,
+and no further ask comes for that forgetting. Forgetting it a second time is a new forgetting and asks again. The pair is in the file, so a
+restart changes none of this; if no ferret board is live to hold the ask, nothing is asked and the link stays forgotten.
+The forgotten list holds at most 1,024 pairs. At the limit a new Forget is refused with a clear message and changes nothing;
+it never drops an older forgetting. Linking again into a graph full of owner-chosen links is also refused and keeps the
+pair forgotten.
 
 **Honest limits.** The graph only knows what Browsers reported and Accounts accepted, so a login the owner did by hand in an
-identity is not listed until a ferret uses that sign-in there. The Browsers list shows what Accounts says and works nothing out
+identity is not listed until a ferret uses that sign-in there. A provider's chooser-only sign-in (no direct row after recovery) is a declared gap, and so is a forgotten
+link on a machine whose owner never sees the ask (it simply stays forgotten). The Browsers list shows what Accounts says and works nothing out
 itself: on a machine without Accounts, or for a device that may not read it, the list is simply absent.
 
 ## Who reads the terminal

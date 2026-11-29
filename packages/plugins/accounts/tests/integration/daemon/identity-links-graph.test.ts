@@ -10,8 +10,10 @@ import {
   type ForgottenIdentityLink,
   type IdentityLinksView,
   IdentityLinksViewSchema,
+  MAX_IDENTITY_LINKS,
 } from '../../../contract/routes/index.ts';
 import type { TestHost } from '@ferretry/kernel/testing';
+import manifest from '../../../manifest.ts';
 import { graphWorld, NOW, OTHER_PASSWORD, PASSWORD } from '../../support/daemon/graph-world.ts';
 
 const hosts: TestHost[] = [];
@@ -111,5 +113,68 @@ describe('where each account lives, from the links the daemon noticed', () => {
     expect((await w.h.request('DELETE', `/v1/accounts/sign-ins/${w.idOf('GITHUB')}`)).status).toBe(200);
     const view = (await read(w.h)).json<IdentityLinksView>();
     expect(view.links.map(link => link.account.id)).toEqual(['GOOGLE']);
+  });
+});
+
+describe('only the governed Accounts action restores a forgotten link', () => {
+  it('should refuse narrowed devices and ferrets, and restore only the current forgetting for a full-grant owner', async () => {
+    const w = await world();
+    const base = `/v1/accounts/sign-ins/${w.idOf('GITHUB')}/identity-links/work`;
+    expect((await w.h.request('DELETE', base)).status).toBe(200);
+    const view = (await read(w.h)).json<IdentityLinksView>();
+    const held = view.forgotten?.find(each => each.signIn === w.idOf('GITHUB'));
+    expect(held).toBeDefined();
+    const body = { forgottenAt: held?.forgottenAt };
+    const before = [...w.h.state('accounts').files.entries()];
+    for (const actor of ['ferret', { use: false, configure: false }, { use: true, configure: false }] as const) {
+      w.as(actor);
+      expect((await w.h.request('POST', `${base}/link-again`, { body })).status).toBe(403);
+      expect(await w.approve(`identity-relink:${w.idOf('GITHUB')}:work:${held?.forgottenAt}`)).toBe('applied');
+      expect([...w.h.state('accounts').files.entries()]).toEqual(before);
+    }
+    w.as({ use: true, configure: true, stepUp: false });
+    const stepUp = await w.h.request('POST', `${base}/link-again`, { body });
+    expect(stepUp.status).toBe(403);
+    expect(stepUp.json<{ code: string }>().code).toBe('grant_step_up_required');
+    expect([...w.h.state('accounts').files.entries()]).toEqual(before);
+    w.as({ use: true, configure: true });
+    const stale = await w.h.request('POST', `${base}/link-again`, {
+      body: { forgottenAt: '2020-01-01T00:00:00.000Z' },
+    });
+    expect(stale.status).toBe(409);
+    expect(stale.json<{ code: string }>().code).toBe('stale_forgetting');
+    expect((await w.h.request('POST', `${base}/link-again`, { body: { forgottenAt: 'bad' } })).status).toBe(400);
+    const linked = await w.h.request('POST', `${base}/link-again`, { body });
+    expect(linked.status, linked.body).toBe(200);
+    expect(linked.json()).toEqual({ signIn: w.idOf('GITHUB'), identity: 'work', linked: true });
+    const after = (await read(w.h)).json<IdentityLinksView>();
+    expect(after.links.find(each => each.signIn === w.idOf('GITHUB'))?.how).toBe('owner');
+    expect(after.forgotten).toEqual([]);
+    expect((await w.h.request('POST', `${base}/link-again`, { body })).status).toBe(409);
+  });
+});
+
+describe('capacity refusals over the owner routes', () => {
+  it('should return a clear 409 and preserve every held pair when the forgotten list is full', async () => {
+    const w = await world();
+    const file = manifest.data.state.find(each => each.name === 'identity-links');
+    if (file === undefined) throw new Error('Accounts declares no graph');
+    const links = (await read(w.h))
+      .json<IdentityLinksView>()
+      .links.map(({ signIn, identity, seenAt, how }) => ({ signIn, identity, seenAt, how }));
+    const forgotten = Array.from({ length: MAX_IDENTITY_LINKS }, (_, n) => ({
+      signIn: `si_${(n + 1).toString(16).padStart(16, '0')}`,
+      identity: 'home',
+      forgottenAt: NOW,
+    }));
+    w.h.state('accounts').plant(file, JSON.stringify({ format: 1, links, forgotten, proposals: [] }));
+    const before = [...w.h.state('accounts').files.entries()];
+    const response = await w.h.request('DELETE', `/v1/accounts/sign-ins/${w.idOf('GITHUB')}/identity-links/work`);
+    expect(response.status, response.body).toBe(409);
+    expect(response.json<{ error: string; code: string }>()).toMatchObject({
+      code: 'capacity',
+      error: expect.stringContaining('forgotten-link list is full'),
+    });
+    expect([...w.h.state('accounts').files.entries()]).toEqual(before);
   });
 });

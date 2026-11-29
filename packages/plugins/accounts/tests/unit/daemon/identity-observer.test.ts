@@ -105,6 +105,7 @@ describe('the observer', () => {
       links: async () => [{ signIn: SI(1), identity: 'work', seenAt: AT, how: 'filled' }],
       record: async (edges: readonly unknown[]) => {
         recorded.push(...edges);
+        return [];
       },
     };
     const observer = new IdentityObserver({
@@ -148,7 +149,7 @@ describe('the observer', () => {
     const recorded: unknown[] = [];
     const read = Promise.withResolvers<void>();
     const observer = new IdentityObserver({
-      links: { record: async edges => void recorded.push(...edges) },
+      links: { record: async edges => (recorded.push(...edges), []) },
       accounts: {
         list: async () => {
           await read.promise;
