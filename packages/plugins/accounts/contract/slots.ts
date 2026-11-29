@@ -19,6 +19,14 @@ import { INPUT_CARD_CODES_SLOT, INPUT_SETTLED_SLOT } from '@ferretry/core-vault/
  * Accounts' own masked field, bound to a passkey). The props are ids and place keys: never a value, a code or a seed.
  */
 
+/**
+ * Under each browser identity in Settings › Browser › Identities: "Signed-in accounts" (the sign-ins Accounts has noticed
+ * live in that identity, from `GET /v1/accounts/identity-links`). Browsers owns the name and what it carries (its
+ * `contract/slots.ts`; the props are the identity's key); the name is written here because a contract may not import
+ * another's, and the shell's slot test pairs the two. Names and hosts only: never a value.
+ */
+export const BROWSER_IDENTITY_ACCOUNTS_SLOT = 'browsers.identity-accounts' as const;
+
 /** Under a paired device's Revoke on Add device: what else revoking it does. `subject` is the device's id. */
 export const ACCESS_DEVICE_NOTE_SLOT = 'access.device-note' as const;
 
@@ -26,4 +34,9 @@ export const ACCESS_DEVICE_NOTE_SLOT = 'access.device-note' as const;
  * Every slot of another plugin's page that Accounts contributes a panel to. `vault.input-settled` (the Vault's name,
  * `subject` is the asking ferret) comes from the Vault's contract.
  */
-export const ACCOUNTS_CONTRIBUTED_SLOTS = [ACCESS_DEVICE_NOTE_SLOT, INPUT_SETTLED_SLOT, INPUT_CARD_CODES_SLOT] as const;
+export const ACCOUNTS_CONTRIBUTED_SLOTS = [
+  ACCESS_DEVICE_NOTE_SLOT,
+  INPUT_SETTLED_SLOT,
+  INPUT_CARD_CODES_SLOT,
+  BROWSER_IDENTITY_ACCOUNTS_SLOT,
+] as const;

@@ -10,6 +10,7 @@ import { AccountLivesIn, FORGOT_WORDS } from '../../../app/features/accounts/acc
 import { graphWorld, OTHER_PASSWORD, PASSWORD } from '../../support/daemon/graph-world.ts';
 import { mount, must } from '../../support/app/dom.ts';
 import { click, settle } from '../../support/app/dom-form.ts';
+import { clientOver } from '../../support/app/daemon-client.ts';
 import { fakeClient } from '../../support/app/fake-client.ts';
 
 const hosts: TestHost[] = [];
@@ -19,19 +20,6 @@ afterEach(async () => {
 
 const q = <T extends Element>(root: ParentNode, selector: string): T => must(root.querySelector<T>(selector), selector);
 const text = (root: ParentNode, selector: string): string => q(root, selector).textContent ?? '';
-
-/** The plugin client over a real daemon: the route key's params filled in, the daemon's own refusal thrown as its sentence. */
-const clientOver = (h: TestHost) => ({
-  call: async (route: string, init?: { params?: Record<string, string>; body?: unknown }) => {
-    const [method = 'GET', template = ''] = route.split(' ');
-    const path = template.replace(/:([A-Za-z]+)/gu, (_, name: string) =>
-      encodeURIComponent(init?.params?.[name] ?? ''),
-    );
-    const answer = await h.request(method as 'GET', path, init?.body === undefined ? {} : { body: init.body });
-    if (answer.status >= 400) throw new Error(answer.json<{ error: string }>().error);
-    return answer.json();
-  },
-});
 
 const accountOf = async (h: TestHost, id: string): Promise<AccountSummary> =>
   must(

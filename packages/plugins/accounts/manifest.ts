@@ -23,6 +23,7 @@ import {
   ACCOUNTS_WORDS,
   AccountsConfigSchema,
   ACCESS_DEVICE_NOTE_SLOT,
+  BROWSER_IDENTITY_ACCOUNTS_SLOT,
   AccountsPort,
   AUDIT,
   CONFIGURE,
@@ -1079,6 +1080,8 @@ export default definePlugin({
       panel(INPUT_SETTLED_SLOT, { id: 'always-use', order: 20 }),
       // "Set up automatic codes" under a card that asks for a code (`vault.input-card-codes`, its contract/input-card-slots.ts).
       panel(INPUT_CARD_CODES_SLOT, { id: 'input-codes', order: 10 }),
+      // "Signed-in accounts" under each browser identity in Settings › Browser (Browsers' contract/slots.ts): the graph's edges.
+      panel(BROWSER_IDENTITY_ACCOUNTS_SLOT, { id: 'identity-accounts', order: 10 }),
     ],
   },
 

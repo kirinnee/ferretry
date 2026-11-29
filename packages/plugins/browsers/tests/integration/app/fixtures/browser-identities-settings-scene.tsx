@@ -6,9 +6,10 @@
  *   ?theme=<family>-<mode>
  */
 
+import { noteClientDaemon, registeredPanel, WithSlotPanels } from '@ferretry/app/testing/settings-shell';
 import { createRoot } from 'react-dom/client';
 import type { CallClient } from '../../../../app/lib/clients.ts';
-import { BrowserTab } from '../../../../app/features/settings/browser-tab.tsx';
+import { BrowserIdentitiesSection } from '../../../../app/features/settings/browser-identities-section.tsx';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -58,8 +59,9 @@ const IDENTITIES = {
 };
 
 /**
- * What ACCOUNTS answers (`GET /v1/accounts/identity-links`), in the shape its daemon answers it: GitHub signs in through Google alice and
- * both are live in `work`; nothing is noticed in `agent` or `docs`. Names and hosts only, synthetic.
+ * What ACCOUNTS answers (`GET /v1/accounts/identity-links`), in the shape its daemon answers it (Accounts' own strict schema parses
+ * it in the panel below): GitHub signs in through Google alice and both are live in `work`; nothing is noticed in `agent` or `docs`.
+ * Names and hosts only, synthetic.
  */
 const SIGNED_IN = {
   v: 1,
@@ -99,8 +101,34 @@ const client: CallClient = {
   }) as CallClient['call'],
 };
 
+// The section is a machine's own half (its client is a machine's); Accounts' REAL panel is placed in the slot each identity offers,
+// built from the app's registry over the same fake machine, exactly as the shell builds it. The stub shell has no grants cache, so
+// the section is drawn directly (the tab around it reads the change authority from the shell).
+const DOCUMENT = {
+  config: {
+    identities: {
+      work: {},
+      docs: {},
+      partner: { proxy: { url: 'http://partner-proxy.example.test:3128' } },
+    },
+  },
+  text: CONFIG_TEXT,
+  etag: 'e1',
+  held: true,
+  stealthHeld: false,
+} as never;
+noteClientDaemon(client, 'studio');
+const accountsPanel = registeredPanel('accounts', 'identity-accounts', { call: client.call });
+
 createRoot(document.getElementById('root') as HTMLElement).render(
   <div className="flex min-w-0 flex-col gap-5 bg-bg p-panel" data-scene="identities">
-    <BrowserTab client={client} />
+    <WithSlotPanels slots={{ 'browsers.identity-accounts': [accountsPanel] }}>
+      <BrowserIdentitiesSection
+        authority={null}
+        client={client}
+        document={DOCUMENT}
+        save={async () => ({ kind: 'applied' }) as never}
+      />
+    </WithSlotPanels>
   </div>,
 );
