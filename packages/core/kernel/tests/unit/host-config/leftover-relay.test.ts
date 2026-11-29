@@ -29,7 +29,7 @@ describe('a leftover relay setting in config/daemon.json', () => {
         fix: 'set the relay in config/connections.yaml (fy config guide), then remove the "relay" entry from config/daemon.json',
       },
     ]);
-    expect(lines.filter(line => line.includes('daemon.json'))).toEqual([`info config daemon.json: ${SAYS}`]);
+    expect(lines.filter(line => line.includes('daemon.json'))).toEqual([`warn config daemon.json: ${SAYS}`]);
     expect(JSON.stringify(issues) + lines.join('\n')).not.toContain(PRIVATE);
   });
 
@@ -47,5 +47,17 @@ describe('a leftover relay setting in config/daemon.json', () => {
     const { issues, lines } = await issuesFor(text);
     expect(issues).toEqual([]);
     expect(lines.some(line => line.includes('daemon.json'))).toBe(false);
+  });
+});
+
+describe('the boot notice level', () => {
+  test('at --log-level warn the notice shows exactly once, and a reload does not repeat it', async () => {
+    const h = configHarness();
+    h.fs.seed(h.path('daemon.json'), `{"relay":{"url":"${PRIVATE}"}}`);
+    await h.files.reload();
+    await h.files.reload();
+    const shown = h.log.lines.filter(line => line.startsWith('warn ') && line.includes('daemon.json'));
+    expect(shown).toEqual([`warn config daemon.json: ${SAYS}`]);
+    expect(h.log.lines.some(line => line.startsWith('info ') && line.includes('daemon.json'))).toBe(false);
   });
 });
