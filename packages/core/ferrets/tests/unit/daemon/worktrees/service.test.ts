@@ -6,6 +6,7 @@ import {
   type CheckManagedWorktreeRemovalInput,
   type CreatedManagedWorktree,
   type CreateManagedWorktreeInput,
+  ferretOccupancy,
   isWorktreeSessionActive,
   type ManagedWorktree,
   type ManagedWorktreeInspection,
@@ -70,6 +71,10 @@ describe('occupancy at the destructive boundary', () => {
     { label: 'late terminal', change: { terminalRoots: ['/managed/repo/feat-one/src'] } },
     { label: 'late other ferret', change: { sessions: [session({ id: 'other', cwd: '/managed/repo/feat-one' })] } },
     { label: 'owner resumed', change: { sessions: [session()] } },
+    {
+      label: 'idle ferret (alive, not working)',
+      change: { sessions: [session({ id: 'resting', cwd: '/managed/repo/feat-one', activity: 'idle' })] },
+    },
     { label: 'terminal endpoint became unreadable', change: { terminalRoots: undefined } },
     { label: 'session directory became unreadable', change: { sessions: undefined } },
   ])('should refuse when $label appears after the Git preflight and pin', async ({ change }) => {
@@ -479,6 +484,8 @@ describe('whether a session may still be holding a checkout', () => {
     should(isWorktreeSessionActive(session({ status: 'running' }))).be.true();
     should(isWorktreeSessionActive(session({ status: 'waiting' }))).be.true();
     should(isWorktreeSessionActive(session({ status: 'completed' }))).be.true();
+    // A ferret that is alive but not mid-turn still holds the checkout: `activity` only changes the words, never this.
+    should(isWorktreeSessionActive(session({ status: 'running', activity: 'idle' }))).be.true();
     should(
       isWorktreeSessionActive(session({ status: 'completed', finishedAt: '2026-08-04T01:00:00.000Z' })),
     ).be.false();
@@ -1387,5 +1394,17 @@ describe('the terminal contributor exclusion bracket', () => {
     await subject.remove({ path: record().path, overrides: [], deleteBranch: false, confirmations: [] });
     should(held).equal(false);
     should(operations.removals).have.length(1);
+  });
+});
+
+describe('how a checkout says who stands in it', () => {
+  it('should name the worst proven state first, and call a ferret idle only when every one is proven idle', () => {
+    // Act + Assert
+    should(ferretOccupancy([])).be.undefined();
+    should(ferretOccupancy(['idle', 'starting', 'working'])).equal('a ferret is working in this checkout');
+    should(ferretOccupancy(['idle', 'starting'])).equal('a ferret is starting in this checkout');
+    should(ferretOccupancy(['idle', 'unknown'])).equal('a live ferret is in this checkout');
+    should(ferretOccupancy(['idle', undefined])).equal('a live ferret is in this checkout');
+    should(ferretOccupancy(['idle', 'idle'])).equal('an idle ferret is still in this checkout');
   });
 });

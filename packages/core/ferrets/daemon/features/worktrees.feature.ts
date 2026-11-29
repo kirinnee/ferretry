@@ -61,6 +61,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         id: ferret.id,
         cwd: ferret.folder,
         status: ferret.state === 'stopped' ? ('stopped' as const) : ('running' as const),
+        ...(ferret.state === 'stopped' ? {} : { activity: ferret.state }),
         ...(ferret.state === 'stopped' ? { finishedAt: ferret.stateAt } : {}),
       }));
     },

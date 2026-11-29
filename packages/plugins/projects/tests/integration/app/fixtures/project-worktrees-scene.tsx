@@ -62,7 +62,7 @@ const client = scripted({
             return r.path === FROM ? row(FROM, 'feat/nav', { tracked: 'adopted' }) : r;
           if (r.path === FROM)
             return row(moved ? TO : FROM, 'feat/nav', {
-              ferrets: [{ id: 'stopped-fixture', active: false }],
+              ferrets: [{ id: 'stopped-fixture', active: false, activity: 'unknown' }],
               move: moved
                 ? { worktreeId: 'nav', reason: 'It is already in the project’s worktree root.' }
                 : { worktreeId: 'nav', destination: TO, reviewedIdentity: 'a'.repeat(64) },
