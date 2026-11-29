@@ -44,11 +44,11 @@ const HOLD_CODES: Readonly<Record<LoginChangeHoldRefusal['problem'], LoginChange
   exhausted: 'login_change_refused',
 };
 
-type Payload =
+type Payload<Write = LoginEdit['writes'][number]> =
   | {
       readonly kind: 'edit';
       readonly change: Exclude<LoginChange, { kind: 'login.signout' }>;
-      readonly edit: LoginEdit;
+      readonly edit: Omit<LoginEdit, 'writes'> & { readonly writes: readonly Write[] };
     }
   | { readonly kind: 'sign-out'; readonly id: string };
 
@@ -62,9 +62,8 @@ type Held = HeldChange<{
   readonly saves: readonly string[];
   /** The runtimes on the login, by name, when the change edits a login a runtime may use (best effort). */
   readonly runtimes: readonly LoginRuntimePreview[];
-  readonly run: Payload;
-  /** Disk revisions captured with the derived snapshot, checked under the kernel writer's lock. */
-  readonly etags: Readonly<Record<string, string>>;
+  /** Each held write carries the disk revision checked under the kernel writer's lock. */
+  readonly run: Payload<LoginEdit['writes'][number] & { readonly ifMatch: string }>;
   /**
    * Runtimes the caller said it moves off the login first (a removal through Runtimes); not counted as users AT STAGE.
    * Never at apply: by then the move has landed, so the hook is asked plainly. A change that carries any is applied
@@ -141,12 +140,18 @@ export class LoginChangeService {
     const files = this.deps.files();
     try {
       const staged = structuredClone(await this.#derive(files, change, options.usersMovedFirst ?? []));
-      const run = staged.run;
-      const etags = Object.fromEntries(
-        run.kind === 'edit'
-          ? await Promise.all(run.edit.writes.map(async write => [write.id, await this.deps.etag(write.id)] as const))
-          : [],
-      );
+      const run: Held['payload']['run'] =
+        staged.run.kind === 'edit'
+          ? {
+              ...staged.run,
+              edit: {
+                ...staged.run.edit,
+                writes: await Promise.all(
+                  staged.run.edit.writes.map(async write => ({ ...write, ifMatch: await this.deps.etag(write.id) })),
+                ),
+              },
+            }
+          : staged.run;
       // An etag read after an intervening reload must never be attached to the older derived snapshot.
       if (fingerprint(files) !== fingerprint(this.deps.files())) {
         throw new LoginChangeError(
@@ -165,7 +170,7 @@ export class LoginChangeService {
       const held = this.#holdOf(() =>
         this.#held.open({
           revision: fingerprint(files),
-          payload: { ...staged, etags, addsSecretReferences },
+          payload: { ...staged, run, addsSecretReferences },
         }),
       );
       return this.#view(held);
@@ -199,7 +204,7 @@ export class LoginChangeService {
           'the logins on this machine changed after this change was previewed; review it again',
         );
       }
-      return await this.#run(held.payload.run, held.payload.etags);
+      return await this.#run(held.payload.run);
     } catch (error) {
       // An apply that never reached the host leaves the change reviewable.
       if (error instanceof LoginChangeError && error.code !== 'login_change_failed') this.#held.restore(held);
@@ -211,7 +216,7 @@ export class LoginChangeService {
     files: ReadonlyMap<string, LoginFile>,
     change: LoginChange,
     movedFirst: readonly string[],
-  ): Promise<Omit<Held['payload'], 'addsSecretReferences' | 'etags'>> {
+  ): Promise<Omit<Held['payload'], 'addsSecretReferences' | 'run'> & { readonly run: Payload }> {
     if (change.kind === 'login.signout') {
       const login = await this.deps.view(change.id);
       if (login === undefined) throw new LoginChangeRefusal(`no login ${change.id} exists on this machine`);
@@ -291,7 +296,7 @@ export class LoginChangeService {
     return names.map(name => ({ name }));
   }
 
-  async #run(run: Payload, etags: Readonly<Record<string, string>>): Promise<LoginChangeOutcome> {
+  async #run(run: Held['payload']['run']): Promise<LoginChangeOutcome> {
     if (run.kind === 'sign-out') {
       const result = await this.deps.signOut(run.id);
       this.deps.changed(run.id, 'signed-out');
@@ -308,13 +313,10 @@ export class LoginChangeService {
     }
     const held: string[] = [];
     for (const write of run.edit.writes) {
-      const ifMatch = etags[write.id];
-      if (ifMatch === undefined)
-        throw new LoginChangeError('login_change_stale', 'the login revision is missing; review it again');
       const outcome =
         'remove' in write
-          ? await this.deps.remove(write.id, ifMatch)
-          : await this.deps.write(write.id, write.patch, ifMatch);
+          ? await this.deps.remove(write.id, write.ifMatch)
+          : await this.deps.write(write.id, write.patch, write.ifMatch);
       if (outcome.kind === 'conflict') {
         throw new LoginChangeError(
           'login_change_stale',

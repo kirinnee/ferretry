@@ -70,6 +70,20 @@ function world(overrides: Partial<LoginChangeServiceDeps> = {}) {
 }
 
 describe('LoginChangeService', () => {
+  it('should refuse a snapshot that moves while its writer precondition is being captured', async () => {
+    const w = world({
+      etag: async () => {
+        w.setFiles(new Map([['work', { harness: 'claude-code', store: 'ferretry', label: 'Changed concurrently' }]]));
+        return 'newer-etag';
+      },
+    });
+    const error = (await w.service
+      .stage({ kind: 'login.label', id: 'work', label: 'Reviewed' })
+      .catch(error => error)) as LoginChangeError;
+    should(error.code).equal('login_change_stale');
+    should(w.writes).deepEqual([]);
+  });
+
   it('should stage a change, show what it does, and apply exactly what was previewed', async () => {
     const { service, writes, events } = world();
 
