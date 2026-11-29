@@ -388,6 +388,7 @@ function TerminalCanvas({
     let disposed = false;
     let observer: ResizeObserver | undefined;
     let stopWatchingTheme = () => {};
+    let stopWatchingFont = () => {};
     let selectionDisposable: { dispose(): void } | undefined;
     let dataDisposable: { dispose(): void } | undefined;
     let binaryDisposable: { dispose(): void } | undefined;
@@ -472,6 +473,16 @@ function TerminalCanvas({
           observer = new ResizeObserver(() => fitAndResize());
           observer.observe(host);
         }
+        // A face that lands after this emulator opened (the wait for it ran out) is applied by the browser at once,
+        // but xterm keeps the cell it measured from the fallback until a font option changes. Change one, then fit and
+        // tell the stream the new columns, so the shell wraps where the screen does.
+        stopWatchingFont = loadTerminalFont.onArrival(() => {
+          if (disposed) return;
+          const font = terminalFont();
+          xterm.options.fontFamily = 'monospace';
+          xterm.options.fontFamily = font;
+          fitAndResize();
+        });
         globalThis.requestAnimationFrame(fitAndResize);
         setReadyVersion(version => version + 1);
       })
@@ -485,6 +496,7 @@ function TerminalCanvas({
       disposed = true;
       observer?.disconnect();
       stopWatchingTheme();
+      stopWatchingFont();
       dataDisposable?.dispose();
       binaryDisposable?.dispose();
       selectionDisposable?.dispose();
