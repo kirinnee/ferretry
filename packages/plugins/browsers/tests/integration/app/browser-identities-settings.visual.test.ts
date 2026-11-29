@@ -101,6 +101,12 @@ for (const look of LOOKS)
             expect(starting).toContain('Starting…');
             expect(starting).toContain('Next launch: next-proxy.example.test:8080');
             expect(starting).not.toMatch(/Via|Now:|Running/u);
+            // Signed-in accounts, drawn by Accounts' own panel in the slot each identity offers: two in `work`, none noticed elsewhere.
+            const accounts = await page
+              .locator('[data-browser-identity="work"] [data-identity-account]')
+              .evaluateAll(nodes => nodes.map(node => node.textContent));
+            expect(accounts).toEqual(['GitHub via Google alice · github.com', 'Google alice · accounts.google.com']);
+            expect(await page.locator('[data-browser-identity="docs"]').textContent()).toContain('None noticed yet');
             // A bad name: the problem is said under the field and Add stays off.
             await page.locator('[data-browser-identity-key]').fill('Bad Name');
             await page.waitForSelector('[data-browser-identity-problem]');

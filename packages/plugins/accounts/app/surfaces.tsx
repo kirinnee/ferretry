@@ -3,6 +3,7 @@ import { AskOnScreenSchema } from '@ferretry/core-asks/contract';
 import { SignInApprovalRefSchema } from '../contract/wire.ts';
 import { AccountsSurface } from './features/accounts/accounts-surface.tsx';
 import { AlwaysUseLine } from './features/accounts/always-use-line.tsx';
+import { IdentityAccounts } from './features/accounts/identity-accounts.tsx';
 import { DeviceRuleNote } from './features/secure-copy/device-rule-note.tsx';
 import { CopyRulesSurface } from './features/secure-copy/copy-rules-surface.tsx';
 import { SignInRuleOffer } from './features/secure-copy/sign-in-rule-offer.tsx';
@@ -58,6 +59,17 @@ export function secureCopyTab(client: AccountsClient, ruleLink?: RuleLinkHold) {
  * `access.device-note`: under a paired device's Revoke, the count of standing rules its passkey approved. The shell hands
  * the device's id as `subject`; a panel without one (nothing to count) draws nothing.
  */
+/**
+ * `browsers.identity-accounts`: under each browser identity in Settings › Browser, the accounts Accounts has noticed live there.
+ * The identity's key rides beside `subject` as a prop; the panel reads the one route and draws names and hosts.
+ */
+export function identityAccountsPanel(client: AccountsClient) {
+  return function IdentityAccountsPanel(slot: PanelProps) {
+    const identity = (slot as { readonly identity?: unknown }).identity;
+    return typeof identity === 'string' ? <IdentityAccounts client={client} identity={identity} /> : null;
+  };
+}
+
 export function deviceRuleNotePanel(client: AccountsClient) {
   return function DeviceRuleNotePanel({ subject }: { readonly subject?: string }) {
     return subject === undefined ? null : <DeviceRuleNote client={client} deviceId={subject} />;
