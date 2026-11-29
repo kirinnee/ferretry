@@ -174,7 +174,8 @@ const PROMPT_SHOWN = 400;
  */
 export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: SpendLedger): Promise<Approval> {
   // Asks obligations are globally keyed by (source, entry), even across different boards.
-  const prefix = `${requestStem(details.ferret, details.request)}${details.receiptSequence}-`;
+  const stem = requestStem(details.ferret, details.request);
+  const prefix = `${stem}${details.receiptSequence}-`;
   const entry = EntryIdSchema.safeParse(`${prefix}${details.cost}`);
   if (!entry.success) return { kind: 'unavailable', sentence: 'the approval could not be named, so nothing was sent' };
   const shown = details.prompt.length > PROMPT_SHOWN ? `${details.prompt.slice(0, PROMPT_SHOWN - 1)}…` : details.prompt;
@@ -209,7 +210,7 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
     for (let record of decisions.values()) {
       if (
         record.ferret !== details.ferret ||
-        !record.entry.startsWith(prefix) ||
+        !record.entry.startsWith(stem) ||
         record.recovery === undefined ||
         record.decision === 'declined'
       )
@@ -234,13 +235,14 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
       if (state === 'cancelled')
         await remember({ ...record, ask: record.ask ?? record.predecessor, decision: 'declined' });
     }
-    // Learn answers BEFORE selecting a price: an unused lower-price approval must survive archival too.
+    // A rejection holds across ALL receipts; an approval covers only its own, still-unspent receipt.
     const all = await asks.answers({ source: SOURCE });
     for (const answer of all) {
-      if (!answer.entry.startsWith(prefix)) continue;
-      const parsed = /^(\d+)(?:-r(\d+))?$/u.exec(answer.entry.slice(prefix.length));
+      if (!answer.entry.startsWith(stem)) continue;
+      if (answer.effect === 'approve' && !answer.entry.startsWith(prefix)) continue;
+      const parsed = /^(\d+-\d+)(?:-r(\d+))?$/u.exec(answer.entry.slice(stem.length));
       if (parsed === null) continue;
-      const base = EntryIdSchema.parse(prefix + parsed[1]);
+      const base = EntryIdSchema.parse(stem + parsed[1]);
       const attempt = Number(parsed[2] ?? 0);
       const known = knownAt(base);
       if (known?.decision === 'declined' || known?.decision === 'closed') continue;

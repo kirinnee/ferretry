@@ -336,3 +336,30 @@ test('a different request and a sibling ferret are unaffected', async () => {
   expect((await w.call('child', undefined, 900_000)).ok).toBe(false);
   expect(w.submissions()).toBe(2);
 });
+
+test.each([900_000, 1_100_000])(
+  'a late rejection holds across earlier receipts and restart at %i micro-USD',
+  async cost => {
+    const w = subWorld();
+    expect((await w.call()).ok).toBe(false);
+    const [original] = await w.open();
+    for (let i = 0; i < 2; i++) expect((await w.call('child', undefined, 900_000)).ok).toBe(true);
+    await w.answer({ ferret: original!.ferret!, id: original!.id }, 'reject');
+    for (let i = 0; i < 3; i++) {
+      const retry = await w.call('child', undefined, cost);
+      expect(!retry.ok && retry.answer.text).toContain('rejected this same request');
+      expect(await w.ledger().standing('child', 'abcdef0123456789')).toMatchObject({ held: true });
+    }
+    expect({ submissions: w.submissions(), reservations: w.lines().length }).toEqual({
+      submissions: 2,
+      reservations: 2,
+    });
+    const [fresh] = await w.open();
+    expect(await w.open()).toHaveLength(1);
+    expect(fresh!.id).not.toBe(original!.id);
+    await w.answer({ ferret: fresh!.ferret!, id: fresh!.id }, 'approve');
+    expect((await w.call('child', undefined, cost)).ok).toBe(true);
+    expect(w.submissions()).toBe(3);
+    expect(await w.ledger().standing('child', 'abcdef0123456789')).toMatchObject({ held: false });
+  },
+);
