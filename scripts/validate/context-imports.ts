@@ -4,6 +4,7 @@ import { type Check, type Finding, runMain } from '../gen/lib/check.ts';
 import type { Area, ImportEdge } from '../gen/lib/imports.ts';
 import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
 import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
+import { createSpendExemption } from './create-spend-exemption.ts';
 /** The packages whose tests drive Onboarding's real setup flow (see the second exemption in `refusal`). */
 const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
   '@ferretry/plugin-claude-code',
@@ -84,9 +85,7 @@ export function refusal(edge: ImportEdge): string | undefined {
     return `the ${from} half imports its own ${to} files; halves share only the manifest and the contract`;
   }
 
-  // The app shell's public API (lead decision 10, `packages/app/README.md`): an app half imports `@ferretry/app`,
-  // `@ferretry/app/ui` and `@ferretry/app/worker`; its tests may also import the test support in `/testing`, the real-browser
-  // support in `/testing/browser` (one shared Chromium per test process) and the test router in `/testing/router` and the real Settings shell for a plugin's browser scene in `/testing/settings-shell`.
+  // App halves use public shell APIs; their tests additionally use testing, browser, router and Settings-shell support.
   if (toPkg.kind === 'shell' && toPkg.name === '@ferretry/app' && edge.specifier.startsWith('@ferretry/app')) {
     const subpath = edge.specifier.slice('@ferretry/app'.length);
     if (
@@ -271,6 +270,7 @@ export function refusal(edge: ImportEdge): string | undefined {
     edge.fromPkg.name === '@ferretry/plugin-accounts' &&
     ['@ferretry/plugin-browsers', '@ferretry/core-vault'].includes(toPkg.name);
   if (reaches && edge.from.endsWith(journey) && (to === 'daemon' || to === 'tests')) return undefined;
+  if (createSpendExemption(edge)) return undefined; // V-B35, named in its own file
   // Antigravity's one delivery test drives Terminals' REAL tmux delivery with its own screen reader.
   if (
     from === 'tests' &&

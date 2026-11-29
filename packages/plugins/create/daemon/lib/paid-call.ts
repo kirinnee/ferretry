@@ -23,7 +23,19 @@ import {
 } from '../../contract/index.ts';
 import { type FalFailure, isFailure, readPrice } from './fal.ts';
 import type { LiveRate } from '../../contract/index.ts';
-import { approvalFor, dayOf, judgeSpend, type SpendAsks, type SpendLedger } from './spend.ts';
+import { approvalFor, type ClosedWhy, dayOf, judgeSpend, type SpendAsks, type SpendLedger } from './spend.ts';
+
+/** What happened to an ask that ended with no approval, in a sentence that completes "the owner's approval (A3) …". */
+const CLOSED_WORDS: Readonly<Record<ClosedWhy, string>> = {
+  expired: 'closed without an answer (it expired)',
+  withdrawn: 'was withdrawn before the owner answered it',
+  superseded: 'was replaced by a newer ask before the owner answered it',
+  'source-gone': 'was closed because Create’s spend approvals were switched off or are no longer registered',
+  dismissed: 'was dismissed without an answer',
+  answered: 'was closed by the system as answered, but holds no approval from the owner',
+  gone: 'could not be read; it may be unavailable or no longer on the board',
+  unknown: 'closed without an approval',
+};
 
 export interface ToolAnswer {
   readonly text: string;
@@ -107,22 +119,26 @@ const end = (answer: ToolAnswer): { readonly ok: false; readonly answer: ToolAns
 export async function paidCall<T extends object>(deps: PaidDeps, job: PaidJob<T>): Promise<Paid<T>> {
   const config = deps.config();
   const day = dayOf(deps.now(), config.timeZone);
-  const facts = await deps.ledger.facts(day, job.request);
+  const facts = await deps.ledger.facts(day, job.request, job.ferret);
   const verdict = judgeSpend(job.cost, facts, config);
   if (verdict.kind === 'refuse') return end(refusal(`Not sent: ${verdict.sentence}`));
   if (verdict.kind === 'ask') {
-    const approval = await approvalFor(deps.asks, {
-      tool: job.tool,
-      ferret: job.ferret,
-      request: job.request,
-      earlierSpends: facts.earlierSpends,
-      cost: job.cost,
-      model: job.model,
-      what: job.what,
-      threshold: verdict.threshold,
-      promptLabel: job.promptLabel,
-      prompt: job.prompt,
-    });
+    const approval = await approvalFor(
+      deps.asks,
+      {
+        tool: job.tool,
+        ferret: job.ferret,
+        request: job.request,
+        receiptSequence: facts.receiptSequence,
+        cost: job.cost,
+        model: job.model,
+        what: job.what,
+        threshold: verdict.threshold,
+        promptLabel: job.promptLabel,
+        prompt: job.prompt,
+      },
+      deps.ledger,
+    );
     if (approval.kind === 'unavailable') return end(refusal(`Not sent: ${approval.sentence}.`));
     if (approval.kind === 'declined')
       return end(
@@ -130,6 +146,16 @@ export async function paidCall<T extends object>(deps: PaidDeps, job: PaidJob<T>
           `Not sent: the owner declined to spend ${usdWords(job.cost)} on ${job.what}. ${job.cheaper} instead of the same request.`,
         ),
       );
+    if (approval.kind === 'closed')
+      return end(
+        refusal(
+          `Not sent: the owner's approval (${approval.ask}) for ${job.what} at ${usdWords(job.cost)} ${CLOSED_WORDS[approval.why]}, so nothing was spent and this same request is not asked again. ${job.cheaper} instead of the same request: a changed request asks the owner afresh.`,
+        ),
+      );
+    if (approval.kind === 'renewed')
+      return end({
+        text: `Not sent: the previous approval ${CLOSED_WORDS[approval.why]}. A fresh ask (${approval.ask}) was raised for ${job.what} at ${usdWords(job.cost)}. Nothing was spent. Only this fresh ask's approval permits the call; when the owner answers, call ${job.tool} again with exactly the same arguments.`,
+      });
     if (approval.kind === 'waiting')
       return end({
         text: `Not sent yet: ${job.what} costs ${usdWords(job.cost)}, over the owner's limit for one call, so an ask (${approval.ask}) is waiting for their approval. Nothing was spent. When they answer, call ${job.tool} again with exactly the same arguments.`,
