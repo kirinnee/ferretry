@@ -237,7 +237,7 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
     }
     // A rejection holds across ALL receipts; an approval covers only its own, still-unspent receipt.
     const all = await asks.answers({ source: SOURCE });
-    for (const answer of all) {
+    for (const answer of [...all].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
       if (!answer.entry.startsWith(stem)) continue;
       if (answer.effect === 'approve' && !answer.entry.startsWith(prefix)) continue;
       const parsed = /^(\d+-\d+)(?:-r(\d+))?$/u.exec(answer.entry.slice(stem.length));
@@ -259,6 +259,7 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
         attempt,
         ask: landed,
         decision: answer.effect === 'approve' ? 'approved' : 'declined',
+        answeredAt: answer.at,
       });
     }
     // A rejection (or cancel) of this request holds at ANY price, checked before the threshold or an older approval.

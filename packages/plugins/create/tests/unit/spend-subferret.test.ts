@@ -11,6 +11,7 @@ import { approvalFor, SpendLedger } from '../../daemon/lib/spend.ts';
 
 // `child` is a sub-ferret started by `lead`; daemon asks about it land on the lead's board (its agenda home).
 function subWorld() {
+  let tick = 0;
   const repos = new Map<string, FakeLedgerRepository>();
   const repo = (f: string) => {
     if (!repos.has(f)) repos.set(f, new FakeLedgerRepository());
@@ -18,7 +19,7 @@ function subWorld() {
   };
   const service = new AgendaService(
     { read: async f => repo(f).read(), transact: async (f, apply) => repo(f).transact(f, apply) },
-    { now: () => '2026-11-28T00:00:00Z' },
+    { now: () => new Date(Date.UTC(2026, 10, 28) + tick++ * 1000).toISOString() },
     { has: async s => ['lead', 'child', 'sibling'].includes(s) },
     { raised: async () => undefined },
     undefined,
@@ -270,6 +271,50 @@ test.each(['ferret', 'ask'] as const)(
 );
 
 const OTHER = 'fedcba9876543210';
+
+for (const delivery of ['newest-first', 'oldest-first', 'separate-reads'] as const) {
+  test.each([900_000, 1_100_000])(
+    `a newer rejection beats an older current-receipt approval (${delivery}) at %i across restart`,
+    async cost => {
+      const w = subWorld();
+      await w.call();
+      const [original] = await w.open();
+      expect((await w.call('child', undefined, 900_000)).ok).toBe(true);
+      await w.call('child', undefined, 1_300_000);
+      const current = (await w.open()).find(ask => ask.id !== original!.id)!;
+      await w.answer({ ferret: current.ferret!, id: current.id }, 'approve');
+      await w.answer({ ferret: original!.ferret!, id: original!.id }, 'reject');
+      const answers = [...(await w.asks.answers({ source: 'create-spend' as SourceKey }))];
+      answers.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+      expect(Date.parse(answers[0]!.at)).toBeLessThan(Date.parse(answers[1]!.at));
+      const port = {
+        ...w.asks,
+        answers: async () =>
+          delivery === 'oldest-first'
+            ? answers
+            : delivery === 'newest-first'
+              ? [...answers].reverse()
+              : answers.slice(1),
+      };
+      // Every call constructs a new ledger over the same durable records.
+      for (let i = 0; i < 3; i++) {
+        const result = await w.call('child', i === 0 ? port : w.asks, cost);
+        expect(!result.ok && result.answer.text).toContain('rejected this same request');
+        expect(await w.ledger().standing('child', 'abcdef0123456789')).toMatchObject({ held: true });
+      }
+      expect({ submissions: w.submissions(), reservations: w.lines().length }).toEqual({
+        submissions: 1,
+        reservations: 1,
+      });
+      const [fresh] = await w.open();
+      expect(await w.open()).toHaveLength(1);
+      await w.answer({ ferret: fresh!.ferret!, id: fresh!.id }, 'approve');
+      expect((await w.call('child', undefined, cost)).ok).toBe(true);
+      expect(await w.ledger().standing('child', 'abcdef0123456789')).toMatchObject({ held: false });
+      expect(w.submissions()).toBe(2);
+    },
+  );
+}
 
 /** A $1.20 call asks; the owner rejects it. */
 async function rejected() {

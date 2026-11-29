@@ -14,22 +14,28 @@ export interface Standing {
 }
 
 /**
- * The journal is append-only and in order, so the LATEST word wins: a decline holds, a later approval lifts it, and
- * `released` (the ferret ended) lifts every hold that ferret had. A different ferret or request never matches the stem.
+ * The owner's answer time decides their latest word, even when answers are learned out of order or after restart.
+ * Legacy records and recovery cancels keep journal order; `released` lifts every hold the ferret had.
  */
 export function standingOf(records: readonly SpendDecision[], ferret: string, request: string): Standing {
   const stem = requestStem(ferret, request);
   const latest = new Map<string, SpendDecision>();
   let held = false;
+  let answeredAt: number | undefined;
   for (const record of records) {
     if (record.ferret !== ferret) continue;
     if (record.decision === 'released') {
       held = false;
+      answeredAt = undefined;
       latest.clear();
     } else if (record.entry.startsWith(stem)) {
       latest.set(record.entry, record);
-      if (record.decision === 'declined') held = true;
-      else if (record.decision === 'approved') held = false;
+      if (record.decision === 'declined' || record.decision === 'approved') {
+        const at = record.answeredAt === undefined ? undefined : Date.parse(record.answeredAt);
+        if (at !== undefined && answeredAt !== undefined && at < answeredAt) continue;
+        answeredAt = at;
+        held = record.decision === 'declined';
+      }
     }
   }
   const undecided = [...latest.values()].some(
