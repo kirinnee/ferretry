@@ -23,14 +23,20 @@ export interface CarrierWatch {
 
 export function watchCarriers({ client, daemon, writeBack, onAnswer }: CarrierWatch): () => void {
   let stopped = false;
+  let issued = 0;
+  let answered = 0;
   const refresh = (): void => {
+    // Numbered as it is asked: an answer older than one already taken is dropped, whatever order they come back in.
+    issued += 1;
+    const mine = issued;
     const adopt = daemon === undefined ? undefined : writeBack?.begin(daemon);
     void Promise.resolve()
       .then(() => client.call('GET /v1/carriers'))
       .then(value => {
-        if (stopped) return;
+        if (stopped || mine < answered) return;
         const parsed = CarriersViewSchema.safeParse(value);
         if (!parsed.success) return;
+        answered = mine;
         adopt?.(parsed.data.carriers);
         onAnswer?.(parsed.data.carriers);
       })

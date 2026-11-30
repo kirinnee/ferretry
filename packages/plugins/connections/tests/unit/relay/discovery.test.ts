@@ -174,19 +174,62 @@ describe('choosing the carrier', () => {
     should(sources).match([{ kind: 'direct-only', reason: /switched off/u }]);
     should(publishedDaemonCarriers('https://box.example', sources)).deepEqual([
       { kind: 'direct', url: 'https://box.example' },
-      { kind: 'relay-off' },
+      { kind: 'relay-off', reason: 'owner-off' },
     ]);
+  });
+
+  it('should say the relay is off BY CHOICE, not "restart to ask the directory again", when the discovery entry is switched off', () => {
+    const off = DiscoveredRelayCarrierSchema.parse({ kind: 'relay', source: 'discovery', enabled: false });
+    const [source] = resolvedSources(chooseRelayCarrierSources([off], RELAY_DIRECTORY_NOT_ASKED));
+    if (source === undefined) throw new Error('no source');
+    for (const host of ['127.0.0.1', '192.168.1.10']) {
+      const said = [
+        ...relayCarrierRemedy(source, CONFIG_FILE, host),
+        ...describeAbsentRelayCarrier({ source, carrierDetail: undefined, configFile: CONFIG_FILE, host }),
+      ].join('\n');
+      should(said).not.match(/ask the hosted relay directory again/iu);
+      should(said).match(/off by your choice/iu);
+      should(said).containEql('enabled: true');
+    }
+  });
+
+  it('should still say "restart to ask again" when Ferretry’s own relay is switched off or the directory could not be read', () => {
+    for (const advertised of [{ kind: 'disabled' }, { kind: 'undetermined', reason: 'no answer' }] as const)
+      should(
+        relayCarrierRemedy(chooseRelayCarrierSource(undefined, advertised), CONFIG_FILE, '127.0.0.1').join('\n'),
+      ).match(/restart to ask the hosted relay directory again/iu);
   });
 
   it('E111b should say "relay off" when Ferretry’s relay is disabled, and say nothing when discovery merely failed', () => {
     const disabled = [chooseRelayCarrierSource(undefined, { kind: 'disabled' })];
     should(publishedDaemonCarriers('https://box.example', disabled)).deepEqual([
       { kind: 'direct', url: 'https://box.example' },
-      { kind: 'relay-off' },
+      { kind: 'relay-off', reason: 'operator-disabled' },
     ]);
     const unknown = [chooseRelayCarrierSource(undefined, NO_RELAY_DIRECTORY)];
     should(publishedDaemonCarriers('https://box.example', unknown)).deepEqual([
       { kind: 'direct', url: 'https://box.example' },
+    ]);
+  });
+
+  it('should say WHY the relay is off: the owner’s own switch, Ferretry’s relay, or a directory that could not be read', () => {
+    const published = (sources: readonly RelayCarrierSource[]) =>
+      publishedDaemonCarriers('https://box.example', sources).filter(carrier => carrier.kind === 'relay-off');
+    const ownerOff = DiscoveredRelayCarrierSchema.parse({ kind: 'relay', source: 'discovery', enabled: false });
+    const [discoveryOff] = resolvedSources(chooseRelayCarrierSources([ownerOff], RELAY_DIRECTORY_NOT_ASKED));
+    const configuredOff = { kind: 'configured' as const, config: configured({ enabled: false }) };
+    const failed = chooseRelayCarrierSource(undefined, { kind: 'undetermined', reason: 'no answer' });
+    if (discoveryOff === undefined) throw new Error('no source');
+    should(published([discoveryOff])).deepEqual([{ kind: 'relay-off', reason: 'owner-off' }]);
+    should(published([configuredOff])).deepEqual([{ kind: 'relay-off', reason: 'owner-off' }]);
+    should(published([chooseRelayCarrierSource(undefined, { kind: 'disabled' })])).deepEqual([
+      { kind: 'relay-off', reason: 'operator-disabled' },
+    ]);
+    // An enabled discovery entry that could not read the directory, beside a configured relay that is switched off.
+    should(published([configuredOff, failed])).deepEqual([{ kind: 'relay-off', reason: 'discovery-failed' }]);
+    // A configuration that could not be read says no reason: a device keeps its warning.
+    should(published([{ kind: 'direct-only', reason: 'invalid', switchedOff: true }])).deepEqual([
+      { kind: 'relay-off' },
     ]);
   });
 

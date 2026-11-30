@@ -14,6 +14,9 @@ import { PublishedCarriersSchema, type PublishedCarriers } from '../../contract/
  * - An answer for a pairing that has since changed is dropped. The refresh began as one pairing (a device id, the address
  *   it was paired over); if this device was re-paired or unpaired while the request was in flight, the answer belongs to
  *   a pairing that no longer exists and must not overwrite the new one's set.
+ * - An older answer never replaces a newer one for the same daemon. Each refresh is numbered when it BEGINS, and an answer
+ *   whose number is below one already taken is dropped, so a slow earlier answer (a relay-off set) that lands after a
+ *   later one (the relay back on) cannot put the older set, and the warning it hides, back.
  * - An empty answer is not written. It travelled a carrier that worked, so it contradicts its own evidence; written
  *   through it would leave a reachable daemon with nothing to dial and no request left that could ever say otherwise.
  */
@@ -56,16 +59,23 @@ const samePairing = (left: PairedDaemon, right: PairedDaemon | undefined): boole
   right !== undefined && left.deviceId === right.deviceId && left.address === right.address;
 
 export function carrierWriteBack(daemons: StoredCarrierSets): CarrierWriteBack {
+  let began = 0;
+  /** The newest refresh number whose answer was taken, per daemon. */
+  const taken = new Map<string, number>();
   return {
     begin(daemon) {
       const issued = daemons.get(daemon);
+      began += 1;
+      const mine = began;
       return carriers => {
         if (issued === undefined || carriers.length === 0) return false;
+        if (mine < (taken.get(daemon) ?? 0)) return false;
         // The set is parsed again at the door: what is stored is exactly what the contract admits.
         const parsed = PublishedCarriersSchema.safeParse(carriers);
         if (!parsed.success) return false;
         const current = daemons.get(daemon);
         if (current === undefined || !samePairing(issued, current)) return false;
+        taken.set(daemon, mine);
         // A TUNNEL IS THE ONE ENTRY A REFRESH DOES NOT WITHDRAW BY OMISSION (R635, §15). The daemon publishes its
         // tunnel only while `cloudflared` holds an edge connection, so a set read during the connector's reconnect says
         // "not right now", not "gone", and under "Tunnel only" the hostname is the one thing this device cannot learn
