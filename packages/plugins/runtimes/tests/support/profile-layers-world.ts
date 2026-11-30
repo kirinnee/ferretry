@@ -10,7 +10,11 @@ import {
   fakeLogins,
   sampleLogin,
 } from '@ferretry/plugin-logins/contract/testing';
-import { PROFILE_ITEMS, RuntimesPort, type RuntimesApi } from '../../contract/index.ts';
+import { PROFILE_ITEMS, RUNTIME_ITEMS, RuntimesPort, type RuntimesApi } from '../../contract/index.ts';
+import type { ProfileFile, RuntimeFile } from '../../contract/index.ts';
+import { deriveRuntimes, withDerived } from '../../daemon/lib/account/derived-runtimes.ts';
+import type { StarterModels } from '../../daemon/lib/models/catalog.ts';
+import type { EffectiveStacks } from '../../daemon/lib/service/profile-layers.ts';
 import { type RuntimesAssembly, runtimesDaemon, unavailableAssembly } from '../../daemon/index.ts';
 
 // The `runtimes` port on the kernel's testing host, and the lattice of shared bases: shared by the profile-layers tests
@@ -54,6 +58,34 @@ export interface WorldOptions {
   readonly afterEtag?: (profile: string, kernel: KernelPorts) => Promise<void>;
   /** The logins Logins lists (default: the one ready host login `claude-you` the files' runtimes run on). */
   readonly logins?: readonly LoginView[];
+  /** The model each (login, harness) was pinned to, by `pinKey`, and the harness starters: what the assembler derives profiles from. */
+  readonly pins?: ReadonlyMap<string, string>;
+  readonly starters?: StarterModels;
+  /** Counts the reads of the effective runtimes and profiles, by `fresh`. */
+  readonly onEffective?: (fresh: boolean) => void;
+}
+
+/**
+ * The effective runtimes and profiles the way the account assembler derives them (`deriveRuntimes` over the files, the
+ * logins, the pins and the starters): the catalogue's `effectiveStacks`, which the unavailable assembly cannot answer.
+ */
+function effectiveOf(kernel: KernelPorts, logins: readonly LoginView[], options: WorldOptions): EffectiveStacks {
+  const runtimes = kernel.config.collection(RUNTIME_ITEMS as unknown as ConfigCollectionDef<RuntimeFile>);
+  const profiles = kernel.config.collection(PROFILE_ITEMS as unknown as ConfigCollectionDef<ProfileFile>);
+  const derived = deriveRuntimes({
+    runtimes,
+    profiles,
+    modelSets: new Map(),
+    logins: [...logins],
+    ...(options.pins === undefined ? {} : { pins: options.pins }),
+    ...(options.starters === undefined ? {} : { starters: options.starters }),
+  });
+  const runtimeFiles = withDerived(runtimes, derived.runtimes);
+  const profileFiles = withDerived(profiles, derived.profiles);
+  return {
+    profileOf: runtime => runtimeFiles.get(runtime)?.profile,
+    layersOf: profile => profileFiles.get(profile)?.contents,
+  };
 }
 
 export async function world(files: Record<string, unknown> = FILES, options: WorldOptions = {}): Promise<World> {
@@ -62,8 +94,22 @@ export async function world(files: Record<string, unknown> = FILES, options: Wor
     plugins: [
       runtimesDaemon(ctx => {
         seen.kernel = ctx.kernel;
-        const assembly: RuntimesAssembly = unavailableAssembly(ctx);
-        seen.section = async act => await assembly.catalog.serialise(act);
+        const base: RuntimesAssembly = unavailableAssembly(ctx);
+        seen.section = async act => await base.catalog.serialise(act);
+        const assembly: RuntimesAssembly = {
+          ...base,
+          catalog: new Proxy(base.catalog, {
+            get(target, property) {
+              if (property === 'effectiveStacks')
+                return async (fresh = false) => {
+                  options.onEffective?.(fresh);
+                  return effectiveOf(ctx.kernel, options.logins ?? [sampleLogin('claude-you')], options);
+                };
+              const value: unknown = Reflect.get(target, property, target);
+              return typeof value === 'function' ? value.bind(target) : value;
+            },
+          }),
+        };
         // The testing host's own etag of a stored profile: its value's JSON, as its writes answer it.
         return options.etag === false
           ? assembly

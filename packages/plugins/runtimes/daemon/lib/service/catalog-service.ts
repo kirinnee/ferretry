@@ -111,6 +111,7 @@ import {
 } from './login-changes.ts';
 import { supportedKinds } from '../harness-kind.ts';
 import type { RuntimeConfigWriter } from './ports.ts';
+import type { EffectiveStacks } from './profile-layers.ts';
 import {
   type AccountChangeFacts,
   type AccountComponentFile,
@@ -568,6 +569,19 @@ export class FleetCatalogService {
     const ids = await this.deps.ids();
     const found = ids === undefined ? undefined : resolveRuntimeReference(ids, former);
     return found?.matched === 'former-name' ? found.name : undefined;
+  }
+
+  /**
+   * The runtimes and profiles in effect, as `runtime show` reads them (pins and generated profiles included), for a launch
+   * that selects layers by profile. From the last load, so no login is listed and no credential status is read; `fresh`
+   * loads the directory first.
+   */
+  async effectiveStacks(fresh = false): Promise<EffectiveStacks> {
+    const { model } = await this.#read(fresh);
+    return {
+      profileOf: runtime => model.runtimes[runtime]?.profile,
+      layersOf: profile => model.profiles[profile]?.layers,
+    };
   }
 
   /** `GET /v1/fleet/runtimes`. */

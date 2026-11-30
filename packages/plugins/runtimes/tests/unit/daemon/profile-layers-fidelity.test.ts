@@ -14,6 +14,7 @@ import { config as kernelConfig, state as kernelState } from '@ferretry/kernel/h
 import should from 'should';
 import {
   type ProfileLayerChange,
+  type ProfileFile,
   type ProfileLayerOutcome,
   PROFILE_ITEMS,
   RUNTIME_ITEMS,
@@ -64,9 +65,13 @@ async function realWorld(files: Readonly<Record<string, string | Uint8Array>>) {
   const api: RuntimesApi = {
     ...fakeRuntimes(),
     ...createProfileLayers({
-      profileOf: async runtime =>
-        (port.collection(RUNTIME_ITEMS as never) as ReadonlyMap<string, { readonly profile: string }>).get(runtime)
-          ?.profile,
+      effective: async () => ({
+        profileOf: runtime =>
+          (port.collection(RUNTIME_ITEMS as never) as ReadonlyMap<string, { readonly profile: string }>).get(runtime)
+            ?.profile,
+        layersOf: name =>
+          (port.collection(PROFILE_ITEMS as never) as ReadonlyMap<string, ProfileFile>).get(name)?.contents,
+      }),
       profiles: () => port.collection(PROFILE_ITEMS as never),
       etag: etagOf,
       state: name => port.fileState(PROFILE_ITEMS as never, name),

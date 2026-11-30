@@ -966,3 +966,96 @@ describe('layers of a runtime derived from its login', () => {
     });
   });
 });
+
+describe('layers of a login-derived runtime pinned to a model', () => {
+  const runtime = (name: string) => RuntimeIdSchema.parse(name);
+  const PINNED = 'ferretry-claude-pinned-claude-sonnet-5-5';
+  // The owner's machine: Opus is the starter, the login was first seen on Sonnet, so its runtime runs on a GENERATED profile.
+  const files = {
+    runtimes: {},
+    profiles: {
+      'ferretry-claude': { contents: ['skills/shared', 'settings/shared-comfort'] },
+      [PINNED]: { contents: ['instructions/ferretry-work-alone'] },
+    },
+  };
+  const starters = { claude: 'claude-opus-5-5' } as never;
+
+  it('should read the profile the roster shows for a pinned runtime, not the shared built-in one', async () => {
+    // Arrange — an instruction-only pinned profile beside a shared profile that names a skill and a setting.
+    const { port } = await world(files, {
+      pins: new Map([['claude:claude-you', 'claude-sonnet-5-5']]),
+      starters,
+    });
+
+    // Act
+    const layers = await port.layers(runtime('claude-you'));
+
+    // Assert — exactly the pinned profile's layers: no skills, no settings of the shared profile.
+    should(layers).deepEqual({
+      runtime: 'claude-you',
+      profile: PINNED,
+      mcp: [],
+      skills: [],
+      settings: [],
+      hooks: [],
+    });
+  });
+
+  it('should read a GENERATED pinned profile no file holds (its layers are the built-in ones)', async () => {
+    // Arrange — no profile file at all: the pinned profile exists only because it is derived.
+    const { port } = await world(
+      { runtimes: {}, profiles: {} },
+      {
+        pins: new Map([['claude:claude-you', 'claude-sonnet-5-5']]),
+        starters,
+      },
+    );
+
+    // Act
+    const layers = await port.layers(runtime('claude-you'));
+
+    // Assert
+    should(layers?.profile).equal(PINNED);
+    should(layers?.settings).deepEqual(['ferretry-claude-comfort']);
+  });
+
+  it('should still give an unpinned derived runtime the skills of its profile', async () => {
+    // Arrange
+    const { port } = await world(files, { starters });
+
+    // Act
+    const layers = await port.layers(runtime('claude-you'));
+
+    // Assert
+    should(layers?.profile).equal('ferretry-claude');
+    should(layers?.skills).deepEqual(['shared']);
+  });
+});
+
+describe('layers read no credential status', () => {
+  it('should ask nothing of Logins when the runtime is one the last load knows', async () => {
+    // Arrange
+    const reads: boolean[] = [];
+    const { port } = await world(undefined, { onEffective: fresh => reads.push(fresh) });
+
+    // Act
+    const layers = await port.layers(RuntimeIdSchema.parse('work'));
+
+    // Assert — one read of what is in effect, never a fresh load (which lists the logins).
+    should(layers?.profile).equal('a');
+    should(reads).deepEqual([false]);
+  });
+
+  it('should load once, fresh, only for a runtime the last load does not know', async () => {
+    // Arrange
+    const reads: boolean[] = [];
+    const { port } = await world(undefined, { onEffective: fresh => reads.push(fresh) });
+
+    // Act
+    const layers = await port.layers(RuntimeIdSchema.parse('nobody'));
+
+    // Assert
+    should(layers).equal(undefined);
+    should(reads).deepEqual([false, true]);
+  });
+});

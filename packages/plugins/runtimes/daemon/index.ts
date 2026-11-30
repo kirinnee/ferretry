@@ -88,7 +88,10 @@ export interface RuntimesAssembly {
     'machine' | 'components' | 'profiles' | 'previewProfile' | 'runtimes' | 'propose' | 'read' | 'apply' | 'serialise'
   > &
     Partial<
-      Pick<FleetCatalogService, 'republish' | 'runtimesAfterLoginChange' | 'publishFromFiles' | 'currentRuntimeName'>
+      Pick<
+        FleetCatalogService,
+        'republish' | 'runtimesAfterLoginChange' | 'publishFromFiles' | 'currentRuntimeName' | 'effectiveStacks'
+      >
     >;
   readonly setup: Pick<
     FleetSetupService,
@@ -334,8 +337,12 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       // the kernel's config writer, never kept. The etag is the profile file's own, read when asked.
       const layers = generic.layers(
         createProfileLayers({
-          // The runtime as a start resolves it (files plus the runtimes derived from ready logins): one owner of that fact.
-          profileOf: async runtime => (await api.get(runtime))?.profile,
+          // The runtimes and profiles as `runtime show` reads them (the account model: pins, generated profiles): one owner of that fact.
+          effective: async fresh => {
+            if (assembly.catalog.effectiveStacks === undefined)
+              throw new Error('Runtimes cannot read its runtimes and profiles on this daemon right now');
+            return await assembly.catalog.effectiveStacks(fresh);
+          },
           profiles: () => config.collection(profileItems),
           etag: async name => {
             if (assembly.profileEtag === undefined)

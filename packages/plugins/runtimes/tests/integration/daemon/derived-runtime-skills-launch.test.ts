@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { lstat, mkdir, readdir, readlink, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, readlink, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type FreshDaemon, startFreshDaemon } from '../../support/fresh-daemon.ts';
 
@@ -122,5 +122,42 @@ describe('a new ferret on a runtime derived from its login', () => {
       expect((await lstat(path.join(home, name))).isSymbolicLink()).toBe(true);
       expect(await readlink(path.join(home, name))).toBe(path.join(daemon.home, 'state/skills/installed', name));
     }
+  });
+
+  it('launches with the layers of the profile its pin gives it, not the shared built-in one', async () => {
+    // The login's runtime was first seen on the starter model; the owner's machine had it pinned to another, so the
+    // roster shows it on a GENERATED pinned profile. That profile (written as a file of the same name, which wins) names
+    // an instruction and no skill: the ferret must get none, though `ferretry-claude` names the installed ones.
+    const pinned = 'ferretry-claude-pinned-claude-sonnet-5-5';
+    const pins = path.join(daemon.home, 'state/runtimes/starter-pins.json');
+    const held = JSON.parse(await readFile(pins, 'utf8')) as { models?: Record<string, string> };
+    const key = Object.keys(held.models ?? {}).find(name => name.endsWith(`:${derivedName}`));
+    expect(key, JSON.stringify(held)).toBeDefined();
+    await writeFile(
+      pins,
+      JSON.stringify({ ...held, models: { ...held.models, [key as string]: 'claude-sonnet-5-5' } }),
+    );
+    await writeConfig(`profiles/${pinned}.yaml`, 'contents:\n  - instructions/ferretry-work-alone\n');
+    const shown = await eventually(
+      async () =>
+        (await daemon.call('GET', '/v1/runtimes')).json.runtimes.find((r: { name: string }) => r.name === derivedName),
+      runtime => runtime?.profile === pinned,
+    );
+    expect(shown?.profile).toBe(pinned);
+
+    const start = await daemon.call('POST', '/v1/ferrets', {
+      folder: daemon.project,
+      runtime: derivedName,
+      mode: 'interactive',
+    });
+    expect(start.status, start.text).toBe(201);
+    const id = start.json.id as string;
+    await eventually(
+      async () => (await daemon.call('GET', `/v1/ferrets/${id}`)).json,
+      ferret => ['idle', 'stopped'].includes(ferret?.state),
+    );
+
+    const home = path.join(daemon.home, 'state/claude-code/agent-homes', id, 'skills');
+    expect(await readdir(home).catch(() => [] as string[])).toEqual([]);
   });
 });

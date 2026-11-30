@@ -30,7 +30,6 @@ import {
   expandStack,
 } from '../../../contract/index.ts';
 import { configFileWriteRefusal } from './ports.ts';
-import { deriveRuntimes, withDerived } from '../account/derived-runtimes.ts';
 
 /** A profile stack that cannot be resolved: the sentence says which profile and why. */
 class ProfileLayersRefused extends Error {
@@ -40,13 +39,22 @@ class ProfileLayersRefused extends Error {
   }
 }
 
+/** The runtimes and profiles in effect, as far as a stack is read from them. */
+export interface EffectiveStacks {
+  /** The profile a runtime runs on, or `undefined` for a runtime this machine does not have. */
+  profileOf(runtime: string): string | undefined;
+  /** The layers a profile names as written, or `undefined` for a profile it does not have. */
+  layersOf(profile: string): readonly string[] | undefined;
+}
+
 export interface ProfileLayerDeps {
   /**
-   * The profile a runtime runs on, or `undefined` for a runtime that does not exist: the SAME resolution a start and
-   * `runtime show` make (`RuntimesApi.get`), so a runtime derived from a ready login, which has no
-   * `config/runtimes/<name>.yaml`, is read as the runtime it launches as.
+   * The runtimes and profiles IN EFFECT: the account model `runtime show` reads, with the runtimes derived from logins, each
+   * pinned to its model's generated profile, and the built-in profiles. It is read from the last load, never from the
+   * logins (no credential status is read); `fresh` loads the directory first and is asked only for a runtime the last
+   * load does not know.
    */
-  profileOf(runtime: RuntimeId): Promise<string | undefined>;
+  effective(fresh: boolean): Promise<EffectiveStacks>;
   /** `config/profiles/*.yaml`, parsed, live. */
   profiles(): ReadonlyMap<string, ProfileFile>;
   /** The etag of one profile file as it is on disk right now (`'absent'` when there is none). Rejects when unreadable. */
@@ -90,7 +98,7 @@ function stackRefusal(failure: Exclude<StackFailure<never>, { readonly kind: 'la
  * once however many profiles reach it, so a lattice of diamonds costs one expansion per profile, not one per path.
  */
 function resolveProfileStack(
-  profiles: ReadonlyMap<string, ProfileFile>,
+  layersOf: EffectiveStacks['layersOf'],
   start: string,
 ):
   | {
@@ -102,7 +110,7 @@ function resolveProfileStack(
     }
   | { readonly ok: false; readonly sentence: string } {
   const stack = expandStack<string>(
-    name => profiles.get(name)?.contents,
+    layersOf,
     text =>
       text.startsWith(`${PROFILE_LAYER_PREFIX}/`)
         ? { kind: 'base', name: text.slice(PROFILE_LAYER_PREFIX.length + 1) }
@@ -289,17 +297,15 @@ export function createProfileLayers(deps: ProfileLayerDeps): RuntimeLayersApi {
     },
 
     layers: async (runtime: RuntimeId): Promise<RuntimeLayers | undefined> => {
-      const profile = await deps.profileOf(runtime);
+      let effective = await deps.effective(false);
+      let profile = effective.profileOf(runtime);
+      if (profile === undefined) {
+        // A runtime the last load does not know (a login signed in since): one load, then it is known or it is not a runtime.
+        effective = await deps.effective(true);
+        profile = effective.profileOf(runtime);
+      }
       if (profile === undefined) return undefined;
-      // The built-in profiles (`ferretry-<harness>`) are read as the files beside them, as a derived runtime runs on one
-      // whether or not the owner copied it: a profile file of the same name wins (`withDerived`).
-      const builtIn = deriveRuntimes({
-        runtimes: new Map(),
-        profiles: deps.profiles(),
-        modelSets: new Map(),
-        logins: [],
-      });
-      const stack = resolveProfileStack(withDerived(deps.profiles(), builtIn.profiles), profile);
+      const stack = resolveProfileStack(effective.layersOf, profile);
       if (!stack.ok) throw new ProfileLayersRefused(`${runtime}: ${stack.sentence}`);
       return {
         runtime: RuntimeIdSchema.parse(runtime),

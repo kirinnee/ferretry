@@ -15,7 +15,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { config as kernelConfig, state as kernelState } from '@ferretry/kernel/host';
 import type { KernelPorts } from '@ferretry/kernel/contract';
-import { PROFILE_ITEMS, RUNTIME_ITEMS, type RuntimesApi } from '../../../contract/index.ts';
+import { PROFILE_ITEMS, RUNTIME_ITEMS, type ProfileFile, type RuntimesApi } from '../../../contract/index.ts';
 import { documentRevision } from '../../../daemon/adapters/account-model-files.ts';
 import { fileAssembly } from '../../../daemon/host-assembly.ts';
 import { createProfileLayers } from '../../../daemon/lib/service/profile-layers.ts';
@@ -71,9 +71,13 @@ async function realWorld(world: FleetWorld) {
   /** Runs right after an etag is answered and before its caller reads the value: the window an edit can land in. */
   const hooks: { afterEtag?: (name: string) => Promise<void>; beforeWrite?: () => Promise<void> } = {};
   const api: Pick<RuntimesApi, 'profiles' | 'changeProfileLayers'> = createProfileLayers({
-    profileOf: async runtime =>
-      (port.collection(RUNTIME_ITEMS as never) as ReadonlyMap<string, { readonly profile: string }>).get(runtime)
-        ?.profile,
+    effective: async () => ({
+      profileOf: runtime =>
+        (port.collection(RUNTIME_ITEMS as never) as ReadonlyMap<string, { readonly profile: string }>).get(runtime)
+          ?.profile,
+      layersOf: name =>
+        (port.collection(PROFILE_ITEMS as never) as ReadonlyMap<string, ProfileFile>).get(name)?.contents,
+    }),
     profiles: () => port.collection(PROFILE_ITEMS as never),
     etag: async name => {
       const answered = await assembly.profileEtag(name);
