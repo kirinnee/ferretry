@@ -3,8 +3,9 @@ import { ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/te
 import type { ConfigCollectionDef, ConfigWriteAllDocument, KernelPorts } from '@ferretry/kernel/contract';
 import { testHost } from '@ferretry/kernel/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
+import type { LoginView, ModelCatalogSourcesView } from '@ferretry/plugin-logins/contract';
 import { fakeLoginChanges, fakeLoginEnvImport, fakeLogins } from '@ferretry/plugin-logins/contract/testing';
-import { PROFILE_ITEMS, RuntimesPort, type RuntimesApi } from '../../contract/index.ts';
+import { PROFILE_ITEMS, RUNTIMES_PINS, RuntimesPort, type RuntimesApi } from '../../contract/index.ts';
 import { type RuntimesAssembly, runtimesDaemon, unavailableAssembly } from '../../daemon/index.ts';
 
 // The `runtimes` port on the kernel's testing host, and the lattice of shared bases: shared by the profile-layers tests
@@ -39,6 +40,8 @@ export interface World {
   readonly values: (def: ConfigCollectionDef<unknown>) => string;
   /** The catalogue's one-at-a-time section, the one every apply runs in (the very one `changeProfileLayers` must use). */
   readonly section: <T>(act: () => Promise<T>) => Promise<T>;
+  /** The name of every call made on the Logins port so far, in order: the spy of what a read asks Logins. */
+  readonly loginCalls: string[];
 }
 
 export interface WorldOptions {
@@ -46,10 +49,32 @@ export interface WorldOptions {
   readonly etag?: boolean;
   /** Runs right AFTER a profile's etag was read and BEFORE anything is written: a concurrent edit lands here. */
   readonly afterEtag?: (profile: string, kernel: KernelPorts) => Promise<void>;
+  /** The logins Logins lists (default none). */
+  readonly logins?: readonly LoginView[];
+  /** The catalogs Logins states, whose defaults are the harness starters (default none). */
+  readonly sources?: ModelCatalogSourcesView;
+  /** The environment logins' variable templates Logins states (default none). */
+  readonly templates?: Parameters<ReturnType<typeof fakeLogins>['setTemplates']>[0];
+  /** The models the derived runtimes were pinned to, by `<harness>:<login>` (default none). */
+  readonly pins?: Readonly<Record<string, string>>;
 }
 
 export async function world(files: Record<string, unknown> = FILES, options: WorldOptions = {}): Promise<World> {
   const seen: { kernel?: KernelPorts; section?: World['section'] } = {};
+  const loginCalls: string[] = [];
+  const fake = fakeLogins(options.logins ?? []);
+  if (options.sources !== undefined) fake.setModelSources(options.sources);
+  if (options.templates !== undefined) fake.setTemplates(options.templates);
+  const logins = new Proxy(fake, {
+    get(target, property, receiver) {
+      const value: unknown = Reflect.get(target, property, receiver);
+      if (typeof value !== 'function' || typeof property !== 'string') return value;
+      return (...args: unknown[]) => {
+        loginCalls.push(property);
+        return (value as (...a: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  });
   const host = await testHost({
     plugins: [
       runtimesDaemon(ctx => {
@@ -75,7 +100,7 @@ export async function world(files: Record<string, unknown> = FILES, options: Wor
     ] as never,
     fakes: {
       ferrets: new FakeFerrets(),
-      logins: fakeLogins([]),
+      logins,
       loginChanges: fakeLoginChanges(),
       loginEnvImport: fakeLoginEnvImport(),
       vault: new FakeVault(),
@@ -84,6 +109,8 @@ export async function world(files: Record<string, unknown> = FILES, options: Wor
     config: files,
   });
   stoppers.push(async () => await host.stop());
+  if (options.pins !== undefined)
+    host.state('runtimes').plant(RUNTIMES_PINS, JSON.stringify({ format: 1, models: options.pins }));
   const kernel = seen.kernel as KernelPorts;
   const writes: (readonly ConfigWriteAllDocument[])[] = [];
   const real = kernel.config.writeAll.bind(kernel.config);
@@ -94,6 +121,7 @@ export async function world(files: Record<string, unknown> = FILES, options: Wor
   return {
     kernel,
     port: host.provided(RuntimesPort),
+    loginCalls,
     section: act => (seen.section as World['section'])(act),
     writes,
     values: def => JSON.stringify([...kernel.config.collection(def).entries()]),

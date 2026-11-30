@@ -41,8 +41,15 @@ class ProfileLayersRefused extends Error {
 }
 
 export interface ProfileLayerDeps {
-  /** `config/runtimes/*.yaml`, parsed, live. */
-  runtimes(): ReadonlyMap<string, RuntimeFile>;
+  /**
+   * The runtimes and profiles a start resolves: the files, with the runtimes derived from logins (each on the profile its
+   * pin selects) and the generated profiles beside them, as the roster shows them. Read from the files and from the last
+   * derivation a start or a list made: never from the logins, so a layer read reads no credential.
+   */
+  effective(): {
+    readonly runtimes: ReadonlyMap<string, RuntimeFile>;
+    readonly profiles: ReadonlyMap<string, ProfileFile>;
+  };
   /** `config/profiles/*.yaml`, parsed, live. */
   profiles(): ReadonlyMap<string, ProfileFile>;
   /** The etag of one profile file as it is on disk right now (`'absent'` when there is none). Rejects when unreadable. */
@@ -285,9 +292,11 @@ export function createProfileLayers(deps: ProfileLayerDeps): RuntimeLayersApi {
     },
 
     layers: async (runtime: RuntimeId): Promise<RuntimeLayers | undefined> => {
-      const file = deps.runtimes().get(runtime);
+      const { runtimes, profiles } = deps.effective();
+      const file = runtimes.get(runtime);
       if (file === undefined) return undefined;
-      const stack = resolveProfileStack(deps.profiles(), file.profile);
+      // Only this runtime's own stack is expanded: a broken profile nobody uses cannot refuse it.
+      const stack = resolveProfileStack(profiles, file.profile);
       if (!stack.ok) throw new ProfileLayersRefused(`${runtime}: ${stack.sentence}`);
       return {
         runtime: RuntimeIdSchema.parse(runtime),

@@ -215,17 +215,24 @@ describe('F-0184 the daemon half hands a launch the installed skills it selects'
     } as never);
     const taker = (
       (half as unknown as { hooks: Record<string, unknown> }).hooks['launch.parts'] as unknown as () => readonly {
-        item: { parts(spec: unknown): Promise<readonly { kind: string; name: string; tree?: unknown }[]> };
+        item: {
+          required?: boolean;
+          parts(spec: unknown): Promise<readonly { kind: string; name: string; tree?: unknown }[]>;
+        };
       }[]
     )();
     const parts = await taker[0]?.item.parts({ harness: 'claude-code', runtime: 'a' });
     expect(parts?.map(part => part.name)).toEqual(['review']);
     expect(parts?.[0]?.tree).toBeDefined();
     expect(await taker[0]?.item.parts({ harness: 'codex', runtime: 'a' })).toEqual([]);
-    // D10: a launch on a runtime whose profile does not name the item, with no runtime, or whose profile cannot be resolved, gets none
+    // D10: a launch on a runtime whose profile does not name the item, or with no runtime, gets none
     expect(await taker[0]?.item.parts({ harness: 'claude-code', runtime: 'b' })).toEqual([]);
     expect(await taker[0]?.item.parts({ harness: 'claude-code' })).toEqual([]);
-    expect(await taker[0]?.item.parts({ harness: 'claude-code', runtime: 'broken' })).toEqual([]);
+    // A profile that cannot be resolved REFUSES the launch (a required source), never an empty skills folder in silence.
+    expect(taker[0]?.item.required).toBe(true);
+    await expect(taker[0]?.item.parts({ harness: 'claude-code', runtime: 'broken' })).rejects.toThrow(
+      'the ferret was not started: the skills runtime broken selects could not be read (a base does not exist)',
+    );
   });
 });
 

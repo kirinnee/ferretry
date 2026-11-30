@@ -23,7 +23,9 @@ import {
   type RuntimesApi,
   type RuntimeSummary,
 } from '../../../contract/index.ts';
-import { deriveRuntimes, withDerived } from '../account/derived-runtimes.ts';
+import { deriveRuntimes, withDerived, type DerivedFrom } from '../account/derived-runtimes.ts';
+import { launchOf } from '../account/runtimes-model.ts';
+import type { ModelCatalogSources } from '../models/catalog.ts';
 import { kindOrUndefined, supportedKindOfKey, supportedKinds, unsupportedHarnessSentence } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
 import { disabledUntilMs } from '../account/disabled.ts';
@@ -53,6 +55,20 @@ export interface RuntimesApiDeps {
   installed?(): readonly HarnessKind[] | undefined;
   /** Looks the harness commands up ahead of reading `installed`, the way the catalogue's read does, so both see the same CLIs. Absent: nothing to look up. */
   primeInstalled?(): Promise<void>;
+  /**
+   * What the account model derives the runtimes from besides the files and the logins: the harness starters and the models
+   * pinned (`DerivedFrom`), so a runtime derived here runs on the profile `runtime show` names, a pinned model's generated
+   * profile included. Absent: nothing is pinned (the built-in profile of each harness).
+   */
+  derivation?(): Promise<
+    Pick<DerivedFrom, 'starters' | 'pins' | 'pinsUnreadable'> & { readonly catalogs?: ModelCatalogSources }
+  >;
+}
+
+/** The runtimes and profiles the logins derive, beside the files (`withDerived`): what the last derivation made. */
+export interface DerivedStacks {
+  readonly runtimes: ReadonlyMap<string, RuntimeFile>;
+  readonly profiles: ReadonlyMap<string, ProfileFile>;
 }
 
 /** The environment logins' variable templates by id, or `undefined` when Logins cannot say (an environment login is then not derived). */
@@ -99,21 +115,31 @@ export function createRuntimesApi(deps: RuntimesApiDeps): Omit<
 > & {
   /** The list `list` gives, made from logins the caller already holds (so it never asks Logins for the list it is part of). */
   listFor(logins: readonly LoginView[]): Promise<readonly RuntimeSummary[]>;
+  /** What the last list, get or resolve derived (nothing before the first): read without asking Logins anything. */
+  derived(): DerivedStacks;
 } {
   type Read = { readonly summary: RuntimeSummary } | { readonly refusal: Extract<ResolveResult, { ok: false }> };
+
+  let lastDerived: DerivedStacks = { runtimes: new Map(), profiles: new Map() };
 
   /** The files' runtimes and profile names with the ones derived from ready logins beside them (`derived-runtimes.ts`). */
   const effective = async (logins: ReadonlyMap<string, LoginView>) => {
     // A CLI installed since the last lookup shows now, as in the catalogue's read (`runtime ls`): one lookup, then `installed`.
     await deps.primeInstalled?.();
+    const templates = await templatesById(deps.logins);
+    const { catalogs, ...from } = (await deps.derivation?.()) ?? {};
+    const launch = launchOf({ templates, catalogs, starters: from.starters });
     const derived = deriveRuntimes({
-      templates: await templatesById(deps.logins),
+      templates,
       runtimes: deps.runtimes(),
       profiles: deps.profiles(),
       modelSets: new Map(),
       logins: [...logins.values()],
       installed: deps.installed?.(),
+      ...from,
+      ...(launch === undefined ? {} : { launch }),
     });
+    lastDerived = { runtimes: derived.runtimes, profiles: derived.profiles };
     return {
       runtimes: withDerived(deps.runtimes(), derived.runtimes),
       hasProfile: (name: string): boolean => deps.profiles().has(name) || derived.profiles.has(name),
@@ -209,6 +235,7 @@ export function createRuntimesApi(deps: RuntimesApiDeps): Omit<
 
   return {
     list: summaries,
+    derived: () => lastDerived,
     listFor: async logins => await summariesOf(new Map(logins.map(login => [login.id, login]))),
     get: async id => (await summaries()).find(summary => summary.id === id),
     default: defaultRuntime,

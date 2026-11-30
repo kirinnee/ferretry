@@ -21,7 +21,7 @@ import { skillsCatalogRuntime } from './lib/catalog-runtime.ts';
 import { composerSkills } from './lib/composer.ts';
 import { MAX_SKILL_MANIFEST_BYTES, SkillsInventoryService } from './lib/inventory.ts';
 import { inventoryRoutes } from './routes.ts';
-import { skillParts } from './lib/launch-parts.ts';
+import { launchSelection, skillParts } from './lib/launch-parts.ts';
 import { createSkillsItem, replaceSkillsItem, skillsImportPut } from './features/host-import/index.ts';
 import { skillsComponentSource } from './lib/profile-component-source.ts';
 import { SkillStore } from './lib/skill-store.ts';
@@ -217,19 +217,30 @@ export default implementDaemon(manifest, {
           }),
         },
         // Skills' own installed skills (`installed/<name>/`) go to a launch only for an item the runtime's profile selects.
+        // Required: a profile stack Runtimes cannot read refuses the launch in its sentence (`launchSelection`), never an
+        // empty skills folder in silence.
         'launch.parts': () => [
           {
             id: 'skills',
             item: {
-              parts: async spec =>
-                spec.runtime === undefined || !isSkillsHarnessKey(spec.harness)
-                  ? []
-                  : await skillParts(
-                      items(),
-                      spec.harness,
-                      name => store.tree(name),
-                      await selectedItems(spec.runtime),
-                    ),
+              required: true,
+              parts: async spec => {
+                if (spec.runtime === undefined || !isSkillsHarnessKey(spec.harness)) return [];
+                const current = runtimes.current();
+                const selected = await launchSelection(
+                  current === undefined ? undefined : runtime => current.layers(runtime as never),
+                  spec.runtime,
+                );
+                // The installed folders themselves stay an addition: one the store cannot hand over skips, as before, and says so.
+                return await skillParts(items(), spec.harness, name => store.tree(name), selected).catch(
+                  (error: unknown) => {
+                    kernel.log.warn(
+                      `Skills: ferret ${spec.ferret} started without its skills, because the installed store could not hand them over: ${error instanceof Error ? error.message : String(error)}`,
+                    );
+                    return [];
+                  },
+                );
+              },
             },
           },
         ],
