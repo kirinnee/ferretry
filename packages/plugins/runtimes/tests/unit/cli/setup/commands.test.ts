@@ -186,6 +186,21 @@ describe('runtime link', () => {
     });
   });
 
+  it('should take --only skills into the change, and refuse any other part', async () => {
+    const world = fakeWorld({ interactive: false });
+    await runVerb(world, 'runtime link', ['claude'], { only: 'skills' });
+    should(world.gateway.called('stage')[0]?.args[0]).eql({
+      kind: 'setup.import',
+      include: ['claude-code'],
+      only: 'skills',
+    });
+    const refused = fakeWorld({ interactive: false });
+    await should(runVerb(refused, 'runtime link', ['claude'], { only: 'settings' })).be.rejectedWith(
+      /--only takes `skills`/,
+    );
+    should(refused.gateway.called('stage')).be.empty();
+  });
+
   it('should name the sign-in that a login which is not signed in still needs', async () => {
     const world = fakeWorld({
       interactive: false,

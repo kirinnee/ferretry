@@ -59,6 +59,7 @@ describe('planImport — a repeat import on a machine that already has runtimes 
             existing,
             record: record as never,
             include: ['claude'],
+            only: 'skills',
           }),
         };
       };
@@ -74,6 +75,25 @@ describe('planImport — a repeat import on a machine that already has runtimes 
           should(profile.layers.filter(layer => !before.includes(layer))).deepEqual([skillsLayer]);
           should(before.every(layer => profile.layers.includes(layer))).equal(true);
         }
+      });
+
+      it('should say what it left out and take no other part (the host settings changed since the last import)', () => {
+        const { existing, record } = plan();
+        const changed = {
+          ...host(NAMES),
+          settings: text('/h/settings', JSON.stringify({ model: 'claude-opus-5', theme: 'dark' })),
+        };
+        const options = { kits: KITS, digest, existing, record: record as never, include: ['claude' as const] };
+        const flagged = planImport([changed], { ...options, only: 'skills' });
+        should(flagged.notes.map(note => note.text)).containEql(
+          'Not imported (--only skills): settings/claude-settings.',
+        );
+        should(flagged.updates).deepEqual([]);
+        should(flagged.components.map(item => `${item.kind}/${item.name}`)).deepEqual(['skills/claude-skills']);
+        // The same link WITHOUT the flag still offers that update: the flag is what keeps it out.
+        should(planImport([changed], options).updates.map(update => update.reference)).containEql(
+          'settings/claude-settings',
+        );
       });
 
       it('should create no runtime, no login and no new profile', () => {
@@ -92,6 +112,7 @@ describe('planImport — a repeat import on a machine that already has runtimes 
           existing: merged,
           record: mergeImportRecord(planned) as never,
           include: ['claude'],
+          only: 'skills',
         });
         should(again.components).deepEqual([]);
         should(again.profiles).deepEqual({});

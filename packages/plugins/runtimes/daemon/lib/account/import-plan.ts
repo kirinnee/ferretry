@@ -263,9 +263,9 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
       importedBefore.add(harness);
     }
   }
-  // A harness the machine already runs, that an earlier import brought in, but whose runtimes the planner cannot match to
-  // that import (its record names no profile that exists, or none that a runtime uses): a skills BACKFILL. It makes no
-  // profile, login or runtime of its own (that is what produced a `-2` copy), and only hands the skills over.
+  // `--only skills`: the plan holds the skills and the skills layer on each profile a runtime of the harness uses, and
+  // nothing else (no other part, no login, no runtime, no profile of its own); what it leaves out is told.
+  const skillsOnly = options.only === 'skills';
   const profilesInUse = (harness: HarnessKind): string[] => [
     ...new Set(
       Object.values(existing?.runtimes ?? {})
@@ -273,28 +273,7 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
         .map(runtime => runtime.profile),
     ),
   ];
-  const importedEarlier =
-    Object.keys(record.components).length > 0 ||
-    record.profile !== undefined ||
-    Object.keys(record.profiles ?? {}).length > 0;
-  const backfilled = new Set(
-    imported.filter(harness => {
-      const inUse = profilesInUse(harness);
-      const known = profileOf[harness];
-      return (
-        importedEarlier &&
-        inUse.length > 0 &&
-        !(options.addDuplicates ?? []).includes(harness) &&
-        (known === undefined || !inUse.includes(known))
-      );
-    }),
-  );
-
-  // When every harness is a backfill with no profile of its own to extend, only NEW skills are taken: a new part of any other
-  // kind would reach no profile, and nothing else of a machine that is already set up is touched. (An update an earlier
-  // import already offers stays offered.)
-  const skillsOnly =
-    imported.length > 0 && imported.every(harness => backfilled.has(harness) && profileOf[harness] === undefined);
+  const leftByFlag: string[] = [];
 
   // Import again: keep what is new, offer what changed, leave what the person made alone.
   const components: ImportedComponent[] = [];
@@ -323,6 +302,10 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
     const digest = options.digest(comparable.digestText);
     if (existing?.components[kind][name] !== undefined && previous !== undefined) {
       if (previous.digest !== digest) {
+        if (skillsOnly && kind !== 'skills') {
+          leftByFlag.push(reference);
+          continue;
+        }
         // Instructions are Runtimes' own text: an update replaces them only while the text here is still what the last
         // import wrote (its digest is the recorded one). Text the person changed here is theirs and is left as it is.
         if (kind === 'instructions' && localInstructionsDigest(existing, name, options.digest) !== previous.digest) {
@@ -345,7 +328,10 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
       }
       continue;
     }
-    if (skillsOnly && kind !== 'skills') continue;
+    if (skillsOnly && kind !== 'skills') {
+      leftByFlag.push(reference);
+      continue;
+    }
     // A name the person already used for something of their own: the import takes the next free one.
     const free = freeName(name, candidate_ => taken(kind, candidate_));
     const component = { ...candidate.component, name: free } as ImportedComponent;
@@ -400,7 +386,7 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
       componentScope(reference.slice(0, reference.indexOf('/')) as ComponentKind, componentAt(reference)),
       harness,
     );
-  for (const known of new Set(Object.values(profileOf))) {
+  for (const known of skillsOnly ? [] : new Set(Object.values(profileOf))) {
     const on = imported.filter(harness => profileOf[harness] === known);
     const current = (existing as AccountModel).profiles[known];
     const before = current?.layers ?? [];
@@ -411,7 +397,7 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
   }
   // The skills of a repeat import reach EVERY profile a runtime of the harness uses, not only the one an import made: a
   // profile the person built by hand is as much in use. Only the skills layer is added to such a profile.
-  for (const harness of [...importedBefore, ...backfilled]) {
+  for (const harness of skillsOnly ? imported : []) {
     for (const used of profilesInUse(harness)) {
       const current = profiles[used] ?? existing?.profiles[used];
       if (current === undefined) continue;
@@ -423,7 +409,7 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
     }
   }
   for (const harness of imported) {
-    if (profileOf[harness] !== undefined || backfilled.has(harness)) continue;
+    if (profileOf[harness] !== undefined || skillsOnly) continue;
     // A harness imported for the first time: what an earlier import made that fits it, then what is new.
     const earlier = Object.keys(record.components).filter(
       reference => !added.includes(reference as LayerReferenceText) && componentAt(reference) !== undefined,
@@ -455,7 +441,7 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
   const duplicates: ImportDuplicate[] = [];
   const loginEnvs: ImportedLoginEnv[] = [];
   for (const harness of imported) {
-    if (backfilled.has(harness)) continue;
+    if (skillsOnly) continue;
     const scan = scans.find(each => each.harness === harness) as HostHarnessScan;
     const wanted = credentialOf(harness, scan.login);
     const reuse =
@@ -498,6 +484,13 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
     }
     if (!isRuntimeName(suggested)) continue;
     runtimes[suggested] = { credential: credentialId, profile: profileName };
+  }
+
+  if (leftByFlag.length > 0) {
+    notes.push({
+      harness: imported[0] as HarnessKind,
+      text: `Not imported (--only skills): ${[...new Set(leftByFlag)].join(', ')}.`,
+    });
   }
 
   const recordedProfiles: Partial<Record<HarnessKind, string>> = { ...record.profiles, ...profileOf };

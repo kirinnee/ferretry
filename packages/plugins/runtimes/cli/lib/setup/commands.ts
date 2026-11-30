@@ -150,9 +150,14 @@ export async function runtimeLink(deps: AccountCommandDeps, invocation: VerbInvo
       );
   }
   const name = flagText(invocation.options, 'name');
+  const only = flagText(invocation.options, 'only');
+  if (only !== undefined && only !== 'skills') {
+    throw new AccountCommandError(`--only takes \`skills\` (the only part that can be imported alone), not "${only}".`);
+  }
   const change: AccountChange = {
     kind: 'setup.import',
     include: [harness],
+    ...(only === undefined ? {} : { only }),
     ...(name === undefined ? {} : { names: { [harness]: name } }),
   };
   const outcome = await runChange(deps, { change, destructive: false, options });

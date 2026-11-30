@@ -1356,8 +1356,25 @@ export class FileFleetProvisioner implements FleetProvisioner {
     }
   }
 
+  /** Whether the published manifest already says what this plan says, apart from the instant it was made. */
+  private async manifestCurrent(plan: FleetApplyPlan): Promise<boolean> {
+    try {
+      if ((await this.disk.lstat(plan.manifestPath))?.kind !== 'file') return false;
+      const published = JSON.parse(new TextDecoder().decode(await this.readWholeBytes(plan.manifestPath))) as {
+        readonly generatedAt?: unknown;
+      };
+      const { generatedAt: _planned, ...next } = plan.manifest;
+      const { generatedAt: _published, ...current } = published;
+      return JSON.stringify(next) === JSON.stringify(current);
+    } catch {
+      return false;
+    }
+  }
+
   private async writeManifest(plan: FleetApplyPlan, journal: MutationJournal): Promise<void> {
     await this.assertWritablePath(plan.manifestPath);
+    // A change that asked for it leaves a manifest that already says this alone: it moved no fleet detail.
+    if (plan.keepManifestIfSame === true && (await this.manifestCurrent(plan))) return;
     const content = `${JSON.stringify(plan.manifest, null, 2)}\n`;
     await journal.captureDirectory(path.dirname(plan.manifestPath));
     await journal.capture(plan.manifestPath);

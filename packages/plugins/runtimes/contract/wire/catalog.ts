@@ -874,6 +874,11 @@ export const AccountChangeSchema = z.discriminatedUnion('kind', [
     acceptedUpdates: z.array(NonEmptyStringSchema).optional(),
     /** Add a runtime even where an identical one exists (E15 during Import again). */
     addDuplicates: z.boolean().optional(),
+    /**
+     * `skills`: a repeat import that takes ONLY the skills the host holds and adds their layer to each profile a runtime
+     * of the harness uses (`fy runtime link claude --only skills`). Nothing else is imported, and it says what it left out.
+     */
+    only: z.literal('skills').optional(),
   }),
   z.strictObject({
     kind: z.literal('clone.import'),
