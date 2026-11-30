@@ -165,6 +165,8 @@ export interface ImportedSecret {
 export interface ImportNote {
   readonly harness: HarnessKind;
   readonly text: string;
+  /** A profile `--only skills` left as it is, and why: said even when there is nothing to add. */
+  readonly leftAlone?: true;
 }
 
 /** What one import made a component from, so Import again can tell whether its source changed. */

@@ -213,11 +213,6 @@ export interface FleetApplyPlan {
   readonly manifest: FleetManifest;
   readonly manifestPath: string;
   readonly operations: readonly FleetWriteOperation[];
-  /**
-   * Leave a manifest that already says what this one says (apart from the instant it was made) as it is, instead of
-   * rewriting it: for a change that moves no fleet detail, such as `--only skills`.
-   */
-  readonly keepManifestIfSame?: boolean;
   /** Filesystem-observed separately so dry-run can report exact moves and collision winners. */
   readonly sharedHistoryRequests?: readonly SharedHistoryRequest[];
 }

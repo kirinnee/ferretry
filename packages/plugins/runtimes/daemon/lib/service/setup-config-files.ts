@@ -1,6 +1,7 @@
 import { FleetCatalogRefusal, type ExecutorCaller } from './catalog-service.ts';
 import { configurationLanded } from './failed-apply.ts';
-import { ConfigWriteConflict, ConfigWriteInvalid } from './ports.ts';
+import type { FleetDocumentWrite } from '../provisioning.ts';
+import { ConfigWriteConflict, ConfigWriteInvalid, type RuntimeConfigWriter } from './ports.ts';
 import type { CloneConfigFiles } from './setup-service.ts';
 
 const errorMessage = (error: unknown): string =>
@@ -62,4 +63,48 @@ export async function writeConfigFiles<Write extends { readonly path: string }>(
     }
   }
   return held;
+}
+
+/**
+ * The configuration documents through the all-or-none config writer (read again afterwards, as every reader answers from the
+ * last load), then the import record, but only when its bytes differ from what is on disk (under the fleet apply claim).
+ */
+export async function writeConfigOnly(
+  deps: {
+    readonly catalog: { readonly configWriter: RuntimeConfigWriter; document(fresh?: boolean): Promise<unknown> };
+    readonly cloneBase: {
+      update(path: string, change: (current: string | undefined) => string | undefined): Promise<boolean>;
+    };
+  },
+  recordPath: string,
+  documents: readonly FleetDocumentWrite[],
+  caller: ExecutorCaller | undefined,
+): Promise<void> {
+  const configuration = documents.filter(document => document.path !== recordPath);
+  if (configuration.length > 0) {
+    caller?.live?.();
+    try {
+      await deps.catalog.configWriter.write(configuration);
+    } finally {
+      await deps.catalog.document(true).catch(() => undefined);
+    }
+  }
+  for (const document of documents.filter(item => item.path === recordPath)) {
+    caller?.live?.();
+    await deps.cloneBase.update(recordPath, current => (current === document.content ? undefined : document.content));
+  }
+}
+
+/**
+ * Why an import again has nothing to add. `--only skills` also says the profiles it left alone, and why, then that nothing
+ * else was imported; the plain words stay otherwise.
+ */
+export function nothingToAdd(
+  existing: unknown,
+  only: 'skills' | undefined,
+  notes: readonly { readonly text: string; readonly leftAlone?: true }[],
+): string {
+  const left = only === undefined ? [] : notes.filter(note => note.leftAlone === true).map(note => note.text);
+  if (existing === undefined) return 'Nothing was found to import.';
+  return left.length === 0 ? 'Nothing new to import.' : `${left.join(' ')} Nothing else was imported.`;
 }

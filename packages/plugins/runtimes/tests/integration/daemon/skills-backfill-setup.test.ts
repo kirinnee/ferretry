@@ -62,6 +62,7 @@ const SKILLS = [
   'triage',
 ];
 const SKILLS_LAYER = 'skills/claude-skills';
+const TAMPERED = '{"includeCoAuthoredBy":false,"tampered":true}\n';
 const SYNCED = 'Folder "synced" has no SKILL.md, so it is not a skill and was not imported.';
 
 /** The home-manager layout: real folders (with a SKILL.md, a `.git` above them) that `~/.claude/skills/<name>` links to. */
@@ -194,8 +195,16 @@ for (const variant of ['named', 'forgotten', 'legacy'] as const) {
     const handed: { file: string; text: string; files: readonly { path: string }[] }[] = [];
     const applied: FleetDocumentWrite[][] = [];
     const configWrites: FleetDocumentWrite[][] = [];
+    // Every configuration document the real writer is handed, recorded on the way (nothing is dropped).
+    const recordingWriter = {
+      write: async (documents: readonly FleetDocumentWrite[]) => {
+        configWrites.push([...documents]);
+        await writer.write(documents);
+      },
+    };
     const catalog = {
       ...unavailableCatalogDeps(() => 1_000, logins, fakeLoginChanges()),
+      configWriter: recordingWriter,
       kits: () => REAL_KITS,
       layout: {
         stateHome: world.home,
@@ -228,12 +237,7 @@ for (const variant of ['named', 'forgotten', 'legacy'] as const) {
             return await real.apply(plan, documents);
           },
         },
-        {
-          write: async documents => {
-            configWrites.push([...documents]);
-            await writer.write(documents);
-          },
-        },
+        recordingWriter,
         evaluator,
         configDirectory,
         world.disk,
@@ -273,6 +277,12 @@ for (const variant of ['named', 'forgotten', 'legacy'] as const) {
     expect(await new FleetCatalogService(catalog as never).publishFromFiles()).toBe('applied');
     applied.length = 0;
     configWrites.length = 0;
+    // A runtime home's published settings that no longer say what its profile would: a skills-only link must leave them alone.
+    const tampered = Object.keys(await files(join(world.fleet, 'homes'))).filter(path =>
+      path.endsWith('/settings.json'),
+    );
+    expect(tampered.length).toBeGreaterThan(0);
+    for (const path of tampered) await writeFile(path, TAMPERED);
     await mkdir(join(world.fleet, 'seed'), { recursive: true });
     await writeFile(join(world.fleet, 'seed/keep.txt'), 'untouched');
 
@@ -330,7 +340,9 @@ for (const variant of ['named', 'forgotten', 'legacy'] as const) {
       'config/profiles/claude-default.yaml',
       'config/profiles/ferretry-claude.yaml',
     ]);
-    expect((applied[0] ?? []).map(item => item.path.slice(world.home.length + 1))).toEqual(['fleet/setup/import.json']);
+    // No fleet plan at all: the record is replaced on its own (its bytes changed), and nothing is materialised.
+    expect(applied).toEqual([]);
+    for (const path of tampered) expect(afterFirst[path]).toBe(TAMPERED);
     for (const name of ['claude-default', 'ferretry-claude']) {
       const contents = (
         Bun.YAML.parse(afterFirst[at(`fy-home/config/profiles/${name}.yaml`)] ?? '') as { contents: string[] }

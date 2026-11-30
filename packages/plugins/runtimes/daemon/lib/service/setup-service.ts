@@ -87,7 +87,7 @@ import { notingLanded } from './apply-bracket.ts';
 import { type ApplyLedger, namingWhatLanded } from './apply-ledger.ts';
 import { configurationLanded, failedApplySentence, landedWithCommittedFleet } from './failed-apply.ts';
 import { importedPartLines, importSummary, type LeftOut, notImported, takeFolder } from './import-summary.ts';
-import { putConfigFile, writeConfigFiles } from './setup-config-files.ts';
+import { nothingToAdd, putConfigFile, writeConfigFiles, writeConfigOnly } from './setup-config-files.ts';
 import { reportLeft, writeVaultAndLogins } from './setup-vault-logins.ts';
 import {
   freeName,
@@ -226,6 +226,7 @@ export type SetupCatalogDeps = Pick<
   | 'machineName'
   | 'credentials'
   | 'provisioner'
+  | 'configWriter'
   | 'layout'
   | 'mint'
   | 'now'
@@ -358,6 +359,7 @@ interface Composed extends LoginEnvPlan {
   readonly configWrites?: readonly ConfigWrite[];
   /** The imported components another plugin owns, handed to their owners at the apply (`owner-hand-over.ts`). */
   readonly owners?: OwnedComponents;
+  readonly skillsOnly?: true;
 }
 
 // ── The service ──────────────────────────────────────────────────────────────────────────────────
@@ -643,7 +645,8 @@ export class FleetSetupService {
       caller,
       landed,
     );
-    await this.#applyModel(model, documents, landed, ledger, () => caller?.live?.());
+    if (composed.skillsOnly === true) await writeConfigOnly(this.deps, this.#recordPath(), documents, caller);
+    else await this.#applyModel(model, documents, landed, ledger, () => caller?.live?.());
     ledger.fleet();
     const envSentences = await importLoginEnvs(this.deps.loginEnvImport, composed, caller, ledger);
     const sentences = [
@@ -732,10 +735,7 @@ export class FleetSetupService {
       Object.keys(plan.runtimes).length +
       updates.length;
     if (adds === 0) {
-      throw new FleetCatalogRefusal(
-        'fleet_change_refused',
-        existing === undefined ? 'Nothing was found to import.' : 'Nothing new to import.',
-      );
+      throw new FleetCatalogRefusal('fleet_change_refused', nothingToAdd(existing, change.only, plan.notes));
     }
     let model: AccountModel;
     try {
@@ -822,6 +822,7 @@ export class FleetSetupService {
         [...handed.map(write => this.deps.digest(handedText(write))), ...loginEnv.digests],
       ),
       ...(owners === undefined ? {} : { owners }),
+      ...(change.only === undefined ? {} : { skillsOnly: true as const }),
       ...loginEnv.fields,
     };
   }
@@ -1344,7 +1345,6 @@ export class FleetSetupService {
     return record === undefined ? {} : { record };
   }
 
-  /** The configuration files, then the asset documents, then any document by absolute path — each with what it expects. */
   /**
    * Where a document an update removes lives, refused unless it is inside the asset tree and outside every
    * place a login keeps its sign-in: the credential store, the runtime homes and the harnesses' own homes.
@@ -1502,7 +1502,7 @@ export class FleetSetupService {
     }
     live?.(); // the model preparation above awaited: recheck the request right before the write
     try {
-      await catalog.provisioner.apply({ ...plan, keepManifestIfSame: true }, documents);
+      await catalog.provisioner.apply(plan, documents);
     } catch (error) {
       // A fleet that committed (its manifest is published) and only failed its history afterwards HAS landed, with
       // the configuration files the adapter wrote first: the ledger says so.

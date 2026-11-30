@@ -430,6 +430,7 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
         notes.push({
           harness,
           text: `Profile ${used} was left as it is: ${displayNameOf(runsOn(misfit[1]))} runtime ${misfit[0]} uses it too, and the skills layer would make it ${displayNameOf(harness)} only. Give ${misfit[0]} a profile of its own, or ${displayNameOf(harness)}'s runtimes one, then link again.`,
+          leftAlone: true,
         });
         continue;
       }
