@@ -1424,6 +1424,31 @@ A home the fleet places outside its own folder (an operator's own folder, a home
 | A file inside a skill folder | never followed (a link is listed as a link, unreadable) | never followed                                                                                                               | never followed                                              |
 | The three documents          | followed, read                                          | **followed**, read (a regular file, a second name only in a proven-immutable store, at most 16 MiB, parsing as the document) | refused in one sentence naming the link; to nothing: absent |
 
+**The first-run import** (Runtimes' scan of `~/.claude/skills`, a different reader) follows a skill link only to a directory
+with a regular root `SKILL.md`, inside a Nix store item or strictly inside the person's home. A linked skills collection is
+metadata-only: it can be listed, never read or copied wholesale, and each child must pass the skill check separately.
+The target may not be inside, equal to, or contain a private directory or any known harness home (including canonical
+configured homes supplied to the scanner). Each of those names is compared by its spelling AND by where it currently leads, so a
+private folder that is itself a link (`~/.ssh` to somewhere else) refuses the destination too; a name that leads nowhere keeps its
+spelling check, and both are re-run at apply. Private paths include SSH/GnuPG keys, keyrings, cloud and package-manager
+credentials, password stores and browser profiles; those names are also refused within a skill. Every descendant is
+judged before traversal or a byte read, during both scan and per-file import. Nix store directories must be world-readable
+and searchable, and files world-readable; these modes are checked again at apply. The kernel independently fences
+Ferretry's own folder, declared private identities, hard links and escapes from each scoped source root.
+
+The source recorded is the real folder; imports copy files, never bind to that host source. Refusals name why, and the
+setup header counts skills that did not sync. Per-file links are never copied: a skill consisting entirely of links is
+refused, and mixed real-file skills name the linked files left out in the scan and the setup import receipt. Every
+offered skill, including an ordinary directory, must hold a regular root `SKILL.md`; a linked or missing marker is refused.
+
+Known gaps: the kernel exposes the final real path, not intermediate symlink-hop names, and `harness-home` has no atomic
+descriptor binding between the canonical-directory check and later reads. Final-target checks and the regular marker
+reject credential directories even through an alias; the scoped kernel root refuses an ancestor replaced by a link
+before a read or copy (`link_escape`). These guards do not prove absence of a swap within one kernel call. Follow-ups:
+a kernel traversal policy that exposes every hop, and descriptor-bound canonical-directory reads/copies. No owner-uid
+check is claimed (`RootStat` has no uid). A harness home configured only through a shell variable, outside Ferretry's
+logins, is checked by default spelling only: the plugin has no daemon environment reader or login harness-home path.
+
 Against the readers of the same homes before, reader by reader:
 
 - **Skills list.** What `skills()` lists is a **superset** of the machine skill inventory of such a home in what it lists

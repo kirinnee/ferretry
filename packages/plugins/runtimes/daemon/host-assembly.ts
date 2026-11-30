@@ -46,6 +46,7 @@ import type { RuntimeLaunchFactsSource } from './lib/launch-gate.ts';
 import type { AdapterHost } from './adapters/ports.ts';
 import { refuseBeforeWriting, runtimesConfigFiles } from './adapters/runtimes-config-files.ts';
 import { fleetMounts, harnessMounts, rootHostFiles } from './adapters/root-host-files.ts';
+import { SkillLinks } from './adapters/skill-link.ts';
 import { loginsLaunchStores, loginsModelCatalogs } from './adapters/model-sources.ts';
 import { fileFleetSetupDeps } from './adapters/setup-files.ts';
 import { unavailableSharedHistory } from './adapters/shared-history-unavailable.ts';
@@ -324,16 +325,18 @@ export function fleetHost(
   const fleet = kernel.roots.root('fleet');
   const directory = fleetDirectory(fleet);
   const userHome = kernel.paths.home();
+  const skillLinks = new SkillLinks(kernel.roots, { userHome, harnessHomes: harnessHomesOf(userHome) });
+  const followed = skillLinks.mounts();
   const disk = new FleetDisk({
     fleet,
     directory,
-    sources: sourceMounts(kernel.roots, directory, harnessHomesOf(userHome)),
+    sources: sourceMounts(kernel.roots, directory, harnessHomesOf(userHome), followed),
     credentials: credentialMounts(kernel.roots, directory),
   });
   const files = rootHostFiles(
     (
       (fleetOnly, homes) => (path: string) =>
-        fleetOnly(path) ?? homes(path)
+        fleetOnly(path) ?? homes(path) ?? followed(path)
     )(
       fleetMounts(kernel.roots, fleet, directory),
       harnessMounts(kernel.roots, harnessHomesOf(userHome), `${userHome}/.claude.json`),
@@ -352,6 +355,7 @@ export function fleetHost(
       // one looked up ahead of the read (`CommandCache`), and a command never looked up is not found.
       commands,
       disk,
+      skillLinks,
       now: () => kernel.clock.nowMs(),
       claimFor: manifestPath => applyClaimFor(disk, manifestPath, { now: () => kernel.clock.nowMs(), sleep }),
     },

@@ -7,6 +7,19 @@ import { type AccountCommandDeps, AccountCommandError, type AccountWriteOptions 
 import { harnessName } from '../../../contract/harness-words.ts';
 import { indent, listOrNone, unavailable } from '../fleet/account-render.ts';
 
+/** The scan's own sentences for a skill (or the skills folder) it refused: the scan words them, the header counts them. */
+const SKILL_REFUSAL = /^(Skill "|Your skills folder )/u;
+
+/** How many skills synced and how many did not, so the header never reads as "synced" for a folder that was refused. */
+function skillsLine(scan: HarnessScan): string {
+  const refused = scan.problems.filter(problem => SKILL_REFUSAL.test(problem)).length;
+  if (refused === 0)
+    return scan.skills.length === 0 ? 'none' : `${String(scan.skills.length)} synced (${scan.skills.join(', ')})`;
+  const synced =
+    scan.skills.length === 0 ? 'none synced' : `${String(scan.skills.length)} synced (${scan.skills.join(', ')})`;
+  return `${synced}; ${String(refused)} not synced (see the Problem lines below)`;
+}
+
 /** What the first run found for one tool, before anybody chooses. Names only, never a value. */
 export function renderHarnessScan(scan: HarnessScan): string {
   const account = scan.account;
@@ -23,7 +36,7 @@ export function renderHarnessScan(scan: HarnessScan): string {
         ? []
         : [`Settings: ${scan.settings.source} (${scan.settings.count} setting(s), ${scan.settings.hooks} hook(s))`]),
       `MCP servers: ${listOrNone(scan.mcpServers)}`,
-      `Skills: ${listOrNone(scan.skills)}`,
+      `Skills: ${skillsLine(scan)}`,
       ...(scan.secretKeys.length === 0
         ? []
         : [`Moved to the secret store, never copied as text: ${scan.secretKeys.join(', ')}`]),

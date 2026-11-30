@@ -38,9 +38,10 @@ import {
   scannedMcpServers,
 } from '../lib/account/import.ts';
 import { ownedSkillEntriesOf } from '../lib/assets.ts';
-import { harnessKeyOfKind, supportedKinds, UnsupportedHarnessError } from '../lib/harness-kind.ts';
+import { harnessKeyOfKind, hostFolderOf, supportedKinds, UnsupportedHarnessError } from '../lib/harness-kind.ts';
 import type { HarnessKind } from '../lib/manifest.ts';
 import type { HostEntry, HostFiles } from './ports.ts';
+import type { SkillFollowOptions, SkillLink } from './skill-link.ts';
 
 /** Resolving a bare command name on this machine's `PATH`. The daemon's one harness locator. */
 interface HostCommandResolver {
@@ -63,6 +64,11 @@ export interface HostHarnessScanDeps {
   readonly maxDocumentBytes: number;
   /** Limit for skill hashing once checked host traversal is available. */
   readonly maxSkillFiles?: number;
+  /**
+   * Follows a skill (or skills folder) that is a link, only where a real folder there would have been read; `files`
+   * serves the real folder it approves. Without it a link is refused, as it always was.
+   */
+  readonly followSkillLink?: (path: string, context?: SkillFollowOptions) => Promise<SkillLink>;
 }
 
 const LINK_REFUSED = 'symbolic links are not readable setup paths';
@@ -83,6 +89,7 @@ export class HostHarnessScanner {
   readonly #maxSkillFiles: number;
   /** Each skill folder's last digest, held with the listing marks it was taken under (see {@link #digest}). */
   readonly #digests = new Map<string, { readonly fingerprint: string; readonly digest: Promise<string> }>();
+  #harnessHomes: readonly string[] = [];
 
   constructor(private readonly deps: HostHarnessScanDeps) {
     this.#maxSkillFiles = deps.maxSkillFiles ?? DEFAULT_MAX_SKILL_FILES;
@@ -95,6 +102,10 @@ export class HostHarnessScanner {
       const kit = kits?.get(harness);
       if (kit?.scanHost === undefined) throw new UnsupportedHarnessError(harness);
       return { harness, kit, scanHost: kit.scanHost.bind(kit) };
+    });
+    this.#harnessHomes = ready.map(({ harness, kit }) => {
+      const configured = kit.homeEnv === undefined ? undefined : this.deps.environment?.[kit.homeEnv]?.trim();
+      return configured || join(this.deps.userHome, hostFolderOf(harness));
     });
     return await Promise.all(
       ready.map(
@@ -286,17 +297,18 @@ export class HostHarnessScanner {
     directory: string,
   ): Promise<{ found: HostSkill[]; problems: string[] }> {
     try {
-      const info = await this.#inspect(home, directory);
+      const top = await this.#reach(home, directory, true);
       // A file where the folder would be is no skills, as it always was.
-      if (info?.kind !== 'directory') return { found: [], problems: [] };
+      if (top.info?.kind !== 'directory') return { found: [], problems: [] };
       const found: HostSkill[] = [];
       const problems: string[] = [];
-      for (const item of [...((await this.deps.files.list(directory)) ?? [])].toSorted()) {
+      for (const item of [...((await this.deps.files.list(top.path)) ?? [])].toSorted()) {
         if (item.startsWith('.') || owned.includes(item)) continue;
-        const source = join(directory, item);
         try {
-          if ((await this.#inspect(home, source))?.kind !== 'directory') continue;
-          const digest = await this.#digest(home, source);
+          const skill = await this.#reach(top.home, join(top.path, item), false, top.path !== directory);
+          if (skill.info?.kind !== 'directory') continue;
+          const source = skill.path;
+          const digest = await this.#digest(skill.home, source, item, problems);
           if (digest === undefined) {
             problems.push(
               `Skill "${item}" has more than ${String(this.#maxSkillFiles)} files, so it was not imported.`,
@@ -305,12 +317,35 @@ export class HostHarnessScanner {
           }
           found.push({ item, source, digest });
         } catch (error) {
+          const source = join(top.path, item);
           problems.push(`Skill "${item}" at ${source} could not be read (${errorText(error)}).`);
         }
       }
       return { found, problems };
     } catch (error) {
       return { found: [], problems: [`Your skills folder ${directory} could not be read (${errorText(error)}).`] };
+    }
+  }
+
+  /**
+   * What is at `path` in `home`: itself, or, when it is a link, the real folder it leads to if that may be followed
+   * (see `skill-link.ts`). A followed folder is its own home from then on, so everything below it is judged as a real
+   * folder's contents are; a link that may not be followed throws the one-sentence reason.
+   */
+  async #reach(
+    home: string,
+    path: string,
+    collection = false,
+    followedCollection = false,
+  ): Promise<{ readonly path: string; readonly home: string; readonly info: HostEntry | undefined }> {
+    try {
+      if (followedCollection) throw new Error(LINK_REFUSED);
+      return { path, home, info: await this.#inspect(home, path) };
+    } catch (error) {
+      if (this.deps.followSkillLink === undefined || errorText(error) !== LINK_REFUSED) throw error;
+      const followed = await this.deps.followSkillLink(path, { collection, harnessHomes: this.#harnessHomes });
+      if (!followed.ok) throw new Error(`a link: ${followed.reason}`);
+      return { path: followed.real, home: followed.real, info: await this.#inspect(followed.real, followed.real) };
     }
   }
 
@@ -330,7 +365,7 @@ export class HostHarnessScanner {
    * time to the millisecond is not seen until anything else in the folder changes. A host whose listing has no times
    * holds nothing and hashes every time.
    */
-  async #digest(home: string, root: string): Promise<string | undefined> {
+  async #digest(home: string, root: string, item: string, problems: string[]): Promise<string | undefined> {
     const all: { path: string; kind: HostEntry['kind']; mark: string | undefined }[] = [];
     const pending = [root];
     for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
@@ -341,6 +376,13 @@ export class HostHarnessScanner {
         if (all.length > this.#maxSkillFiles) return undefined;
       }
     }
+    if (all.find(file => file.path === join(root, 'SKILL.md'))?.kind !== 'file') {
+      const onlyLinks = all.length > 0 && all.every(file => file.kind === 'link');
+      throw new Error(
+        `${onlyLinks ? 'it is made only of links and ' : 'it '}does not hold a regular SKILL.md file at its root`,
+      );
+    }
+    this.#linkedFiles(item, all, problems);
     const sorted = all.toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     // What the listing says of every file: the same marks mean the same bytes were hashed last time (see the class note).
     const marks = sorted.map(file =>
@@ -357,6 +399,23 @@ export class HostHarnessScanner {
       if (this.#digests.get(root)?.digest === digest) this.#digests.delete(root);
     });
     return await digest;
+  }
+
+  /**
+   * Files that are links are never read or copied (a link in a copied folder is not followed). A skill made only of them
+   * (home-manager's per-file layout) would be found and imported EMPTY, so it is refused; one with real files is imported
+   * and the ones left out are named.
+   */
+  #linkedFiles(item: string, all: readonly { path: string; kind: HostEntry['kind'] }[], problems: string[]): void {
+    const links = all.filter(file => file.kind === 'link' && !isSignInName(basename(file.path)));
+    if (links.length === 0) return;
+    const names = links
+      .slice(0, 3)
+      .map(file => basename(file.path))
+      .join(', ');
+    const sentence = `${String(links.length)} linked file(s) (${names}${links.length > 3 ? ', …' : ''}), which Ferretry does not copy`;
+    if (all.every(file => file.kind === 'link')) throw new Error(`it is made only of links: ${sentence}`);
+    problems.push(`A link inside the skill "${item}" was left out: ${sentence}.`);
   }
 
   /** The digest itself: each file's relative path and bytes in sorted order, a few reads at a time. */

@@ -8,7 +8,7 @@
  * that replaced the raw-path reads, so it must not be a way back to them.
  */
 import { isAbsolute, join, relative, sep } from 'node:path';
-import type { RootFileHandle, RootHandle, RootLstat, RootStat, RootsPort } from '@ferretry/kernel/contract';
+import type { FencedPath, RootFileHandle, RootHandle, RootLstat, RootStat, RootsPort } from '@ferretry/kernel/contract';
 import type { HostEntry, HostFiles } from './ports.ts';
 
 /** What serves one absolute path: a root and the path inside it, or the one file a `harnessFile` handle names. */
@@ -17,6 +17,10 @@ type Mounted =
       readonly kind: 'root';
       readonly root: RootHandle;
       readonly inside: string;
+      /** Rejudge a followed skill's path before traversal or a byte read (also used by the per-file copy). */
+      readonly check?: (inside: string) => Promise<void>;
+      /** A linked skills COLLECTION may be listed, but is never itself a source of bytes or a copy. */
+      readonly browseOnly?: true;
       /** A folder the root cannot reach because a folder above it is not there is ABSENT (the fleet folder starts empty). */
       readonly absentWhenFolderMissing?: true;
     }
@@ -54,6 +58,10 @@ async function orAbsent<T>(target: Mounted, look: () => Promise<T | undefined>):
   }
 }
 
+/** What is at `at` in a root: a root's own base has no leaf to `lstat` (the kernel checked every hop to it), so it is `stat`ed. */
+const lookAt = async (target: Extract<Mounted, { kind: 'root' }>, at: FencedPath) =>
+  target.inside === '' ? await target.root.stat(at) : await target.root.lstat(at);
+
 export function rootHostFiles(mounts: HostMounts): HostFiles {
   const resolveIn = (root: RootHandle, inside: string, shown: string) => {
     const spelled = inside === '' ? '.' : inside;
@@ -71,6 +79,8 @@ export function rootHostFiles(mounts: HostMounts): HostFiles {
       const target = mount(path);
       if (target.kind === 'file')
         return await target.file.stat().then(s => (s === undefined ? undefined : target.file.readText()));
+      if (target.browseOnly) throw refused(path);
+      await target.check?.(target.inside);
       const at = resolveIn(target.root, target.inside, path);
       return await orAbsent(target, async () =>
         (await target.root.lstat(at)) === undefined ? undefined : await target.root.readText(at),
@@ -80,6 +90,8 @@ export function rootHostFiles(mounts: HostMounts): HostFiles {
       const target = mount(path);
       if (target.kind === 'file')
         return await target.file.stat().then(s => (s === undefined ? undefined : target.file.readBytes(limit)));
+      if (target.browseOnly) throw refused(path);
+      await target.check?.(target.inside);
       const at = resolveIn(target.root, target.inside, path);
       return await orAbsent(target, async () =>
         (await target.root.lstat(at)) === undefined ? undefined : await target.root.readBytes(at, limit),
@@ -87,6 +99,7 @@ export function rootHostFiles(mounts: HostMounts): HostFiles {
     },
     stat: async path => {
       const target = mount(path);
+      if (target.kind === 'root') await target.check?.(target.inside);
       const found =
         target.kind === 'file'
           ? await target.file.stat()
@@ -105,29 +118,37 @@ export function rootHostFiles(mounts: HostMounts): HostFiles {
                 ? await target.root.stat(resolveIn(target.root, target.inside, path))
                 : await target.root.lstat(resolveIn(target.root, target.inside, path)),
             );
+      // A link leaf is metadata only: setup names and skips it without resolving its target. The kernel still checks
+      // the parent walk; traversal and every byte read retain the followed skill's canonical-path guard.
+      if (target.kind === 'root' && found?.kind !== 'symlink') await target.check?.(target.inside);
       return found === undefined ? undefined : entryOf(found);
     },
     list: async path => {
       const target = mount(path);
       if (target.kind === 'file') throw new Error(`${path} is one file; its folder is not listable`);
+      await target.check?.(target.inside);
       const at = resolveIn(target.root, target.inside, path);
       return await orAbsent(target, async () =>
-        (await target.root.lstat(at)) === undefined ? undefined : await target.root.list(at),
+        (await lookAt(target, at)) === undefined ? undefined : await target.root.list(at),
       );
     },
     entries: async path => {
       const target = mount(path);
       if (target.kind === 'file') throw new Error(`${path} is one file; its folder is not listable`);
+      await target.check?.(target.inside);
       const at = resolveIn(target.root, target.inside, path);
-      return await orAbsent(target, async () =>
-        (await target.root.lstat(at)) === undefined
-          ? undefined
-          : (await target.root.entries(at)).map(entry => ({
-              name: entry.name,
-              ...entryOf(entry),
-              modified: String(entry.modified),
-            })),
-      );
+      return await orAbsent(target, async () => {
+        if ((await lookAt(target, at)) === undefined) return undefined;
+        const entries = await target.root.entries(at);
+        for (const entry of entries) {
+          if (entry.kind !== 'symlink') await target.check?.(join(target.inside, entry.name));
+        }
+        return entries.map(entry => ({
+          name: entry.name,
+          ...entryOf(entry),
+          modified: String(entry.modified),
+        }));
+      });
     },
   };
 }

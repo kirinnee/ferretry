@@ -10,6 +10,7 @@ import type { StoodInLogin } from '../lib/account/runtimes-model.ts';
 import type { RuntimeRename } from '../lib/service/foreign.ts';
 import type { DisplacedState, FleetApplyPlan, FleetApplyPreview, UnrestoredPath } from '../lib/provisioning.ts';
 import type { FleetDisk } from './fleet-disk.ts';
+import type { SkillLinks } from './skill-link.ts';
 
 // ─── host files (read side) ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -219,6 +220,8 @@ export interface AdapterHost {
   readonly commands: CommandLocator;
   /** The provisioner's disk: the fleet root and the folders a component may come from. */
   readonly disk: FleetDisk;
+  /** Follows a skill link the first-run scan meets, and serves what it leads to through `files` and `disk`. */
+  readonly skillLinks?: Pick<SkillLinks, 'follow'>;
   /** Milliseconds since the epoch, from the kernel's clock. */
   readonly now: () => number;
   /** The apply claim for the fleet whose manifest is at the path (one claim per fleet, however many provisioners). */

@@ -67,6 +67,7 @@
     "packages/plugins/runtimes/daemon/adapters/fleet-home-reader.ts",
     "packages/plugins/runtimes/daemon/adapters/following-handle.ts",
     "packages/plugins/runtimes/daemon/adapters/root-host-files.ts",
+    "packages/plugins/runtimes/daemon/adapters/skill-link.ts",
     "packages/plugins/runtimes/daemon/host-assembly.ts"
   ],
   "handleReceivers": [
@@ -77,6 +78,7 @@
     "packages/plugins/runtimes/daemon/adapters/fleet-home-reader.ts",
     "packages/plugins/runtimes/daemon/adapters/following-handle.ts",
     "packages/plugins/runtimes/daemon/adapters/root-host-files.ts",
+    "packages/plugins/runtimes/daemon/adapters/skill-link.ts",
     "packages/plugins/runtimes/daemon/host-assembly.ts"
   ],
   "diskOperations": ["copyInto", "linkTo"],

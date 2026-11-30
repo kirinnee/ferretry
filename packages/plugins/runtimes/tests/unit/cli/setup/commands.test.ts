@@ -39,7 +39,7 @@ describe('renderHarnessScan', () => {
       .and.match(/4 setting\(s\), 1 hook\(s\)/);
     should(text)
       .match(/MCP servers: github/)
-      .and.match(/Skills: pr-review/);
+      .and.match(/Skills: 1 synced \(pr-review\)/);
     should(text).match(/never copied as text: env\.ANTHROPIC_API_KEY/);
     should(text)
       .match(/Command not found on this machine: uvx/)
@@ -48,6 +48,24 @@ describe('renderHarnessScan', () => {
     should(renderHarnessScan(scan().harnesses[1] as never))
       .match(/Your login: not signed in/)
       .and.not.match(/Instructions|Settings:/);
+  });
+});
+
+describe('renderHarnessScan skills line', () => {
+  const base = scan().harnesses[0] as never as Parameters<typeof renderHarnessScan>[0];
+  const refusal = (item: string) =>
+    `Skill "${item}" at /home/x/.claude/skills/${item} could not be read (a link: it leads to nothing).`;
+
+  it('should count the skills that were refused, never read as "synced" alone', () => {
+    const text = renderHarnessScan({ ...base, skills: ['plain'], problems: [refusal('a'), refusal('b')] });
+    should(text).match(/Skills: 1 synced \(plain\); 2 not synced \(see the Problem lines below\)/);
+  });
+
+  it('should say none synced when every skill was refused, and just none when there are none', () => {
+    should(renderHarnessScan({ ...base, skills: [], problems: [refusal('a')] })).match(
+      /Skills: none synced; 1 not synced/,
+    );
+    should(renderHarnessScan({ ...base, skills: [], problems: [] })).match(/Skills: none$/mu);
   });
 });
 
