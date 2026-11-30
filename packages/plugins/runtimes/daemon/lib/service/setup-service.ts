@@ -358,8 +358,6 @@ interface Composed extends LoginEnvPlan {
   readonly configWrites?: readonly ConfigWrite[];
   /** The imported components another plugin owns, handed to their owners at the apply (`owner-hand-over.ts`). */
   readonly owners?: OwnedComponents;
-  /** `--only skills`: no fleet detail moves, so a published manifest that already says the same is left as it is. */
-  readonly skillsOnly?: boolean;
 }
 
 // ── The service ──────────────────────────────────────────────────────────────────────────────────
@@ -645,7 +643,7 @@ export class FleetSetupService {
       caller,
       landed,
     );
-    await this.#applyModel(model, documents, landed, ledger, () => caller?.live?.(), composed.skillsOnly === true);
+    await this.#applyModel(model, documents, landed, ledger, () => caller?.live?.());
     ledger.fleet();
     const envSentences = await importLoginEnvs(this.deps.loginEnvImport, composed, caller, ledger);
     const sentences = [
@@ -670,9 +668,6 @@ export class FleetSetupService {
     const reading = await this.#read();
     const existing = reading.format === 'none' ? undefined : reading.model;
     const refuse = (sentence: string) => new FleetCatalogRefusal('fleet_change_refused', sentence);
-    if (change.only !== undefined && existing === undefined) {
-      throw refuse('--only skills adds skills to a machine that is already set up, and this one is not set up yet');
-    }
     const scans = await this.#scans(refuse);
     const installed = scans.filter(scan => scan.command !== undefined).map(scan => scan.harness);
     let existingSecrets: readonly string[];
@@ -827,7 +822,6 @@ export class FleetSetupService {
         [...handed.map(write => this.deps.digest(handedText(write))), ...loginEnv.digests],
       ),
       ...(owners === undefined ? {} : { owners }),
-      ...(change.only === undefined ? {} : { skillsOnly: true }),
       ...loginEnv.fields,
     };
   }
@@ -1479,7 +1473,6 @@ export class FleetSetupService {
     landed: string[],
     ledger: ApplyLedger,
     live?: () => void,
-    keepManifestIfSame = false,
   ): Promise<void> {
     const { catalog } = this.deps;
     let plan: FleetModelApplyPlan;
@@ -1509,7 +1502,7 @@ export class FleetSetupService {
     }
     live?.(); // the model preparation above awaited: recheck the request right before the write
     try {
-      await catalog.provisioner.apply(keepManifestIfSame ? { ...plan, keepManifestIfSame } : plan, documents);
+      await catalog.provisioner.apply({ ...plan, keepManifestIfSame: true }, documents);
     } catch (error) {
       // A fleet that committed (its manifest is published) and only failed its history afterwards HAS landed, with
       // the configuration files the adapter wrote first: the ledger says so.

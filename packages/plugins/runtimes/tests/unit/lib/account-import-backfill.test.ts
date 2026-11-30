@@ -1,7 +1,12 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { type HostDocumentRead, type HostHarnessScan } from '../../../daemon/lib/account/import.ts';
-import { mergeImport, mergeImportRecord, planImport } from '../../../daemon/lib/account/import-plan.ts';
+import {
+  mergeImport,
+  mergeImportRecord,
+  planImport,
+  planImportRefusing,
+} from '../../../daemon/lib/account/import-plan.ts';
 import { REAL_KITS } from '../../support/real-kits.ts';
 import type { AccountModel } from '../../../daemon/lib/account/schema.ts';
 
@@ -121,6 +126,12 @@ describe('planImport — a repeat import on a machine that already has runtimes 
       });
     });
   }
+
+  it('should refuse --only skills for ANY caller on a machine that is not set up yet', () => {
+    should(() =>
+      planImportRefusing(sentence => new Error(sentence), [host(NAMES)], { kits: KITS, digest, only: 'skills' }),
+    ).throw(/already set up/);
+  });
 
   it('should still add a second runtime when the person asked for one', () => {
     const { existing, record } = setUp(true);

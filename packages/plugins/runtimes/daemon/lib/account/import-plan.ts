@@ -173,6 +173,10 @@ export function planImportRefusing(
   scans: readonly HostHarnessScan[],
   options: ImportOptions,
 ): ImportPlan {
+  // Held for every caller of the route, not only the command line: `only` adds to a machine that is already set up.
+  if (options.only !== undefined && options.existing === undefined) {
+    throw refuse(`--only ${options.only} adds to a machine that is already set up, and this one is not set up yet.`);
+  }
   try {
     return planImport(scans, options);
   } catch (error) {
