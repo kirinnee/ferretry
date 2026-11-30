@@ -23,13 +23,13 @@ import {
   type ProfileLayerName,
   type ProfileLayerOutcome,
   type ProfileSummary,
+  type RuntimeFile,
   type RuntimeId,
   type RuntimeLayers,
   type RuntimeLayersApi,
   type StackFailure,
   expandStack,
 } from '../../../contract/index.ts';
-import type { EffectiveStacks } from './effective-stacks.ts';
 import { configFileWriteRefusal } from './ports.ts';
 
 /** A profile stack that cannot be resolved: the sentence says which profile and why. */
@@ -42,12 +42,14 @@ class ProfileLayersRefused extends Error {
 
 export interface ProfileLayerDeps {
   /**
-   * The runtimes and profiles IN EFFECT: the account model `runtime show` reads, with the runtimes derived from logins, each
-   * pinned to its model's generated profile, and the built-in profiles. It is read from the last load, never from the
-   * logins (no credential status is read); `fresh` loads the directory first and is asked only for a runtime the last
-   * load does not know.
+   * The runtimes and profiles a start resolves: the files, with the runtimes derived from logins (each on the profile its
+   * pin selects) and the generated profiles beside them, as the roster shows them. Read from the files and from the last
+   * derivation a start or a list made: never from the logins, so a layer read reads no credential.
    */
-  effective(runtime: string, fresh: boolean): Promise<EffectiveStacks>;
+  effective(): {
+    readonly runtimes: ReadonlyMap<string, RuntimeFile>;
+    readonly profiles: ReadonlyMap<string, ProfileFile>;
+  };
   /** `config/profiles/*.yaml`, parsed, live. */
   profiles(): ReadonlyMap<string, ProfileFile>;
   /** The etag of one profile file as it is on disk right now (`'absent'` when there is none). Rejects when unreadable. */
@@ -91,7 +93,7 @@ function stackRefusal(failure: Exclude<StackFailure<never>, { readonly kind: 'la
  * once however many profiles reach it, so a lattice of diamonds costs one expansion per profile, not one per path.
  */
 function resolveProfileStack(
-  layersOf: EffectiveStacks['layersOf'],
+  profiles: ReadonlyMap<string, ProfileFile>,
   start: string,
 ):
   | {
@@ -103,7 +105,7 @@ function resolveProfileStack(
     }
   | { readonly ok: false; readonly sentence: string } {
   const stack = expandStack<string>(
-    layersOf,
+    name => profiles.get(name)?.contents,
     text =>
       text.startsWith(`${PROFILE_LAYER_PREFIX}/`)
         ? { kind: 'base', name: text.slice(PROFILE_LAYER_PREFIX.length + 1) }
@@ -290,19 +292,15 @@ export function createProfileLayers(deps: ProfileLayerDeps): RuntimeLayersApi {
     },
 
     layers: async (runtime: RuntimeId): Promise<RuntimeLayers | undefined> => {
-      let effective = await deps.effective(runtime, false);
-      let profile = effective.profileOf(runtime);
-      if (profile === undefined) {
-        // A runtime the last load does not know (a login signed in since): one load, then it is known or it is not a runtime.
-        effective = await deps.effective(runtime, true);
-        profile = effective.profileOf(runtime);
-      }
-      if (profile === undefined) return undefined;
-      const stack = resolveProfileStack(effective.layersOf, profile);
+      const { runtimes, profiles } = deps.effective();
+      const file = runtimes.get(runtime);
+      if (file === undefined) return undefined;
+      // Only this runtime's own stack is expanded: a broken profile nobody uses cannot refuse it.
+      const stack = resolveProfileStack(profiles, file.profile);
       if (!stack.ok) throw new ProfileLayersRefused(`${runtime}: ${stack.sentence}`);
       return {
         runtime: RuntimeIdSchema.parse(runtime),
-        profile,
+        profile: file.profile,
         mcp: stack.mcp,
         skills: stack.skills,
         settings: stack.settings,

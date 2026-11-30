@@ -3,18 +3,9 @@ import { ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/te
 import type { ConfigCollectionDef, ConfigWriteAllDocument, KernelPorts } from '@ferretry/kernel/contract';
 import { testHost } from '@ferretry/kernel/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
-import type { LoginView } from '@ferretry/plugin-logins/contract';
-import {
-  fakeLoginChanges,
-  fakeLoginEnvImport,
-  fakeLogins,
-  sampleLogin,
-} from '@ferretry/plugin-logins/contract/testing';
-import { PROFILE_ITEMS, RUNTIME_ITEMS, RuntimesPort, type RuntimesApi } from '../../contract/index.ts';
-import type { ProfileFile, RuntimeFile } from '../../contract/index.ts';
-import { deriveRuntimes, withDerived } from '../../daemon/lib/account/derived-runtimes.ts';
-import type { StarterModels } from '../../daemon/lib/models/catalog.ts';
-import type { EffectiveStacks } from '../../daemon/lib/service/effective-stacks.ts';
+import type { LoginView, ModelCatalogSourcesView } from '@ferretry/plugin-logins/contract';
+import { fakeLoginChanges, fakeLoginEnvImport, fakeLogins } from '@ferretry/plugin-logins/contract/testing';
+import { PROFILE_ITEMS, RUNTIMES_PINS, RuntimesPort, type RuntimesApi } from '../../contract/index.ts';
 import { type RuntimesAssembly, runtimesDaemon, unavailableAssembly } from '../../daemon/index.ts';
 
 // The `runtimes` port on the kernel's testing host, and the lattice of shared bases: shared by the profile-layers tests
@@ -49,6 +40,8 @@ export interface World {
   readonly values: (def: ConfigCollectionDef<unknown>) => string;
   /** The catalogue's one-at-a-time section, the one every apply runs in (the very one `changeProfileLayers` must use). */
   readonly section: <T>(act: () => Promise<T>) => Promise<T>;
+  /** The name of every call made on the Logins port so far, in order: the spy of what a read asks Logins. */
+  readonly loginCalls: string[];
 }
 
 export interface WorldOptions {
@@ -56,60 +49,35 @@ export interface WorldOptions {
   readonly etag?: boolean;
   /** Runs right AFTER a profile's etag was read and BEFORE anything is written: a concurrent edit lands here. */
   readonly afterEtag?: (profile: string, kernel: KernelPorts) => Promise<void>;
-  /** The logins Logins lists (default: the one ready host login `claude-you` the files' runtimes run on). */
+  /** The logins Logins lists (default none). */
   readonly logins?: readonly LoginView[];
-  /** The model each (login, harness) was pinned to, by `pinKey`, and the harness starters: what the assembler derives profiles from. */
-  readonly pins?: ReadonlyMap<string, string>;
-  readonly starters?: StarterModels;
-  /** Counts the reads of the effective runtimes and profiles, by `fresh`. */
-  readonly onEffective?: (fresh: boolean) => void;
-}
-
-/**
- * The effective runtimes and profiles the way the account assembler derives them (`deriveRuntimes` over the files, the
- * logins, the pins and the starters): the catalogue's `effectiveStacks`, which the unavailable assembly cannot answer.
- */
-function effectiveOf(kernel: KernelPorts, logins: readonly LoginView[], options: WorldOptions): EffectiveStacks {
-  const runtimes = kernel.config.collection(RUNTIME_ITEMS as unknown as ConfigCollectionDef<RuntimeFile>);
-  const profiles = kernel.config.collection(PROFILE_ITEMS as unknown as ConfigCollectionDef<ProfileFile>);
-  const derived = deriveRuntimes({
-    runtimes,
-    profiles,
-    modelSets: new Map(),
-    logins: [...logins],
-    ...(options.pins === undefined ? {} : { pins: options.pins }),
-    ...(options.starters === undefined ? {} : { starters: options.starters }),
-  });
-  const runtimeFiles = withDerived(runtimes, derived.runtimes);
-  const profileFiles = withDerived(profiles, derived.profiles);
-  return {
-    profileOf: runtime => runtimeFiles.get(runtime)?.profile,
-    layersOf: profile => profileFiles.get(profile)?.contents,
-  };
+  /** The catalogs Logins states, whose defaults are the harness starters (default none). */
+  readonly sources?: ModelCatalogSourcesView;
+  /** The models the derived runtimes were pinned to, by `<harness>:<login>` (default none). */
+  readonly pins?: Readonly<Record<string, string>>;
 }
 
 export async function world(files: Record<string, unknown> = FILES, options: WorldOptions = {}): Promise<World> {
   const seen: { kernel?: KernelPorts; section?: World['section'] } = {};
+  const loginCalls: string[] = [];
+  const fake = fakeLogins(options.logins ?? []);
+  if (options.sources !== undefined) fake.setModelSources(options.sources);
+  const logins = new Proxy(fake, {
+    get(target, property, receiver) {
+      const value: unknown = Reflect.get(target, property, receiver);
+      if (typeof value !== 'function' || typeof property !== 'string') return value;
+      return (...args: unknown[]) => {
+        loginCalls.push(property);
+        return (value as (...a: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  });
   const host = await testHost({
     plugins: [
       runtimesDaemon(ctx => {
         seen.kernel = ctx.kernel;
-        const base: RuntimesAssembly = unavailableAssembly(ctx);
-        seen.section = async act => await base.catalog.serialise(act);
-        const assembly: RuntimesAssembly = {
-          ...base,
-          catalog: new Proxy(base.catalog, {
-            get(target, property) {
-              if (property === 'effectiveStacks')
-                return async (fresh = false) => {
-                  options.onEffective?.(fresh);
-                  return effectiveOf(ctx.kernel, options.logins ?? [sampleLogin('claude-you')], options);
-                };
-              const value: unknown = Reflect.get(target, property, target);
-              return typeof value === 'function' ? value.bind(target) : value;
-            },
-          }),
-        };
+        const assembly: RuntimesAssembly = unavailableAssembly(ctx);
+        seen.section = async act => await assembly.catalog.serialise(act);
         // The testing host's own etag of a stored profile: its value's JSON, as its writes answer it.
         return options.etag === false
           ? assembly
@@ -129,8 +97,7 @@ export async function world(files: Record<string, unknown> = FILES, options: Wor
     ] as never,
     fakes: {
       ferrets: new FakeFerrets(),
-      // The login every runtime of the files runs on: a runtime resolves (and so has layers) only on a login it can read.
-      logins: fakeLogins(options.logins ?? [sampleLogin('claude-you')]),
+      logins,
       loginChanges: fakeLoginChanges(),
       loginEnvImport: fakeLoginEnvImport(),
       vault: new FakeVault(),
@@ -139,6 +106,8 @@ export async function world(files: Record<string, unknown> = FILES, options: Wor
     config: files,
   });
   stoppers.push(async () => await host.stop());
+  if (options.pins !== undefined)
+    host.state('runtimes').plant(RUNTIMES_PINS, JSON.stringify({ format: 1, models: options.pins }));
   const kernel = seen.kernel as KernelPorts;
   const writes: (readonly ConfigWriteAllDocument[])[] = [];
   const real = kernel.config.writeAll.bind(kernel.config);
@@ -149,6 +118,7 @@ export async function world(files: Record<string, unknown> = FILES, options: Wor
   return {
     kernel,
     port: host.provided(RuntimesPort),
+    loginCalls,
     section: act => (seen.section as World['section'])(act),
     writes,
     values: def => JSON.stringify([...kernel.config.collection(def).entries()]),

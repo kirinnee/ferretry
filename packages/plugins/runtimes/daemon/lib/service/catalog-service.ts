@@ -111,7 +111,6 @@ import {
 } from './login-changes.ts';
 import { supportedKinds } from '../harness-kind.ts';
 import type { RuntimeConfigWriter } from './ports.ts';
-import { effectiveStacksOf } from './effective-stacks.ts';
 import {
   type AccountChangeFacts,
   type AccountComponentFile,
@@ -569,10 +568,6 @@ export class FleetCatalogService {
     const ids = await this.deps.ids();
     const found = ids === undefined ? undefined : resolveRuntimeReference(ids, former);
     return found?.matched === 'former-name' ? found.name : undefined;
-  }
-
-  async effectiveStacks(fresh = false) {
-    return effectiveStacksOf((await this.#read(fresh)).model);
   }
 
   /** `GET /v1/fleet/runtimes`. */

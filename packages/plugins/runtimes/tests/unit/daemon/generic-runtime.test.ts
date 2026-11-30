@@ -646,7 +646,11 @@ test('the generic port resolves the configured default and its catalog without l
   f.host.setConfig('runtimes.yaml', { defaultRuntime: 'custom' });
   expect(await f.api.default()).toBe(RuntimeIdSchema.parse('custom'));
   expect((await f.api.resolve()).ok).toBe(true);
-  const api = f.generic.api({ ...f.api, listFor: async () => [] });
+  const api = f.generic.api({
+    ...f.api,
+    listFor: async () => [],
+    derived: () => ({ runtimes: new Map(), profiles: new Map() }),
+  });
   const logins = (await f.logins.list()).logins;
   expect(await api.listFor(logins)).toEqual(
     expect.arrayContaining([expect.objectContaining({ id: RuntimeIdSchema.parse('custom'), harness: 'fourth' })]),

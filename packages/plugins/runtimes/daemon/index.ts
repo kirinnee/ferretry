@@ -66,9 +66,12 @@ import { runtimeStartAnswer } from './lib/service/runtime-start-answer.ts';
 import { DisableExpiryWatch, earliestExpiry, keepUnpublished, runtimesBackOn } from './lib/service/disable-expiry.ts';
 import { loginUsers } from './lib/service/login-users.ts';
 import { fleetFromFiles } from './lib/service/fleet-from-files.ts';
-import { effectiveStacksSource } from './lib/service/effective-stacks.ts';
 import { createProfileLayers } from './lib/service/profile-layers.ts';
 import { createRuntimesApi } from './lib/service/runtimes-api.ts';
+import { loginsModelCatalogs } from './adapters/model-sources.ts';
+import { statePins } from './adapters/starter-pins.ts';
+import { withDerived } from './lib/account/derived-runtimes.ts';
+import { starterModelsOf } from './lib/models/catalog.ts';
 import { RuntimeEnd } from './lib/service/runtime-end.ts';
 import type { FleetSetupService } from './lib/service/setup-service.ts';
 import { ferretRuntimeRoutes } from './routes/ferret-runtime.ts';
@@ -89,10 +92,7 @@ export interface RuntimesAssembly {
     'machine' | 'components' | 'profiles' | 'previewProfile' | 'runtimes' | 'propose' | 'read' | 'apply' | 'serialise'
   > &
     Partial<
-      Pick<
-        FleetCatalogService,
-        'republish' | 'runtimesAfterLoginChange' | 'publishFromFiles' | 'currentRuntimeName' | 'effectiveStacks'
-      >
+      Pick<FleetCatalogService, 'republish' | 'runtimesAfterLoginChange' | 'publishFromFiles' | 'currentRuntimeName'>
     >;
   readonly setup: Pick<
     FleetSetupService,
@@ -320,7 +320,13 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       const generic = new GenericRuntimes({ kernel: ctx.kernel, ferrets: ctx.needs.ferrets, logins: ctx.needs.logins });
       const assembly = generic.assembly(assemble({ ...ctx, kernel: generic.accountKernel() }));
 
-      const { listFor, ...api } = generic.api(
+      const pins = statePins(ctx.kernel.state, sentence => {
+        ctx.kernel.log.warn(sentence);
+      });
+      const catalogs = loginsModelCatalogs(ctx.needs.logins, sentence => {
+        ctx.kernel.log.warn(sentence);
+      });
+      const { listFor, derived, ...api } = generic.api(
         createRuntimesApi({
           runtimes: () => config.collection(runtimeItems),
           profiles: () => config.collection(profileItems),
@@ -332,17 +338,23 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           currentName: async former => await assembly.catalog.currentRuntimeName?.(former),
           installed: () => assembly.installed?.(),
           primeInstalled: async () => await assembly.primeInstalled?.(),
+          // What the account model derives the runtimes from, so a start, `runtime show` and the layers agree on the profile.
+          derivation: async () => {
+            const [pinned, sources] = await Promise.all([pins.read(), catalogs()]);
+            return {
+              starters: starterModelsOf(sources),
+              ...(pinned.state === 'read' ? { pins: pinned.pins } : { pinsUnreadable: pinned.file }),
+            };
+          },
         }),
       );
       // What a runtime's profile stack names, and the one act that edits a profile's layers: read live, written through
       // the kernel's config writer, never kept. The etag is the profile file's own, read when asked.
       const layers = generic.layers(
         createProfileLayers({
-          // The runtimes and profiles as `runtime show` reads them (the account model: pins, generated profiles): one owner of that fact.
-          effective: effectiveStacksSource({
-            runtimes: () => config.collection(runtimeItems),
-            profiles: () => config.collection(profileItems),
-            model: async fresh => await assembly.catalog.effectiveStacks?.(fresh),
+          effective: () => ({
+            runtimes: withDerived(config.collection(runtimeItems), derived().runtimes),
+            profiles: withDerived(config.collection(profileItems), derived().profiles),
           }),
           profiles: () => config.collection(profileItems),
           etag: async name => {

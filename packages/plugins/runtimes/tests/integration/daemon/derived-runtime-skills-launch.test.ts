@@ -160,4 +160,22 @@ describe('a new ferret on a runtime derived from its login', () => {
     const home = path.join(daemon.home, 'state/claude-code/agent-homes', id, 'skills');
     expect(await readdir(home).catch(() => [] as string[])).toEqual([]);
   });
+
+  it('still starts when a profile nobody uses names a base that does not exist', async () => {
+    // Only the selected runtime's own stack is read: a broken profile elsewhere on the machine cannot stop a healthy start.
+    await writeConfig('profiles/unused-broken.yaml', 'contents:\n  - profile/nowhere\n');
+
+    const start = await daemon.call('POST', '/v1/ferrets', {
+      folder: daemon.project,
+      runtime: derivedName,
+      mode: 'interactive',
+    });
+
+    expect(start.status, start.text).toBe(201);
+    const launched = await eventually(
+      async () => (await daemon.call('GET', `/v1/ferrets/${start.json.id as string}`)).json,
+      ferret => ['idle', 'stopped'].includes(ferret?.state),
+    );
+    expect(launched.state).toBe('idle');
+  });
 });
