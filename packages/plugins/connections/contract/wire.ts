@@ -138,6 +138,21 @@ export type CarrierKind = z.infer<typeof CarrierKindSchema>;
 
 export const MAX_PUBLISHED_CARRIERS = 8;
 
+/**
+ * WHY a daemon dials no relay, said with its `relay-off` entry (docs/relay-protocol.md §13):
+ *
+ * - `owner-off`: the operator wrote `enabled: false` on a relay entry. Nothing failed, so a device shows no warning.
+ * - `operator-disabled`: Ferretry switched its own hosted relay off. The relay is gone for everyone, so a device says so.
+ * - `discovery-failed`: the daemon is configured to ask the hosted directory and could not read it, while another relay
+ *   entry is switched off. The relay is wanted and absent, so a device says the directory could not be read.
+ *
+ * A reason this reader does not know reads as no reason (`.catch`), and no reason means "show the warning": a newer
+ * daemon's new reason can never hide one.
+ */
+export const RELAY_OFF_REASONS = ['owner-off', 'operator-disabled', 'discovery-failed'] as const;
+export type RelayOffReason = (typeof RELAY_OFF_REASONS)[number];
+export const RelayOffReasonSchema = z.enum(RELAY_OFF_REASONS).optional().catch(undefined).optional();
+
 /** One way a device may dial this daemon. WebRTC is not published: it is signalled inside a session. */
 export const PublishedCarrierSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('direct'), url: DaemonOriginSchema }),
@@ -157,8 +172,11 @@ export const PublishedCarrierSchema = z.discriminatedUnion('kind', [
    * false`, or Ferretry's hosted relay disabled). It is not an address and is never dialled. Absence of any relay entry
    * means only "this daemon published none", which an older daemon also does, so a device keeps trying the hosted
    * relay it discovered for itself; THIS entry is what tells it to stop.
+   *
+   * `reason` says WHY, so a device blames the right thing (see {@link RelayOffReasonSchema}). It is optional on the
+   * wire: an older daemon publishes none, and a reason a reader does not know reads as none, so neither hides a warning.
    */
-  z.strictObject({ kind: z.literal('relay-off') }),
+  z.strictObject({ kind: z.literal('relay-off'), reason: RelayOffReasonSchema }),
 ]);
 export type PublishedCarrier = z.infer<typeof PublishedCarrierSchema>;
 

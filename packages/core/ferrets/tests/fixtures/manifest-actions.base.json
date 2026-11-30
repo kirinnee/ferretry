@@ -1967,11 +1967,11 @@
     },
     {
       "audit": {
-        "skip": "a repository worktree list records nothing, as the managed list does not"
+        "skip": "the use projection is read-only; configure-authorized recovery retains its durable move intent"
       },
       "caller": "any",
       "capability": {
-        "axis": "configure",
+        "axis": "use",
         "capability": "filesystem"
       },
       "guard": {

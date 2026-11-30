@@ -9,6 +9,7 @@
 import { type BackgroundViewProps, type PairedDaemon, useOptionalRouter, usePairedDaemons } from '@ferretry/app';
 import { createElement, useEffect, useSyncExternalStore } from 'react';
 import type { CarrierRouter } from '../../carriers/router.ts';
+import { relayLineToSay } from '../../lib/relay-off-by-choice.ts';
 
 /**
  * The machines whose Connection card is on screen right now. The card says the line itself, so the frame's status line
@@ -88,7 +89,8 @@ export function relayFallbackView(router: () => Pick<CarrierRouter, 'subscribe' 
     const where = useOptionalRouter()?.route.kind;
     const matters = where === undefined || where === 'device-settings' || where === 'daemon-settings';
     const read = () => held?.relayFallback(daemon);
-    const line = useSyncExternalStore(listener => held?.subscribe(listener) ?? (() => undefined), read, read);
+    const measured = useSyncExternalStore(listener => held?.subscribe(listener) ?? (() => undefined), read, read);
+    const line = relayLineToSay(measured, daemons, daemon);
     const cardSaysIt = useSyncExternalStore(
       subscribeCards,
       () => cardsOnScreen.has(daemon),
