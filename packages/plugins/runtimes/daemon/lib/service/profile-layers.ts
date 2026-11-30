@@ -29,6 +29,7 @@ import {
   type StackFailure,
   expandStack,
 } from '../../../contract/index.ts';
+import type { AccountModel } from '../account/schema.ts';
 import { configFileWriteRefusal } from './ports.ts';
 
 /** A profile stack that cannot be resolved: the sentence says which profile and why. */
@@ -45,6 +46,18 @@ export interface EffectiveStacks {
   profileOf(runtime: string): string | undefined;
   /** The layers a profile names as written, or `undefined` for a profile it does not have. */
   layersOf(profile: string): readonly string[] | undefined;
+}
+
+/**
+ * The runtimes and profiles in effect, as `runtime show` reads them (pins and generated profiles included), from the account
+ * model: what a launch selects its layers by. The model comes from the last load, so no login is listed and no credential
+ * status is read.
+ */
+export function effectiveStacksOf(model: AccountModel): EffectiveStacks {
+  return {
+    profileOf: runtime => model.runtimes[runtime]?.profile,
+    layersOf: profile => model.profiles[profile]?.layers,
+  };
 }
 
 export interface ProfileLayerDeps {
