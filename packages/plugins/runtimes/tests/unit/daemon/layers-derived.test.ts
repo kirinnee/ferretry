@@ -167,3 +167,50 @@ describe('a layer read asks Logins nothing', () => {
     should(loginCalls).deepEqual(resolving);
   });
 });
+
+describe('layers of a provider login seen for the first time', () => {
+  // A Kimi-like environment login whose own catalog defaults to a model other than the harness starter, with nothing pinned yet.
+  const KIMI = 'ferretry-claude-pinned-kimi-k3-1m';
+  const kimiCatalog = {
+    label: 'Kimi',
+    docs: 'https://example.test/kimi',
+    claude: {
+      models: [
+        {
+          id: 'kimi-k3-1m',
+          label: 'Kimi K3',
+          tier: 'best',
+          context: 1_000_000,
+          efforts: ['low'],
+          defaultEffort: 'low',
+          default: true,
+        },
+      ],
+    },
+  };
+  const base = modelSourcesOf({ ...TEST_STARTERS, claude: 'claude-opus-5-5' });
+  const provider = {
+    ...base,
+    catalogs: { ...base.catalogs, kimi: kimiCatalog },
+    presets: [{ id: 'kimi', catalog: 'kimi', variables: { claude: ['ANTHROPIC_BASE_URL'] } }],
+  } as unknown as typeof base;
+  const kimiKey = sampleLogin('kimi-key', { store: 'environment' });
+  const templates = [{ kind: 'templates', id: 'kimi-key', harness: 'claude-code', preset: 'kimi' }] as never;
+
+  it('should resolve the profile the roster shows, not the shared Opus one, before any pin is recorded', async () => {
+    // Arrange — the shared profile carries skills; the Kimi profile (generated) carries none.
+    const { port } = await world(
+      { runtimes: {}, profiles: { 'ferretry-claude': { contents: ['skills/shared', 'settings/shared-comfort'] } } },
+      { logins: [kimiKey], templates, sources: provider },
+    );
+
+    // Act
+    const resolved = await port.resolve(runtime('kimi-key'));
+    const layers = await port.layers(runtime('kimi-key'));
+
+    // Assert
+    should(resolved.ok).equal(true);
+    should(layers?.profile).equal(KIMI);
+    should(layers?.skills).deepEqual([]);
+  });
+});

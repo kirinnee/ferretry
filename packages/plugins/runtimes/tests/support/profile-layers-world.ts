@@ -53,6 +53,8 @@ export interface WorldOptions {
   readonly logins?: readonly LoginView[];
   /** The catalogs Logins states, whose defaults are the harness starters (default none). */
   readonly sources?: ModelCatalogSourcesView;
+  /** The environment logins' variable templates Logins states (default none). */
+  readonly templates?: Parameters<ReturnType<typeof fakeLogins>['setTemplates']>[0];
   /** The models the derived runtimes were pinned to, by `<harness>:<login>` (default none). */
   readonly pins?: Readonly<Record<string, string>>;
 }
@@ -62,6 +64,7 @@ export async function world(files: Record<string, unknown> = FILES, options: Wor
   const loginCalls: string[] = [];
   const fake = fakeLogins(options.logins ?? []);
   if (options.sources !== undefined) fake.setModelSources(options.sources);
+  if (options.templates !== undefined) fake.setTemplates(options.templates);
   const logins = new Proxy(fake, {
     get(target, property, receiver) {
       const value: unknown = Reflect.get(target, property, receiver);

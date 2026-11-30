@@ -24,6 +24,8 @@ import {
   type RuntimeSummary,
 } from '../../../contract/index.ts';
 import { deriveRuntimes, withDerived, type DerivedFrom } from '../account/derived-runtimes.ts';
+import { launchOf } from '../account/runtimes-model.ts';
+import type { ModelCatalogSources } from '../models/catalog.ts';
 import { kindOrUndefined, supportedKindOfKey, supportedKinds, unsupportedHarnessSentence } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
 import { disabledUntilMs } from '../account/disabled.ts';
@@ -58,7 +60,9 @@ export interface RuntimesApiDeps {
    * pinned (`DerivedFrom`), so a runtime derived here runs on the profile `runtime show` names, a pinned model's generated
    * profile included. Absent: nothing is pinned (the built-in profile of each harness).
    */
-  derivation?(): Promise<Pick<DerivedFrom, 'starters' | 'pins' | 'pinsUnreadable'>>;
+  derivation?(): Promise<
+    Pick<DerivedFrom, 'starters' | 'pins' | 'pinsUnreadable'> & { readonly catalogs?: ModelCatalogSources }
+  >;
 }
 
 /** The runtimes and profiles the logins derive, beside the files (`withDerived`): what the last derivation made. */
@@ -122,14 +126,18 @@ export function createRuntimesApi(deps: RuntimesApiDeps): Omit<
   const effective = async (logins: ReadonlyMap<string, LoginView>) => {
     // A CLI installed since the last lookup shows now, as in the catalogue's read (`runtime ls`): one lookup, then `installed`.
     await deps.primeInstalled?.();
+    const templates = await templatesById(deps.logins);
+    const { catalogs, ...from } = (await deps.derivation?.()) ?? {};
+    const launch = launchOf({ templates, catalogs, starters: from.starters });
     const derived = deriveRuntimes({
-      templates: await templatesById(deps.logins),
+      templates,
       runtimes: deps.runtimes(),
       profiles: deps.profiles(),
       modelSets: new Map(),
       logins: [...logins.values()],
       installed: deps.installed?.(),
-      ...(await deps.derivation?.()),
+      ...from,
+      ...(launch === undefined ? {} : { launch }),
     });
     lastDerived = { runtimes: derived.runtimes, profiles: derived.profiles };
     return {

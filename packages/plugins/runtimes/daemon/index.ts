@@ -343,6 +343,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
             const [pinned, sources] = await Promise.all([pins.read(), catalogs()]);
             return {
               starters: starterModelsOf(sources),
+              catalogs: sources,
               ...(pinned.state === 'read' ? { pins: pinned.pins } : { pinsUnreadable: pinned.file }),
             };
           },

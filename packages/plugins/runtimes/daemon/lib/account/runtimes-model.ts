@@ -33,7 +33,7 @@ import {
 import { supportedKindOfKey, supportedKinds, unsupportedHarnessSentence } from '../harness-kind.ts';
 import { harnessKindOfKey, type HarnessKind } from '../manifest.ts';
 import type { ModelCatalogSources, StarterModels } from '../models/catalog.ts';
-import { launchModelsOf } from '../models/runtime.ts';
+import { type LaunchModels, launchModelsOf } from '../models/runtime.ts';
 import { builtinComponents } from './builtin-autonomous.ts';
 import { deriveRuntimes, pinKey, pinRefusal, withDerived } from './derived-runtimes.ts';
 import {
@@ -246,6 +246,25 @@ function credentialOf(
   return { credential: { ...base, env } as Credential, stoodIn: true };
 }
 
+/**
+ * What each login launches a harness with, resolved through THAT login's catalog: the one function the roster's model and a
+ * start's admission both derive the runtimes with, so they agree on the profile. `undefined` when no catalogs are known.
+ */
+export function launchOf(
+  from: Pick<RuntimesFiles, 'templates' | 'catalogs' | 'starters'>,
+): ((login: LoginView, harness: HarnessKind) => LaunchModels) | undefined {
+  const { catalogs } = from;
+  return catalogs === undefined
+    ? undefined
+    : (login, harness) =>
+        launchModelsOf(
+          credentialOf(login, from.templates?.get(login.id as string)).credential,
+          harness,
+          catalogs,
+          from.starters?.[harness],
+        );
+}
+
 /** The `Runtime` a runtime file declares. */
 function runtimeOf(file: RuntimeFile): Runtime {
   return {
@@ -298,16 +317,7 @@ const builtIn = (kind: ProfileComponentKind, kits: RuntimesFiles['kits']): Reado
 export function assembleRuntimesModel(explicit: RuntimesFiles): RuntimesModel {
   // A ready login with no runtime of its own has one derived beside the files (`derived-runtimes.ts`); the files win.
   const loginOf = new Map(explicit.logins.map(login => [login.id as string, login]));
-  const launch =
-    explicit.catalogs === undefined
-      ? undefined
-      : (login: LoginView, harness: HarnessKind) =>
-          launchModelsOf(
-            credentialOf(login, explicit.templates?.get(login.id as string)).credential,
-            harness,
-            explicit.catalogs,
-            explicit.starters?.[harness],
-          );
+  const launch = launchOf(explicit);
   const derived = deriveRuntimes({ ...explicit, ...(launch === undefined ? {} : { launch }) });
   const files: RuntimesFiles = {
     ...explicit,
