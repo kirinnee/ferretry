@@ -66,6 +66,7 @@ import { runtimeStartAnswer } from './lib/service/runtime-start-answer.ts';
 import { DisableExpiryWatch, earliestExpiry, keepUnpublished, runtimesBackOn } from './lib/service/disable-expiry.ts';
 import { loginUsers } from './lib/service/login-users.ts';
 import { fleetFromFiles } from './lib/service/fleet-from-files.ts';
+import { effectiveStacksSource } from './lib/service/effective-stacks.ts';
 import { createProfileLayers } from './lib/service/profile-layers.ts';
 import { createRuntimesApi } from './lib/service/runtimes-api.ts';
 import { RuntimeEnd } from './lib/service/runtime-end.ts';
@@ -338,11 +339,11 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       const layers = generic.layers(
         createProfileLayers({
           // The runtimes and profiles as `runtime show` reads them (the account model: pins, generated profiles): one owner of that fact.
-          effective: async fresh => {
-            if (assembly.catalog.effectiveStacks === undefined)
-              throw new Error('Runtimes cannot read its runtimes and profiles on this daemon right now');
-            return await assembly.catalog.effectiveStacks(fresh);
-          },
+          effective: effectiveStacksSource({
+            runtimes: () => config.collection(runtimeItems),
+            profiles: () => config.collection(profileItems),
+            model: async fresh => await assembly.catalog.effectiveStacks?.(fresh),
+          }),
           profiles: () => config.collection(profileItems),
           etag: async name => {
             if (assembly.profileEtag === undefined)

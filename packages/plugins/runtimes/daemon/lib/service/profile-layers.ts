@@ -29,7 +29,7 @@ import {
   type StackFailure,
   expandStack,
 } from '../../../contract/index.ts';
-import type { AccountModel } from '../account/schema.ts';
+import type { EffectiveStacks } from './effective-stacks.ts';
 import { configFileWriteRefusal } from './ports.ts';
 
 /** A profile stack that cannot be resolved: the sentence says which profile and why. */
@@ -40,26 +40,6 @@ class ProfileLayersRefused extends Error {
   }
 }
 
-/** The runtimes and profiles in effect, as far as a stack is read from them. */
-export interface EffectiveStacks {
-  /** The profile a runtime runs on, or `undefined` for a runtime this machine does not have. */
-  profileOf(runtime: string): string | undefined;
-  /** The layers a profile names as written, or `undefined` for a profile it does not have. */
-  layersOf(profile: string): readonly string[] | undefined;
-}
-
-/**
- * The runtimes and profiles in effect, as `runtime show` reads them (pins and generated profiles included), from the account
- * model: what a launch selects its layers by. The model comes from the last load, so no login is listed and no credential
- * status is read.
- */
-export function effectiveStacksOf(model: AccountModel): EffectiveStacks {
-  return {
-    profileOf: runtime => model.runtimes[runtime]?.profile,
-    layersOf: profile => model.profiles[profile]?.layers,
-  };
-}
-
 export interface ProfileLayerDeps {
   /**
    * The runtimes and profiles IN EFFECT: the account model `runtime show` reads, with the runtimes derived from logins, each
@@ -67,7 +47,7 @@ export interface ProfileLayerDeps {
    * logins (no credential status is read); `fresh` loads the directory first and is asked only for a runtime the last
    * load does not know.
    */
-  effective(fresh: boolean): Promise<EffectiveStacks>;
+  effective(runtime: string, fresh: boolean): Promise<EffectiveStacks>;
   /** `config/profiles/*.yaml`, parsed, live. */
   profiles(): ReadonlyMap<string, ProfileFile>;
   /** The etag of one profile file as it is on disk right now (`'absent'` when there is none). Rejects when unreadable. */
@@ -310,11 +290,11 @@ export function createProfileLayers(deps: ProfileLayerDeps): RuntimeLayersApi {
     },
 
     layers: async (runtime: RuntimeId): Promise<RuntimeLayers | undefined> => {
-      let effective = await deps.effective(false);
+      let effective = await deps.effective(runtime, false);
       let profile = effective.profileOf(runtime);
       if (profile === undefined) {
         // A runtime the last load does not know (a login signed in since): one load, then it is known or it is not a runtime.
-        effective = await deps.effective(true);
+        effective = await deps.effective(runtime, true);
         profile = effective.profileOf(runtime);
       }
       if (profile === undefined) return undefined;

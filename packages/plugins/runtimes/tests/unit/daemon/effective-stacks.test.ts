@@ -10,6 +10,7 @@ import { readConfigAccountDocument } from '../../../daemon/adapters/account-mode
 import { runtimesConfigFiles } from '../../../daemon/adapters/runtimes-config-files.ts';
 import { unavailableCatalogDeps } from '../../../daemon/lib/service/assembly.ts';
 import { FleetCatalogService } from '../../../daemon/lib/service/catalog-service.ts';
+import { effectiveStacksSource } from '../../../daemon/lib/service/effective-stacks.ts';
 import { memoryPins, modelSourcesOf } from '../../support/starters.ts';
 import { KIT_OWNERS } from '../../support/real-kits.ts';
 
@@ -105,5 +106,42 @@ describe('the runtimes and profiles in effect, for a launch', () => {
 
     // Assert
     expect(listed.count - before).toBe(0);
+  });
+});
+
+describe('the reader a launch asks', () => {
+  const modelStacks = { profileOf: () => 'from-model', layersOf: () => ['skills/from-model'] };
+  const files = (harness?: string) => ({
+    runtimes: () =>
+      new Map([['file', { login: 'l', profile: 'from-file', ...(harness === undefined ? {} : { harness }) }]]) as never,
+    profiles: () => new Map([['from-file', { contents: ['skills/from-file'] }]]) as never,
+  });
+
+  it('reads a runtime the account model holds from the model', async () => {
+    const read = effectiveStacksSource({ ...files('claude-code'), model: async () => modelStacks });
+    expect((await read('file', false)).profileOf('file')).toBe('from-model');
+  });
+
+  it('reads a native runtime (a harness the model cannot hold) from its file, never asking the model', async () => {
+    const read = effectiveStacksSource({
+      ...files('opencode'),
+      model: async () => {
+        throw new Error('the model must not be read');
+      },
+    });
+    const stacks = await read('file', false);
+    expect([stacks.profileOf('file'), stacks.layersOf('from-file')]).toEqual(['from-file', ['skills/from-file']]);
+  });
+
+  it('reads the files on a daemon that holds no model, and refuses (never answers empty) when the model cannot be read', async () => {
+    const none = effectiveStacksSource({ ...files(), model: async () => undefined });
+    expect((await none('file', false)).profileOf('file')).toBe('from-file');
+    const broken = effectiveStacksSource({
+      ...files(),
+      model: async () => {
+        throw new Error('cannot read');
+      },
+    });
+    await expect(broken('file', false)).rejects.toThrow('cannot read');
   });
 });

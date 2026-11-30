@@ -111,7 +111,7 @@ import {
 } from './login-changes.ts';
 import { supportedKinds } from '../harness-kind.ts';
 import type { RuntimeConfigWriter } from './ports.ts';
-import { effectiveStacksOf } from './profile-layers.ts';
+import { effectiveStacksOf } from './effective-stacks.ts';
 import {
   type AccountChangeFacts,
   type AccountComponentFile,

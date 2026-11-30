@@ -14,7 +14,7 @@ import { PROFILE_ITEMS, RUNTIME_ITEMS, RuntimesPort, type RuntimesApi } from '..
 import type { ProfileFile, RuntimeFile } from '../../contract/index.ts';
 import { deriveRuntimes, withDerived } from '../../daemon/lib/account/derived-runtimes.ts';
 import type { StarterModels } from '../../daemon/lib/models/catalog.ts';
-import type { EffectiveStacks } from '../../daemon/lib/service/profile-layers.ts';
+import type { EffectiveStacks } from '../../daemon/lib/service/effective-stacks.ts';
 import { type RuntimesAssembly, runtimesDaemon, unavailableAssembly } from '../../daemon/index.ts';
 
 // The `runtimes` port on the kernel's testing host, and the lattice of shared bases: shared by the profile-layers tests
