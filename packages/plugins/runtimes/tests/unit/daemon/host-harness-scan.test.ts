@@ -173,6 +173,23 @@ describe('host setup filesystem aliases', () => {
     expect(JSON.stringify(result.scans)).not.toContain(inert);
   });
 
+  it('skips a folder with no SKILL.md at its root, with a sentence that says it is not a skill', async () => {
+    const result = await fixtureScan({
+      '/fixture/home/.claude/skills': { kind: 'directory', names: ['good', 'synced'] },
+      '/fixture/home/.claude/skills/good': { kind: 'directory', names: ['SKILL.md'] },
+      '/fixture/home/.claude/skills/good/SKILL.md': { kind: 'file', text: 'good' },
+      '/fixture/home/.claude/skills/synced': { kind: 'directory', names: ['a', 'b'] },
+      '/fixture/home/.claude/skills/synced/a': { kind: 'directory', names: ['SKILL.md'] },
+      '/fixture/home/.claude/skills/synced/a/SKILL.md': { kind: 'file', text: 'a' },
+      '/fixture/home/.claude/skills/synced/b': { kind: 'directory', names: ['SKILL.md'] },
+      '/fixture/home/.claude/skills/synced/b/SKILL.md': { kind: 'file', text: 'b' },
+    });
+    expect(result.scans[0]?.skills.map(skill => skill.item)).toEqual(['good']);
+    expect(result.scans[0]?.problems).toEqual([
+      'Folder "synced" has no SKILL.md, so it is not a skill and was not imported.',
+    ]);
+  });
+
   it('treats a skills path that is a file as no skills, without a problem', async () => {
     const result = await fixtureScan({
       '/fixture/home/.claude/skills': { kind: 'file', text: 'a file, not a folder' },

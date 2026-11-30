@@ -34,6 +34,25 @@ export function notImported(left: readonly LeftOut[]): string[] {
   return [`Not imported: ${named.join(', ')}${more > 0 ? `, and ${String(more)} more` : ''}.`];
 }
 
+/**
+ * What a plan adds to the parts of a setup, said before it is applied. An ordinary import names each profile it makes or
+ * extends, as it always has. `--only skills` names each skills selection with the skills it holds, then each profile by the
+ * layers it GAINS, so the person sees exactly what every profile in use will receive.
+ */
+export function importedPartLines(plan: ImportPlan, existing: AccountModel | undefined, skillsOnly: boolean): string[] {
+  if (!skillsOnly) return Object.keys(plan.profiles).map(name => `Profile ${name}.`);
+  const skills = plan.components.flatMap(component =>
+    component.kind === 'skills' ? [`Skills ${component.name}: ${component.value.items.join(', ')}.`] : [],
+  );
+  const profiles = Object.entries(plan.profiles).map(([name, profile]) => {
+    const before = existing?.profiles[name]?.layers;
+    return before === undefined
+      ? `Profile ${name}.`
+      : `Profile ${name} gains ${profile.layers.filter(layer => !before.includes(layer)).join(', ')}.`;
+  });
+  return [...skills, ...profiles];
+}
+
 /** `1 runtime created on QA Box: Claude · your terminal sign-in.`, or what was imported when it made none; then what was left out. */
 export function importSummary(
   machine: string,

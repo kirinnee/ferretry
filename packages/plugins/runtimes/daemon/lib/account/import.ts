@@ -165,6 +165,8 @@ export interface ImportedSecret {
 export interface ImportNote {
   readonly harness: HarnessKind;
   readonly text: string;
+  /** A profile `--only skills` left as it is, and why: said even when there is nothing to add. */
+  readonly leftAlone?: true;
 }
 
 /** What one import made a component from, so Import again can tell whether its source changed. */
@@ -301,6 +303,11 @@ export interface ImportOptions {
    * named here is never harvested: it brings no component, no file and no secret.
    */
   readonly skip?: readonly string[];
+  /**
+   * `skills`: a repeat import that takes ONLY the skills, and adds their layer to each profile a runtime of the harness
+   * uses. No other part, login, runtime or profile is planned; what it leaves out is said in a note.
+   */
+  readonly only?: 'skills';
   /** The machine's current configuration, for Import again. */
   readonly existing?: AccountModel;
   readonly record?: ImportRecord;

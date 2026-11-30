@@ -297,6 +297,10 @@ export default definePlugin({
         args: [{ name: 'tool', help: 'the tool to link: claude or codex' }],
         options: [
           { flag: '--name <name>', help: 'the runtime’s name; default is the suggested one (claude-default)' },
+          {
+            flag: '--only <what>',
+            help: 'import only this part again: `skills` takes the skills and adds them to each profile in use, nothing else',
+          },
           { flag: '--dry-run', help: 'show what would change, and change nothing' },
           { flag: '-y, --yes', help: 'go ahead without asking' },
           { flag: '--json', help: 'print the answer as JSON' },

@@ -86,8 +86,8 @@ import type { FleetDocumentWrite, FleetModelApplyPlan } from '../provisioning.ts
 import { notingLanded } from './apply-bracket.ts';
 import { type ApplyLedger, namingWhatLanded } from './apply-ledger.ts';
 import { configurationLanded, failedApplySentence, landedWithCommittedFleet } from './failed-apply.ts';
-import { importSummary, type LeftOut, notImported, takeFolder } from './import-summary.ts';
-import { putConfigFile, writeConfigFiles } from './setup-config-files.ts';
+import { importedPartLines, importSummary, type LeftOut, notImported, takeFolder } from './import-summary.ts';
+import { nothingToAdd, putConfigFile, writeConfigFiles, writeConfigOnly } from './setup-config-files.ts';
 import { reportLeft, writeVaultAndLogins } from './setup-vault-logins.ts';
 import {
   freeName,
@@ -226,6 +226,7 @@ export type SetupCatalogDeps = Pick<
   | 'machineName'
   | 'credentials'
   | 'provisioner'
+  | 'configWriter'
   | 'layout'
   | 'mint'
   | 'now'
@@ -358,6 +359,7 @@ interface Composed extends LoginEnvPlan {
   readonly configWrites?: readonly ConfigWrite[];
   /** The imported components another plugin owns, handed to their owners at the apply (`owner-hand-over.ts`). */
   readonly owners?: OwnedComponents;
+  readonly skillsOnly?: true;
 }
 
 // ── The service ──────────────────────────────────────────────────────────────────────────────────
@@ -643,7 +645,8 @@ export class FleetSetupService {
       caller,
       landed,
     );
-    await this.#applyModel(model, documents, landed, ledger, () => caller?.live?.());
+    if (composed.skillsOnly === true) await writeConfigOnly(this.deps, this.#recordPath(), documents, caller);
+    else await this.#applyModel(model, documents, landed, ledger, () => caller?.live?.());
     ledger.fleet();
     const envSentences = await importLoginEnvs(this.deps.loginEnvImport, composed, caller, ledger);
     const sentences = [
@@ -683,6 +686,7 @@ export class FleetSetupService {
       kits: catalog.kits?.(),
       ...(change.include === undefined ? {} : { include: change.include.map(harnessKind) }),
       ...(change.skip === undefined ? {} : { skip: change.skip }),
+      ...(change.only === undefined ? {} : { only: change.only }),
       ...(existing === undefined ? {} : { existing }),
       ...(await this.#recordOption()),
       starters: starterModelsOf(await this.deps.catalog.modelCatalogs?.()),
@@ -731,10 +735,7 @@ export class FleetSetupService {
       Object.keys(plan.runtimes).length +
       updates.length;
     if (adds === 0) {
-      throw new FleetCatalogRefusal(
-        'fleet_change_refused',
-        existing === undefined ? 'Nothing was found to import.' : 'Nothing new to import.',
-      );
+      throw new FleetCatalogRefusal('fleet_change_refused', nothingToAdd(existing, change.only, plan.notes));
     }
     let model: AccountModel;
     try {
@@ -797,7 +798,7 @@ export class FleetSetupService {
             `Hands ${plural(handed.length, 'part')} to the parts of Ferretry that own them (${handed.map(write => write.file).join(', ')}).`,
           ]),
       ...updates.map(update => `Updates ${update.reference} from its changed source.`),
-      ...Object.keys(plan.profiles).map(name => `Profile ${name}.`),
+      ...importedPartLines(plan, existing, change.only !== undefined),
       ...(runtimes.length > 0 ? [`Runtimes: ${runtimes.join(', ')}.`] : []),
       ...plan.notes.map(note => note.text),
       ...secretSentences(
@@ -821,6 +822,7 @@ export class FleetSetupService {
         [...handed.map(write => this.deps.digest(handedText(write))), ...loginEnv.digests],
       ),
       ...(owners === undefined ? {} : { owners }),
+      ...(change.only === undefined ? {} : { skillsOnly: true as const }),
       ...loginEnv.fields,
     };
   }
@@ -1343,7 +1345,6 @@ export class FleetSetupService {
     return record === undefined ? {} : { record };
   }
 
-  /** The configuration files, then the asset documents, then any document by absolute path — each with what it expects. */
   /**
    * Where a document an update removes lives, refused unless it is inside the asset tree and outside every
    * place a login keeps its sign-in: the credential store, the runtime homes and the harnesses' own homes.

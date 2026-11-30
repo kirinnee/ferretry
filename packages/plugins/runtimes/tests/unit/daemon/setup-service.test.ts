@@ -48,6 +48,7 @@ import {
 } from '../../../daemon/lib/service/catalog-service.ts';
 import { assertRequestLiveBetweenWrites } from '../../../daemon/lib/service/apply-bracket.ts';
 import { failedApplySentence } from '../../../daemon/lib/service/failed-apply.ts';
+import { nothingToAdd, writeConfigOnly } from '../../../daemon/lib/service/setup-config-files.ts';
 import { ConfigWriteConflict, ConfigWriteInvalid } from '../../../daemon/lib/service/ports.ts';
 import {
   type CloneConfigFiles,
@@ -162,6 +163,8 @@ const RUN_RESULT = {
 interface World {
   readonly service: FleetSetupService;
   readonly applied: { plan: FleetModelApplyPlan; documents: readonly FleetDocumentWrite[] }[];
+  /** The batches the config writer was handed directly (a change that submits no fleet plan). */
+  readonly configWrites: (readonly FleetDocumentWrite[])[];
   readonly secrets: Map<string, string>;
   /** The names this import itself filed (the Vault's mint ledger says so), and whether it may be asked about one. */
   readonly filed: Set<string>;
@@ -204,6 +207,7 @@ function world(
   options: { overrides?: Partial<FleetSetupServiceDeps>; catalog?: Partial<FleetSetupServiceDeps['catalog']> } = {},
 ): World {
   const applied: World['applied'] = [];
+  const configWrites: World['configWrites'] = [];
   const secrets = new Map<string, string>();
   const filed = new Set<string>();
   let minted = 0;
@@ -283,6 +287,11 @@ function world(
           return (await state.apply()) as never;
         },
       },
+      configWriter: {
+        write: async documents => {
+          configWrites.push([...documents]);
+        },
+      },
       layout: LAYOUT,
       mint: () => `00000000-0000-4000-8000-00000000000${++minted}`,
       now: () => Date.parse('2026-10-13T08:00:00.000Z'),
@@ -339,7 +348,7 @@ function world(
       update: async (path, change) => {
         const run = baseTurn.then(async () => {
           await Promise.resolve();
-          should(path).equal(BASE_PATH);
+          should([BASE_PATH, RECORD_PATH]).containEql(path);
           const next = change(state.assets[path]);
           if (next === undefined) return false;
           state.baseWrites.push(next);
@@ -359,6 +368,7 @@ function world(
   return {
     service: createFleetSetupSubsystem(deps),
     applied,
+    configWrites,
     secrets,
     filed,
     state,
@@ -1165,6 +1175,8 @@ describe('the setup.import executor', () => {
       IMPORT({ acceptedUpdates: ['instructions/claude-instructions'], addDuplicates: true }),
     );
     should(description).containEql('Updates instructions/claude-instructions from its changed source.');
+    // Without `--only skills` the change is the plan it always was: the fleet manifest is always published.
+    should(applied[1]?.plan).not.have.property('keepManifestIfSame');
     const second = applied[1]?.documents ?? [];
     should(configTextOf(second)).containEql('Be kinder.');
     should(configTextOf(second)).containEql('claude-default-2');
@@ -4925,5 +4937,116 @@ describe('the setup.import executor keeps what the person made or edited (end B2
 
     // Assert
     should(offered).eql(['instructions/claude-instructions']);
+  });
+});
+
+describe('--only skills is configuration only', () => {
+  /** A machine one import set up, plus a hand-built profile and runtime of Claude's that carry no skills layer yet. */
+  async function lived() {
+    const w = world();
+    await importOnce(w.service);
+    const written = w.applied[0]?.documents ?? [];
+    for (const document of written) w.state.assets[document.path] = document.content;
+    const first = modelOfWrites(written);
+    const credential = Object.keys(first.credentials)[0] ?? '';
+    w.state.reading = configReading(
+      parseAccountModel({
+        ...first,
+        profiles: { ...first.profiles, lean: { layers: ['instructions/ferretry-work-alone'] } },
+        runtimes: { ...first.runtimes, 'claude-lean': { credential, profile: 'lean' } },
+      }),
+      'rev-2',
+    );
+    w.applied.length = 0;
+    return w;
+  }
+
+  it('should add the skills layer to a profile in use through the config writer, with no fleet plan and no record rewrite', async () => {
+    const w = await lived();
+    const record = w.state.assets[RECORD_PATH];
+    const change = IMPORT({ only: 'skills' });
+    should(await w.service.executors.setup.describe(change, MACHINE)).containEql('Profile lean gains skills/');
+    await w.service.executors.setup.execute(change, MACHINE);
+    // No fleet plan: no settings, no homes, no manifest.
+    should(w.applied).deepEqual([]);
+    should(w.configWrites).have.length(1);
+    should(configTextOf(w.configWrites[0] ?? [])).containEql('"lean"');
+    // The record said what it already said, so its file is not written again.
+    should(w.state.assets[RECORD_PATH]).equal(record);
+    should(w.state.baseWrites).deepEqual([]);
+  });
+  it('should say the profile it left alone, and why, when that is all there is, instead of "Nothing new to import"', async () => {
+    const w = await lived();
+    // Codex's runtime uses the same profile, so the Claude-only skills layer would make it Claude's alone.
+    const model = w.state.reading.model;
+    w.state.reading = configReading(
+      parseAccountModel({
+        ...model,
+        credentials: { ...model.credentials, 'codex-you': { harness: 'codex', store: 'host' } },
+        profiles: { ...model.profiles, lean: { layers: ['instructions/ferretry-work-alone'] } },
+        runtimes: { ...model.runtimes, 'codex-lean': { credential: 'codex-you', profile: 'lean' } },
+      }),
+      'rev-3',
+    );
+    const refusal = await catalogRefusal(
+      w.service.executors.setup.describe(IMPORT({ only: 'skills', include: ['claude-code'] }), MACHINE),
+      'fleet_change_refused',
+    );
+    should(refusal.message).containEql('Profile lean was left as it is');
+    should(refusal.message).endWith('Nothing else was imported.');
+    // Without the flag the plain words stay.
+    should(nothingToAdd({}, undefined, [{ text: 'x', leftAlone: true }])).equal('Nothing new to import.');
+    should(nothingToAdd(undefined, 'skills', [])).equal('Nothing was found to import.');
+    should(nothingToAdd({}, 'skills', [{ text: 'Not imported (--only skills): settings/x.' }])).equal(
+      'Nothing new to import.',
+    );
+  });
+
+  it('should write the record only when its bytes differ, and read the configuration again only after writing it', async () => {
+    const calls: string[] = [];
+    let record: string | undefined = 'same';
+    const deps = (reload: () => Promise<unknown>) => ({
+      catalog: {
+        configWriter: {
+          write: async (documents: readonly FleetDocumentWrite[]) => {
+            calls.push(`write ${documents.map(document => document.path).join(',')}`);
+          },
+        },
+        document: async () => {
+          calls.push('reload');
+          return await reload();
+        },
+      },
+      cloneBase: {
+        update: async (_path: string, change: (current: string | undefined) => string | undefined) => {
+          const next = change(record);
+          calls.push(`record ${next === undefined ? 'kept' : 'written'}`);
+          if (next !== undefined) record = next;
+          return next !== undefined;
+        },
+      },
+    });
+    const document = (path: string, content: string): FleetDocumentWrite => ({ path, content, mode: 0o600 });
+    const lives: number[] = [];
+    const caller = { live: () => lives.push(1) } as unknown as ExecutorCaller;
+    // A record that is already what it would be: kept. A profile only: written, then read again (a failed reload is not a failure).
+    await writeConfigOnly(
+      deps(async () => await Promise.reject(new Error('down'))),
+      '/r',
+      [document('/c/profiles/a.yaml', 'a'), document('/r', 'same')],
+      caller,
+    );
+    should(calls).deepEqual(['write /c/profiles/a.yaml', 'reload', 'record kept']);
+    should(lives).have.length(2);
+    // A record that changed alone: no configuration is written, nothing is read again.
+    calls.length = 0;
+    await writeConfigOnly(
+      deps(async () => undefined),
+      '/r',
+      [document('/r', 'new')],
+      undefined,
+    );
+    should(calls).deepEqual(['record written']);
+    should(record).equal('new');
   });
 });
