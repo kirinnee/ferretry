@@ -403,8 +403,8 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
   // profile the person built by hand is as much in use. Only the skills layer is added to such a profile.
   for (const harness of skillsOnly ? imported : []) {
     for (const used of profilesInUse(harness)) {
-      const current = profiles[used] ?? existing?.profiles[used];
-      if (current === undefined) continue;
+      // A runtime names a profile that exists: the model is parsed before it is planned against.
+      const current = (profiles[used] ?? existing?.profiles[used]) as LayeredProfile;
       const fresh = added.filter(
         reference =>
           reference.startsWith('skills/') && !current.layers.includes(reference) && fitsOn(harness)(reference),

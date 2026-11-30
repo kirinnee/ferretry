@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { ImportPlan } from '../../../daemon/lib/account/import.ts';
 import type { AccountModel } from '../../../daemon/lib/account/schema.ts';
-import { importSummary } from '../../../daemon/lib/service/import-summary.ts';
+import { importedPartLines, importSummary } from '../../../daemon/lib/service/import-summary.ts';
 
 const plan = (
   runtimes: Record<string, { credential: string; profile: string; namedByOwner?: true }>,
@@ -48,5 +48,28 @@ describe('importSummary: a runtime the person named', () => {
     const credentials = { 'claude-you': { harness: 'claude', store: 'host' } };
     const made = plan({ 'claude-work': { credential: 'claude-you', profile: 'p', namedByOwner: true } }, credentials);
     expect(importSummary('QA Box', made, nothing)).toBe('1 runtime created on QA Box: claude-work.');
+  });
+});
+
+describe('importedPartLines: what a plan adds to the parts of a setup', () => {
+  const layered = {
+    components: [{ kind: 'skills', name: 'claude-skills', value: { items: ['a', 'b'] } }],
+    profiles: {
+      mine: { layers: ['modelSets/m', 'skills/claude-skills'] },
+      fresh: { layers: ['skills/claude-skills'] },
+    },
+  } as unknown as ImportPlan;
+  const existing = { profiles: { mine: { layers: ['modelSets/m'] } } } as unknown as AccountModel;
+
+  it('names each profile as it always has, unless the import is skills-only', () => {
+    expect(importedPartLines(layered, existing, false)).toEqual(['Profile mine.', 'Profile fresh.']);
+  });
+
+  it('names the skills, then each profile by the layers it gains (a new one by name)', () => {
+    expect(importedPartLines(layered, existing, true)).toEqual([
+      'Skills claude-skills: a, b.',
+      'Profile mine gains skills/claude-skills.',
+      'Profile fresh.',
+    ]);
   });
 });

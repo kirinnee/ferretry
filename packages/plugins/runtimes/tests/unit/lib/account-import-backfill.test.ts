@@ -127,6 +127,21 @@ describe('planImport — a repeat import on a machine that already has runtimes 
     });
   }
 
+  it('should leave out a NEW host setting too, and say so', () => {
+    const bare = { ...host([]), settings: { kind: 'absent', source: '/h/settings' } } as unknown as HostHarnessScan;
+    const first = planImport([bare], { kits: KITS, digest });
+    const planned = planImport([host(NAMES)], {
+      kits: KITS,
+      digest,
+      existing: mergeImport(undefined, first),
+      record: mergeImportRecord(first) as never,
+      include: ['claude'],
+      only: 'skills',
+    });
+    should(planned.components.map(item => `${item.kind}/${item.name}`)).deepEqual(['skills/claude-skills']);
+    should(planned.notes.map(note => note.text)).matchAny(/^Not imported \(--only skills\): settings\/claude-settings/);
+  });
+
   it('should refuse --only skills for ANY caller on a machine that is not set up yet', () => {
     should(() =>
       planImportRefusing(sentence => new Error(sentence), [host(NAMES)], { kits: KITS, digest, only: 'skills' }),
