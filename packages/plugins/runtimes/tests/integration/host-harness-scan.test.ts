@@ -326,7 +326,7 @@ describe('HostHarnessScanner — where the setup lives', () => {
     await mkdir(path.join(user, '.claude/skills'), { recursive: true });
     await put(path.join(user, '.codex/skills/big/a.md'), 'a');
     await put(path.join(user, '.codex/skills/big/b.md'), 'b');
-    await put(path.join(user, '.codex/skills/small/a.md'), 'a');
+    await put(path.join(user, '.codex/skills/small/SKILL.md'), 'a');
     const [claude, codex] = await scanner(user, { maxSkillFiles: 1 }).scan();
     // The empty folder is no skills and no problem; the oversized skill is a named problem, the small one is found.
     should(claude?.skills).deepEqual([]);

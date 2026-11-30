@@ -108,7 +108,6 @@ export function rootHostFiles(mounts: HostMounts): HostFiles {
     },
     lstat: async path => {
       const target = mount(path);
-      if (target.kind === 'root') await target.check?.(target.inside);
       const found =
         target.kind === 'file'
           ? await target.file.lstat()
@@ -119,6 +118,9 @@ export function rootHostFiles(mounts: HostMounts): HostFiles {
                 ? await target.root.stat(resolveIn(target.root, target.inside, path))
                 : await target.root.lstat(resolveIn(target.root, target.inside, path)),
             );
+      // A link leaf is metadata only: setup names and skips it without resolving its target. The kernel still checks
+      // the parent walk; traversal and every byte read retain the followed skill's canonical-path guard.
+      if (target.kind === 'root' && found?.kind !== 'symlink') await target.check?.(target.inside);
       return found === undefined ? undefined : entryOf(found);
     },
     list: async path => {

@@ -1438,16 +1438,16 @@ Ferretry's own folder, declared private identities, hard links and escapes from 
 
 The source recorded is the real folder; imports copy files, never bind to that host source. Refusals name why, and the
 setup header counts skills that did not sync. Per-file links are never copied: a skill consisting entirely of links is
-refused, and mixed real-file skills name the linked files left out. A followed directory with a linked `SKILL.md` fails
-the regular-marker check.
+refused, and mixed real-file skills name the linked files left out in the scan and the setup import receipt. Every
+offered skill, including an ordinary directory, must hold a regular root `SKILL.md`; a linked or missing marker is refused.
 
 Known gaps: the kernel exposes the final real path, not intermediate symlink-hop names, and `harness-home` has no atomic
 descriptor binding between the canonical-directory check and later reads. Final-target checks and the regular marker
 reject credential directories even through an alias; the scoped kernel root refuses an ancestor replaced by a link
 before a read or copy (`link_escape`). These guards do not prove absence of a swap within one kernel call. Follow-ups:
 a kernel traversal policy that exposes every hop, and descriptor-bound canonical-directory reads/copies. No owner-uid
-check is claimed (`RootStat` has no uid). Configured homes not supplied to the scanner cannot be discovered from shell
-variables by this plugin.
+check is claimed (`RootStat` has no uid). A harness home configured only through a shell variable, outside Ferretry's
+logins, is checked by default spelling only: the plugin has no daemon environment reader or login harness-home path.
 
 Against the readers of the same homes before, reader by reader:
 

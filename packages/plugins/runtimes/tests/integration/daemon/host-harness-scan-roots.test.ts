@@ -140,6 +140,7 @@ describe('O8-4 HostHarnessScanner hashes a deep skill in a bounded number of loo
       await mkdir(folder, { recursive: true });
       await writeFile(join(folder, `file-${String(index)}.md`), `content ${String(index)}`);
     }
+    await writeFile(join(skill, 'SKILL.md'), '# Deep skill');
     return skill;
   };
   /** The kernel-backed files with every call inside `under` counted by name. */
@@ -184,9 +185,9 @@ describe('O8-4 HostHarnessScanner hashes a deep skill in a bounded number of loo
     expect(deep?.digest).toBeString();
     // 1 + 5 + 4 folders: one listing each. The old walk re-checked every ancestor of every file, twice (~16 looks a file here).
     expect(calls.entries).toBe(10);
-    expect(calls.readBytes).toBe(FILES);
+    expect(calls.readBytes).toBe(FILES + 1);
     // One look per file before its read, plus the skill folder's own guard walk (its home-relative components).
-    expect(calls.lstat ?? 0).toBeLessThanOrEqual(FILES + 3);
+    expect(calls.lstat ?? 0).toBeLessThanOrEqual(FILES + 4);
   });
 
   it('answers an unchanged skill from the digest it holds without reading a byte, and reads again once a file changes', async () => {
@@ -205,7 +206,7 @@ describe('O8-4 HostHarnessScanner hashes a deep skill in a bounded number of loo
     const third = await digestOf();
 
     expect(third).not.toBe(first);
-    expect(calls.readBytes).toBe((readsAfterFirst ?? 0) + FILES);
+    expect(calls.readBytes).toBe((readsAfterFirst ?? 0) + FILES + 1);
   });
 
   it('gives the same digest as hashing one file at a time: each relative path and its bytes, in sorted order', async () => {

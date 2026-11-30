@@ -376,6 +376,12 @@ export class HostHarnessScanner {
         if (all.length > this.#maxSkillFiles) return undefined;
       }
     }
+    if (all.find(file => file.path === join(root, 'SKILL.md'))?.kind !== 'file') {
+      const onlyLinks = all.length > 0 && all.every(file => file.kind === 'link');
+      throw new Error(
+        `${onlyLinks ? 'it is made only of links and ' : 'it '}does not hold a regular SKILL.md file at its root`,
+      );
+    }
     this.#linkedFiles(item, all, problems);
     const sorted = all.toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     // What the listing says of every file: the same marks mean the same bytes were hashed last time (see the class note).
