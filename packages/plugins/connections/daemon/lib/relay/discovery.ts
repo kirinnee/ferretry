@@ -439,17 +439,16 @@ export function publishedDaemonCarriers(
  * its own (a configuration that could not be read) makes the whole answer say none, so a device warns.
  */
 function relayOffReasonOf(sources: readonly RelayCarrierSource[]): { readonly reason?: RelayOffReason } {
+  // Only a configured block can be off without saying more; a direct-only source says its own reason, or none.
   const reasons = sources.map((source): RelayOffReason | undefined =>
-    source.kind === 'configured'
-      ? 'owner-off'
-      : source.kind === 'direct-only'
-        ? (source.offReason ?? (source.switchedOff === true ? undefined : 'discovery-failed'))
-        : undefined,
+    source.kind === 'direct-only'
+      ? (source.offReason ?? (source.switchedOff === true ? undefined : 'discovery-failed'))
+      : 'owner-off',
   );
-  if (reasons.includes(undefined)) return {};
-  for (const reason of ['discovery-failed', 'operator-disabled', 'owner-off'] as const)
-    if (reasons.includes(reason)) return { reason };
-  return {};
+  const winner = (['discovery-failed', 'operator-disabled', 'owner-off'] as const).find(reason =>
+    reasons.includes(reason),
+  );
+  return reasons.includes(undefined) || winner === undefined ? {} : { reason: winner };
 }
 
 /** Whether this source is a relay somebody switched OFF (the operator's block, or Ferretry's disabled relay). */
