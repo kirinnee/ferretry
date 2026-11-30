@@ -1428,7 +1428,9 @@ A home the fleet places outside its own folder (an operator's own folder, a home
 with a regular root `SKILL.md`, inside a Nix store item or strictly inside the person's home. A linked skills collection is
 metadata-only: it can be listed, never read or copied wholesale, and each child must pass the skill check separately.
 The target may not be inside, equal to, or contain a private directory or any known harness home (including canonical
-configured homes supplied to the scanner). Private paths include SSH/GnuPG keys, keyrings, cloud and package-manager
+configured homes supplied to the scanner). Each of those names is compared by its spelling AND by where it currently leads, so a
+private folder that is itself a link (`~/.ssh` to somewhere else) refuses the destination too; a name that leads nowhere keeps its
+spelling check, and both are re-run at apply. Private paths include SSH/GnuPG keys, keyrings, cloud and package-manager
 credentials, password stores and browser profiles; those names are also refused within a skill. Every descendant is
 judged before traversal or a byte read, during both scan and per-file import. Nix store directories must be world-readable
 and searchable, and files world-readable; these modes are checked again at apply. The kernel independently fences
