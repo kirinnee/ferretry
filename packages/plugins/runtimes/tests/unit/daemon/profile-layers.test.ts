@@ -14,6 +14,7 @@ import {
   RUNTIME_ITEMS,
   RuntimeIdSchema,
 } from '../../../contract/index.ts';
+import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { lattice, owner, stopWorlds, world } from '../../support/profile-layers-world.ts';
 
 afterEach(stopWorlds);
@@ -906,5 +907,62 @@ describe('R2 layers — a lattice of shared bases', () => {
 
     // Assert
     should(sentence).equal('work: profile y names the base profile x, which leads back to itself (x → y → x)');
+  });
+});
+
+describe('layers of a runtime derived from its login', () => {
+  const runtime = (name: string) => RuntimeIdSchema.parse(name);
+
+  it('should answer the stack of a login-only runtime, which has no runtime file, as a start resolves it', async () => {
+    // Arrange — the owner's machine: `claude-you` is a ready login with no runtime of its own; the runtime file names another.
+    const { port: runtimes } = await world(
+      {
+        runtimes: { 'claude-default': { login: 'claude-login', profile: 'Default' } },
+        profiles: {
+          Default: { contents: ['skills/claude-skills'] },
+          'ferretry-claude': {
+            contents: [
+              'instructions/ferretry-work-alone',
+              'settings/ferretry-claude-comfort',
+              'mcp/notes',
+              'hooks/audit',
+              'skills/claude-skills',
+            ],
+          },
+        },
+      },
+      { logins: [sampleLogin('claude-you'), sampleLogin('claude-login', { store: 'ferretry' })] },
+    );
+
+    // Act
+    const layers = await runtimes.layers(runtime('claude-you'));
+
+    // Assert — every layer kind, not only skills: its settings, MCP servers and hooks reach its launches too.
+    should(layers).deepEqual({
+      runtime: 'claude-you',
+      profile: 'ferretry-claude',
+      mcp: ['notes'],
+      skills: ['claude-skills'],
+      settings: ['ferretry-claude-comfort'],
+      hooks: ['audit'],
+    });
+  });
+
+  it('should read the built-in profile a derived runtime runs on when the owner never copied it', async () => {
+    // Arrange
+    const { port: runtimes } = await world({ runtimes: {}, profiles: {} });
+
+    // Act
+    const layers = await runtimes.layers(runtime('claude-you'));
+
+    // Assert — the built-in holds no skills or servers: an answer, never a refusal that would read as a broken stack.
+    should(layers).deepEqual({
+      runtime: 'claude-you',
+      profile: 'ferretry-claude',
+      mcp: [],
+      skills: [],
+      settings: ['ferretry-claude-comfort'],
+      hooks: [],
+    });
   });
 });

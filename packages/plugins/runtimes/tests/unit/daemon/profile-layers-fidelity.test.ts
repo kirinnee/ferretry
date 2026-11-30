@@ -64,7 +64,9 @@ async function realWorld(files: Readonly<Record<string, string | Uint8Array>>) {
   const api: RuntimesApi = {
     ...fakeRuntimes(),
     ...createProfileLayers({
-      runtimes: () => port.collection(RUNTIME_ITEMS as never),
+      profileOf: async runtime =>
+        (port.collection(RUNTIME_ITEMS as never) as ReadonlyMap<string, { readonly profile: string }>).get(runtime)
+          ?.profile,
       profiles: () => port.collection(PROFILE_ITEMS as never),
       etag: etagOf,
       state: name => port.fileState(PROFILE_ITEMS as never, name),

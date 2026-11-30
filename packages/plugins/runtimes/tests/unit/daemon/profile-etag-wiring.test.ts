@@ -71,7 +71,9 @@ async function realWorld(world: FleetWorld) {
   /** Runs right after an etag is answered and before its caller reads the value: the window an edit can land in. */
   const hooks: { afterEtag?: (name: string) => Promise<void>; beforeWrite?: () => Promise<void> } = {};
   const api: Pick<RuntimesApi, 'profiles' | 'changeProfileLayers'> = createProfileLayers({
-    runtimes: () => port.collection(RUNTIME_ITEMS as never),
+    profileOf: async runtime =>
+      (port.collection(RUNTIME_ITEMS as never) as ReadonlyMap<string, { readonly profile: string }>).get(runtime)
+        ?.profile,
     profiles: () => port.collection(PROFILE_ITEMS as never),
     etag: async name => {
       const answered = await assembly.profileEtag(name);

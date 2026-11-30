@@ -334,7 +334,8 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       // the kernel's config writer, never kept. The etag is the profile file's own, read when asked.
       const layers = generic.layers(
         createProfileLayers({
-          runtimes: () => config.collection(runtimeItems),
+          // The runtime as a start resolves it (files plus the runtimes derived from ready logins): one owner of that fact.
+          profileOf: async runtime => (await api.get(runtime))?.profile,
           profiles: () => config.collection(profileItems),
           etag: async name => {
             if (assembly.profileEtag === undefined)

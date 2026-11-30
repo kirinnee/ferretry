@@ -23,7 +23,6 @@ import {
   type ProfileLayerName,
   type ProfileLayerOutcome,
   type ProfileSummary,
-  type RuntimeFile,
   type RuntimeId,
   type RuntimeLayers,
   type RuntimeLayersApi,
@@ -31,6 +30,7 @@ import {
   expandStack,
 } from '../../../contract/index.ts';
 import { configFileWriteRefusal } from './ports.ts';
+import { deriveRuntimes, withDerived } from '../account/derived-runtimes.ts';
 
 /** A profile stack that cannot be resolved: the sentence says which profile and why. */
 class ProfileLayersRefused extends Error {
@@ -41,8 +41,12 @@ class ProfileLayersRefused extends Error {
 }
 
 export interface ProfileLayerDeps {
-  /** `config/runtimes/*.yaml`, parsed, live. */
-  runtimes(): ReadonlyMap<string, RuntimeFile>;
+  /**
+   * The profile a runtime runs on, or `undefined` for a runtime that does not exist: the SAME resolution a start and
+   * `runtime show` make (`RuntimesApi.get`), so a runtime derived from a ready login, which has no
+   * `config/runtimes/<name>.yaml`, is read as the runtime it launches as.
+   */
+  profileOf(runtime: RuntimeId): Promise<string | undefined>;
   /** `config/profiles/*.yaml`, parsed, live. */
   profiles(): ReadonlyMap<string, ProfileFile>;
   /** The etag of one profile file as it is on disk right now (`'absent'` when there is none). Rejects when unreadable. */
@@ -285,13 +289,21 @@ export function createProfileLayers(deps: ProfileLayerDeps): RuntimeLayersApi {
     },
 
     layers: async (runtime: RuntimeId): Promise<RuntimeLayers | undefined> => {
-      const file = deps.runtimes().get(runtime);
-      if (file === undefined) return undefined;
-      const stack = resolveProfileStack(deps.profiles(), file.profile);
+      const profile = await deps.profileOf(runtime);
+      if (profile === undefined) return undefined;
+      // The built-in profiles (`ferretry-<harness>`) are read as the files beside them, as a derived runtime runs on one
+      // whether or not the owner copied it: a profile file of the same name wins (`withDerived`).
+      const builtIn = deriveRuntimes({
+        runtimes: new Map(),
+        profiles: deps.profiles(),
+        modelSets: new Map(),
+        logins: [],
+      });
+      const stack = resolveProfileStack(withDerived(deps.profiles(), builtIn.profiles), profile);
       if (!stack.ok) throw new ProfileLayersRefused(`${runtime}: ${stack.sentence}`);
       return {
         runtime: RuntimeIdSchema.parse(runtime),
-        profile: file.profile,
+        profile,
         mcp: stack.mcp,
         skills: stack.skills,
         settings: stack.settings,

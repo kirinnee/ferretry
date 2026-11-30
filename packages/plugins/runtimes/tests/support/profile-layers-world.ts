@@ -3,7 +3,13 @@ import { ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/te
 import type { ConfigCollectionDef, ConfigWriteAllDocument, KernelPorts } from '@ferretry/kernel/contract';
 import { testHost } from '@ferretry/kernel/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
-import { fakeLoginChanges, fakeLoginEnvImport, fakeLogins } from '@ferretry/plugin-logins/contract/testing';
+import type { LoginView } from '@ferretry/plugin-logins/contract';
+import {
+  fakeLoginChanges,
+  fakeLoginEnvImport,
+  fakeLogins,
+  sampleLogin,
+} from '@ferretry/plugin-logins/contract/testing';
 import { PROFILE_ITEMS, RuntimesPort, type RuntimesApi } from '../../contract/index.ts';
 import { type RuntimesAssembly, runtimesDaemon, unavailableAssembly } from '../../daemon/index.ts';
 
@@ -46,6 +52,8 @@ export interface WorldOptions {
   readonly etag?: boolean;
   /** Runs right AFTER a profile's etag was read and BEFORE anything is written: a concurrent edit lands here. */
   readonly afterEtag?: (profile: string, kernel: KernelPorts) => Promise<void>;
+  /** The logins Logins lists (default: the one ready host login `claude-you` the files' runtimes run on). */
+  readonly logins?: readonly LoginView[];
 }
 
 export async function world(files: Record<string, unknown> = FILES, options: WorldOptions = {}): Promise<World> {
@@ -75,7 +83,8 @@ export async function world(files: Record<string, unknown> = FILES, options: Wor
     ] as never,
     fakes: {
       ferrets: new FakeFerrets(),
-      logins: fakeLogins([]),
+      // The login every runtime of the files runs on: a runtime resolves (and so has layers) only on a login it can read.
+      logins: fakeLogins(options.logins ?? [sampleLogin('claude-you')]),
       loginChanges: fakeLoginChanges(),
       loginEnvImport: fakeLoginEnvImport(),
       vault: new FakeVault(),
