@@ -253,6 +253,49 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
   }
   notes.push(...mcp.notes, ...skills.notes);
 
+  const profileOf: Partial<Record<HarnessKind, string>> = {};
+  // A harness an earlier import already brought in: its login has had its `env` already, so a repeat adds none (r9 A8).
+  const importedBefore = new Set<HarnessKind>();
+  for (const harness of imported) {
+    const known = record.profiles?.[harness] ?? record.profile;
+    if (known !== undefined && existing?.profiles[known] !== undefined) {
+      profileOf[harness] = known;
+      importedBefore.add(harness);
+    }
+  }
+  // A harness the machine already runs, that an earlier import brought in, but whose runtimes the planner cannot match to
+  // that import (its record names no profile that exists, or none that a runtime uses): a skills BACKFILL. It makes no
+  // profile, login or runtime of its own (that is what produced a `-2` copy), and only hands the skills over.
+  const profilesInUse = (harness: HarnessKind): string[] => [
+    ...new Set(
+      Object.values(existing?.runtimes ?? {})
+        .filter(runtime => existing?.credentials[runtime.credential]?.harness === harness)
+        .map(runtime => runtime.profile),
+    ),
+  ];
+  const importedEarlier =
+    Object.keys(record.components).length > 0 ||
+    record.profile !== undefined ||
+    Object.keys(record.profiles ?? {}).length > 0;
+  const backfilled = new Set(
+    imported.filter(harness => {
+      const inUse = profilesInUse(harness);
+      const known = profileOf[harness];
+      return (
+        importedEarlier &&
+        inUse.length > 0 &&
+        !(options.addDuplicates ?? []).includes(harness) &&
+        (known === undefined || !inUse.includes(known))
+      );
+    }),
+  );
+
+  // When every harness is a backfill with no profile of its own to extend, only NEW skills are taken: a new part of any other
+  // kind would reach no profile, and nothing else of a machine that is already set up is touched. (An update an earlier
+  // import already offers stays offered.)
+  const skillsOnly =
+    imported.length > 0 && imported.every(harness => backfilled.has(harness) && profileOf[harness] === undefined);
+
   // Import again: keep what is new, offer what changed, leave what the person made alone.
   const components: ImportedComponent[] = [];
   const files: ImportFile[] = [];
@@ -302,6 +345,7 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
       }
       continue;
     }
+    if (skillsOnly && kind !== 'skills') continue;
     // A name the person already used for something of their own: the import takes the next free one.
     const free = freeName(name, candidate_ => taken(kind, candidate_));
     const component = { ...candidate.component, name: free } as ImportedComponent;
@@ -356,16 +400,6 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
       componentScope(reference.slice(0, reference.indexOf('/')) as ComponentKind, componentAt(reference)),
       harness,
     );
-  const profileOf: Partial<Record<HarnessKind, string>> = {};
-  // A harness an earlier import already brought in: its login has had its `env` already, so a repeat adds none (r9 A8).
-  const importedBefore = new Set<HarnessKind>();
-  for (const harness of imported) {
-    const known = record.profiles?.[harness] ?? record.profile;
-    if (known !== undefined && existing?.profiles[known] !== undefined) {
-      profileOf[harness] = known;
-      importedBefore.add(harness);
-    }
-  }
   for (const known of new Set(Object.values(profileOf))) {
     const on = imported.filter(harness => profileOf[harness] === known);
     const current = (existing as AccountModel).profiles[known];
@@ -375,8 +409,21 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
     );
     if (fresh.length > 0) profiles[known] = { ...current, layers: [...before, ...ordered(fresh)] };
   }
+  // The skills of a repeat import reach EVERY profile a runtime of the harness uses, not only the one an import made: a
+  // profile the person built by hand is as much in use. Only the skills layer is added to such a profile.
+  for (const harness of [...importedBefore, ...backfilled]) {
+    for (const used of profilesInUse(harness)) {
+      const current = profiles[used] ?? existing?.profiles[used];
+      if (current === undefined) continue;
+      const fresh = added.filter(
+        reference =>
+          reference.startsWith('skills/') && !current.layers.includes(reference) && fitsOn(harness)(reference),
+      );
+      if (fresh.length > 0) profiles[used] = { ...current, layers: [...current.layers, ...ordered(fresh)] };
+    }
+  }
   for (const harness of imported) {
-    if (profileOf[harness] !== undefined) continue;
+    if (profileOf[harness] !== undefined || backfilled.has(harness)) continue;
     // A harness imported for the first time: what an earlier import made that fits it, then what is new.
     const earlier = Object.keys(record.components).filter(
       reference => !added.includes(reference as LayerReferenceText) && componentAt(reference) !== undefined,
@@ -408,6 +455,7 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
   const duplicates: ImportDuplicate[] = [];
   const loginEnvs: ImportedLoginEnv[] = [];
   for (const harness of imported) {
+    if (backfilled.has(harness)) continue;
     const scan = scans.find(each => each.harness === harness) as HostHarnessScan;
     const wanted = credentialOf(harness, scan.login);
     const reuse =

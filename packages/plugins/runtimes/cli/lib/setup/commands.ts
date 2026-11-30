@@ -10,14 +10,18 @@ import { indent, listOrNone, unavailable } from '../fleet/account-render.ts';
 /** The scan's own sentences for a skill (or the skills folder) it refused: the scan words them, the header counts them. */
 const SKILL_REFUSAL = /^(Skill "|Your skills folder )/u;
 
-/** How many skills synced and how many did not, so the header never reads as "synced" for a folder that was refused. */
+/**
+ * How many skills the scan found (the folders an import would take: nothing has been copied yet) and how many it refused,
+ * so a refused folder never reads as found.
+ */
 function skillsLine(scan: HarnessScan): string {
   const refused = scan.problems.filter(problem => SKILL_REFUSAL.test(problem)).length;
-  if (refused === 0)
-    return scan.skills.length === 0 ? 'none' : `${String(scan.skills.length)} synced (${scan.skills.join(', ')})`;
-  const synced =
-    scan.skills.length === 0 ? 'none synced' : `${String(scan.skills.length)} synced (${scan.skills.join(', ')})`;
-  return `${synced}; ${String(refused)} not synced (see the Problem lines below)`;
+  const found =
+    scan.skills.length === 0
+      ? undefined
+      : `${String(scan.skills.length)} found (an import would take: ${scan.skills.join(', ')})`;
+  if (refused === 0) return found ?? 'none';
+  return `${found ?? 'none found'}; ${String(refused)} refused (see the Problem lines below)`;
 }
 
 /** What the first run found for one tool, before anybody chooses. Names only, never a value. */

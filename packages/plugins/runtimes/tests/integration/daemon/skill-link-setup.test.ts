@@ -112,7 +112,11 @@ it.each(['link', 'directory', 'missing'] as const)(
     });
     const scan = (await scanner.scan())[0];
     expect(scan?.skills).toEqual([]);
-    expect(scan?.problems).toEqual([expect.stringMatching(/Skill "linked-marker".*regular SKILL\.md/u)]);
+    expect(scan?.problems).toEqual([
+      kind === 'missing'
+        ? 'Folder "linked-marker" has no SKILL.md, so it is not a skill and was not imported.'
+        : expect.stringMatching(/Skill "linked-marker".*regular SKILL\.md/u),
+    ]);
   },
 );
 

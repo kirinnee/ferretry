@@ -86,7 +86,7 @@ import type { FleetDocumentWrite, FleetModelApplyPlan } from '../provisioning.ts
 import { notingLanded } from './apply-bracket.ts';
 import { type ApplyLedger, namingWhatLanded } from './apply-ledger.ts';
 import { configurationLanded, failedApplySentence, landedWithCommittedFleet } from './failed-apply.ts';
-import { importSummary, type LeftOut, notImported, takeFolder } from './import-summary.ts';
+import { importedPartLines, importSummary, type LeftOut, notImported, takeFolder } from './import-summary.ts';
 import { putConfigFile, writeConfigFiles } from './setup-config-files.ts';
 import { reportLeft, writeVaultAndLogins } from './setup-vault-logins.ts';
 import {
@@ -797,7 +797,7 @@ export class FleetSetupService {
             `Hands ${plural(handed.length, 'part')} to the parts of Ferretry that own them (${handed.map(write => write.file).join(', ')}).`,
           ]),
       ...updates.map(update => `Updates ${update.reference} from its changed source.`),
-      ...Object.keys(plan.profiles).map(name => `Profile ${name}.`),
+      ...importedPartLines(plan, existing),
       ...(runtimes.length > 0 ? [`Runtimes: ${runtimes.join(', ')}.`] : []),
       ...plan.notes.map(note => note.text),
       ...secretSentences(

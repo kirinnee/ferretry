@@ -73,6 +73,13 @@ export interface HostHarnessScanDeps {
 
 const LINK_REFUSED = 'symbolic links are not readable setup paths';
 
+/** A folder in a skills folder that holds no SKILL.md at its root: not a skill, so it is skipped with this one sentence. */
+class NotASkill extends Error {
+  constructor(item: string) {
+    super(`Folder "${item}" has no SKILL.md, so it is not a skill and was not imported.`);
+  }
+}
+
 const DEFAULT_MAX_SKILL_FILES = 2_000;
 
 /** The largest skill file a scan or an import reads whole; a larger one is told apart by a marker and skipped by the import. */
@@ -317,6 +324,10 @@ export class HostHarnessScanner {
           }
           found.push({ item, source, digest });
         } catch (error) {
+          if (error instanceof NotASkill) {
+            problems.push(error.message);
+            continue;
+          }
           const source = join(top.path, item);
           problems.push(`Skill "${item}" at ${source} could not be read (${errorText(error)}).`);
         }
@@ -368,14 +379,18 @@ export class HostHarnessScanner {
   async #digest(home: string, root: string, item: string, problems: string[]): Promise<string | undefined> {
     const all: { path: string; kind: HostEntry['kind']; mark: string | undefined }[] = [];
     const pending = [root];
+    let named = false;
     for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
       for (const entry of await this.#entries(home, next)) {
         const path = join(next, entry.name);
+        if (path === join(root, 'SKILL.md')) named = true;
         if (entry.kind === 'directory') pending.push(path);
         else all.push({ path, kind: entry.kind, mark: entry.mark });
         if (all.length > this.#maxSkillFiles) return undefined;
       }
     }
+    // No SKILL.md named at the root at all: not a skill, whatever else is inside it (a folder of folders, a sync folder).
+    if (!named) throw new NotASkill(item);
     if (all.find(file => file.path === join(root, 'SKILL.md'))?.kind !== 'file') {
       const onlyLinks = all.length > 0 && all.every(file => file.kind === 'link');
       throw new Error(

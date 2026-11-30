@@ -34,6 +34,23 @@ export function notImported(left: readonly LeftOut[]): string[] {
   return [`Not imported: ${named.join(', ')}${more > 0 ? `, and ${String(more)} more` : ''}.`];
 }
 
+/**
+ * What a plan adds to the parts of a setup, said before it is applied: each skills selection with the skills it names, then each
+ * profile (a new one by name; one already here by the layers it GAINS, so a repeat import shows every profile's change).
+ */
+export function importedPartLines(plan: ImportPlan, existing: AccountModel | undefined): string[] {
+  const skills = plan.components.flatMap(component =>
+    component.kind === 'skills' ? [`Skills ${component.name}: ${component.value.items.join(', ')}.`] : [],
+  );
+  const profiles = Object.entries(plan.profiles).map(([name, profile]) => {
+    const before = existing?.profiles[name]?.layers;
+    return before === undefined
+      ? `Profile ${name}.`
+      : `Profile ${name} gains ${profile.layers.filter(layer => !before.includes(layer)).join(', ')}.`;
+  });
+  return [...skills, ...profiles];
+}
+
 /** `1 runtime created on QA Box: Claude · your terminal sign-in.`, or what was imported when it made none; then what was left out. */
 export function importSummary(
   machine: string,
