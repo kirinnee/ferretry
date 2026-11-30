@@ -47,6 +47,10 @@ const inside = (base: string, path: string): string | undefined => {
   return found === '..' || found.startsWith(`..${sep}`) || isAbsolute(found) ? undefined : found;
 };
 const touches = (a: string, b: string): boolean => inside(a, b) !== undefined || inside(b, a) !== undefined;
+interface SkillExclusions {
+  readonly harness: readonly string[];
+  readonly private: readonly { readonly path: string; readonly label: string }[];
+}
 
 export interface SkillLinksOptions {
   readonly userHome: string;
@@ -82,18 +86,7 @@ export class SkillLinks {
     if (!link.ok) return refuse('it could not be resolved');
     let real: string;
     try {
-      for (const home of [...this.options.harnessHomes, ...(context.harnessHomes ?? [])]) {
-        this.#harnessHomes.add(home);
-        const at = wide.resolve(home);
-        if (!at.ok) return refuse('a configured harness home could not be checked');
-        try {
-          this.#harnessHomes.add(await wide.realPath(at.value));
-        } catch (error) {
-          // Keep the named exclusion when absent or kernel-private; no bytes are read through this metadata handle.
-          if ((error as { code?: string }).code !== 'ENOENT' && (error as { refusal?: string }).refusal !== 'fenced')
-            throw error;
-        }
-      }
+      for (const home of context.harnessHomes ?? []) this.#harnessHomes.add(home);
       real = await wide.realPath(link.value);
     } catch (error) {
       const code = (error as { code?: string }).code;
@@ -109,8 +102,6 @@ export class SkillLinks {
       if (location !== undefined) return refuse(location);
       // Shape comes before the private-path list. A collection is a narrow metadata-only exception, never a copy source.
       await this.#shape(real, context.collection === true);
-      const reason = this.#judge(real);
-      if (reason !== undefined) return refuse(reason);
       await this.#check(real, '', context.collection === true);
     } catch (error) {
       return refuse(error instanceof Error ? error.message : 'the folder it leads to could not be opened');
@@ -147,21 +138,45 @@ export class SkillLinks {
     return undefined;
   }
 
-  #judge(real: string): string | undefined {
+  /** Named exclusions AND their current canonical destinations, refreshed at scan and before apply reads. */
+  async #exclusions(): Promise<SkillExclusions> {
+    const wide = this.roots.root('harness-home', { subfolder: '/' });
+    const canonical = async (path: string): Promise<readonly string[]> => {
+      const at = wide.resolve(path);
+      if (!at.ok) throw new Error('a private folder or harness home could not be checked');
+      try {
+        return [path, await wide.realPath(at.value)];
+      } catch (error) {
+        const code = (error as { code?: string }).code;
+        // Missing names keep their spelling exclusion. Kernel-private destinations remain fenced by the kernel.
+        if (code === 'ENOENT' || code === 'ENOTDIR' || (error as { refusal?: string }).refusal === 'fenced')
+          return [path];
+        throw new Error('a private folder or harness home could not be checked');
+      }
+    };
+    const [harness, privatePaths] = await Promise.all([
+      Promise.all([...this.#harnessHomes].map(canonical)),
+      Promise.all(
+        PRIVATE_BELOW_HOME.map(async label =>
+          (await canonical(join(this.options.userHome, label))).map(path => ({ path, label })),
+        ),
+      ),
+    ]);
+    return { harness: harness.flat(), private: privatePaths.flat() };
+  }
+
+  #judge(real: string, exclusions: SkillExclusions): string | undefined {
     const location = this.#location(real);
     if (location !== undefined) return location;
-    if ([...this.#harnessHomes].some(home => touches(home, real))) {
+    if (exclusions.harness.some(home => touches(home, real))) {
       return "it leads into or contains a harness's own folder";
     }
     const home = inside(this.options.userHome, real);
     const store = inside(this.#store, real);
     const lower = (home ?? store ?? '').toLowerCase();
-    for (const folder of PRIVATE_BELOW_HOME) {
-      if (
-        touches(join(this.options.userHome, folder).toLowerCase(), real.toLowerCase()) ||
-        `/${lower}/`.includes(`/${folder}/`)
-      ) {
-        return `it leads into or contains a private folder (~/${folder})`;
+    for (const { path, label } of exclusions.private) {
+      if (touches(path.toLowerCase(), real.toLowerCase()) || `/${lower}/`.includes(`/${label}/`)) {
+        return `it leads into or contains a private folder (~/${label})`;
       }
     }
     return real.split(sep).some(isSignInName) ? 'it passes through a sign-in file name' : undefined;
@@ -182,7 +197,8 @@ export class SkillLinks {
   async #check(real: string, path: string, collection: boolean): Promise<void> {
     const root = this.#reach(real);
     await this.#shape(real, collection);
-    const reason = this.#judge(real);
+    const exclusions = await this.#exclusions();
+    const reason = this.#judge(real, exclusions);
     if (reason !== undefined) throw new Error(reason);
     const absolute = join(real, path);
     const at = root.resolve(path === '' ? '.' : path);
@@ -190,7 +206,7 @@ export class SkillLinks {
     const canonical = await root.realPath(at.value);
     if (canonical !== absolute || inside(real, canonical) === undefined)
       throw new Error('the skill path changed or leads out of its folder');
-    const refusal = this.#judge(canonical);
+    const refusal = this.#judge(canonical, exclusions);
     if (refusal !== undefined) throw new Error(refusal);
     if (inside(this.#store, real) === undefined) return;
     // Include the store itself, its item, every directory, and the final file.

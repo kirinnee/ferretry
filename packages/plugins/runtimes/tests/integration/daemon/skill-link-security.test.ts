@@ -109,6 +109,76 @@ describe('linked skill security policy at scan and apply', () => {
     expect(followed).toMatchObject({ ok: false, reason: expect.stringContaining('private folder') });
   });
 
+  it('refuses the canonical destination of a private directory alias', async () => {
+    const world = await fleetWorld();
+    const real = join(world.person, 'private-ssh-target');
+    await put(join(real, 'SKILL.md'));
+    await put(join(real, 'id_fake'), 'INERT_PRIVATE_ALIAS_FIXTURE');
+    await symlink(real, join(world.person, '.ssh'));
+    await link(world, real);
+    const { claude } = setup(world);
+    const scan = await claude();
+    expect(scan?.skills).toEqual([]);
+    expect(scan?.problems.join('\n')).toContain('private folder');
+  });
+
+  it('refuses a private gh config directory alias and its ancestor', async () => {
+    const world = await fleetWorld();
+    const parent = join(world.person, 'checkout/skills/review');
+    const real = join(parent, 'github-login');
+    await put(join(parent, 'SKILL.md'));
+    await put(join(real, 'SKILL.md'));
+    await put(join(real, 'hosts.yml'), 'INERT_PRIVATE_ALIAS_FIXTURE');
+    await mkdir(join(world.person, '.config'), { recursive: true });
+    await symlink(real, join(world.person, '.config/gh'));
+    await link(world, real, 'gh');
+    await link(world, parent, 'ancestor');
+    const scan = await setup(world).claude();
+    expect(scan?.skills).toEqual([]);
+    expect(scan?.problems.filter(problem => problem.includes('private folder'))).toHaveLength(2);
+  });
+
+  it('refuses a private alias whose destination is outside home, in a Nix store item', async () => {
+    const world = await fleetWorld();
+    const store = join(dirname(world.person), 'nix/store');
+    const real = join(store, 'abcdfghijklmnpqrsvwxyz0123456789-ssh');
+    await put(join(real, 'SKILL.md'));
+    await put(join(real, 'id_fake'), 'INERT_PRIVATE_ALIAS_FIXTURE');
+    await symlink(real, join(world.person, '.ssh'));
+    await link(world, real);
+    const scan = await setup(world, undefined, store).claude();
+    expect(scan?.skills).toEqual([]);
+    expect(scan?.problems.join('\n')).toContain('private folder');
+  });
+
+  it('keeps the spelling exclusion and does not crash when a private alias dangles', async () => {
+    const world = await fleetWorld();
+    const real = join(world.person, '.ssh/skill');
+    await put(join(real, 'SKILL.md'));
+    const owner = join(world.person, '.config/home-manager/skills/x');
+    await put(join(owner, 'SKILL.md'), '# x');
+    await link(world, owner, 'x');
+    await link(world, real, 'spelled');
+    await symlink(join(world.person, 'missing-gh'), join(world.person, '.config/gh'));
+    await symlink(join(world.person, 'missing-aws'), join(world.person, '.aws'));
+    const scan = await setup(world).claude();
+    expect(scan?.skills).toMatchObject([{ item: 'x', source: owner }]);
+    expect(scan?.problems.join('\n')).toContain('private folder');
+  });
+
+  it('rechecks a private alias created after scan before copying at apply', async () => {
+    const world = await fleetWorld();
+    const real = join(world.person, 'checkout/skills/review');
+    await put(join(real, 'SKILL.md'));
+    await link(world, real);
+    const { claude, disk } = setup(world);
+    expect((await claude())?.skills).toHaveLength(1);
+    await symlink(real, join(world.person, '.ssh'));
+    const destination = join(world.fleet, 'assets/skills/test');
+    await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
+    await expect(disk.copyInto(real, destination, 0o755)).rejects.toThrow(/private folder/u);
+  });
+
   it('refuses a private directory nested inside a skill before reading its ordinary files', async () => {
     const world = await fleetWorld();
     const real = join(world.person, 'checkout/skills/review');
