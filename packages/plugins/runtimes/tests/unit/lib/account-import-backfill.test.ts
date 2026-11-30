@@ -161,3 +161,111 @@ describe('planImport — a repeat import on a machine that already has runtimes 
     should(Object.keys(planned.runtimes)).deepEqual(['claude-default-2']);
   });
 });
+
+/** A hand-built model of logins, profiles and runtimes (parsed where the planner needs real parts, cast elsewhere). */
+const modelOf = (parts: {
+  readonly credentials: Record<string, unknown>;
+  readonly profiles: Record<string, string[]>;
+  readonly runtimes: Record<string, { credential: string; profile: string; harness?: string }>;
+  readonly skills?: boolean;
+}): AccountModel =>
+  ({
+    version: 1,
+    credentials: parts.credentials,
+    components: {
+      instructions: { generic: { text: 'x' } },
+      mcp: {},
+      skills: parts.skills === true ? { 'claude-skills': { items: ['alpha'], harness: 'claude' } } : {},
+      settings: {},
+      hooks: {},
+      modelSets: {},
+    },
+    profiles: Object.fromEntries(Object.entries(parts.profiles).map(([name, layers]) => [name, { layers }])),
+    runtimes: parts.runtimes,
+  }) as unknown as AccountModel;
+
+const BOTH = { store: 'ferretry', claude: {}, codex: {} };
+
+/** An earlier import that took no skills, then `existing` as the person left it, planned `--only skills` with one new skill. */
+const planOver = (existing: AccountModel, skills: readonly string[], record?: unknown) => {
+  const first = planImport([host([])], { kits: KITS, digest });
+  return planImport([host(skills)], {
+    kits: KITS,
+    digest,
+    existing,
+    record: (record ?? mergeImportRecord(first)) as never,
+    include: ['claude'],
+    only: 'skills',
+  });
+};
+
+describe('planImport --only skills — which profiles, and which words (r2)', () => {
+  it('should pick profiles by the CLI a runtime RUNS, not by its login’s primary harness', () => {
+    const existing = modelOf({
+      credentials: {
+        'dual-codex': { harness: 'codex', ...BOTH },
+        'dual-claude': { harness: 'claude', ...BOTH },
+      },
+      profiles: { 'for-claude': ['instructions/generic'], 'for-codex': ['instructions/generic'] },
+      runtimes: {
+        'actual-claude': { credential: 'dual-codex', profile: 'for-claude', harness: 'claude' },
+        'actual-codex': { credential: 'dual-claude', profile: 'for-codex', harness: 'codex' },
+      },
+    });
+    const planned = planOver(existing, ['atlas']);
+    should(Object.keys(planned.profiles)).deepEqual(['for-claude']);
+    should(planned.profiles['for-claude']?.layers).deepEqual(['instructions/generic', 'skills/claude-skills']);
+  });
+
+  it('should leave a profile alone, and say why, when a runtime of another CLI uses it too', () => {
+    const existing = modelOf({
+      credentials: {
+        'dual-claude': { harness: 'claude', ...BOTH },
+        'codex-only': { harness: 'codex', store: 'ferretry' },
+      },
+      profiles: { shared: ['instructions/generic'] },
+      runtimes: {
+        'shared-claude': { credential: 'dual-claude', profile: 'shared', harness: 'claude' },
+        'shared-codex': { credential: 'codex-only', profile: 'shared' },
+      },
+    });
+    const planned = planOver(existing, ['atlas']);
+    should(planned.profiles).deepEqual({});
+    should(planned.notes.map(note => note.text).filter(text => text.startsWith('Profile '))).deepEqual([
+      "Profile shared was left as it is: Codex runtime shared-codex uses it too, and the skills layer would make it Claude Code only. Give shared-codex a profile of its own, or Claude Code's runtimes one, then link again.",
+    ]);
+  });
+
+  it('should give a profile made LATER the skills already installed, with nothing installed again', () => {
+    const base = modelOf({
+      credentials: { 'claude-you': { harness: 'claude', store: 'host' } },
+      profiles: { generic: ['instructions/generic'], done: ['instructions/generic', 'skills/claude-skills'] },
+      runtimes: {
+        'claude-done': { credential: 'claude-you', profile: 'done' },
+        'claude-later': { credential: 'claude-you', profile: 'generic' },
+      },
+      skills: true,
+    });
+    // The digest an import of exactly this host selection records: the selection is then unchanged.
+    const bare = modelOf({
+      credentials: { 'claude-you': { harness: 'claude', store: 'host' } },
+      profiles: { generic: ['instructions/generic'] },
+      runtimes: { 'claude-later': { credential: 'claude-you', profile: 'generic' } },
+    });
+    const recorded = planOver(bare, ['alpha']).record.components['skills/claude-skills'];
+    const settled = planOver(base, ['alpha'], { version: 1, components: { 'skills/claude-skills': recorded } });
+    should(settled.components).deepEqual([]);
+    should(settled.updates).deepEqual([]);
+    should(Object.keys(settled.profiles)).deepEqual(['generic']);
+    should(settled.profiles.generic?.layers).deepEqual(['instructions/generic', 'skills/claude-skills']);
+  });
+
+  it('should keep a legacy record’s shape: its profile key stays, no profiles map appears', () => {
+    const { existing, record } = setUp(true);
+    const legacy = { ...record, profile: Object.values(existing.runtimes)[0]?.profile, profiles: undefined };
+    const planned = planOver(existing, NAMES, legacy);
+    should(planned.record.profiles).equal(undefined);
+    should(planned.record.profile).equal(legacy.profile);
+    should(Object.keys(planned.record.components)).containEql('skills/claude-skills');
+  });
+});
