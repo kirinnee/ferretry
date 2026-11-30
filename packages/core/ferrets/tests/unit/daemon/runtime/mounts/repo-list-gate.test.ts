@@ -183,6 +183,47 @@ describe('the repository worktree list is a read: it asks no passkey for a regis
   });
 });
 
+describe('the ferrets-working refresh: the same plain read a ferret state change repeats', () => {
+  /** A paired device holding configure AND a live step-up: the case where a careless read could spend its proof. */
+  const holder = () => {
+    const demands: unknown[] = [];
+    let claims = 0;
+    const standing = {
+      credential: { kind: 'authenticated', tokenClass: 'device' },
+      presentation: { stepUp: true },
+      governance: {
+        governed: true,
+        decide: (demand: unknown) => {
+          demands.push(demand);
+          return { allowed: true, steppedUp: true };
+        },
+      },
+      claimStepUp: () => {
+        claims += 1;
+        return true;
+      },
+      spendStepUp: () => {
+        claims += 1;
+      },
+    } as unknown as CallStanding;
+    return { standing, demands, claims: () => claims };
+  };
+
+  test.each([
+    ['named by project id', { project: 'p1' }],
+    ['named by project and recorded common directory', { moveProject: 'p1', commonDir: '/work/alpha/sub/.git' }],
+  ])('%s: no Gate decision, no proof claimed or spent, however often it repeats', async (_name, query) => {
+    const worktrees = subsystem(async () => WORK);
+    const { standing, demands, claims } = holder();
+    for (let refresh = 0; refresh < 3; refresh += 1) {
+      const response = await list(worktrees, standing, query);
+      expect(response.status).toBe(200);
+    }
+    expect(demands).toEqual([]);
+    expect(claims()).toBe(0);
+  });
+});
+
 describe('the repository worktree list keeps the passkey for a repository it cannot tie to a project', () => {
   const outside = async (query: Record<string, string>, roots: (() => Promise<readonly string[]>) | undefined) => {
     const worktrees = subsystem(roots);
