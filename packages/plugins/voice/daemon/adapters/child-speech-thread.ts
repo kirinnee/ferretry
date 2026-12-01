@@ -147,6 +147,9 @@ export function startChildThread<Call extends { readonly kind: string }, Reply e
     } catch (error) {
       if (error instanceof FrameError) fail('it sent something that could not be read');
     }
+    // The frame descriptor's one release: the reader has returned, so no read is in flight on the number and it is safe to
+    // free (on a runtime that closes it at finalization instead, the child handle makes this a no-op).
+    child.closePipes();
     framesEnded = true;
     if (over) return;
     // The answer stream ended. A host that ended it by dying is explained by its exit, which follows within a moment.
@@ -156,7 +159,7 @@ export function startChildThread<Call extends { readonly kind: string }, Reply e
     if (exit === undefined && !wanted)
       fail(reader.incomplete ? 'it sent an answer that was cut short' : 'it closed the pipe its answers go on');
     else settle();
-    // The child handle is the pipe's owner (it closes the descriptor when it is finalized): it stays reachable until the last read.
+    // The child handle stays reachable until the last read: a runtime that closes the descriptor at finalization must not do it early.
     void child.pid;
   })();
   // The host's stdout and stderr are read so their pipes never fill; they are diagnostics and nothing else.

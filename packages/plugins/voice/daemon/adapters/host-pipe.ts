@@ -12,10 +12,11 @@ const LONGEST_WAIT_MS = 20;
  * descriptor: a read that is ahead of the host answers EAGAIN ("nothing yet"), so this asks again, a little less often the
  * longer the host is quiet (1 ms doubling to 20 ms, back to 1 ms at the next bytes) rather than a timer that never rests.
  *
- * THIS NEVER CLOSES THE DESCRIPTOR: it has exactly one owner and it is not this. The runtime's child handle keeps the number
- * it handed over and closes it when that handle is finalized (Bun 1.3.13 does); a second close here would, once the number
- * had been given to the NEXT host's pipe, end that pipe from under it (EPIPE on the host's first answer). So the caller keeps
- * the child handle reachable for as long as it reads (see `startChildThread`), and `stopped` is asked before every read.
+ * THIS NEVER CLOSES THE DESCRIPTOR: it has exactly one owner and it is not this. The child handle owns the number and
+ * releases it through `closePipes` (the kernel knows which runtime closes it: Bun 1.4 leaves it to the caller, 1.3 closes it
+ * itself when the handle is finalized, and a second close would end the NEXT host's pipe from under it). So the caller
+ * releases it ONCE, after this has returned and no read is in flight (see `startChildThread`), and `stopped` is asked
+ * before every read.
  */
 export async function* readHostPipe(fd: number, stopped: () => boolean): AsyncGenerator<Uint8Array> {
   const buffer = Buffer.alloc(CHUNK_BYTES);

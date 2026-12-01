@@ -107,7 +107,11 @@ export interface ChildHandle {
    * Close-on-exec, so no other child inherits one. Hand them on (a worker's transport) and close with `closePipes`.
    */
   readonly pipes: readonly number[];
-  /** Closes the daemon's ends of the extra pipes, once; later calls do nothing. */
+  /**
+   * Releases the daemon's ends of the extra pipes, once; later calls do nothing. Call it when no read or write is in flight
+   * on them. Where the runtime closes them itself when the child is finalized (Bun 1.3), this leaves that to it, so a
+   * number is never closed twice.
+   */
   closePipes(): void;
 }
 

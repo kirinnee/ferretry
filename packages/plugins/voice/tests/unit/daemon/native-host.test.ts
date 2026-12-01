@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { fstatSync } from 'node:fs';
+import { fstatSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { startChildThread } from '../../../daemon/adapters/child-speech-thread.ts';
@@ -286,6 +286,32 @@ describe('the child thread', () => {
       await thread.terminate();
     }
   }, 30_000);
+
+  test('retired hosts give their frame descriptor back: after 60 sequential real hosts the process holds no more descriptors', async () => {
+    const open = (): number => readdirSync('/dev/fd').length;
+    const retire = async (round: number): Promise<void> => {
+      const thread = hostThread();
+      await thread.call({ kind: 'speak', text: `host ${round}`, speaker: 0 } as never);
+      await thread.terminate();
+    };
+    // One host first, so what a first start allocates once (a pool, a cache) is not counted as a leak.
+    await retire(-1);
+    const settle = async (): Promise<void> => {
+      for (let pass = 0; pass < 3; pass += 1) {
+        await Bun.sleep(50);
+        Bun.gc(true);
+      }
+    };
+    await settle();
+    const before = open();
+    for (let round = 0; round < 60; round += 1) {
+      await retire(round);
+      if (round % 20 === 19) Bun.gc(true);
+    }
+    await settle();
+    // A leak is one descriptor per host (60 here); the allowance is for whatever the runtime itself opens meanwhile.
+    expect(open() - before).toBeLessThanOrEqual(6);
+  }, 120_000);
 
   test('a request over the frame bound is refused before it is sent, and the host is not hurt', async () => {
     const thread = hostThread();

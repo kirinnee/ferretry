@@ -89,6 +89,17 @@ const signalName = (code: string | number | null): string | null => (code === nu
 const MAX_EXTRA_PIPES = 4;
 
 /**
+ * WHO CLOSES THE DAEMON'S END OF AN EXTRA PIPE depends on the runtime. From Bun 1.4.0, reading `child.stdio` hands the
+ * descriptors to the caller and finalization skips them, so `closePipes` is the only close there is. Before that (1.3.x)
+ * Bun keeps them and closes them when the child is finalized: closing here too would close a number the next child may
+ * already hold. So one owner either way: us from 1.4.0, Bun before it.
+ */
+const callerOwnsExtraPipes = (): boolean => {
+  const [major = 0, minor = 0] = Bun.version.split('.').map(Number);
+  return major > 1 || (major === 1 && minor >= 4);
+};
+
+/**
  * The NON-secret environment names `git` and `gh` children are given from the daemon's own environment, so a
  * keyring-backed `gh` (the session bus and runtime directory), its own config folder, an ssh agent for clones and an
  * operator's proxy keep working. Every other name, and every token (`GH_TOKEN`, `GITHUB_TOKEN`, ...), stays out: a
@@ -280,12 +291,14 @@ export function bunSpawn(
     // Reading `stdio` hands the daemon's ends over; Bun made them close-on-exec.
     const pipes = extra === 0 ? [] : (child.stdio as unknown as readonly (number | null)[]).slice(3, 3 + extra);
     let pipesOpen = pipes.length > 0;
+    const ownsPipes = callerOwnsExtraPipes();
     const handle: ChildHandle = {
       pid: child.pid,
       pipes: pipes.filter((fd): fd is number => typeof fd === 'number'),
       closePipes: () => {
         if (!pipesOpen) return;
         pipesOpen = false;
+        if (!ownsPipes) return;
         for (const fd of pipes) if (typeof fd === 'number') closeDescriptor(fd, () => undefined);
       },
       stdout: child.stdout,
