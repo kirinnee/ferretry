@@ -2,6 +2,8 @@ import type { ChildHandle, Clock, SpawnPort } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import type { RequestThread } from '../lib/engine/ports.ts';
 import { encodeFrame, FrameError, FrameReader } from '../lib/native/frames.ts';
+import { hostDiagnostics, type DiagnosticLog } from './host-diagnostics.ts';
+import { exitGrace, readHostPipe } from './host-pipe.ts';
 import { ChildStopped } from '../lib/native/stopped.ts';
 
 /** The program a host child runs: the daemon's own executable, told which engine's worker to hold. */
@@ -16,6 +18,8 @@ export interface ChildThreadParts {
   readonly command: HostCommand;
   /** What the host is called in a sentence ("speech engine", "reply voice"). */
   readonly words: string;
+  /** Where what the host prints on stdout and stderr goes, bounded, as diagnostics. Without one it is read and dropped. */
+  readonly log?: DiagnosticLog;
 }
 
 /**
@@ -63,14 +67,16 @@ function endedWith(code: number | null): string {
 
 /**
  * ONE NATIVE ENGINE'S HOST: a child process of the daemon that holds the engine's worker (and so the native library), spoken
- * to in frames over its stdin and stdout. A fault inside sherpa-onnx or onnxruntime ends that child and nothing else: every
+ * to in frames: requests on its stdin, answers on its own descriptor (fd 3), never on stdout. A fault inside sherpa-onnx or onnxruntime ends that child and nothing else: every
  * call waiting on it fails with {@link ChildStopped} and a plain sentence, and the engine starts a new one at its next use.
  *
  * - SEALED, env `{}`: the host sees the nine names a sealed child inherits and nothing else, so no `LD_LIBRARY_PATH` or
  *   `DYLD_*` of the daemon's reaches the loader (the library finds its two neighbours by its own run-path).
  * - NO ORPHANS: the host reads its stdin and ends when it closes, so a daemon that is killed outright takes it along; an
  *   ordinary end is `terminate` (SIGTERM, then SIGKILL after a short grace), and a deadline or a frame it cannot read kills it.
- * - A host's stderr is read and thrown away: it may name paths and never what was said, and nothing here repeats it.
+ * - STDOUT AND STDERR ARE NOT PROTOCOL. A native library prints on both whenever it likes, so the frames have a descriptor
+ *   of their own and whatever the host prints is only a diagnostic: read so its pipe never fills, and given to the log
+ *   bounded (`host-diagnostics.ts`). Only bytes that are not a frame ON THE FRAME DESCRIPTOR end the host.
  */
 export function startChildThread<Call extends { readonly kind: string }, Reply extends { readonly ok: true }>(
   parts: ChildThreadParts,
@@ -79,7 +85,11 @@ export function startChildThread<Call extends { readonly kind: string }, Reply e
   const child: ChildHandle = parts.spawn.start(parts.command.program, [...parts.command.args], {
     sealed: true,
     env: {},
+    extraPipes: 1,
   });
+  const frameFd = child.pipes[0];
+  if (frameFd === undefined) throw new Error(`The ${words} could not be given a pipe for its answers.`);
+  const diagnostics = hostDiagnostics(parts.log, child);
   const waiting = new Map<number, Waiting>();
   const ended: ((stopped?: string) => void)[] = [];
   let next = 1;
@@ -107,10 +117,22 @@ export function startChildThread<Call extends { readonly kind: string }, Reply e
     child.kill('SIGKILL');
   };
 
+  // THE EXIT WAITS FOR THE FRAMES. A host may write whole answers and exit at once; they sit in the pipe, and a child's exit
+  // must not reject a call whose answer is already there. So the exit and the end of the frame stream are settled together:
+  // the buffered frames are read to the end first, then what is still waiting is told how the host ended.
   const reader = new FrameReader();
+  let exit: { readonly code: number | null } | { readonly failed: true } | undefined;
+  let framesEnded = false;
+  let exitKnown: () => void = () => undefined;
+  const exitSeen = new Promise<void>(resolve => (exitKnown = resolve));
+  const settle = (): void => {
+    if (over || exit === undefined || !framesEnded) return;
+    if (wanted) finish(undefined);
+    else finish('failed' in exit ? 'it stopped unexpectedly' : endedWith(exit.code));
+  };
   void (async () => {
     try {
-      for await (const chunk of child.stdout) {
+      for await (const chunk of readHostPipe(frameFd, () => over)) {
         for (const { message } of reader.push(chunk)) {
           const reply = message as { id?: unknown; ok?: unknown; sentence?: unknown };
           if (typeof reply.id !== 'number') continue;
@@ -125,18 +147,43 @@ export function startChildThread<Call extends { readonly kind: string }, Reply e
     } catch (error) {
       if (error instanceof FrameError) fail('it sent something that could not be read');
     }
+    // The frame descriptor's one release: the reader has returned, so no read is in flight on the number and it is safe to
+    // free (on a runtime that closes it at finalization instead, the child handle makes this a no-op).
+    child.closePipes();
+    framesEnded = true;
+    if (over) return;
+    // The answer stream ended. A host that ended it by dying is explained by its exit, which follows within a moment.
+    if (exit === undefined && !wanted) await Promise.race([exitSeen, exitGrace()]);
+    if (over) return;
+    // Still running, and nothing more can come (or only half an answer did): what waits is told now, not at its deadline.
+    if (exit === undefined && !wanted)
+      fail(reader.incomplete ? 'it sent an answer that was cut short' : 'it closed the pipe its answers go on');
+    else settle();
+    // The child handle stays reachable until the last read: a runtime that closes the descriptor at finalization must not do it early.
+    void child.pid;
   })();
-  void (async () => {
-    // The host's stderr is read so its pipe never fills; none of it is kept.
-    try {
-      for await (const _ of child.stderr) void _;
-    } catch {
-      // closed
-    }
-  })();
+  // The host's stdout and stderr are read so their pipes never fill; they are diagnostics and nothing else.
+  for (const stream of ['stdout', 'stderr'] as const) {
+    void (async () => {
+      try {
+        for await (const chunk of child[stream]) diagnostics.push(stream, chunk);
+      } catch {
+        // closed
+      }
+      diagnostics.end(stream);
+    })();
+  }
   void child.exited.then(
-    code => finish(wanted ? undefined : endedWith(code)),
-    () => finish(wanted ? undefined : 'it stopped unexpectedly'),
+    code => {
+      exit = { code };
+      exitKnown();
+      settle();
+    },
+    () => {
+      exit = { failed: true };
+      exitKnown();
+      settle();
+    },
   );
 
   return {

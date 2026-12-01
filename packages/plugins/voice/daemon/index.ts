@@ -88,6 +88,7 @@ export default implementDaemon(manifest, {
               clock: kernel.clock,
               command: nativeHostCommand('speech'),
               words: 'speech engine',
+              log: engineLog,
             }) as SpeechThread)
           : startSpeechThread(kernel.workers, kernel.clock),
       availableMemory: () => freemem(),
@@ -113,6 +114,7 @@ export default implementDaemon(manifest, {
               clock: kernel.clock,
               command: nativeHostCommand('reply'),
               words: 'reply voice',
+              log: replyLog,
             }) as ReplyThread)
           : startReplyThread(kernel.workers, kernel.clock),
       availableMemory: () => freemem(),
