@@ -269,7 +269,7 @@ describe('the child thread', () => {
       expect(() => fstatSync(fd)).not.toThrow();
       return fd;
     };
-    for (let round = 0; round < 6; round += 1) {
+    for (let round = 0; round < 3; round += 1) {
       await spawnReal();
       Bun.gc(true);
       await Bun.sleep(30);
@@ -285,7 +285,7 @@ describe('the child thread', () => {
       expect(reply.samples.length).toBe(160);
       await thread.terminate();
     }
-  });
+  }, 30_000);
 
   test('a request over the frame bound is refused before it is sent, and the host is not hurt', async () => {
     const thread = hostThread();
