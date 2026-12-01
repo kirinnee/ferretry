@@ -3,7 +3,7 @@ import { milliseconds } from '@ferretry/std';
 import type { RequestThread } from '../lib/engine/ports.ts';
 import { encodeFrame, FrameError, FrameReader } from '../lib/native/frames.ts';
 import { hostDiagnostics, type DiagnosticLog } from './host-diagnostics.ts';
-import { readHostPipe } from './host-pipe.ts';
+import { exitGrace, readHostPipe } from './host-pipe.ts';
 import { ChildStopped } from '../lib/native/stopped.ts';
 
 /** The program a host child runs: the daemon's own executable, told which engine's worker to hold. */
@@ -117,7 +117,19 @@ export function startChildThread<Call extends { readonly kind: string }, Reply e
     child.kill('SIGKILL');
   };
 
+  // THE EXIT WAITS FOR THE FRAMES. A host may write whole answers and exit at once; they sit in the pipe, and a child's exit
+  // must not reject a call whose answer is already there. So the exit and the end of the frame stream are settled together:
+  // the buffered frames are read to the end first, then what is still waiting is told how the host ended.
   const reader = new FrameReader();
+  let exit: { readonly code: number | null } | { readonly failed: true } | undefined;
+  let framesEnded = false;
+  let exitKnown: () => void = () => undefined;
+  const exitSeen = new Promise<void>(resolve => (exitKnown = resolve));
+  const settle = (): void => {
+    if (over || exit === undefined || !framesEnded) return;
+    if (wanted) finish(undefined);
+    else finish('failed' in exit ? 'it stopped unexpectedly' : endedWith(exit.code));
+  };
   void (async () => {
     try {
       for await (const chunk of readHostPipe(frameFd, () => over)) {
@@ -135,6 +147,17 @@ export function startChildThread<Call extends { readonly kind: string }, Reply e
     } catch (error) {
       if (error instanceof FrameError) fail('it sent something that could not be read');
     }
+    framesEnded = true;
+    if (over) return;
+    // The answer stream ended. A host that ended it by dying is explained by its exit, which follows within a moment.
+    if (exit === undefined && !wanted) await Promise.race([exitSeen, exitGrace()]);
+    if (over) return;
+    // Still running, and nothing more can come (or only half an answer did): what waits is told now, not at its deadline.
+    if (exit === undefined && !wanted)
+      fail(reader.incomplete ? 'it sent an answer that was cut short' : 'it closed the pipe its answers go on');
+    else settle();
+    // The child handle is the pipe's owner (it closes the descriptor when it is finalized): it stays reachable until the last read.
+    void child.pid;
   })();
   // The host's stdout and stderr are read so their pipes never fill; they are diagnostics and nothing else.
   for (const stream of ['stdout', 'stderr'] as const) {
@@ -148,8 +171,16 @@ export function startChildThread<Call extends { readonly kind: string }, Reply e
     })();
   }
   void child.exited.then(
-    code => finish(wanted ? undefined : endedWith(code)),
-    () => finish(wanted ? undefined : 'it stopped unexpectedly'),
+    code => {
+      exit = { code };
+      exitKnown();
+      settle();
+    },
+    () => {
+      exit = { failed: true };
+      exitKnown();
+      settle();
+    },
   );
 
   return {

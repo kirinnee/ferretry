@@ -2,13 +2,14 @@
  * A FAKE NATIVE SPEECH HOST for the tests: the same frames (requests on stdin, answers on fd 3) as `daemon/worker/speech-host.ts`, with the
  * behaviours a real native library can have, chosen by the text it is asked to speak (or, for a transcribe, by 7 samples) (a sealed child has no environment to
  * carry a script in): (`SEGV` and `ABORT`) kill this process with that signal in the middle of a call (what a fault inside
- * onnxruntime does), `OOMKILL` is killed outright (what the kernel's out-of-memory killer does), `HANG` never answers, `NOISE` prints a native library's kind of noise on stdout AND stderr between frames (whole lines, partial lines with no end, binary junk, more lines than any log should keep) and still answers, `BADFRAME` writes bytes that are not a frame on the frame descriptor, `EXIT` exits with a code. Anything
+ * onnxruntime does), `OOMKILL` is killed outright (what the kernel's out-of-memory killer does), `HANG` never answers, `NOISE` prints a native library's kind of noise on stdout AND stderr between frames (whole lines, partial lines with no end, binary junk, more lines than any log should keep) and still answers, `BADFRAME` writes bytes that are not a frame on the frame descriptor, `EXIT` exits with a code, `LATER` holds its answer, `FLUSHEND` writes every held answer and its own and exits 0 at once, `TRUNCATE` writes all but the last byte of its answer and closes the frame descriptor (stdin stays open), `CLOSEPIPE` closes the frame descriptor between answers (stdin stays open), `PRIVATE` prints the text it was asked to speak on stderr, the way a native library puts it in a failure message. Anything
  * else is spoken. Its pid is in every answer so a test can see which child answered.
  */
-import { writeSync } from 'node:fs';
+import { closeSync, writeSync } from 'node:fs';
 import { encodeFrame, FrameReader } from '../../../daemon/lib/native/frames.ts';
 
 const reader = new FrameReader();
+const held: Uint8Array[] = [];
 const FRAME_FD = 3;
 const sendBytes = (bytes: Uint8Array): void => {
   let written = 0;
@@ -63,8 +64,8 @@ for await (const chunk of Bun.stdin.stream()) {
         if (text.includes('BADFRAME'))
           sendBytes(new TextEncoder().encode('this is not a frame at all, just a library printing'));
         if (text.includes('HANG')) break;
-        if (text.includes('NOISE')) noise();
-        say({
+        if (text.includes('PRIVATE')) writeSync(2, `tokenization failed for: ${text}\n`);
+        const answer = encodeFrame({
           id: request.id,
           ok: true,
           kind: 'speak',
@@ -72,6 +73,24 @@ for await (const chunk of Bun.stdin.stream()) {
           speakMs: 2,
           pid: process.pid,
         });
+        if (text.includes('LATER')) {
+          held.push(answer);
+          break;
+        }
+        if (text.includes('FLUSHEND')) {
+          for (const frame of [...held, answer]) sendBytes(frame);
+          process.exit(0);
+        }
+        if (text.includes('CLOSEPIPE')) {
+          closeSync(FRAME_FD);
+          break;
+        }
+        if (text.includes('TRUNCATE')) {
+          sendBytes(answer.subarray(0, answer.byteLength - 1));
+          closeSync(FRAME_FD);
+          break;
+        }
+        sendBytes(answer);
         break;
       }
       default:

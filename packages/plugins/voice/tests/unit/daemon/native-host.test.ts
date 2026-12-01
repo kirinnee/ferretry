@@ -1,9 +1,10 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
+import { fstatSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { startChildThread } from '../../../daemon/adapters/child-speech-thread.ts';
-import { MAX_LINE_CHARS, MAX_LINES, printable, type DiagnosticLog } from '../../../daemon/adapters/host-diagnostics.ts';
+import type { DiagnosticLog } from '../../../daemon/adapters/host-diagnostics.ts';
 import { readHostPipe } from '../../../daemon/adapters/host-pipe.ts';
 import { nativeHostCommand, SPEECH_HOST_URL } from '../../../daemon/adapters/worker-speech-thread.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
@@ -142,16 +143,71 @@ describe('the child thread', () => {
     }
     expect(alive(warm.pid)).toBe(true);
     await thread.terminate();
-    // What it printed is a diagnostic, bounded: some lines reached the log, none longer than the cap, never more than the cap.
-    const printed = lines.filter(line => line.message === 'speech host output');
-    expect(printed.length).toBeGreaterThan(0);
-    expect(printed.length).toBeLessThanOrEqual(MAX_LINES * 2);
-    expect(printed.filter(line => line.fields?.stream === 'stdout').length).toBeLessThanOrEqual(MAX_LINES);
-    expect(printed.some(line => String(line.fields?.line).includes('some graph was optimised'))).toBe(true);
-    expect(printed.some(line => line.fields?.stream === 'stderr')).toBe(true);
-    for (const line of printed) expect(String(line.fields?.line).length).toBeLessThanOrEqual(MAX_LINE_CHARS);
-    expect(lines.some(line => line.message === 'speech host output: more not logged')).toBe(true);
-    for (const line of printed) expect(printable(String(line.fields?.line))).toBe(String(line.fields?.line));
+    // What it printed is a diagnostic and nothing else: the log is told how much, never what.
+    const printed = lines.filter(line => line.message.startsWith('speech host printed'));
+    expect(printed.map(line => line.fields?.stream).sort()).toEqual(['stderr', 'stdout']);
+    for (const line of printed) {
+      expect(Object.keys(line.fields ?? {}).sort()).toEqual(['bytes', 'lines', 'pid', 'stream']);
+      expect(Number(line.fields?.bytes)).toBeGreaterThan(0);
+      expect(Number(line.fields?.lines)).toBeGreaterThan(0);
+    }
+    expect(JSON.stringify(lines)).not.toMatch(/graph was optimised|libmediapipe|noise line/u);
+  });
+
+  test('a host that prints a private sentence on stderr leaves no trace of it in the log', async () => {
+    const lines: { message: string; fields: Record<string, unknown> | undefined }[] = [];
+    const thread = hostThread(fixedClock(), {
+      info: (message, fields) => void lines.push({ message, fields: fields as Record<string, unknown> | undefined }),
+    });
+    const sentence = 'the quiet river remembers my bank password';
+    await thread.call({ kind: 'speak', text: `PRIVATE ${sentence}`, speaker: 0 } as never);
+    await thread.terminate();
+    await Bun.sleep(100);
+    const logged = JSON.stringify(lines);
+    expect(logged).not.toContain('quiet river');
+    expect(logged).not.toContain('password');
+    expect(lines.some(line => line.fields?.stream === 'stderr' && Number(line.fields.bytes) > sentence.length)).toBe(
+      true,
+    );
+  });
+
+  test('a host that writes whole answers and exits at once still delivers every one of them', async () => {
+    for (let round = 0; round < 3; round += 1) {
+      const thread = hostThread();
+      const later = Array.from({ length: 7 }, (_, index) =>
+        thread.call({ kind: 'speak', text: `LATER ${index}`, speaker: 0 } as never),
+      );
+      const last = thread.call({ kind: 'speak', text: 'FLUSHEND', speaker: 0 } as never);
+      const replies = (await Promise.all([...later, last])) as unknown as { samples: Float32Array }[];
+      expect(replies).toHaveLength(8);
+      for (const reply of replies) expect(reply.samples.length).toBe(160);
+      // The host has ended: the next call says so at once.
+      await expect(thread.call({ kind: 'speak', text: 'again', speaker: 0 } as never)).rejects.toBeInstanceOf(
+        ChildStopped,
+      );
+    }
+  });
+
+  test('an answer cut short by a closed frame pipe fails the call at once with a plain sentence, not at its deadline', async () => {
+    const thread = hostThread();
+    const warm = (await thread.call({ kind: 'load', engine: 'native' } as never)) as unknown as { pid: number };
+    const failure = (await thread
+      .call({ kind: 'speak', text: 'TRUNCATE', speaker: 0 } as never)
+      .catch((e: unknown) => e)) as Error;
+    expect(failure).toBeInstanceOf(ChildStopped);
+    expect(failure.message).toBe('The reply voice stopped: it sent an answer that was cut short.');
+    expect(await gone(warm.pid)).toBe(true);
+  });
+
+  test('a frame pipe closed between answers fails what waits at once, and the host is ended', async () => {
+    const thread = hostThread();
+    const warm = (await thread.call({ kind: 'load', engine: 'native' } as never)) as unknown as { pid: number };
+    const failure = (await thread
+      .call({ kind: 'speak', text: 'CLOSEPIPE', speaker: 0 } as never)
+      .catch((e: unknown) => e)) as Error;
+    expect(failure).toBeInstanceOf(ChildStopped);
+    expect(failure.message).toBe('The reply voice stopped: it closed the pipe its answers go on.');
+    expect(await gone(warm.pid)).toBe(true);
   });
 
   test('bytes that are not a frame ON THE FRAME DESCRIPTOR end the host: the stream cannot be trusted to find the next frame', async () => {
@@ -191,6 +247,44 @@ describe('the child thread', () => {
     child.stdin.end();
     expect(await child.exited).toBe(0);
     expect(await stdout).toBe('');
+  });
+
+  test('the frame pipe has one owner: reading it to its end does not close it, and sequential hosts across finalization all answer', async () => {
+    const spawnReal = async (): Promise<number> => {
+      const child = Bun.spawn([process.execPath, fileURLToPath(SPEECH_HOST_URL), 'reply'], {
+        stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
+        env: { PATH: process.env.PATH ?? '' },
+      });
+      spawns.pids.push(child.pid);
+      const fd = (child.stdio as unknown as readonly (number | null)[])[3] as number;
+      child.stdin.write(encodeFrame({ probe: true }));
+      child.stdin.flush();
+      const reader = new FrameReader();
+      for await (const chunk of readHostPipe(fd, () => false)) if (reader.push(chunk).length > 0) break;
+      child.stdin.end();
+      await child.exited;
+      for await (const _ of readHostPipe(fd, () => false)) void _;
+      // Read to its end: the descriptor is still open, because it is not ours to close.
+      await Bun.sleep(20);
+      expect(() => fstatSync(fd)).not.toThrow();
+      return fd;
+    };
+    for (let round = 0; round < 6; round += 1) {
+      await spawnReal();
+      Bun.gc(true);
+      await Bun.sleep(30);
+      Bun.gc(true);
+      const thread = hostThread();
+      const reply = (await thread.call({
+        kind: 'speak',
+        text: `after host ${round}`,
+        speaker: 0,
+      } as never)) as unknown as {
+        samples: Float32Array;
+      };
+      expect(reply.samples.length).toBe(160);
+      await thread.terminate();
+    }
   });
 
   test('a request over the frame bound is refused before it is sent, and the host is not hurt', async () => {
