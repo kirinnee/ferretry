@@ -1,3 +1,4 @@
+import { closeSync } from 'node:fs';
 import type { ChildHandle, SpawnOptions, SpawnPort } from '@ferretry/kernel/contract';
 
 /**
@@ -12,13 +13,17 @@ export function processSpawn(
   return {
     pids: record.pids,
     start: (program: string, args: readonly string[], options?: SpawnOptions): ChildHandle => {
+      const extra = options?.extraPipes ?? 0;
       const child = Bun.spawn([program, ...args], {
-        stdin: 'pipe',
-        stdout: 'pipe',
-        stderr: 'pipe',
+        stdio: ['pipe', 'pipe', 'pipe', ...Array.from({ length: extra }, () => 'pipe' as const)],
         env: { PATH: process.env.PATH ?? '', ...extraEnv, ...(options?.env as Record<string, string> | undefined) },
       });
       record.pids.push(child.pid);
+      // Like the kernel's spawn: the daemon's ends of the extra pipes (the child's fd 3 first), closed once by `closePipes`.
+      const pipes = (child.stdio as unknown as readonly (number | null)[])
+        .slice(3, 3 + extra)
+        .filter(fd => fd !== null);
+      let open = pipes.length > 0;
       return {
         pid: child.pid,
         stdout: child.stdout,
@@ -29,8 +34,18 @@ export function processSpawn(
         },
         kill: signal => child.kill(signal as NodeJS.Signals | undefined),
         exited: child.exited,
-        pipes: [],
-        closePipes: () => undefined,
+        pipes,
+        closePipes: () => {
+          if (!open) return;
+          open = false;
+          for (const fd of pipes) {
+            try {
+              closeSync(fd);
+            } catch {
+              // already closed
+            }
+          }
+        },
       };
     },
   };

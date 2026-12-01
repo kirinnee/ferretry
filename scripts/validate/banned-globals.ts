@@ -289,6 +289,18 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
     },
     {
       pkg: 'voice',
+      folder: 'daemon/adapters/host-pipe.ts',
+      reason:
+        'reads and closes the raw descriptor the spawn port hands over as the frame pipe of a speech host (extraPipes): no kernel port reads a descriptor, and the frames must not share stdout with the output of a native library',
+    },
+    {
+      pkg: 'voice',
+      folder: 'daemon/worker/speech-host.ts',
+      reason:
+        'the native speech host is its own child process: it writes its answers to fd 3, the frame pipe the daemon gave it, so a native library printing on stdout cannot be read as a broken frame',
+    },
+    {
+      pkg: 'voice',
       folder: 'daemon/adapters/native-selftest.ts',
       reason:
         'the `voice` line of `fyd --check`: it stats and hashes the saved native engine files under the plugin state folder it is handed as TEXT (no port opens a file by path) and names this binary platform (process.platform), read-only, writing nothing, so that the check proves the engine loads from the COMPILED binary',
