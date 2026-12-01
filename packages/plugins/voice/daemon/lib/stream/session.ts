@@ -29,6 +29,7 @@ import {
   WORDS_MAX_CHARS,
   type VoiceEngineApi,
   VoiceEngineError,
+  type VoiceTurn,
   decodeLineFrame,
   decodeUplinkUnit,
   encodeDownlinkUnit,
@@ -36,6 +37,7 @@ import {
   entrySendId,
   snapshotBytes,
 } from '../../../contract/index.ts';
+import { wasStopped } from '../native/stopped.ts';
 import { splitForSpeech } from '../reply/chunks.ts';
 import { createSaid } from './said.ts';
 import { SampleBuffer, SECOND } from './samples.ts';
@@ -44,6 +46,7 @@ import { SampleBuffer, SECOND } from './samples.ts';
 const SENTENCES: Readonly<Record<string, string>> = {
   engine_behind: 'This machine is too busy to keep up, so that turn was lost. Say it again.',
   engine_timeout: 'This machine took too long to turn that into words, so that turn was lost. Say it again.',
+  engine_stopped: 'The speech engine stopped on this machine, so that turn was lost. Say it again.',
   engine_overloaded: 'This machine is overloaded: three turns in a row were lost.',
   voice_no_memory: 'This machine does not have enough free memory to load speech right now.',
   voice_not_ready: 'Speech is not installed on this machine yet.',
@@ -72,7 +75,7 @@ const sentenceOf = (code: string): string => SENTENCES[code] ?? 'Something went 
 /** What the stream needs from the rest of the daemon. Everything outside the audio is a port, so each is faked in tests. */
 export interface StreamParts {
   /** The engine's PUBLIC API only: it loads on first use and unloads itself when idle. */
-  readonly engine: Pick<VoiceEngineApi, 'transcribe' | 'detectSpeech'>;
+  readonly engine: Pick<VoiceEngineApi, 'openTurn' | 'detectSpeech'>;
   readonly clock: Pick<Clock, 'nowMs' | 'every' | 'after'>;
   readonly downstream: SocketDownstream;
   /** Names this stream inside every send id (`<streamId>:<turn>`). */
@@ -112,15 +115,6 @@ export interface StreamParts {
 const LEAD_IN = Math.round(0.3 * SECOND);
 /** Audio the engine may owe a stream before it must say "too busy" (design §3.1). */
 const BEHIND = 2 * SECOND;
-/** Interim words are re-decoded this often, and only while the turn is short enough to decode in about two seconds (5 s → 1.76 s). */
-const INTERIM_EVERY = Math.round(1.2 * SECOND);
-const INTERIM_MAX = 5 * SECOND;
-/**
- * The final decode starts this long after the last word, not at the pause: if the voice has not come back by the pause
- * the turn is already decoded and only the proof of the phone is left to wait for. A decode that voice then outdates is
- * thrown away. Only turns short enough to interim-decode start early (a longer decode would leave audio unseen).
- */
-const EARLY_SILENCE = Math.round(0.3 * SECOND);
 /** Audio that arrives while no turn is open is kept this long, so a late speech start is not clipped. */
 const IDLE_KEEP = Math.round(1.5 * SECOND);
 /** The most unheard audio kept while a turn is being finished. */
@@ -191,13 +185,10 @@ export class VoiceStream implements SocketHandler {
   private turnStart = 0;
   private lastSpeechEnd = 0;
   private seenLength = 0;
-  private interimAt = 0;
-  /** The decode of this turn that began in the pause, valid only while no voice has come back (same `cut`). */
-  private early: { turn: number; cut: number; text: string } | undefined;
-  /** Where the audio the VAD has not looked at starts, after an early decode kept it from looking: it is scanned from here. */
-  private scanFrom: number | undefined;
-  /** Speculative decodes (interim words, the early decode) wait until the engine has been left alone as long as it was kept busy. */
-  private speculateAfter = 0;
+  /** The engine's stream for this turn, opened with its first audio: the words come out of it as they are spoken. */
+  private opened: Promise<VoiceTurn> | undefined;
+  /** Where the audio the stream has not been given starts. */
+  private pushedTo = 0;
   private pauseSamples = 0;
   private words: { turn: number; rev: number; text: string; offset: number; final: boolean } | undefined;
   private last: TurnOutcome | undefined;
@@ -655,22 +646,17 @@ export class VoiceStream implements SocketHandler {
     this.turn += 1;
     this.turnStart = Math.max(0, first.start - LEAD_IN);
     this.lastSpeechEnd = spans[spans.length - 1]?.end ?? first.end;
-    this.interimAt = 0;
-    this.early = undefined;
-    this.speculateAfter = 0;
+    this.pushedTo = this.turnStart;
     this.words = undefined;
     this.last = undefined;
     this.phase = 'hearing';
   }
 
-  /** A turn is open: find the end of the voice, and show interim words while the turn is short. */
+  /** A turn is open: find the end of the voice, and give the turn's stream the audio as it comes, so its words show while the person speaks. */
   private async hear(): Promise<void> {
     const at = this.samples.length;
-    // After an early decode the unseen audio is expected, and is scanned in full, so no voice in it is skipped.
-    const resume = this.scanFrom;
-    this.scanFrom = undefined;
-    if (resume === undefined && at - this.seenLength > BEHIND) return this.failTurn('engine_behind');
-    const from = Math.max(this.turnStart, Math.min(at - (this.pauseSamples + SECOND), resume ?? at));
+    if (at - this.seenLength > BEHIND) return this.failTurn('engine_behind');
+    const from = Math.max(this.turnStart, at - (this.pauseSamples + SECOND));
     const spans = await this.call(() => this.parts.engine.detectSpeech(this.samples.slice(from, at)));
     this.seenLength = at;
     const last = spans[spans.length - 1];
@@ -681,59 +667,42 @@ export class VoiceStream implements SocketHandler {
       await this.finishTurn(Math.min(at, this.lastSpeechEnd + LEAD_IN));
       return;
     }
-    const spoken = this.lastSpeechEnd - this.turnStart;
-    const cut = this.lastSpeechEnd + LEAD_IN;
-    // Interim words and the early decode are best-effort: a busy engine is skipped, never queued, and its time is not
-    // unseen audio. Only the final decode (at the pause) can lose the turn.
-    if (spoken > INTERIM_MAX || this.parts.clock.nowMs() < this.speculateAfter) return;
-    if (silence >= EARLY_SILENCE && !this.isEarly(cut)) {
-      const heard = await this.speculate(
-        this.samples.slice(this.turnStart, cut),
-        this.finalBudget(cut - this.turnStart),
-      );
-      this.interimAt = spoken;
-      if (this.phase !== 'hearing' || heard === undefined) return;
-      this.early = { turn: this.turn, cut, text: heard.text };
-      this.setWords(heard.text, false);
-      return;
-    }
-    if (spoken - this.interimAt >= INTERIM_EVERY) {
-      const heard = await this.speculate(this.samples.slice(this.turnStart, this.lastSpeechEnd), FINAL_BASE_MS);
-      this.interimAt = spoken;
-      if (this.phase === 'hearing' && heard !== undefined) this.setWords(heard.text, false);
-    }
+    // Only the voice and a short margin after it are given to the stream: the quiet that follows (up to the whole pause, before the
+    // voice is known to be over) is held back, because Google's engine writes words into silence it is given. If the voice comes
+    // back, the held audio goes in front of it, in order.
+    const upTo = Math.min(at, this.lastSpeechEnd + LEAD_IN);
+    if (upTo <= this.pushedTo) return;
+    const heard = await (await this.stream()).push(this.samples.slice(this.pushedTo, upTo));
+    this.pushedTo = upTo;
+    if (this.phase === 'hearing' && heard !== undefined) this.setWords(heard, false);
   }
 
-  /**
-   * A decode nobody is waiting for yet. Whatever it costs the engine, the VAD then scans every sample that arrived meanwhile
-   * (so the pause is heard and no voice is skipped), the unseen audio it left is expected, and the engine is left alone as
-   * long as this took. A decode over its budget is no answer rather than a lost turn: the final decode has its own deadline.
-   */
-  private async speculate(audio: Float32Array, budgetMs: number): Promise<{ readonly text: string } | undefined> {
-    const began = this.parts.clock.nowMs();
-    try {
-      return await this.decodeWithin(audio, budgetMs);
-    } catch (error) {
-      if (error instanceof StreamTimeout) return undefined;
-      throw error;
-    } finally {
-      const now = this.parts.clock.nowMs();
-      this.speculateAfter = now + (now - began);
-      this.scanFrom = this.seenLength;
-    }
+  /** This turn's stream, opened at the first audio (it may wait for another chat's turn to end: the engine holds one at a time). */
+  private stream(): Promise<VoiceTurn> {
+    this.opened ??= this.call(() => this.parts.engine.openTurn());
+    return this.opened;
+  }
+
+  /** Gives the turn up: its stream is freed for the next turn at once, whatever it was doing. */
+  private dropStream(): void {
+    const opened = this.opened;
+    this.opened = undefined;
+    void opened?.then(
+      turn => turn.cancel(),
+      () => undefined,
+    );
   }
 
   private async finishTurn(cut: number): Promise<void> {
     this.phase = 'working';
     const turn = this.turn;
-    const audio = this.samples.slice(this.turnStart, cut);
+    // What the stream has not heard yet (the audio up to the cut), then the end of the turn.
+    const audio = this.samples.slice(this.pushedTo, cut);
+    const heardLength = Math.max(this.pushedTo, cut) - this.turnStart;
     this.samples.dropBefore(cut);
     if (this.samples.length > BACKLOG_KEEP) this.samples.dropBefore(this.samples.length - BACKLOG_KEEP);
     this.seenLength = 0;
-    // The decode that began in the pause is this turn's final decode when no voice came back since (same cut).
-    const early = this.isEarly(cut) ? this.early : undefined;
-    this.early = undefined;
-    const heard = early ?? (await this.decodeWithin(audio, this.finalBudget(audio.length)));
+    const heard = await this.decodeWithin(audio, heardLength);
     // A phone that died or pressed End during the decode must not send.
     if (this.ended) return;
     // Noise the model wrote as punctuation (".") is not words either.
@@ -751,10 +720,6 @@ export class VoiceStream implements SocketHandler {
       return this.settle({ turn, outcome: 'cancelled', code: 'phone_silent' });
     }
     await this.deliver(text, turn);
-  }
-
-  private isEarly(cut: number): boolean {
-    return this.early?.turn === this.turn && this.early.cut === cut;
   }
 
   private finalBudget(samples: number): number {
@@ -803,13 +768,27 @@ export class VoiceStream implements SocketHandler {
     });
   }
 
-  private async decodeWithin(audio: Float32Array, budgetMs: number): Promise<{ readonly text: string }> {
+  /**
+   * The rest of the audio and the end of the turn, within a budget. A turn that does not answer in time is GIVEN UP, not left
+   * running: its stream is freed at once (the engine ends what is stuck), so the next turn is not made to wait behind it.
+   */
+  private async decodeWithin(audio: Float32Array, turnSamples: number): Promise<{ readonly text: string }> {
     let timer: (() => void) | undefined;
     const late = new Promise<never>((_, reject) => {
-      timer = this.parts.clock.after(milliseconds(budgetMs), () => reject(new StreamTimeout()));
+      timer = this.parts.clock.after(milliseconds(this.finalBudget(turnSamples)), () => reject(new StreamTimeout()));
     });
+    const work = (async () => {
+      const turn = await this.stream();
+      if (audio.length > 0) await turn.push(audio);
+      return await turn.finish();
+    })();
+    // A late failure of work that was given up is not news.
+    work.catch(() => undefined);
     try {
-      return await Promise.race([this.call(() => this.parts.engine.transcribe(audio)), late]);
+      return await Promise.race([work, late]);
+    } catch (error) {
+      if (error instanceof StreamTimeout) this.dropStream();
+      throw error;
     } finally {
       timer?.();
     }
@@ -826,6 +805,7 @@ export class VoiceStream implements SocketHandler {
   }
 
   private settle(outcome: TurnOutcome): void {
+    this.opened = undefined;
     this.last = outcome;
     this.failures = 0;
     this.phase = 'idle';
@@ -867,6 +847,7 @@ export class VoiceStream implements SocketHandler {
       this.refuse(code);
       return;
     }
+    this.dropStream();
     this.failures += 1;
     this.words = undefined;
     this.samples.dropBefore(this.samples.length);
@@ -879,6 +860,8 @@ export class VoiceStream implements SocketHandler {
 
   private codeOf(error: unknown): string {
     if (error instanceof StreamTimeout) return 'engine_timeout';
+    // A speech host that stopped (a crash, a deadline) loses THIS turn; the engine starts a new one, and after three in a row falls back.
+    if (wasStopped(error)) return 'engine_stopped';
     if (error instanceof VoiceEngineError) {
       if (error.code === 'no_memory') return 'voice_no_memory';
       if (error.code === 'not_ready') return 'voice_not_ready';
@@ -986,6 +969,7 @@ export class VoiceStream implements SocketHandler {
   private finish(): void {
     if (this.ended) return;
     this.ended = true;
+    this.dropStream();
     for (const cancel of this.cancels.splice(0)) cancel();
     this.wakeProof?.();
     this.releaseFerret?.();

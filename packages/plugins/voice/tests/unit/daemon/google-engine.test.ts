@@ -1,0 +1,507 @@
+import { describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
+import { VoiceEngineViewSchema } from '../../../contract/index.ts';
+import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
+import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
+import type { EnginePathsPort, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
+import { LOAD_ROLES, type SpeechCall } from '../../../daemon/lib/engine/protocol.ts';
+import {
+  GOOGLE_LIB_ROLE,
+  GOOGLE_MODEL_ROLE,
+  GOOGLE_TARGETS,
+  GOOGLE_MODEL,
+  type GoogleLibrary,
+  type GoogleParts,
+  googleTargetFor,
+} from '../../../daemon/lib/google/catalog.ts';
+import type { GoogleCall } from '../../../daemon/lib/google/protocol.ts';
+import type { GoogleThread } from '../../../daemon/lib/google/turns.ts';
+import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
+import { zip } from '../../support/daemon/zip.ts';
+
+/**
+ * Google's engine inside the machine speech engine, against fakes: tiny files, a scripted child. What is proved is the DECISIONS
+ * (what is fetched and when, what is refused and kept, which engine runs, what is said when Google's cannot), not the library:
+ * `tests/realworld/` runs the real one.
+ */
+
+const body = (text: string) => new TextEncoder().encode(text);
+const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+const pin = (role: string, text: string, host = 'huggingface.co'): EngineFile & { readonly text: string } => ({
+  role,
+  label: role,
+  url: `https://${host}/x/${role}/${sha(body(text)).slice(0, 8)}`,
+  bytes: body(text).byteLength,
+  sha256: sha(body(text)),
+  text,
+});
+
+const LIB = body('the google library, as the wheel holds it');
+const WHEEL = zip([
+  { name: 'mediapipe/__init__.py', bytes: body('# python') },
+  { name: 'mediapipe/tasks/c/libmediapipe.so', bytes: LIB, deflate: true },
+]);
+const LIBRARY: GoogleLibrary = {
+  role: GOOGLE_LIB_ROLE,
+  label: 'Google speech library',
+  url: 'https://files.pythonhosted.org/x/mediapipe.whl',
+  bytes: LIB.byteLength,
+  sha256: sha(LIB),
+  wheel: {
+    url: 'https://files.pythonhosted.org/x/mediapipe.whl',
+    bytes: WHEEL.byteLength,
+    sha256: sha(WHEEL),
+    entry: 'mediapipe/tasks/c/libmediapipe.so',
+  },
+};
+const MODEL = pin(GOOGLE_MODEL_ROLE, 'the google model');
+const SPEECH: readonly (EngineFile & { readonly text: string })[] = LOAD_ROLES.map(role => pin(role, `speech ${role}`));
+
+const bodies = new Map<string, Uint8Array>([
+  [LIBRARY.wheel.url, WHEEL],
+  [MODEL.url, body(MODEL.text)],
+]);
+for (const file of SPEECH) bodies.set(file.url, body(file.text));
+
+class Files implements EnginePathsPort {
+  readonly held = new Map<string, Uint8Array>();
+  readonly reads: string[] = [];
+  async identity() {
+    return undefined; // no identity: every file is hashed again at every load, as a port that cannot say does
+  }
+  pathOf(file: { role: string }) {
+    return `/state/voice/models/test/${file.role}`;
+  }
+  async freeBytes() {
+    return undefined;
+  }
+  async size(file: { role: string }) {
+    return this.held.get(file.role)?.byteLength;
+  }
+  async read(file: { role: string }) {
+    this.reads.push(file.role);
+    return this.held.get(file.role)?.slice();
+  }
+  async write(file: { role: string }, bytes: Uint8Array) {
+    this.held.set(file.role, bytes);
+  }
+  async remove(file: { role: string }) {
+    this.held.delete(file.role);
+  }
+  has(role: string) {
+    return this.held.has(role);
+  }
+}
+
+interface Script {
+  probeFails?: string;
+  loadFails?: string;
+  /** Called by every google call; may throw to be a child that stopped. */
+  onCall?: (request: GoogleCall) => void;
+}
+
+class FakeGoogle implements GoogleThread {
+  ended: ((stopped?: string) => void)[] = [];
+  terminated = false;
+  constructor(
+    readonly calls: GoogleCall[],
+    private readonly script: Script,
+  ) {}
+  async call(request: GoogleCall) {
+    this.calls.push(request);
+    if (this.terminated) throw new ChildStopped('The speech engine was stopped.');
+    this.script.onCall?.(request);
+    switch (request.kind) {
+      case 'probe':
+        if (this.script.probeFails !== undefined) throw new Error(this.script.probeFails);
+        return { id: 1, ok: true as const, kind: 'probe' as const };
+      case 'load':
+        if (this.script.loadFails !== undefined)
+          throw new Error(`The speech engine could not load: ${this.script.loadFails}`);
+        return { id: 1, ok: true as const, kind: 'load' as const, loadMs: 700, memoryMb: 1400 };
+      case 'push':
+        return { id: 1, ok: true as const, kind: 'push' as const, words: 'hello' };
+      case 'finish':
+        return { id: 1, ok: true as const, kind: 'finish' as const, text: 'hello there', decodeMs: 9 };
+      case 'reset':
+        return { id: 1, ok: true as const, kind: 'reset' as const };
+      case 'release':
+        return { id: 1, ok: true as const, kind: 'release' as const };
+    }
+  }
+  async terminate() {
+    if (this.terminated) return;
+    this.terminated = true;
+    for (const listener of this.ended) listener();
+  }
+  onEnd(listener: (stopped?: string) => void) {
+    this.ended.push(listener);
+  }
+  /** The host ends on its own: a crash. */
+  crash(sentence: string) {
+    this.terminated = true;
+    for (const listener of this.ended) listener(sentence);
+  }
+}
+
+/** Today's engine, as a worker thread: loads, decodes one fixed sentence, and finds one span. It also loads voice detection alone. */
+class FakeVoice implements SpeechThread {
+  terminated = false;
+  constructor(readonly calls: SpeechCall[]) {}
+  async call(request: SpeechCall) {
+    this.calls.push(request);
+    switch (request.kind) {
+      case 'load':
+        return { id: 1, ok: true as const, kind: 'load' as const, loadMs: 50, memoryMb: 10 };
+      case 'transcribe':
+        return { id: 1, ok: true as const, kind: 'transcribe' as const, text: 'built in words', decodeMs: 30 };
+      case 'detect':
+        return { id: 1, ok: true as const, kind: 'detect' as const, spans: [{ start: 0, end: 1 }] };
+      default:
+        throw new Error('not used here');
+    }
+  }
+  async terminate() {
+    this.terminated = true;
+  }
+  onEnd() {}
+}
+
+function rig(
+  options: {
+    script?: Script;
+    google?: Partial<GoogleParts> | 'none';
+    tamper?: string;
+    files?: Files;
+    withTarget?: boolean;
+  } = {},
+) {
+  const files = options.files ?? new Files();
+  const requested: string[] = [];
+  const logged: string[] = [];
+  const speechCalls: SpeechCall[] = [];
+  const googleCalls: GoogleCall[] = [];
+  const hosts: FakeGoogle[] = [];
+  const voices: FakeVoice[] = [];
+  const parts: GoogleParts | undefined =
+    options.google === 'none'
+      ? undefined
+      : { target: { key: 'test-x64', library: LIBRARY }, model: MODEL, platform: 'test-x64', ...options.google };
+  const engine = new SpeechEngine({
+    http: {
+      request: async url => {
+        requested.push(url);
+        const bytes = bodies.get(url);
+        if (bytes === undefined) return new Response('no', { status: 404 });
+        if (options.tamper !== undefined && url.includes(options.tamper)) return new Response(Buffer.from('forged!!'));
+        return new Response(Buffer.from(bytes));
+      },
+    },
+    files,
+    clock: { after: () => () => undefined },
+    machine: () => 'Studio Mac',
+    start: () => {
+      const voice = new FakeVoice(speechCalls);
+      voices.push(voice);
+      return voice;
+    },
+    startGoogle: () => {
+      const host = new FakeGoogle(googleCalls, options.script ?? {});
+      hosts.push(host);
+      return host;
+    },
+    availableMemory: () => undefined,
+    log: { info: m => void logged.push(m), warn: m => void logged.push(m) },
+    catalog: SPEECH,
+    ...(parts === undefined ? {} : { google: parts }),
+  });
+  return { engine, files, requested, logged, speechCalls, googleCalls, hosts, voices };
+}
+
+const install = async (engine: SpeechEngine) => {
+  await engine.install();
+  await engine.settled();
+  return VoiceEngineViewSchema.parse(await engine.view());
+};
+
+describe('the Google catalog', () => {
+  test('pins every platform: a wheel and its library by size and SHA-256, from PyPI; and one model at one commit', () => {
+    expect(GOOGLE_TARGETS.map(target => target.key)).toEqual([
+      'linux-x64',
+      'linux-arm64',
+      'darwin-arm64',
+      'win32-x64',
+      'win32-arm64',
+    ]);
+    for (const { key, library } of GOOGLE_TARGETS) {
+      expect(library.sha256).toMatch(/^[0-9a-f]{64}$/u);
+      expect(library.wheel.sha256).toMatch(/^[0-9a-f]{64}$/u);
+      expect(library.wheel.url).toMatch(
+        /^https:\/\/files\.pythonhosted\.org\/packages\/[0-9a-f/]+\/mediapipe-1\.2\.3-py3-none-[a-z0-9_]+\.whl$/u,
+      );
+      expect(library.wheel.entry).toMatch(/^mediapipe\/tasks\/c\/libmediapipe\.(so|dylib|dll)$/u);
+      expect(library.bytes).toBeGreaterThan(library.wheel.bytes);
+      expect(key).toMatch(/^(linux|darwin|win32)-(x64|arm64)$/u);
+    }
+    expect(GOOGLE_MODEL.url).toMatch(/\/resolve\/[0-9a-f]{40}\/parakeet_tdt_0\.6b_v3_5s_i8_stateful\.litertlm$/u);
+    expect(GOOGLE_MODEL).toMatchObject({ bytes: 614_588_752, sha256: expect.stringMatching(/^[0-9a-f]{64}$/u) });
+  });
+
+  test('a platform with no wheel (an Intel Mac, a 32-bit machine) has no target', () => {
+    expect(googleTargetFor('linux', 'x64')?.key).toBe('linux-x64');
+    expect(googleTargetFor('darwin', 'x64')).toBeUndefined();
+    expect(googleTargetFor('linux', 'riscv64')).toBeUndefined();
+  });
+});
+
+describe('Google first', () => {
+  test("Install fetches the library out of the wheel and proves it loads BEFORE the model is downloaded, then runs on Google; today's engine is never fetched", async () => {
+    const { engine, files, requested, googleCalls } = rig();
+    const view = await install(engine);
+    expect(view.state).toBe('ready');
+    expect(view.runtime).toMatchObject({ kind: 'google' });
+    expect(view.runtime?.threads).toBeUndefined(); // no thread count is claimed: the library has no setting for it
+    expect(view.runtime?.sentence).toContain("Google's speech engine");
+    expect(view.label).toContain('Google');
+    expect(requested[0]).toBe(LIBRARY.wheel.url);
+    expect(requested.indexOf(MODEL.url)).toBeGreaterThan(requested.indexOf(LIBRARY.wheel.url));
+    expect(googleCalls.map(call => call.kind).slice(0, 2)).toEqual(['probe', 'load']);
+    expect(googleCalls[0]).toMatchObject({ kind: 'probe', lib: `/state/voice/models/test/${GOOGLE_LIB_ROLE}` });
+    expect(requested.filter(url => url === MODEL.url)).toHaveLength(1);
+    // The library decides the model's format from its file name: it is loaded from a path that ends `.litertlm` (a bare role name is "lm_resources must not be null").
+    expect(googleCalls[1]).toMatchObject({ kind: 'load', model: expect.stringMatching(/\.litertlm$/u) });
+    // Only Google's files and the two small voice-detection ones: none of today's engine.
+    expect(
+      files.has(GOOGLE_LIB_ROLE) && files.has(GOOGLE_MODEL_ROLE) && files.has('vad') && files.has('ort-wasm'),
+    ).toBe(true);
+    for (const role of ['encoder', 'decoder', 'joiner', 'tokens', 'sherpa-wasm']) expect(files.has(role)).toBe(false);
+    expect(files.held.get(GOOGLE_LIB_ROLE)).toEqual(LIB); // the library the wheel held, and nothing else of the wheel
+    expect(view.sizeBytes).toBe(view.doneBytes);
+    expect(view.selfTest).toMatchObject({ memoryMb: 1400 });
+  });
+
+  test("the proof is not a use: Google's child is ended again, so nothing stays resident", async () => {
+    const { engine, hosts } = rig();
+    await install(engine);
+    expect(hosts.at(-1)?.terminated).toBe(true);
+    expect((await engine.view()).loaded).toBe(false);
+  });
+
+  test('a turn on Google: voice detection runs in its own worker, the words come from the child, and the stream is one turn at a time', async () => {
+    const { engine, googleCalls, speechCalls } = rig();
+    await install(engine);
+    googleCalls.length = 0;
+    speechCalls.length = 0;
+    expect(await engine.detectSpeech(new Float32Array(16_000))).toEqual([{ start: 0, end: 1 }]);
+    const turn = await engine.openTurn();
+    expect(await turn.push(new Float32Array(1_600))).toBe('hello');
+    expect(await turn.finish()).toMatchObject({ text: 'hello there' });
+    expect(googleCalls.map(call => call.kind)).toEqual(['load', 'push', 'finish']);
+    expect(speechCalls.map(call => call.kind)).toEqual(['load', 'detect']);
+    expect(speechCalls[0]).toMatchObject({ kind: 'load', engine: 'vad' });
+  });
+
+  test('every load hashes the library AND the model again, and no request is made at load time', async () => {
+    const { engine, files, requested } = rig();
+    await install(engine);
+    files.reads.length = 0;
+    const before = requested.length;
+    await engine.detectSpeech(new Float32Array(16_000));
+    expect(files.reads).toEqual(expect.arrayContaining([GOOGLE_LIB_ROLE, GOOGLE_MODEL_ROLE]));
+    expect(requested).toHaveLength(before);
+  });
+});
+
+describe("Google cannot run here: today's engine runs, and the reason is said once", () => {
+  test('an Intel Mac (no wheel for it): nothing of Google is fetched, and the sentence says why', async () => {
+    const { engine, requested, logged } = rig({ google: { target: undefined, platform: 'darwin-x64' } });
+    const view = await install(engine);
+    expect(view.runtime).toMatchObject({ kind: 'wasm' });
+    expect(view.runtime?.sentence).toContain('There is no Google speech engine for darwin-x64');
+    expect(requested).not.toContain(LIBRARY.wheel.url);
+    expect(requested).not.toContain(MODEL.url);
+    expect(logged).not.toContain('voice.engine.google_unavailable');
+  });
+
+  test("no libEGL: the library fails its probe, the model is never downloaded, Google's files are removed, and the reason is said", async () => {
+    const { engine, files, requested, logged } = rig({
+      script: { probeFails: 'libEGL.so.1: cannot open shared object file' },
+    });
+    const view = await install(engine);
+    expect(view.state).toBe('ready');
+    expect(view.runtime).toMatchObject({ kind: 'wasm' });
+    expect(view.runtime?.sentence).toContain(
+      "Google's speech engine could not start on Studio Mac (libEGL.so.1: cannot open shared object file)",
+    );
+    expect(requested).toContain(LIBRARY.wheel.url);
+    expect(requested).not.toContain(MODEL.url);
+    expect(files.has(GOOGLE_LIB_ROLE)).toBe(false);
+    expect(logged.filter(line => line === 'voice.engine.google_unavailable')).toHaveLength(1);
+    // Voice mode works: today's engine decodes.
+    expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
+  });
+
+  test('an Install after the reason was fixed tries Google again', async () => {
+    const fail = { value: 'libEGL.so.1: cannot open shared object file' as string | undefined };
+    const { engine } = rig({
+      script: {
+        onCall: request => {
+          if (request.kind === 'probe' && fail.value !== undefined) throw new Error(fail.value);
+        },
+      },
+    });
+    expect((await install(engine)).runtime?.kind).toBe('wasm');
+    fail.value = undefined;
+    expect((await install(engine)).runtime?.kind).toBe('google');
+  });
+
+  test("a library that loads but whose model will not (a load error): Google is given up with the reason, and today's engine is installed", async () => {
+    const { engine, files } = rig({ script: { loadFails: 'the model is not a litertlm file' } });
+    const view = await install(engine);
+    expect(view.runtime).toMatchObject({ kind: 'wasm' });
+    expect(view.runtime?.sentence).toContain('the model is not a litertlm file');
+    expect(files.has(GOOGLE_MODEL_ROLE)).toBe(false);
+    expect(files.has('encoder')).toBe(true);
+  });
+
+  test("a file changed on disk since it was saved is not loaded: it is deleted, and today's engine (installed before) takes over with the reason", async () => {
+    const files = new Files();
+    // Today's engine was installed first, on a machine that had no Google build yet.
+    const before = rig({ files, google: 'none' });
+    await install(before.engine);
+    expect(files.has('encoder')).toBe(true);
+    // The same folder, on a build that has Google: Install brings Google's files in beside it.
+    const { engine, logged } = rig({ files });
+    expect((await install(engine)).runtime?.kind).toBe('google');
+    files.held.set(GOOGLE_LIB_ROLE, body('swapped by another program!!!!!!!!!!!!!!'));
+    await engine.unload();
+    files.held.set(
+      GOOGLE_LIB_ROLE,
+      LIB.map(byte => byte ^ 1),
+    ); // same size, other bytes
+    expect((await engine.detectSpeech(new Float32Array(16_000))).length).toBe(1);
+    const after = await engine.view();
+    expect(after.runtime).toMatchObject({ kind: 'wasm' });
+    expect(after.runtime?.sentence).toContain('its saved files were not the pinned ones, so they were deleted');
+    expect(files.has(GOOGLE_LIB_ROLE)).toBe(false);
+    expect(logged).toContain('voice.engine.google_failed');
+  });
+
+  test('with nothing to fall back to, the reason is said and Install is what fetches the built-in engine', async () => {
+    const { engine, files } = rig();
+    await install(engine);
+    files.held.set(
+      GOOGLE_LIB_ROLE,
+      LIB.map(byte => byte ^ 1),
+    );
+    await engine.unload();
+    await expect(engine.openTurn()).rejects.toThrow();
+    const view = await engine.view();
+    expect(view.state).toBe('failed');
+    expect(view.failure?.sentence).toContain("Google's speech engine could not start on Studio Mac");
+    expect(view.failure?.sentence).toContain('Install again');
+    // Install is also the remedy: the swapped library was deleted when it failed its hash, so Install fetches it again and Google runs.
+    expect((await install(engine)).runtime?.kind).toBe('google');
+  });
+});
+
+describe('what Install refuses', () => {
+  test('a wheel that is not the pinned one is refused and nothing of it is kept', async () => {
+    const { engine, files } = rig({ tamper: 'mediapipe.whl' });
+    const view = await install(engine);
+    expect(view.state).toBe('failed');
+    expect(view.failure?.code).toBe('hash_mismatch');
+    expect(files.has(GOOGLE_LIB_ROLE)).toBe(false);
+  });
+
+  test('a library inside the wheel that is not the pinned one is refused too, even from a genuine wheel', async () => {
+    const other = body('another build of the library');
+    const forged = zip([{ name: 'mediapipe/tasks/c/libmediapipe.so', bytes: other }]);
+    const swapped = { ...LIBRARY, wheel: { ...LIBRARY.wheel, bytes: forged.byteLength, sha256: sha(forged) } };
+    const { engine, files } = rig({ google: { target: { key: 'test-x64', library: swapped } } });
+    bodies.set(swapped.wheel.url, forged);
+    const view = await install(engine);
+    bodies.set(LIBRARY.wheel.url, WHEEL);
+    expect(view.failure?.code).toBe('hash_mismatch');
+    expect(files.has(GOOGLE_LIB_ROLE)).toBe(false);
+  });
+
+  test('a model that is not the pinned one is refused', async () => {
+    const { engine, files } = rig({ tamper: GOOGLE_MODEL_ROLE });
+    const view = await install(engine);
+    expect(view.failure?.code).toBe('hash_mismatch');
+    expect(files.has(GOOGLE_MODEL_ROLE)).toBe(false);
+  });
+});
+
+describe('a fault in the library ends the child, never the daemon', () => {
+  test('a crash mid-use fails what waited on it, the engine starts a new child at the next use, and voice detection is untouched', async () => {
+    const { engine, hosts, logged } = rig();
+    await install(engine);
+    const turn = await engine.openTurn();
+    const host = hosts.at(-1) as FakeGoogle;
+    host.crash('it crashed (SIGSEGV)');
+    await expect(turn.push(new Float32Array(1_600))).rejects.toBeInstanceOf(ChildStopped);
+    expect(logged).toContain('voice.engine.native_stopped');
+    // The daemon is fine: the next turn loads a new child and decodes.
+    const next = await engine.openTurn();
+    expect(hosts.at(-1)).not.toBe(host);
+    expect(await next.finish()).toMatchObject({ text: 'hello there' });
+    const view = await engine.view();
+    expect(view.runtime?.kind).toBe('google');
+  });
+
+  test("three stops in a row give Google up for today's engine (when it is installed), saying why", async () => {
+    const files = new Files();
+    await install(rig({ files, google: 'none' }).engine);
+    const { engine, hosts } = rig({ files });
+    await install(engine);
+    for (let stop = 0; stop < 3; stop += 1) {
+      const turn = await engine.openTurn();
+      (hosts.at(-1) as FakeGoogle).crash('it crashed (SIGSEGV)');
+      await turn.push(new Float32Array(10)).catch(() => undefined);
+    }
+    const view = await engine.view();
+    expect(view.runtime).toMatchObject({ kind: 'wasm' });
+    expect(view.runtime?.sentence).toContain('it stopped 3 times in a row');
+    expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
+  });
+
+  test('V-B38 RED→GREEN: a stuck turn that is cancelled ends its child at once, and the next turn is served by a new one with no wait', async () => {
+    const stuck = { on: true };
+    const { engine, hosts } = rig({
+      script: {
+        onCall: request => {
+          if (request.kind === 'finish' && stuck.on) stuck.on = false;
+        },
+      },
+    });
+    await install(engine);
+    const turn = await engine.openTurn();
+    const first = hosts.at(-1) as FakeGoogle;
+    // A finish that never returns.
+    (first as { call: unknown }).call = async () => await new Promise(() => undefined);
+    const waiting = turn.finish();
+    waiting.catch(() => undefined);
+    await Promise.resolve();
+    turn.cancel();
+    await Promise.resolve();
+    const next = await Promise.race([
+      engine.openTurn(),
+      new Promise<'waited'>(resolve => setTimeout(() => resolve('waited'), 50)),
+    ]);
+    expect(next).not.toBe('waited');
+    expect(first.terminated).toBe(true);
+    expect(hosts.at(-1)).not.toBe(first);
+  });
+});
+
+describe("today's engines, when they run: a turn is the take decoded at its end", () => {
+  test('on the built-in engine a turn shows interim words and finishes with the whole take decoded', async () => {
+    const { engine } = rig({ google: 'none' });
+    await install(engine);
+    const turn = await engine.openTurn();
+    await turn.push(new Float32Array(20_000));
+    expect(await turn.finish()).toMatchObject({ text: 'built in words' });
+  });
+});

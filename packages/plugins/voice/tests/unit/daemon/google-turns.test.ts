@@ -1,0 +1,137 @@
+import { describe, expect, test } from 'bun:test';
+import { GoogleTurns, type GoogleThread, TurnUnavailable } from '../../../daemon/lib/google/turns.ts';
+import type { GoogleCall } from '../../../daemon/lib/google/protocol.ts';
+
+/** The turns of Google's transcriber over a fake host thread: one stream at a time, and what a cancel does in each state. */
+
+class FakeThread implements GoogleThread {
+  readonly calls: GoogleCall['kind'][] = [];
+  /** Calls that never answer until released: a native call that is stuck. */
+  stuck = new Set<GoogleCall['kind']>();
+  private ended: ((stopped?: string) => void)[] = [];
+  async call(request: GoogleCall) {
+    this.calls.push(request.kind);
+    if (this.stuck.has(request.kind)) return await new Promise<never>(() => undefined);
+    switch (request.kind) {
+      case 'push':
+        return { id: 1, ok: true as const, kind: 'push' as const, words: 'hello' };
+      case 'finish':
+        return { id: 1, ok: true as const, kind: 'finish' as const, text: 'hello there', decodeMs: 12 };
+      case 'reset':
+        return { id: 1, ok: true as const, kind: 'reset' as const };
+      default:
+        throw new Error('not used here');
+    }
+  }
+  async terminate() {
+    for (const listener of this.ended) listener();
+  }
+  onEnd(listener: (stopped?: string) => void) {
+    this.ended.push(listener);
+  }
+}
+
+/** A clock whose timers are fired by the test. */
+function clock() {
+  const timers: { fn: () => void; live: boolean }[] = [];
+  return {
+    after: (_delay: never, fn: () => void) => {
+      const timer = { fn, live: true };
+      timers.push(timer);
+      return () => {
+        timer.live = false;
+      };
+    },
+    fire: () => {
+      for (const timer of timers.filter(entry => entry.live)) timer.fn();
+    },
+  };
+}
+
+const audio = (seconds: number) => new Float32Array(Math.round(seconds * 16_000));
+
+describe('the turns of one Google transcriber', () => {
+  test('a turn pushes audio, answers the words so far, and finishes with the text and the real-time factor', async () => {
+    const thread = new FakeThread();
+    const turns = new GoogleTurns(thread, clock(), () => undefined);
+    const turn = await turns.open();
+    expect(await turn.push(audio(0.5))).toBe('hello');
+    const done = await turn.finish();
+    expect(done).toMatchObject({ text: 'hello there', decodeMs: 12 });
+    expect(done.realTimeFactor).toBeCloseTo(12 / 1000 / 0.5, 5);
+    expect(thread.calls).toEqual(['push', 'finish']);
+  });
+
+  test('turns take the transcriber in turn: the second waits for the first to finish', async () => {
+    const turns = new GoogleTurns(new FakeThread(), clock(), () => undefined);
+    const first = await turns.open();
+    const order: string[] = [];
+    const second = turns.open().then(turn => {
+      order.push('second opened');
+      return turn;
+    });
+    await Promise.resolve();
+    expect(order).toEqual([]);
+    await first.finish();
+    const turn = await second;
+    expect(order).toEqual(['second opened']);
+    await turn.finish();
+  });
+
+  test("a turn that waits too long for another stream's turn is refused, and does not hold the line", async () => {
+    const time = clock();
+    const turns = new GoogleTurns(new FakeThread(), time, () => undefined);
+    const first = await turns.open();
+    const waiting = turns.open();
+    time.fire();
+    await expect(waiting).rejects.toBeInstanceOf(TurnUnavailable);
+    await first.finish();
+    const later = await turns.open(); // nobody is still queued for a turn that gave up
+    await later.finish();
+  });
+
+  test('V-B38 RED→GREEN: a cancel with a call in flight ENDS the host, so the next turn does not wait for a call that never returns', async () => {
+    const thread = new FakeThread();
+    thread.stuck.add('finish');
+    let abandoned = 0;
+    const turns = new GoogleTurns(thread, clock(), () => {
+      abandoned += 1;
+    });
+    const stuck = await turns.open();
+    const finishing = stuck.finish();
+    finishing.catch(() => undefined);
+    await Promise.resolve();
+    stuck.cancel();
+    expect(abandoned).toBe(1);
+    // The line is free at once: the next turn opens without anything having come back.
+    const next = await Promise.race([
+      turns.open(),
+      new Promise<'waited'>(resolve => setTimeout(() => resolve('waited'), 20)),
+    ]);
+    expect(next).not.toBe('waited');
+  });
+
+  test('a cancel between calls only flushes the transcriber: the host is kept', async () => {
+    const thread = new FakeThread();
+    let abandoned = 0;
+    const turns = new GoogleTurns(thread, clock(), () => {
+      abandoned += 1;
+    });
+    const turn = await turns.open();
+    await turn.push(audio(0.2));
+    turn.cancel();
+    await Promise.resolve();
+    expect(abandoned).toBe(0);
+    expect(thread.calls).toEqual(['push', 'reset']);
+    await expect(turn.push(audio(0.2))).rejects.toBeInstanceOf(TurnUnavailable);
+  });
+
+  test('a cancelled or finished turn can be cancelled again without effect', async () => {
+    const thread = new FakeThread();
+    const turns = new GoogleTurns(thread, clock(), () => undefined);
+    const turn = await turns.open();
+    await turn.finish();
+    turn.cancel();
+    expect(thread.calls).toEqual(['finish']);
+  });
+});

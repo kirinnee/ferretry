@@ -129,6 +129,12 @@ async function loadWasm(request: Extract<SpeechRequest, { kind: 'load'; engine: 
   return performance.now() - started;
 }
 
+async function loadVadOnly(request: Extract<SpeechRequest, { kind: 'load'; engine: 'vad' }>): Promise<number> {
+  const started = performance.now();
+  await loadVad(request.files['ort-wasm'], request.files.vad);
+  return performance.now() - started;
+}
+
 async function loadNative(request: Extract<SpeechRequest, { kind: 'load'; engine: 'native' }>): Promise<number> {
   const started = performance.now();
   const before = process.memoryUsage().rss;
@@ -191,7 +197,12 @@ async function detect(samples: Float32Array): Promise<readonly { start: number; 
 async function answer(request: SpeechRequest): Promise<SpeechReply> {
   switch (request.kind) {
     case 'load': {
-      const loadMs = request.engine === 'native' ? await loadNative(request) : await loadWasm(request);
+      const loadMs =
+        request.engine === 'vad'
+          ? await loadVadOnly(request)
+          : request.engine === 'native'
+            ? await loadNative(request)
+            : await loadWasm(request);
       return { id: request.id, ok: true, kind: 'load', loadMs, memoryMb: memoryMb() };
     }
     case 'probe':

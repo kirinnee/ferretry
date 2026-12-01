@@ -27,6 +27,11 @@ const DEADLINES_MS: Readonly<Record<string, number>> = {
   load: 180_000,
   probe: 30_000,
   transcribe: 120_000,
+  // Google's stream: a push is a few hundred milliseconds of audio and a finish flushes one window, so a call that has not answered
+  // in this long is stuck; the host is ended and the turn lost, and the next turn starts a new one.
+  push: 20_000,
+  finish: 30_000,
+  reset: 30_000,
   detect: 120_000,
   speak: 60_000,
 };

@@ -1,5 +1,6 @@
 // Realworld: downloads the real Kokoro files (165 MB, public, SHA-256 checked) and speaks through the real worker.
 import type { ReplyThread } from '../../daemon/lib/engine/ports.ts';
+import { turnsOver } from '../support/daemon/turns.ts';
 import { nativeHost } from './disk-files.ts';
 import { describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
@@ -192,7 +193,7 @@ describe.skipIf(!ASKED)('the reply voice, with the real model', () => {
         // The speech engine is not under test (it is 700 MB): it hears nothing, so no turn is ever opened.
         engine: {
           detectSpeech: async () => [],
-          transcribe: async () => ({ text: '', decodeMs: 0, realTimeFactor: 0 }),
+          openTurn: turnsOver(async () => ({ text: '', decodeMs: 0, realTimeFactor: 0 })),
         },
         reply: engine,
         clock: realClock,
