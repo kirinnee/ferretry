@@ -291,7 +291,7 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
       pkg: 'voice',
       folder: 'daemon/adapters/host-pipe.ts',
       reason:
-        'reads and closes the raw descriptor the spawn port hands over as the frame pipe of a speech host (extraPipes): no kernel port reads a descriptor, and the frames must not share stdout with the output of a native library',
+        'reads (never closes: the child handle owns it) the raw descriptor the spawn port hands over as the frame pipe of a speech host (extraPipes): no kernel port reads a descriptor, and the frames must not share stdout with the output of a native library',
     },
     {
       pkg: 'voice',
