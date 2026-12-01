@@ -89,14 +89,22 @@ const signalName = (code: string | number | null): string | null => (code === nu
 const MAX_EXTRA_PIPES = 4;
 
 /**
- * WHO CLOSES THE DAEMON'S END OF AN EXTRA PIPE depends on the runtime. From Bun 1.4.0, reading `child.stdio` hands the
- * descriptors to the caller and finalization skips them, so `closePipes` is the only close there is. Before that (1.3.x)
- * Bun keeps them and closes them when the child is finalized: closing here too would close a number the next child may
- * already hold. So one owner either way: us from 1.4.0, Bun before it.
+ * WHO CLOSES THE DAEMON'S END OF AN EXTRA PIPE depends on the runtime, and this is the one place that knows.
+ * - Bun 1.4.0 and later: reading `child.stdio` hands the descriptors to the caller and finalization skips them, so
+ *   `closePipes` is the only close there is (bun-v1.4.4 src/runtime/api/bun/subprocess.rs L903-L936, the getter, and
+ *   L1292-L1301, finalize_streams closing only OwnedFd).
+ * - Bun 1.3.x: Bun keeps the descriptors and closes them when the child is finalized (bun-v1.3.13
+ *   src/bun.js/api/bun/subprocess.zig L726-L745, finalizeStreams), so a close here would be a second close of a number the
+ *   next child may already hold.
+ * One owner either way. FAIL SAFE: a version that is unknown or does not parse counts as "the caller owns them", because
+ * a leaked descriptor per child is the worse failure on what ships (the pinned Bun is 1.4.x, nix/bun.nix).
  */
 const callerOwnsExtraPipes = (): boolean => {
-  const [major = 0, minor = 0] = Bun.version.split('.').map(Number);
-  return major > 1 || (major === 1 && minor >= 4);
+  const match = /^(\d+)\.(\d+)/u.exec(Bun.version);
+  if (match === null) return true;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  return !(major === 1 && minor < 4);
 };
 
 /**
