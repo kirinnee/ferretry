@@ -21,7 +21,7 @@ import type { LOGIN_KINDS, LoginFile, LoginView } from '../../contract/index.ts'
 import type { HarnessLoginFlow } from '../../contract/index.ts';
 import type { LaunchStore } from './credentials/credentials-service.ts';
 import { byHarness, harnessKey, supportedKindOfKey, unsupportedHarnessSentence } from './shared/harness.ts';
-import { credentialHarnessKeys, SPENDER_TOOLS } from './shared/halves.ts';
+import { credentialHarnessKeys, SPENDER_TOOLS, variableOwner } from './shared/halves.ts';
 import { looksLikeRawSecret } from '../../contract/secret-shape.ts';
 
 type KindKey = (typeof LOGIN_KINDS)[number];
@@ -263,7 +263,9 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
       const out: Record<string, string> = {};
       for (const [name, value] of Object.entries(merged)) {
         // Only references and plain settings leave; a value that looks like a secret is dropped, not passed on.
-        if (!looksLikeRawSecret(name, value)) out[name] = value;
+        // A tool's key is that tool's alone: another tool's credential reference never rides into this harness's environment.
+        const owner = variableOwner(name);
+        if ((owner === undefined || owner === harness) && !looksLikeRawSecret(name, value)) out[name] = value;
       }
       // This preset's Claude variable and OpenCode's native provider spend the same opaque reference.
       if (harness === 'opencode' && file.preset === 'qwen-coding-plan') {

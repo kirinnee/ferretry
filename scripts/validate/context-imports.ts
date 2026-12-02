@@ -274,6 +274,13 @@ export function refusal(edge: ImportEdge): string | undefined {
     /\/terminals\/daemon\/(adapters|lib)\/tmux\/(pane-delivery|contracts|harness-screen)\.ts$/u.test(edge.specifier)
   )
     return undefined;
+  // Kiro's one launch SIT adds its login through Logins' own CLI verb, as a person does, before the real Ferrets start.
+  if (
+    from === 'tests' &&
+    edge.from.endsWith('/kernel/tests/sit/kiro-launch.sit.test.ts') &&
+    /\/logins\/cli\/lib\/(gateway|commands)\.ts$/u.test(edge.specifier)
+  )
+    return undefined;
   if (isMoveRelayFixtureImport(edge)) return undefined;
   if (copilotDeliveryExemption(edge)) return undefined; // the eleventh exemption, named in its own file
   // Another package.

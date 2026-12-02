@@ -35,7 +35,7 @@ _documented_ = vendor docs; _unproven_ = waits for a signed-in run.
    (_measured_: "Not logged in"), and its JSON shape is unseen, so a start records none and a relaunch starts a new conversation.
    A recorded id still resumes with `--resume-id`.
 3. **No transcript, usage or conversation list.** Sessions live in `xdg-data/kiro-cli/data.sqlite3`; its layout is unseen.
-4. **No model list.** `--list-models` needs a sign-in; a runtime starts on Kiro's default and a model may be named by plain id.
+4. **One model listed.** `--list-models` needs a sign-in, so only `auto` (Kiro's own default) is offered and is the default; a model may be named by plain id.
 5. **Pinned releases:** Linux x86_64/aarch64 (glibc) and macOS universal only. A musl host gets the glibc build and reports
    "not found"; point `binary` at your own install.
 6. **Settings values** (`cli.json`) are plain booleans by key name; whether the TUI honours each is unproven.

@@ -127,7 +127,10 @@ describe('Kiro on the harness kit', () => {
   });
   test('setup can install it: the descriptor carries the pinned installer, and it reports installed or not', async () => {
     const f = await fixture();
-    expect(await f.harness.runtime?.models('any')).toEqual({ choices: [] });
+    expect(await f.harness.runtime?.models('any')).toEqual({
+      choices: [{ id: 'auto', label: 'Auto' }],
+      default: 'auto',
+    });
     expect(f.harness.runtime?.installer?.command).toContain('3.8.1');
     const installed = kiroHarness(
       f.probe.kernel(),

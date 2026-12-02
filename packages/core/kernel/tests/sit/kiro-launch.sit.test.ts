@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ChildEnvironmentPort, definePort } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
-import { testHost, fixedClock } from '@ferretry/kernel/testing';
+import { testHost, fixedClock, testPluginClient } from '@ferretry/kernel/testing';
 import {
   Harnesses,
   Logins,
+  Runners,
   StartDecide,
   type LoginKind,
   type Harness,
@@ -18,15 +19,18 @@ import { FakeRunner, sampleLaunchSpec } from '../../../ferrets/contract/testing/
 import { daemonImplementations } from '../../src/generated/plugins.ts';
 import { VaultPort } from '../../../vault/contract/index.ts';
 import { FakeAsks } from '../../../asks/contract/testing/index.ts';
-import { FakeGate } from '../../../gate/contract/testing/index.ts';
+import { FakeGate, ownerStanding, StandInAdmission } from '../../../gate/contract/testing/index.ts';
 import { LoginsPort } from '../../../../plugins/logins/contract/index.ts';
+import { ClientLoginsGateway } from '../../../../plugins/logins/cli/lib/gateway.ts';
+import { loginAdd } from '../../../../plugins/logins/cli/lib/commands.ts';
 
 // Cross-package halves are loaded by the production registry, as in the Copilot launch SIT.
-const dependencies = ['vault', 'logins', 'kiro'].map(id => {
+const registered = (id: string) => {
   const half = daemonImplementations.find(implementation => implementation.manifest.id === id);
   if (half === undefined) throw new Error(`No registered ${id} daemon`);
   return half;
-});
+};
+const dependencies = ['vault', 'logins', 'kiro'].map(registered);
 
 /** The one value the fake `kiro-cli` accepts as signed in: synthetic, never a real key, and no real call is ever made. */
 const CANARY = 'kiro-SYNTHETIC-vault-canary-0001';
@@ -154,7 +158,12 @@ test('real Logins and Vault hand the Kiro API key to the fake CLI only: no trans
       return resolved.value;
     };
     const { login: _login, ...unsigned } = sampleLaunchSpec('kiro');
-    const spec = { ...unsigned, login: 'key', home: await harness.homeFor(sampleLaunchSpec().ferret), model: 'auto' };
+    const spec = {
+      ...unsigned,
+      login: 'key',
+      home: await harness.homeFor(sampleLaunchSpec().ferret),
+      model: (await harness.runtime?.models('key'))?.default,
+    };
     expect(await harness.discover()).toMatchObject({ found: true, binary: FAKE, version: '3.8.1' });
     const runner = new FakeRunner();
     let run: RunSpec | undefined;
@@ -199,5 +208,112 @@ test('real Logins and Vault hand the Kiro API key to the fake CLI only: no trans
     await host.stop();
     await rm(real, { recursive: true, force: true });
     await rm(control, { recursive: true, force: true });
+  }
+});
+
+test('a Kiro runtime made from a login the CLI added starts through the real Ferrets handler and the fake CLI gets the Vault key', async () => {
+  const real = await mkdtemp(join(tmpdir(), 'kiro-e2e-'));
+  const runner = new FakeRunner();
+  const specs: RunSpec[] = [];
+  const start = runner.start.bind(runner);
+  runner.start = async given => {
+    specs.push(given);
+    return start(given);
+  };
+  const terminals = implementDaemon(
+    definePlugin({
+      id: 'terminals',
+      title: 'Runner fixture',
+      version: '5.0.0',
+      api: 5,
+      core: false,
+      kinds: [],
+      hooks: { takes: [{ hook: Runners, key: 'tmux' }] },
+    }),
+    { build: () => ({ hooks: { 'runners:tmux': runner } }) },
+  );
+  const host = await testHost({
+    everyDirectory: true,
+    plugins: ['vault', 'ferrets', 'logins', 'runtimes', 'kiro'].map(registered).concat(terminals),
+    // The owner at the machine confirms what a login naming a new secret holds for them (docs/config-files.md).
+    gate: new (class extends StandInAdmission {
+      judgeConfigWrite = () => 'apply' as const;
+    })(() => ownerStanding()),
+    fakes: { gate: new FakeGate(), asks: new FakeAsks() },
+    config: { 'harness-kiro.yaml': { binary: FAKE }, profiles: { plain: { contents: [] } } },
+    spawn: (program, args) => {
+      const out = Bun.spawnSync([program, ...args], { env: { PATH: process.env.PATH ?? '', HOME: real } });
+      return { exitCode: out.exitCode, signal: null, stdout: out.stdout.toString(), stderr: out.stderr.toString() };
+    },
+  });
+  try {
+    // 1. The CLI's own `login add kiro-api-key`, against the real Logins routes; the key is typed hidden and goes to the Vault.
+    const output: string[] = [];
+    await loginAdd(
+      {
+        // This host has no Gate plugin to answer the grants read; the caller is the machine's owner, as `fy` on the host is.
+        gateway: Object.assign(new ClientLoginsGateway(testPluginClient(host)), {
+          authority: async () => ({ mayApply: true, applyRefusal: 'granted' as const }),
+        }),
+        out: {
+          success: line => output.push(line),
+          report: line => output.push(line),
+          warn: line => output.push(line),
+          error: line => output.push(line),
+          setExitCode: code => output.push(`exit ${String(code)}`),
+        },
+        promptHidden: async () => CANARY,
+        binaryName: 'fy',
+        sleep: async () => undefined,
+        now: () => Date.now(),
+      },
+      { args: ['kiro-api-key'], options: { yes: true } },
+    );
+    const listed = (await host.request('GET', '/v1/logins')).json<{ logins: { id: string; harnesses: string[] }[] }>();
+    expect(listed.logins.map(login => login.harnesses)).toEqual([['kiro']]);
+    const login = listed.logins[0]?.id as string;
+
+    // 2. A runtime made from that login alone: the harness is inferred, and no model is named anywhere.
+    const staged = await host.request('POST', '/v1/runtimes/proposals', {
+      body: { change: { kind: 'runtime.put', name: 'kiro-main', credential: login, profile: 'plain', create: true } },
+    });
+    expect(staged.status, staged.body).toBe(200);
+    const applied = await host.request('POST', `/v1/runtimes/proposals/${staged.json<{ id: string }>().id}/apply`, {
+      body: {},
+    });
+    expect(applied.status, applied.body).toBe(200);
+
+    // 3. The real Ferrets start handler: the runtime resolves its model, the decision allows it, the runner is reached.
+    const started = await host.request('POST', '/v1/ferrets', {
+      headers: { 'x-fy-request-id': 'kiro-start-1' },
+      body: { runtime: 'kiro-main', folder: '/work/project', mode: 'interactive', name: 'Fern' },
+    });
+    expect(started.status, started.body).toBe(201);
+    const run = specs[0];
+    if (run === undefined) throw new Error('the runner was never reached');
+    expect(JSON.stringify(run.command)).not.toContain(CANARY);
+
+    // 4. The fake CLI, given exactly what the runner was: signed in by the Vault's key, on the catalog's own `auto`.
+    for (const folder of ['home', 'tmp']) await mkdir(join(real, folder), { recursive: true });
+    const virtualHome = (run.command.find(part => part.startsWith('KIRO_HOME=')) ?? '').slice('KIRO_HOME='.length);
+    const [program, ...args] = run.command.map(part => part.replaceAll(virtualHome, real));
+    const env = host.provided(ChildEnvironmentPort).open(run.env);
+    if (env === undefined) throw new Error('Vault handle absent or spent');
+    const child = Bun.spawn([program as string, ...args], {
+      cwd: real,
+      env: { PATH: process.env.PATH ?? '', ...env },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expect({ code, stderr }).toEqual({ code: 0, stderr: '' });
+    expect(stdout.trim()).toContain('model=auto');
+  } finally {
+    await host.stop();
+    await rm(real, { recursive: true, force: true });
   }
 });

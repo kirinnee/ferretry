@@ -81,17 +81,28 @@ const SPENDERS: ReadonlyMap<string, string> = new Map([
 /** Those tools' keys: the registered tools beyond Claude Code and Codex that a login names by its variable. */
 export const SPENDER_TOOLS: readonly string[] = [...SPENDERS.values()];
 
-/** The one registered tool, beyond Claude Code and Codex, that spends a login setting any of these variables; absent when none. */
-export const variableSpender = (names: Iterable<string>): string | undefined =>
-  [...names].map(name => SPENDERS.get(name)).find(tool => tool !== undefined);
+/**
+ * The one registered tool, beyond Claude Code and Codex, that spends a login setting any of these variables; absent when none.
+ * A login carrying two tools' keys is owned by the first tool in {@link SPENDERS}' own order, never by the order the person (or a
+ * file) wrote the variables in, so one login is always one tool's.
+ */
+export const variableSpender = (names: Iterable<string>): string | undefined => {
+  const named = new Set(names);
+  return [...SPENDERS].find(([name]) => named.has(name))?.[1];
+};
+
+/** The tool whose key this variable is; absent for any other name. */
+export const variableOwner = (name: string): string | undefined => SPENDERS.get(name);
 
 /** Registered harnesses that can spend this login; OpenCode accepts environment logins only, Copilot and Kiro their own key login only. */
 export const credentialHarnessKeys = (credential: HalvedCredential): readonly string[] => {
   const spender =
     credential.store === 'environment'
-      ? [credential.env, credential.claude?.env, credential.codex?.env]
-          .map(env => (env === undefined ? undefined : variableSpender(Object.keys(env))))
-          .find(tool => tool !== undefined)
+      ? variableSpender(
+          [credential.env, credential.claude?.env, credential.codex?.env].flatMap(env =>
+            env === undefined ? [] : Object.keys(env),
+          ),
+        )
       : undefined;
   return spender !== undefined
     ? [spender]

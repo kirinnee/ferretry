@@ -100,3 +100,73 @@ test('a Kiro key login is spent by Kiro alone, and a Copilot token or an OpenAI 
     await host.stop();
   }
 });
+
+const COPILOT = '${secret:COPILOT_GITHUB_TOKEN}';
+
+test('a login with two tools’ keys is owned by the same tool whichever variable is written first', () => {
+  const both = ['KIRO_API_KEY', 'COPILOT_GITHUB_TOKEN'];
+  expect(variableSpender(both)).toBe('copilot');
+  expect(variableSpender(both.toReversed())).toBe('copilot');
+  const env = (...names: string[]) => Object.fromEntries(names.map(name => [name, KEY]));
+  const login = (shape: Record<string, unknown>) => ({ harness: 'codex', store: 'environment', ...shape }) as never;
+  for (const shape of [
+    { env: env(...both) },
+    { env: env(...both.toReversed()) },
+    { env: env('KIRO_API_KEY'), codex: { env: env('COPILOT_GITHUB_TOKEN') } },
+    { env: env('COPILOT_GITHUB_TOKEN'), codex: { env: env('KIRO_API_KEY') } },
+    { claude: { env: env('KIRO_API_KEY') }, codex: { env: env('COPILOT_GITHUB_TOKEN') } },
+    { claude: { env: env('COPILOT_GITHUB_TOKEN') }, codex: { env: env('KIRO_API_KEY') } },
+  ])
+    expect(credentialHarnessKeys(login(shape))).toEqual(['copilot']);
+});
+
+test('each harness is given only its own tool’s credential variable', async () => {
+  const host = await testHost({
+    plugins: [owner, daemon],
+    fakes: { gate: new FakeGate(), vault: emptyVault() },
+    config: {
+      logins: {
+        // A Copilot login that also carries a supplemental Kiro key, in either order, and one split over the halves.
+        'copilot-first': {
+          harness: 'codex',
+          store: 'environment',
+          preset: 'github-copilot-api-key',
+          env: { COPILOT_GITHUB_TOKEN: COPILOT, KIRO_API_KEY: KEY },
+        },
+        'kiro-first': {
+          harness: 'codex',
+          store: 'environment',
+          preset: 'github-copilot-api-key',
+          env: { KIRO_API_KEY: KEY, COPILOT_GITHUB_TOKEN: COPILOT },
+        },
+        // A Kiro login carrying a supplemental Copilot token.
+        'kiro-with-copilot': {
+          harness: 'codex',
+          store: 'environment',
+          preset: 'kiro-api-key',
+          env: { KIRO_API_KEY: KEY, COPILOT_GITHUB_TOKEN: COPILOT },
+        },
+      },
+    },
+  });
+  try {
+    const api = host.provided(LoginsPort);
+    const kind = host.provided(Probe).kind();
+    for (const login of ['copilot-first', 'kiro-first'] as never[]) {
+      expect((await api.get(login))?.harnesses).toEqual(['copilot']);
+      expect(await api.launchRefusal(login, 'copilot')).toBeUndefined();
+      expect(await api.launchRefusal(login, 'kiro')).toBe(`Login ${login} cannot be spent by kiro`);
+      // Copilot's child gets its own token and no trace of Kiro's key.
+      expect(await kind.env(login, 'copilot')).toEqual({ COPILOT_GITHUB_TOKEN: COPILOT });
+      await expect(kind.env(login, 'kiro')).rejects.toThrow('cannot be spent by kiro');
+    }
+    // The same two keys the other way round: Kiro is refused the login, so it is never handed Copilot's token.
+    expect((await api.get('kiro-with-copilot' as never))?.harnesses).toEqual(['copilot']);
+    expect(await api.launchRefusal('kiro-with-copilot', 'kiro')).toBe(
+      'Login kiro-with-copilot cannot be spent by kiro',
+    );
+    await expect(kind.env('kiro-with-copilot', 'kiro')).rejects.toThrow('cannot be spent by kiro');
+  } finally {
+    await host.stop();
+  }
+});
