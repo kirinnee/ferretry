@@ -31,7 +31,7 @@ export function isolatedEnvironment(home: string): Readonly<Record<string, strin
 
 /**
  * Inherited variables that would move a ferret's Kiro onto somebody else's data or another harness's credential.
- * `KIRO_API_KEY` is NOT here: it is the one variable a login's Vault reference puts in the child (PR 2), and unsetting it
+ * `KIRO_API_KEY` is NOT here: it is the one variable a Kiro API-key login's Vault reference puts in the child, and unsetting it
  * would unsign every ferret. The `KIRO_*` names are the ones the binary reads (measured, strings): each would otherwise
  * point the ferret at the host's own data, settings, daemon or log file.
  */

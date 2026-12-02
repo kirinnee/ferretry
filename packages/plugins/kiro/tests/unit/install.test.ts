@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import { KIRO_RELEASE_HOST } from '../../contract/index.ts';
-import { installRelease } from '../../daemon/lib/install.ts';
+import { installedProgram, installRelease } from '../../daemon/lib/install.ts';
 import { KIRO_BINARY_PATH, KIRO_VERSION, type KiroRelease } from '../../daemon/lib/release.ts';
 
 const body = new TextEncoder().encode('synthetic kiro release bytes');
@@ -123,6 +123,8 @@ describe('installing the pinned release', () => {
       sentence: 'Kiro could not be downloaded (the server said 503).',
     });
     expect(text(w.files.get(BINARY))).toBe('the good install');
+    // The harness finds its program through this: the working kiro-cli is still there to start ferrets on.
+    expect(await installedProgram(w.kernel)).toBe(BINARY);
     expect(w.written).toEqual([]);
   });
   test('a tar that fails, prints nothing, or a publish that fails each keep the existing install', async () => {

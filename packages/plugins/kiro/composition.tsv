@@ -1,2 +1,2 @@
 kind	path	limit	expires	reason
-composition	daemon/index.ts	-	-	the Kiro daemon assembles its harness and its not-yet-signed-in start guard
+composition	daemon/index.ts	-	-	the Kiro daemon assembles its harness and its Kiro API-key login start guard

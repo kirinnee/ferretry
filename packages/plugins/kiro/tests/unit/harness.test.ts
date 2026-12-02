@@ -61,11 +61,12 @@ const harnessOwner = implementDaemon(
   },
 );
 
-async function fixture(options: { binary?: string | null } = {}) {
+async function fixture(options: { binary?: string | null; refusal?: string } = {}) {
   const calls: { program: string; args: readonly string[]; env: unknown }[] = [];
   const host = await testHost({
     plugins: [harnessOwner, daemon],
     clock: fixedClock('2026-12-02T08:00:00Z'),
+    uses: { logins: { launchRefusal: async () => options.refusal } },
     config: { 'harness-kiro.yaml': options.binary === null ? {} : { binary: options.binary ?? FAKE_KIRO } },
     spawn(program, args, spawnOptions) {
       calls.push({ program, args, env: spawnOptions?.env });
@@ -111,9 +112,9 @@ async function launched(f: Awaited<ReturnType<typeof fixture>>, how: 'start' | '
 }
 
 describe('Kiro on the harness kit', () => {
-  test('it discovers the binary by its version line and accepts no login kind until the API-key sign-in lands', async () => {
+  test('it discovers the binary by its version line and accepts the API-key login only', async () => {
     const f = await fixture();
-    expect(f.harness.accepts).toEqual([]);
+    expect(f.harness.accepts).toEqual(['api-key']);
     expect(f.harness.runtime?.signIn).toBeUndefined();
     expect(f.harness.runtime?.binary).toBe(FAKE_KIRO);
     expect(await f.harness.discover()).toEqual({ found: true, binary: FAKE_KIRO, version: '3.8.1' });
@@ -126,7 +127,10 @@ describe('Kiro on the harness kit', () => {
   });
   test('setup can install it: the descriptor carries the pinned installer, and it reports installed or not', async () => {
     const f = await fixture();
-    expect(await f.harness.runtime?.models('any')).toEqual({ choices: [] });
+    expect(await f.harness.runtime?.models('any')).toEqual({
+      choices: [{ id: 'auto', label: 'Auto' }],
+      default: 'auto',
+    });
     expect(f.harness.runtime?.installer?.command).toContain('3.8.1');
     const installed = kiroHarness(
       f.probe.kernel(),
@@ -288,6 +292,7 @@ describe('Kiro on the harness kit', () => {
       name: 'Fern',
       role: 'lead',
       harness: 'kiro',
+      login: 'key',
       folder: '/work',
       by: 'owner',
     } as const;
@@ -362,5 +367,46 @@ describe('the command the harness builds, run against the strict fake Kiro (no n
     const { ran, done } = await runFake({ KIRO_API_KEY: CANARY }, { permissionMode: 'auto' });
     done();
     expect(ran.stdout.trim()).toBe('trust_workspace=no trust_all=no model=auto effort= resume=');
+  });
+});
+
+describe('Kiro’s start decision: a Kiro API-key login, or one plain sentence', () => {
+  const ask = (login: string | undefined) =>
+    ({
+      ferret: sampleLaunchSpec().ferret,
+      name: 'Fern',
+      role: 'lead',
+      harness: 'kiro',
+      folder: '/work',
+      by: 'owner',
+      login,
+    }) as const;
+  test('no login is refused in one sentence and nothing is started to print "Not logged in"', async () => {
+    const f = await fixture();
+    const answer = await f.probe.decide(ask(undefined));
+    expect(answer.allow).toBe(false);
+    expect(answer.reason).toBe(
+      'Kiro needs a Kiro API key: choose a Kiro API-key login for it (Kiro’s own browser sign-in is not used)',
+    );
+    expect(f.runner.starts).toBe(0);
+    await f.host.stop();
+  });
+  test('a login Kiro cannot spend is refused with Logins’ own sentence; one it can is allowed', async () => {
+    const refused = await fixture({ refusal: 'Login key cannot be spent by kiro' });
+    expect(await refused.probe.decide(ask('key'))).toMatchObject({
+      allow: false,
+      reason: 'Login key cannot be spent by kiro',
+    });
+    await refused.host.stop();
+    const allowed = await fixture();
+    expect(await allowed.probe.decide(ask('key'))).toEqual({ allow: true });
+    await allowed.host.stop();
+  });
+  test('without a Logins half at all it is refused the same way, and another harness is nobody’s business', async () => {
+    const host = await testHost({ plugins: [harnessOwner, daemon], clock: fixedClock('2026-12-02T08:00:00Z') });
+    const probe = host.provided(Probe);
+    expect((await probe.decide(ask('key'))).allow).toBe(false);
+    expect(await probe.decide({ ...ask(undefined), harness: 'claude-code' })).toEqual({ allow: true });
+    await host.stop();
   });
 });

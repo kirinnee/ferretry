@@ -1435,6 +1435,7 @@ export const ModelCatalogFileSchema = z.strictObject({
   codex: CatalogHalfFileSchema.optional(),
   gemini: CatalogHalfFileSchema.optional(),
   copilot: CatalogHalfFileSchema.optional(),
+  kiro: CatalogHalfFileSchema.optional(),
   opencode: CatalogHalfFileSchema.optional(),
 });
 export type ModelCatalogFile = z.infer<typeof ModelCatalogFileSchema>;
