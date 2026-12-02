@@ -866,6 +866,44 @@ describe('the machine verbs through the router, by row', () => {
     should(out.exitCode).not.equal(1);
   });
 
+  it('an install outcome for a tool the old label table never knew uses the scan label, never "undefined"', async () => {
+    const dsh = {
+      harness: 'dsh',
+      label: 'dsh',
+      installed: false,
+      install: { kind: 'runnable', command: 'npm ci dsh' },
+    };
+    const run = async (outcome: unknown, tool: unknown = dsh) => {
+      const { gateway } = fakeGateway({ scan: { tools: [tool as never] }, installOutcomes: [outcome] });
+      const { deps, text } = depsOf(gateway);
+      await installTools(deps, ['dsh' as never], { yes: true });
+      return text();
+    };
+    const installed = await run({ harness: 'dsh', outcome: 'installed' });
+    should(installed).containEql('ok: dsh is installed.');
+    should(installed).not.containEql('undefined');
+    const already = await run({ harness: 'dsh', outcome: 'already-installed' });
+    should(already).containEql('dsh was already installed.');
+    should(already).not.containEql('undefined');
+    const failed = await run({
+      harness: 'dsh',
+      outcome: 'failed',
+      cause: 'needs-admin',
+      reason: 'needs sudo',
+      manualCommand: 'sudo npm ci dsh',
+    });
+    should(failed).containEql('dsh was not installed: needs sudo');
+    should(failed).not.containEql('undefined');
+    // An outcome whose tool the scan did not list falls back to the harness id.
+    const { gateway } = fakeGateway({
+      scan: { tools: [{ ...dsh, harness: 'codex', label: 'Codex' } as never] },
+      installOutcomes: [{ harness: 'dsh', outcome: 'installed' }],
+    });
+    const { deps, text } = depsOf(gateway);
+    await installTools(deps, ['codex'], { yes: true });
+    should(text()).containEql('ok: dsh is installed.');
+  });
+
   it('V-0312 a fy with no terminal adapters says so and is unavailable, before the daemon is asked anything', async () => {
     const { world, io, transport } = fakeWorld();
     should(await runFy(['machine'], world)).equal(69);

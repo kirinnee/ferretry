@@ -14,7 +14,7 @@ type HarnessKey = MachineView['tools'][number]['harness'];
  * file concept and "manifest" never reach a person.
  */
 
-export const HARNESS_LABEL: Record<HarnessKey, string> = { 'claude-code': 'Claude Code', codex: 'Codex' };
+const HARNESS_LABEL: Record<HarnessKey, string> = { 'claude-code': 'Claude Code', codex: 'Codex' };
 
 /** Two spaces per level, so nested facts read as belonging to the line above. */
 export const indent = (lines: readonly string[], depth = 1): string[] =>
