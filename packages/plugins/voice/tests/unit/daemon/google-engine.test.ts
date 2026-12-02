@@ -1,15 +1,20 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { VoiceEngineViewSchema } from '../../../contract/index.ts';
+import { ENGINE_HOSTS, VoiceEngineViewSchema } from '../../../contract/index.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import { LOAD_HEADROOM_BYTES, SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
 import type { EnginePathsPort, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { LOAD_ROLES, type SpeechCall } from '../../../daemon/lib/engine/protocol.ts';
 import {
+  GOOGLE_CHOICES,
   GOOGLE_LIB_ROLE,
   GOOGLE_MODEL_ROLE,
+  GOOGLE_SMALL_MEMORY_BYTES,
+  GOOGLE_SMALL_MODEL,
+  GOOGLE_SMALL_MODEL_ROLE,
   GOOGLE_TARGETS,
   GOOGLE_MODEL,
+  type GoogleChoice,
   type GoogleLibrary,
   type GoogleParts,
   googleTargetFor,
@@ -57,6 +62,7 @@ const LIBRARY: GoogleLibrary = {
     entry: 'mediapipe/tasks/c/libmediapipe.so',
   },
 };
+const SMALL = pin(GOOGLE_SMALL_MODEL_ROLE, 'the small google model', 'github.com');
 const NATIVE_ADDON = pin(NATIVE_ADDON_ROLE, 'the native addon');
 const MODEL = pin(GOOGLE_MODEL_ROLE, 'the google model');
 const SPEECH: readonly (EngineFile & { readonly text: string })[] = LOAD_ROLES.map(role => pin(role, `speech ${role}`));
@@ -64,6 +70,7 @@ const SPEECH: readonly (EngineFile & { readonly text: string })[] = LOAD_ROLES.m
 const bodies = new Map<string, Uint8Array>([
   [LIBRARY.wheel.url, WHEEL],
   [MODEL.url, body(MODEL.text)],
+  [SMALL.url, body(SMALL.text)],
 ]);
 for (const file of SPEECH) bodies.set(file.url, body(file.text));
 bodies.set(NATIVE_ADDON.url, body(NATIVE_ADDON.text));
@@ -200,6 +207,12 @@ function rig(
     wasmLoadFails?: string;
     /** A download whose address contains this answers 404. */
     notFound?: string;
+    /** This build has the small Google model (what loading it needs free is its measured number unless said). */
+    small?: boolean | { readonly memoryBytes: number };
+    /** The person's pick, read at each use: a test moves it. */
+    pick?: { current: GoogleChoice | undefined };
+    /** A download whose address contains this answers these bytes instead (the right size or not). */
+    serve?: { readonly match: string; readonly bytes: Uint8Array };
   } = {},
 ) {
   const files = options.files ?? new Files();
@@ -212,7 +225,20 @@ function rig(
   const parts: GoogleParts | undefined =
     options.google === 'none'
       ? undefined
-      : { target: { key: 'test-x64', library: LIBRARY }, model: MODEL, platform: 'test-x64', ...options.google };
+      : {
+          target: { key: 'test-x64', library: LIBRARY },
+          model: MODEL,
+          platform: 'test-x64',
+          ...(options.small === undefined || options.small === false
+            ? {}
+            : {
+                small: {
+                  model: SMALL,
+                  memoryBytes: options.small === true ? GOOGLE_SMALL_MEMORY_BYTES : options.small.memoryBytes,
+                },
+              }),
+          ...options.google,
+        };
   const engine = new SpeechEngine({
     http: {
       request: async url => {
@@ -221,6 +247,8 @@ function rig(
         if (bytes === undefined || (options.notFound !== undefined && url.includes(options.notFound)))
           return new Response('no', { status: 404 });
         if (options.tamper !== undefined && url.includes(options.tamper)) return new Response(Buffer.from('forged!!'));
+        if (options.serve !== undefined && url.includes(options.serve.match))
+          return new Response(Buffer.from(options.serve.bytes));
         return new Response(Buffer.from(bytes));
       },
     },
@@ -243,6 +271,7 @@ function rig(
           },
         }),
     availableMemory: () => options.memory,
+    ...(options.pick === undefined ? {} : { choice: () => options.pick?.current }),
     log: { info: m => void logged.push(m), warn: m => void logged.push(m) },
     catalog: SPEECH,
     ...(options.native === true
@@ -1188,5 +1217,264 @@ describe('V-U2-r8 RED→GREEN: an Install ends ready only on an engine that load
     expect(view.state).toBe('ready');
     expect(view.runtime?.sentence).toContain('The last Install did not finish');
     expect(await expectAdmissionIffTurnOpens(engine, 'healed')).toBe(true);
+  });
+});
+
+describe('U3 Google, small: a second pinned model on the same engine, picked by the person and nobody else', () => {
+  const MIB = 1024 * 1024;
+  const SMALL_PATH = `/state/voice/models/test/${GOOGLE_SMALL_MODEL_ROLE}`;
+  const LARGE_PATH = `/state/voice/models/test/${GOOGLE_MODEL_ROLE}`;
+  const loadsOf = (calls: readonly GoogleCall[]) => calls.flatMap(call => (call.kind === 'load' ? [call.model] : []));
+  const turn = async (engine: SpeechEngine) => {
+    const open = await engine.openTurn();
+    await open.push(new Float32Array(1600));
+    const heard = await open.finish();
+    open.cancel();
+    return heard.text;
+  };
+
+  test('the small model is pinned in ONE place: the published release by URL, size and SHA-256, on a declared host', () => {
+    expect(GOOGLE_SMALL_MODEL).toEqual({
+      role: 'parakeet-small.litertlm',
+      label: expect.any(String),
+      url: 'https://github.com/kirinnee/litert-torch/releases/download/parakeet-tdt-110m-litertlm-v1/parakeet-tdt-ctc-110m-5s-i8-stateful.litertlm',
+      bytes: 116_006_768,
+      sha256: 'ff6946306e5425e2525421abd30b134563047683c3972f0c3fec33da6fb8bd89',
+    });
+    // Its own file name (the library reads the format from the `.litertlm`), so both models can sit on disk.
+    expect(GOOGLE_SMALL_MODEL.role).not.toBe(GOOGLE_MODEL_ROLE);
+    expect(GOOGLE_SMALL_MODEL.role).toMatch(/\.litertlm$/u);
+    // GitHub's release download and the host it hands the file to are declared; nothing else was added for it.
+    expect(ENGINE_HOSTS).toContain('github.com');
+    expect(ENGINE_HOSTS).toContain('release-assets.githubusercontent.com');
+    // What loading it needs free is the measured resident memory (405 to 440 MiB), not the larger model's files-plus-headroom.
+    expect(GOOGLE_SMALL_MEMORY_BYTES).toBe(440 * MIB);
+    expect(GOOGLE_SMALL_MEMORY_BYTES).toBeLessThan(LOAD_HEADROOM_BYTES);
+    expect(GOOGLE_CHOICES['google-small'].description).toContain('116 MB');
+    expect(GOOGLE_CHOICES['google-small'].description).toContain('measured on this box');
+    expect(GOOGLE_CHOICES.google.description).toContain('measured on this box');
+    // The CC-BY-4.0 credit travels with each option; the small one says it is an unofficial build.
+    for (const choice of Object.values(GOOGLE_CHOICES)) expect(choice.credit).toMatch(/NVIDIA.*CC-BY-4\.0/u);
+    expect(GOOGLE_CHOICES['google-small'].credit).toContain('unofficial build: not from Google or NVIDIA');
+  });
+
+  test('DEFAULT UNCHANGED, fresh install: nothing picked means the larger model, and the small one is never fetched', async () => {
+    for (const pick of [undefined, { current: undefined }, { current: 'google' as const }]) {
+      const { engine, requested, googleCalls, files } = rig({ small: true, ...(pick === undefined ? {} : { pick }) });
+      const view = await install(engine);
+      expect(view.state).toBe('ready');
+      expect(requested).toContain(MODEL.url);
+      expect(requested).not.toContain(SMALL.url);
+      expect(files.has(GOOGLE_SMALL_MODEL_ROLE)).toBe(false);
+      expect(loadsOf(googleCalls).every(path => path === LARGE_PATH)).toBe(true);
+      expect(view.choice?.selected).toBe('google');
+      expect(view.label).toContain('0.6B');
+    }
+  });
+
+  test('DEFAULT UNCHANGED, existing install: the larger model that is installed stays ready and chosen, with nothing downloaded', async () => {
+    const files = new Files();
+    await install(rig({ files }).engine); // installed by a build that had no small model
+    const { engine, requested, googleCalls } = rig({ files, small: true, pick: { current: undefined } });
+    const view = VoiceEngineViewSchema.parse(await engine.view());
+    expect(view).toMatchObject({ state: 'ready', runtime: { kind: 'google' } });
+    expect(view.choice?.selected).toBe('google');
+    expect(await expectAdmissionIffTurnOpens(engine, 'existing install')).toBe(true);
+    expect(await turn(engine)).toBe('hello there');
+    expect(requested).toEqual([]);
+    expect(loadsOf(googleCalls)).toEqual([LARGE_PATH]);
+  });
+
+  test('a build with no small model, or a pick of it that no build can honour, runs the larger one', async () => {
+    const { engine, requested } = rig({ pick: { current: 'google-small' } }); // `small` absent
+    const view = await install(engine);
+    expect(view.choice).toBeUndefined();
+    expect(view.label).toContain('0.6B');
+    expect(requested).not.toContain(SMALL.url);
+  });
+
+  test('choosing small downloads exactly that URL (and the shared library once), proves it loads, and runs the small model through the same Google path', async () => {
+    const { engine, files, requested, googleCalls, hosts } = rig({ small: true, pick: { current: 'google-small' } });
+    const view = await install(engine);
+    expect(view.state).toBe('ready');
+    expect(requested.filter(url => url === SMALL.url)).toEqual([SMALL.url]);
+    expect(requested).not.toContain(MODEL.url);
+    expect(requested.indexOf(SMALL.url)).toBeGreaterThan(requested.indexOf(LIBRARY.wheel.url));
+    expect(googleCalls.map(call => call.kind).slice(0, 2)).toEqual(['probe', 'load']); // the library is probed before the model is fetched
+    expect(files.held.get(GOOGLE_SMALL_MODEL_ROLE)).toEqual(body(SMALL.text));
+    expect(files.has(GOOGLE_MODEL_ROLE)).toBe(false);
+    expect(loadsOf(googleCalls)).toEqual([SMALL_PATH]);
+    expect(view.runtime).toMatchObject({ kind: 'google' });
+    expect(view.runtime?.sentence).toContain('small model');
+    expect(view.label).toContain('110M');
+    expect(view.sizeBytes).toBe(view.doneBytes);
+    expect(hosts.length).toBeGreaterThan(0);
+    expect(await turn(engine)).toBe('hello there'); // the same turn scheduler and transcriber path
+  });
+
+  test.each([
+    { why: 'a wrong size', serve: body('forged!!') },
+    { why: 'the right size and the wrong bytes', serve: body(SMALL.text.replace(/.$/u, '?')) },
+  ])(
+    'choosing small refuses $why: nothing is written, nothing is handed to the transcriber, and the failure says so',
+    async ({ serve }) => {
+      const files = new Files();
+      const { engine, googleCalls } = rig({
+        files,
+        small: true,
+        pick: { current: 'google-small' },
+        serve: { match: GOOGLE_SMALL_MODEL_ROLE, bytes: serve },
+      });
+      const view = await install(engine);
+      expect(view.state).toBe('failed');
+      expect(view.failure?.code).toBe('hash_mismatch');
+      expect(files.has(GOOGLE_SMALL_MODEL_ROLE)).toBe(false);
+      expect(loadsOf(googleCalls)).toEqual([]);
+      expect(await expectAdmissionIffTurnOpens(engine, 'refused download')).toBe(false);
+    },
+  );
+
+  test.each([
+    { why: 'a different size', change: (bytes: Uint8Array) => bytes.slice(0, bytes.byteLength - 1) },
+    {
+      why: 'the same size and other bytes',
+      change: (bytes: Uint8Array) => Uint8Array.from(bytes, (value, index) => (index === 0 ? value ^ 1 : value)),
+    },
+  ])(
+    'a small model file changed on disk ($why) is refused at the next load, deleted, and never handed to the transcriber',
+    async ({ change }) => {
+      const files = new Files();
+      const { engine, googleCalls } = rig({ files, small: true, pick: { current: 'google-small' } });
+      expect((await install(engine)).state).toBe('ready');
+      googleCalls.length = 0;
+      files.held.set(GOOGLE_SMALL_MODEL_ROLE, change(files.held.get(GOOGLE_SMALL_MODEL_ROLE) as Uint8Array));
+      expect(await opens(engine)).toBe(false);
+      expect(loadsOf(googleCalls)).toEqual([]); // the child was never given the path
+      expect(files.has(GOOGLE_SMALL_MODEL_ROLE)).toBe(false); // deleted, so the next Install fetches it again
+      expect(files.reads).toContain(GOOGLE_SMALL_MODEL_ROLE); // it was read back and hashed, not trusted by its size
+      expect((await engine.view()).state).not.toBe('ready');
+    },
+  );
+
+  test('the larger model is hashed again before every load too', async () => {
+    const files = new Files();
+    const { engine, googleCalls } = rig({ files, small: true });
+    await install(engine);
+    googleCalls.length = 0;
+    files.held.set(
+      GOOGLE_MODEL_ROLE,
+      Uint8Array.from(files.held.get(GOOGLE_MODEL_ROLE) as Uint8Array, v => v ^ 1),
+    );
+    expect(await opens(engine)).toBe(false);
+    expect(loadsOf(googleCalls)).toEqual([]);
+  });
+
+  test('the small model asks for its measured memory (440 MiB), not the larger model’s files plus headroom', async () => {
+    const files = new Files();
+    const pick: { current: GoogleChoice | undefined } = { current: 'google-small' };
+    const small = rig({ files, small: true, pick, memory: 450 * MIB });
+    expect((await install(small.engine)).state).toBe('ready');
+    expect(await opens(small.engine)).toBe(true);
+    const tight = rig({ files, small: true, pick, memory: 400 * MIB });
+    expect(await opens(tight.engine)).toBe(false);
+    // The same free memory is far short for the larger model.
+    pick.current = undefined;
+    await install(rig({ files, small: true, pick }).engine);
+    const large = rig({ files, small: true, pick, memory: 450 * MIB });
+    expect(await opens(large.engine)).toBe(false);
+  });
+
+  test('switching small to large and back keeps readiness honest: admission accepts if and only if a turn opens', async () => {
+    const files = new Files();
+    const pick: { current: GoogleChoice | undefined } = { current: undefined };
+    const { engine, googleCalls, hosts, requested } = rig({ files, small: true, pick });
+    expect((await install(engine)).state).toBe('ready'); // the larger model, installed
+    expect(await expectAdmissionIffTurnOpens(engine, 'large')).toBe(true);
+    expect(await turn(engine)).toBe('hello there');
+
+    // Picking small before it is installed: not ready (nothing else is installed to carry speech), and no session is let in.
+    pick.current = 'google-small';
+    const unready = VoiceEngineViewSchema.parse(await engine.view());
+    expect(unready.state).toBe('not_installed');
+    expect(unready.choice?.selected).toBe('google-small');
+    expect(await expectAdmissionIffTurnOpens(engine, 'small chosen, not installed')).toBe(false);
+    expect(files.has(GOOGLE_MODEL_ROLE)).toBe(true); // the larger model is kept: switching back costs no download
+
+    const ready = await install(engine);
+    expect(ready.state).toBe('ready');
+    googleCalls.length = 0;
+    expect(await expectAdmissionIffTurnOpens(engine, 'small installed')).toBe(true);
+    expect(await turn(engine)).toBe('hello there');
+    expect(loadsOf(googleCalls)).toEqual([SMALL_PATH]); // the running engine was swapped, not left on the larger model
+    expect(hosts.some(host => host.terminated)).toBe(true);
+
+    pick.current = 'google'; // back: no download, ready at once
+    const before = requested.length;
+    expect(VoiceEngineViewSchema.parse(await engine.view())).toMatchObject({
+      state: 'ready',
+      label: expect.stringContaining('0.6B'),
+    });
+    googleCalls.length = 0;
+    expect(await expectAdmissionIffTurnOpens(engine, 'back to large')).toBe(true);
+    expect(await turn(engine)).toBe('hello there');
+    expect(loadsOf(googleCalls)).toEqual([LARGE_PATH]);
+    expect(requested.length).toBe(before);
+  });
+
+  test('a turn that is open keeps the engine it began on: the swap waits for it to end', async () => {
+    const files = new Files();
+    const pick: { current: GoogleChoice | undefined } = { current: undefined };
+    const { engine, googleCalls } = rig({ files, small: true, pick });
+    await install(engine);
+    pick.current = 'google-small';
+    await install(engine);
+    pick.current = 'google';
+    googleCalls.length = 0;
+    const open = await engine.openTurn(); // loads the larger model
+    pick.current = 'google-small';
+    expect(await open.push(new Float32Array(1600))).toBe('hello'); // still served by the engine it began on
+    expect((await open.finish()).text).toBe('hello there');
+    open.cancel();
+    expect(loadsOf(googleCalls)).toEqual([LARGE_PATH]);
+    expect(await turn(engine)).toBe('hello there');
+    expect(loadsOf(googleCalls)).toEqual([LARGE_PATH, SMALL_PATH]);
+  });
+
+  test('what went wrong with one model is not said about the other: a small model that would not load does not hold the larger one back', async () => {
+    const files = new Files();
+    const pick: { current: GoogleChoice | undefined } = { current: undefined };
+    const options = { files, small: true, pick } as const;
+    await install(rig(options).engine);
+    pick.current = 'google-small';
+    await install(rig(options).engine);
+    const { engine } = rig({ ...options, script: { loadFails: 'bad small model' } });
+    expect(await opens(engine)).toBe(false);
+    expect((await engine.view()).state).not.toBe('ready');
+    pick.current = 'google';
+    const view = await engine.view();
+    expect(view.state).toBe('ready');
+    expect(view.failure).toBeUndefined();
+  });
+
+  test('the choice is offered with one plain line each, on a machine that can run Google; never on one that cannot', async () => {
+    const { engine } = rig({ small: true });
+    const view = VoiceEngineViewSchema.parse(await engine.view());
+    expect(view.choice?.options.map(option => option.id)).toEqual(['google', 'google-small']);
+    expect(view.choice?.options.map(option => option.sizeBytes)).toEqual([MODEL.bytes, SMALL.bytes]);
+    for (const option of view.choice?.options ?? []) expect(option.description).toContain('measured on this box');
+    const none = rig({ small: true, google: { target: undefined } });
+    expect((await none.engine.view()).choice).toBeUndefined();
+  });
+
+  test('Remove deletes both models', async () => {
+    const files = new Files();
+    const pick: { current: GoogleChoice | undefined } = { current: undefined };
+    await install(rig({ files, small: true, pick }).engine);
+    pick.current = 'google-small';
+    const { engine } = rig({ files, small: true, pick });
+    await install(engine);
+    expect(files.has(GOOGLE_MODEL_ROLE) && files.has(GOOGLE_SMALL_MODEL_ROLE)).toBe(true);
+    await engine.remove();
+    expect(files.has(GOOGLE_MODEL_ROLE) || files.has(GOOGLE_SMALL_MODEL_ROLE)).toBe(false);
   });
 });

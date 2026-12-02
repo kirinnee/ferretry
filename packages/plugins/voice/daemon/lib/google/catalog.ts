@@ -1,4 +1,7 @@
+import type { VoiceGoogleChoice as GoogleChoice } from '../../../contract/index.ts';
 import type { EngineFile } from '../engine/catalog.ts';
+
+export type { GoogleChoice };
 
 /**
  * GOOGLE'S SPEECH ENGINE, PINNED (docs/design/voice-modes.md §2.3.3). Two things, both Google's, both fetched by Install and
@@ -114,6 +117,54 @@ export const GOOGLE_MODEL: EngineFile = {
   sha256: '66c5a74cf6c2c1d2b990901f6cece5bb53e3214dbceafa0989900a6f0eeb3504',
 };
 
+/** The small model keeps its own file name (and the `.litertlm` the library reads the format from), so both models can sit on disk. */
+export const GOOGLE_SMALL_MODEL_ROLE = 'parakeet-small.litertlm';
+
+/**
+ * Parakeet TDT-CTC 110M, int8, stateful, 5 s windows, converted to `.litertlm` by our fork of litert-torch (`kirinnee/litert-torch`,
+ * release `parakeet-tdt-110m-litertlm-v1`, published). UNOFFICIAL BUILD: not from Google or NVIDIA and not endorsed by either.
+ * Licence CC-BY-4.0, model `parakeet-tdt_ctc-110m` by NVIDIA (NeMo); changes made: converted from NeMo to LiteRT, dynamic int8 weight
+ * quantization, encoder output zero-padded 512 to 1024 features, repackaged with speech2text metadata (the release notes list them).
+ * It is not byte-reproducible, so THIS published file's size and SHA-256 are the pin.
+ */
+export const GOOGLE_SMALL_MODEL: EngineFile = {
+  role: GOOGLE_SMALL_MODEL_ROLE,
+  label: 'Parakeet small speech model (unofficial Google-format build)',
+  url: 'https://github.com/kirinnee/litert-torch/releases/download/parakeet-tdt-110m-litertlm-v1/parakeet-tdt-ctc-110m-5s-i8-stateful.litertlm',
+  bytes: 116_006_768,
+  sha256: 'ff6946306e5425e2525421abd30b134563047683c3972f0c3fec33da6fb8bd89',
+};
+
+/**
+ * What the small model needs free to load: its measured peak resident memory, 405 to 440 MiB (native MediaPipe 1.2.3, 30 clips, measured
+ * on the build box), rounded up to the top of that range. The larger model's check (`LOAD_HEADROOM_BYTES` plus its files) is not used for it.
+ */
+export const GOOGLE_SMALL_MEMORY_BYTES = 440 * 1024 * 1024;
+
+/**
+ * The one line each choice shows in Settings. Every number is one measured on the build box (the release notes, same 30-clip bench):
+ * the downloads are the pinned sizes; the word errors on technical speech are 27.9% for the small model and 12.6% for the larger one.
+ */
+export const GOOGLE_CHOICES: Record<
+  GoogleChoice,
+  { readonly label: string; readonly description: string; readonly credit: string }
+> = {
+  google: {
+    label: 'Google',
+    description:
+      'The larger model, 615 MB to download: the most accurate (12.6% word errors on technical speech, measured on this box).',
+    credit:
+      "Parakeet TDT 0.6B v3 by NVIDIA (CC-BY-4.0), in the form Google AI Edge publishes for Google's speech engine.",
+  },
+  'google-small': {
+    label: 'Google, small',
+    description:
+      'Smaller download (116 MB) and less memory (about 440 MiB), but a bit less accurate (27.9% word errors on technical speech against 12.6%; measured on this box).',
+    credit:
+      'Parakeet TDT-CTC 110M by NVIDIA (CC-BY-4.0), converted to the LiteRT-LM format (int8, encoder output padded) by an unofficial build: not from Google or NVIDIA, and not endorsed by either.',
+  },
+};
+
 /** The pinned library of a machine, or `undefined` when there is no Google build we pin for it. */
 export function googleTargetFor(platform: string, arch: string): GoogleTarget | undefined {
   return GOOGLE_TARGETS.find(candidate => candidate.key === `${platform}-${arch}`);
@@ -124,6 +175,8 @@ export interface GoogleParts {
   readonly target: GoogleTarget | undefined;
   /** The model it reads (the shipped one; a suite names a tiny one). */
   readonly model: EngineFile;
+  /** The smaller model a person can choose, and what loading it needs free. Absent: this engine has the one model only. */
+  readonly small?: { readonly model: EngineFile; readonly memoryBytes: number };
   /** This machine's `<platform>-<arch>`, for the sentence that says why there is no Google engine. */
   readonly platform: string;
 }

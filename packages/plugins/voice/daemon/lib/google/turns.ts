@@ -49,6 +49,11 @@ export class GoogleTurns {
     this.end();
   };
 
+  /** Whether a turn holds the line now: the engine is not swapped under it. */
+  get busy(): boolean {
+    return this.active !== undefined;
+  }
+
   async open(): Promise<VoiceTurn> {
     if (this.hostEnded) throw HOST_ENDED();
     if (this.active === undefined) return this.lease();

@@ -1,0 +1,193 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { type VoiceEngineView, VoiceEngineViewSchema, VoiceConfigSchema } from '../../../contract/index.ts';
+import { readMachineEngine, withMachineEngine } from '../../../app/lib/machine-engine-config.ts';
+import { VoiceModeSettings } from '../../../app/features/settings/voice-mode-settings.tsx';
+import { saveMachineEngine } from '../../../app/features/settings/machine-engine-choice.tsx';
+import { LiveVoiceSettingsProvider } from '../../../app/hooks/use-live-voice-settings.ts';
+import { LiveVoiceSettingsStore } from '../../../app/lib/voice-chat/live-settings.ts';
+import type { VoiceEngineClient } from '../../../app/features/settings/voice-engine-api.ts';
+import { daemonConnection } from '../../../app/shell-voice.ts';
+import { GOOGLE_CHOICES } from '../../../daemon/lib/google/catalog.ts';
+import { interact, type Mounted, mount } from '../../support/app/dom.ts';
+
+/**
+ * Settings › Voice mode › "Speech model": Google's larger model (the default) or the small one, picked by the person and written as
+ * `machineEngine` in voice.yaml, the owner's comments kept. The machine says what it runs; this only asks and shows.
+ */
+
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+});
+
+const FILE =
+  '# yaml-language-server: $schema=./.schema/voice.json\n# mine\ndefaultEngine: parakeet\npostProcessing:\n  provider: groq # keep\n';
+
+describe('machineEngine in voice.yaml', () => {
+  test('reads the larger model from an empty file, from a file that names none, and from an explicit google', () => {
+    expect(readMachineEngine('')).toBe('google');
+    expect(readMachineEngine(FILE)).toBe('google');
+    expect(readMachineEngine('machineEngine: google\n')).toBe('google');
+    expect(readMachineEngine('machineEngine: google-small\n')).toBe('google-small');
+  });
+
+  test('choosing small adds only that key, and the owner’s comments and other settings stay', () => {
+    const next = withMachineEngine(FILE, 'google-small') ?? '';
+    expect(next).toContain('# mine');
+    expect(next).toContain('provider: groq # keep');
+    expect(next).toContain('defaultEngine: parakeet');
+    expect(readMachineEngine(next)).toBe('google-small');
+    expect(VoiceConfigSchema.parse(Bun.YAML.parse(next)).machineEngine).toBe('google-small');
+  });
+
+  test('choosing the larger model again deletes the key instead of writing the default', () => {
+    const on = withMachineEngine(FILE, 'google-small') ?? '';
+    const back = withMachineEngine(on, 'google') ?? '';
+    expect(back).not.toContain('machineEngine');
+    expect(readMachineEngine(back)).toBe('google');
+    expect(withMachineEngine(FILE, 'google')).toBe(FILE); // nothing was ever chosen: the file is untouched
+  });
+
+  test('a file that does not check is not edited, and a value no build knows is refused by the schema', () => {
+    expect(withMachineEngine('machineEngine: google-huge\n', 'google-small')).toBeNull();
+    expect(readMachineEngine('machineEngine: google-huge\n')).toBeNull();
+    expect(withMachineEngine(': : :', 'google-small')).toBeNull();
+  });
+});
+
+type Request = (
+  path: string,
+  schema: { parse: (value: unknown) => unknown },
+  init?: { method?: string; body?: string },
+) => Promise<unknown>;
+/** A client that answers by path with whatever the schema it was handed accepts (the real one parses the wire the same way). */
+const fake = (request: Request): VoiceEngineClient => ({ request }) as unknown as VoiceEngineClient;
+
+const connection = daemonConnection({ daemonId: 'daemon-a', baseUrl: 'http://127.0.0.1:1', deviceId: 'token-a' });
+const settle = (): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, 30)));
+
+/** A machine that answers the engine's state from the pick it was last given, and a voice.yaml it saves. */
+function machine(initial: string, options: { readonly refuse?: boolean } = {}) {
+  let file = initial;
+  const writes: { text: string; etag: string }[] = [];
+  const view = (): VoiceEngineView => {
+    const selected = readMachineEngine(file) ?? 'google';
+    return VoiceEngineViewSchema.parse({
+      state: selected === 'google' ? 'ready' : 'not_installed',
+      machine: 'Studio Mac',
+      label: 'Parakeet on Google',
+      sizeBytes: 614_588_752,
+      doneBytes: 0,
+      loaded: false,
+      choice: {
+        selected,
+        options: (['google', 'google-small'] as const).map(id => ({
+          id,
+          ...GOOGLE_CHOICES[id],
+          sizeBytes: id === 'google' ? 614_588_752 : 116_006_768,
+        })),
+      },
+    });
+  };
+  const client = fake(async (path, schema, init) => {
+    if (path === '/v1/voice/engine') return schema.parse(view());
+    if (path.startsWith('/v1/config/file?')) return schema.parse({ text: file, etag: `etag-${writes.length}` });
+    if (path === '/v1/config/file' && init?.method === 'PUT') {
+      if (options.refuse === true) throw new Error('The machine refused the change.');
+      const body = JSON.parse(init.body ?? '{}') as { text: string };
+      writes.push({ text: body.text, etag: '' });
+      file = body.text;
+      return schema.parse({ outcome: 'applied' });
+    }
+    throw new Error(`not used here: ${path}`);
+  });
+  return { client, writes, file: () => file };
+}
+
+const renderPanel = async (client: unknown) => {
+  mounted = await mount(
+    <LiveVoiceSettingsProvider store={new LiveVoiceSettingsStore({ getItem: () => null, setItem: () => undefined })}>
+      <VoiceModeSettings connection={connection} createClient={async () => client as never} />
+    </LiveVoiceSettingsProvider>,
+  );
+  await settle();
+  return mounted.container;
+};
+
+describe('the speech model row', () => {
+  test('shows both models with the selected one’s plain line (measured numbers, said as measured), the larger one selected by default', async () => {
+    const { client } = machine(FILE);
+    const panel = await renderPanel(client);
+
+    const choice = panel.querySelector('[data-voice-engine-choice]');
+    expect(choice?.getAttribute('data-voice-engine-choice')).toBe('google');
+    const labels = [...(choice?.querySelectorAll('label') ?? [])].map(label => label.textContent);
+    expect(labels).toEqual(['Google', 'Google, small']);
+    expect(choice?.textContent).toContain('615 MB');
+    expect(choice?.textContent).toContain('measured on this box');
+  });
+
+  test('picking Google, small writes machineEngine into voice.yaml (comments kept) and then shows what the machine now says', async () => {
+    const { client, writes, file } = machine(FILE);
+    const panel = await renderPanel(client);
+    const small = panel.querySelector('input[type="radio"][value="google-small"]') as HTMLInputElement;
+    await interact(() => small.click());
+    await settle();
+    expect(writes).toHaveLength(1);
+    expect(file()).toContain('machineEngine: google-small');
+    expect(file()).toContain('# mine');
+    expect(file()).toContain('provider: groq # keep');
+    const choice = panel.querySelector('[data-voice-engine-choice]');
+    expect(choice?.getAttribute('data-voice-engine-choice')).toBe('google-small');
+    expect(choice?.textContent).toContain('116 MB');
+    expect(choice?.textContent).toContain('about 440 MiB');
+    // CC-BY-4.0 credit and who built the file, shown with the model: the small one is said to be unofficial.
+    const credit = panel.querySelector('[data-voice-engine-credit]')?.textContent ?? '';
+    expect(credit).toContain('NVIDIA');
+    expect(credit).toContain('CC-BY-4.0');
+    expect(credit).toContain('unofficial');
+    expect(credit).toContain('not endorsed');
+    // Not installed yet on the machine: the panel says so, and Install is the way to get it.
+    expect(panel.querySelector('[data-voice-engine="not_installed"]')).not.toBeNull();
+  });
+
+  test('picking the model that is already chosen writes nothing', async () => {
+    const { client, writes } = machine(FILE);
+    await saveMachineEngine(client, 'google');
+    expect(writes).toHaveLength(0);
+  });
+
+  test('a file or machine that refuses the pick leaves a sentence, never a half-saved choice', async () => {
+    const broken = machine('machineEngine: google-huge\n');
+    await expect(saveMachineEngine(broken.client, 'google-small')).rejects.toThrow('voice.yaml has a problem');
+    const refusing = machine(FILE, { refuse: true });
+    await expect(saveMachineEngine(refusing.client, 'google-small')).rejects.toThrow('The machine refused the change.');
+    expect(refusing.file()).toBe(FILE);
+    const panel = await renderPanel(refusing.client);
+    const small = panel.querySelector('input[type="radio"][value="google-small"]') as HTMLInputElement;
+    await interact(() => small.click());
+    await settle();
+    expect(panel.textContent).toContain('The machine refused the change.');
+    expect(panel.querySelector('[data-voice-engine-choice]')?.getAttribute('data-voice-engine-choice')).toBe('google');
+  });
+
+  test('no choice is drawn while the machine is installing (the pick would move under the download), or when it offers none', async () => {
+    const { client } = machine(FILE);
+    const none = fake(async (path, schema, init) => {
+      const read = (await client.request(path, { parse: value => value }, init as never)) as Record<string, unknown>;
+      if (path !== '/v1/voice/engine') return schema.parse(read);
+      const { choice: _gone, ...rest } = read;
+      return schema.parse({ ...rest, state: 'installing' });
+    });
+    const panel = await renderPanel(none);
+    expect(panel.querySelector('[data-voice-engine-choice]')).toBeNull();
+    expect(panel.querySelector('[data-voice-engine="installing"]')).not.toBeNull();
+    await mounted?.unmount();
+    const installing = fake(async (path, schema, init) => {
+      const read = (await client.request(path, { parse: value => value }, init as never)) as Record<string, unknown>;
+      return schema.parse(path === '/v1/voice/engine' ? { ...read, state: 'installing' } : read);
+    });
+    expect((await renderPanel(installing)).querySelector('[data-voice-engine-choice]')).toBeNull();
+  });
+});

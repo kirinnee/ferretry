@@ -10,10 +10,11 @@
  */
 import { AlertTriangle, Check, Download, Trash2, Zap } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import type { VoiceEngineView } from '../../../contract/index.ts';
+import type { VoiceEngineView, VoiceGoogleChoice } from '../../../contract/index.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../../hooks/use-live-voice-settings.ts';
 import { type DaemonConnection, SettingGroup, SettingRow, SettingSwitch } from '../../shell-voice.ts';
 import { useDaemonClient } from '../../lib/voice-store.tsx';
+import { MachineEngineChoice, saveMachineEngine } from './machine-engine-choice.tsx';
 import { ReplyVoiceSourceRow, type ReplyVoiceSourceState, useReplyVoiceSource } from './elevenlabs-voice.tsx';
 import { type HearItProps, ReplyVoiceRow, type ReplyVoiceState, useReplyVoice } from './reply-voice.tsx';
 import type { SpeedupClientFactory } from '../speedups/key-row.tsx';
@@ -65,6 +66,7 @@ interface VoiceModePanelProps {
   readonly error: string | null;
   readonly onInstall: () => void;
   readonly onRemove: () => void;
+  readonly onChoose: (pick: VoiceGoogleChoice) => void;
   readonly reply: ReplyVoiceState;
   readonly source: ReplyVoiceSourceState;
   readonly connection: DaemonConnection;
@@ -107,6 +109,7 @@ function VoiceModePanel({
   error,
   onInstall,
   onRemove,
+  onChoose,
 }: VoiceModePanelProps) {
   const percent = view.sizeBytes === 0 ? 0 : Math.min(100, Math.round((view.doneBytes / view.sizeBytes) * 100));
   return (
@@ -131,6 +134,9 @@ function VoiceModePanel({
       >
         <div className="fy-vs-body">
           <p className="fy-vs-note text-fg">{view.label}</p>
+          {view.choice !== undefined && view.state !== 'installing' && (
+            <MachineEngineChoice choice={view.choice} busy={busy} onChoose={onChoose} />
+          )}
           {view.state === 'installing' && (
             <>
               <div
@@ -338,6 +344,12 @@ export function VoiceModeSettings({
       error={error}
       onInstall={() => void act(installVoiceEngine)}
       onRemove={() => void act(removeVoiceEngine)}
+      onChoose={pick =>
+        void act(async active => {
+          await saveMachineEngine(active, pick);
+          return await readVoiceEngine(active);
+        })
+      }
     />
   );
 }

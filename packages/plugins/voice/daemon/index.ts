@@ -21,7 +21,7 @@ import {
   SPEECH_WORKER_URL,
 } from './adapters/worker-speech-thread.ts';
 import type { ReplyThread, SpeechThread } from './lib/engine/ports.ts';
-import { GOOGLE_MODEL, googleTargetFor } from './lib/google/catalog.ts';
+import { GOOGLE_MODEL, GOOGLE_SMALL_MEMORY_BYTES, GOOGLE_SMALL_MODEL, googleTargetFor } from './lib/google/catalog.ts';
 import type { GoogleThread } from './lib/google/turns.ts';
 import { nativeTargetFor, nativeThreads, type NativeParts } from './lib/native/catalog.ts';
 import { REPLY_DIR, replyNativeThreads } from './lib/reply/catalog.ts';
@@ -91,8 +91,11 @@ export default implementDaemon(manifest, {
       google: {
         target: googleTargetFor(kernel.hostFacts.platform, process.arch),
         model: GOOGLE_MODEL,
+        small: { model: GOOGLE_SMALL_MODEL, memoryBytes: GOOGLE_SMALL_MEMORY_BYTES },
         platform: `${kernel.hostFacts.platform}-${process.arch}`,
       },
+      // Which Google model runs is the person's pick in voice.yaml (`machineEngine`), read at each use; absent is the larger one.
+      choice: () => kernel.config.file(VOICE_CONFIG)?.machineEngine,
       startGoogle: () =>
         startChildThread({
           spawn: kernel.spawn,

@@ -11,7 +11,13 @@ import {
   type VoiceTranscription,
   type VoiceTurn,
 } from '../../../contract/index.ts';
-import { GOOGLE_LIB_ROLE, type GoogleLibrary, type GoogleParts } from '../google/catalog.ts';
+import {
+  GOOGLE_CHOICES,
+  GOOGLE_LIB_ROLE,
+  type GoogleChoice,
+  type GoogleLibrary,
+  type GoogleParts,
+} from '../google/catalog.ts';
 import { installLibrary } from '../google/install.ts';
 import { GoogleTurns, type GoogleThread } from '../google/turns.ts';
 import { OfflineTurn } from './offline-turn.ts';
@@ -55,12 +61,17 @@ export interface EngineParts {
   readonly google?: GoogleParts;
   /** Starts Google's speech child (a process of its own, so a fault in its library ends it and not the daemon). */
   readonly startGoogle?: () => GoogleThread;
+  /** Which Google model the person picked, read at each use (a pick in Settings is heard from the next load). Absent or `google`: the larger one, today's. */
+  readonly choice?: () => GoogleChoice | undefined;
 }
 
 /** What Google's engine needs on this machine, all at once: its library, its model and how to start its child. Absent: this machine cannot run it. */
 interface GoogleKit {
   readonly library: GoogleLibrary;
   readonly model: EngineFile;
+  readonly choice: GoogleChoice;
+  /** What loading needs free, when it is not the larger model's (files plus headroom). */
+  readonly memoryBytes: number | undefined;
   readonly start: () => GoogleThread;
 }
 
@@ -68,7 +79,10 @@ interface GoogleKit {
 type EngineKind = 'google' | RuntimeKind;
 
 const SUPERSEDED = 'Speech was stopped while it was loading.';
-const GOOGLE_LABEL = "Parakeet TDT 0.6B v3 on Google's speech engine, with Silero voice detection";
+const GOOGLE_LABELS: Record<GoogleChoice, string> = {
+  google: "Parakeet TDT 0.6B v3 on Google's speech engine, with Silero voice detection",
+  'google-small': "Parakeet TDT-CTC 110M (small) on Google's speech engine, with Silero voice detection",
+};
 
 const SENTENCES: Record<VoiceEngineFailureCode, string> = {
   download_failed: 'The speech files could not be downloaded. Check this machine’s internet and try again.',
@@ -86,6 +100,8 @@ interface Loaded {
   readonly kind: EngineKind;
   /** Google's child, when it is the engine: it decodes, `thread` only detects voice. */
   readonly google?: { readonly thread: GoogleThread; readonly turns: GoogleTurns };
+  /** The Google model that was chosen when this was loaded: a loaded Google engine is stale once the pick moves. */
+  readonly choice: GoogleChoice;
   readonly loadMs: number;
   readonly memoryMb: number;
 }
@@ -171,11 +187,45 @@ export class SpeechEngine implements VoiceEngineApi {
       : [kit.library, kit.model, ...this.catalog.filter(file => VAD_ROLES.includes(file.role))];
   }
 
+  /** The Google model in use: the small one only when the person picked it and this build has it; everything else is the larger one. */
+  private get googleChoice(): GoogleChoice {
+    return this.parts.google?.small !== undefined && this.parts.choice?.() === 'google-small'
+      ? 'google-small'
+      : 'google';
+  }
+
   private get googleKit(): GoogleKit | undefined {
     const { google, startGoogle } = this.parts;
-    return google?.target === undefined || startGoogle === undefined
-      ? undefined
-      : { library: google.target.library, model: google.model, start: startGoogle };
+    if (google?.target === undefined || startGoogle === undefined) return undefined;
+    const small = this.googleChoice === 'google-small' ? google.small : undefined;
+    return {
+      library: google.target.library,
+      model: small?.model ?? google.model,
+      choice: this.googleChoice,
+      memoryBytes: small?.memoryBytes,
+      start: startGoogle,
+    };
+  }
+
+  /** The pick moved since it was last seen: what was said about the other model (a failure, a stop count, its self-test) is not said about this one. */
+  private seenChoice: GoogleChoice | undefined;
+  private noteChoice(): void {
+    const now = this.googleChoice;
+    const moved = this.seenChoice !== undefined && this.seenChoice !== now;
+    this.seenChoice = now;
+    if (!moved || this.installing !== undefined) return;
+    this.googleFailure = undefined;
+    this.failure = undefined;
+    this.installFailure = undefined;
+    this.selfTest = undefined;
+    this.stops.clear();
+  }
+
+  /** Whether what is loaded was loaded for another pick and nothing is using it (a turn open keeps the engine it began on). */
+  private async staleLoad(): Promise<boolean> {
+    const loaded = this.loadedAt;
+    if (loaded === undefined || loaded.choice === this.googleChoice || loaded.google?.turns.busy === true) return false;
+    return loaded.kind === 'google' || (await this.installedKind()) === 'google';
   }
 
   /** Empty when this machine has no native build: then there is no native set to be ready. */
@@ -269,7 +319,7 @@ export class SpeechEngine implements VoiceEngineApi {
         sentence:
           this.stops.latest !== undefined
             ? `Google's speech engine stopped on ${machine}: ${this.stops.latest}. It starts again the next time speech is needed.`
-            : `Google's speech engine is turning your speech into words on ${machine}, as you speak.${upgrade === undefined ? '' : ` The last Install did not finish: ${upgrade}`}`,
+            : `Google's speech engine${this.googleChoice === 'google-small' ? ', small model,' : ''} is turning your speech into words on ${machine}, as you speak.${upgrade === undefined ? '' : ` The last Install did not finish: ${upgrade}`}`,
       };
     }
     const lead = this.googleWhy();
@@ -303,6 +353,7 @@ export class SpeechEngine implements VoiceEngineApi {
   }
 
   async view(): Promise<VoiceEngineView> {
+    this.noteChoice();
     const installed = await this.installedKind();
     const kind = this.installing === undefined ? installed : undefined;
     const plan = this.planOf(
@@ -345,7 +396,7 @@ export class SpeechEngine implements VoiceEngineApi {
       machine: this.parts.machine(),
       label:
         this.googleSet.length > 0 && this.googleFailure === undefined && kind !== 'native' && kind !== 'wasm'
-          ? GOOGLE_LABEL
+          ? GOOGLE_LABELS[this.googleChoice]
           : ENGINE_LABEL,
       sizeBytes,
       doneBytes: state === 'installing' ? Math.max(this.doneBytes, present) : present,
@@ -353,10 +404,29 @@ export class SpeechEngine implements VoiceEngineApi {
       ...(failure !== undefined && state === 'failed' ? { failure } : {}),
       ...(this.selfTest !== undefined && state === 'ready' ? { selfTest: this.selfTest } : {}),
       ...(kind !== undefined && state === 'ready' ? { runtime: this.runtimeOf(kind, upgradable) } : {}),
+      ...this.choiceView(),
+    };
+  }
+
+  /** The Google models a person can pick between, when this machine can run Google's engine and this build has the small one. */
+  private choiceView(): Pick<VoiceEngineView, 'choice'> {
+    const { google } = this.parts;
+    if (this.googleKit === undefined || google?.small === undefined) return {};
+    const models: Record<GoogleChoice, EngineFile> = { google: google.model, 'google-small': google.small.model };
+    return {
+      choice: {
+        selected: this.googleChoice,
+        options: (Object.keys(models) as GoogleChoice[]).map(id => ({
+          id,
+          ...GOOGLE_CHOICES[id],
+          sizeBytes: models[id].bytes,
+        })),
+      },
     };
   }
 
   async install(): Promise<VoiceEngineView> {
+    this.noteChoice();
     if (this.installing === undefined) {
       // Whether the engine was READY (installed and not in a failed state) as this Install began. Saved files are not that: a first
       // Install that saved everything and then failed its proof leaves files on disk and a failed state, and a retry must not read them
@@ -607,7 +677,10 @@ export class SpeechEngine implements VoiceEngineApi {
   async remove(): Promise<VoiceEngineView> {
     if (this.installing !== undefined) throw new VoiceEngineError('not_ready', 'Wait for the install to finish first.');
     await this.unload();
-    for (const file of new Set([...this.catalog, ...this.nativeAddonFiles, ...this.googleSet]))
+    const { google } = this.parts;
+    const models =
+      google === undefined ? [] : [google.model, ...(google.small === undefined ? [] : [google.small.model])];
+    for (const file of new Set([...this.catalog, ...this.nativeAddonFiles, ...this.googleSet, ...models]))
       await this.parts.files.remove(file);
     this.selfTest = undefined;
     this.failure = undefined;
@@ -753,6 +826,8 @@ export class SpeechEngine implements VoiceEngineApi {
   private loadedAt: Loaded | undefined;
 
   private async ensureLoaded(): Promise<Loaded> {
+    this.noteChoice();
+    if (await this.staleLoad()) await this.unload();
     if (this.thread !== undefined && this.loadedAt?.thread === this.thread) {
       this.touch();
       return this.loadedAt;
@@ -773,15 +848,18 @@ export class SpeechEngine implements VoiceEngineApi {
   private async load(): Promise<SpeechThread> {
     const generation = this.generation;
     const available = this.parts.availableMemory();
-    const enough = (files: readonly EngineFile[]): void => {
-      if (available !== undefined && available < LOAD_HEADROOM_BYTES + files.reduce((sum, file) => sum + file.bytes, 0))
+    const enough = (files: readonly EngineFile[], need?: number): void => {
+      if (
+        available !== undefined &&
+        available < (need ?? LOAD_HEADROOM_BYTES + files.reduce((sum, file) => sum + file.bytes, 0))
+      )
         throw new VoiceEngineError('no_memory', SENTENCES.no_memory);
     };
     const kit = this.googleFailure === undefined && (await this.googleOnDisk()) ? this.googleKit : undefined;
     // Google's memory is asked for only when its files are the pinned size: files of another size are rejected (and said so) by the
     // load below, and the engine that works carries on, rather than a memory check for a plan that cannot load blocking it first.
     if (kit === undefined) enough(this.catalog);
-    else if (await this.has(this.googleSet)) enough(this.googleSet);
+    else if (await this.has(this.googleSet)) enough(this.googleSet, kit.memoryBytes);
     if (kit !== undefined) {
       try {
         return await this.loadGoogle(generation, kit);
@@ -843,7 +921,7 @@ export class SpeechEngine implements VoiceEngineApi {
    * Loads Google's engine: its CHILD (library and model, prewarmed) and, beside it, the worker that detects the pause (Silero, from
    * the two small files). Every load re-hashes the library AND the model first, and loads them from those paths and no others.
    */
-  private async loadGoogle(generation: number, { library, model, start }: GoogleKit): Promise<SpeechThread> {
+  private async loadGoogle(generation: number, { library, model, start, choice }: GoogleKit): Promise<SpeechThread> {
     const files = this.parts.files;
     const bad = await unverified(files, this.googleSet);
     if (bad.length > 0) {
@@ -885,6 +963,7 @@ export class SpeechEngine implements VoiceEngineApi {
       this.loadedAt = {
         thread: voice,
         kind: 'google',
+        choice,
         loadMs: Math.max(detect.loadMs, decode.loadMs),
         memoryMb: decode.memoryMb,
         google: {
@@ -961,7 +1040,7 @@ export class SpeechEngine implements VoiceEngineApi {
         throw new VoiceEngineError('not_ready', SUPERSEDED);
       }
       this.thread = thread;
-      this.loadedAt = { thread, kind, loadMs: reply.loadMs, memoryMb: reply.memoryMb };
+      this.loadedAt = { thread, kind, choice: this.googleChoice, loadMs: reply.loadMs, memoryMb: reply.memoryMb };
       this.parts.log.info('voice.engine.loaded', {
         loadMs: Math.round(reply.loadMs),
         memoryMb: reply.memoryMb,
