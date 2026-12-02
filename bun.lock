@@ -536,6 +536,16 @@
         "react-dom": "^19.0.0",
       },
     },
+    "packages/plugins/kiro": {
+      "name": "@ferretry/plugin-kiro",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "zod": "4.4.3",
+      },
+    },
     "packages/plugins/layouts": {
       "name": "@ferretry/plugin-layouts",
       "version": "5.0.0",
@@ -1115,6 +1125,8 @@
     "@ferretry/plugin-create": ["@ferretry/plugin-create@workspace:packages/plugins/create"],
 
     "@ferretry/plugin-git-accounts": ["@ferretry/plugin-git-accounts@workspace:packages/plugins/git-accounts"],
+
+    "@ferretry/plugin-kiro": ["@ferretry/plugin-kiro@workspace:packages/plugins/kiro"],
 
     "@ferretry/plugin-layouts": ["@ferretry/plugin-layouts@workspace:packages/plugins/layouts"],
 

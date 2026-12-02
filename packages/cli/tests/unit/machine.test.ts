@@ -952,6 +952,7 @@ describe('the machine gateway speaks the Runtimes routes', () => {
     should(parseHarness(' Claude ')).equal('claude-code');
     should(parseHarness('claude-code')).equal('claude-code');
     should(parseHarness('CODEX')).equal('codex');
-    should(() => parseHarness('vim')).throw('"vim" is not a tool this machine knows: use claude or codex.');
+    should(parseHarness(' Kiro ')).equal('kiro');
+    should(() => parseHarness('vim')).throw('"vim" is not a tool this machine knows: use claude, codex or kiro.');
   });
 });

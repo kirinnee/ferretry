@@ -73,6 +73,7 @@ async function fixture(
     allowWrite?: boolean;
     profile?: readonly string[];
     noInstall?: boolean;
+    installer?: boolean;
     binary?: string;
     noManagers?: boolean;
     invalidState?: object;
@@ -89,6 +90,7 @@ async function fixture(
   let descriptor = true;
   let installExit = 0;
   let installThrows = false;
+  let installerRuns = 0;
   let models: HarnessRuntimeModels = {
     choices: [{ id: 'provider/model', label: 'Real fixture model', context: 123_456, variants: ['native'] }],
     default: 'provider/model',
@@ -99,6 +101,18 @@ async function fixture(
     ...(options.signIn === undefined ? {} : { signIn: options.signIn }),
     homeEnv: { FOURTH_HOME: '' },
     ...(options.noInstall ? {} : { install: { npm: ['install', '-g', 'fixture-fourth'] } }),
+    ...(options.installer === true
+      ? {
+          installer: {
+            command: 'download Fourth 1.0.0 from its official release',
+            run: async () => {
+              installerRuns += 1;
+              installed = true;
+              return { installed: true };
+            },
+          },
+        }
+      : {}),
     detect: async () => {
       if (detectFailure) throw new Error('private failure that must not be quoted');
       return installed
@@ -256,6 +270,7 @@ async function fixture(
     modelFailure: (value: boolean) => {
       modelFailure = value;
     },
+    installerRuns: () => installerRuns,
     installExit: (value: number) => {
       installExit = value;
     },
@@ -639,6 +654,28 @@ test('installation comes only from the registered descriptor and verifies the re
   const again = await f.host.request('POST', '/v1/runtimes/machine/tools/install', { body: { harnesses: ['fourth'] } });
   expect(again.json()).toMatchObject({ outcomes: [{ harness: 'fourth', outcome: 'already-installed' }] });
   expect(f.spawns).toEqual(['/fixture/bin/npm']);
+});
+
+test('a harness with no package manager is installed by its own pinned installer, which setup shows and runs', async () => {
+  const f = await fixture({ noInstall: true, installer: true });
+  f.installed(false);
+  const scan = await f.host.request('GET', '/v1/runtimes/setup/scan');
+  expect(scan.json<{ tools: unknown[] }>().tools).toContainEqual({
+    harness: 'fourth',
+    label: 'Fourth',
+    installed: false,
+    install: { kind: 'runnable', command: 'download Fourth 1.0.0 from its official release' },
+  });
+  const installed = await f.host.request('POST', '/v1/runtimes/machine/tools/install', {
+    body: {
+      harnesses: ['fourth'],
+      shown: [{ harness: 'fourth', command: 'download Fourth 1.0.0 from its official release' }],
+    },
+  });
+  expect(installed.status).toBe(200);
+  expect(installed.json()).toMatchObject({ outcomes: [{ harness: 'fourth', outcome: 'installed' }] });
+  expect(f.installerRuns()).toBe(1);
+  expect(f.spawns).toEqual([]);
 });
 
 test('the generic port resolves the configured default and its catalog without legacy model translation', async () => {
