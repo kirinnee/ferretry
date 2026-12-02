@@ -482,6 +482,7 @@ describe('G161 live frames widen nothing', () => {
     inputTokens: 34,
     outputSource: 'transcript',
     compaction: { phase: 'done', endedAt: NOW },
+    interrupted: true,
   };
 
   test('G161 a wired live source sends only the frames the schema allows, and nothing for a ferret the caller may not see', async () => {
