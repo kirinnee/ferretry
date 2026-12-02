@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { VoiceEngineViewSchema } from '../../../contract/index.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
-import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
+import { LOAD_HEADROOM_BYTES, SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
 import type { EnginePathsPort, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { LOAD_ROLES, type SpeechCall } from '../../../daemon/lib/engine/protocol.ts';
 import {
@@ -188,6 +188,8 @@ function rig(
     spawnFails?: boolean;
     /** This machine has a native build too (its addon is a small pinned file). */
     native?: boolean;
+    /** The free memory the machine reports (nothing said by default). */
+    memory?: number;
   } = {},
 ) {
   const files = options.files ?? new Files();
@@ -229,7 +231,7 @@ function rig(
             return host;
           },
         }),
-    availableMemory: () => undefined,
+    availableMemory: () => options.memory,
     log: { info: m => void logged.push(m), warn: m => void logged.push(m) },
     catalog: SPEECH,
     ...(options.native === true
@@ -719,5 +721,86 @@ describe('six faults of the first review, each stays inside its own turn, engine
     expect(hosts).toHaveLength(0);
     expect(voices[0]?.terminated).toBe(true); // the one started for Google's attempt
     expect((await engine.view()).runtime?.sentence).toContain('spawn failed');
+  });
+});
+
+describe('V-U2-r3 RED→GREEN: the engine that works stays ready, with the Google reason said', () => {
+  test('a Google library that will not load at startup, on a machine with a native build and a full disk, leaves the installed WebAssembly engine ready', async () => {
+    const files = new Files();
+    await install(rig({ files, google: 'none' }).engine);
+    files.freeFirst.push(10 ** 12); // room for Google's library, which then fails its probe...
+    files.free = 1; // ...and none for the native addon the install would otherwise go on to fetch
+    const { engine, requested } = rig({
+      files,
+      native: true,
+      script: { probeFails: 'libEGL.so.1: cannot open shared object file' },
+    });
+    const view = await install(engine);
+    expect(view.failure).toBeUndefined();
+    expect(view.state).toBe('ready');
+    expect(view.runtime).toMatchObject({ kind: 'wasm' });
+    expect(view.runtime?.sentence).toContain('libEGL.so.1: cannot open shared object file');
+    expect(requested).not.toContain(NATIVE_ADDON.url);
+    expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
+  });
+
+  test('a wrong-size Google model with free memory between the two plans is rejected first, and WebAssembly loads rather than no_memory', async () => {
+    const files = new Files();
+    await install(rig({ files, google: 'none' }).engine);
+    expect((await install(rig({ files }).engine)).runtime?.kind).toBe('google');
+    // This build pins a larger model than the one saved: the saved file is the wrong size, and Google's plan asks for more memory.
+    const larger = { ...MODEL, bytes: MODEL.bytes + 4_000_000_000 };
+    const builtInNeed = LOAD_HEADROOM_BYTES + SPEECH.reduce((sum, file) => sum + file.bytes, 0);
+    const memory = builtInNeed; // enough for the built-in engine, not for Google's plan
+    const { engine, speechCalls } = rig({ files, memory, google: { model: larger } });
+    expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
+    expect(speechCalls.some(call => call.kind === 'load')).toBe(true);
+    const view = await engine.view();
+    expect(view.runtime).toMatchObject({ kind: 'wasm' });
+    expect(view.runtime?.sentence).toContain('its saved files were not the pinned ones, so they were deleted');
+    expect(files.has(GOOGLE_MODEL_ROLE)).toBe(false);
+  });
+
+  test('the built-in engine is still asked for its memory once Google has been given up: too little is no_memory', async () => {
+    const files = new Files();
+    await install(rig({ files, google: 'none' }).engine);
+    expect((await install(rig({ files }).engine)).runtime?.kind).toBe('google');
+    files.held.set(GOOGLE_MODEL_ROLE, body('cut short'));
+    const { engine } = rig({ files, memory: 1 });
+    await expect(engine.transcribe(new Float32Array(16_000))).rejects.toMatchObject({ code: 'no_memory' });
+  });
+
+  test('three chats opened together through the engine never hold Google at once, and never hear each other', async () => {
+    const heard = new Map<number, string>();
+    let current = 0;
+    let holders = 0;
+    let most = 0;
+    const { engine } = rig({
+      script: {
+        onCall: request => {
+          if (request.kind === 'push') current += request.samples.length;
+        },
+      },
+    });
+    await install(engine);
+    current = 0; // what the install's own proof pushed is not a chat's
+    const chat = async (size: number): Promise<void> => {
+      const turn = await engine.openTurn();
+      holders += 1;
+      most = Math.max(most, holders);
+      await turn.push(new Float32Array(size));
+      holders -= 1;
+      heard.set(size, (await turn.finish()).text);
+    };
+    const first = await engine.openTurn();
+    const second = chat(1);
+    const third = chat(2);
+    await Promise.resolve();
+    await first.finish();
+    const fourth = chat(3);
+    await Promise.all([second, third, fourth]);
+    expect(most).toBe(1);
+    expect(current).toBe(6);
+    expect([...heard.keys()].sort()).toEqual([1, 2, 3]);
   });
 });

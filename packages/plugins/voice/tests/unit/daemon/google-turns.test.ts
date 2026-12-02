@@ -271,3 +271,56 @@ describe('a host that answers the wrong thing', () => {
     await expect(turns.open()).rejects.toBeInstanceOf(TurnUnavailable);
   });
 });
+
+describe('V-U2-r3 RED→GREEN: a successful hand-off never leaves the line free for a third chat to take', () => {
+  test('three concurrent chats across successful finishes never hold the transcriber at once, and each keeps its own words', async () => {
+    const thread = new FakeThread();
+    const turns = new GoogleTurns(thread, clock(), () => undefined);
+    let holders = 0;
+    let most = 0;
+    const chat = async (): Promise<void> => {
+      const turn = await turns.open();
+      holders += 1;
+      most = Math.max(most, holders);
+      await turn.push(audio(0.1));
+      await Promise.resolve();
+      holders -= 1;
+      await turn.finish();
+    };
+    await Promise.all([chat(), chat(), chat()]);
+    expect(most).toBe(1);
+    // every open was served by exactly one lease: push, then finish, for each of the three chats
+    expect(thread.calls).toEqual(['push', 'finish', 'push', 'finish', 'push', 'finish']);
+  });
+
+  test('a third opener arriving right after a successful hand-off queues behind the waiter instead of overlapping it', async () => {
+    const turns = new GoogleTurns(new FakeThread(), clock(), () => undefined);
+    const first = await turns.open();
+    const order: string[] = [];
+    const second = turns.open().then(turn => (order.push('second'), turn));
+    await Promise.resolve();
+    await first.finish();
+    // the line was just released: a third chat that asks now, before the waiter has resumed, must find it already leased
+    const third = turns.open().then(turn => (order.push('third'), turn));
+    const opened = await second;
+    await Promise.resolve();
+    expect(order).toEqual(['second']);
+    await opened.finish();
+    await (await third).finish();
+    expect(order).toEqual(['second', 'third']);
+  });
+
+  test('a lease handed over in the instant the wait ran out is used by that caller, never orphaned', async () => {
+    const time = clock();
+    const turns = new GoogleTurns(new FakeThread(), time, () => undefined);
+    const first = await turns.open();
+    const waiting = turns.open();
+    await Promise.resolve();
+    time.fire();
+    // the release lands before the timed-out waiter has resumed: the line was already leased to it
+    (turns as unknown as { release: (turn: unknown) => void }).release(first);
+    const turn = await waiting;
+    await turn.finish();
+    await (await turns.open()).finish(); // the line is free again afterwards
+  });
+});

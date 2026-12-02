@@ -412,7 +412,8 @@ export class SpeechEngine implements VoiceEngineApi {
    * downloaded, so a machine that cannot run it learns that in seconds and fetches today's engine instead of both. Then the model,
    * and the engine proves itself by decoding once. Answers whether the install is SETTLED (nothing more to fetch): Google's engine
    * now runs, or an engine that already carries speech was kept because Google's failed (its reason said in Settings and the log:
-   * nothing else is fetched then, so a follow-on download or disk failure can never gate out the engine that works). A machine that
+   * nothing else is fetched then, so a follow-on download or disk failure can never gate out the engine that works; that holds when
+   * Google's library would not even load as much as when a file would not verify). A machine that
    * could not start it with nothing installed keeps the reason and answers false, so the install goes on with today's engine.
    * Anything else that fails (a download, a hash, the disk) with nothing installed is the person's to see and is thrown.
    */
@@ -447,7 +448,8 @@ export class SpeechEngine implements VoiceEngineApi {
       this.parts.log.warn('voice.engine.google_unavailable', { reason: error.reason });
       await this.unload();
       for (const file of this.googleSet) if (!VAD_ROLES.includes(file.role)) await files.remove(file);
-      return false;
+      // An engine that already carries speech stays the installed one: nothing else is fetched (a native plan's disk check could gate it out).
+      return await this.fallbackInstalled();
     }
   }
 
@@ -689,11 +691,15 @@ export class SpeechEngine implements VoiceEngineApi {
   private async load(): Promise<SpeechThread> {
     const generation = this.generation;
     const available = this.parts.availableMemory();
-    const needed = (files: readonly EngineFile[]): number =>
-      LOAD_HEADROOM_BYTES + files.reduce((sum, file) => sum + file.bytes, 0);
+    const enough = (files: readonly EngineFile[]): void => {
+      if (available !== undefined && available < LOAD_HEADROOM_BYTES + files.reduce((sum, file) => sum + file.bytes, 0))
+        throw new VoiceEngineError('no_memory', SENTENCES.no_memory);
+    };
     const kit = this.googleFailure === undefined && (await this.googleOnDisk()) ? this.googleKit : undefined;
-    if (available !== undefined && available < needed(kit === undefined ? this.catalog : this.googleSet))
-      throw new VoiceEngineError('no_memory', SENTENCES.no_memory);
+    // Google's memory is asked for only when its files are the pinned size: files of another size are rejected (and said so) by the
+    // load below, and the engine that works carries on, rather than a memory check for a plan that cannot load blocking it first.
+    if (kit === undefined) enough(this.catalog);
+    else if (await this.has(this.googleSet)) enough(this.googleSet);
     if (kit !== undefined) {
       try {
         return await this.loadGoogle(generation, kit);
@@ -709,6 +715,7 @@ export class SpeechEngine implements VoiceEngineApi {
           this.failure = this.strandedFailure();
           throw error;
         }
+        enough(this.catalog);
       }
     }
     if (this.nativeFailure === undefined && (await this.has(this.nativeSet))) {

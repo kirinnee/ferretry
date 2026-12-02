@@ -30,7 +30,7 @@ export class TurnUnavailable extends Error {
  */
 export class GoogleTurns {
   private active: GoogleTurn | undefined;
-  private readonly waiting: { readonly wake: () => void; readonly refuse: () => void }[] = [];
+  private readonly waiting: { readonly grant: (turn: GoogleTurn) => void; readonly refuse: () => void }[] = [];
   /** Set the moment the host is ended: nothing queued or opened after that is ever leased this host. */
   private hostEnded = false;
 
@@ -50,33 +50,46 @@ export class GoogleTurns {
 
   async open(): Promise<VoiceTurn> {
     if (this.hostEnded) throw HOST_ENDED();
-    if (this.active !== undefined) {
-      let cancel: (() => void) | undefined;
-      let entry: (typeof this.waiting)[number] | undefined;
-      const turn = new Promise<'free' | 'ended'>(resolve => {
-        entry = { wake: () => resolve('free'), refuse: () => resolve('ended') };
-        this.waiting.push(entry);
-      });
-      const late = new Promise<'late'>(resolve => {
-        cancel = this.clock.after(milliseconds(OPEN_WAIT), () => resolve('late'));
-      });
-      const first = await Promise.race([turn, late]);
-      cancel?.();
-      if (first === 'late') {
-        this.waiting.splice(this.waiting.indexOf(entry as (typeof this.waiting)[number]), 1);
-        throw new TurnUnavailable('Another voice chat is still being turned into words.');
-      }
-      if (first === 'ended') throw HOST_ENDED();
+    if (this.active === undefined) return this.lease();
+    let cancel: (() => void) | undefined;
+    let entry: (typeof this.waiting)[number] | undefined;
+    let granted: GoogleTurn | undefined;
+    const turn = new Promise<'free' | 'ended'>(resolve => {
+      entry = {
+        grant: next => {
+          granted = next;
+          resolve('free');
+        },
+        refuse: () => resolve('ended'),
+      };
+      this.waiting.push(entry);
+    });
+    const late = new Promise<'late'>(resolve => {
+      cancel = this.clock.after(milliseconds(OPEN_WAIT), () => resolve('late'));
+    });
+    const first = await Promise.race([turn, late]);
+    cancel?.();
+    // A lease handed over in the instant the wait ran out is already this caller's (it holds the line): it is used, never dropped.
+    if (granted !== undefined) return granted;
+    if (first === 'late') {
+      this.waiting.splice(this.waiting.indexOf(entry as (typeof this.waiting)[number]), 1);
+      throw new TurnUnavailable('Another voice chat is still being turned into words.');
     }
+    throw HOST_ENDED();
+  }
+
+  /** Takes the line for a new turn: from this moment nobody else can. */
+  private lease(): GoogleTurn {
     const next = new GoogleTurn(this.thread, this.abandon, () => this.release(next));
     this.active = next;
     return next;
   }
 
+  /** The line passes to the next waiter in ONE step (it is leased to them before they are woken), so it is never free for a third opener to take. */
   private release(turn: GoogleTurn): void {
     if (this.active !== turn) return;
     this.active = undefined;
-    this.waiting.shift()?.wake();
+    this.waiting.shift()?.grant(this.lease());
   }
 }
 
