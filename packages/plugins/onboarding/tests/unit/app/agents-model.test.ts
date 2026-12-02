@@ -250,14 +250,23 @@ describe('the provider list over the real catalog', () => {
     ]);
     expect(withCopilot.find(provider => provider.id === 'github-copilot-api-key')?.harnesses).toEqual(['copilot']);
   });
+  test('a provider only Kiro spends (a Kiro API key) is offered when Kiro is installed, never for Codex', () => {
+    expect(harnessesOf('kiro-api-key')).toBeUndefined();
+    const withKiro = providersOf(PresetCatalogSchema.parse(realCatalog), [
+      ...HARNESSES,
+      { key: 'kiro', label: 'Kiro' },
+    ]);
+    expect(withKiro.find(provider => provider.id === 'kiro-api-key')?.harnesses).toEqual(['kiro']);
+  });
   test('every harness any offered half names is one the page can run (none is silently dropped)', () => {
     const named = new Set(realCatalog.presets.flatMap(row => row.halves.map(half => half.harness)));
     // dsh is one more half of DeepSeek's (it spends the same key), so the picker offers DeepSeek for it once it is installed.
-    expect([...named].sort()).toEqual(['claude-code', 'codex', 'copilot', 'dsh']);
+    expect([...named].sort()).toEqual(['claude-code', 'codex', 'copilot', 'dsh', 'kiro']);
     const installed = [
       ...HARNESSES,
       { key: 'copilot', label: 'GitHub Copilot' },
       { key: 'dsh', label: 'DeepSeek dsh' },
+      { key: 'kiro', label: 'Kiro' },
     ];
     const all = providersOf(PresetCatalogSchema.parse(realCatalog), installed);
     for (const row of realCatalog.presets) expect(all.some(provider => provider.id === row.id)).toBe(true);

@@ -15,7 +15,7 @@
  * read, and `prices` — `{ "<catalog id>": { "claude"?: { "<model id>": <price> }, "codex"?: … } }` —
  * is a key they never look at. This build puts each price back on its model as it reads the document.
  *
- * HALVES ADDED LATER RIDE BESIDE THE CATALOGS TOO (U5). A catalog's `gemini`, `copilot` and `opencode` halves are
+ * HALVES ADDED LATER RIDE BESIDE THE CATALOGS TOO (U5). A catalog's `gemini`, `copilot`, `opencode` and `kiro` halves are
  * keys a daemon older than them would refuse, so `catalogs` holds only what those daemons read — the `claude` and
  * `codex` halves of the catalogs that have one, byte for byte as before — and `catalogsV2` holds, WHOLE, every
  * catalog that has a newer half. A daemon that knows them reads `catalogsV2[id]` in place of `catalogs[id]`, and

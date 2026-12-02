@@ -174,6 +174,19 @@ async function build() {
       'harness-dsh.yaml': { node: NODE, entry: ENTRY, permissionMode: 'skip' },
       logins: {
         ds: file,
+        // Kiro's and Copilot's own key logins: each is that tool's alone.
+        kiro: {
+          harness: 'codex',
+          store: 'environment',
+          preset: 'kiro-api-key',
+          env: { KIRO_API_KEY: '${secret:KIRO_API_KEY}' },
+        },
+        copilot: {
+          harness: 'codex',
+          store: 'environment',
+          preset: 'github-copilot-api-key',
+          env: { COPILOT_GITHUB_TOKEN: '${secret:COPILOT_GITHUB_TOKEN}' },
+        },
         // A login that is not DeepSeek's: an Anthropic API key.
         ak: {
           harness: 'claude-code',
@@ -255,6 +268,21 @@ describe('a DeepSeek login to a running dsh ferret', () => {
     expect(answer.json<{ error: string }>().error).toBe('Login ak cannot be spent by dsh');
     expect(await readFile(files.sit, 'utf8').catch(() => '')).not.toContain('--profile acp');
     expect(logs() + JSON.stringify(answer.body)).not.toContain(CANARY);
+    await host.stop();
+  });
+
+  test('a Kiro or a Copilot key login is never spent by dsh: the start is refused before anything is launched', async () => {
+    const { host, files, work } = await build();
+    for (const login of ['kiro', 'copilot']) {
+      naming.login = login;
+      const answer = await host.request('POST', '/v1/ferrets', {
+        body: { name: `dsh-${login}`, folder: work, runtime: 'ds-rt' },
+        headers: { 'x-fy-request-id': randomUUID() },
+      });
+      expect(answer.status).toBe(409);
+      expect(answer.json<{ error: string }>().error).toBe(`Login ${login} cannot be spent by dsh`);
+    }
+    expect(await readFile(files.sit, 'utf8').catch(() => '')).not.toContain('--profile acp');
     await host.stop();
   });
 

@@ -42,12 +42,12 @@ codex: # what Codex is given, the same shape without tiers
   models: []
 ```
 
-- **Halves.** A catalog lists models per harness: `claude:` and `codex:`, and the newer `gemini:`, `copilot:`
-  and `opencode:` (Gemini CLI, GitHub Copilot CLI, OpenCode). At least one is required, every half has the same
+- **Halves.** A catalog lists models per harness: `claude:` and `codex:`, and the newer `gemini:`, `copilot:`,
+  `opencode:` and `kiro:` (Gemini CLI, GitHub Copilot CLI, OpenCode, Kiro CLI). At least one is required, every half has the same
   shape (one default, tiers only on `claude:`, a context `suffix` only on `claude:`). The newer halves are data
   only for now: no preset or picker reads them until the harness plugins land. Catalogs that only have a newer
-  half: `google-gemini` (`gemini:`, `opencode:`), `github-copilot` (`copilot:`), `xai` and `mistral`
-  (`opencode:`).
+  half: `google-gemini` (`gemini:`, `opencode:`), `github-copilot` (`copilot:`), `kiro` (`kiro:`, only `auto`: Kiro's own list needs a sign-in), `xai` and
+  `mistral` (`opencode:`).
 - Every id in a catalog was read on the provider's own documentation or on models.dev **the day `verified:`
   says**; an id nobody could confirm is left out, never guessed. Each catalog's `docs:` is its source.
 - `suffix: "[1m]"` on a Claude Code model is the context suffix the provider tells Claude Code to use;

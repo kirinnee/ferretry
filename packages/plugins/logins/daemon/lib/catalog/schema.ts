@@ -228,10 +228,16 @@ export type CatalogHalf = z.infer<typeof CatalogHalfSchema>;
 const BASE_HALF_SHAPE = { claude: CatalogHalfSchema.optional(), codex: CatalogHalfSchema.optional() };
 export type BaseHalfKey = keyof typeof BASE_HALF_SHAPE;
 export const BASE_HALF_KEYS = Object.keys(BASE_HALF_SHAPE) as readonly BaseHalfKey[];
-export const NEW_HALF_KEYS = ['gemini', 'copilot', 'opencode'] as const;
+export const NEW_HALF_KEYS = ['gemini', 'copilot', 'opencode', 'kiro'] as const;
 export type NewHalfKey = (typeof NEW_HALF_KEYS)[number];
 const HALF_KEYS = [...BASE_HALF_KEYS, ...NEW_HALF_KEYS] as const;
-const HARNESS_NAMES = { codex: 'Codex', gemini: 'Gemini', copilot: 'Copilot', opencode: 'OpenCode' } as const;
+const HARNESS_NAMES = {
+  codex: 'Codex',
+  gemini: 'Gemini',
+  copilot: 'Copilot',
+  opencode: 'OpenCode',
+  kiro: 'Kiro',
+} as const;
 
 /** A catalog file, as written. */
 export const ModelCatalogFileSchema = z
@@ -255,6 +261,7 @@ export const ModelCatalogFileSchema = z
      */
     gemini: CatalogHalfSchema.optional(),
     copilot: CatalogHalfSchema.optional(),
+    kiro: CatalogHalfSchema.optional(),
     opencode: CatalogHalfSchema.optional(),
   })
   .check(ctx => {

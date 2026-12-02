@@ -4,8 +4,9 @@
  * takes NOTHING from the login's other spenders: it is one more harness of the same login, and it is handed ONE variable — the
  * key, under the name that tool reads — and nothing else the login carries (not the Anthropic endpoint, not another provider's key).
  *
- * A login is dsh's when it carries that variable itself, or is the provider's own preset written for another tool's endpoint
- * (DeepSeek's Claude Code half carries the same key as `ANTHROPIC_AUTH_TOKEN`). Pure.
+ * A login is dsh's when it is made from the provider's preset (DeepSeek's Claude Code half carries the same key as
+ * `ANTHROPIC_AUTH_TOKEN`), or, with no preset at all, when it carries that variable itself. A login made from ANOTHER preset is
+ * never dsh's: the declared preset decides, never which variables the login happens to carry. Pure.
  */
 
 export interface KeyTool {
@@ -42,6 +43,9 @@ const held = (login: KeyCarrier, name: string): string | undefined =>
 /** The reference (`${secret:NAME}`) the login keeps the tool's key under, or nothing when this login is not the tool's. */
 function keyReference(login: KeyCarrier, tool: KeyTool): string | undefined {
   if (login.store !== 'environment') return undefined;
+  // The DECLARED preset decides, as for the exclusive tools: a login made from another provider's preset is not dsh's however many
+  // variables it carries, so a supplemental key cannot take it over. Only a login with no preset is read by its variable names.
+  if (login.preset !== undefined && login.preset !== tool.preset) return undefined;
   const own = held(login, tool.variable);
   if (own !== undefined) return own;
   if (login.preset !== tool.preset) return undefined;

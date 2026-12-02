@@ -71,6 +71,31 @@ const files = new Map<string, LoginFile>([
     } as LoginFile,
   ],
   ['subscription', { harness: 'claude-code', store: 'ferretry' } as LoginFile],
+  [
+    // A DeepSeek login with other tools' keys written beside it: the declared preset still says whose it is.
+    'ds-extras',
+    {
+      harness: 'claude-code',
+      store: 'environment',
+      preset: 'deepseek',
+      env: {
+        ANTHROPIC_AUTH_TOKEN: REFERENCE,
+        DEEPSEEK_API_KEY: REFERENCE,
+        KIRO_API_KEY: '${secret:KIRO_API_KEY}',
+        COPILOT_GITHUB_TOKEN: '${secret:COPILOT_GITHUB_TOKEN}',
+      },
+    } as LoginFile,
+  ],
+  [
+    // Another provider's login that also carries a DeepSeek key: its preset says it is not DeepSeek's.
+    'other-plus-ds',
+    {
+      harness: 'claude-code',
+      store: 'environment',
+      preset: 'anthropic-api-key',
+      env: { ANTHROPIC_API_KEY: '${secret:API_KEY}', DEEPSEEK_API_KEY: REFERENCE },
+    } as LoginFile,
+  ],
 ]);
 const kinds = loginKinds({
   files: () => files,
@@ -96,6 +121,14 @@ test('a DeepSeek login is spent by dsh AND by every tool that spent it before, n
   expect(keysOf('ds')).toEqual(['claude-code', 'codex', 'opencode', 'dsh']);
   expect(keysOf('ds-claude-only')).toEqual(['claude-code', 'opencode', 'dsh']);
   expect(keysOf('ds-shared')).toEqual(['codex', 'opencode', 'dsh']);
+});
+
+test('the declared preset decides: other tools’ keys beside a DeepSeek login never take it over, and a DeepSeek key beside another preset never makes it dsh’s', async () => {
+  expect(keysOf('ds-extras')).toEqual(['claude-code', 'opencode', 'dsh']);
+  expect(keysOf('other-plus-ds')).toEqual(['claude-code', 'opencode']);
+  // dsh gets the DeepSeek key and neither Kiro’s key nor the Copilot token the same file carries.
+  expect(await kinds.endpoint.env('ds-extras', 'dsh')).toEqual({ DEEPSEEK_API_KEY: REFERENCE });
+  await expect(kinds['api-key'].env('other-plus-ds', 'dsh')).rejects.toThrow('cannot be spent by dsh');
 });
 
 test('a DeepSeek-preset login that carries no DeepSeek key at all is not dsh’s', () => {

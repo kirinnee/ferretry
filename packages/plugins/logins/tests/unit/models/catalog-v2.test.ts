@@ -144,7 +144,14 @@ describe('the published document keeps old daemons reading what they always read
     should(Object.keys(document.catalogsV2.mixed ?? {}))
       .containEql('opencode')
       .and.containEql('claude');
-    should(Object.keys(document.catalogsV2).sort()).eql(['github-copilot', 'google-gemini', 'mistral', 'mixed', 'xai']);
+    should(Object.keys(document.catalogsV2).sort()).eql([
+      'github-copilot',
+      'google-gemini',
+      'kiro',
+      'mistral',
+      'mixed',
+      'xai',
+    ]);
   });
 });
 

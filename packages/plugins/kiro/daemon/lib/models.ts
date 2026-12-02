@@ -4,12 +4,12 @@ import type { HarnessRuntimeModels } from '@ferretry/core-ferrets/contract';
 export const KIRO_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
 /**
- * No model is listed: `kiro-cli chat --list-models` needs a signed-in account (measured: "Not logged in"), and the vendor
- * documents no model ids to pin. A runtime therefore starts on Kiro's own default, and a person may still name a model by its
- * plain id. A live list is the follow-up that comes with the API-key sign-in (README: Known gaps).
+ * Only `auto`, Kiro's own default, is listed: `kiro-cli chat --list-models` needs a signed-in account (measured: "Not logged
+ * in"), and the vendor documents no other model id to pin. Without one entry Runtimes reads the list as "no models" and refuses
+ * to start the runtime at all. A person may still name another model by its plain id. A live list is a follow-up (README: Known gaps).
  */
 export function kiroModels(): HarnessRuntimeModels {
-  return { choices: [] };
+  return { choices: [{ id: 'auto', label: 'Auto' }], default: 'auto' };
 }
 
 /** A model as `--model` takes it: one plain token that can never read as a flag. */

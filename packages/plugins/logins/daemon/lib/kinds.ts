@@ -21,7 +21,14 @@ import type { LOGIN_KINDS, LoginFile, LoginView } from '../../contract/index.ts'
 import type { HarnessLoginFlow } from '../../contract/index.ts';
 import type { LaunchStore } from './credentials/credentials-service.ts';
 import { byHarness, harnessKey, supportedKindOfKey, unsupportedHarnessSentence } from './shared/harness.ts';
-import { credentialHarnessKeys } from './shared/halves.ts';
+import {
+  ambiguousLoginSentence,
+  credentialHarnessKeys,
+  exclusiveVariable,
+  loginOwner,
+  SPENDER_TOOLS,
+  variableOwner,
+} from './shared/halves.ts';
 import { KEY_TOOLS, keyToolEnv, keyToolOf } from './shared/key-tools.ts';
 import { looksLikeRawSecret } from '../../contract/secret-shape.ts';
 
@@ -84,10 +91,19 @@ const FIELDS: Readonly<Record<KindKey, readonly LoginField[]>> = {
 const HARNESSES: Readonly<Record<KindKey, readonly HarnessKey[]>> = {
   anthropic: [harnessKey('claude')],
   openai: [harnessKey('codex')],
-  'api-key': [harnessKey('claude'), harnessKey('codex'), 'opencode', 'copilot', ...KEY_TOOLS.map(item => item.tool)],
+  'api-key': [
+    harnessKey('claude'),
+    harnessKey('codex'),
+    'opencode',
+    ...SPENDER_TOOLS,
+    ...KEY_TOOLS.map(item => item.tool),
+  ],
   proxy: [harnessKey('claude'), harnessKey('codex'), 'opencode'],
   endpoint: [harnessKey('claude'), harnessKey('codex'), 'opencode', ...KEY_TOOLS.map(item => item.tool)],
 };
+
+/** The registered tools beyond Claude Code and Codex that spend an API-key login. */
+const OTHER_TOOLS: readonly string[] = ['opencode', ...SPENDER_TOOLS, ...KEY_TOOLS.map(item => item.tool)];
 
 const POLL_MS = 250;
 const POLLS = 20;
@@ -246,32 +262,32 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
     async env(login, harness) {
       const file = known(login, key);
       const kind = supportedKindOfKey(file.harness);
-      const keyTool = keyToolOf(harness);
-      if (
-        harness !== 'opencode' &&
-        harness !== 'copilot' &&
-        keyTool === undefined &&
-        supportedKindOfKey(harness) === undefined
-      )
+      if (!OTHER_TOOLS.includes(harness) && supportedKindOfKey(harness) === undefined)
         throw new Error(unsupportedHarnessSentence(harness));
+      if (kind !== undefined && loginOwner({ ...file, harness: kind }).kind === 'ambiguous')
+        throw new Error(ambiguousLoginSentence(login));
       if (harness === 'opencode' && key === 'anthropic')
         throw new Error('OpenCode refuses an Anthropic subscription; choose an API key or endpoint login');
       if (harness === 'opencode' && file.store !== 'environment')
         throw new Error('OpenCode accepts API-key and endpoint logins only');
       if (kind === undefined || !credentialHarnessKeys({ ...file, harness: kind }).includes(harness))
         throw new Error(`Login ${login} cannot be spent by ${harness}`);
-      // A tool of a shared provider key is handed that one variable and nothing else of the login.
+      // A tool of a shared provider key (dsh) is handed that one variable and nothing else of the login.
       // (The check above proved the login carries it, so the variable is there.)
+      const keyTool = keyToolOf(harness);
       if (keyTool !== undefined) return keyToolEnv(file, keyTool) ?? {};
-      const half =
-        harness === 'opencode' || harness === 'copilot'
-          ? { env: { ...file.claude?.env, ...file.codex?.env } }
-          : byHarness(harness, { claude: () => file.claude, codex: () => file.codex });
+      const half = OTHER_TOOLS.includes(harness)
+        ? { env: { ...file.claude?.env, ...file.codex?.env } }
+        : byHarness(harness, { claude: () => file.claude, codex: () => file.codex });
       const merged = { ...(file.env ?? {}), ...(half?.env ?? {}) };
       const out: Record<string, string> = {};
       for (const [name, value] of Object.entries(merged)) {
         // Only references and plain settings leave; a value that looks like a secret is dropped, not passed on.
-        if (!looksLikeRawSecret(name, value)) out[name] = value;
+        // An exclusive tool (Kiro, Copilot) is given its own key and nothing else, so no other provider's secret reference rides into it;
+        // Claude Code, Codex and OpenCode keep the provider variables they share, minus the exclusive tools' keys.
+        const own = exclusiveVariable(harness);
+        if ((own === undefined ? variableOwner(name) === undefined : name === own) && !looksLikeRawSecret(name, value))
+          out[name] = value;
       }
       // This preset's Claude variable and OpenCode's native provider spend the same opaque reference.
       if (harness === 'opencode' && file.preset === 'qwen-coding-plan') {
