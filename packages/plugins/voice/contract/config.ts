@@ -1,6 +1,7 @@
 import { defineConfig } from '@ferretry/kernel/contract';
 import { NonEmptyStringSchema } from '@ferretry/std';
 import { z } from 'zod';
+import { VoiceGoogleChoiceSchema } from './engine.ts';
 import {
   ELEVENLABS_DEFAULT_DAILY_CHARS,
   ELEVENLABS_DEFAULT_MODEL,
@@ -80,6 +81,11 @@ export const VoiceConfigSchema = z.strictObject({
    * in Settings › Voice always wins); `browser` is the browser's own recognition.
    */
   defaultEngine: VoiceEngineSchema.optional(),
+  /**
+   * Which Google model the MACHINE's speech engine uses (voice mode on this machine): `google` (the larger Parakeet, also what an
+   * absent key means) or `google-small` (smaller download and memory, less accurate). A person's pick; never a default switch.
+   */
+  machineEngine: VoiceGoogleChoiceSchema.optional(),
   postProcessing: z
     .strictObject({
       provider: VoicePostProcessorSchema.default('off'),
