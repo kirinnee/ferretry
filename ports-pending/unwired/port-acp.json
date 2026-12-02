@@ -1,0 +1,5 @@
+{
+  "seam": "port:acp",
+  "card": "&F7907",
+  "why": "No agent can use the generic ACP runner until the dsh plugin (D2 of the same plan) consumes the acp port; D1 ships the runner and its fake agent only."
+}

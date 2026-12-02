@@ -333,8 +333,7 @@ export function paneBlockingPermission(pane: string): string | undefined {
 }
 
 /** The harness as the runner's look and Ferrets' state document spell it (`claude`, `codex`), which is what their id digests. */
-const recordedHarness = (harness: 'claude-code' | 'codex'): 'claude' | 'codex' =>
-  harness === 'claude-code' ? 'claude' : 'codex';
+const recordedHarness = (harness: string): string => (harness === 'claude-code' ? 'claude' : harness);
 
 /**
  * The id the runner's own look gives THE SAME prompt, which is the id Ferrets records and the app's card answers with.

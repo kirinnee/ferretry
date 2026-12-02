@@ -27,6 +27,8 @@ import {
   type RunnerHeldAt,
   type RunnerLook,
   type RunnerPaneObservation,
+  type RunnerRequestAnswer,
+  type RunnerRequestOutcome,
   type TranscriptReader,
 } from '../../../contract/index.ts';
 import { isFileBackedQueue, queuedMessageInstruction } from '../protocol/turn-handoff.ts';
@@ -103,7 +105,7 @@ export async function openHarness(
    */
   const pane = (): Result<{ readonly handle: RunnerHandle; readonly runner: Runner }, HarnessRefusal> => {
     const handle = registry.get(ferret)?.handle as RunnerHandle | undefined;
-    const runner = ports.runner();
+    const runner = ports.runner(ferret);
     if (handle === undefined) return err({ refused: 'no_pane' });
     if (runner === undefined) return err({ refused: 'plugin_unavailable' });
     return ok({ handle, runner });
@@ -340,6 +342,16 @@ export async function openHarness(
       const harness = record === undefined ? undefined : ports.harness(record.harness);
       const stamp = await harness?.transcriptStamp?.(ferret).catch(() => undefined);
       return { ...asked, ...(stamp === undefined ? {} : { transcript: stamp.file }) };
+    },
+    answerRequest: async (
+      requestId: string,
+      answer: RunnerRequestAnswer,
+    ): Promise<Result<RunnerRequestOutcome | 'unsupported', HarnessRefusal>> => {
+      const found = pane();
+      if (!found.ok) return found;
+      const { handle, runner } = found.value;
+      if (runner.answerRequest === undefined) return ok('unsupported');
+      return ok(await runner.answerRequest(handle, requestId, answer, ferret));
     },
     form: {
       capture: async (): Promise<Result<RunnerFormCapture, HarnessRefusal>> => {

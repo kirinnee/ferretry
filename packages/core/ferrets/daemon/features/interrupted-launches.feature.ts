@@ -1,11 +1,10 @@
-import { Runners } from '../../contract/index.ts';
 import { StorageResumeRepository } from '../adapters/session/resume/storage-resume-repository.ts';
 import { buildInterruptedLaunches, INTERRUPTED_LAUNCH_JOB } from '../modules/interrupted-launches.ts';
 import { buildInterruptedMoves } from '../modules/interrupted-moves.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 function register(f: FerretsContext): FeatureContribution | undefined {
-  const { kernel, hooks, registry, sessionStore, sessionFiles, log, ready, storeLoaded, appendHistory } = f;
+  const { kernel, registry, sessionStore, sessionFiles, log, ready, storeLoaded, appendHistory, runnerOf } = f;
   // The launches a host restart interrupted (today's `InterruptedLaunchReconciler`, run at boot): a record the dead daemon
   // left `created` or `starting`, whose terminal the runner PROVES is not there, is recorded failed with the reason, so it
   // stops counting as a running sub-ferret and reads as what it is. Once the daemon serves, under each ferret's own queue,
@@ -17,8 +16,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     record: ferret => registry.get(ferret),
     bootedAtMs: kernel.clock.nowMs(),
     gone: async ferret => {
-      const runner = hooks.provider(Runners, 'tmux');
-      return runner === 'unavailable' || runner.gone === undefined ? undefined : await runner.gone(ferret);
+      const runner = runnerOf(ferret);
+      return runner?.gone === undefined ? undefined : await runner.gone(ferret);
     },
     history: appendHistory,
     clock: { now: () => kernel.clock.now() },

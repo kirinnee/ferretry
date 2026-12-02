@@ -90,3 +90,12 @@ test('settleGone: the second notice of the same vanished terminal (the sweep and
   expect(exits() - before).toBe(1);
   expect((await f.service.get(f.id))?.cause).toEqual({ kind: 'terminal_gone' });
 });
+
+test("settleGone: a turn the runner proved a daemon restart cut off is the ferret's cause, not an unexplained exit", async () => {
+  const { f, handle } = await running();
+  const explained = 'the daemon restarted while this turn was running; it was not finished';
+  expect(await f.service.settleGone(f.id, handle, { ...EXITED, reason: explained, explained }, async () => true)).toBe(
+    true,
+  );
+  expect((await f.service.get(f.id))?.cause).toEqual({ kind: 'terminal_gone', explained });
+});

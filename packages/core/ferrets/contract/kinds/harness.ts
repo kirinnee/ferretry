@@ -1,7 +1,7 @@
 import type { FencedPath, FerretId } from '@ferretry/kernel/contract';
 import type { ChildEnvironment } from '@ferretry/core-vault/contract';
 import type { Instant, JsonValue, Result } from '@ferretry/std';
-import type { HarnessKey, LoginKindKey } from '../ids.ts';
+import type { HarnessKey, LoginKindKey, RunnerKey } from '../ids.ts';
 import type { HarnessHistorySource } from '../history.ts';
 import type { LaunchSpec } from './launch.ts';
 import type { AdoptedConversation, PortableConversation } from './portable-conversation.ts';
@@ -338,6 +338,12 @@ export interface Harness {
   /** Registered native reader, also used when adopting a persisted pane after a restart. */
   readonly screenReader?: HarnessScreenReader;
   readonly key: HarnessKey;
+  /**
+   * The runner this harness's ferrets run on. Absent: `tmux`, a pane. A harness that speaks to its agent over stdio
+   * (ACP) names `acp`, and gives its launch the runner's {@link RunSpec.acp} block; Ferrets stamps the key on the
+   * ferret's record and resolves its runner from that record, never from a single global.
+   */
+  readonly runner?: RunnerKey;
   /** What this harness says about itself as data (`FerretsApi.harnessFacts`); see {@link HarnessFacts}. */
   readonly facts: HarnessFacts;
   /**

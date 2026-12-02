@@ -11,7 +11,7 @@ import { newTailRows, prependedAbove, prependRestoreTarget } from './transcript-
 import { CompactionCard, CompactionStrip } from './compaction-card.tsx';
 import { JumpToLatest } from './jump-to-latest.tsx';
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
-import { LiveActivityLine } from '../transcript/live-activity.tsx';
+import { InterruptedLine, LiveActivityLine } from '../transcript/live-activity.tsx';
 import { useQuoteMenu } from '@ferretry/app';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
 import { type TranscriptHistoryControl, TranscriptHistoryRow, wantsOlder } from './transcript-history-row.tsx';
@@ -275,6 +275,8 @@ export function Transcript({
               turnStartedAt={shown.turnStartedAt}
             />
           ) : null}
+          {/* The turn a restart cut off is said in the live line's place: no turn is working, so nothing else would show it. */}
+          {shown.busy ? null : <InterruptedLine live={shown.live} />}
         </div>
       </div>
       {quote.menu}

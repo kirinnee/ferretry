@@ -52,7 +52,44 @@ export interface RunSpec {
   readonly screenReader?: HarnessScreenReader;
   /** The ferret's limits (`limits.yaml`), as the kernel's spawn port applies them. */
   readonly limits?: JsonValue;
+  /** Only for a harness whose {@link Harness.runner} is `acp`: how the agent is spoken to. The runner parses it again. */
+  readonly acp?: AcpLaunch;
 }
+
+/** One MCP server an ACP agent is told about on `session/new` and `session/resume`. Env and header values may be `${secret:NAME}` references. */
+export type AcpMcpServer =
+  | {
+      readonly name: string;
+      readonly command: string;
+      readonly args: readonly string[];
+      readonly env: Readonly<Record<string, string>>;
+    }
+  | {
+      readonly name: string;
+      readonly type: 'http' | 'sse';
+      readonly url: string;
+      readonly headers: Readonly<Record<string, string>>;
+    };
+
+/**
+ * What a harness says about HOW its agent is spoken to over ACP (the `acp` runner's whole launch input beyond the
+ * command): the MCP servers handed over with the session, how a stored session is reopened, whether a permission is
+ * asked of a person or the one-time allow is taken, and the config options set once the session exists.
+ */
+export interface AcpLaunch {
+  readonly mcpServers: readonly AcpMcpServer[];
+  /** `session/resume` restores a session without replaying it; `session/load` replays it (the runner drops the replay). */
+  readonly resume: 'session/resume' | 'session/load';
+  /** `ask`: a person answers every request. `allow-once`: the runner takes the agent's one-time allow, never an `always`. */
+  readonly permissions: 'ask' | 'allow-once';
+  readonly config?: { readonly model?: string; readonly reasoning_effort?: string };
+}
+
+/** A person's answer to a held permission request: one of the choices its card showed, or a refusal. */
+export type RunnerRequestAnswer = { readonly kind: 'choice'; readonly number: number } | { readonly kind: 'deny' };
+
+/** What answering a held request did: it went to the agent, the request is no longer the one held, or the choice is not one offered. */
+export type RunnerRequestOutcome = 'answered' | 'gone' | 'invalid_choice';
 
 export interface RunningFerret {
   readonly handle: RunnerHandle;
@@ -273,6 +310,12 @@ export interface Runner {
    */
   identify?(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerPaneIdentity | 'gone' | undefined>;
   /**
+   * Additive (ACP): the same sentence, read again and never consumed, for as long as the cut-off turn is still the ferret's last word
+   * (until its next prompt). It is what the live readout shows for a ferret a restart cut off, after it was resumed too: the
+   * proof is the runner's own durable record, not a cause that a resume clears. Absent: nothing to say.
+   */
+  interrupted?(ferret: FerretId): Promise<string | undefined>;
+  /**
    * Additive (c58-37, the Warden's "ask to stop background jobs"): ONE signal to ONE pid, delivered only if that pid, with
    * this start, descends from this pane's root at the moment of the call. `false`: not delivered (not a descendant, the
    * pid was reused, it is protected, or the pane is gone). Never init, the daemon or its parents. It is the narrowest
@@ -389,6 +432,25 @@ export interface Runner {
    * pane's screen is never kept.
    */
   deadScreen?(ferret: FerretId, handle: RunnerHandle): Promise<string | undefined>;
+  /**
+   * Additive (ACP): answers the permission request the runner holds for `ferret` and whose digest is `requestId` (the
+   * `id` its {@link RunnerLook.request} carried) with the person's choice, instead of key presses on a pane. `gone` when
+   * the held request is not that one (answered, replaced, or the agent ended), so nothing is sent; `invalid_choice` when
+   * the choice is not one of the options the card showed. Absent: the runner's requests are pane prompts, answered by keys.
+   */
+  answerRequest?(
+    handle: RunnerHandle,
+    requestId: string,
+    answer: RunnerRequestAnswer,
+    ferret?: FerretId,
+  ): Promise<RunnerRequestOutcome>;
+  /**
+   * Additive (ACP, a restart's cut-off turn): a plain sentence when the runner PROVES this ferret's agent was cut off
+   * mid-turn because the daemon restarted (a runner whose agent cannot outlive the daemon), or `undefined`. It is
+   * asked when the ferret is settled as gone and becomes the reason the journal says; the runner also records it in
+   * the ferret's own transcript, once, so a turn that did not finish is never silently lost. Absent: no such proof.
+   */
+  interruption?(ferret: FerretId): Promise<string | undefined>;
 }
 
 /**

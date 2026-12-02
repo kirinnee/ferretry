@@ -97,6 +97,11 @@ export const FerretLiveActivitySchema = z.strictObject({
   outputSource: SessionLiveTokensSourceSchema.optional(),
   /** A compaction in progress, or the latest finished one in the transcript tail. */
   compaction: SessionCompactionSchema.optional(),
+  /**
+   * The runner proves a daemon restart cut this ferret's last turn off, and nothing has been said since: `verb` is its plain
+   * sentence. It is shown when no turn is working, because the turn it names is not.
+   */
+  interrupted: z.literal(true).optional(),
 });
 export type FerretLiveActivity = z.infer<typeof FerretLiveActivitySchema>;
 
