@@ -85,10 +85,13 @@ async function isOneRegularFile(
   return lines.length === 1 && only !== undefined && only.startsWith('-') && only.endsWith(` ${member}`);
 }
 
+const PUBLISHED_MODE = 0o700;
+
 /**
  * The root renames the member onto the destination and only THEN syncs the folder, so a publish that throws may already have
- * replaced the old install. The rename is the commit point: when the destination now holds exactly the verified bytes the
- * install happened (only its folder sync failed), so say that; otherwise the old file is still there and it failed.
+ * replaced the old install. Success means the destination holds exactly the verified bytes AND carries the mode they were
+ * published with (executable): bytes alone prove nothing, because a failure BEFORE the rename can leave an older file with
+ * the same bytes and the wrong mode. Otherwise the publish failed.
  */
 async function publishMember(
   kernel: Pick<KernelPorts, 'roots'>,
@@ -97,11 +100,13 @@ async function publishMember(
 ): Promise<PinnedArchiveOutcome> {
   const root = kernel.roots.root('downloads');
   try {
-    await root.publish(destination, bytes, { mode: 0o700 });
+    await root.publish(destination, bytes, { mode: PUBLISHED_MODE });
   } catch (error) {
     const now = await root.readBytes(destination, bytes.byteLength + 1).catch(() => undefined);
-    if (now === undefined || now.byteLength !== bytes.byteLength || now.some((byte, at) => byte !== bytes[at]))
-      throw error;
+    const stat = await root.stat(destination).catch(() => undefined);
+    const holdsBytes =
+      now !== undefined && now.byteLength === bytes.byteLength && now.every((byte, at) => byte === bytes[at]);
+    if (!holdsBytes || stat === undefined || (stat.mode & 0o777) !== PUBLISHED_MODE) throw error;
   }
   return { installed: true };
 }

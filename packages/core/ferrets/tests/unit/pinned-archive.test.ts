@@ -15,7 +15,13 @@ interface Scripted {
   listing?: string;
   listExit?: number;
   listTruncated?: boolean;
-  publish?: 'ok' | 'throws-unchanged' | 'throws-replaced' | 'throws-unreadable';
+  publish?:
+    | 'ok'
+    | 'throws-unchanged'
+    | 'throws-replaced'
+    | 'throws-unreadable'
+    | 'throws-wrong-mode'
+    | 'throws-unstattable';
 }
 
 async function world(served: () => Response, script: Scripted | number = {}) {
@@ -26,6 +32,7 @@ async function world(served: () => Response, script: Scripted | number = {}) {
     listTruncated = false,
     publish = 'ok',
   } = typeof script === 'number' ? { tarExit: script } : script;
+  const modes = new Map<string, number>([[DESTINATION, 0o700]]);
   const files = new Map<string, Uint8Array>([[DESTINATION, new TextEncoder().encode('existing')]]);
   const requested: string[] = [];
   const tar: { args: readonly string[]; stdin: unknown }[] = [];
@@ -41,9 +48,13 @@ async function world(served: () => Response, script: Scripted | number = {}) {
         publish: async (path: string, bytes: Uint8Array) => {
           if (publish === 'throws-unchanged') throw new Error('disk full');
           files.set(path, bytes);
-          if (publish === 'throws-replaced' || publish === 'throws-unreadable')
-            throw new Error('EIO on the folder sync');
+          if (publish === 'throws-wrong-mode') modes.set(path, 0o600);
+          if (publish !== 'ok') throw new Error('EIO on the folder sync');
           return { outcome: 'published' };
+        },
+        stat: async (path: string) => {
+          if (publish === 'throws-unstattable') throw new Error('EIO');
+          return files.has(path) ? { mode: 0o100000 | (modes.get(path) ?? 0o700) } : undefined;
         },
         readBytes: async (path: string) => {
           if (publish === 'throws-unreadable') throw new Error('EIO');
@@ -155,6 +166,18 @@ describe('the pinned-archive install any plugin can use', () => {
     const replaced = await world(() => new Response(body as unknown as BodyInit), { publish: 'throws-replaced' });
     expect(await installPinnedArchive(replaced.kernel, options(replaced))).toEqual({ installed: true });
     expect(text(replaced.files.get(DESTINATION))).toBe('new program');
+    const notExecutable = await world(() => new Response(body as unknown as BodyInit), {
+      publish: 'throws-wrong-mode',
+    });
+    expect(await installPinnedArchive(notExecutable.kernel, options(notExecutable))).toEqual({
+      installed: false,
+      sentence: 'EIO on the folder sync',
+    });
+    const unstattable = await world(() => new Response(body as unknown as BodyInit), { publish: 'throws-unstattable' });
+    expect(await installPinnedArchive(unstattable.kernel, options(unstattable))).toEqual({
+      installed: false,
+      sentence: 'EIO on the folder sync',
+    });
     const unreadable = await world(() => new Response(body as unknown as BodyInit), { publish: 'throws-unreadable' });
     expect(await installPinnedArchive(unreadable.kernel, options(unreadable))).toEqual({
       installed: false,

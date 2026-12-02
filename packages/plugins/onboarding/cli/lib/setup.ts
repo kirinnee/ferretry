@@ -162,6 +162,13 @@ async function openScan(client: PluginClient): Promise<SetupScan> {
 const missingTools = (scan: SetupScan): Extract<SetupTool, { installed: false }>[] =>
   scan.tools.filter((tool): tool is Extract<SetupTool, { installed: false }> => !tool.installed);
 
+/** A missing tool Ferretry can install from here: the only kind an install request may carry. */
+type RunnableTool = Extract<SetupTool, { installed: false }> & {
+  readonly install: { readonly kind: 'runnable'; readonly command: string };
+};
+const runnableTools = (tools: readonly Extract<SetupTool, { installed: false }>[]): RunnableTool[] =>
+  tools.filter((tool): tool is RunnableTool => tool.install.kind === 'runnable');
+
 /** What each missing tool's install would do, said BEFORE anybody is asked: the exact command, or why there is none. */
 function reportInstallPlans(deps: SetupDeps, tools: readonly Extract<SetupTool, { installed: false }>[]): void {
   for (const tool of tools)
@@ -177,17 +184,11 @@ function reportInstallPlans(deps: SetupDeps, tools: readonly Extract<SetupTool, 
  * if the machine changed between the look and the yes; a failure names the command to run by hand. Each tool is named by
  * the scan's own label, so a harness this file has no words for is still said by name.
  */
-async function installMissing(
-  deps: SetupDeps,
-  tools: readonly Extract<SetupTool, { installed: false }>[],
-): Promise<void> {
+async function installMissing(deps: SetupDeps, tools: readonly RunnableTool[]): Promise<void> {
   deps.out.report('Installing… this can take a few minutes.');
-  const shown = tools.flatMap(tool =>
-    tool.install.kind === 'runnable' ? [{ harness: tool.harness, command: tool.install.command }] : [],
-  );
   const body = ToolInstallRequestSchema.parse({
     harnesses: tools.map(tool => tool.harness),
-    ...(shown.length === 0 ? {} : { shown }),
+    shown: tools.map(tool => ({ harness: tool.harness, command: tool.install.command })),
   });
   const result = ToolInstallResultSchema.parse(await deps.client.call(ROUTES.install, { body }));
   const label = (harness: Harness): string =>
@@ -210,9 +211,15 @@ async function interview(deps: SetupDeps, prompt: OnboardPrompt, flags: SetupFla
     const missing = missingTools(scan);
     if (missing.length > 0 && !flags.dryRun) {
       reportInstallPlans(deps, missing);
-      const label = missing.map(tool => tool.label).join(' and ');
-      if (await askYes(prompt, `${label} ${missing.length === 1 ? 'is' : 'are'} not installed. Install now?`)) {
-        await installMissing(deps, missing);
+      // A tool that can only be installed by hand was explained above; it is never part of the request, so it cannot
+      // block the ones that can be installed.
+      const installable = runnableTools(missing);
+      const label = installable.map(tool => tool.label).join(' and ');
+      if (
+        installable.length > 0 &&
+        (await askYes(prompt, `${label} ${installable.length === 1 ? 'is' : 'are'} not installed. Install now?`))
+      ) {
+        await installMissing(deps, installable);
         scan = SetupScanSchema.parse(await client.call(ROUTES.scan));
       }
     }

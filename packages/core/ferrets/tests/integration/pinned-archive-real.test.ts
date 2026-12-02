@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FencedPath, KernelPorts } from '@ferretry/kernel/contract';
@@ -150,5 +150,22 @@ describe('the pinned-archive install against real tar and the production downloa
     const done = await installPinnedArchive(w.kernel, await w.options());
     expect(done.installed).toBe(false);
     expect(await readFile(w.path, 'utf8')).toBe('the existing install');
+  });
+
+  test('a write that fails BEFORE the rename is a failure even when the old file already holds the same bytes at a non-executable mode', async () => {
+    const archive = await archiveOf(async root => void (await writeFile(join(root, MEMBER), 'real program')));
+    const eio = Object.assign(new Error('EIO: i/o error, write'), { code: 'EIO' });
+    const w = await world(archive, fs => ({
+      ...fs,
+      // The new temporary file's write: the step before the rename.
+      writeNew: async () => {
+        throw eio;
+      },
+    }));
+    await writeFile(w.path, 'real program');
+    await chmod(w.path, 0o600);
+    const done = await installPinnedArchive(w.kernel, await w.options());
+    expect(done.installed).toBe(false);
+    expect((await stat(w.path)).mode & 0o777).toBe(0o600);
   });
 });

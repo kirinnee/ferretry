@@ -52,6 +52,7 @@ function world(
       for (const key of [...files.keys()]) if (key.startsWith(path)) files.delete(key);
     },
     readBytes: async (path: string) => files.get(path),
+    stat: async (path: string) => (files.has(path) ? { kind: 'file' as const, mode: 0o700 } : undefined),
     lstat: async (path: string) => (files.has(path) ? { kind: 'file' as const } : undefined),
   };
   const kernel = {
