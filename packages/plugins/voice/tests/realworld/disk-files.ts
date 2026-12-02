@@ -59,7 +59,7 @@ const hostPids: number[] = [];
  * child here: the daemon's own spawn is sealed and passes nothing, which is the point of it.
  */
 export function nativeHost<Call extends { readonly kind: string }, Reply extends { readonly ok: true }>(
-  engine: 'speech' | 'reply',
+  engine: 'speech' | 'reply' | 'google',
 ) {
   const ld = process.env.FY_NATIVE_LD;
   return startChildThread<Call, Reply>({
@@ -71,7 +71,7 @@ export function nativeHost<Call extends { readonly kind: string }, Reply extends
       },
     },
     command: nativeHostCommand(engine),
-    words: engine === 'speech' ? 'speech engine' : 'reply voice',
+    words: engine === 'reply' ? 'reply voice' : 'speech engine',
   });
 }
 

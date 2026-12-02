@@ -1,3 +1,4 @@
+import { turnsOver } from '../../support/daemon/turns.ts';
 import { describe, expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
@@ -75,7 +76,10 @@ async function rig(
         };
   let ended = 0;
   const stream = new VoiceStream({
-    engine: { detectSpeech: async () => [], transcribe: async () => ({ text: '', decodeMs: 0, realTimeFactor: 0 }) },
+    engine: {
+      detectSpeech: async () => [],
+      openTurn: turnsOver(async () => ({ text: '', decodeMs: 0, realTimeFactor: 0 })),
+    },
     reply,
     clock,
     downstream,
@@ -155,7 +159,10 @@ describe('the voice stream: the reply voice', () => {
     const clock = fixedClock();
     const frames: Uint8Array[] = [];
     const stream = new VoiceStream({
-      engine: { detectSpeech: async () => [], transcribe: async () => ({ text: '', decodeMs: 0, realTimeFactor: 0 }) },
+      engine: {
+        detectSpeech: async () => [],
+        openTurn: turnsOver(async () => ({ text: '', decodeMs: 0, realTimeFactor: 0 })),
+      },
       clock,
       downstream: {
         send: frame => (frames.push(frame as Uint8Array), 0),

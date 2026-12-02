@@ -159,10 +159,10 @@ function VoiceModePanel({
           {view.state === 'ready' && view.runtime !== undefined && (
             <p
               className="fy-vs-note"
-              data-tone={view.runtime.kind === 'native' ? 'ok' : undefined}
+              data-tone={view.runtime.kind !== 'wasm' ? 'ok' : undefined}
               data-voice-runtime={view.runtime.kind}
             >
-              {view.runtime.kind === 'native' && (
+              {view.runtime.kind !== 'wasm' && (
                 <Zap size={14} aria-hidden="true" className="mr-1 inline align-text-bottom" />
               )}
               {view.runtime.sentence}

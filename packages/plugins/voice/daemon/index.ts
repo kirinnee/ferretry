@@ -12,6 +12,7 @@ import { freemem } from 'node:os';
 import { StateEngineFiles } from './adapters/state-engine-files.ts';
 import { startChildThread } from './adapters/child-speech-thread.ts';
 import {
+  GOOGLE_WORKER_URL,
   nativeHostCommand,
   REPLY_WORKER_URL,
   SPEECH_HOST_URL,
@@ -20,6 +21,8 @@ import {
   SPEECH_WORKER_URL,
 } from './adapters/worker-speech-thread.ts';
 import type { ReplyThread, SpeechThread } from './lib/engine/ports.ts';
+import { GOOGLE_MODEL, googleTargetFor } from './lib/google/catalog.ts';
+import type { GoogleThread } from './lib/google/turns.ts';
 import { nativeTargetFor, nativeThreads, type NativeParts } from './lib/native/catalog.ts';
 import { REPLY_DIR, replyNativeThreads } from './lib/reply/catalog.ts';
 import { ReplyVoiceEngine } from './lib/reply/engine.ts';
@@ -43,7 +46,12 @@ import { voiceRoutes } from './routes.ts';
  */
 export default implementDaemon(manifest, {
   // The machine speech engine's thread: `fyd --check` starts and stops it, and a compiled binary embeds it.
-  workers: { speech: SPEECH_WORKER_URL, reply: REPLY_WORKER_URL, 'speech-host': SPEECH_HOST_URL },
+  workers: {
+    speech: SPEECH_WORKER_URL,
+    reply: REPLY_WORKER_URL,
+    'speech-host': SPEECH_HOST_URL,
+    google: GOOGLE_WORKER_URL,
+  },
   selftest: { voice: voiceNativeSelftest() },
   build(ctx) {
     const { kernel } = ctx;
@@ -79,6 +87,19 @@ export default implementDaemon(manifest, {
       clock: kernel.clock,
       machine: () => kernel.identity.daemonName,
       native,
+      // Google's engine, tried first: its library (from the official mediapipe wheel) runs in a child of its own.
+      google: {
+        target: googleTargetFor(kernel.hostFacts.platform, process.arch),
+        model: GOOGLE_MODEL,
+        platform: `${kernel.hostFacts.platform}-${process.arch}`,
+      },
+      startGoogle: () =>
+        startChildThread({
+          spawn: kernel.spawn,
+          clock: kernel.clock,
+          command: nativeHostCommand('google'),
+          words: 'speech engine',
+        }) as GoogleThread,
       // The WebAssembly engine is a worker thread; the NATIVE engine is a child process, so a fault in its library ends that
       // child and not this daemon.
       start: kind =>

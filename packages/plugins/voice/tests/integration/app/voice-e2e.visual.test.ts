@@ -27,6 +27,7 @@
  *   7. A LIVE LINE PLAYING WHEN THE TAB GOES TO THE BACKGROUND is stopped by the same plain hush a reading
  *      gets (no cut), once; nothing is heard or said on return, and the next message carries no heard-note.
  */
+import { turnsOver } from '../../support/daemon/turns.ts';
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -334,7 +335,7 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
           const stream = new VoiceStream({
             engine: {
               detectSpeech: async samples => fakeSpans(samples),
-              transcribe: async () => ({ text: says.text, decodeMs: 1, realTimeFactor: 0.1 }),
+              openTurn: turnsOver(async () => ({ text: says.text, decodeMs: 1, realTimeFactor: 0.1 })),
             },
             reply: {
               view: async () => ({ state: 'ready' }) as never,

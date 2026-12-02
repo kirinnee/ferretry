@@ -8,7 +8,7 @@ import { VoiceStream, type StreamParts } from './session.ts';
 
 /** What `GET /v1/voice/stream` needs from the daemon. */
 export interface VoiceStreamDeps {
-  readonly engine: Pick<VoiceEngineApi, 'view' | 'transcribe' | 'detectSpeech'>;
+  readonly engine: Pick<VoiceEngineApi, 'view' | 'openTurn' | 'detectSpeech'>;
   /** The machine's reply voice: asked about by a stream that wants it, never needed by one that does not. */
   readonly reply?: StreamParts['reply'];
   readonly clock: Pick<Clock, 'nowMs' | 'every' | 'after'>;
