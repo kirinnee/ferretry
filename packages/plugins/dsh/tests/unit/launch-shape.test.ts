@@ -8,6 +8,7 @@ import {
   SETTABLE_NAMES,
   UNSET,
 } from '../../daemon/lib/environment.ts';
+import { DSH_API_KEY_VARIABLE } from '../../contract/index.ts';
 import { mcpServers } from '../../daemon/lib/mcp.ts';
 import { patchLayer } from '../../daemon/lib/home.ts';
 
@@ -91,7 +92,8 @@ describe('the environment', () => {
     const unset: readonly string[] = UNSET;
     for (const name of ['NODE_OPTIONS', 'NODE_PATH', 'NODE_DEBUG', 'NODE_V8_COVERAGE', 'NODE_REPL_EXTERNAL_MODULE'])
       expect(unset).toContain(name);
-    expect(unset).not.toContain('DEEPSEEK_API_KEY');
+    expect(unset).not.toContain(DSH_API_KEY_VARIABLE);
+    expect(DSH_API_KEY_VARIABLE).toBe('DEEPSEEK_API_KEY');
   });
 
   test('every path is inside the one home, and a home that could escape is refused', () => {

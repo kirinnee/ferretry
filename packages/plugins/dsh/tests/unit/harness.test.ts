@@ -86,7 +86,9 @@ const RECORDS: readonly AcpRecord[] = [
   { v: 1, at: at(14), kind: 'error', message: 'the agent reported an error' },
 ];
 
-function fakeAcp(options: { send?: AcpSendOutcome; session?: string | undefined } = {}) {
+function fakeAcp(
+  options: { send?: AcpSendOutcome; session?: string | undefined; records?: readonly AcpRecord[] } = {},
+) {
   const trusted: string[] = [];
   const environment: string[] = [];
   const sent: { ferret: string; text: string }[] = [];
@@ -101,7 +103,7 @@ function fakeAcp(options: { send?: AcpSendOutcome; session?: string | undefined 
       return 'session' in options ? options.session : SESSION;
     },
     async records(_ferret, limit) {
-      return RECORDS.slice(-limit);
+      return (options.records ?? RECORDS).slice(-limit);
     },
   };
   return { api, trusted, environment, sent };
@@ -432,6 +434,13 @@ describe('dsh home, transcript and sending', () => {
     await f.host.stop();
   });
 
+  test('prepareHome itself refuses a subscription credential and a home that is not this ferret’s', async () => {
+    const f = await fixture();
+    await expect(f.harness.prepareHome({ ...f.spec, credential: {} as never })).rejects.toThrow('API-key login only');
+    await expect(f.harness.prepareHome({ ...f.spec, home: '/elsewhere' as never })).rejects.toThrow('not this ferret');
+    await f.host.stop();
+  });
+
   test('hasConversation is true only for a session folder in the ferret’s own home, false when proved absent', async () => {
     const f = await fixture();
     expect(await f.harness.hasConversation?.(f.spec, SESSION)).toBe(false);
@@ -472,6 +481,14 @@ describe('dsh home, transcript and sending', () => {
     expect(await f.harness.transcript.read(f.spec.ferret, 'nope')).toEqual([]);
     expect(await f.harness.transcript.find(f.spec.ferret, second.id)).toMatchObject({ text: 'Read a.txt' });
     expect(await f.harness.transcript.find(f.spec.ferret, 'nope')).toBeUndefined();
+    await f.host.stop();
+  });
+
+  test('a tool record with no tool name or status keeps its empty fields as nulls', async () => {
+    const f = await fixture({ acp: { records: [{ v: 1, at: at(1), kind: 'tool', id: 't9' }] } });
+    expect(await f.harness.transcript.read(f.spec.ferret)).toMatchObject([
+      { role: 'tool', text: 'tool call', data: { tool: null, status: null, input: null } },
+    ]);
     await f.host.stop();
   });
 

@@ -1,5 +1,3 @@
-import { DSH_API_KEY_VARIABLE } from '../../contract/index.ts';
-
 /** Paths relative to one ferret's private home; the descriptor and the agent share these names. */
 export const DSH_HOME_ENV = {
   DSH_HOME: '.',
@@ -65,9 +63,6 @@ export const UNSET = [
   'CLAUDECODE',
   'CODEX_HOME',
 ] as const satisfies readonly string[];
-
-if ((UNSET as readonly string[]).includes(DSH_API_KEY_VARIABLE))
-  throw new Error('the login variable must not be unset');
 
 /** `env -u …` then the home and telemetry assignments, then the program: the launch shape the ACP runner allows. */
 export function isolatedCommand(home: string, program: readonly string[]): readonly string[] {
