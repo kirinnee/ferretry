@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import type { KernelPorts, SpawnOptions } from '@ferretry/kernel/contract';
 import { bunSpawn } from '../../../../core/kernel/host/adapters/process.ts';
 import { nodeFs } from '../../../../core/kernel/host/adapters/node-fs.ts';
+import type { HostFs } from '../../../../core/kernel/host/index.ts';
 import { rootsPortFor } from '../../../../core/kernel/host/roots.ts';
 import { DSH_NODE_HOST, DSH_NODE_VERSION, DSH_VERSION } from '../../contract/index.ts';
 import { CURRENT_PATH, installDsh, installedPaths } from '../../daemon/lib/install.ts';
@@ -178,7 +179,7 @@ function registry(behaviour: Behaviour = {}) {
 }
 
 /** The daemon's real roots and spawn over a fresh home, the host's environment hostile, and the nodejs.org archive served locally. */
-async function machine() {
+async function machine(wrap: (fs: HostFs) => HostFs = fs => fs) {
   const parent = await mkdtemp(join(tmpdir(), 'fy-dsh-install-'));
   parents.push(parent);
   const home = join(parent, 'home');
@@ -209,7 +210,7 @@ async function machine() {
   const spawnPort = bunSpawn(baseEnv, () => undefined, {}, { PATH: baseEnv.PATH });
   const programs: string[] = [];
   const roots = rootsPortFor(
-    nodeFs(() => crypto.randomUUID()),
+    wrap(nodeFs(() => crypto.randomUUID())),
     { home, plugin: 'dsh', worktrees: `${home}-w` },
     ['downloads', 'agent-homes'],
     () => undefined,
@@ -369,6 +370,47 @@ describe.skipIf(!ready)('the staged dsh install, with real tar, real npm ci and 
     // …and the previous install is exactly as it was, with nothing executed.
     expect(await markers()).toEqual([]);
     await expectPreviousInstallKept(m.downloads);
+  });
+
+  test('a directory sync that fails AFTER the pointer rename leaves the new install in use (review round 2, finding 1)', async () => {
+    const reg = registry();
+    await clearMarkers();
+    let downloads = '';
+    const eio = Object.assign(new Error('EIO: i/o error, fsync'), { code: 'EIO' });
+    type Folder = Awaited<ReturnType<HostFs['openDirectory']>>;
+    let failed = 0;
+    const failing = (folder: Folder): Folder => ({
+      ...folder,
+      openChild: async (...args) => {
+        const child = await folder.openChild(...args);
+        return { ...child, folder: failing(child.folder) };
+      },
+      sync: async () => {
+        // The folder sync that follows the pointer's rename: `current` already names a new folder.
+        const named = await readFile(join(downloads, CURRENT_PATH), 'utf8').catch(() => '');
+        if (named.startsWith('runtime-') && named !== 'runtime-aaaaaaaaaaaaaaaa\n') {
+          failed += 1;
+          throw eio;
+        }
+        await folder.sync();
+      },
+    });
+    const m = await machine(fs => ({ ...fs, openDirectory: async path => failing(await fs.openDirectory(path)) }));
+    downloads = m.downloads;
+    await previousInstall(m.downloads);
+    const done = await installDsh(m.kernel, () => fx.pin, reg.runtime);
+    reg.stop();
+    m.hostile.stop(true);
+    expect(failed).toBeGreaterThan(0);
+    // The pointer names the new folder and the runtime it names is there and resolves: the install is not reported lost.
+    const named = (await readFile(join(m.downloads, CURRENT_PATH), 'utf8')).trim();
+    expect(named).not.toBe('runtime-aaaaaaaaaaaaaaaa');
+    if (!done.installed) throw new Error(done.sentence);
+    expect(await installedPaths(m.kernel)).toEqual({ node: done.node, entry: done.entry });
+    expect(done.node).toBe(join(m.downloads, 'dsh', named, 'bin/node'));
+    expect(await exists(done.entry)).toBe(true);
+    // Neither folder was removed on a guess: the previous install is kept beside the new one.
+    expect(await exists(join(m.downloads, 'dsh/runtime-aaaaaaaaaaaaaaaa/bin/node'))).toBe(true);
   });
 
   test('no npm of the host is needed: with none on the path the pinned Node’s own npm still installs dsh', async () => {

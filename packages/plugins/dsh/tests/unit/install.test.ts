@@ -42,8 +42,13 @@ interface Script {
   entryVersion?: string;
   /** A resolve that answers no for a relative path matching this. */
   unplaceable?: RegExp;
-  /** A publish that throws for a path matching this (with this value). */
-  publishFails?: { match: RegExp; error: unknown };
+  /**
+   * A publish that throws for a path matching this (with this value). `written`: the root had already renamed the file into place
+   * when it threw (its folder sync failed); `unreadable`: that, and the pointer can no longer be read.
+   */
+  publishFails?: { match: RegExp; error: unknown; after?: 'written' | 'unreadable' };
+  /** Called (and awaited) at the start of every `list`, with its number (1 for the first). */
+  onList?: (call: number) => Promise<void> | void;
   /** A remove that throws. */
   removeFails?: boolean;
   /** A list that throws. */
@@ -72,6 +77,8 @@ function world(served: Uint8Array | (() => Response), script: Script = {}) {
   const removed: string[] = [];
   const published: string[] = [];
   const under = (prefix: string) => [...files.keys()].filter(path => path.startsWith(`${prefix}/`));
+  let listed = 0;
+  let unreadable: RegExp | undefined;
   const makeRoot = (name: string) => ({
     resolve: (relative: string) =>
       script.unplaceable?.test(relative) === true
@@ -80,23 +87,34 @@ function world(served: Uint8Array | (() => Response), script: Script = {}) {
     ensurePrivateDirectory: async () => undefined,
     makeDirectory: async (path: string) => void folders.add(path),
     publish: async (path: string, bytes: Uint8Array) => {
-      if (script.publishFails?.match.test(path) === true) throw script.publishFails.error;
+      if (script.publishFails?.match.test(path) === true) {
+        if (script.publishFails.after !== undefined) files.set(path, bytes);
+        if (script.publishFails.after === 'unreadable') unreadable = script.publishFails.match;
+        throw script.publishFails.error;
+      }
       files.set(path, bytes);
       published.push(path);
       return { outcome: 'published' as const };
     },
     readText: async (path: string) => {
+      if (unreadable?.test(path) === true) throw new Error('EIO');
       const found = files.get(path);
       if (found === undefined) throw new Error('ENOENT');
       return text(found);
     },
     lstat: async (path: string) =>
-      files.has(path)
-        ? { kind: 'file' as const }
-        : under(path).length > 0 || folders.has(path)
-          ? { kind: 'directory' as const }
-          : undefined,
+      unreadable?.test(path) === true
+        ? (() => {
+            throw new Error('EIO');
+          })()
+        : files.has(path)
+          ? { kind: 'file' as const }
+          : under(path).length > 0 || folders.has(path)
+            ? { kind: 'directory' as const }
+            : undefined,
     list: async (path: string) => {
+      listed += 1;
+      await script.onList?.(listed);
       if (script.listFails === true) throw new Error('EIO');
       return [...new Set(under(path).map(entry => entry.slice(path.length + 1).split('/')[0] as string))];
     },
@@ -109,7 +127,7 @@ function world(served: Uint8Array | (() => Response), script: Script = {}) {
     },
   });
   const downloads = makeRoot('downloads');
-  const stage = () => spawned.find(call => call.program === 'tar')?.args[3] as string | undefined;
+  const stage = () => spawned.find(call => call.args[0] === '-xzf')?.args[3] as string | undefined;
   const kernel = {
     fetch: {
       request: async (url: string) => {
@@ -134,6 +152,20 @@ function world(served: Uint8Array | (() => Response), script: Script = {}) {
       },
       runBytes: async (program: string, args: readonly string[]) => {
         spawned.push({ program, args, options: {} });
+        const quiet = { signal: null, stderr: new Uint8Array(), stdoutTruncated: false, stderrTruncated: false };
+        if (args[0] === '-tzf' || args[0] === '-tvzf') {
+          // The archive's own listing of the requested members: the program, and the npm folder with one file in it.
+          const top = args[2]?.split('/')[0] as string;
+          const entries: [string, string, number][] = [
+            ['-', `${top}/bin/node`, 100],
+            ['d', `${top}/lib/node_modules/npm/`, 0],
+            ['-', `${top}/lib/node_modules/npm/bin/npm-cli.js`, 10],
+          ];
+          const lines = entries.map(([kind, name, size]) =>
+            args[0] === '-tzf' ? name : `${kind}rwxr-xr-x user/group ${size} 2026-01-01 00:00 ${name}`,
+          );
+          return { exitCode: 0, stdout: new TextEncoder().encode(lines.map(line => `${line}\n`).join('')), ...quiet };
+        }
         const exitCode = script.tarExit ?? 0;
         if (exitCode === 0) {
           const dest = args[3] as string;
@@ -176,7 +208,12 @@ describe('installing the pinned Node and dsh as one staged unit', () => {
       entry: `${stage}/${ENTRY_IN_RUNTIME}`,
     });
     expect(w.requested).toEqual([pin.url]);
-    expect(w.spawned.find(call => call.program === 'tar')?.args).toEqual([
+    expect(w.spawned.filter(call => call.program === 'tar').map(call => call.args.slice(0, 2))).toEqual([
+      ['-tzf', '-'],
+      ['-tvzf', '-'],
+      ['-xzf', '-'],
+    ]);
+    expect(w.spawned.find(call => call.args[0] === '-xzf')?.args).toEqual([
       '-xzf',
       '-',
       '-C',
@@ -379,6 +416,197 @@ describe('installing the pinned Node and dsh as one staged unit', () => {
     // The test body is not the real archive: the production pin refuses it, before anything is unpacked.
     expect(w.requested).toEqual([nodeReleaseFor('Linux x86_64')?.url as string]);
     expect(w.spawned.some(call => call.program === 'tar')).toBe(false);
+  });
+});
+
+describe('a pointer publish that fails AFTER the rename (review round 2, finding 1)', () => {
+  const eio = Object.assign(new Error('EIO: i/o error, fsync'), { code: 'EIO' });
+  const at = (w: World) => w.stage() as string;
+
+  test('the pointer already names the new install: it is in use, no folder is removed, and installedPaths resolves', async () => {
+    const w = world(body, { publishFails: { match: /current$/u, error: eio, after: 'written' } });
+    const done = await install(w);
+    const stage = at(w);
+    expect(done).toEqual({
+      installed: true,
+      node: `${stage}/${NODE_IN_RUNTIME}`,
+      entry: `${stage}/${ENTRY_IN_RUNTIME}`,
+    });
+    // The new folder is the one the pointer names and it is intact; the previous one is kept too (a later install tidies it).
+    expect(text(w.files.get(`/downloads/${CURRENT_PATH}`))).toBe(`${stage.split('/').at(-1)}\n`);
+    expect(await installedPaths(w.kernel)).toEqual({
+      node: done.installed ? done.node : '',
+      entry: done.installed ? done.entry : '',
+    });
+    expect(text(w.files.get(OLD_NODE))).toBe('the good node');
+    expect(w.removed).not.toContain(stage);
+    expect(w.removed).not.toContain(OLD_NODE.replace(`/${NODE_IN_RUNTIME}`, ''));
+    // …and the next install sweeps the old folder and keeps the one in use.
+    const next = await install(world(body));
+    expect(next.installed).toBe(true);
+  });
+
+  test('a later install (the pointer names the new one) tidies up the folder the failed publish kept', async () => {
+    const script: Script = { publishFails: { match: /current$/u, error: eio, after: 'written' } };
+    const w = world(body, script);
+    const first = await install(w);
+    expect(first.installed).toBe(true);
+    expect([...w.files.keys()].filter(file => file.endsWith(`/${NODE_IN_RUNTIME}`))).toHaveLength(2);
+    script.publishFails = undefined;
+    const again = await install(w, synthetic);
+    expect(again.installed).toBe(true);
+    const folders = new Set(
+      [...w.files.keys()].map(path => path.split('/')[3]).filter(name => name?.startsWith('runtime-')),
+    );
+    expect(folders.size).toBe(1);
+  });
+
+  test('a pointer that cannot be read afterwards is a failure that removes NOTHING the pointer may name', async () => {
+    const w = world(body, { publishFails: { match: /current$/u, error: eio, after: 'unreadable' } });
+    const done = await install(w);
+    expect(done).toEqual({
+      installed: false,
+      sentence: `dsh ${DSH_VERSION} may have been installed, but Ferretry could not read which install is in use, so nothing was removed.`,
+    });
+    // Both the new folder and the previous one are still there; only the scratch folder is gone.
+    expect(w.files.has(`${at(w)}/${NODE_IN_RUNTIME}`)).toBe(true);
+    expect(w.files.has(OLD_NODE)).toBe(true);
+    expect([...w.files.keys()].some(path => path.includes('/work-'))).toBe(false);
+    expect(w.removed.filter(path => !path.includes('/work-'))).toEqual([]);
+  });
+
+  test('a publish that failed BEFORE the rename (the pointer still names the old install, or there is none) removes the new folder', async () => {
+    const before = world(body, { publishFails: { match: /current$/u, error: eio } });
+    expect(await install(before)).toEqual({ installed: false, sentence: eio.message });
+    expectUntouched(before);
+    const fresh = world(body, { existing: false, publishFails: { match: /current$/u, error: eio } });
+    expect(await install(fresh)).toEqual({ installed: false, sentence: eio.message });
+    expect([...fresh.files.keys()]).toEqual([]);
+  });
+
+  test('a pointer that cannot be read after a SUCCESSFUL publish removes nothing', async () => {
+    const w = world(body, { extraFolders: ['runtime-bbbbbbbbbbbbbbbb'] });
+    const original = w.kernel.roots.root('downloads').readText;
+    let published = false;
+    const root = w.kernel.roots.root('downloads') as unknown as {
+      publish: (...a: unknown[]) => Promise<unknown>;
+      readText: unknown;
+    };
+    const publish = root.publish.bind(root);
+    root.publish = async (path, ...rest) => {
+      const result = await publish(path, ...rest);
+      if (String(path).endsWith('/current')) published = true;
+      return result;
+    };
+    root.readText = async (path: string) => {
+      if (published && path.endsWith('/current')) throw new Error('EIO');
+      return await original(path as never, 64);
+    };
+    expect((await install(w)).installed).toBe(true);
+    // Nothing could be proven safe to remove, so the previous install and the leftover are still there.
+    expect(w.files.has(OLD_NODE)).toBe(true);
+    expect(w.files.has('/downloads/dsh/runtime-bbbbbbbbbbbbbbbb/file')).toBe(true);
+  });
+});
+
+describe('two installs on the same root (review round 2, finding 2)', () => {
+  const settle = async (promise: Promise<unknown>, ms: number) =>
+    await Promise.race([promise, new Promise(resolve => setTimeout(resolve, ms))]);
+
+  test('B publishes and sweeps while A is paused at its sweep: nothing of the one in use is removed, and both report honestly', async () => {
+    let release = () => {};
+    const gate = new Promise<void>(resolve => (release = resolve));
+    let reached = () => {};
+    const atSweep = new Promise<void>(resolve => (reached = resolve));
+    const w = world(body, {
+      onList: async call => {
+        if (call !== 1) return;
+        reached();
+        await gate;
+      },
+    });
+    const a = install(w);
+    await atSweep;
+    const b = install(w);
+    // Serialised, B cannot finish until A is released; unserialised, it finishes (publish and sweep) right now.
+    await settle(b, 100);
+    release();
+    const [first, second] = await Promise.all([a, b]);
+    expect(first.installed).toBe(true);
+    expect(second.installed).toBe(true);
+    // The pointer names a runtime that is really there, and it is the later install's.
+    const found = await installedPaths(w.kernel);
+    expect(found.node).toBeDefined();
+    expect(found.entry).toBeDefined();
+    expect(second.installed && found).toEqual({
+      node: second.installed ? second.node : '',
+      entry: second.installed ? second.entry : '',
+    });
+    // Exactly one runtime folder is left, and no scratch.
+    expect(new Set([...w.files.keys()].map(path => path.split('/')[3]).filter(name => name !== 'current')).size).toBe(
+      1,
+    );
+    expect([...w.files.keys()].some(path => path.includes('/work-'))).toBe(false);
+  });
+
+  test('the second install does not start until the first has finished, and a failure of the first does not wedge it', async () => {
+    const events: string[] = [];
+    const first = world(new TextEncoder().encode('not the release'), {});
+    const second = world(body);
+    // Same root key (/downloads/dsh) in both worlds: they take turns.
+    const originalFirst = first.kernel.fetch.request;
+    first.kernel.fetch.request = async (url: string) => {
+      events.push('first:start');
+      await new Promise(resolve => setTimeout(resolve, 30));
+      events.push('first:end');
+      return await originalFirst(url);
+    };
+    const originalSecond = second.kernel.fetch.request;
+    second.kernel.fetch.request = async (url: string) => {
+      events.push('second:start');
+      return await originalSecond(url);
+    };
+    const [a, b] = await Promise.all([install(first), install(second)]);
+    expect(a.installed).toBe(false);
+    expect(b.installed).toBe(true);
+    expect(events).toEqual(['first:start', 'first:end', 'second:start']);
+  });
+
+  test('an install that throws outright reaches only its own caller, and the next install still runs', async () => {
+    const broken = world(body);
+    const root = broken.kernel.roots.root;
+    let calls = 0;
+    broken.kernel.roots.root = (name: Parameters<typeof root>[0]) => {
+      calls += 1;
+      // The first call places the lock; the second is the install's own.
+      if (calls === 2) throw new Error('the root is gone');
+      return root(name);
+    };
+    const failed = install(broken);
+    const next = install(world(body));
+    await expect(failed).rejects.toThrow('the root is gone');
+    expect((await next).installed).toBe(true);
+  });
+
+  test('a sweep never removes the folder the pointer names, even when another process changed it after the listing', async () => {
+    const w = world(body, {
+      extraFolders: ['runtime-bbbbbbbbbbbbbbbb'],
+      onList: () => {
+        // Another publisher takes over while this one is about to sweep.
+        w.files.set('/downloads/dsh/runtime-bbbbbbbbbbbbbbbb/bin/node', new TextEncoder().encode('theirs'));
+        w.files.set(`/downloads/${CURRENT_PATH}`, new TextEncoder().encode('runtime-bbbbbbbbbbbbbbbb\n'));
+      },
+    });
+    expect((await install(w)).installed).toBe(true);
+    expect(text(w.files.get(`/downloads/${CURRENT_PATH}`))).toBe('runtime-bbbbbbbbbbbbbbbb\n');
+    expect(w.files.has('/downloads/dsh/runtime-bbbbbbbbbbbbbbbb/bin/node')).toBe(true);
+    expect(w.files.has('/downloads/dsh/runtime-bbbbbbbbbbbbbbbb/file')).toBe(true);
+  });
+
+  test('a root whose dsh folder cannot be placed still installs one at a time, and nothing is swept', async () => {
+    const w = world(body, { unplaceable: /^dsh$/u, extraFolders: ['runtime-bbbbbbbbbbbbbbbb'] });
+    expect((await install(w)).installed).toBe(true);
+    expect(w.files.has('/downloads/dsh/runtime-bbbbbbbbbbbbbbbb/file')).toBe(true);
   });
 });
 

@@ -1,4 +1,4 @@
-import { unpackPinnedArchive } from '@ferretry/core-ferrets/contract';
+import { unpackPinnedArchive, type UnpackLimits } from '@ferretry/core-ferrets/contract';
 import type { FencedPath, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
 import { seconds } from '@ferretry/std';
 import { DSH_NODE_VERSION, DSH_VERSION } from '../../contract/index.ts';
@@ -19,6 +19,12 @@ const SCRATCH = /^work-[0-9a-f]{16}$/u;
 export const NODE_IN_RUNTIME = 'bin/node';
 const NPM_IN_RUNTIME = 'lib/node_modules/npm/bin/npm-cli.js';
 export const ENTRY_IN_RUNTIME = 'app/node_modules/@deepseek-ai/dsh/lib/bin.js';
+
+/**
+ * What the Node archive may become on disk: the `node` program (about 120 MiB) and the `npm` tree (tens of MiB) are what is
+ * extracted. These caps sit well above that and far below anything that could fill a disk.
+ */
+const NODE_UNPACK_LIMITS: UnpackLimits = { totalBytes: 536_870_912, memberBytes: 402_653_184 };
 
 /** The pinned installs this plugin made, each only when its file is really there; `undefined` for one that is not. */
 export async function installedPaths(
@@ -54,6 +60,23 @@ function npmFailure(output: string): string {
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
 
+/** One install at a time per `downloads` root of this plugin, in this process: the key is the root's own `dsh` folder. */
+const queues = new Map<string, Promise<unknown>>();
+async function oneAtATime<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const run = (queues.get(key) ?? Promise.resolve()).then(work);
+  // What waits on this install is its outcome only: a failure here is reported to its own caller, never to the next in line.
+  const settled = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  queues.set(key, settled);
+  try {
+    return await run;
+  } finally {
+    if (queues.get(key) === settled) queues.delete(key);
+  }
+}
+
 /**
  * Installs the pinned Node and then dsh, as one staged unit:
  *
@@ -64,9 +87,13 @@ const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
  *    and `.npmrc` are never read. `npm ci` refuses any tarball whose sha512 differs from the lockfile, so no byte of dsh or of a
  *    dependency is run (or even unpacked) before it is verified.
  * 3. The unpacked tree is checked (the entry is there, the Node reports v24.23.x and the entry reports exactly the pinned dsh).
- * 4. Only then `dsh/current` is replaced, and every other install folder is removed.
+ * 4. Only then `dsh/current` is replaced, and every other install folder but the one it names is removed.
  *
- * Any failure removes the new folder and says why in one plain sentence; the previous install, if any, is never touched. Nothing
+ * Installs on the same root run one after another (stage, publish and sweep are one operation), so two overlapping requests can
+ * never sweep each other's live runtime. Any failure removes the new folder and says why in one plain sentence; the previous
+ * install, if any, is never touched. A failure of the pointer publish is judged by what the pointer NOW names (the root renames
+ * first and syncs the folder after, so the pointer may already be the new one): it never removes a folder the pointer names, and
+ * when it cannot tell it removes nothing. Nothing
  * here signs in to anything. npm's own fetch goes outside the kernel's network gate (a declared gap): its bytes are verified, its
  * destination is not gated.
  */
@@ -74,6 +101,18 @@ export async function installDsh(
   kernel: Pick<KernelPorts, 'fetch' | 'roots' | 'spawn'>,
   pick: (uname: string) => NodeRelease | undefined = nodeReleaseFor,
   runtime: DshRuntime = PRODUCTION_RUNTIME,
+): Promise<InstallOutcome> {
+  const base = kernel.roots.root('downloads').resolve(BASE);
+  return await oneAtATime(base.ok ? String(base.value) : BASE, () => installOnce(kernel, pick, runtime));
+}
+
+const why = (error: unknown): string =>
+  error instanceof Error ? error.message : `dsh ${DSH_VERSION} could not be installed.`;
+
+async function installOnce(
+  kernel: Pick<KernelPorts, 'fetch' | 'roots' | 'spawn'>,
+  pick: (uname: string) => NodeRelease | undefined,
+  runtime: DshRuntime,
 ): Promise<InstallOutcome> {
   const machine = await kernel.spawn
     .run('uname', ['-sm'], { sealed: true, timeout: seconds(5) })
@@ -125,6 +164,7 @@ export async function installDsh(
       members: nodeMembers(release),
       destination: stage,
       strip: 1,
+      limits: NODE_UNPACK_LIMITS,
     });
     if (!unpacked.installed) return await abandon(unpacked.sentence);
     for (const program of [node, npm])
@@ -197,22 +237,55 @@ export async function installDsh(
       return await abandon(
         `The installed dsh did not report ${DSH_VERSION} on Node ${DSH_NODE_VERSION}, so it was not used.`,
       );
+  } catch (error) {
+    return await abandon(why(error));
+  }
+  try {
     // THE publish: every earlier step wrote only into the new folder.
     await root.publish(current, bytes(`${folder}\n`), { mode: 0o600 });
   } catch (error) {
-    return await abandon(error instanceof Error ? error.message : `dsh ${DSH_VERSION} could not be installed.`);
+    // The root renames the pointer into place and only THEN syncs its folder, so a throw here may come after the new pointer is
+    // already the one in use. What the pointer says now decides; the folder it may name is never removed on a guess.
+    const now = await readPointer(root, current);
+    if (!now.known) {
+      await root.remove(work).catch(() => undefined);
+      return refused(
+        `dsh ${DSH_VERSION} may have been installed, but Ferretry could not read which install is in use, so nothing was removed.`,
+      );
+    }
+    if (now.name !== folder) return await abandon(why(error));
+    // The pointer names the new install, verified above: it is in use. Both folders stay; the next install tidies up.
+    await root.remove(work).catch(() => undefined);
+    return { installed: true, node, entry };
   }
-  await sweep(root, folder);
+  await sweep(root, current, folder);
   return { installed: true, node, entry };
 }
 
-/** Removes every install folder and scratch folder but `keep`. Best effort: a leftover only costs disk and is swept next time. */
-async function sweep(root: RootHandle, keep: string): Promise<void> {
+/** What `dsh/current` says: the folder name (or nothing, when there is no pointer), or that it could not be read at all. */
+type Pointer = { readonly known: true; readonly name: string | undefined } | { readonly known: false };
+async function readPointer(root: RootHandle, current: FencedPath): Promise<Pointer> {
+  try {
+    if ((await root.lstat(current)) === undefined) return { known: true, name: undefined };
+    return { known: true, name: (await root.readText(current, 64)).trim() };
+  } catch {
+    return { known: false };
+  }
+}
+
+/**
+ * Removes every install folder and scratch folder but `keep` AND the one the pointer names right now (read after the listing,
+ * so an install that took over meanwhile is never undone). A pointer that cannot be read removes nothing. Best effort: a
+ * leftover only costs disk and is swept next time.
+ */
+async function sweep(root: RootHandle, current: FencedPath, keep: string): Promise<void> {
   const base = root.resolve(BASE);
   if (!base.ok) return;
   const names = await root.list(base.value).catch(() => [] as readonly string[]);
+  const named = await readPointer(root, current);
+  if (!named.known) return;
   for (const name of names) {
-    if (name === keep || !(FOLDER.test(name) || SCRATCH.test(name))) continue;
+    if (name === keep || name === named.name || !(FOLDER.test(name) || SCRATCH.test(name))) continue;
     const old = root.resolve(`${BASE}/${name}`);
     if (old.ok) await root.remove(old.value).catch(() => undefined);
   }

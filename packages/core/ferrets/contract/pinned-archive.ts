@@ -150,16 +150,107 @@ export async function installPinnedArchive(
 
 /** Printing nothing is expected; a `tar` that talks this much is not unpacking what it was asked to. */
 const MAX_TREE_OUTPUT_BYTES = 65_536;
+/** One line per entry, twice: a release tree is thousands of entries, and a listing that overruns this is refused, never trusted. */
+const MAX_TREE_LISTING_BYTES = 16_777_216;
+
+/** What the caller allows an unpacked tree to become on disk. The bytes are the ones the archive's headers declare. */
+export interface UnpackLimits {
+  /** Every entry that will be extracted, added together. */
+  readonly totalBytes: number;
+  /** The largest single file. */
+  readonly memberBytes: number;
+}
+
+interface Listed {
+  readonly kind: string;
+  readonly name: string;
+  readonly size: number;
+}
+
+/**
+ * The size field of one `tar -tv` line, from either format: GNU prints `perm owner/group size date time name`, bsdtar prints
+ * `perm links owner group size month day time name`. A line that is neither is `undefined`.
+ */
+function listedSize(line: string): number | undefined {
+  const fields = line.split(/\s+/u);
+  const size = fields[1]?.includes('/') === true ? fields[2] : fields[4];
+  return size !== undefined && /^[0-9]+$/u.test(size) ? Number(size) : undefined;
+}
+
+/**
+ * The archive's own listing of the requested `members`, read from the VERIFIED bytes: the names (as `tar -t` prints them) and,
+ * from the verbose listing of the same archive, each entry's type and size. The two listings must agree line for line.
+ * `undefined` is any failure to read them: a failing or cut-off `tar`, listings that disagree, a size that cannot be read.
+ */
+async function listTree(
+  kernel: Pick<KernelPorts, 'spawn'>,
+  archive: Uint8Array,
+  members: readonly string[],
+): Promise<readonly Listed[] | undefined> {
+  const run = async (flags: string) =>
+    await kernel.spawn.runBytes('tar', [flags, '-', ...members], {
+      sealed: true,
+      stdin: archive,
+      timeout: seconds(120),
+      maxStdoutBytes: MAX_TREE_LISTING_BYTES,
+      killOnOutputLimit: true,
+    });
+  const [plain, verbose] = [await run('-tzf'), await run('-tvzf')];
+  if (plain.exitCode !== 0 || verbose.exitCode !== 0 || plain.stdoutTruncated || verbose.stdoutTruncated)
+    return undefined;
+  const lines = (output: Uint8Array) =>
+    new TextDecoder()
+      .decode(output)
+      .split('\n')
+      .filter(line => line !== '');
+  const [names, details] = [lines(plain.stdout), lines(verbose.stdout)];
+  if (names.length !== details.length) return undefined;
+  const listed: Listed[] = [];
+  for (const [at, name] of names.entries()) {
+    const line = details[at] as string;
+    const size = listedSize(line);
+    // The verbose line must be about THIS entry. A link's line ends in its target, and links are refused by their type anyway.
+    if (size === undefined || name === '' || !(/^[lh]/u.test(line) || line.endsWith(` ${name}`))) return undefined;
+    listed.push({ kind: line.slice(0, 1), name, size });
+  }
+  return listed;
+}
+
+/** Whether `name` is one of the `members` or lies under one, with no absolute start and no `..` anywhere. */
+const staysInside = (name: string, members: readonly string[]): boolean => {
+  const bare = name.endsWith('/') ? name.slice(0, -1) : name;
+  return (
+    !bare.startsWith('/') &&
+    !bare.split('/').includes('..') &&
+    members.some(member => bare === member || bare.startsWith(`${member}/`))
+  );
+};
+
+/** Only regular files and folders, only inside the members, and within the caller's caps. */
+function allowed(listed: readonly Listed[], members: readonly string[], limits: UnpackLimits): boolean {
+  let total = 0;
+  for (const entry of listed) {
+    if ((entry.kind !== '-' && entry.kind !== 'd') || !staysInside(entry.name, members)) return false;
+    if (entry.size > limits.memberBytes) return false;
+    total += entry.size;
+  }
+  return total <= limits.totalBytes;
+}
 
 /**
  * The same verified download, unpacked as a TREE: the named `members` (each a file or a folder with everything under it) are
  * written under `destination`, an existing folder in the plugin's own `downloads` root, with the first `strip` path
  * components removed (a release archive's single top folder). It exists for a runtime that is more than one program (Node and
- * the `npm` it ships), where {@link installPinnedArchive}'s one regular file is not enough. The size and SHA-256 are checked
- * before `tar` is started and `tar` reads those VERIFIED bytes on its stdin, so nothing unverified is ever written. A member the
- * archive does not hold, or any other `tar` failure, is one plain sentence. Unlike the single-file install this writes straight
- * into `destination` and is not atomic: the caller gives it a folder nothing else uses yet and publishes that folder as a unit
- * only once everything has been checked.
+ * the `npm` it ships), where {@link installPinnedArchive}'s one regular file is not enough.
+ *
+ * It keeps the single-file install's contract: the size and SHA-256 are checked before `tar` is started and `tar` reads those
+ * VERIFIED bytes on its stdin. Before a byte is extracted the archive is LISTED (`tar -t`, then `tar -tv`, over the same
+ * bytes) and every entry the members select must be a regular file or a folder, named inside a member (no absolute name, no
+ * `..` component, no other name), with no file over `limits.memberBytes` and all of them together within
+ * `limits.totalBytes`. A symlink, hard link, device, fifo or any other kind, or one entry over a limit, refuses the whole archive
+ * and nothing is written. Only then is it extracted, with the same members. A member the archive does not hold, or any other
+ * `tar` failure, is one plain sentence. Unlike the single-file install this writes straight into `destination` and is not atomic:
+ * the caller gives it a folder nothing else uses yet and publishes that folder as a unit only once everything has been checked.
  */
 export async function unpackPinnedArchive(
   kernel: Pick<KernelPorts, 'fetch' | 'spawn'>,
@@ -168,12 +259,16 @@ export async function unpackPinnedArchive(
     readonly pin: PinnedArchive;
     readonly members: readonly string[];
     readonly destination: FencedPath;
+    readonly limits: UnpackLimits;
     readonly strip?: number;
   },
 ): Promise<PinnedArchiveOutcome> {
   const { label } = options;
+  const refused = { installed: false, sentence: `The ${label} release could not be unpacked.` } as const;
   try {
     const archive = await downloadVerified(kernel, label, options.pin);
+    const listed = await listTree(kernel, archive, options.members);
+    if (listed === undefined || !allowed(listed, options.members, options.limits)) return refused;
     const unpacked = await kernel.spawn.runBytes(
       'tar',
       [
@@ -193,9 +288,7 @@ export async function unpackPinnedArchive(
         killOnOutputLimit: true,
       },
     );
-    return unpacked.exitCode === 0 && !unpacked.stdoutTruncated
-      ? { installed: true }
-      : { installed: false, sentence: `The ${label} release could not be unpacked.` };
+    return unpacked.exitCode === 0 && !unpacked.stdoutTruncated ? { installed: true } : refused;
   } catch (error) {
     return { installed: false, sentence: error instanceof Error ? error.message : `${label} could not be installed.` };
   }
