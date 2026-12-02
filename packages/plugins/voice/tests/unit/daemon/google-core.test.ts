@@ -134,6 +134,32 @@ describe('the worker over a fake C port', () => {
     expect(ask({ kind: 'finish' })).toMatchObject({ text: '' });
   });
 
+  test('a flush that fails keeps nothing of that turn for the next one', () => {
+    const { port, ask } = core();
+    ask({ kind: 'load', lib: '/lib', model: '/model' });
+    port.answers = [[seg('Private words alpha', true)]];
+    ask({ kind: 'push', samples: new Float32Array(100) });
+    port.fail.finish = 'the flush failed';
+    expect(() => ask({ kind: 'finish' })).toThrow('the flush failed');
+    delete port.fail.finish;
+    port.answers = [[seg('Fresh words bravo')]];
+    ask({ kind: 'push', samples: new Float32Array(100) });
+    expect(ask({ kind: 'finish' })).toMatchObject({ text: 'Fresh words bravo' });
+  });
+
+  test('a reset that fails still forgets the words', () => {
+    const { port, ask } = core();
+    ask({ kind: 'load', lib: '/lib', model: '/model' });
+    port.answers = [[seg('Private words alpha', true)]];
+    ask({ kind: 'push', samples: new Float32Array(100) });
+    port.fail.finish = 'the flush failed';
+    expect(() => ask({ kind: 'reset' })).toThrow('the flush failed');
+    delete port.fail.finish;
+    port.answers = [[seg('Fresh words bravo')]];
+    ask({ kind: 'push', samples: new Float32Array(100) });
+    expect(ask({ kind: 'finish' })).toMatchObject({ text: 'Fresh words bravo' });
+  });
+
   test('release closes the transcriber; a push after it says the models are not loaded', () => {
     const { ask, port } = core();
     ask({ kind: 'load', lib: 'l', model: 'm' });

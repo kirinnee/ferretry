@@ -76,15 +76,20 @@ export function createGoogleCore(opener: GoogleOpener): { answer(request: Google
         case 'finish': {
           const open = loaded();
           // A turn with no audio has nothing to flush: the transcriber is not asked to finish a stream it never began.
-          if (fed > 0) transcript.take(timed(() => open.port.finish(open.handle)));
-          const text = transcript.text;
-          const spent = decodeMs;
-          restart();
-          return { id, ok: true, kind: 'finish', text, decodeMs: spent };
+          // Whether or not the flush worked, none of this turn's words stay for the next one (the daemon ends a host whose flush failed).
+          try {
+            if (fed > 0) transcript.take(timed(() => open.port.finish(open.handle)));
+            return { id, ok: true, kind: 'finish', text: transcript.text, decodeMs };
+          } finally {
+            restart();
+          }
         }
         case 'reset': {
-          if (fed > 0 && port !== undefined && handle !== undefined) port.finish(handle);
-          restart();
+          try {
+            if (fed > 0 && port !== undefined && handle !== undefined) port.finish(handle);
+          } finally {
+            restart();
+          }
           return { id, ok: true, kind: 'reset' };
         }
         case 'release': {

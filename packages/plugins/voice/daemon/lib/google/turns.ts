@@ -107,6 +107,10 @@ class GoogleTurn implements VoiceTurn {
         decodeMs: reply.decodeMs,
         realTimeFactor: heard === 0 ? 0 : reply.decodeMs / 1000 / heard,
       };
+    } catch (error) {
+      // A flush that failed leaves the transcriber holding this chat's words: that host is ended, never leased to the next chat.
+      if (!this.over) this.abandon();
+      throw error;
     } finally {
       this.close();
     }
@@ -114,10 +118,20 @@ class GoogleTurn implements VoiceTurn {
 
   cancel(): void {
     if (this.over) return;
-    const stuck = this.flying > 0;
-    this.close();
-    if (stuck) this.abandon();
-    else void this.thread.call({ kind: 'reset' }).catch(() => undefined);
+    if (this.flying > 0) {
+      this.close();
+      this.abandon();
+      return;
+    }
+    // The line stays held until the flush has answered, and a flush that fails ends the host: its words never reach the next chat.
+    this.over = true;
+    this.thread.call({ kind: 'reset' }).then(
+      () => this.release(),
+      () => {
+        this.abandon();
+        this.release();
+      },
+    );
   }
 
   private close(): void {

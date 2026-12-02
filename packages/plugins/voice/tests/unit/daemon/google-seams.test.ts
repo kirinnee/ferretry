@@ -62,6 +62,14 @@ describe('joining the slices Google settles', () => {
     expect(joinSlice('hello', '')).toBe('hello');
   });
 
+  test('distinct numbers that are a digit apart are two numbers, not one heard twice', () => {
+    expect(joinSlices(['Open port 100001.', '100002 must stay closed.'])).toBe(
+      'Open port 100001. 100002 must stay closed.',
+    );
+    expect(joinSlice('call 5550101', '5550102 now')).toBe('call 5550101 5550102 now');
+    expect(joinSlice('port 8080', '8080 is open')).toBe('port 8080 is open'); // the same number across a seam is the repeat it looks like
+  });
+
   test('a new slice that is only the repeat adds nothing', () => {
     expect(joinSlice('the sea unbroken', 'unbroken')).toBe('the sea unbroken');
   });
@@ -74,6 +82,11 @@ describe('the words guessed after the person stopped', () => {
       'to work out in a more or less elaborate system.',
     );
     expect(trimGuess('was a temporary exhibit, and')).toBe('was a temporary exhibit.');
+  });
+
+  test('words the person said and the model closed with a full stop are theirs, never a guess', () => {
+    expect(trimGuess('My answer is, no.')).toBe('My answer is, no.');
+    expect(trimGuess('Is it open, and?')).toBe('Is it open, and?');
   });
 
   test('anything else is left as it was', () => {

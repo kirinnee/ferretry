@@ -37,6 +37,7 @@ import {
   entrySendId,
   snapshotBytes,
 } from '../../../contract/index.ts';
+import { TurnUnavailable } from '../google/turns.ts';
 import { wasStopped } from '../native/stopped.ts';
 import { splitForSpeech } from '../reply/chunks.ts';
 import { createSaid } from './said.ts';
@@ -860,6 +861,8 @@ export class VoiceStream implements SocketHandler {
 
   private codeOf(error: unknown): string {
     if (error instanceof StreamTimeout) return 'engine_timeout';
+    // Another chat held the one transcriber for the whole wait: this turn is lost, the healthy engine and this stream are not.
+    if (error instanceof TurnUnavailable) return 'engine_behind';
     // A speech host that stopped (a crash, a deadline) loses THIS turn; the engine starts a new one, and after three in a row falls back.
     if (wasStopped(error)) return 'engine_stopped';
     if (error instanceof VoiceEngineError) {

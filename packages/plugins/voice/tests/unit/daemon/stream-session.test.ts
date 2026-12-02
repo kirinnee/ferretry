@@ -13,6 +13,7 @@ import {
 } from '../../../contract/index.ts';
 import { VoiceEngineError } from '../../../contract/index.ts';
 import { turnsOver } from '../../support/daemon/turns.ts';
+import { TurnUnavailable } from '../../../daemon/lib/google/turns.ts';
 import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
 import { ENTRY_LEASE_MS } from '../../../contract/index.ts';
@@ -1183,5 +1184,55 @@ describe('the voice stream: interim decodes are best-effort on a busy machine (e
     await r.talk(12_000);
     expect(r.snapshot().last).toMatchObject({ outcome: 'failed', code: 'engine_timeout' });
     expect(r.sent).toEqual([]);
+  });
+});
+
+describe('the voice stream: a stream that could not be opened', () => {
+  test('a stop while the stream is being opened loses that turn only, and giving the turn up does not trip over the failed open', async () => {
+    let fails = 1;
+    const live = streamingEngine();
+    const r = await rig({
+      engine: {
+        openTurn: async () => {
+          if (fails-- > 0) throw new ChildStopped('The speech engine stopped: it crashed (SIGSEGV).');
+          return await live.engine.openTurn();
+        },
+      },
+    });
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    expect(r.snapshots().some(item => item.last?.code === 'engine_stopped')).toBe(true);
+    expect(r.closes).toEqual([]);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    expect(r.sent.length).toBeGreaterThanOrEqual(1); // the lost turn is not sent, a later one is
+  });
+});
+
+describe('the voice stream: another chat holds the one transcriber', () => {
+  test('a turn that waited out the lease is lost alone: the stream stays open and the next turn is served', async () => {
+    let waits = 1;
+    const live = streamingEngine();
+    const r = await rig({
+      engine: {
+        openTurn: async () => {
+          if (waits-- > 0) throw new TurnUnavailable('Another voice chat is still being turned into words.');
+          return await live.engine.openTurn();
+        },
+      },
+    });
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    expect(r.snapshots().some(item => item.last?.code === 'engine_behind')).toBe(true);
+    expect(r.closes).toEqual([]);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    expect(r.sent.length).toBeGreaterThanOrEqual(1);
   });
 });

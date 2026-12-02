@@ -135,3 +135,62 @@ describe('the turns of one Google transcriber', () => {
     expect(thread.calls).toEqual(['finish']);
   });
 });
+
+describe('a host whose flush failed is never leased to the next chat', () => {
+  test('a finish that throws ends the host (once) and still frees the line', async () => {
+    const thread = new FakeThread();
+    thread.call = async () => {
+      throw new Error('the flush failed');
+    };
+    let abandoned = 0;
+    const turns = new GoogleTurns(thread, clock(), () => {
+      abandoned += 1;
+    });
+    const turn = await turns.open();
+    await expect(turn.finish()).rejects.toThrow('the flush failed');
+    expect(abandoned).toBe(1);
+    turn.cancel();
+    expect(abandoned).toBe(1);
+    (await turns.open()).cancel();
+  });
+
+  test('a cancel whose reset fails ends the host, and the next chat waits for the reset to have answered', async () => {
+    const thread = new FakeThread();
+    let fail: (error: Error) => void = () => undefined;
+    thread.call = async request => {
+      if (request.kind !== 'reset') return { id: 1, ok: true as const, kind: 'push' as const, words: 'x' };
+      return await new Promise<never>((_resolve, reject) => {
+        fail = reject;
+      });
+    };
+    let abandoned = 0;
+    const turns = new GoogleTurns(thread, clock(), () => {
+      abandoned += 1;
+    });
+    const first = await turns.open();
+    await first.push(audio(0.2));
+    first.cancel();
+    let opened = false;
+    const second = turns.open().then(turn => {
+      opened = true;
+      return turn;
+    });
+    await Bun.sleep(5);
+    expect(opened).toBe(false); // the transcriber is still being flushed
+    fail(new Error('the reset failed'));
+    await second;
+    expect(abandoned).toBe(1);
+  });
+});
+
+describe('a host that answers the wrong thing', () => {
+  test('a finish answered with another kind of reply is a failed turn, said in words, and frees the line', async () => {
+    const thread = new FakeThread();
+    thread.call = async () => ({ id: 1, ok: true as const, kind: 'push' as const, words: 'hello' });
+    const turns = new GoogleTurns(thread, clock(), () => undefined);
+    const turn = await turns.open();
+    await expect(turn.finish()).rejects.toThrow('answered something else');
+    const next = await turns.open(); // the failed turn did not keep the transcriber
+    next.cancel();
+  });
+});

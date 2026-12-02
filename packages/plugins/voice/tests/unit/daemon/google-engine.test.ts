@@ -98,6 +98,8 @@ interface Script {
   loadFails?: string;
   /** Called by every google call; may throw to be a child that stopped. */
   onCall?: (request: GoogleCall) => void;
+  /** A load waits for this before it answers: a library that is slow to start. */
+  loadGate?: Promise<void>;
 }
 
 class FakeGoogle implements GoogleThread {
@@ -116,6 +118,7 @@ class FakeGoogle implements GoogleThread {
         if (this.script.probeFails !== undefined) throw new Error(this.script.probeFails);
         return { id: 1, ok: true as const, kind: 'probe' as const };
       case 'load':
+        await this.script.loadGate;
         if (this.script.loadFails !== undefined)
           throw new Error(`The speech engine could not load: ${this.script.loadFails}`);
         return { id: 1, ok: true as const, kind: 'load' as const, loadMs: 700, memoryMb: 1400 };
@@ -174,6 +177,8 @@ function rig(
     tamper?: string;
     files?: Files;
     withTarget?: boolean;
+    noStart?: boolean;
+    spawnFails?: boolean;
   } = {},
 ) {
   const files = options.files ?? new Files();
@@ -205,11 +210,16 @@ function rig(
       voices.push(voice);
       return voice;
     },
-    startGoogle: () => {
-      const host = new FakeGoogle(googleCalls, options.script ?? {});
-      hosts.push(host);
-      return host;
-    },
+    ...(options.noStart === true
+      ? {}
+      : {
+          startGoogle: () => {
+            if (options.spawnFails === true) throw new Error('spawn failed: too many open files');
+            const host = new FakeGoogle(googleCalls, options.script ?? {});
+            hosts.push(host);
+            return host;
+          },
+        }),
     availableMemory: () => undefined,
     log: { info: m => void logged.push(m), warn: m => void logged.push(m) },
     catalog: SPEECH,
@@ -503,5 +513,166 @@ describe("today's engines, when they run: a turn is the take decoded at its end"
     const turn = await engine.openTurn();
     await turn.push(new Float32Array(20_000));
     expect(await turn.finish()).toMatchObject({ text: 'built in words' });
+  });
+});
+
+describe('what the engine says and does at the edges', () => {
+  test("a machine on today's engine that could run Google's is offered it, with what it would fetch", async () => {
+    const files = new Files();
+    await install(rig({ files, google: 'none' }).engine);
+    const { engine } = rig({ files });
+    const view = await engine.view();
+    expect(view.runtime).toMatchObject({ kind: 'wasm' });
+    expect(view.runtime?.upgradeBytes).toBeGreaterThan(MODEL.bytes);
+  });
+
+  test('after the child stopped, the sentence says so and that it starts again at the next use', async () => {
+    const { engine, hosts } = rig();
+    await install(engine);
+    const turn = await engine.openTurn();
+    (hosts.at(-1) as FakeGoogle).crash('it crashed (SIGSEGV)');
+    await turn.push(new Float32Array(10)).catch(() => undefined);
+    const view = await engine.view();
+    expect(view.runtime?.kind).toBe('google');
+    expect(view.runtime?.sentence).toContain('stopped on Studio Mac: it crashed (SIGSEGV)');
+    expect(view.runtime?.sentence).toContain('starts again the next time');
+  });
+
+  test('a library saved at its size but changed since is not even probed: it is deleted and Install says it is not the pinned file', async () => {
+    const files = new Files();
+    files.held.set(
+      GOOGLE_LIB_ROLE,
+      LIB.map(byte => byte ^ 1),
+    );
+    const { engine, hosts } = rig({ files });
+    const view = await install(engine);
+    expect(view.state).toBe('failed');
+    expect(view.failure?.code).toBe('hash_mismatch');
+    expect(files.has(GOOGLE_LIB_ROLE)).toBe(false);
+    expect(hosts).toHaveLength(0); // nothing that is not the pinned file is ever loaded
+  });
+
+  test("a turn on today's engine that is given up while it decodes ends that engine's thread, and the next use starts a new one", async () => {
+    const { engine, voices } = rig({ google: 'none' });
+    await install(engine);
+    const turn = await engine.openTurn();
+    const voice = voices.at(-1) as FakeVoice;
+    (voice as { call: unknown }).call = async () => await new Promise(() => undefined);
+    const finishing = turn.finish();
+    finishing.catch(() => undefined);
+    await Promise.resolve();
+    turn.cancel();
+    await Bun.sleep(5);
+    expect(voice.terminated).toBe(true);
+  });
+
+  test('Google files that are saved on a build that cannot start the child are not loaded: speech is not installed', async () => {
+    const files = new Files();
+    await install(rig({ files }).engine);
+    const { engine } = rig({ files, noStart: true });
+    await expect(engine.openTurn()).rejects.toMatchObject({ code: 'not_ready' });
+  });
+
+  test('an engine unloaded while its library is still starting answers "not ready" and keeps nothing of that start', async () => {
+    let release: () => void = () => undefined;
+    const script: Script = {};
+    const { engine, hosts } = rig({ script });
+    await install(engine);
+    await engine.unload();
+    script.loadGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const pending = engine.openTurn();
+    pending.catch(() => undefined);
+    await Bun.sleep(10);
+    await engine.unload(); // the person removed it, or it was idle
+    release();
+    await expect(pending).rejects.toMatchObject({ code: 'not_ready' });
+    expect((await engine.view()).loaded).toBe(false);
+    expect(hosts.at(-1)?.terminated).toBe(true);
+  });
+});
+
+describe('six faults of the first review, each stays inside its own turn, engine or install', () => {
+  test('a flush that fails ends the child: the next chat is served by a new one and never hears the first chat', async () => {
+    let failFinish = false;
+    const { engine, hosts } = rig({
+      script: {
+        onCall: request => {
+          if (request.kind === 'finish' && failFinish) {
+            failFinish = false;
+            throw new Error('the flush failed');
+          }
+        },
+      },
+    });
+    await install(engine);
+    failFinish = true;
+    const first = await engine.openTurn();
+    await first.push(new Float32Array(1_600));
+    await expect(first.finish()).rejects.toThrow('the flush failed');
+    expect(hosts.at(-1)?.terminated).toBe(true);
+    const host = hosts.at(-1);
+    const second = await engine.openTurn();
+    expect(hosts.at(-1)).not.toBe(host);
+    expect(await second.finish()).toMatchObject({ text: 'hello there' });
+  });
+
+  test('a Google-only install given up after three stops is failed with its reason, and Install fetches the built-in engine instead of Google again', async () => {
+    const { engine, hosts, requested } = rig();
+    await install(engine);
+    for (let stop = 0; stop < 3; stop += 1) {
+      const turn = await engine.openTurn().catch(() => undefined);
+      (hosts.at(-1) as FakeGoogle).crash('it crashed (SIGSEGV)');
+      await turn?.push(new Float32Array(10)).catch(() => undefined);
+    }
+    const stranded = VoiceEngineViewSchema.parse(await engine.view());
+    expect(stranded.state).toBe('failed');
+    expect(stranded.failure?.sentence).toContain('it stopped 3 times in a row');
+    expect(stranded.failure?.sentence).toContain('Install again');
+    const started = hosts.length;
+    const view = await install(engine);
+    expect(view.state).toBe('ready');
+    expect(view.runtime).toMatchObject({ kind: 'wasm' });
+    expect(view.runtime?.sentence).toContain('it stopped 3 times in a row');
+    expect(hosts).toHaveLength(started); // Google was not started again
+    expect(requested.some(url => url.includes('encoder'))).toBe(true);
+    expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
+  });
+
+  test("a later Install, with today's engine carrying speech, is the remedy that tries Google again", async () => {
+    const { engine, hosts } = rig();
+    await install(engine);
+    for (let stop = 0; stop < 3; stop += 1) {
+      const turn = await engine.openTurn().catch(() => undefined);
+      (hosts.at(-1) as FakeGoogle).crash('it crashed (SIGSEGV)');
+      await turn?.push(new Float32Array(10)).catch(() => undefined);
+    }
+    await install(engine);
+    expect((await install(engine)).runtime?.kind).toBe('google');
+  });
+
+  test('a wheel that is not the pinned one, offered to a machine that already speaks, leaves that engine ready and says what happened', async () => {
+    const files = new Files();
+    await install(rig({ files, google: 'none' }).engine);
+    const { engine } = rig({ files, tamper: 'mediapipe.whl' });
+    const view = await install(engine);
+    expect(view.state).toBe('ready');
+    expect(view.failure).toBeUndefined();
+    expect(view.runtime).toMatchObject({ kind: 'wasm' });
+    expect(view.runtime?.sentence).toContain('is not the file this version expects');
+    expect(files.has(GOOGLE_LIB_ROLE)).toBe(false);
+    expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
+  });
+
+  test('a child that cannot even be started does not leave the voice-detection worker behind', async () => {
+    const files = new Files();
+    await install(rig({ files, google: 'none' }).engine);
+    await install(rig({ files }).engine);
+    const { engine, voices, hosts } = rig({ files, spawnFails: true });
+    expect((await engine.detectSpeech(new Float32Array(16_000))).length).toBe(1); // today's engine carries on
+    expect(hosts).toHaveLength(0);
+    expect(voices[0]?.terminated).toBe(true); // the one started for Google's attempt
+    expect((await engine.view()).runtime?.sentence).toContain('spawn failed');
   });
 });

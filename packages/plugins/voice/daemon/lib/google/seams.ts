@@ -50,6 +50,8 @@ function same(a: string, b: string): boolean {
   const y = key(b);
   if (x === '' || y === '') return false;
   if (x === y) return true;
+  // A number is never "the same" as a nearby number: 100001 and 100002 are two ports, not one word heard twice.
+  if (/\p{N}/u.test(x) || /\p{N}/u.test(y)) return false;
   const longest = Math.max(x.length, y.length);
   return longest >= 6 && distance(x, y, 2) <= (longest >= 9 ? 2 : 1);
 }
@@ -98,6 +100,8 @@ export function joinSlice(text: string, next: string): string {
 export function trimGuess(text: string): string {
   const match = /^(.*\S),\s+((?:\S+\s+)?\S+)\s*$/su.exec(text);
   if (match === null) return text;
+  // A guess is never closed: the model leaves it hanging. Words the person said and the model punctuated (`My answer is, no.`) stay.
+  if (/[.!?…]["')\]]*$/u.test((match[2] ?? '').trimEnd())) return text;
   const guess = wordsOf(match[2] ?? '');
   if (guess.length === 0 || guess.length > 2 || !guess.every(word => DANGLING.has(key(word)))) return text;
   return `${match[1] ?? ''}.`;
