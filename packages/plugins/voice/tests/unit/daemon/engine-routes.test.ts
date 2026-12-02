@@ -8,6 +8,7 @@ import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { ENGINE_HOSTS, VoiceEngineViewSchema } from '../../../contract/index.ts';
 import voice from '../../../daemon/index.ts';
 import { ENGINE_FILES } from '../../../daemon/lib/engine/catalog.ts';
+import { GOOGLE_MODEL, googleTargetFor } from '../../../daemon/lib/google/catalog.ts';
 import { nativeTargetFor } from '../../../daemon/lib/native/catalog.ts';
 import manifest from '../../../manifest.ts';
 
@@ -42,7 +43,7 @@ describe('the machine speech engine routes', () => {
   test('the hosts Install may reach are declared, and no file is fetched from anywhere else', () => {
     const declared = manifest.permissions?.network ?? [];
     for (const entry of ENGINE_HOSTS) expect(declared).toContain(entry);
-    expect(manifest.workers).toEqual(['speech', 'reply', 'speech-host']);
+    expect(manifest.workers).toEqual(['speech', 'reply', 'speech-host', 'google']);
     expect(
       ENGINE_FILES.every(file => ['huggingface.co', 'cdn.jsdelivr.net'].includes(new URL(file.url).hostname)),
     ).toBe(true);
@@ -53,17 +54,29 @@ describe('the machine speech engine routes', () => {
     expect(response.status).toBe(200);
     const view = VoiceEngineViewSchema.parse(response.json());
     expect(view).toMatchObject({ state: 'not_installed', doneBytes: 0, loaded: false });
-    // What Install downloads on THIS machine: the native engine's library beside the models where there is one (the
-    // WebAssembly runtime is then not fetched), the whole WebAssembly set where there is not.
+    // What Install downloads on THIS machine: Google's engine (its library and model, and the two small voice-detection files)
+    // where there is a build of it; else the native engine's library beside the models; else the whole WebAssembly set.
+    const google = googleTargetFor(process.platform, process.arch);
     const target = nativeTargetFor(process.platform, process.arch);
     const wasm = ENGINE_FILES.reduce((total, file) => total + file.bytes, 0);
+    const small = ENGINE_FILES.filter(file => ['vad', 'ort-wasm'].includes(file.role)).reduce(
+      (sum, file) => sum + file.bytes,
+      0,
+    );
     expect(view.sizeBytes).toBe(
-      target === undefined
-        ? wasm
-        : ENGINE_FILES.filter(file => file.role !== 'sherpa-wasm').reduce((total, file) => total + file.bytes, 0) +
+      google !== undefined
+        ? google.library.bytes + GOOGLE_MODEL.bytes + small
+        : target === undefined
+          ? wasm
+          : ENGINE_FILES.filter(file => file.role !== 'sherpa-wasm').reduce((total, file) => total + file.bytes, 0) +
             target.files.reduce((total, file) => total + file.bytes, 0),
     );
     expect(view.sizeBytes).toBeGreaterThan(680_000_000);
+    expect(view.label).toBe(
+      google === undefined
+        ? 'Parakeet TDT 0.6B v3 (int8) with Silero voice detection'
+        : "Parakeet TDT 0.6B v3 on Google's speech engine, with Silero voice detection",
+    );
   });
 
   test('Install answers 202 at once and a failed download is read back as failed, with a sentence', async () => {
@@ -154,7 +167,9 @@ describe('Install checks the disk through the host', () => {
     const view = await installed(900_000_000);
     expect(view.state).toBe('failed');
     expect(view.failure?.code).toBe('no_disk');
-    expect(view.failure?.sentence).toContain('1.7 GB free');
+    expect(view.failure?.sentence).toMatch(
+      /needs 1\.\d GB free \(\d+ MB to download plus 1\.0 GB to spare\) and this machine has 900 MB free/u,
+    );
     expect(view.failure?.sentence).toContain('has 900 MB free');
   });
 

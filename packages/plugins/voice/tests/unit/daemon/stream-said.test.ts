@@ -1,3 +1,4 @@
+import { turnsOver } from '../../support/daemon/turns.ts';
 import { describe, expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
@@ -65,7 +66,11 @@ async function rig(options: { heard?: string; refuse?: number; crash?: string; h
   const stream = new VoiceStream({
     engine: {
       detectSpeech: async samples => fakeSpans(samples),
-      transcribe: async () => ({ text: options.heard ?? 'please check the build', decodeMs: 10, realTimeFactor: 0.1 }),
+      openTurn: turnsOver(async () => ({
+        text: options.heard ?? 'please check the build',
+        decodeMs: 10,
+        realTimeFactor: 0.1,
+      })),
     },
     reply: {
       view: async () => ({ state: 'ready' }) as never,

@@ -39,6 +39,13 @@ export type SpeechRequest =
       readonly paths: SpeechPaths;
       readonly files: Readonly<Record<NativeLoadRole, ArrayBuffer>>;
     }
+  /** Loads voice detection alone (Silero): Google's engine decodes in a child of its own and only needs the pause found here. */
+  | {
+      readonly id: number;
+      readonly kind: 'load';
+      readonly engine: 'vad';
+      readonly files: Readonly<Record<NativeLoadRole, ArrayBuffer>>;
+    }
   /** Loads the native addon alone, to learn whether this machine can run it, before the models are downloaded. */
   | { readonly id: number; readonly kind: 'probe'; readonly addon: string }
   /**

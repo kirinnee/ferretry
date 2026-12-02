@@ -26,14 +26,17 @@ export type VoiceEngineFailureCode = z.infer<typeof VoiceEngineFailureCodeSchema
 
 /**
  * WHICH ENGINE RUNS THE FILES, in words a person reads (owner decision O2: WebAssembly first, native when measured too
- * slow; the measurement is in `docs/design/voice-modes.md`). `native` is sherpa-onnx's own compiled library, fetched at Install like
- * the models; `wasm` is the slower built-in engine, kept as the fallback for a machine with no native build or whose
- * native library would not start. Never anything spoken or heard: a kind, a thread count and one fixed sentence.
+ * slow; the measurement is in `docs/design/voice-modes.md`). `google` is Google's AudioTranscriber (`libmediapipe`) on its Parakeet
+ * model, streaming, fetched at Install; `native` is sherpa-onnx's own compiled library and `wasm` the slower built-in engine,
+ * the fallbacks for a machine that cannot run Google's. Never anything spoken or heard: a kind, a thread count and one fixed sentence.
  */
 export const VoiceRuntimeSchema = z.strictObject({
-  kind: z.enum(['native', 'wasm']),
-  /** The threads the engine decodes with (1 for the built-in engine, which has no more to give). */
-  threads: z.number().int().positive(),
+  kind: z.enum(['google', 'native', 'wasm']),
+  /**
+   * The threads the engine decodes with (1 for the built-in engine, which has no more to give). Absent for Google's engine, whose
+   * library sizes its own pool and has no setting for it: no number is claimed that nothing sets.
+   */
+  threads: z.number().int().positive().optional(),
   /** One plain sentence: what runs, and when it is the slower one, why. */
   sentence: z.string().min(1).max(400),
   /**
@@ -86,6 +89,19 @@ export interface VoiceSpan {
   readonly end: number;
 }
 
+/**
+ * One turn of speech, heard as it is spoken: the voice stream feeds it the audio as it arrives and asks for the words when the
+ * pause comes. A turn holds the engine until it is finished or given up.
+ */
+export interface VoiceTurn {
+  /** The next audio of the turn (16 kHz mono, [-1, 1]). Answers the words heard so far when they changed, else `undefined`. */
+  push(samples: Float32Array): Promise<string | undefined>;
+  /** The turn is over: every word of it. */
+  finish(): Promise<VoiceTranscription>;
+  /** The turn is given up (too slow, or its stream ended). The engine is free for the next turn at once; a late answer is dropped. */
+  cancel(): void;
+}
+
 /** The engine seen from the daemon: other plugins' code (the voice stream) and the routes. */
 export interface VoiceEngineApi {
   view(): Promise<VoiceEngineView>;
@@ -95,6 +111,8 @@ export interface VoiceEngineApi {
   remove(): Promise<VoiceEngineView>;
   /** One whole take of 16 kHz mono samples in [-1, 1]. Loads the models first if they are not in memory. */
   transcribe(samples: Float32Array): Promise<VoiceTranscription>;
+  /** Begins a turn that is heard as it is spoken. Loads the models first if they are not in memory. */
+  openTurn(): Promise<VoiceTurn>;
   /** Where the voice is in 16 kHz mono samples (Silero VAD), for the pause that ends a turn. */
   detectSpeech(samples: Float32Array): Promise<readonly VoiceSpan[]>;
 }
@@ -111,5 +129,5 @@ export class VoiceEngineError extends Error {
   }
 }
 
-/** The hosts Install reaches (the manifest's `permissions.network`): the file hosts and the CDN Hugging Face redirects to. */
-export const ENGINE_HOSTS = ['huggingface.co', '*.hf.co', 'cdn.jsdelivr.net'] as const;
+/** The hosts Install reaches (the manifest's `permissions.network`): the file hosts, the CDN Hugging Face redirects to, and PyPI's file host (Google's library, inside the `mediapipe` wheel). */
+export const ENGINE_HOSTS = ['huggingface.co', '*.hf.co', 'cdn.jsdelivr.net', 'files.pythonhosted.org'] as const;

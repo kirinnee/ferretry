@@ -1,3 +1,4 @@
+import { turnsOver } from '../../support/daemon/turns.ts';
 import { describe, expect, test } from 'bun:test';
 import type {
   AuthorizedOutcome,
@@ -339,7 +340,10 @@ async function stream(options: Parameters<typeof build>[0]) {
   };
   let counter = 0;
   const live = new VoiceStream({
-    engine: { detectSpeech: async () => [], transcribe: async () => ({ text: '', decodeMs: 0, realTimeFactor: 0 }) },
+    engine: {
+      detectSpeech: async () => [],
+      openTurn: turnsOver(async () => ({ text: '', decodeMs: 0, realTimeFactor: 0 })),
+    },
     reply: routeReplyVoice({
       provider: () => 'elevenlabs',
       kokoro: {

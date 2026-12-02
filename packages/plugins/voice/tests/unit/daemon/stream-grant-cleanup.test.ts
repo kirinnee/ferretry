@@ -1,3 +1,4 @@
+import { turnsOver } from '../../support/daemon/turns.ts';
 import { expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
 import type { CallerGovernance } from '@ferretry/core-gate/contract';
@@ -29,7 +30,7 @@ async function open() {
     engine: {
       view: async () => ({ state: 'ready', machine: 'synthetic' }) as never,
       detectSpeech: async () => [],
-      transcribe: async () => ({ text: '', decodeMs: 0, realTimeFactor: 0 }),
+      openTurn: turnsOver(async () => ({ text: '', decodeMs: 0, realTimeFactor: 0 })),
     },
     clock,
     registry,

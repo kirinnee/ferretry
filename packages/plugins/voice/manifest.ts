@@ -41,7 +41,7 @@ export default definePlugin({
   words: [{ word: 'dictate', means: 'speak a message', insteadOf: ['STT'] }],
 
   // The machine speech engine's worker thread (voice mode): `fyd --check` starts it, so a binary without it is seen at once.
-  workers: ['speech', 'reply', 'speech-host'],
+  workers: ['speech', 'reply', 'speech-host', 'google'],
   // `fyd --check` loads the native speech engine (once Install has fetched it) from this binary: the `voice` line.
   selftest: ['voice'],
 
