@@ -804,3 +804,28 @@ describe('V-U2-r3 RED→GREEN: the engine that works stays ready, with the Googl
     expect([...heard.keys()].sort()).toEqual([1, 2, 3]);
   });
 });
+
+describe('V-U2-r4 RED→GREEN: the advertised native upgrade fetches native, not Google again', () => {
+  test('after a failed Google probe, Install (the native offer) requests the native addon and not the Google wheel again, keeps WebAssembly ready, and keeps the reason', async () => {
+    const files = new Files();
+    await install(rig({ files, google: 'none' }).engine);
+    const { engine, requested } = rig({
+      files,
+      native: true,
+      script: { probeFails: 'libEGL.so.1: cannot open shared object file' },
+    });
+    const first = await install(engine);
+    expect(first.runtime).toMatchObject({ kind: 'wasm' });
+    expect(first.runtime?.upgradeBytes).toBeGreaterThan(0); // the offer: "Switch to the fast engine"
+    expect(requested.filter(url => url === LIBRARY.wheel.url)).toHaveLength(1);
+    expect(requested).not.toContain(NATIVE_ADDON.url);
+    const second = await install(engine); // the button
+    expect(requested.filter(url => url === LIBRARY.wheel.url)).toHaveLength(1); // Google is not downloaded again
+    expect(requested).toContain(NATIVE_ADDON.url); // native was selected
+    expect(second.state).toBe('ready');
+    expect(second.failure).toBeUndefined();
+    expect(second.runtime).toMatchObject({ kind: 'wasm' }); // the scripted native engine does not start: WebAssembly is kept
+    expect(second.runtime?.sentence).toContain('The fast native engine could not start');
+    expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
+  });
+});

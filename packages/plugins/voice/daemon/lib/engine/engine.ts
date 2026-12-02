@@ -358,7 +358,18 @@ export class SpeechEngine implements VoiceEngineApi {
     // Google's engine is tried again by an Install when another engine is installed to carry speech if it fails again, or when its
     // files are gone (they are fetched anew). With neither, its saved files are the ones that just stopped it: Install fetches today's
     // engine instead (Google's stays given up, and the sentence keeps saying why) rather than loop on them.
-    if (this.googleFailure !== undefined && ((await this.fallbackInstalled()) || !(await this.googleOnDisk()))) {
+    // The one exception is the advertised native upgrade: WebAssembly carries speech, Google already failed on this machine, and
+    // Settings offers "Switch to the fast engine" (the native addon). That Install selects native and leaves Google's failure said.
+    const nativeOffered =
+      this.googleFailure !== undefined &&
+      this.nativeFailure === undefined &&
+      this.nativeSet.length > 0 &&
+      (await this.installedKind()) === 'wasm';
+    if (
+      !nativeOffered &&
+      this.googleFailure !== undefined &&
+      ((await this.fallbackInstalled()) || !(await this.googleOnDisk()))
+    ) {
       this.googleFailure = undefined;
       this.installKind = this.googleWanted ? 'google' : this.installKind;
     }
