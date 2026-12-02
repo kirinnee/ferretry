@@ -22,6 +22,8 @@ export const CLOSE_GRACE_MS = 10_000;
 export const TERM_GRACE_MS = 5_000;
 /** An agent whose stdout closed gets this long to exit by itself before it is killed: it can no longer speak. */
 export const EOF_GRACE_MS = 1_000;
+/** The largest number a token count or context size is kept as: an agent picks these numbers, so they are bounded, never stored as sent. */
+export const MAX_COUNT = 2 ** 40;
 /** The most of one tool's input or output kept in the transcript, in characters. */
 export const MAX_TOOL_PAYLOAD = 16 * 1024;
 
@@ -158,6 +160,7 @@ export const AcpLaunchSchema = z.strictObject({
 
 const At = z.string().refine(value => Number.isFinite(Date.parse(value)));
 const Text = z.string().max(256 * 1024);
+const Count = z.number().min(0).max(MAX_COUNT);
 
 /**
  * One line of a ferret's `acp-v1` transcript, written by the runner from what it COMMITTED: the prompts it sent, the
@@ -196,10 +199,10 @@ export const AcpRecordSchema = z.discriminatedUnion('kind', [
     v: z.literal(1),
     at: At,
     kind: z.literal('usage'),
-    inputTokens: z.number().optional(),
-    outputTokens: z.number().optional(),
-    used: z.number().optional(),
-    size: z.number().optional(),
+    inputTokens: Count.optional(),
+    outputTokens: Count.optional(),
+    used: Count.optional(),
+    size: Count.optional(),
   }),
   z.strictObject({
     v: z.literal(1),
@@ -283,6 +286,13 @@ export interface AcpApi {
    * taken, and `trust` says so by throwing. Repeating a path is harmless.
    */
   trust(executables: readonly string[]): void;
+  /**
+   * A harness names the variables its command may set with `NAME=value` after `env` (its agent's home, its telemetry switch). The
+   * runner accepts an assignment only of a name registered here, and `trustEnvironment` refuses (by throwing) a name that changes
+   * what a runtime loads or opens: `PATH`, `NODE_*` (`NODE_OPTIONS` opens a debugger port with no flag in the argv), `LD_*`,
+   * `DYLD_*`, `BUN_*`, `NPM_*` and the like. Repeating a name is harmless.
+   */
+  trustEnvironment(names: readonly string[]): void;
   /** The ACP session id of the ferret's running agent: the `harnessConversation` a harness records after a start or resume. */
   session(ferret: string): Promise<string | undefined>;
   /** The ferret's transcript records, oldest first, newest `limit` of them: for a harness to build its `TranscriptReader` from. */

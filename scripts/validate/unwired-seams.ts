@@ -71,11 +71,6 @@ export const ONE_TIME_UNWIRED_ALLOWANCE: readonly { readonly seam: string; reado
     reason: 'the same seam as before, renamed with the Board noun (O18, owner !A539); nothing is newly unwired',
   },
   {
-    seam: 'port:acp',
-    reason:
-      'the ACP runner (F7907 D1) ships before its first harness: the dsh plugin (D2 of the same plan) is the consumer, and a runner with no harness to start it is not yet usable',
-  },
-  {
     seam: 'hook:transcript.parsers',
     reason:
       'the harness seam is open (runtimes plan U4a): the hook is how a third harness plugin declares its transcript parser, and no such plugin exists yet; Claude Code and Codex are built in',
