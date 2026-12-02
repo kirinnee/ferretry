@@ -56,7 +56,8 @@
         "packages/plugins/acp/",
         "packages/plugins/board/",
         "packages/plugins/conversation/",
-        "packages/plugins/skills/"
+        "packages/plugins/skills/",
+        "packages/plugins/dsh/"
       ]
     },
     {

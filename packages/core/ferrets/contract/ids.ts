@@ -53,6 +53,7 @@ export const HARNESS_PLUGIN_IDS: readonly string[] = [
   'antigravity',
   'copilot',
   'kiro',
+  'dsh',
 ];
 
 /**

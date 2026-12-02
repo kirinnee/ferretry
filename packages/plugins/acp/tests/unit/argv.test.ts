@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { refusedArgv } from '../../daemon/lib/argv.ts';
+import { isSettableName, refusedArgv } from '../../daemon/lib/argv.ts';
 
 /** The runner's closed launch guard: only an exact known shape starts; everything else is refused by default. */
 describe('the launch guard (an allowlist)', () => {
@@ -57,5 +57,60 @@ describe('the launch guard (an allowlist)', () => {
     // The exact string only: a spelling of a registered path is another path.
     expect(refusedArgv(['env', '/usr/bin/../bin/agent', 'acp'], TRUSTED)).toBe(UNREGISTERED);
     expect(refusedArgv(['env', '/usr/bin/agent', 'acp'], TRUSTED)).toBeUndefined();
+  });
+});
+
+describe('variables a command may set', () => {
+  const NODE = ['/node/bin/node', '/agent/entry.js'];
+  const TRUSTED = new Set(NODE);
+  const SETTABLE = new Set(['AGENT_HOME', 'AGENT_MODE', 'NODE_OPTIONS']);
+
+  test('a registered name passes, among unsets, before the programs', () => {
+    expect(
+      refusedArgv(
+        ['env', '-u', 'X', 'AGENT_HOME=/h', 'AGENT_MODE=off', '-u', 'Y', ...NODE, '--profile', 'acp'],
+        TRUSTED,
+        undefined,
+        SETTABLE,
+      ),
+    ).toBeUndefined();
+  });
+
+  test.each([
+    ['a name nobody registered', 'OTHER=1'],
+    ['a name that loads code, even if somebody registered it', 'NODE_OPTIONS=--inspect'],
+  ])('%s is refused', (_name, assignment) => {
+    expect(refusedArgv(['env', assignment, ...NODE, '--profile', 'acp'], TRUSTED, undefined, SETTABLE)).toBe(
+      'the agent command sets a variable no harness registered',
+    );
+  });
+
+  test('an assignment is refused when no name was registered at all', () => {
+    expect(refusedArgv(['env', 'AGENT_HOME=/h', ...NODE, '--profile', 'acp'], TRUSTED)).toContain(
+      'no harness registered',
+    );
+  });
+
+  test.each([
+    'PATH',
+    'NODE_OPTIONS',
+    'NODE_PATH',
+    'NPM_CONFIG_X',
+    'BUN_INSPECT',
+    'LD_PRELOAD',
+    'DYLD_X',
+    'ELECTRON_RUN',
+    'PYTHONPATH',
+    'BASH_ENV',
+    'IFS',
+    '1BAD',
+    'a-b',
+    '',
+  ])('%j is not a name a harness may register', name => {
+    expect(isSettableName(name)).toBe(false);
+  });
+
+  test.each(['AGENT_HOME', 'HOME', 'XDG_CONFIG_HOME', 'DSH_HOME', 'TMPDIR'])('%s is', name => {
+    expect(isSettableName(name)).toBe(true);
   });
 });

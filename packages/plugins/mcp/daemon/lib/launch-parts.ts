@@ -95,6 +95,8 @@ export interface McpLaunchPartsDeps {
   mcpFormat(harness: HarnessKey): McpDocumentFormat | undefined;
   /** Whether the harness reads a server's `env` as `${VARIABLE}` from its process environment (`HarnessFacts.mcp.envVariables`). */
   mcpEnvVariables?(harness: HarnessKey): boolean;
+  /** Whether the harness takes its servers over ACP `session/new` (`HarnessFacts.mcp.acp`): it is served the plain servers, with no sign-in rewrite. */
+  mcpAcp?(harness: HarnessKey): boolean;
   /**
    * The item names the launch's runtime profile stack carries (D10). A launch with no runtime, or a runtime whose
    * stack cannot be resolved, carries none.
@@ -166,13 +168,17 @@ export class McpLaunchParts implements LaunchPartSource {
     // A harness whose MCP format this plugin does not write gets no servers from it: never another harness's. One that
     // declares it reads `${VARIABLE}` in `env` (`HarnessFacts.mcp.envVariables`) is served too, its references as variables.
     const envVariables = this.deps.mcpEnvVariables?.(spec.harness) === true;
-    const servers = isRecordedHarnessKey(spec.harness) || envVariables ? mcpParts(items, spec.harness, format) : [];
+    const acp = this.deps.mcpAcp?.(spec.harness) === true;
+    const servers =
+      isRecordedHarnessKey(spec.harness) || envVariables || acp ? mcpParts(items, spec.harness, format) : [];
+    // An ACP-only harness is handed the plain server: a sign-in token is bound through a variable or header it cannot read, so none is written.
+    const bindsSignIn = isRecordedHarnessKey(spec.harness) || envVariables;
     const signedIn = new Map<string, { readonly names: McpOAuthSecretNames; readonly url: string }>();
     const named = new Set<SecretName>();
     for (const part of servers) {
       const item = items.get(part.name);
       if (item === undefined) continue;
-      if (item.auth === 'oauth' && item.url !== undefined) {
+      if (bindsSignIn && item.auth === 'oauth' && item.url !== undefined) {
         const names = mcpOAuthSecretNames(part.name, item.url);
         signedIn.set(part.name, { names, url: item.url });
         named.add(names.access);
