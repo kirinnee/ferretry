@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { FerretId, StatePort } from '@ferretry/kernel/contract';
-import { type AcpRecord, ACP_TRANSCRIPTS } from '../../contract/index.ts';
+import { ACP_PENDING, type AcpRecord, ACP_TRANSCRIPTS } from '../../contract/index.ts';
 
 /** How much of the end of a transcript one read takes: a turn's records are near the end. */
 const TAIL_BYTES = 1024 * 1024;
@@ -47,5 +47,30 @@ export class TranscriptFiles {
       if (best === undefined || at > best.at) best = { name, at };
     }
     return best?.name;
+  }
+}
+
+/**
+ * The one turn each ferret's agent is running (`pending/<ferret>.json`), so a daemon restart can tell a turn it cut off from one
+ * that ended, however long the turn's transcript grew. Every failure is swallowed: a pending marker that cannot be kept must
+ * never fail the agent's prompt, and one that cannot be read says nothing was cut off.
+ */
+export class PendingTurns {
+  constructor(private readonly state: StatePort) {}
+
+  async mark(ferret: FerretId, transcript: string, at: string): Promise<void> {
+    await this.state.write(ACP_PENDING, { transcript, at }, ferret).catch(() => undefined);
+  }
+
+  async clear(ferret: FerretId): Promise<void> {
+    await this.state.remove(ACP_PENDING, ferret).catch(() => undefined);
+  }
+
+  /** The pending turn, removed as it is read: a cut-off turn is said once. */
+  async take(ferret: FerretId): Promise<{ readonly transcript: string; readonly at: string } | undefined> {
+    const read = await this.state.read(ACP_PENDING, ferret).catch(() => undefined);
+    if (read === undefined || !read.ok || read.value === undefined) return undefined;
+    await this.clear(ferret);
+    return read.value;
   }
 }

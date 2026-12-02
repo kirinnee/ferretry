@@ -1406,7 +1406,7 @@ export class FerretsService implements FerretsApi {
   async settleGone(
     ferret: FerretId,
     handle: string | undefined,
-    exited: { readonly from: string; readonly reason: string },
+    exited: { readonly from: string; readonly reason: string; readonly explained?: string },
     /**
      * Asked INSIDE the ferret's queue, after the compare-and-set: whether the terminal is STILL proven gone. A pane id is
      * not an incarnation (a private tmux server hands `%0` out again), so a proof taken before the queue was reached can
@@ -1422,7 +1422,7 @@ export class FerretsService implements FerretsApi {
         return false;
       if (stillGone !== undefined && !(await stillGone().catch(() => false))) return false;
       this.ports.stopping?.(ferret);
-      await this.settle(record, 'stopped', 'stopped', { kind: 'terminal_gone' });
+      await this.settle(record, 'stopped', 'stopped', { kind: 'terminal_gone', explained: exited.explained });
       await this.ports.history?.(ferret, 'session.exited', {
         reason: exited.reason,
         from: exited.from,

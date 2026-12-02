@@ -1,47 +1,45 @@
 import { describe, expect, test } from 'bun:test';
 import { refusedArgv } from '../../daemon/lib/argv.ts';
 
-/** The runner's closed guard: a harness can never make an agent serve, bind a port or run headless through it. */
-describe('the argv guard', () => {
-  const ENV = ['env', '-u', 'OTHER_KEY', '/node/bin/node', '/agent/entry.js'];
+/** The runner's closed launch guard: only an exact known shape starts; everything else is refused by default. */
+describe('the launch guard (an allowlist)', () => {
+  const NODE = ['/node/bin/node', '/agent/entry.js'];
+  const REFUSED = 'the agent command is not a known ACP launch shape';
 
-  test('an stdio ACP command passes', () => {
-    expect(refusedArgv([...ENV, '--profile', 'acp'])).toBeUndefined();
-    expect(refusedArgv(['env', 'agent', 'acp'])).toBeUndefined();
-  });
-
-  test.each(['web', 'headless', 'sdk', 'serve', 'server', 'WEB'])('the word %s is refused', word => {
-    expect(refusedArgv([...ENV, word])).toContain('serving mode');
-    expect(refusedArgv([...ENV, '--profile', 'acp', word])).toContain('serving mode');
+  test('the known shapes pass, with any unsets in front', () => {
+    expect(refusedArgv(['env', ...NODE, '--profile', 'acp'])).toBeUndefined();
+    expect(refusedArgv(['env', '-u', 'OTHER_KEY', '-u', 'ANOTHER', ...NODE, '--profile', 'acp'])).toBeUndefined();
+    expect(refusedArgv(['env', '/usr/bin/agent', 'acp'])).toBeUndefined();
   });
 
   test.each([
-    '--host',
-    '--host=0.0.0.0',
-    '--port',
-    '--port=8080',
-    '--public-url',
-    '--public-url=https://x',
-    '--trusted-host',
-    '--tls-cert',
-    '--tls-key=/k',
-    '--listen',
-    '--bind=0.0.0.0',
-    '--http',
-    '--web',
-    '--headless',
-    '--sdk',
-    '--server',
-    '--serve',
-  ])('the flag %s is refused', flag => {
-    expect(refusedArgv([...ENV, flag])).toContain('listener flag');
+    ['a serving word', ['env', ...NODE, '--profile', 'acp', 'web']],
+    ['a serving word in place of the tail', ['env', ...NODE, 'web']],
+    ['a listener flag after the tail', ['env', ...NODE, '--profile', 'acp', '--port=8080']],
+    ['a listener flag in place of the tail', ['env', ...NODE, '--host', '0.0.0.0']],
+    ['a flag the old block list never named', ['env', ...NODE, '--profile', 'acp', '--inspect=0.0.0.0:9229']],
+    ['a spelling nobody listed', ['env', ...NODE, '--profile', 'acp', '--address', '0.0.0.0']],
+    ['the tail with another value', ['env', ...NODE, '--profile', 'other']],
+    ['the tail twice', ['env', ...NODE, '--profile', 'acp', '--profile', 'acp']],
+    ['no tail at all', ['env', ...NODE]],
+    ['a relative program', ['env', 'node', 'entry.js', '--profile', 'acp']],
+    ['three programs', ['env', ...NODE, '/extra/path', '--profile', 'acp']],
+    ['a one-program shape with two programs', ['env', ...NODE, 'acp']],
+    ['an env assignment', ['env', 'PORT=80', ...NODE, '--profile', 'acp']],
+    ['an env option that runs a shell', ['env', '-S', 'sh -c x', ...NODE, '--profile', 'acp']],
+    ['an unset naming no variable', ['env', '-u', '--bad', ...NODE, '--profile', 'acp']],
+    ['an unset with no name', ['env', '-u']],
+    ['a program that is not env', ['sh', '-c', 'true']],
+  ])('%s is refused', (_name, command) => {
+    expect(refusedArgv(command)).toBeDefined();
   });
 
-  test('a value that merely contains a word is not a mode', () => {
-    expect(refusedArgv([...ENV, '--model', 'webster', '--profile', 'acp'])).toBeUndefined();
-  });
-
-  test('an empty command is refused', () => {
+  test('a refusal says it is not a known shape, and an empty command says it is empty', () => {
+    expect(refusedArgv(['env', ...NODE, 'web'])).toBe(REFUSED);
     expect(refusedArgv([])).toBe('the agent command is empty');
+  });
+
+  test('a value that merely contains a word is a path, not a mode', () => {
+    expect(refusedArgv(['env', '/opt/webster/node', '/opt/webster/headless.js', '--profile', 'acp'])).toBeUndefined();
   });
 });

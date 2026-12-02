@@ -45,7 +45,7 @@ async function watched(cut: string | undefined) {
     stateAt: RECORD_T0,
   } as FerretRecord;
   const asked: Array<FerretId | undefined> = [];
-  const settled: Array<{ from: string; reason: string }> = [];
+  const settled: Array<{ from: string; reason: string; explained?: string }> = [];
   let timer: (() => void) | undefined;
   const { host } = buildTurnWatch({
     storage: made.storage,
@@ -91,7 +91,7 @@ describe('the turn watch on an acp ferret', () => {
     await fleet.tick();
     expect(fleet.asked.length).toBeGreaterThan(0);
     expect(new Set(fleet.asked)).toEqual(new Set([fleet.id]));
-    expect(fleet.settled).toEqual([{ from: 'running', reason: CUT }]);
+    expect(fleet.settled).toEqual([{ from: 'running', reason: CUT, explained: CUT }]);
   });
 
   it('keeps the generic reason when the runner proves nothing was cut off', async () => {

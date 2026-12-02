@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  endCauseWord,
   harnessLabel,
   INFO_HINT,
   INFO_TAB_LABEL,
@@ -117,5 +118,13 @@ describe('readableReason', () => {
     expect(readableReason('no ferret')).toBe('no ferret');
     expect(readableReason('{"issues":[]}')).toBe('the daemon answered with something this page cannot read');
     expect(readableReason('x'.repeat(200))).toBe('the daemon answered with something this page cannot read');
+  });
+});
+
+describe('endCauseWord on a vanished terminal', () => {
+  it("says the runner's own sentence when a daemon restart cut a turn off, and the generic one otherwise", () => {
+    const explained = 'the daemon restarted while this turn was running; it was not finished';
+    expect(endCauseWord({ kind: 'terminal_gone', explained })).toBe(explained);
+    expect(endCauseWord({ kind: 'terminal_gone' })).toBe('Its terminal vanished');
   });
 });

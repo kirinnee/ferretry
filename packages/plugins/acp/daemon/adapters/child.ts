@@ -1,6 +1,6 @@
 import type { ChildHandle } from '@ferretry/kernel/contract';
-import { type Duration, err, ok, type Result } from '@ferretry/std';
-import { MAX_PENDING_REQUESTS } from '../../contract/index.ts';
+import { type Duration, err, milliseconds, ok, type Result } from '@ferretry/std';
+import { EOF_GRACE_MS, MAX_PENDING_REQUESTS } from '../../contract/index.ts';
 import {
   decodeFrame,
   encodeError,
@@ -48,6 +48,7 @@ export class AgentChild {
   readonly #pending = new Map<number, Pending>();
   #next = 1;
   #ended = false;
+  #cancelEof: () => void = () => undefined;
   /** How much the child wrote to stderr; the text is dropped as it arrives. */
   stderrBytes = 0;
 
@@ -128,8 +129,18 @@ export class AgentChild {
   #end(status: number | undefined): void {
     if (this.#ended) return;
     this.#ended = true;
+    this.#cancelEof();
     for (const id of [...this.#pending.keys()]) this.#settle(id, err({ kind: 'exited' }));
     this.events.exit(status);
+  }
+
+  /**
+   * The child closed its stdout: it can never answer again, so it is ended. It gets {@link EOF_GRACE_MS} to exit by itself (its
+   * own status is then the one reported); one that stays alive with no way to speak is killed, its whole group with it.
+   */
+  #eof(): void {
+    if (this.#ended) return;
+    this.#cancelEof = this.clock.after(milliseconds(EOF_GRACE_MS), () => this.kill('SIGKILL'));
   }
 
   #fault(fault: FrameFault | 'unknown_response'): void {
@@ -143,7 +154,7 @@ export class AgentChild {
     try {
       for (;;) {
         const read = await reader.read();
-        if (read.done) return;
+        if (read.done) return this.#eof();
         const lines = splitter.push(read.value);
         if (!lines.ok) return this.#fault(lines.error);
         for (const line of lines.value) {

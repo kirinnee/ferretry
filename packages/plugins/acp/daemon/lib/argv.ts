@@ -1,45 +1,56 @@
 /**
- * THE ARGV GUARD. An ACP agent is spoken to over its stdin and stdout and nothing else, so a command that would make it
- * serve a web page, bind a port or run headless is not one this runner starts, whoever composed it (the harness is a
- * different plugin: this is the runner's own closed list, checked on every start and resume).
+ * THE LAUNCH GUARD. An ACP agent is spoken to over its stdin and stdout and nothing else, so the runner starts only a
+ * command of a CLOSED SHAPE it knows is an ACP entry point in its stdio mode, whoever composed it (a harness is a different
+ * plugin: this is the runner's own table, checked on every start and resume). It is an allowlist: a command that matches
+ * no shape is refused, so a serve mode, a listener flag or a spelling nobody thought of never gets as far as `env`.
  *
- * Pure and total: a command in, the first refusing token's reason out, or `undefined`.
+ * A shape is `env`, then any number of `-u NAME` (variables the agent must not inherit), then one or two ABSOLUTE program
+ * paths (a runtime and its entry, or a CLI), then the shape's tail EXACTLY. Nothing else is accepted: no assignment, no
+ * other `env` option, no relative path, no extra argument.
+ *
+ * Pure and total: a command in, the reason it is refused out, or `undefined` when it is a known shape.
  */
 
-/** Bare words that are the serve-and-listen modes of the agents this runner is meant for (`dsh web`, `dsh headless`, `sdk`). */
-const FORBIDDEN_WORDS: ReadonlySet<string> = new Set(['web', 'headless', 'sdk', 'serve', 'server', 'daemon']);
+/** One accepted launch: how many absolute program paths lead, and the exact arguments that follow them. */
+export interface LaunchShape {
+  readonly name: string;
+  readonly programs: 1 | 2;
+  readonly tail: readonly string[];
+}
 
-/** Flags (and `--flag=value` spellings) that name an address, a port, a tunnel or a listener. */
-const FORBIDDEN_FLAGS: readonly string[] = [
-  '--host',
-  '--port',
-  '--public-url',
-  '--trusted-host',
-  '--tls',
-  '--listen',
-  '--bind',
-  '--web',
-  '--http',
-  '--server',
-  '--serve',
-  '--headless',
-  '--sdk',
+/**
+ * The agents this runner is built for. `node-entry-profile`: `<runtime> <entry> --profile acp` (a Node CLI whose ACP mode
+ * is a profile). `cli-acp`: `<cli> acp` (a CLI with an `acp` subcommand).
+ */
+const LAUNCH_SHAPES: readonly LaunchShape[] = [
+  { name: 'node-entry-profile', programs: 2, tail: ['--profile', 'acp'] },
+  { name: 'cli-acp', programs: 1, tail: ['acp'] },
 ];
 
-const flagName = (token: string): string => {
-  const equals = token.indexOf('=');
-  return (equals < 0 ? token : token.slice(0, equals)).toLowerCase();
-};
+const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/u;
+const ABSOLUTE = /^\/[^\0]*$/u;
 
-export function refusedArgv(command: readonly string[]): string | undefined {
+const sameTail = (rest: readonly string[], tail: readonly string[]): boolean =>
+  rest.length === tail.length && rest.every((token, index) => token === tail[index]);
+
+export function refusedArgv(
+  command: readonly string[],
+  shapes: readonly LaunchShape[] = LAUNCH_SHAPES,
+): string | undefined {
   if (command.length === 0) return 'the agent command is empty';
-  for (const token of command.slice(1)) {
-    const lower = token.toLowerCase();
-    if (FORBIDDEN_WORDS.has(lower)) return `the agent command names a serving mode (${lower})`;
-    if (!lower.startsWith('-')) continue;
-    const flag = flagName(token);
-    if (FORBIDDEN_FLAGS.some(forbidden => flag === forbidden || flag.startsWith(`${forbidden}-`)))
-      return `the agent command names a listener flag (${flag})`;
+  if (command[0] !== 'env') return 'the agent command does not start with env';
+  let at = 1;
+  while (command[at] === '-u') {
+    const name = command[at + 1];
+    if (name === undefined || !VARIABLE.test(name)) return 'the agent command has an unset that names no variable';
+    at += 2;
   }
-  return undefined;
+  const programs: string[] = [];
+  while (at < command.length && ABSOLUTE.test(command[at] as string) && programs.length < 2) {
+    programs.push(command[at] as string);
+    at += 1;
+  }
+  const rest = command.slice(at);
+  const matched = shapes.some(shape => shape.programs === programs.length && sameTail(rest, shape.tail));
+  return matched ? undefined : 'the agent command is not a known ACP launch shape';
 }

@@ -20,6 +20,7 @@ import {
   shouldPressStopKey,
   type StartRefusal,
 } from '@ferretry/core-ferrets/contract';
+import { randomBytes } from 'node:crypto';
 import type { ChildHandle, Clock, FerretId, Log, Redaction, SpawnPort } from '@ferretry/kernel/contract';
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
 import {
@@ -40,8 +41,9 @@ import {
   UpdateParamsSchema,
 } from '../contract/index.ts';
 import { AgentChild } from './adapters/child.ts';
-import type { TranscriptFiles } from './adapters/transcripts.ts';
+import type { PendingTurns, TranscriptFiles } from './adapters/transcripts.ts';
 import { refusedArgv } from './lib/argv.ts';
+import { scrubber, type Scrubber, secretValues } from './lib/scrub.ts';
 import { mcpRefusal, wireServers } from './lib/mcp.ts';
 import { allowOnce, choiceOf, type HeldRequest, holdRequest, outcomeOf } from './lib/permission.ts';
 import { FRESH_VIEW, lookOf, observationOf, reduce, type SessionEvent, type SessionView } from './lib/session.ts';
@@ -53,6 +55,8 @@ export interface AcpDeps {
   readonly redaction: Redaction;
   readonly log: Log;
   readonly transcripts: TranscriptFiles;
+  /** The turn each ferret's agent is running, kept apart from the (bounded) transcript. */
+  readonly pending: PendingTurns;
   /**
    * Opens the MCP servers a launch names for THIS ferret's agent, at spawn only (any `${secret:NAME}` in their env or
    * headers). It answers the servers as they are sent in `session/new`, or why they cannot be. The runner never keeps,
@@ -76,7 +80,11 @@ interface Live {
   transcript: string | undefined;
   view: SessionView;
   held: HeldRequest | undefined;
+  /** Masks the values this agent was handed (R5) in everything the runner writes from what the agent says. */
+  readonly scrub: Scrubber;
   readonly queue: string[];
+  /** While the pending-turn marker is being kept, ahead of the prompt: a cancel must not overtake the prompt it cancels. */
+  sending: Promise<void> | undefined;
   /** A `session/load` replays the old conversation as updates: they are dropped, so the transcript is not doubled. */
   replaying: boolean;
   exit: RunnerExit | undefined;
@@ -107,6 +115,7 @@ export class AcpRunner implements Runner, AcpApi {
   readonly #byHandle = new Map<string, Live>();
   readonly #byFerret = new Map<FerretId, Live>();
   readonly #starting = new Set<FerretId>();
+  #closing = false;
 
   constructor(private readonly deps: AcpDeps) {}
 
@@ -151,6 +160,7 @@ export class AcpRunner implements Runner, AcpApi {
       log.warn('an ACP start was refused: this ferret already has an agent', { ferret: spec.ferret });
       return err('failed');
     }
+    await this.#settleCutOff(spec.ferret);
     const opened = await this.deps
       .mcp(spec.ferret, launch.data.mcpServers)
       .catch(() => err('the servers could not be opened'));
@@ -185,7 +195,9 @@ export class AcpRunner implements Runner, AcpApi {
       transcript: undefined,
       view: FRESH_VIEW,
       held: undefined,
+      scrub: scrubber(secretValues(opened.value)),
       queue: [],
+      sending: undefined,
       replaying: false,
       exit: undefined,
       ended: new Promise<void>(resolve => {
@@ -268,6 +280,8 @@ export class AcpRunner implements Runner, AcpApi {
       exit: (status: number | undefined) => {
         live.exit = status === undefined ? {} : { status };
         live.held = undefined;
+        // The child led its own group: whatever it left running (a descendant holding a pipe) ends with it, at once.
+        live.child?.kill('SIGKILL');
         this.#record(live, { t: 'exited', at: this.deps.clock.now() });
         live.end();
         this.deps.log.info('an ACP agent ended', {
@@ -303,9 +317,18 @@ export class AcpRunner implements Runner, AcpApi {
       return;
     }
     void this.deps.redaction
-      .read(scope => holdRequest(id, parsed.data, live.harness, text => scope.text(text)))
+      .read(scope =>
+        holdRequest(id, randomBytes(8).toString('hex'), parsed.data, live.harness, text =>
+          scope.text(live.scrub.text(text)),
+        ),
+      )
       .then(held => {
-        if (live.view.phase === 'exited' || live.held !== undefined) return;
+        if (live.view.phase === 'exited') return;
+        if (live.held !== undefined) {
+          // Another request settled first: this one gets the answer a malformed one does, never silence.
+          child.respondError(id, -32602, 'invalid params');
+          return;
+        }
         live.held = held;
         this.#record(live, { t: 'asked', at, tool: held.toolTitle, labels: held.choices.map(choice => choice.label) });
       });
@@ -316,14 +339,22 @@ export class AcpRunner implements Runner, AcpApi {
     const envelope = UpdateParamsSchema.safeParse(params);
     if (!envelope.success || envelope.data.sessionId !== live.sessionId) return;
     const update = SessionUpdateSchema.safeParse(envelope.data.update);
-    if (update.success) this.#record(live, { t: 'update', update: update.data, at: this.deps.clock.now() });
+    if (update.success)
+      this.#record(live, {
+        t: 'update',
+        update: live.scrub.deep(update.data) as typeof update.data,
+        at: this.deps.clock.now(),
+      });
   }
 
   #record(live: Live, event: SessionEvent): void {
     const next = reduce(live.view, event);
     live.view = next.view;
     if (live.transcript !== undefined && next.records.length > 0)
-      void this.deps.transcripts.append(live.transcript, next.records);
+      void this.deps.transcripts.append(
+        live.transcript,
+        next.records.map(record => live.scrub.record(record)),
+      );
   }
 
   // ── prompts ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -333,10 +364,18 @@ export class AcpRunner implements Runner, AcpApi {
     const child = live.child;
     if (child === undefined || live.sessionId === undefined) return;
     this.#record(live, { t: 'prompt-sent', text, at: this.deps.clock.now() });
+    // Written BEFORE the prompt is sent: a restart that cuts this turn off finds it, however long the transcript has grown.
+    if (live.transcript !== undefined) {
+      live.sending = this.deps.pending.mark(live.ferret, live.transcript, this.deps.clock.now());
+      await live.sending;
+      live.sending = undefined;
+    }
     const answered = await child.call('session/prompt', {
       sessionId: live.sessionId,
       prompt: [{ type: 'text', text }],
     });
+    // The daemon is going down: the agent was ended by that, not by itself. The turn stays pending, to be said after the restart.
+    if (this.#closing) return;
     const at = this.deps.clock.now();
     live.held = undefined;
     if (!answered.ok) {
@@ -348,6 +387,7 @@ export class AcpRunner implements Runner, AcpApi {
           message: `the agent reported an error (${answered.error.kind === 'error' ? answered.error.code : answered.error.kind})`,
         });
       this.#record(live, { t: 'prompt-ended', at, cause: exited ? 'agent-exited' : 'agent-error' });
+      await this.deps.pending.clear(live.ferret);
       return;
     }
     const result = PromptResultSchema.safeParse(answered.value);
@@ -361,6 +401,7 @@ export class AcpRunner implements Runner, AcpApi {
           }
         : { cause: 'agent-error' as const }),
     });
+    await this.deps.pending.clear(live.ferret);
     const next = live.queue.shift();
     if (next !== undefined && live.view.phase === 'idle') await this.#prompt(live, next);
   }
@@ -423,6 +464,10 @@ export class AcpRunner implements Runner, AcpApi {
 
   /** `session/cancel`; a request still held is answered cancelled, as the protocol requires. */
   #cancel(live: Live): void {
+    if (live.sending !== undefined) {
+      void live.sending.then(() => this.#cancel(live));
+      return;
+    }
     if (live.held !== undefined) {
       live.child?.respond(live.held.rpcId, { outcome: { outcome: 'cancelled' } });
       live.held = undefined;
@@ -526,33 +571,51 @@ export class AcpRunner implements Runner, AcpApi {
   async look(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerLook | undefined> {
     const live = this.#liveOf(handle, ferret);
     if (live === undefined) return undefined;
-    return await this.deps.redaction.read(scope => lookOf(live.view, live.held, text => scope.text(text)));
+    return await this.deps.redaction.read(scope =>
+      lookOf(live.view, live.held, text => scope.text(live.scrub.text(text))),
+    );
   }
 
   async observe(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerPaneObservation | undefined> {
     const live = this.#byHandle.get(handle);
     if (live === undefined || (ferret !== undefined && live.ferret !== ferret)) return undefined;
-    return await this.deps.redaction.read(scope => observationOf(live.view, live.held, text => scope.text(text)));
+    return await this.deps.redaction.read(scope =>
+      observationOf(live.view, live.held, text => scope.text(live.scrub.text(text))),
+    );
   }
 
   /**
    * The turn a daemon restart cut off, said out loud. Every agent child dies with the daemon, so a ferret this daemon holds no
-   * agent for, whose transcript's last turn started and never ended, was cut off: that is written into the transcript once
-   * (the turn aborted, and the sentence as an error record) and returned for the journal. A turn that ended, or a ferret
-   * this daemon runs, answers `undefined`.
+   * agent for, whose pending-turn marker is still there (written before the prompt, removed when it ended), was cut off: that is
+   * written into the transcript once (the turn aborted, and the sentence as an error record) and returned for the journal.
+   * The marker is the proof, not the transcript's tail: it holds however long the turn ran. A turn that ended, or a ferret this
+   * daemon runs, answers `undefined`.
    */
   async interruption(ferret: FerretId): Promise<string | undefined> {
     if (this.#byFerret.has(ferret)) return undefined;
-    const name = await this.deps.transcripts.latest(ferret);
-    if (name === undefined) return undefined;
-    const turn = (await this.deps.transcripts.records(name, 200)).findLast(record => record.kind === 'turn');
-    if (turn?.kind !== 'turn' || turn.state !== 'started') return undefined;
+    return await this.#settleCutOff(ferret);
+  }
+
+  async #settleCutOff(ferret: FerretId): Promise<string | undefined> {
+    const pending = await this.deps.pending.take(ferret);
+    if (pending === undefined) return undefined;
     const at = this.deps.clock.now();
-    await this.deps.transcripts.append(name, [
+    await this.deps.transcripts.append(pending.transcript, [
       { v: 1, at, kind: 'turn', state: 'aborted', cause: 'daemon-restart' },
       { v: 1, at, kind: 'error', message: RESTART_CUT_OFF },
     ]);
     return RESTART_CUT_OFF;
+  }
+
+  /**
+   * The daemon is stopping: every agent it started ends with it, group and all, and nothing is left to linger or to be started a
+   * second time by the next daemon. Their turns stay pending (see {@link AcpRunner.interruption}).
+   */
+  async shutdown(): Promise<void> {
+    this.#closing = true;
+    const all = [...this.#byHandle.values()];
+    for (const live of all) live.child?.kill('SIGKILL');
+    await Promise.all(all.map(async live => await bounded(live.ended, this.deps.clock, TERM_GRACE_MS)));
   }
 
   #liveOf(handle: RunnerHandle, ferret?: FerretId): Live | undefined {

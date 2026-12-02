@@ -42,18 +42,18 @@ describe('the plugin mounted on the kernel test host', () => {
     const spawned: string[] = [];
     const host = await testHost({
       plugins: [owner, daemon],
-      start(program, args) {
+      start(program, args, options) {
         spawned.push(program);
-        return realStart(program, args);
+        return realStart(program, args, options);
       },
     });
     const runner = host.provided(Probe).runner();
     expect(runner.key).toBe('acp');
     expect(typeof host.provided(AcpPort).send).toBe('function');
-    // Through the host's own spawn port (a declared program only): `sh` is not declared, so nothing starts.
+    // Not a known launch shape (and `sh` is not a declared program either): nothing starts.
     const w = await world();
     const spec = await w.spec();
-    expect(await runner.start({ ...spec, command: ['sh', '-c', 'true'] })).toEqual({ ok: false, error: 'unavailable' });
+    expect(await runner.start({ ...spec, command: ['sh', '-c', 'true'] })).toEqual({ ok: false, error: 'failed' });
     expect(spawned).toEqual([]);
     const started = await runner.start(await w.spec({ prompts: [[{ hang: true }]] }));
     expect(started.ok).toBe(true);
@@ -71,13 +71,18 @@ describe('the plugin mounted on the kernel test host', () => {
   });
 
   test('a daemon restart on the same state says the cut-off turn out loud, through the host\x27s real state folder', async () => {
-    const host = await testHost({ plugins: [owner, daemon], start: (program, args) => realStart(program, args) });
+    const host = await testHost({
+      plugins: [owner, daemon],
+      start: (program, args, options) => realStart(program, args, options),
+    });
     const runner = host.provided(Probe).runner();
     const w = await world();
     const started = await runner.start(await w.spec({ prompts: [[{ hang: true }]] }));
     if (!started.ok) throw new Error('start refused');
     await runner.deliver(started.value.handle, { text: 'long job' });
     await until(async () => (await host.provided(AcpPort).records(FERRET, 10)).length === 2);
+    // The agent is alive until the daemon stops: it leads its own process group, so nothing else would end it.
+    expect(alive(started.value.pid as number)).toBe(true);
     const restarted = await host.restart();
     const again = restarted.provided(Probe).runner();
     expect(await again.gone?.(FERRET)).toBe(true);
@@ -86,7 +91,17 @@ describe('the plugin mounted on the kernel test host', () => {
       kind: 'error',
       message: RESTART_CUT_OFF,
     });
-    await runner.stop(started.value.handle, 'now');
+    // The old child was NOT stopped by the test: stopping the daemon ended it, group and all.
+    expect(alive(started.value.pid as number)).toBe(false);
     await w.done();
   });
 });
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};

@@ -1,6 +1,6 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
-import { TranscriptFiles } from './adapters/transcripts.ts';
+import { PendingTurns, TranscriptFiles } from './adapters/transcripts.ts';
 import { plainServers } from './lib/mcp.ts';
 import { AcpRunner } from './runner.ts';
 
@@ -12,9 +12,12 @@ export default implementDaemon(manifest, {
       redaction: kernel.redaction,
       log: kernel.log.child('acp'),
       transcripts: new TranscriptFiles(kernel.state),
+      pending: new PendingTurns(kernel.state),
       // This build has no way to open a `${secret:NAME}` for an agent (use, never read): a server that names one is refused.
       mcp: async (_ferret, servers) => plainServers(servers),
     });
+    // Every agent child leads its own process group, so none dies with the daemon by itself: a stop ends them all, here.
+    kernel.lifecycle.onStop(() => runner.shutdown());
     return { hooks: { 'runners:acp': runner }, provides: { acp: runner } };
   },
 });

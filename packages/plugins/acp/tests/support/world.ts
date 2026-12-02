@@ -1,11 +1,11 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AcpLaunch, AcpMcpServer, RunSpec } from '@ferretry/core-ferrets/contract';
 import { emptyChildEnvironment, fenced, ferretId } from '@ferretry/core-ferrets/contract/testing';
-import type { ChildHandle, Clock, Log, Redaction, SpawnPort, StatePort } from '@ferretry/kernel/contract';
+import type { ChildHandle, Clock, Log, Redaction, SpawnOptions, SpawnPort, StatePort } from '@ferretry/kernel/contract';
 import { instantFromEpochMs, ok, type Instant, type Result } from '@ferretry/std';
-import { TranscriptFiles } from '../../daemon/adapters/transcripts.ts';
+import { PendingTurns, TranscriptFiles } from '../../daemon/adapters/transcripts.ts';
 import { AcpRunner } from '../../daemon/runner.ts';
 import type { AcpRecord } from '../../contract/index.ts';
 
@@ -20,11 +20,19 @@ export interface Script {
   readonly replay?: readonly unknown[];
   readonly stderr?: string;
   readonly prompts?: readonly Record<string, unknown>[][];
+  /** Where the fake agent writes the pid of a descendant it leaves running (step `orphan`). */
+  readonly orphanPid?: string;
 }
 
 /** A real child on the fake agent: a `ChildHandle` over `Bun.spawn`, the way the real kernel's spawn port hands one back. */
-export function realStart(program: string, args: readonly string[]): ChildHandle {
-  const child = Bun.spawn([program, ...args], { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' });
+export function realStart(program: string, args: readonly string[], options?: SpawnOptions): ChildHandle {
+  const child = Bun.spawn([program, ...args], {
+    stdin: 'pipe',
+    stdout: 'pipe',
+    stderr: 'pipe',
+    ...(options?.cwd === undefined ? {} : { cwd: options.cwd as string }),
+    ...(options?.ownGroup === true ? { detached: true } : {}),
+  });
   return {
     pid: child.pid,
     stdout: child.stdout as ReadableStream<Uint8Array>,
@@ -34,7 +42,13 @@ export function realStart(program: string, args: readonly string[]): ChildHandle
       child.stdin.flush();
     },
     kill(signal) {
-      child.kill((signal ?? 'SIGTERM') as NodeJS.Signals);
+      const name = (signal ?? 'SIGTERM') as NodeJS.Signals;
+      if (options?.ownGroup !== true) return child.kill(name);
+      try {
+        process.kill(-child.pid, name);
+      } catch {
+        child.kill(name);
+      }
     },
     exited: child.exited.then(code => (child.signalCode === null ? code : null)),
     pipes: [],
@@ -46,7 +60,17 @@ export function realStart(program: string, args: readonly string[]): ChildHandle
 function memoryState(): StatePort {
   const files = new Map<string, unknown[]>();
   const touched = new Map<string, number>();
+  const documents = new Map<string, unknown>();
   return {
+    async read(_file: unknown, name?: string) {
+      return { ok: true, value: documents.get(name ?? '') };
+    },
+    async write(_file: unknown, value: unknown, name?: string) {
+      documents.set(name ?? '', value);
+    },
+    async remove(_file: unknown, name?: string) {
+      documents.delete(name ?? '');
+    },
     async append(_file: unknown, entry: unknown, name?: string) {
       const key = name ?? '';
       files.set(key, [...(files.get(key) ?? []), entry]);
@@ -101,7 +125,14 @@ export interface World {
   readonly methods: () => Promise<readonly string[]>;
   /** What `session/new`, `resume` or `load` carried: the params the runner SENT. */
   readonly received: () => Promise<string>;
-  readonly spec: (script?: Script, launch?: Partial<AcpLaunch>, command?: readonly string[]) => Promise<RunSpec>;
+  readonly spec: (
+    script?: Script,
+    launch?: Partial<AcpLaunch>,
+    command?: readonly string[],
+    ferret?: typeof FERRET,
+  ) => Promise<RunSpec>;
+  /** A path inside this world's folder, for a file a test hands the fake agent. */
+  readonly pathIn: (name: string) => string;
   readonly records: (ferret?: string) => Promise<readonly AcpRecord[]>;
   /** A second runner over the SAME transcripts and no live agents: this daemon after a restart. */
   readonly restarted: () => AcpRunner;
@@ -136,9 +167,9 @@ export async function world(
     runBytes: async () => {
       throw new Error('no runBytes');
     },
-    start: (program, args) => {
+    start: (program, args, options) => {
       spawned.push([program, ...args].join(' '));
-      const child = realStart(program, args);
+      const child = realStart(program, args, options);
       pids.push(child.pid);
       return child;
     },
@@ -152,6 +183,7 @@ export async function world(
     redaction,
     log,
     transcripts,
+    pending: new PendingTurns(state),
     mcp: async (_ferret: unknown, servers: readonly AcpMcpServer[]) =>
       mcp === undefined ? ok(servers) : await mcp(servers),
   };
@@ -170,13 +202,16 @@ export async function world(
         .filter(line => line.startsWith('{"method"'))
         .map(line => (JSON.parse(line) as { method: string }).method),
     received: async () => await readFile(files.received, 'utf8').catch(() => ''),
-    spec: async (script = {}, launch = {}, command) => {
-      const path = join(dir, `script-${scripts++}.json`);
-      await writeFile(path, JSON.stringify({ ...files, prompts: [], ...script }));
+    pathIn: name => join(dir, name),
+    spec: async (script = {}, launch = {}, command, ferret = FERRET) => {
+      // The agent finds its script in its own working folder, so its command is the runner's real launch shape.
+      const agentDir = join(dir, `agent-${scripts++}`);
+      await mkdir(agentDir);
+      await writeFile(join(agentDir, 'script.json'), JSON.stringify({ ...files, prompts: [], ...script }));
       return {
-        ferret: FERRET,
-        command: command ?? ['env', process.execPath, AGENT, path],
-        cwd: fenced(dir),
+        ferret,
+        command: command ?? ['env', process.execPath, AGENT, '--profile', 'acp'],
+        cwd: fenced(agentDir),
         env: emptyChildEnvironment(),
         harness: 'fake-acp',
         acp: { mcpServers: [], resume: 'session/resume', permissions: 'ask', ...launch },

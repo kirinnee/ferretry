@@ -1,13 +1,14 @@
 /**
  * A FAKE ACP AGENT for the runner's tests: a bun script that speaks ACP v1 over stdio the way a real agent does, driven by a
- * JSON script file (argv[2]). No network, no model, no real agent. Every frame it receives is logged by METHOD NAME only to
+ * JSON script file (`script.json` in its working folder: its command is the runner's real launch shape, with no path in it). No network, no model, no real agent. Every frame it receives is logged by METHOD NAME only to
  * `script.log`; the `session/new` / `resume` / `load` params are written to `script.received` so a test can prove what the
  * runner SENT (and that it wrote nowhere else).
  *
  * Script: { log, received, session?, newError?, replay?: update[], stderr?: string, prompts: Step[][] }
- * Step:   { update } | { permission } | { wait: ms } | { hang } | { crash: code } | { garbage } | { end: stopReason }
+ * Step:   { update } | { permission } | { wait: ms } | { hang } | { crash: code } | { garbage } | { closeStdout } | { orphan } | { end: stopReason }
  */
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
+import { join } from 'node:path';
 
 interface Script {
   log: string;
@@ -16,17 +17,20 @@ interface Script {
   newError?: boolean;
   replay?: unknown[];
   stderr?: string;
+  orphanPid?: string;
   prompts: Record<string, unknown>[][];
 }
-const script = JSON.parse(readFileSync(process.argv[2] as string, 'utf8')) as Script;
+const script = JSON.parse(readFileSync(join(process.cwd(), 'script.json'), 'utf8')) as Script;
 const SESSION = script.session ?? 'sess-1';
 let promptIndex = 0;
 let nextId = 1000;
 let cancel: () => void = () => undefined;
 const waiting = new Map<string | number, (result: unknown) => void>();
 
+/** Writes straight to fd 1 (no stream wrapper), so the `closeStdout` step really closes the pipe. */
+const out = (text: string): void => void writeSync(1, text);
 const send = (message: Record<string, unknown>): void => {
-  process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+  out(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
 };
 const log = (entry: Record<string, unknown>): void => appendFileSync(script.log, `${JSON.stringify(entry)}\n`);
 if (script.stderr !== undefined) process.stderr.write(script.stderr);
@@ -54,7 +58,15 @@ async function runPrompt(id: string | number): Promise<void> {
       await cancelled;
       return send({ id, result: { stopReason: 'cancelled' } });
     } else if ('crash' in step) process.exit(step.crash as number);
-    else if ('garbage' in step) process.stdout.write('this is not json\n');
+    else if ('closeStdout' in step) {
+      // Closes its end of the pipe and stays alive: it can never answer again.
+      closeSync(1);
+      await new Promise(() => undefined);
+    } else if ('orphan' in step) {
+      // A descendant in the agent's own process group that outlives the agent and holds the pipes.
+      const orphan = Bun.spawn(['sleep', '60'], { stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' });
+      writeFileSync(script.orphanPid as string, String(orphan.pid));
+    } else if ('garbage' in step) out('this is not json\n');
     else if ('end' in step)
       return send({ id, result: { stopReason: step.end, usage: { inputTokens: 11, outputTokens: 7 } } });
   }

@@ -70,7 +70,7 @@ export interface TurnWatchDeps {
   readonly settleGone?: (
     ferret: FerretId,
     handle: string | undefined,
-    exited: { readonly from: string; readonly reason: string },
+    exited: { readonly from: string; readonly reason: string; readonly explained?: string },
     stillGone: () => Promise<boolean>,
   ) => Promise<boolean>;
   /**
@@ -244,6 +244,10 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
     );
     return document.success && OUTCOME_STATUSES.has(document.data.status);
   };
+  const interrupted = async (runner: Runner, ferret: FerretId, from: string) => {
+    const cut = await runner.interruption?.(ferret).catch(() => undefined);
+    return cut === undefined ? { from, reason: GONE_REASON } : { from, reason: cut, explained: cut };
+  };
   const notFinished = async (ferret: FerretId): Promise<boolean> => !(await outcomeRecorded(ferret));
   const noticeGone = (record: FerretRecord): void => {
     const runner = deps.runner(record.id);
@@ -267,7 +271,7 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
           await deps.settleGone?.(
             record.id,
             handle,
-            { from, reason: (await runner.interruption?.(record.id).catch(() => undefined)) ?? GONE_REASON },
+            await interrupted(runner, record.id, from),
             async () => (await runner.gone?.(record.id)) === true && (await notFinished(record.id)),
           );
           return;

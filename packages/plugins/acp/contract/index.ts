@@ -20,6 +20,8 @@ export const STARTUP_DEADLINE_MS = 60_000;
 /** A polite stop: how long `session/close` and a closed stdin get, then SIGTERM, then SIGKILL. */
 export const CLOSE_GRACE_MS = 10_000;
 export const TERM_GRACE_MS = 5_000;
+/** An agent whose stdout closed gets this long to exit by itself before it is killed: it can no longer speak. */
+export const EOF_GRACE_MS = 1_000;
 /** The most of one tool's input or output kept in the transcript, in characters. */
 export const MAX_TOOL_PAYLOAD = 16 * 1024;
 
@@ -109,7 +111,9 @@ export const PermissionParamsSchema = z.looseObject({
       }),
     )
     .min(1)
-    .max(16),
+    .max(16)
+    // A chosen option id must name exactly one one-time option: an offer that repeats an id is ambiguous and refused.
+    .refine(options => new Set(options.map(option => option.optionId)).size === options.length),
 });
 export type PermissionParams = z.infer<typeof PermissionParamsSchema>;
 
@@ -226,6 +230,19 @@ export const ACP_TRANSCRIPTS = defineState({
   format: 1,
   schema: AcpRecordSchema,
   onDamaged: 'subsystem',
+});
+
+/**
+ * `pending/<ferret>.json`: the one turn a ferret's agent is running, written before its prompt is sent and removed when the turn
+ * ends. It is what proves a daemon restart cut a turn off, whatever the length of the transcript (which is bounded on read).
+ */
+export const ACP_PENDING = defineState({
+  name: 'pending-turn',
+  path: 'pending/*.json',
+  store: 'json',
+  format: 1,
+  schema: z.strictObject({ transcript: z.string().min(1).max(300), at: At }),
+  onDamaged: { narrower: 'a damaged marker reads as no pending turn' },
 });
 
 /** The sentence a turn cut off by a daemon restart is told in, in the ferret's journal and its transcript. */

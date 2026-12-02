@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { JsonValue } from '@ferretry/std';
 import type { RunnerRequestAnswer } from '@ferretry/core-ferrets/contract';
 import type { PermissionParams } from '../../contract/index.ts';
@@ -21,7 +20,7 @@ export type Choice =
 export interface HeldRequest {
   /** The agent's own JSON-RPC id for the request: what the answer is addressed to. */
   readonly rpcId: string | number;
-  /** The card's id: a digest of everything a person decides on, so a changed request is a new one. */
+  /** The card's id: fresh for EACH held request (never derived from its content), so it names this ferret's this request only. */
   readonly requestId: string;
   readonly toolTitle: string;
   /** The ids and words the card shows, numbered 1..n in order: `number - 1` indexes this. */
@@ -53,6 +52,8 @@ function whatOf(input: unknown, mask: (text: string) => string): string | undefi
 
 export function holdRequest(
   rpcId: string | number,
+  /** A value never used before by any request: the caller's own (16 random hex digits, the card id's format). The id a person's answer must carry. */
+  requestId: string,
   params: PermissionParams,
   harness: string,
   mask: (text: string) => string,
@@ -70,17 +71,6 @@ export function holdRequest(
     choices.push({ kind: 'cancel', label: 'Deny', mapped: 'deny' });
   if (choices.length < 2) choices.push({ kind: 'cancel', label: 'Cancel', mapped: 'deny' });
   const title = bounded((toolCall.title ?? toolCall.kind ?? 'tool call').trim() || 'tool call', 120);
-  const requestId = createHash('sha256')
-    .update(
-      JSON.stringify([
-        toolCall.toolCallId,
-        toolCall.title,
-        toolCall.kind,
-        offered.map(o => [o.optionId, o.kind, o.name]),
-      ]),
-    )
-    .digest('hex')
-    .slice(0, 16);
   const what = whatOf(toolCall.rawInput, mask);
   const view: JsonValue = {
     id: requestId,

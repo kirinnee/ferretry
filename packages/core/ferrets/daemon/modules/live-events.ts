@@ -93,6 +93,27 @@ class MaskedLiveActivity implements LiveActivitySource {
 }
 
 /**
+ * A ferret stopped because a daemon restart cut its turn off says so in its readout: the runner's own sentence (the cause's
+ * `explained`) is the frame's one text, so the turn that was not finished is never silently lost. Any other ferret is the
+ * inner source's, unchanged.
+ */
+class InterruptedLive implements LiveActivitySource {
+  constructor(
+    private readonly inner: LiveActivitySource,
+    private readonly record: LiveEventsDeps['record'],
+    private readonly clock: ClockPort,
+  ) {}
+
+  async sample(sessionId: string, signal: AbortSignal): Promise<SessionLiveActivity | undefined> {
+    const sample = await this.inner.sample(sessionId, signal);
+    const held = this.record(sessionId as unknown as FerretId);
+    const cause = held?.state === 'stopped' ? held.cause : undefined;
+    if (cause?.kind !== 'terminal_gone' || cause.explained === undefined) return sample;
+    return { ...(sample ?? { sessionId, at: this.clock.now() }), verb: cause.explained.slice(0, VERB_MAX) };
+  }
+}
+
+/**
  * The history the readout reads, bound to whoever provides it AT THE TIME OF THE ASK: no provider is an empty history
  * (the readout then says `typical`) and a finished compaction is not kept.
  */
@@ -130,7 +151,7 @@ export function buildLiveEvents(deps: LiveEventsDeps): {
     hookHistory(deps.history),
   );
   return {
-    live: new MaskedLiveActivity(live, deps.redaction),
+    live: new MaskedLiveActivity(new InterruptedLive(live, deps.record, deps.clock), deps.redaction),
     transcript: new FileTranscriptChanges({
       file: async sessionId => await deps.transcript.reads.transcriptFile(sessionId as SessionId),
       stat: deps.transcript.reads.transcriptStat,

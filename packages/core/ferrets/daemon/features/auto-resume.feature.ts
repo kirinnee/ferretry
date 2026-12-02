@@ -55,7 +55,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       const cut = await runnerOf(ferret)
         ?.interruption?.(ferret)
         .catch(() => undefined);
-      return await service.settleGone(ferret, handle, cut === undefined ? exited : { ...exited, reason: cut });
+      return await service.settleGone(
+        ferret,
+        handle,
+        cut === undefined ? exited : { ...exited, reason: cut, explained: cut },
+      );
     },
     decide: async input => await hooks.decideAnswered(AutoResumeDecide, input),
     // Why a resume was refused (a start.decide taker's sentence, a launch's message) is kept in the journal and the

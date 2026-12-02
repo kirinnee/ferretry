@@ -135,7 +135,7 @@ export const endCauseWord = (cause: NonNullable<FerretSummary['cause']>): string
     case 'tmux_crashed':
       return 'Its terminal server crashed';
     case 'terminal_gone':
-      return 'Its terminal vanished';
+      return cause.explained ?? 'Its terminal vanished';
     case 'signal':
       return `Killed by signal ${cause.signal}`;
     case 'agent_crashed':

@@ -117,6 +117,7 @@ describe('what a look and an observation say', () => {
   const mask = (text: string) => text.replaceAll('SECRET', '***');
   const held = holdRequest(
     7,
+    'req-1',
     {
       sessionId: 's',
       toolCall: { toolCallId: 't', title: 'Run SECRET', kind: 'execute', rawInput: { cmd: 'SECRET' } },
