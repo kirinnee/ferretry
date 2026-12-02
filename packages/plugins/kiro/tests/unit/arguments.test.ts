@@ -2,9 +2,18 @@ import { describe, expect, test } from 'bun:test';
 import { kiroArguments, refuseCloud } from '../../daemon/harness.ts';
 
 describe('the Kiro launch argv', () => {
-  test('skip mode trusts all tools and the work folder; auto mode keeps Kiro’s own prompts', () => {
-    expect(kiroArguments({ permissionMode: 'skip' })).toEqual(['chat', '--trust-workspace', '--trust-all-tools']);
-    expect(kiroArguments({ permissionMode: 'auto' })).toEqual(['chat', '--trust-workspace']);
+  test('skip mode trusts all tools; auto mode keeps Kiro’s own prompts; neither trusts the workspace by itself', () => {
+    expect(kiroArguments({ permissionMode: 'skip' })).toEqual(['chat', '--trust-all-tools']);
+    expect(kiroArguments({ permissionMode: 'auto' })).toEqual(['chat']);
+  });
+  test('the workspace is trusted only when the owner turned that on, in either mode', () => {
+    expect(kiroArguments({ permissionMode: 'auto', trustWorkspace: true })).toEqual(['chat', '--trust-workspace']);
+    expect(kiroArguments({ permissionMode: 'skip', trustWorkspace: true })).toEqual([
+      'chat',
+      '--trust-workspace',
+      '--trust-all-tools',
+    ]);
+    expect(kiroArguments({ permissionMode: 'auto', trustWorkspace: false })).toEqual(['chat']);
   });
   test('model, effort and a resumed session ride as their own flags', () => {
     expect(
@@ -14,16 +23,7 @@ describe('the Kiro launch argv', () => {
         effort: 'high',
         resume: '3f2b8c1e-9a4d-4e6f-8b7a-0c1d2e3f4a5b',
       }),
-    ).toEqual([
-      'chat',
-      '--trust-workspace',
-      '--resume-id',
-      '3f2b8c1e-9a4d-4e6f-8b7a-0c1d2e3f4a5b',
-      '--model',
-      'auto',
-      '--effort',
-      'high',
-    ]);
+    ).toEqual(['chat', '--resume-id', '3f2b8c1e-9a4d-4e6f-8b7a-0c1d2e3f4a5b', '--model', 'auto', '--effort', 'high']);
   });
   test('the argv can never carry the cloud sandbox flags, whatever the inputs', () => {
     for (const mode of ['auto', 'skip'] as const)

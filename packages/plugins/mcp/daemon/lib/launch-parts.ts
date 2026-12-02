@@ -1,7 +1,6 @@
 import {
   type HarnessKey,
   isRecordedHarnessKey,
-  type RecordedHarnessKey,
   type LaunchPart,
   type LaunchPartSource,
   type LaunchSpec,
@@ -12,6 +11,7 @@ import {
   type SecretName,
   secretReferencesIn,
 } from '@ferretry/core-vault/contract';
+import { createHash } from 'node:crypto';
 import type { JsonValue } from '@ferretry/std';
 import {
   MCP_TOKEN_VARIABLE_PATTERN,
@@ -37,7 +37,7 @@ type McpLaunchPart = Extract<LaunchPart, { readonly kind: 'mcp' }>;
  */
 export function mcpParts(
   items: ReadonlyMap<string, McpItem>,
-  harness: RecordedHarnessKey,
+  harness: HarnessKey,
   format?: McpDocumentFormat,
 ): readonly McpLaunchPart[] {
   const parts: McpLaunchPart[] = [];
@@ -93,6 +93,8 @@ export interface McpLaunchPartsDeps {
   readonly renewal: McpLaunchRenewal;
   /** The document format a harness takes MCP servers in; undefined for a harness this machine does not know. */
   mcpFormat(harness: HarnessKey): McpDocumentFormat | undefined;
+  /** Whether the harness reads a server's `env` as `${VARIABLE}` from its process environment (`HarnessFacts.mcp.envVariables`). */
+  mcpEnvVariables?(harness: HarnessKey): boolean;
   /**
    * The item names the launch's runtime profile stack carries (D10). A launch with no runtime, or a runtime whose
    * stack cannot be resolved, carries none.
@@ -161,8 +163,10 @@ export class McpLaunchParts implements LaunchPartSource {
     const layered = await this.deps.layered(spec.runtime);
     const items = new Map([...this.deps.items()].filter(([name]) => layered.has(name)));
     const format = this.deps.mcpFormat(spec.harness);
-    // A harness whose MCP format this plugin does not write gets no servers from it: never another harness's.
-    const servers = isRecordedHarnessKey(spec.harness) ? mcpParts(items, spec.harness, format) : [];
+    // A harness whose MCP format this plugin does not write gets no servers from it: never another harness's. One that
+    // declares it reads `${VARIABLE}` in `env` (`HarnessFacts.mcp.envVariables`) is served too, its references as variables.
+    const envVariables = this.deps.mcpEnvVariables?.(spec.harness) === true;
+    const servers = isRecordedHarnessKey(spec.harness) || envVariables ? mcpParts(items, spec.harness, format) : [];
     const signedIn = new Map<string, { readonly names: McpOAuthSecretNames; readonly url: string }>();
     const named = new Set<SecretName>();
     for (const part of servers) {
@@ -181,7 +185,8 @@ export class McpLaunchParts implements LaunchPartSource {
     ]);
     const held = signedIn.size === 0 ? new Set<SecretName>() : await this.deps.held();
     const env: Record<string, string> = { ...project.env };
-    const parts: LaunchPart[] = servers.map(part => {
+    const parts: LaunchPart[] = servers.map(plain => {
+      const part = envVariables ? withEnvVariables(plain, env) : plain;
       const server = signedIn.get(part.name);
       if (server === undefined || !held.has(server.names.access)) return part;
       env[server.names.variable] = optionalSecretReference(server.names.access);
@@ -205,6 +210,27 @@ export class McpLaunchParts implements LaunchPartSource {
     if (Object.keys(env).length > 0) parts.push({ kind: 'env', env });
     return parts;
   }
+}
+
+/**
+ * A server whose `env` names a `${secret:NAME}`, for a harness that reads `${VARIABLE}` there: the file keeps only the
+ * variable, and `env` (the launch's `env` part) binds that variable to the original value, which the Vault opens for the
+ * child. The variable is named by a hash of the server and the key, so two servers can never share one.
+ */
+function withEnvVariables(part: McpLaunchPart, bound: Record<string, string>): McpLaunchPart {
+  const config = part.config;
+  if (typeof config !== 'object' || config === null || Array.isArray(config)) return part;
+  const env = config.env;
+  if (typeof env !== 'object' || env === null || Array.isArray(env)) return part;
+  const prefix = `FY_MCPENV_${createHash('sha256').update(part.name).digest('hex').slice(0, 8).toUpperCase()}_`;
+  const rewritten: Record<string, JsonValue> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (typeof value === 'string' && secretReferencesIn(value).length > 0 && /^[A-Za-z_][A-Za-z0-9_]*$/u.test(key)) {
+      bound[`${prefix}${key}`] = value;
+      rewritten[key] = `\${${prefix}${key}}`;
+    } else rewritten[key] = value;
+  }
+  return { ...part, config: { ...config, env: rewritten } };
 }
 
 /** A project server's `headersHelper`, when Claude reads it and its header names a sign-in variable (the same command as a machine server's). */

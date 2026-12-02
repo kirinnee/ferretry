@@ -12,7 +12,7 @@ export default definePlugin({
   kinds: ['harness'],
   data: { config: [KIRO_CONFIG as ConfigDef], state: [KIRO_HOMES] },
   hooks: { takes: [{ hook: Harnesses, key: KIRO }, { hook: StartDecide }] },
-  // `downloads` holds the one pinned release this plugin installs; `tar` unpacks it after its size and SHA-256 matched.
+  // `downloads` holds the one pinned release this plugin installs; `tar` unpacks the verified bytes (size and SHA-256 matched) from stdin.
   permissions: {
     roots: ['agent-homes', 'downloads'],
     spawn: ['kiro-cli', 'env', 'which', 'tar', 'uname'],

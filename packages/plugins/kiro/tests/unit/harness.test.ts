@@ -122,24 +122,43 @@ describe('Kiro on the harness kit', () => {
   test('it offers NO package-manager install: the npm package named kiro-cli is a squatter', async () => {
     const f = await fixture();
     expect(f.harness.runtime?.install).toBeUndefined();
-    expect(f.harness.update).toBeDefined();
     await f.host.stop();
   });
-  test('it offers no model list, and update reports the install it was handed, installed or not', async () => {
+  test('setup can install it: the descriptor carries the pinned installer, and it reports installed or not', async () => {
     const f = await fixture();
     expect(await f.harness.runtime?.models('any')).toEqual({ choices: [] });
+    expect(f.harness.runtime?.installer?.command).toContain('3.8.1');
     const installed = kiroHarness(
       f.probe.kernel(),
-      () => ({ permissionMode: 'skip' }),
+      () => ({ permissionMode: 'skip', trustWorkspace: false }),
       async () => ({ installed: true, binary: '/b' }),
     );
-    expect(await installed.update?.()).toMatchObject({ updated: true, version: '3.8.1' });
+    expect(await installed.runtime?.installer?.run()).toMatchObject({ installed: true });
     const refused = kiroHarness(
       f.probe.kernel(),
-      () => ({ permissionMode: 'skip' }),
+      () => ({ permissionMode: 'skip', trustWorkspace: false }),
       async () => ({ installed: false, sentence: 'nope' }),
     );
-    expect(await refused.update?.()).toEqual({ updated: false, sentence: 'nope' });
+    expect(await refused.runtime?.installer?.run()).toMatchObject({ installed: false });
+    await f.host.stop();
+  });
+  test('an MCP server that still names a Vault secret is refused; one bound to a launch variable is written as that variable only', async () => {
+    const f = await fixture();
+    await expect(
+      f.harness.prepareHome({
+        ...f.spec,
+        parts: [{ kind: 'mcp', name: 'vaulted', config: { command: 'bun', env: { TOKEN: '${secret:WORK_TOKEN}' } } }],
+      }),
+    ).rejects.toThrow('names a Vault secret');
+    await f.harness.prepareHome({
+      ...f.spec,
+      parts: [
+        { kind: 'mcp', name: 'vaulted', config: { command: 'bun', env: { TOKEN: '${FY_MCPENV_0A1B2C3D_TOKEN}' } } },
+      ],
+    });
+    const file = f.host.rootText('agent-homes', 'f1/settings/mcp.json') ?? '';
+    expect(file).toContain('${FY_MCPENV_0A1B2C3D_TOKEN}');
+    expect(file).not.toContain('secret:');
     await f.host.stop();
   });
   test('a program that is not Kiro (a placeholder that prints another line) is not found', async () => {
@@ -223,7 +242,6 @@ describe('Kiro on the harness kit', () => {
     expect(run.command.slice(run.command.indexOf(FAKE_KIRO))).toEqual([
       FAKE_KIRO,
       'chat',
-      '--trust-workspace',
       '--trust-all-tools',
       '--model',
       'auto',
@@ -242,6 +260,17 @@ describe('Kiro on the harness kit', () => {
     const { run } = await launched(f, 'resume', 'c0ffee00-0000-4000-8000-000000000002');
     expect(run.command.join(' ')).toContain('--resume-id c0ffee00-0000-4000-8000-000000000002');
     expect(run.command).not.toContain('--trust-all-tools');
+    expect(run.command).not.toContain('--trust-workspace');
+    await f.host.stop();
+  });
+  test('auto mode never trusts the workspace, so a fresh clone cannot run its own hooks unasked; the owner switch does', async () => {
+    const f = await fixture();
+    f.host.setConfig('harness-kiro.yaml', { binary: FAKE_KIRO, permissionMode: 'auto' });
+    expect((await launched(f, 'start')).run.command).not.toContain('--trust-workspace');
+    f.host.setConfig('harness-kiro.yaml', { binary: FAKE_KIRO, permissionMode: 'auto', trustWorkspace: true });
+    const trusted = (await launched(f, 'start')).run.command;
+    expect(trusted).toContain('--trust-workspace');
+    expect(trusted).not.toContain('--trust-all-tools');
     await f.host.stop();
   });
   test('a resume id that could read as a flag is refused before anything runs', async () => {
@@ -275,20 +304,28 @@ describe('Kiro on the harness kit', () => {
     expect((await f.harness.deliver(f.spec.ferret, {} as never, { id: 'm1', text: 'hi' })).status).toBe('refused');
     await f.host.stop();
   });
-  test('loosening the binary or the permission mode is held; tightening is not', () => {
-    expect(KIRO_CONFIG.loosens({ permissionMode: 'auto' }, { permissionMode: 'skip' })).toHaveLength(1);
-    expect(KIRO_CONFIG.loosens({ permissionMode: 'skip' }, { permissionMode: 'auto' })).toHaveLength(0);
-    expect(KIRO_CONFIG.loosens({ permissionMode: 'skip' }, { permissionMode: 'skip', binary: '/other' })).toHaveLength(
-      1,
-    );
+  test('loosening the binary, the permission mode or workspace trust is held; tightening is not', () => {
+    const config = (over: { permissionMode?: 'auto' | 'skip'; trustWorkspace?: boolean; binary?: string }) => ({
+      permissionMode: 'skip' as const,
+      trustWorkspace: false,
+      ...over,
+    });
+    expect(KIRO_CONFIG.loosens(config({ permissionMode: 'auto' }), config({ permissionMode: 'skip' }))).toHaveLength(1);
+    expect(KIRO_CONFIG.loosens(config({ permissionMode: 'skip' }), config({ permissionMode: 'auto' }))).toHaveLength(0);
+    expect(KIRO_CONFIG.loosens(config({}), config({ trustWorkspace: true }))).toHaveLength(1);
+    expect(KIRO_CONFIG.loosens(config({ trustWorkspace: true }), config({}))).toHaveLength(0);
+    expect(KIRO_CONFIG.loosens(config({}), config({ binary: '/other' }))).toHaveLength(1);
   });
 });
 
 describe('the command the harness builds, run against the strict fake Kiro (no network, no sign-in)', () => {
-  async function runFake(env: Record<string, string>, over: { permissionMode?: 'auto' | 'skip' } = {}) {
+  async function runFake(
+    env: Record<string, string>,
+    over: { permissionMode?: 'auto' | 'skip'; trustWorkspace?: boolean } = {},
+  ) {
     const f = await fixture();
-    if (over.permissionMode !== undefined)
-      f.host.setConfig('harness-kiro.yaml', { binary: FAKE_KIRO, permissionMode: over.permissionMode });
+    if (over.permissionMode !== undefined || over.trustWorkspace !== undefined)
+      f.host.setConfig('harness-kiro.yaml', { binary: FAKE_KIRO, ...over });
     const { run } = await launched(f, 'start');
     // The test host's homes are virtual; the fake runs for real, so the same command is pointed at a private temp folder.
     const home = mkdtempSync(join(tmpdir(), 'kiro-fake-'));
@@ -314,11 +351,16 @@ describe('the command the harness builds, run against the strict fake Kiro (no n
     done();
     expect(ran.stderr).toBe('');
     expect(ran.status).toBe(0);
+    expect(ran.stdout.trim()).toBe('trust_workspace=no trust_all=yes model=auto effort= resume=');
+  });
+  test('the owner’s trust switch reaches the fake as the workspace flag', async () => {
+    const { ran, done } = await runFake({ KIRO_API_KEY: CANARY }, { trustWorkspace: true });
+    done();
     expect(ran.stdout.trim()).toBe('trust_workspace=yes trust_all=yes model=auto effort= resume=');
   });
   test('auto mode reaches the fake without the trust-all flag', async () => {
     const { ran, done } = await runFake({ KIRO_API_KEY: CANARY }, { permissionMode: 'auto' });
     done();
-    expect(ran.stdout.trim()).toBe('trust_workspace=yes trust_all=no model=auto effort= resume=');
+    expect(ran.stdout.trim()).toBe('trust_workspace=no trust_all=no model=auto effort= resume=');
   });
 });

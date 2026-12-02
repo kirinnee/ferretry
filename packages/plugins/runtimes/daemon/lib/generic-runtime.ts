@@ -807,9 +807,7 @@ export class GenericRuntimes {
             const { choice } = plan;
             let success = false;
             try {
-              success =
-                (await this.deps.kernel.spawn.run(choice.program, choice.args, { sealed: true, timeout: minutes(15) }))
-                  .exitCode === 0;
+              success = await choice.run();
             } catch {
               /* The fixed refusal below never quotes package-manager output. */
             }
@@ -837,13 +835,23 @@ export class GenericRuntimes {
       }),
     };
   }
-  private async installChoice(item: Registered) {
+  private async installChoice(
+    item: Registered,
+  ): Promise<{ readonly command: string; readonly run: () => Promise<boolean> } | undefined> {
     for (const [manager, args] of Object.entries(item.runtime.install ?? {})) {
       const program = manager;
       if (args === undefined) continue;
       const path = await this.deps.kernel.paths.which(program);
-      if (path !== undefined) return { program: path, args, command: [program, ...args].join(' ') };
+      if (path !== undefined)
+        return {
+          command: [program, ...args].join(' '),
+          run: async () =>
+            (await this.deps.kernel.spawn.run(path, args, { sealed: true, timeout: minutes(15) })).exitCode === 0,
+        };
     }
-    return undefined;
+    const installer = item.runtime.installer;
+    return installer === undefined
+      ? undefined
+      : { command: installer.command, run: async () => (await installer.run()).installed };
   }
 }

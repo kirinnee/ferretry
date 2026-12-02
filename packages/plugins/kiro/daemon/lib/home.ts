@@ -11,7 +11,8 @@ export const KIRO_FACTS = {
   displayName: 'Kiro',
   instructionFile: 'AGENTS.md',
   skillsDir: 'skills',
-  mcp: { format: 'json' as const, file: 'mcp.json' },
+  // Kiro expands `${VARIABLE}` in a server's env from its own environment, so a vault reference reaches it as a variable.
+  mcp: { format: 'json' as const, file: 'mcp.json', envVariables: true as const },
   // The signed-in conversation store is a SQLite database whose layout has not been captured, so no byte parser exists.
   transcriptFormat: 'kiro-none',
   catalogHalf: 'kiro',
@@ -23,6 +24,9 @@ const record = (value: JsonValue): value is Record<string, JsonValue> =>
 /** Launch parts use the shared MCP shape; Kiro's `settings/mcp.json` names a local server `command` and a remote one `url`. */
 function mcpServer(value: JsonValue): JsonValue {
   if (!record(value)) throw new LaunchRefusal('Kiro received an unsupported MCP server');
+  // Kiro cannot open a Vault reference, so one must already be a launch variable: never copy a `${secret:…}` into its file.
+  if (/\$\{secret\??:/u.test(JSON.stringify(value)))
+    throw new LaunchRefusal('A Kiro MCP server names a Vault secret in a place Kiro cannot read it from');
   const env = record(value.env ?? null) ? { env: value.env } : {};
   if (typeof value.url === 'string')
     return {

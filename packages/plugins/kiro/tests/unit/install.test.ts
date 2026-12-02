@@ -6,98 +6,141 @@ import { installRelease } from '../../daemon/lib/install.ts';
 import { KIRO_BINARY_PATH, KIRO_VERSION, type KiroRelease } from '../../daemon/lib/release.ts';
 
 const body = new TextEncoder().encode('synthetic kiro release bytes');
+const program = new TextEncoder().encode('synthetic kiro program');
 const pin: KiroRelease = {
   target: 'linux-x86_64',
   url: `https://${KIRO_RELEASE_HOST}/stable/${KIRO_VERSION}/kirocli-x86_64-linux.tar.gz`,
   bytes: body.byteLength,
   sha256: createHash('sha256').update(body).digest('hex'),
 };
+const BINARY = `/downloads/kiro/${KIRO_VERSION}/${KIRO_BINARY_PATH}`;
 
-/** A tiny in-memory `downloads` root, a scripted `uname`/`tar`, and a fetch that serves `served`. */
-function world(served: Uint8Array | (() => Response), uname = 'Linux x86_64\n', tarExit = 0) {
+/**
+ * A tiny in-memory `downloads` root (with an install already in it unless `existing` is false), a scripted `uname`/`tar`,
+ * and a fetch that serves `served` and records every URL it was asked for.
+ */
+function world(
+  served: Uint8Array | (() => Response),
+  options: {
+    uname?: string;
+    tarExit?: number;
+    tarOutput?: Uint8Array;
+    existing?: boolean;
+    publishFails?: boolean;
+  } = {},
+) {
   const files = new Map<string, Uint8Array>();
-  const calls: { program: string; args: readonly string[]; archive?: Uint8Array | undefined }[] = [];
+  if (options.existing !== false) files.set(BINARY, new TextEncoder().encode('the good install'));
+  const requested: string[] = [];
+  const spawned: { program: string; args: readonly string[]; stdin?: Uint8Array | string | undefined }[] = [];
+  const written: string[] = [];
   const fenced = (relative: string) => ({ ok: true as const, value: `/downloads/${relative}` });
   const root = {
     resolve: fenced,
     makeDirectory: async () => {},
-    writeBytes: async (path: string, bytes: Uint8Array) => void files.set(path, bytes),
+    writeBytes: async (path: string) => void written.push(path),
+    publish: async (path: string, bytes: Uint8Array) => {
+      if (options.publishFails === true) throw new Error('disk full');
+      files.set(path, bytes);
+      return { outcome: 'published' as const };
+    },
     remove: async (path: string) => {
+      written.push(`remove ${path}`);
       for (const key of [...files.keys()]) if (key.startsWith(path)) files.delete(key);
     },
     lstat: async (path: string) => (files.has(path) ? { kind: 'file' as const } : undefined),
   };
   const kernel = {
     fetch: {
-      request: async () => (typeof served === 'function' ? served() : new Response(served as unknown as BodyInit)),
+      request: async (url: string) => {
+        requested.push(url);
+        return typeof served === 'function' ? served() : new Response(served as unknown as BodyInit);
+      },
     },
     roots: { root: () => root },
     spawn: {
-      run: async (program: string, args: readonly string[]) => {
-        calls.push({ program, args, archive: files.get(String(args[1])) });
-        if (program === 'uname') return { exitCode: 0, signal: null, stdout: uname, stderr: '' };
-        // A real `tar` would unpack the program; the stand-in puts it where the install expects it.
-        if (tarExit === 0) files.set(`/downloads/kiro/${KIRO_VERSION}/${KIRO_BINARY_PATH}`, new Uint8Array([1]));
-        return { exitCode: tarExit, signal: null, stdout: '', stderr: '' };
+      run: async (name: string, args: readonly string[]) => {
+        spawned.push({ program: name, args });
+        return { exitCode: 0, signal: null, stdout: options.uname ?? 'Linux x86_64\n', stderr: '' };
+      },
+      runBytes: async (name: string, args: readonly string[], spawnOptions?: { stdin?: Uint8Array | string }) => {
+        spawned.push({ program: name, args, stdin: spawnOptions?.stdin });
+        const exitCode = options.tarExit ?? 0;
+        return {
+          exitCode,
+          signal: null,
+          stdout: exitCode === 0 ? (options.tarOutput ?? program) : new Uint8Array(),
+          stderr: new Uint8Array(),
+          stdoutTruncated: false,
+          stderrTruncated: false,
+        };
       },
     },
   } as unknown as Pick<KernelPorts, 'fetch' | 'roots' | 'spawn'>;
-  return { kernel, files, calls };
+  return { kernel, files, requested, spawned, written };
 }
+const text = (bytes: Uint8Array | undefined) => new TextDecoder().decode(bytes);
 
 describe('installing the pinned release', () => {
-  test('a verified archive is written, unpacked for the one program only, deleted, and the program is reported', async () => {
+  test('a verified archive goes to tar on stdin, only the program comes back and it replaces the install in one publish', async () => {
     const w = world(body);
-    const done = await installRelease(w.kernel, () => pin);
-    expect(done).toEqual({ installed: true, binary: `/downloads/kiro/${KIRO_VERSION}/${KIRO_BINARY_PATH}` });
-    const tar = w.calls.find(call => call.program === 'tar');
-    expect(tar?.args).toEqual([
-      '-xzf',
-      `/downloads/kiro/${KIRO_VERSION}/release.tar.gz`,
-      '-C',
-      `/downloads/kiro/${KIRO_VERSION}`,
-      KIRO_BINARY_PATH,
-    ]);
-    expect(tar?.archive).toEqual(body);
-    expect(w.files.has(`/downloads/kiro/${KIRO_VERSION}/release.tar.gz`)).toBe(false);
+    expect(await installRelease(w.kernel, () => pin)).toEqual({ installed: true, binary: BINARY });
+    const tar = w.spawned.find(call => call.program === 'tar');
+    expect(tar?.args).toEqual(['-xzOf', '-', KIRO_BINARY_PATH]);
+    expect(tar?.stdin).toEqual(body);
+    expect(text(w.files.get(BINARY))).toBe('synthetic kiro program');
+    // No archive on disk, no folder removed: the only write is the publish.
+    expect(w.written).toEqual([]);
+    expect([...w.files.keys()]).toEqual([BINARY]);
   });
-  test('an archive whose hash differs is never written and never unpacked', async () => {
+  test('an archive whose hash differs is never unpacked and the existing install is untouched', async () => {
     const w = world(new TextEncoder().encode('synthetic kiro release bytez'));
-    const done = await installRelease(w.kernel, () => pin);
-    expect(done).toEqual({ installed: false, sentence: expect.stringContaining('thrown away') });
-    expect(w.calls.some(call => call.program === 'tar')).toBe(false);
-    expect(w.files.size).toBe(0);
-  });
-  test('a machine with no pinned release is told so and nothing is downloaded', async () => {
-    const w = world(body, 'FreeBSD amd64\n');
-    const done = await installRelease(w.kernel);
-    expect(done).toEqual({ installed: false, sentence: expect.stringContaining('no pinned Kiro release') });
-    expect(w.calls.map(call => call.program)).toEqual(['uname']);
-  });
-  test('a tar that fails leaves no install and says it could not be unpacked', async () => {
-    const w = world(body, 'Linux x86_64\n', 1);
     expect(await installRelease(w.kernel, () => pin)).toEqual({
       installed: false,
-      sentence: 'The Kiro release could not be unpacked.',
+      sentence: expect.stringContaining('thrown away'),
     });
+    expect(w.spawned.some(call => call.program === 'tar')).toBe(false);
+    expect(text(w.files.get(BINARY))).toBe('the good install');
   });
-  test('a redirect is followed by hand, one that names no place is an error, and a loop is stopped', async () => {
-    let hops = 0;
-    const redirected = world(() =>
-      hops++ === 0
-        ? new Response(null, { status: 302, headers: { location: '/elsewhere' } })
-        : new Response(body as unknown as BodyInit),
-    );
-    expect(await installRelease(redirected.kernel, () => pin)).toMatchObject({ installed: true });
-    const bare = world(() => new Response(null, { status: 302 }));
-    expect(await installRelease(bare.kernel, () => pin)).toMatchObject({
+  test('a 503 on a re-download keeps the install that was already there', async () => {
+    const w = world(() => new Response(null, { status: 503 }));
+    expect(await installRelease(w.kernel, () => pin)).toEqual({
       installed: false,
-      sentence: expect.stringContaining('kept redirecting'),
+      sentence: 'Kiro could not be downloaded (the server said 503).',
     });
-    const loop = world(() => new Response(null, { status: 302, headers: { location: '/again' } }));
-    expect(await installRelease(loop.kernel, () => pin)).toEqual({
+    expect(text(w.files.get(BINARY))).toBe('the good install');
+    expect(w.written).toEqual([]);
+  });
+  test('a tar that fails, prints nothing, or a publish that fails each keep the existing install', async () => {
+    for (const options of [{ tarExit: 1 }, { tarOutput: new Uint8Array() }]) {
+      const w = world(body, options);
+      expect(await installRelease(w.kernel, () => pin)).toEqual({
+        installed: false,
+        sentence: 'The Kiro release could not be unpacked.',
+      });
+      expect(text(w.files.get(BINARY))).toBe('the good install');
+    }
+    const full = world(body, { publishFails: true });
+    expect(await installRelease(full.kernel, () => pin)).toEqual({ installed: false, sentence: 'disk full' });
+    expect(text(full.files.get(BINARY))).toBe('the good install');
+  });
+  test('a machine with no pinned release is told so and nothing is downloaded', async () => {
+    const w = world(body, { uname: 'FreeBSD amd64\n' });
+    expect(await installRelease(w.kernel)).toEqual({
       installed: false,
-      sentence: 'The Kiro download kept redirecting; it was stopped.',
+      sentence: expect.stringContaining('no pinned Kiro release'),
     });
+    expect(w.spawned.map(call => call.program)).toEqual(['uname']);
+    expect(w.requested).toEqual([]);
+  });
+  test('a redirect, even to the same host, is refused: only the pinned URL is ever requested', async () => {
+    const w = world(() => new Response(null, { status: 302, headers: { location: '/elsewhere' } }));
+    expect(await installRelease(w.kernel, () => pin)).toEqual({
+      installed: false,
+      sentence: expect.stringContaining('redirected away from its pinned address'),
+    });
+    expect(w.requested).toEqual([pin.url]);
+    expect(w.spawned.some(call => call.program === 'tar')).toBe(false);
+    expect(text(w.files.get(BINARY))).toBe('the good install');
   });
 });

@@ -27,5 +27,13 @@ export interface HarnessRuntimeDescriptor {
   readonly detect: () => Promise<HarnessInstall | HarnessMissing>;
   /** Arguments to the named package manager. Missing managers are not offered. */
   readonly install?: Readonly<Partial<Record<'npm' | 'brew', readonly string[]>>>;
+  /**
+   * For a harness with no package manager of its own: the vendor release it installs itself, pinned and verified.
+   * `command` is the one sentence setup shows before it runs (a package-manager plan is preferred when both exist).
+   */
+  readonly installer?: {
+    readonly command: string;
+    readonly run: () => Promise<{ readonly installed: boolean }>;
+  };
   readonly models: (login: string) => Promise<HarnessRuntimeModels>;
 }

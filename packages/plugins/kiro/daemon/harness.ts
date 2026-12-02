@@ -5,7 +5,6 @@ import {
   type LaunchSpec,
   type Runner,
   type RunSpec,
-  type UpdateResult,
 } from '@ferretry/core-ferrets/contract';
 import { err, ok, seconds } from '@ferretry/std';
 import { HarnessConfigSchema, KIRO_SESSION_ID, type HarnessConfig } from '../contract/index.ts';
@@ -29,6 +28,7 @@ const KIRO_MISSING =
  */
 export function kiroArguments(options: {
   readonly permissionMode: HarnessConfig['permissionMode'];
+  readonly trustWorkspace?: boolean;
   readonly model?: string;
   readonly effort?: string;
   readonly resume?: string;
@@ -41,8 +41,9 @@ export function kiroArguments(options: {
     throw new LaunchRefusal('The Kiro session to resume is not a valid session ID');
   const args = [
     'chat',
-    // The folder is the one the owner chose for this ferret; without this the TUI asks a question nobody answers.
-    '--trust-workspace',
+    // Trusting a folder lets its own hooks and MCP servers run before any tool is approved, so it is the owner's own switch,
+    // not a consequence of the permission mode. Without it Kiro asks, and the pane says so.
+    ...(options.trustWorkspace === true ? ['--trust-workspace'] : []),
     ...(options.permissionMode === 'skip' ? ['--trust-all-tools'] : []),
     ...(options.resume === undefined ? [] : ['--resume-id', options.resume]),
     ...(options.model === undefined ? [] : ['--model', options.model]),
@@ -99,8 +100,10 @@ export function kiroHarness(
    */
   const launch = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
     if (spec.harness !== 'kiro') throw new LaunchRefusal('This launch is not for Kiro');
+    const settings = config();
     const args = kiroArguments({
-      permissionMode: config().permissionMode,
+      permissionMode: settings.permissionMode,
+      trustWorkspace: settings.trustWorkspace,
       ...(spec.model === undefined ? {} : { model: spec.model }),
       ...(spec.effort === undefined ? {} : { effort: spec.effort }),
       ...(resume === undefined ? {} : { resume }),
@@ -133,8 +136,12 @@ export function kiroHarness(
       },
       homeEnv: KIRO_HOME_ENV,
       detect: discover,
-      // No package manager here, on purpose: the npm package named `kiro-cli` is an unrelated placeholder. `update` installs
-      // the vendor's pinned release instead.
+      // No package manager here, on purpose: the npm package named `kiro-cli` is an unrelated placeholder. Setup installs the
+      // vendor's pinned release instead.
+      installer: {
+        command: `download Kiro ${KIRO_VERSION} from its official release (size and SHA-256 are checked first)`,
+        run: async () => await install(kernel),
+      },
       models: async () => kiroModels(),
     },
     discover,
@@ -142,16 +149,6 @@ export function kiroHarness(
     prepareHome: homes.prepareHome,
     start: (spec, runner, env) => launch(spec, runner, env),
     resume: (spec, runner, env, conversation) => launch(spec, runner, env, conversation),
-    async update(): Promise<UpdateResult> {
-      const done = await install(kernel);
-      return done.installed
-        ? {
-            updated: true,
-            version: KIRO_VERSION,
-            sentence: `Kiro ${KIRO_VERSION} was installed from its official release.`,
-          }
-        : { updated: false, sentence: done.sentence };
-    },
     startFailure: kiroStartFailure,
     async stop(ferret, handle, runner, how) {
       await runner.stop(handle, how, ferret);

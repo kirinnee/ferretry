@@ -254,7 +254,15 @@ export interface HarnessFacts {
   /** The folder in the harness's home that holds the skills it loads, relative to that home. */
   readonly skillsDir: string;
   /** How the harness takes MCP servers: the document format and the file in its home that holds them. */
-  readonly mcp: { readonly format: 'json' | 'toml'; readonly file: string };
+  readonly mcp: {
+    readonly format: 'json' | 'toml';
+    readonly file: string;
+    /**
+     * The harness expands `${VARIABLE}` in a server's `env` from its own process environment and cannot open a Ferretry
+     * `${secret:NAME}` reference. Its file then names a launch variable and the launch binds that variable to the reference.
+     */
+    readonly envVariables?: true;
+  };
   /** The parser id for its transcript bytes (`HarnessTranscriptBytes.format`). */
   readonly transcriptFormat: TranscriptFormatId;
   /** The key of this harness's half in a model catalog file (`claude`, `codex`): the catalog side's name for it. */

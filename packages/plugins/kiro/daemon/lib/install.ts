@@ -3,22 +3,18 @@ import type { FencedPath, KernelPorts } from '@ferretry/kernel/contract';
 import { seconds } from '@ferretry/std';
 import { KIRO_BINARY_PATH, KIRO_VERSION, releaseFor, type KiroRelease } from './release.ts';
 
-const MAX_REDIRECTS = 5;
+/** The unpacked program is far smaller than this; the cap only stops a runaway `tar` filling memory. */
+const MAX_PROGRAM_BYTES = 1_073_741_824;
 
-/** GET `url`, following redirects by hand (the port never follows one), each hop through the same declared-host guard. */
+/**
+ * GET the pinned URL and nothing else. The port never follows a redirect and the vendor's pinned address does not need
+ * one, so any 3xx is refused rather than followed to a place no pin names.
+ */
 async function get(kernel: Pick<KernelPorts, 'fetch'>, url: string): Promise<Response> {
-  let target = url;
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    const response = await kernel.fetch.request(target);
-    if (response.status >= 300 && response.status < 400) {
-      const location = response.headers.get('location');
-      if (location === null) break;
-      target = new URL(location, target).href;
-      continue;
-    }
-    return response;
-  }
-  throw new Error('The Kiro download kept redirecting; it was stopped.');
+  const response = await kernel.fetch.request(url);
+  if (response.status >= 300 && response.status < 400)
+    throw new Error('The Kiro download was redirected away from its pinned address, so it was stopped.');
+  return response;
 }
 
 /**
@@ -63,8 +59,10 @@ export type InstallOutcome =
   | { readonly installed: false; readonly sentence: string };
 
 /**
- * Installs the pinned Kiro release for this machine: download, size and SHA-256 check, then unpack ONLY the program with the
- * system `tar`. Nothing is run from the archive before its hash matched, and no shell rc file is touched.
+ * Installs the pinned Kiro release for this machine: download, size and SHA-256 check, then the system `tar` reads those
+ * VERIFIED bytes on its stdin and prints the one program to its stdout. No archive is written and no path is reopened, so
+ * nothing unverified is ever read back. The program is published into the version folder in one atomic step, which is the
+ * only moment an existing install changes: any earlier failure leaves it as it was. No shell rc file is touched.
  */
 export async function installRelease(
   kernel: Pick<KernelPorts, 'fetch' | 'roots' | 'spawn'>,
@@ -79,25 +77,25 @@ export async function installRelease(
       installed: false,
       sentence: 'Ferretry has no pinned Kiro release for this machine; install Kiro yourself and set its path.',
     };
-  const downloads = kernel.roots.root('downloads');
-  const folder = downloads.resolve(`kiro/${KIRO_VERSION}`);
-  const archive = downloads.resolve(`kiro/${KIRO_VERSION}/release.tar.gz`);
-  if (!folder.ok || !archive.ok) return { installed: false, sentence: 'The Kiro install folder could not be placed.' };
+  const target = installedBinary(kernel);
+  if (target === undefined) return { installed: false, sentence: 'The Kiro install folder could not be placed.' };
   try {
-    const bytes = await downloadVerified(kernel, release);
-    await downloads.makeDirectory(folder.value, { mode: 0o700 });
-    await downloads.writeBytes(archive.value, bytes, { mode: 0o600 });
-    const unpacked = await kernel.spawn.run('tar', ['-xzf', archive.value, '-C', folder.value, KIRO_BINARY_PATH], {
+    const archive = await downloadVerified(kernel, release);
+    const unpacked = await kernel.spawn.runBytes('tar', ['-xzOf', '-', KIRO_BINARY_PATH], {
       sealed: true,
+      stdin: archive,
       timeout: seconds(120),
+      maxStdoutBytes: MAX_PROGRAM_BYTES,
+      killOnOutputLimit: true,
     });
-    await downloads.remove(archive.value);
-    const binary = await installedProgram(kernel);
-    if (unpacked.exitCode !== 0 || binary === undefined)
+    if (unpacked.exitCode !== 0 || unpacked.stdoutTruncated || unpacked.stdout.byteLength === 0)
       return { installed: false, sentence: 'The Kiro release could not be unpacked.' };
-    return { installed: true, binary };
+    await kernel.roots.root('downloads').publish(target, unpacked.stdout, { mode: 0o700 });
+    const binary = await installedProgram(kernel);
+    return binary === undefined
+      ? { installed: false, sentence: 'The Kiro release could not be unpacked.' }
+      : { installed: true, binary };
   } catch (error) {
-    await downloads.remove(folder.value).catch(() => undefined);
     return { installed: false, sentence: error instanceof Error ? error.message : 'Kiro could not be installed.' };
   }
 }
