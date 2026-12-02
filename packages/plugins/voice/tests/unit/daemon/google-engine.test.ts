@@ -159,11 +159,15 @@ class FakeGoogle implements GoogleThread {
 /** Today's engine, as a worker thread: loads, decodes one fixed sentence, and finds one span. It also loads voice detection alone. */
 class FakeVoice implements SpeechThread {
   terminated = false;
-  constructor(readonly calls: SpeechCall[]) {}
+  constructor(
+    readonly calls: SpeechCall[],
+    private readonly loadFails?: string,
+  ) {}
   async call(request: SpeechCall) {
     this.calls.push(request);
     switch (request.kind) {
       case 'load':
+        if (this.loadFails !== undefined) throw new Error(this.loadFails);
         return { id: 1, ok: true as const, kind: 'load' as const, loadMs: 50, memoryMb: 10 };
       case 'transcribe':
         return { id: 1, ok: true as const, kind: 'transcribe' as const, text: 'built in words', decodeMs: 30 };
@@ -192,6 +196,8 @@ function rig(
     native?: boolean;
     /** The free memory the machine reports (nothing said by default). */
     memory?: number;
+    /** The built-in engine's worker cannot load: it throws this. */
+    wasmLoadFails?: string;
     /** A download whose address contains this answers 404. */
     notFound?: string;
   } = {},
@@ -222,7 +228,7 @@ function rig(
     clock: { after: () => () => undefined },
     machine: () => 'Studio Mac',
     start: () => {
-      const voice = new FakeVoice(speechCalls);
+      const voice = new FakeVoice(speechCalls, options.wasmLoadFails);
       voices.push(voice);
       return voice;
     },
@@ -950,6 +956,27 @@ describe('V-U2-r6 RED→GREEN: an Install that fails while an installed engine s
         expect(sentence).toContain(point.shown.toLowerCase());
       }
       expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
+    },
+  );
+});
+
+describe('V-U2-r7 RED→GREEN: saved files are not a working engine, so a failed first Install keeps its real failure on every retry', () => {
+  test.each([
+    { code: 'no_memory', options: { memory: 1 } },
+    { code: 'load_failed', options: { wasmLoadFails: 'worker would not start' } },
+  ] as const)(
+    'a first WebAssembly Install that fails  stays failed with it and voice stays refused, on each retry',
+    async ({ code, options }) => {
+      const files = new Files(); // an empty model store: no Google, no native, nothing installed yet
+      const { engine } = rig({ ...options, files, google: 'none' });
+      for (let click = 0; click < 3; click += 1) {
+        const view = await install(engine);
+        expect(files.has(SPEECH[0]?.role ?? '')).toBe(true); // every file is saved, which is exactly what must not read as a working engine
+        expect(view.state).toBe('failed');
+        expect(view.failure?.code).toBe(code);
+        expect(view.runtime).toBeUndefined();
+        expect(await admits(engine)).toBe(false);
+      }
     },
   );
 });

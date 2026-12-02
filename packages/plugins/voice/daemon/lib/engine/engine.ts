@@ -129,7 +129,7 @@ export class SpeechEngine implements VoiceEngineApi {
   private googleFailure: string | undefined;
   /** Why the last Install did not finish, when an installed engine kept carrying speech anyway: said beside that engine, never a failed state. */
   private installFailure: string | undefined;
-  /** Whether an engine was already installed (and so carrying speech) when the running Install began: a fresh download that fails its own proof is not one. */
+  /** Whether an engine was READY (installed, and not failed) when the running Install began: files saved by an Install that failed its proof are not one. */
   private carrying = false;
   /** The native host's stops since a call last succeeded: a few in a row give the engine up for the WebAssembly one. */
   private readonly stops = new StopLedger();
@@ -336,11 +336,15 @@ export class SpeechEngine implements VoiceEngineApi {
 
   async install(): Promise<VoiceEngineView> {
     if (this.installing === undefined) {
+      // Whether the engine was READY (installed and not in a failed state) as this Install began. Saved files are not that: a first
+      // Install that saved everything and then failed its proof leaves files on disk and a failed state, and a retry must not read them
+      // as a working engine.
+      const wasReady = this.failure === undefined;
       this.failure = undefined;
       this.installFailure = undefined;
       this.doneBytes = 0;
       this.installKind = this.googleWanted ? 'google' : this.nativeSet.length === 0 ? 'wasm' : 'native';
-      const run = this.runInstall()
+      const run = this.runInstall(wasReady)
         .catch(async (error: unknown) => {
           const code = error instanceof VoiceEngineError && error.code !== 'not_ready' ? error.code : 'download_failed';
           const sentence = code === 'no_disk' && error instanceof Error ? error.message : SENTENCES[code];
@@ -360,8 +364,8 @@ export class SpeechEngine implements VoiceEngineApi {
     return await this.view();
   }
 
-  private async runInstall(): Promise<void> {
-    this.carrying = (await this.installedKind()) !== undefined;
+  private async runInstall(wasReady: boolean): Promise<void> {
+    this.carrying = wasReady && (await this.installedKind()) !== undefined;
     const { files, http } = this.parts;
     const count = (received: number): void => {
       this.doneBytes += received;
