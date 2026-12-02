@@ -19,6 +19,8 @@ import type { GoogleThread } from '../../../daemon/lib/google/turns.ts';
 import { NATIVE_ADDON_ROLE } from '../../../daemon/lib/native/catalog.ts';
 import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { zip } from '../../support/daemon/zip.ts';
+import { fixedClock } from '@ferretry/kernel/testing';
+import { voiceStreamAccept } from '../../../daemon/lib/stream/accept.ts';
 
 /**
  * Google's engine inside the machine speech engine, against fakes: tiny files, a scripted child. What is proved is the DECISIONS
@@ -190,6 +192,8 @@ function rig(
     native?: boolean;
     /** The free memory the machine reports (nothing said by default). */
     memory?: number;
+    /** A download whose address contains this answers 404. */
+    notFound?: string;
   } = {},
 ) {
   const files = options.files ?? new Files();
@@ -208,7 +212,8 @@ function rig(
       request: async url => {
         requested.push(url);
         const bytes = bodies.get(url);
-        if (bytes === undefined) return new Response('no', { status: 404 });
+        if (bytes === undefined || (options.notFound !== undefined && url.includes(options.notFound)))
+          return new Response('no', { status: 404 });
         if (options.tamper !== undefined && url.includes(options.tamper)) return new Response(Buffer.from('forged!!'));
         return new Response(Buffer.from(bytes));
       },
@@ -828,4 +833,123 @@ describe('V-U2-r4 RED→GREEN: the advertised native upgrade fetches native, not
     expect(second.runtime?.sentence).toContain('The fast native engine could not start');
     expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
   });
+});
+
+/** The real voice admission handler, over the real engine: whether a new voice session is let in. */
+async function admits(engine: SpeechEngine): Promise<boolean> {
+  const accept = voiceStreamAccept({
+    engine,
+    clock: fixedClock(),
+    send: () => undefined,
+    resolveFerret: async reference => reference,
+    fleetUseGranted: () => true,
+    audit: async () => undefined,
+    log: { info: () => undefined },
+  });
+  const call = {
+    request: {},
+    params: new Map(),
+    credential: { kind: 'authenticated', tokenClass: 'device', principal: { kind: 'device', holder: 'phone' } },
+  };
+  return await accept(call as never).then(
+    () => true,
+    () => false,
+  );
+}
+
+describe('V-U2-r6 RED→GREEN: an Install that fails while an installed engine still loads never ends failed', () => {
+  test("a second Install (the native offer) on a full disk keeps WebAssembly ready and voice admitted, with Google's reason and the disk's shown", async () => {
+    const files = new Files();
+    await install(rig({ files, google: 'none' }).engine);
+    const { engine } = rig({
+      files,
+      native: true,
+      script: { probeFails: 'libEGL.so.1: cannot open shared object file' },
+    });
+    expect((await install(engine)).state).toBe('ready');
+    files.free = 1; // no room for the native addon
+    const second = await install(engine); // "Switch to the fast engine"
+    expect(second.failure).toBeUndefined();
+    expect(second.state).toBe('ready');
+    expect(second.runtime).toMatchObject({ kind: 'wasm' });
+    expect(second.runtime?.sentence).toContain('libEGL.so.1: cannot open shared object file');
+    expect(second.runtime?.sentence).toContain('The last Install did not finish');
+    expect(await admits(engine)).toBe(true);
+    expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
+  });
+
+  // A Google model larger than the built-in plan, so that the memory that carries WebAssembly is not enough for Google.
+  const BIG_MODEL = pin(GOOGLE_MODEL_ROLE, `the google model, larger than the built-in plan ${'x'.repeat(400)}`);
+  bodies.set(BIG_MODEL.url, body(BIG_MODEL.text));
+  const NEED_MEMORY = LOAD_HEADROOM_BYTES + SPEECH.reduce((sum, file) => sum + file.bytes, 0);
+  const POINTS: readonly {
+    readonly step: string;
+    readonly options: Parameters<typeof rig>[0];
+    readonly free?: number;
+    readonly shown: string;
+  }[] = [
+    {
+      step: 'Google: the wheel will not download',
+      options: { notFound: 'mediapipe.whl' },
+      shown: 'could not be downloaded',
+    },
+    {
+      step: 'Google: the wheel is not the pinned one',
+      options: { tamper: 'mediapipe.whl' },
+      shown: 'this version expects',
+    },
+    {
+      step: 'Google: the library will not load (probe)',
+      options: { script: { probeFails: 'no libEGL' } },
+      shown: 'no libEGL',
+    },
+    { step: 'Google: the model will not download', options: { notFound: MODEL.url }, shown: 'could not be downloaded' },
+    { step: 'Google: the model is not the pinned one', options: { tamper: MODEL.url }, shown: 'this version expects' },
+    { step: 'Google: the disk is full', options: {}, free: 1, shown: 'disk' },
+    {
+      step: 'Google: the model will not load (proof)',
+      options: { script: { loadFails: 'bad model' } },
+      shown: 'bad model',
+    },
+    {
+      step: 'Google: not enough memory (proof)',
+      options: { memory: NEED_MEMORY, google: { model: BIG_MODEL } },
+      shown: 'memory',
+    },
+    {
+      step: 'native: the addon will not load (probe)',
+      options: { google: 'none', native: true },
+      shown: 'not used here',
+    },
+    { step: 'native: the disk check', options: { google: 'none', native: true }, free: 1, shown: 'disk' },
+    {
+      step: 'native: the addon will not download',
+      options: { google: 'none', native: true, notFound: NATIVE_ADDON.url },
+      shown: 'could not be downloaded',
+    },
+    {
+      step: 'native: the addon is not the pinned one',
+      options: { google: 'none', native: true, tamper: NATIVE_ADDON.url },
+      shown: 'this version expects',
+    },
+  ];
+
+  test.each(POINTS)(
+    '$step: the installed WebAssembly engine stays ready, voice is admitted, the reason is shown',
+    async point => {
+      const files = new Files();
+      await install(rig({ files, google: 'none' }).engine);
+      files.free = point.free;
+      const { engine } = rig({ ...point.options, files });
+      for (let click = 0; click < 2; click += 1) {
+        const view = await install(engine);
+        expect(view.failure).toBeUndefined();
+        expect(view.state).toBe('ready');
+        expect(await admits(engine)).toBe(true);
+        const sentence = (view.runtime?.sentence ?? '').toLowerCase();
+        expect(sentence).toContain(point.shown.toLowerCase());
+      }
+      expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
+    },
+  );
 });

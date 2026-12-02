@@ -127,6 +127,10 @@ export class SpeechEngine implements VoiceEngineApi {
   private nativeFailure: string | undefined;
   /** Why Google's engine is not what runs, once this process saw it fail (said once here and once in the log); forgotten at a restart or a new Install. */
   private googleFailure: string | undefined;
+  /** Why the last Install did not finish, when an installed engine kept carrying speech anyway: said beside that engine, never a failed state. */
+  private installFailure: string | undefined;
+  /** Whether an engine was already installed (and so carrying speech) when the running Install began: a fresh download that fails its own proof is not one. */
+  private carrying = false;
   /** The native host's stops since a call last succeeded: a few in a row give the engine up for the WebAssembly one. */
   private readonly stops = new StopLedger();
   /** What an install in flight is fetching, so the progress bar's total follows a fall to WebAssembly. */
@@ -235,6 +239,7 @@ export class SpeechEngine implements VoiceEngineApi {
 
   private runtimeOf(kind: EngineKind, upgradeBytes: number | undefined): VoiceRuntime {
     const machine = this.parts.machine();
+    const upgrade = this.installFailure;
     if (kind === 'google') {
       // The library sizes its own thread pool and has no setting for it, so no thread count is said here.
       return {
@@ -242,11 +247,14 @@ export class SpeechEngine implements VoiceEngineApi {
         sentence:
           this.stops.latest !== undefined
             ? `Google's speech engine stopped on ${machine}: ${this.stops.latest}. It starts again the next time speech is needed.`
-            : `Google's speech engine is turning your speech into words on ${machine}, as you speak.`,
+            : `Google's speech engine is turning your speech into words on ${machine}, as you speak.${upgrade === undefined ? '' : ` The last Install did not finish: ${upgrade}`}`,
       };
     }
     const lead = this.googleWhy();
-    const said = (sentence: string): string => (lead === undefined ? sentence : `${lead}. ${sentence}`);
+    const said = (sentence: string): string => {
+      const head = lead === undefined ? sentence : `${lead}. ${sentence}`;
+      return upgrade === undefined ? head : `${head} The last Install did not finish: ${upgrade}`;
+    };
     if (kind === 'native') {
       const threads = this.parts.native?.threads() ?? 1;
       return {
@@ -329,16 +337,19 @@ export class SpeechEngine implements VoiceEngineApi {
   async install(): Promise<VoiceEngineView> {
     if (this.installing === undefined) {
       this.failure = undefined;
+      this.installFailure = undefined;
       this.doneBytes = 0;
       this.installKind = this.googleWanted ? 'google' : this.nativeSet.length === 0 ? 'wasm' : 'native';
       const run = this.runInstall()
-        .catch((error: unknown) => {
+        .catch(async (error: unknown) => {
           const code = error instanceof VoiceEngineError && error.code !== 'not_ready' ? error.code : 'download_failed';
-          this.failure = {
-            code,
-            sentence: code === 'no_disk' && error instanceof Error ? error.message : SENTENCES[code],
-          };
+          const sentence = code === 'no_disk' && error instanceof Error ? error.message : SENTENCES[code];
           this.parts.log.warn('voice.engine.install_failed', { code });
+          // ONE RULE for every step of an Install (Google's fetch, verify or probe; the native disk check, download, verify or probe; the
+          // memory check): an engine that is installed and still loads keeps carrying speech, so the engine stays READY on it and the
+          // reason is said beside it. The global failed state is only for an Install with no working engine to fall back on.
+          if (this.carrying && (await this.installedKind()) !== undefined) this.installFailure = sentence;
+          else this.failure = { code, sentence };
         })
         .finally(() => {
           this.installing = undefined;
@@ -350,6 +361,7 @@ export class SpeechEngine implements VoiceEngineApi {
   }
 
   private async runInstall(): Promise<void> {
+    this.carrying = (await this.installedKind()) !== undefined;
     const { files, http } = this.parts;
     const count = (received: number): void => {
       this.doneBytes += received;
@@ -541,6 +553,7 @@ export class SpeechEngine implements VoiceEngineApi {
       await this.parts.files.remove(file);
     this.selfTest = undefined;
     this.failure = undefined;
+    this.installFailure = undefined;
     this.nativeFailure = undefined;
     this.googleFailure = undefined;
     this.stops.clear();
