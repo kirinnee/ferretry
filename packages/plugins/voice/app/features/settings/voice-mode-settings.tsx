@@ -125,9 +125,15 @@ function VoiceModePanel({
               Voice mode listens and replies hands-free. Your voice goes only to {view.machine}, encrypted end to end,
               and is turned into words there.
             </p>
-            <p className="m-0">
-              Installing downloads {megabytes(view.sizeBytes)} once, and uses up to about 1.8 GB of memory only while
-              you are talking: it lets go of it after 10 idle minutes.
+            <p
+              className="m-0"
+              data-voice-engine-memory={view.choice?.selected === 'google-small' ? 'small' : 'default'}
+            >
+              Installing downloads {megabytes(view.sizeBytes)} once, and{' '}
+              {view.choice?.selected === 'google-small'
+                ? 'its transcriber measured about 440 MiB of memory (voice detection runs beside it and is not in that figure)'
+                : 'uses up to about 1.8 GB of memory'}{' '}
+              only while you are talking: it lets go of it after 10 idle minutes.
             </p>
           </div>
         }

@@ -1477,4 +1477,182 @@ describe('U3 Google, small: a second pinned model on the same engine, picked by 
     await engine.remove();
     expect(files.has(GOOGLE_MODEL_ROLE) || files.has(GOOGLE_SMALL_MODEL_ROLE)).toBe(false);
   });
+
+  /** A disk that tells a test when it is being read or written, so the pick can move at an exact await of a load or an Install. */
+  class WatchedFiles extends Files {
+    onSize: (() => void) | undefined;
+    onWrite: ((role: string) => void) | undefined;
+    override async size(file: { role: string }) {
+      this.onSize?.();
+      return await super.size(file);
+    }
+    override async write(file: { role: string }, bytes: Uint8Array) {
+      await super.write(file, bytes);
+      this.onWrite?.(file.role);
+    }
+  }
+  const both = async (files: Files, pick: { current: GoogleChoice | undefined }) => {
+    pick.current = undefined;
+    await install(rig({ files, small: true, pick }).engine);
+    pick.current = 'google-small';
+    await install(rig({ files, small: true, pick }).engine);
+  };
+  const until = async (done: () => boolean) => {
+    for (let waited = 0; waited < 500 && !done(); waited += 1) await Bun.sleep(2);
+    expect(done()).toBe(true);
+  };
+
+  describe('U3-r1 RED→GREEN: one file set per captured choice, at every await of a load', () => {
+    test.each(Array.from({ length: 12 }, (_, index) => index + 1))(
+      'the pick flips at disk read %i of a load of a CORRUPT larger model: the child is never given a path that was not verified in that load',
+      async flipAt => {
+        const files = new WatchedFiles();
+        const pick: { current: GoogleChoice | undefined } = { current: undefined };
+        await both(files, pick);
+        pick.current = 'google';
+        files.held.set(
+          GOOGLE_MODEL_ROLE,
+          Uint8Array.from(files.held.get(GOOGLE_MODEL_ROLE) as Uint8Array, v => v ^ 1),
+        );
+        const { engine, googleCalls } = rig({ files, small: true, pick });
+        let reads = 0;
+        files.onSize = () => {
+          reads += 1;
+          if (reads === flipAt) pick.current = 'google-small';
+        };
+        files.reads.length = 0;
+        await opens(engine);
+        // The corrupt file is never handed over, whichever model the load was for.
+        expect(loadsOf(googleCalls)).not.toContain(LARGE_PATH);
+        // Whatever WAS handed over was read back and hashed in that same load.
+        for (const path of loadsOf(googleCalls)) expect(files.reads).toContain(path.split('/').pop() as string);
+        expect(files.has(GOOGLE_SMALL_MODEL_ROLE)).toBe(true); // the other model's file is never the one deleted
+      },
+    );
+
+    test('an Install stays on the choice it began with: its download, its proof and its load are that model, whatever the pick does meanwhile', async () => {
+      const files = new WatchedFiles();
+      const pick: { current: GoogleChoice | undefined } = { current: 'google' };
+      files.onWrite = role => {
+        if (role === GOOGLE_LIB_ROLE) pick.current = 'google-small'; // the person moves the pick during the download
+      };
+      const { engine, requested, googleCalls } = rig({ files, small: true, pick });
+      await engine.install();
+      await engine.settled();
+      expect(requested).toContain(MODEL.url);
+      expect(requested).not.toContain(SMALL.url);
+      expect(files.has(GOOGLE_MODEL_ROLE) && !files.has(GOOGLE_SMALL_MODEL_ROLE)).toBe(true);
+      expect(loadsOf(googleCalls)).toEqual([LARGE_PATH]); // the proof loaded and decoded the model that was downloaded
+      pick.current = 'google';
+      expect(VoiceEngineViewSchema.parse(await engine.view()).state).toBe('ready');
+      expect(await expectAdmissionIffTurnOpens(engine, 'the Install finished on large')).toBe(true);
+    });
+  });
+
+  describe('U3-r1 RED→GREEN: ready means a turn opens, on the model and the memory that will serve', () => {
+    test('both models installed, 450 MiB free: small serves; switching to large is NOT ready and admission refuses; switching back is ready again', async () => {
+      const files = new Files();
+      const pick: { current: GoogleChoice | undefined } = { current: undefined };
+      await both(files, pick);
+      const { engine } = rig({ files, small: true, pick, memory: 450 * MIB });
+      expect(await expectAdmissionIffTurnOpens(engine, 'small, 450 MiB')).toBe(true);
+      expect(await turn(engine)).toBe('hello there');
+      pick.current = 'google';
+      const view = VoiceEngineViewSchema.parse(await engine.view());
+      expect(view).toMatchObject({ state: 'failed', failure: { code: 'no_memory' } });
+      expect(view.runtime).toBeUndefined();
+      expect(await expectAdmissionIffTurnOpens(engine, 'large, 450 MiB')).toBe(false);
+      pick.current = 'google-small';
+      expect(await expectAdmissionIffTurnOpens(engine, 'small again')).toBe(true);
+    });
+
+    test('with memory for the larger model, the same switch is ready and a turn opens', async () => {
+      const files = new Files();
+      const pick: { current: GoogleChoice | undefined } = { current: undefined };
+      await both(files, pick);
+      const { engine } = rig({ files, small: true, pick, memory: 8 * 1024 * MIB });
+      expect(await expectAdmissionIffTurnOpens(engine, 'small, plenty')).toBe(true);
+      pick.current = 'google';
+      expect(VoiceEngineViewSchema.parse(await engine.view()).state).toBe('ready');
+      expect(await expectAdmissionIffTurnOpens(engine, 'large, plenty')).toBe(true);
+    });
+  });
+
+  describe('U3-r1 RED→GREEN: an Install never cuts off an open turn', () => {
+    test('a turn open on large with audio pushed, small selected and Installed: the turn finishes its final decode, and the swap follows it', async () => {
+      const files = new Files();
+      const pick: { current: GoogleChoice | undefined } = { current: undefined };
+      await install(rig({ files, small: true, pick }).engine); // large only
+      const { engine, hosts, googleCalls, requested } = rig({ files, small: true, pick });
+      const open = await engine.openTurn();
+      expect(await open.push(new Float32Array(1600))).toBe('hello');
+      pick.current = 'google-small';
+      await engine.install();
+      await until(() => files.has(GOOGLE_SMALL_MODEL_ROLE)); // the new model is fetched while the turn runs
+      await Bun.sleep(10);
+      expect(requested).toContain(SMALL.url);
+      expect(hosts[0]?.terminated).toBe(false); // the host holding the turn is still up
+      expect((await engine.view()).state).toBe('installing'); // the proof waits for the turn
+      expect((await open.finish()).text).toBe('hello there'); // the final decode was not cut off
+      open.cancel();
+      await engine.settled();
+      expect(VoiceEngineViewSchema.parse(await engine.view())).toMatchObject({
+        state: 'ready',
+        label: expect.stringContaining('110M'),
+      });
+      expect(hosts[0]?.terminated).toBe(true); // swapped only after the turn released it
+      expect(loadsOf(googleCalls)).toEqual([LARGE_PATH, SMALL_PATH]);
+      expect(await turn(engine)).toBe('hello there');
+    });
+
+    test('a second chat that queued for the line is served before the swap, and no turn is ever lost to it', async () => {
+      const files = new Files();
+      const pick: { current: GoogleChoice | undefined } = { current: undefined };
+      await install(rig({ files, small: true, pick }).engine);
+      const { engine, hosts } = rig({ files, small: true, pick });
+      const first = await engine.openTurn();
+      pick.current = 'google-small';
+      await engine.install();
+      await until(() => files.has(GOOGLE_SMALL_MODEL_ROLE));
+      const second = engine.openTurn().then(async queued => {
+        const heard = (await queued.finish()).text;
+        queued.cancel();
+        return heard;
+      });
+      await Bun.sleep(5);
+      await first.finish();
+      first.cancel();
+      expect(await second).toBe('hello there');
+      await engine.settled();
+      expect(hosts[0]?.terminated).toBe(true);
+      expect((await engine.view()).state).toBe('ready');
+    });
+  });
+
+  describe('U3-r1 RED→GREEN: a model that will not load never deletes the proven shared library', () => {
+    test('small fails to load and the built-in engine cannot be fetched: switching back to large still opens a turn', async () => {
+      const files = new Files();
+      const pick: { current: GoogleChoice | undefined } = { current: undefined };
+      await install(rig({ files, small: true, pick }).engine); // large works
+      pick.current = 'google-small';
+      const { engine } = rig({
+        files,
+        small: true,
+        pick,
+        notFound: 'huggingface.co', // the built-in engine's files cannot be fetched
+        script: {
+          onCall: request => {
+            if (request.kind === 'load' && request.model === SMALL_PATH) throw new Error('bad small model');
+          },
+        },
+      });
+      expect((await install(engine)).state).toBe('failed');
+      expect(files.has(GOOGLE_SMALL_MODEL_ROLE)).toBe(false); // the model that would not load is gone
+      expect(files.has(GOOGLE_LIB_ROLE)).toBe(true); // the library that proved itself is kept
+      pick.current = 'google';
+      expect(VoiceEngineViewSchema.parse(await engine.view()).state).toBe('ready');
+      expect(await expectAdmissionIffTurnOpens(engine, 'back on large')).toBe(true);
+      expect(await turn(engine)).toBe('hello there');
+    });
+  });
 });

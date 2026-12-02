@@ -159,7 +159,7 @@ export const GOOGLE_CHOICES: Record<
   'google-small': {
     label: 'Google, small',
     description:
-      'Smaller download (116 MB) and less memory (about 440 MiB), but a bit less accurate (27.9% word errors on technical speech against 12.6%; measured on this box).',
+      'Smaller download (116 MB) and less memory (its transcriber alone measured about 440 MiB, voice detection not counted), but a bit less accurate (27.9% word errors on technical speech against 12.6%; measured on this box).',
     credit:
       'Parakeet TDT-CTC 110M by NVIDIA (CC-BY-4.0), converted to the LiteRT-LM format (int8, encoder output padded) by an unofficial build: not from Google or NVIDIA, and not endorsed by either.',
   },
