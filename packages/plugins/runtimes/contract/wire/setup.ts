@@ -39,6 +39,8 @@ export const SetupToolSchema = z.discriminatedUnion('installed', [
     label: NonEmptyStringSchema,
     installed: z.literal(false),
     install: ToolInstallPlanSchema,
+    /** A heavy tool first-run setup asks about on its own (default no) and never folds into "install everything missing". */
+    optIn: z.literal(true).optional(),
   }),
 ]);
 export type SetupTool = z.infer<typeof SetupToolSchema>;

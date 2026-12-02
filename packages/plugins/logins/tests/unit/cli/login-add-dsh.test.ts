@@ -36,7 +36,7 @@ describe('login add for DeepSeek (the key dsh spends), on a clean home', () => {
 
     const staged = world.gateway.called('stage').map(call => call.args[0]) as unknown as Record<string, unknown>[];
     should(staged).match([{ kind: 'login.add', store: 'environment', preset: 'deepseek' }]);
-    // …and it is exactly the login file other packages' end-to-end tests start a ferret on.
+    // …and it is what the daemon's own derivation turns into `DEEPSEEK_LOGIN_AS_PERSISTED`, the file other packages' end-to-end tests start a ferret on (derive-deepseek.test.ts).
     const { kind: _kind, id: _id, ...file } = staged[0] as Record<string, unknown>;
     should(file).eql(DEEPSEEK_LOGIN_AS_STAGED);
     // The key travels as a reference only, under the names the tools read it by.

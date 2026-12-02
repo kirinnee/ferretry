@@ -33,6 +33,11 @@ export interface HarnessRuntimeDescriptor {
    */
   readonly installer?: {
     readonly command: string;
+    /**
+     * A heavy install setup never folds into "install everything missing": first-run setup offers it on its own, its size
+     * first, and an empty answer leaves it out. It is still installable on demand (`machine install <tool>`, the app's Install).
+     */
+    readonly optIn?: true;
     readonly run: () => Promise<{ readonly installed: boolean }>;
   };
   readonly models: (login: string) => Promise<HarnessRuntimeModels>;

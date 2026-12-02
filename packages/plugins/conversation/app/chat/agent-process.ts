@@ -36,11 +36,13 @@ export function agentProcessFacts(
   if (session.agentProcess === undefined || isUnread(session)) return undefined;
   const state = stateOf(session);
   if (state === undefined) return undefined;
+  // A live ferret's own turn date; a stopped or completed one keeps the last it had, so the card never goes back to "No turn yet".
+  const lastTurnAt = session.state.turnStateAt ?? session.agentProcess.lastTurnAt;
   const cut = state === 'working' ? null : interruptedSentence(live);
   return {
     state,
     startedAt: session.agentProcess.startedAt,
-    ...(session.state.turnStateAt === undefined ? {} : { lastTurnAt: session.state.turnStateAt }),
+    ...(lastTurnAt === undefined ? {} : { lastTurnAt }),
     ...(cut === null ? {} : { interrupted: cut }),
   };
 }

@@ -754,6 +754,7 @@ export class GenericRuntimes {
                 harness: item.key,
                 label: item.label,
                 installed: false as const,
+                ...(item.runtime.installer?.optIn === true ? { optIn: true as const } : {}),
                 install:
                   command === undefined
                     ? {

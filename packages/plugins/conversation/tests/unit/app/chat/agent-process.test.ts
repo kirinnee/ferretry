@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { FerretLiveActivity } from '@ferretry/core-ferrets/contract';
 import { agentProcessFacts, isPaneless } from '../../../../app/chat/agent-process.ts';
+import { chatPromptOf } from '../../../../app/chat/chat-prompt.ts';
 import { chatSessionOf, unreadChatSession } from '../../../../app/chat/chat-session.ts';
 import { ferretSummary } from '../../../support/app/ferret-view.ts';
 
@@ -40,6 +41,27 @@ describe('a ferret with no pane', () => {
     };
     expect(agentProcessFacts(session, null)?.lastTurnAt).toBe('2026-12-02T10:05:00.000Z');
     expect(agentProcessFacts(acp('idle'), null)).not.toHaveProperty('lastTurnAt');
+  });
+
+  test('keeps its last turn after the ferret is stopped or completed, never "No turn yet"', () => {
+    const at = '2026-12-02T10:05:00.000Z';
+    const read = chatPromptOf({ turnState: 'your-turn', turnStateAt: at });
+    const through = (state: 'idle' | 'stopped', extra: Record<string, unknown> = {}) =>
+      agentProcessFacts(
+        chatSessionOf(
+          ferretSummary('f1', { runner: 'acp', state, createdAt: '2026-12-02T10:00:00.000Z', ...extra }),
+          read,
+        ),
+        null,
+      );
+    expect(through('idle')?.lastTurnAt).toBe(at);
+    expect(through('stopped')?.lastTurnAt).toBe(at);
+    expect(through('stopped', { finishedAt: '2026-12-02T10:09:00.000Z' })?.lastTurnAt).toBe(at);
+    // Nothing was read for it: nothing is claimed, as before.
+    expect(agentProcessFacts(acp('stopped'), null)).not.toHaveProperty('lastTurnAt');
+    // The stopped ferret's STATE still claims no turn: only the card's own fact carries the date.
+    const stopped = chatSessionOf(ferretSummary('f1', { runner: 'acp', state: 'stopped' }), read);
+    expect(stopped.state.turnStateAt).toBeUndefined();
   });
 
   test('says a turn a daemon restart cut off out loud, but not over a turn that is working', () => {

@@ -76,7 +76,7 @@ export interface ChatSession {
    * Present only for a ferret with NO terminal pane (its runner is not tmux: dsh's agent is an ACP process): the facts the
    * Agent process card needs that the live state does not carry. Absent for a tmux ferret, so its page is unchanged.
    */
-  readonly agentProcess?: { readonly startedAt: string } | undefined;
+  readonly agentProcess?: { readonly startedAt: string; readonly lastTurnAt?: string } | undefined;
 }
 
 /** Whether the chat has read this ferret at all (see {@link UNREAD_STATUS}). */
@@ -140,10 +140,20 @@ const usageOf = (quota: FerretSummary['quota']): ChatSessionState => {
   };
 };
 
+/**
+ * When a pane-less ferret's last turn changed, kept for a ferret that is NOT live. `turnOf` claims nothing for a stopped or
+ * completed ferret (its turn is not a state it is in), but the Agent process card still says when its last turn was, so this
+ * rides on `agentProcess` alone and no other reader of the state sees it.
+ */
+const lastTurnOf = (summary: FerretSummary, prompt: ChatPrompt | undefined): { readonly lastTurnAt?: string } =>
+  summary.state === 'stopped' && prompt?.turnStateAt !== undefined ? { lastTurnAt: prompt.turnStateAt } : {};
+
 /** Ferrets' summary of one ferret, with what the observer recorded about its turn (when that was read), as the chat draws it. */
 export const chatSessionOf = (summary: FerretSummary, prompt?: ChatPrompt): ChatSession => ({
   ...(summary.movedTo === undefined ? {} : { movedTo: summary.movedTo }),
-  ...(summary.runner === 'tmux' ? {} : { agentProcess: { startedAt: summary.createdAt } }),
+  ...(summary.runner === 'tmux'
+    ? {}
+    : { agentProcess: { startedAt: summary.createdAt, ...lastTurnOf(summary, prompt) } }),
   config: {
     id: summary.id,
     teammate: summary.name,

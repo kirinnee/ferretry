@@ -74,6 +74,7 @@ async function fixture(
     profile?: readonly string[];
     noInstall?: boolean;
     installer?: boolean;
+    optIn?: boolean;
     binary?: string;
     noManagers?: boolean;
     invalidState?: object;
@@ -104,6 +105,7 @@ async function fixture(
     ...(options.installer === true
       ? {
           installer: {
+            ...(options.optIn === true ? { optIn: true as const } : {}),
             command: 'download Fourth 1.0.0 from its official release',
             run: async () => {
               installerRuns += 1;
@@ -676,6 +678,23 @@ test('a harness with no package manager is installed by its own pinned installer
   expect(installed.json()).toMatchObject({ outcomes: [{ harness: 'fourth', outcome: 'installed' }] });
   expect(f.installerRuns()).toBe(1);
   expect(f.spawns).toEqual([]);
+});
+
+test('a harness whose installer is opt-in is marked so in the scan, and is still installable on request', async () => {
+  const f = await fixture({ noInstall: true, installer: true, optIn: true });
+  f.installed(false);
+  const scan = await f.host.request('GET', '/v1/runtimes/setup/scan');
+  expect(scan.json<{ tools: unknown[] }>().tools).toContainEqual({
+    harness: 'fourth',
+    label: 'Fourth',
+    installed: false,
+    optIn: true,
+    install: { kind: 'runnable', command: 'download Fourth 1.0.0 from its official release' },
+  });
+  const installed = await f.host.request('POST', '/v1/runtimes/machine/tools/install', {
+    body: { harnesses: ['fourth'] },
+  });
+  expect(installed.json()).toMatchObject({ outcomes: [{ harness: 'fourth', outcome: 'installed' }] });
 });
 
 test('the generic port resolves the configured default and its catalog without legacy model translation', async () => {

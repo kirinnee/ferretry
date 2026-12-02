@@ -13,12 +13,12 @@ import { FakeSealedDocuments, FakeVault, fakeChildEnvironmentValues } from '../.
 import { AutoResumeDecide, RUNTIME_START_KEY, RuntimeStart } from '../../../ferrets/contract/index.ts';
 import { fakeRuntimes } from '../../../../plugins/runtimes/contract/testing/index.ts';
 import { LoginsPort } from '../../../../plugins/logins/contract/index.ts';
-import { DEEPSEEK_LOGIN_AS_STAGED } from '../../../../plugins/logins/contract/testing/index.ts';
+import { DEEPSEEK_LOGIN_AS_PERSISTED } from '../../../../plugins/logins/contract/testing/index.ts';
 import { daemonImplementations } from '../../src/generated/plugins.ts';
 
 /**
- * A DEEPSEEK LOGIN TO A RUNNING dsh FERRET, END TO END (D3). The login is the file `fy login add deepseek` stages (Logins' own
- * CLI test pins the CLI to exactly `DEEPSEEK_LOGIN_AS_STAGED`, the fixture the contract exports), Logins' PRODUCTION daemon holds it, a runtime names dsh on it, and the PRODUCTION
+ * A DEEPSEEK LOGIN TO A RUNNING dsh FERRET, END TO END (D3). The login is the file the daemon PERSISTS for `fy login add deepseek` (the CLI's staged
+ * change, derived by Logins' own change service: `DEEPSEEK_LOGIN_AS_PERSISTED`, which Logins' `derive-deepseek.test.ts` fails unless it is that derivation's output), Logins' PRODUCTION daemon holds it, a runtime names dsh on it, and the PRODUCTION
  * Ferrets start handler starts the ferret: it asks Logins for the login's environment for `dsh`, the Vault (the one value is a
  * synthetic canary) resolves it into the child's environment, and the production ACP runner and dsh harness launch a fake dsh whose
  * ACP side is the runner's own test agent. Only the program dsh would be, the host's spawn and the Vault's storage are fakes.
@@ -159,8 +159,8 @@ async function build() {
     COPILOT_GITHUB_TOKEN: 'host-copilot-token-must-be-unset',
     KIRO_API_KEY: 'host-kiro-key-must-be-unset',
   };
-  // `fy login add deepseek`'s own staged change is the login file the daemon then holds.
-  const file = DEEPSEEK_LOGIN_AS_STAGED;
+  // The file the daemon persists for `fy login add deepseek` (pinned to the real derivation by Logins' unit test), not a hand-flattened shape.
+  const file = DEEPSEEK_LOGIN_AS_PERSISTED;
   const vault = new FakeVault();
   vault.plant('DEEPSEEK_API_KEY' as never, CANARY);
   const host = await testHost({
@@ -217,12 +217,12 @@ const until = async (done: () => boolean | Promise<boolean>, ms = 8_000): Promis
 
 describe('a DeepSeek login to a running dsh ferret', () => {
   test('the CLI stages the login with its one secret reference, and the production Logins daemon holds it for dsh and the tools that had it', async () => {
-    expect(JSON.stringify(DEEPSEEK_LOGIN_AS_STAGED)).not.toContain(CANARY);
+    expect(JSON.stringify(DEEPSEEK_LOGIN_AS_PERSISTED)).not.toContain(CANARY);
     const { host } = await build();
     const api = host.provided(LoginsPort);
     const held = (await api.list()).logins.find(login => login.id === 'ds');
-    // The CLI writes one shared `env` under Claude Code's file kind (no halves): Claude Code, OpenCode and dsh all spend it.
-    expect(held?.harnesses).toEqual(['claude-code', 'opencode', 'dsh']);
+    // The persisted file has a claude half and a codex half (the preset's own); Claude Code, Codex, OpenCode and dsh all spend it.
+    expect(held?.harnesses).toEqual(['claude-code', 'codex', 'opencode', 'dsh']);
     expect(await api.launchRefusal('ds', 'dsh')).toBeUndefined();
     expect(await api.launchRefusal('ds', 'opencode')).toBeUndefined();
     expect(JSON.stringify(held)).not.toContain(CANARY);

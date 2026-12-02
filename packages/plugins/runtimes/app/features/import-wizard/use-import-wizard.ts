@@ -22,7 +22,7 @@ export type ToolEnd =
   | { readonly kind: 'skipped' };
 
 /** What the install answered: one sentence, then the manager's last lines (the daemon scrubbed them). */
-const installSentence = (outcome: ToolInstallOutcome): string => {
+export const installSentence = (outcome: ToolInstallOutcome): string => {
   if (outcome.outcome === 'already-installed') return 'It is already installed.';
   const lines = outcome.output.length === 0 ? '' : `\n${outcome.output.join('\n')}`;
   if (outcome.outcome === 'installed') return `Installed with: ${outcome.command}${lines}`;

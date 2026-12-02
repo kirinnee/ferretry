@@ -747,6 +747,33 @@ describe('the machine verbs through the router, by row', () => {
     should(paths(transport.sent)).deepEqual(['/v1/runtimes/machine', '/v1/runtimes/setup/scan']);
   });
 
+  it('fy machine install dsh names the size first and installs it on an already configured machine', async () => {
+    const dshCommand = 'about 1.3 GB on disk (the private Node comes on top): download Node, then npm ci dsh';
+    const scan = {
+      machine: 'laptop',
+      format: 'present',
+      harnesses: [],
+      runtimes: [],
+      updates: [],
+      duplicates: [],
+      notes: [],
+      importing: { available: true },
+      tools: [
+        {
+          harness: 'dsh',
+          label: 'dsh',
+          installed: false,
+          optIn: true,
+          install: { kind: 'runnable', command: dshCommand },
+        },
+      ],
+    };
+    const { world, io, transport } = wired([machineView(), scan]);
+    should(await runFy(['machine', 'install', 'dsh', '--dry-run'], world)).equal(0);
+    should(io.stdout()).containEql(`dsh will be installed with: ${dshCommand}`);
+    should(paths(transport.sent)).deepEqual(['/v1/runtimes/machine', '/v1/runtimes/setup/scan']);
+  });
+
   it('V-0315 fy machine install --yes=claude is refused: the attached value would have lost the tool', async () => {
     const { world, io, transport } = wired([machineView()]);
     should(await runFy(['machine', 'install', '--yes=claude'], world)).equal(1);
@@ -953,6 +980,7 @@ describe('the machine gateway speaks the Runtimes routes', () => {
     should(parseHarness('claude-code')).equal('claude-code');
     should(parseHarness('CODEX')).equal('codex');
     should(parseHarness(' Kiro ')).equal('kiro');
-    should(() => parseHarness('vim')).throw('"vim" is not a tool this machine knows: use claude, codex or kiro.');
+    should(parseHarness(' DSH ')).equal('dsh');
+    should(() => parseHarness('vim')).throw('"vim" is not a tool this machine knows: use claude, codex, kiro or dsh.');
   });
 });

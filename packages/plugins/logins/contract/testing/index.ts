@@ -243,6 +243,33 @@ export function fakeLoginEnvImport(): FakeLoginEnvImport {
 }
 
 /**
+ * The same login as the daemon PERSISTS it: the staged change above, derived by Logins' own change service into the file it writes
+ * (one `claude` half and one `codex` half, as the preset declares them). The Logins unit test `derive-deepseek.test.ts` derives the
+ * staged change and fails unless it equals this, so an end-to-end test that holds this file holds what production holds.
+ */
+export const DEEPSEEK_LOGIN_AS_PERSISTED = {
+  harness: 'claude-code',
+  store: 'environment',
+  preset: 'deepseek',
+  claude: {
+    env: {
+      ANTHROPIC_BASE_URL: 'https://api.deepseek.com/anthropic',
+      ANTHROPIC_AUTH_TOKEN: '${secret:DEEPSEEK_API_KEY}',
+    },
+  },
+  codex: {
+    env: { DEEPSEEK_API_KEY: '${secret:DEEPSEEK_API_KEY}' },
+    codexProvider: {
+      id: 'deepseek',
+      name: 'DeepSeek',
+      baseUrl: 'https://api.deepseek.com/',
+      keyVariable: 'DEEPSEEK_API_KEY',
+      model: 'deepseek-flash',
+    },
+  },
+} as const;
+
+/**
  * The login file `fy login add deepseek` stages on a clean home (the CLI's own test pins that it stages exactly this): one shared
  * `env` under Claude Code's file kind, every value a `${secret:…}` reference or a plain address, never a key. Other packages'
  * end-to-end tests write it as the login the daemon holds, so what they start a ferret on is what the CLI makes.
