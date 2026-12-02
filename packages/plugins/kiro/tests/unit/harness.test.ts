@@ -20,6 +20,7 @@ import {
   harnessConformance,
 } from '@ferretry/core-ferrets/contract/testing';
 import daemon from '../../daemon/index.ts';
+import { kiroHarness } from '../../daemon/harness.ts';
 import { KIRO_CONFIG } from '../../contract/index.ts';
 
 const FAKE_KIRO = new URL('../sit/bin/kiro-cli', import.meta.url).pathname;
@@ -122,6 +123,23 @@ describe('Kiro on the harness kit', () => {
     const f = await fixture();
     expect(f.harness.runtime?.install).toBeUndefined();
     expect(f.harness.update).toBeDefined();
+    await f.host.stop();
+  });
+  test('it offers no model list, and update reports the install it was handed, installed or not', async () => {
+    const f = await fixture();
+    expect(await f.harness.runtime?.models('any')).toEqual({ choices: [] });
+    const installed = kiroHarness(
+      f.probe.kernel(),
+      () => ({ permissionMode: 'skip' }),
+      async () => ({ installed: true, binary: '/b' }),
+    );
+    expect(await installed.update?.()).toMatchObject({ updated: true, version: '3.8.1' });
+    const refused = kiroHarness(
+      f.probe.kernel(),
+      () => ({ permissionMode: 'skip' }),
+      async () => ({ installed: false, sentence: 'nope' }),
+    );
+    expect(await refused.update?.()).toEqual({ updated: false, sentence: 'nope' });
     await f.host.stop();
   });
   test('a program that is not Kiro (a placeholder that prints another line) is not found', async () => {

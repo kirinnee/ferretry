@@ -48,14 +48,21 @@ export function kiroArguments(options: {
     ...(options.model === undefined ? [] : ['--model', options.model]),
     ...(options.effort === undefined ? [] : ['--effort', options.effort]),
   ];
-  if (
-    args.some(arg => arg === '--cloud' || arg === '--repo' || arg.startsWith('--cloud=') || arg.startsWith('--repo='))
-  )
+  return refuseCloud(args);
+}
+
+/** Kiro's cloud sandbox runs "without approval prompts": no argv that names it is ever handed back. */
+export function refuseCloud(args: readonly string[]): readonly string[] {
+  if (args.some(arg => /^--(?:cloud|repo)(?:=|$)/u.test(arg)))
     throw new LaunchRefusal('Kiro cloud sessions run without approvals and are never used');
   return args;
 }
 
-export function kiroHarness(kernel: KernelPorts, config: () => HarnessConfig): Harness {
+export function kiroHarness(
+  kernel: KernelPorts,
+  config: () => HarnessConfig,
+  install: typeof installRelease = installRelease,
+): Harness {
   const homes = kiroHomes(kernel);
   const probe = async () => {
     const configured = HarnessConfigSchema.parse(config());
@@ -136,7 +143,7 @@ export function kiroHarness(kernel: KernelPorts, config: () => HarnessConfig): H
     start: (spec, runner, env) => launch(spec, runner, env),
     resume: (spec, runner, env, conversation) => launch(spec, runner, env, conversation),
     async update(): Promise<UpdateResult> {
-      const done = await installRelease(kernel);
+      const done = await install(kernel);
       return done.installed
         ? {
             updated: true,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { kiroArguments } from '../../daemon/harness.ts';
+import { kiroArguments, refuseCloud } from '../../daemon/harness.ts';
 
 describe('the Kiro launch argv', () => {
   test('skip mode trusts all tools and the work folder; auto mode keeps Kiro’s own prompts', () => {
@@ -44,5 +44,10 @@ describe('the Kiro launch argv', () => {
     expect(() => kiroArguments({ permissionMode: 'skip', resume: '--cloud' })).toThrow('not a valid session ID');
     expect(() => kiroArguments({ permissionMode: 'skip', resume: '--repo=x' })).toThrow('not a valid session ID');
     expect(() => kiroArguments({ permissionMode: 'skip', effort: 'turbo' })).toThrow('effort levels');
+  });
+  test('the cloud guard refuses any argv that names the sandbox, in either spelling, and passes the rest through', () => {
+    for (const bad of [['--cloud'], ['chat', '--repo', 'x'], ['--cloud=1'], ['--repo=a/b']])
+      expect(() => refuseCloud(bad)).toThrow('never used');
+    expect(refuseCloud(['chat', '--trust-workspace'])).toEqual(['chat', '--trust-workspace']);
   });
 });

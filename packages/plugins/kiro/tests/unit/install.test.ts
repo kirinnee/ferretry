@@ -14,7 +14,7 @@ const pin: KiroRelease = {
 };
 
 /** A tiny in-memory `downloads` root, a scripted `uname`/`tar`, and a fetch that serves `served`. */
-function world(served: Uint8Array, uname = 'Linux x86_64\n') {
+function world(served: Uint8Array | (() => Response), uname = 'Linux x86_64\n', tarExit = 0) {
   const files = new Map<string, Uint8Array>();
   const calls: { program: string; args: readonly string[]; archive?: Uint8Array | undefined }[] = [];
   const fenced = (relative: string) => ({ ok: true as const, value: `/downloads/${relative}` });
@@ -28,15 +28,17 @@ function world(served: Uint8Array, uname = 'Linux x86_64\n') {
     lstat: async (path: string) => (files.has(path) ? { kind: 'file' as const } : undefined),
   };
   const kernel = {
-    fetch: { request: async () => new Response(served as unknown as BodyInit) },
+    fetch: {
+      request: async () => (typeof served === 'function' ? served() : new Response(served as unknown as BodyInit)),
+    },
     roots: { root: () => root },
     spawn: {
       run: async (program: string, args: readonly string[]) => {
         calls.push({ program, args, archive: files.get(String(args[1])) });
         if (program === 'uname') return { exitCode: 0, signal: null, stdout: uname, stderr: '' };
         // A real `tar` would unpack the program; the stand-in puts it where the install expects it.
-        files.set(`/downloads/kiro/${KIRO_VERSION}/${KIRO_BINARY_PATH}`, new Uint8Array([1]));
-        return { exitCode: 0, signal: null, stdout: '', stderr: '' };
+        if (tarExit === 0) files.set(`/downloads/kiro/${KIRO_VERSION}/${KIRO_BINARY_PATH}`, new Uint8Array([1]));
+        return { exitCode: tarExit, signal: null, stdout: '', stderr: '' };
       },
     },
   } as unknown as Pick<KernelPorts, 'fetch' | 'roots' | 'spawn'>;
@@ -71,5 +73,31 @@ describe('installing the pinned release', () => {
     const done = await installRelease(w.kernel);
     expect(done).toEqual({ installed: false, sentence: expect.stringContaining('no pinned Kiro release') });
     expect(w.calls.map(call => call.program)).toEqual(['uname']);
+  });
+  test('a tar that fails leaves no install and says it could not be unpacked', async () => {
+    const w = world(body, 'Linux x86_64\n', 1);
+    expect(await installRelease(w.kernel, () => pin)).toEqual({
+      installed: false,
+      sentence: 'The Kiro release could not be unpacked.',
+    });
+  });
+  test('a redirect is followed by hand, one that names no place is an error, and a loop is stopped', async () => {
+    let hops = 0;
+    const redirected = world(() =>
+      hops++ === 0
+        ? new Response(null, { status: 302, headers: { location: '/elsewhere' } })
+        : new Response(body as unknown as BodyInit),
+    );
+    expect(await installRelease(redirected.kernel, () => pin)).toMatchObject({ installed: true });
+    const bare = world(() => new Response(null, { status: 302 }));
+    expect(await installRelease(bare.kernel, () => pin)).toMatchObject({
+      installed: false,
+      sentence: expect.stringContaining('kept redirecting'),
+    });
+    const loop = world(() => new Response(null, { status: 302, headers: { location: '/again' } }));
+    expect(await installRelease(loop.kernel, () => pin)).toEqual({
+      installed: false,
+      sentence: 'The Kiro download kept redirecting; it was stopped.',
+    });
   });
 });
