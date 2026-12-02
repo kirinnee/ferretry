@@ -27,6 +27,8 @@ function world(
     tarOutput?: Uint8Array;
     existing?: boolean;
     publishFails?: boolean;
+    unplaceable?: boolean;
+    vanishes?: boolean;
   } = {},
 ) {
   const files = new Map<string, Uint8Array>();
@@ -34,14 +36,15 @@ function world(
   const requested: string[] = [];
   const spawned: { program: string; args: readonly string[]; stdin?: Uint8Array | string | undefined }[] = [];
   const written: string[] = [];
-  const fenced = (relative: string) => ({ ok: true as const, value: `/downloads/${relative}` });
+  const fenced = (relative: string) =>
+    options.unplaceable === true ? { ok: false as const } : { ok: true as const, value: `/downloads/${relative}` };
   const root = {
     resolve: fenced,
     makeDirectory: async () => {},
     writeBytes: async (path: string) => void written.push(path),
     publish: async (path: string, bytes: Uint8Array) => {
       if (options.publishFails === true) throw new Error('disk full');
-      files.set(path, bytes);
+      if (options.vanishes !== true) files.set(path, bytes);
       return { outcome: 'published' as const };
     },
     remove: async (path: string) => {
@@ -123,6 +126,19 @@ describe('installing the pinned release', () => {
     const full = world(body, { publishFails: true });
     expect(await installRelease(full.kernel, () => pin)).toEqual({ installed: false, sentence: 'disk full' });
     expect(text(full.files.get(BINARY))).toBe('the good install');
+  });
+  test('a folder that cannot be placed, or a published program that is not there afterwards, is not an install', async () => {
+    const unplaceable = world(body, { unplaceable: true });
+    expect(await installRelease(unplaceable.kernel, () => pin)).toEqual({
+      installed: false,
+      sentence: 'The Kiro install folder could not be placed.',
+    });
+    expect(unplaceable.requested).toEqual([]);
+    const vanishes = world(body, { vanishes: true, existing: false });
+    expect(await installRelease(vanishes.kernel, () => pin)).toEqual({
+      installed: false,
+      sentence: 'The Kiro release could not be unpacked.',
+    });
   });
   test('a machine with no pinned release is told so and nothing is downloaded', async () => {
     const w = world(body, { uname: 'FreeBSD amd64\n' });
