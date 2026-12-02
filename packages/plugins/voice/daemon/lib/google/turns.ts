@@ -30,6 +30,7 @@ export class TurnUnavailable extends Error {
  */
 export class GoogleTurns {
   private active: GoogleTurn | undefined;
+  private readonly idlers: (() => void)[] = [];
   private readonly waiting: { readonly grant: (turn: GoogleTurn) => void; readonly refuse: () => void }[] = [];
   /** Set the moment the host is ended: nothing queued or opened after that is ever leased this host. */
   private hostEnded = false;
@@ -48,6 +49,17 @@ export class GoogleTurns {
     for (const waiter of this.waiting.splice(0)) waiter.refuse();
     this.end();
   };
+
+  /** Whether a turn holds the line now: the engine is not swapped under it. */
+  get busy(): boolean {
+    return this.active !== undefined;
+  }
+
+  /** Resolves once nobody holds the line and nobody waits for it (a line handed on to a waiter is not idle): when the engine may be swapped. */
+  async idle(): Promise<void> {
+    if (this.active === undefined) return;
+    await new Promise<void>(resolve => this.idlers.push(resolve));
+  }
 
   async open(): Promise<VoiceTurn> {
     if (this.hostEnded) throw HOST_ENDED();
@@ -90,7 +102,9 @@ export class GoogleTurns {
   private release(turn: GoogleTurn): void {
     if (this.active !== turn) return;
     this.active = undefined;
-    this.waiting.shift()?.grant(this.lease());
+    const next = this.waiting.shift();
+    if (next !== undefined) next.grant(this.lease());
+    else for (const idler of this.idlers.splice(0)) idler();
   }
 }
 

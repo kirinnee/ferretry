@@ -167,6 +167,8 @@ export interface World {
 /** A runner over real fake-agent children, an in-memory state and a capturing log. `mcp` replaces the default resolver. */
 export async function world(
   mcp?: (servers: readonly AcpMcpServer[]) => Promise<Result<readonly AcpMcpServer[], string>>,
+  /** Values the kernel's Vault holds (a login, say) that the runner was NEVER handed as MCP data: the kernel masker hides each as `[vault]`. */
+  vault: readonly string[] = [],
 ): Promise<World> {
   const dir = await mkdtemp(join(tmpdir(), 'fy-acp-'));
   const lines: string[] = [];
@@ -203,9 +205,10 @@ export async function world(
       };
     },
   };
-  const redaction: Redaction = { read: async fn => await fn({ text: (value: string) => value } as never) };
+  const hide = (value: string): string => vault.reduce((out, secret) => out.split(secret).join('[vault]'), value);
+  const redaction: Redaction = { read: async fn => await fn({ text: hide } as never) };
   const state = memoryState();
-  const transcripts = new TranscriptFiles(state);
+  const transcripts = new TranscriptFiles(state, redaction);
   const deps = {
     spawn,
     clock: realClock,

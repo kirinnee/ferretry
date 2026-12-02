@@ -56,6 +56,33 @@ export const VoiceEngineSelfTestSchema = z.strictObject({
 });
 export type VoiceEngineSelfTest = z.infer<typeof VoiceEngineSelfTestSchema>;
 
+/**
+ * WHICH GOOGLE MODEL THE MACHINE USES: the one engine (Google's AudioTranscriber) with the larger Parakeet model (`google`, the
+ * default) or the smaller one (`google-small`). A person picks it; nothing else ever does. Stored as `machineEngine` in voice.yaml.
+ */
+export const VoiceGoogleChoiceSchema = z.enum(['google', 'google-small']);
+export type VoiceGoogleChoice = z.infer<typeof VoiceGoogleChoiceSchema>;
+
+/** The choice offered on a machine that can run Google's engine: what is picked now, and each option in one plain line. */
+export const VoiceEngineChoiceSchema = z.strictObject({
+  selected: VoiceGoogleChoiceSchema,
+  options: z
+    .array(
+      z.strictObject({
+        id: VoiceGoogleChoiceSchema,
+        label: z.string().min(1).max(60),
+        /** One plain line: the download, the memory and the accuracy, with where the numbers were measured. */
+        description: z.string().min(1).max(300),
+        /** The model's credit and licence, and who built this file (CC-BY-4.0 asks for it), shown with the option. */
+        credit: z.string().min(1).max(400),
+        /** This model's own download, in bytes (the library is shared). */
+        sizeBytes: z.number().int().positive(),
+      }),
+    )
+    .min(2),
+});
+export type VoiceEngineChoice = z.infer<typeof VoiceEngineChoiceSchema>;
+
 export const VoiceEngineViewSchema = z.strictObject({
   state: VoiceEngineStateSchema,
   /** What this machine is called, for "Install on <machine>". */
@@ -72,6 +99,8 @@ export const VoiceEngineViewSchema = z.strictObject({
   selfTest: VoiceEngineSelfTestSchema.optional(),
   /** Which engine runs the models; present once they are installed. */
   runtime: VoiceRuntimeSchema.optional(),
+  /** Present when this machine can run Google's engine with more than one model. */
+  choice: VoiceEngineChoiceSchema.optional(),
 });
 export type VoiceEngineView = z.infer<typeof VoiceEngineViewSchema>;
 
@@ -129,5 +158,16 @@ export class VoiceEngineError extends Error {
   }
 }
 
-/** The hosts Install reaches (the manifest's `permissions.network`): the file hosts, the CDN Hugging Face redirects to, and PyPI's file host (Google's library, inside the `mediapipe` wheel). */
-export const ENGINE_HOSTS = ['huggingface.co', '*.hf.co', 'cdn.jsdelivr.net', 'files.pythonhosted.org'] as const;
+/**
+ * The hosts Install reaches (the manifest's `permissions.network`): the file hosts, the CDN Hugging Face redirects to, PyPI's file host
+ * (Google's library, inside the `mediapipe` wheel), and GitHub's release download with the host it redirects to (the small Google model,
+ * a published release of our litert-torch fork).
+ */
+export const ENGINE_HOSTS = [
+  'huggingface.co',
+  '*.hf.co',
+  'cdn.jsdelivr.net',
+  'files.pythonhosted.org',
+  'github.com',
+  'release-assets.githubusercontent.com',
+] as const;

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import type { FerretId, StatePort } from '@ferretry/kernel/contract';
+import type { FerretId, Redaction, StatePort } from '@ferretry/kernel/contract';
 import { ACP_PENDING, type AcpRecord, ACP_TRANSCRIPTS } from '../../contract/index.ts';
+import { maskDeep } from '../lib/scrub.ts';
 
 /** How much of the end of a transcript one read takes: a turn's records are near the end. */
 const TAIL_BYTES = 1024 * 1024;
@@ -13,17 +14,28 @@ const TAIL_BYTES = 1024 * 1024;
 export class TranscriptFiles {
   readonly #chains = new Map<string, Promise<void>>();
 
-  constructor(private readonly state: StatePort) {}
+  constructor(
+    private readonly state: StatePort,
+    private readonly redaction: Redaction,
+  ) {}
 
   nameOf(ferret: FerretId, sessionId: string): string {
     return `${ferret}.${createHash('sha256').update(sessionId).digest('hex').slice(0, 16)}`;
   }
 
-  /** Appends `records` in order after everything already asked for this file. A write that fails is dropped, never thrown at the agent's pump. */
+  /**
+   * Appends `records` in order after everything already asked for this file, each passed through the kernel's Vault masker
+   * (every registered secret value, not just the MCP ones the runner handed the agent) BEFORE it is written: no record
+   * reaches the disk unmasked. A masker that fails drops the records (fail closed); a write that fails is dropped too, never
+   * thrown at the agent's pump.
+   */
   append(name: string, records: readonly AcpRecord[]): Promise<void> {
     if (records.length === 0) return this.#chains.get(name) ?? Promise.resolve();
     const next = (this.#chains.get(name) ?? Promise.resolve()).then(async () => {
-      for (const record of records) await this.state.append(ACP_TRANSCRIPTS, record, name).catch(() => undefined);
+      const masked = await this.redaction
+        .read(scope => records.map(record => maskDeep(record, scope.text) as AcpRecord))
+        .catch(() => undefined);
+      for (const record of masked ?? []) await this.state.append(ACP_TRANSCRIPTS, record, name).catch(() => undefined);
     });
     this.#chains.set(name, next);
     return next;

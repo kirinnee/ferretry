@@ -115,7 +115,7 @@ describe('finding 2: only an exact known launch shape reaches spawn', () => {
     expect(await w.runner.start({ ...spec, command })).toEqual({ ok: false, error: 'failed' });
     expect(await w.runner.resume({ ...spec, command }, 'sess')).toEqual({ ok: false, error: 'failed' });
     expect(w.started()).toEqual([]);
-    expect(w.logLines()).toContain('not a known ACP launch shape');
+    expect(w.logLines()).toMatch(/not a known ACP launch shape|sets a variable no harness registered/u);
   });
 });
 

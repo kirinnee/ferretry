@@ -515,6 +515,21 @@
         "zod": "4.4.3",
       },
     },
+    "packages/plugins/dsh": {
+      "name": "@ferretry/plugin-dsh",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-acp": "workspace:*",
+        "@ferretry/plugin-logins": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "zod": "4.4.3",
+      },
+      "devDependencies": {
+        "@ferretry/plugin-claude-code": "workspace:*",
+      },
+    },
     "packages/plugins/git-accounts": {
       "name": "@ferretry/plugin-git-accounts",
       "version": "5.0.0",
@@ -1124,6 +1139,8 @@
     "@ferretry/plugin-copilot": ["@ferretry/plugin-copilot@workspace:packages/plugins/copilot"],
 
     "@ferretry/plugin-create": ["@ferretry/plugin-create@workspace:packages/plugins/create"],
+
+    "@ferretry/plugin-dsh": ["@ferretry/plugin-dsh@workspace:packages/plugins/dsh"],
 
     "@ferretry/plugin-git-accounts": ["@ferretry/plugin-git-accounts@workspace:packages/plugins/git-accounts"],
 

@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FencedPath, KernelPorts } from '@ferretry/kernel/contract';
 import { nodeFs, type HostFs } from '../../../kernel/host/index.ts';
 import { rootsPortFor } from '../../../kernel/host/roots.ts';
-import { installPinnedArchive } from '../../contract/index.ts';
+import { installPinnedArchive, unpackPinnedArchive } from '../../contract/index.ts';
 
 const parents: string[] = [];
 afterEach(async () => {
@@ -167,5 +167,164 @@ describe('the pinned-archive install against real tar and the production downloa
     const done = await installPinnedArchive(w.kernel, await w.options());
     expect(done.installed).toBe(false);
     expect((await stat(w.path)).mode & 0o777).toBe(0o600);
+  });
+});
+
+/**
+ * A ustar archive written byte by byte, so the test controls what `tar` cannot be made to create: absolute names, `..`
+ * components, links, a fifo, a device. `size` is the length of `content` for a file.
+ */
+interface Raw {
+  readonly name: string;
+  readonly type?: '0' | '1' | '2' | '3' | '4' | '5' | '6';
+  readonly content?: string;
+  readonly link?: string;
+}
+function ustar(entries: readonly Raw[]): Uint8Array {
+  const blocks: Uint8Array[] = [];
+  const field = (header: Uint8Array, at: number, length: number, value: string) =>
+    header.set(new TextEncoder().encode(value).subarray(0, length), at);
+  for (const entry of entries) {
+    const data = new TextEncoder().encode(entry.content ?? '');
+    const header = new Uint8Array(512);
+    field(header, 0, 100, entry.name);
+    field(header, 100, 8, `${(entry.type === '5' ? 0o755 : 0o644).toString(8).padStart(7, '0')}\0`);
+    field(header, 108, 8, '0000000\0');
+    field(header, 116, 8, '0000000\0');
+    field(header, 124, 12, `${data.byteLength.toString(8).padStart(11, '0')}\0`);
+    field(header, 136, 12, '00000000000\0');
+    field(header, 148, 8, '        ');
+    field(header, 156, 1, entry.type ?? '0');
+    field(header, 157, 100, entry.link ?? '');
+    field(header, 257, 6, 'ustar\0');
+    field(header, 263, 2, '00');
+    const sum = header.reduce((total, byte) => total + byte, 0);
+    field(header, 148, 8, `${sum.toString(8).padStart(6, '0')}\0 `);
+    blocks.push(header);
+    if (data.byteLength > 0) {
+      const padded = new Uint8Array(Math.ceil(data.byteLength / 512) * 512);
+      padded.set(data);
+      blocks.push(padded);
+    }
+  }
+  blocks.push(new Uint8Array(1024));
+  const out = new Uint8Array(blocks.reduce((total, block) => total + block.byteLength, 0));
+  let at = 0;
+  for (const block of blocks) {
+    out.set(block, at);
+    at += block.byteLength;
+  }
+  return Bun.gzipSync(out as unknown as Uint8Array<ArrayBuffer>);
+}
+
+describe('the pinned-archive TREE unpack against real tar and a real folder (review finding 3)', () => {
+  const LIMITS = { totalBytes: 4_096, memberBytes: 2_048 };
+  async function place(archive: Uint8Array) {
+    const parent = await mkdtemp(join(tmpdir(), 'fy-tree-'));
+    parents.push(parent);
+    const destination = join(parent, 'stage');
+    await mkdir(destination);
+    const kernel = {
+      fetch: { request: async () => new Response(archive as unknown as BodyInit) },
+      spawn: { runBytes },
+    } as unknown as Pick<KernelPorts, 'fetch' | 'spawn'>;
+    const run = async (limits = LIMITS) =>
+      await unpackPinnedArchive(kernel, {
+        label: 'Tool',
+        pin: {
+          url: 'https://releases.example.test/tool.tar.gz',
+          bytes: archive.byteLength,
+          sha256: await hex(archive),
+        },
+        members: ['top/bin/tool', 'top/lib'],
+        destination: destination as FencedPath,
+        strip: 1,
+        limits,
+      });
+    return { parent, destination, run };
+  }
+  const entries = async (dir: string): Promise<string[]> =>
+    (await readdir(dir, { recursive: true }).catch(() => [])).sort();
+  const REFUSED = { installed: false, sentence: 'The Tool release could not be unpacked.' };
+  const GOOD: readonly Raw[] = [
+    { name: 'top/', type: '5' },
+    { name: 'top/bin/', type: '5' },
+    { name: 'top/bin/tool', content: 'program' },
+    { name: 'top/lib/', type: '5' },
+    { name: 'top/lib/a.js', content: 'module' },
+    { name: 'top/unrelated/big', content: 'not extracted and not counted' },
+  ];
+
+  test('regular files and folders under the named members are extracted (and the rest of the archive is not)', async () => {
+    const w = await place(ustar(GOOD));
+    expect(await w.run()).toEqual({ installed: true });
+    expect(await entries(w.destination)).toEqual(['bin', 'bin/tool', 'lib', 'lib/a.js']);
+    expect(await readFile(join(w.destination, 'bin/tool'), 'utf8')).toBe('program');
+  });
+
+  test.each<[string, Raw]>([
+    ['a symlink', { name: 'top/lib/link', type: '2', link: '/etc/passwd' }],
+    ['a hard link', { name: 'top/lib/hard', type: '1', link: 'top/bin/tool' }],
+    ['a character device', { name: 'top/lib/null', type: '3' }],
+    ['a block device', { name: 'top/lib/disk', type: '4' }],
+    ['a fifo', { name: 'top/lib/pipe', type: '6' }],
+    ['a name that climbs out', { name: 'top/lib/../../escape', content: 'x' }],
+    ['a name that leaves the members', { name: 'top/lib/../other', content: 'x' }],
+    ['a member over the per-member cap', { name: 'top/lib/big', content: 'x'.repeat(2_049) }],
+  ])('%s is refused before anything is extracted and nothing lands on disk', async (_name, bad) => {
+    const w = await place(ustar([...GOOD, bad]));
+    expect(await w.run()).toEqual(REFUSED);
+    expect(await entries(w.destination)).toEqual([]);
+    expect(await entries(w.parent)).toEqual(['stage']);
+  });
+
+  test('members that together pass the total cap are refused with nothing extracted, and the cap is the caller’s', async () => {
+    const big = ustar([
+      { name: 'top/bin/tool', content: 'x'.repeat(2_000) },
+      { name: 'top/lib/a', content: 'x'.repeat(2_000) },
+      { name: 'top/lib/b', content: 'x'.repeat(200) },
+    ]);
+    const w = await place(big);
+    expect(await w.run()).toEqual(REFUSED);
+    expect(await entries(w.destination)).toEqual([]);
+    expect(await w.run({ totalBytes: 4_200, memberBytes: 2_048 })).toEqual({ installed: true });
+    expect(await entries(w.destination)).toEqual(['bin', 'bin/tool', 'lib', 'lib/a', 'lib/b']);
+  });
+
+  test('a member the archive does not hold is refused', async () => {
+    const w = await place(ustar([{ name: 'top/lib/a.js', content: 'module' }]));
+    expect(await w.run()).toEqual(REFUSED);
+  });
+});
+
+describe('the tree unpack and a name tar itself does not select', () => {
+  test('an absolute name is not one of the members, so real tar never extracts it and nothing is written outside the destination', async () => {
+    const archive = ustar([
+      { name: 'top/lib/a.js', content: 'module' },
+      { name: '/top/lib/abs', content: 'x' },
+    ]);
+    const parent = await mkdtemp(join(tmpdir(), 'fy-tree-'));
+    parents.push(parent);
+    await mkdir(join(parent, 'stage'));
+    const kernel = {
+      fetch: { request: async () => new Response(archive as unknown as BodyInit) },
+      spawn: { runBytes },
+    } as unknown as Pick<KernelPorts, 'fetch' | 'spawn'>;
+    expect(
+      await unpackPinnedArchive(kernel, {
+        label: 'Tool',
+        pin: {
+          url: 'https://releases.example.test/tool.tar.gz',
+          bytes: archive.byteLength,
+          sha256: await hex(archive),
+        },
+        members: ['top/lib'],
+        destination: join(parent, 'stage') as FencedPath,
+        strip: 1,
+        limits: { totalBytes: 4_096, memberBytes: 2_048 },
+      }),
+    ).toEqual({ installed: true });
+    expect((await readdir(join(parent, 'stage'), { recursive: true })).sort()).toEqual(['lib', 'lib/a.js']);
+    expect((await stat('/top').catch(() => undefined))?.isDirectory()).toBeUndefined();
   });
 });

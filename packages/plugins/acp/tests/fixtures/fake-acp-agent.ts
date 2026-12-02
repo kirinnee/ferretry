@@ -71,7 +71,7 @@ async function runPrompt(id: string | number): Promise<void> {
     } else if ('fail' in step) return send({ id, error: { code: step.fail as number, message: 'failed' } });
     else if ('garbage' in step) out('this is not json\n');
     else if ('end' in step)
-      return send({ id, result: { stopReason: step.end, usage: { inputTokens: 11, outputTokens: 7 } } });
+      return send({ id, result: { stopReason: step.end, usage: step.usage ?? { inputTokens: 11, outputTokens: 7 } } });
   }
   send({ id, result: { stopReason: 'end_turn' } });
 }

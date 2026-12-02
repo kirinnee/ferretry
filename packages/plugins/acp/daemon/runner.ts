@@ -44,7 +44,8 @@ import {
 import { AgentChild } from './adapters/child.ts';
 import type { ChildLedger } from './adapters/children.ts';
 import type { PendingTurns, TranscriptFiles } from './adapters/transcripts.ts';
-import { refusedArgv } from './lib/argv.ts';
+import { isSettableName, refusedArgv } from './lib/argv.ts';
+import { counted } from './lib/count.ts';
 import { codeLabel } from './lib/codec.ts';
 import { hasUnmaskable, scrubber, type Scrubber, secretValues } from './lib/scrub.ts';
 import { mcpRefusal, wireServers } from './lib/mcp.ts';
@@ -132,6 +133,10 @@ export class AcpRunner implements Runner, AcpApi {
   readonly #owned = new Set<Live>();
   /** The executables a harness registered: the only programs a command may name. */
   readonly #trusted = new Set<string>();
+  /** The variable names a harness registered: the only ones a command may set. */
+  readonly #settable = new Set<string>();
+  /** Each ferret's cut-off sentence as last read from its transcript, kept for a moment so an idle chat's readout does not list files twice a second. */
+  readonly #interrupts = new Map<FerretId, { readonly at: number; readonly said: string | undefined }>();
   /** The ferrets whose agent the boot ended because the old daemon left it running, said once. */
   readonly #leftovers = new Set<FerretId>();
   #closing = false;
@@ -143,6 +148,14 @@ export class AcpRunner implements Runner, AcpApi {
     for (const path of executables) {
       if (!isExactPath(path)) throw new Error('a registered executable must be an exact absolute path');
       this.#trusted.add(path);
+    }
+  }
+
+  trustEnvironment(names: readonly string[]): void {
+    for (const name of names) {
+      if (!isSettableName(name))
+        throw new Error('a registered variable must be a plain name that changes nothing a runtime loads');
+      this.#settable.add(name);
     }
   }
 
@@ -197,7 +210,7 @@ export class AcpRunner implements Runner, AcpApi {
       log.warn('an ACP start was refused: its launch block is not valid', { ferret: spec.ferret });
       return err('failed');
     }
-    const refused = refusedArgv(spec.command, this.#trusted);
+    const refused = refusedArgv(spec.command, this.#trusted, undefined, this.#settable);
     if (refused !== undefined) {
       log.warn('an ACP start was refused by the argv guard', { ferret: spec.ferret, reason: refused });
       return err('failed');
@@ -223,6 +236,11 @@ export class AcpRunner implements Runner, AcpApi {
         ferret: spec.ferret,
       });
       return err('failed');
+    }
+    // Shutdown may have begun while the servers were being opened: nothing is spawned after it, so no child outlives the daemon.
+    if (this.#closing) {
+      log.warn('an ACP start was refused: the daemon is stopping', { ferret: spec.ferret });
+      return err('unavailable');
     }
     const [program, ...args] = spec.command;
     let handle: ChildHandle;
@@ -426,6 +444,8 @@ export class AcpRunner implements Runner, AcpApi {
   async #prompt(live: Live, text: string): Promise<void> {
     const child = live.child;
     if (child === undefined || live.sessionId === undefined) return;
+    // A new prompt ends whatever a restart cut off: the cached reading of it goes with it.
+    this.#interrupts.delete(live.ferret);
     this.#record(live, { t: 'prompt-sent', text, at: this.deps.clock.now() });
     // Written BEFORE the prompt is sent: a restart that cuts this turn off finds it, however long the transcript has grown.
     if (live.transcript !== undefined) {
@@ -662,6 +682,7 @@ export class AcpRunner implements Runner, AcpApi {
   }
 
   async #settleCutOff(ferret: FerretId): Promise<string | undefined> {
+    this.#interrupts.delete(ferret);
     const pending = await this.deps.pending.take(ferret);
     const left = this.#leftovers.delete(ferret);
     if (pending === undefined) {
@@ -684,9 +705,14 @@ export class AcpRunner implements Runner, AcpApi {
    */
   async interrupted(ferret: FerretId): Promise<string | undefined> {
     if (this.#byFerret.get(ferret)?.view.phase === 'busy') return undefined;
+    const now = this.deps.clock.nowMs();
+    const kept = this.#interrupts.get(ferret);
+    if (kept !== undefined && now - kept.at < INTERRUPTED_CACHE_MS) return kept.said;
     // The ferret's newest transcript: a resume that opened a new session has written nothing there yet, so the cut-off turn's is it.
     const name = await this.deps.transcripts.latest(ferret);
-    return name === undefined ? undefined : interruptedIn(await this.deps.transcripts.records(name, 40));
+    const said = name === undefined ? undefined : interruptedIn(await this.deps.transcripts.records(name, 40));
+    this.#interrupts.set(ferret, { at: now, said });
+    return said;
   }
 
   /**
@@ -708,9 +734,12 @@ export class AcpRunner implements Runner, AcpApi {
   }
 }
 
+/** How long a ferret's cut-off sentence is trusted before its transcript is read again (a new prompt clears it at once). */
+const INTERRUPTED_CACHE_MS = 5_000;
+
 const usageOf = (usage: { readonly inputTokens?: number | undefined; readonly outputTokens?: number | undefined }) => ({
-  ...(usage.inputTokens === undefined ? {} : { inputTokens: usage.inputTokens }),
-  ...(usage.outputTokens === undefined ? {} : { outputTokens: usage.outputTokens }),
+  ...(usage.inputTokens === undefined ? {} : { inputTokens: counted(usage.inputTokens) }),
+  ...(usage.outputTokens === undefined ? {} : { outputTokens: counted(usage.outputTokens) }),
 });
 
 /** An exact absolute path: no `.` or `..` part, no doubled or trailing `/`, no NUL. */

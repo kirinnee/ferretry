@@ -13,7 +13,7 @@ export default implementDaemon(manifest, {
       clock: kernel.clock,
       redaction: kernel.redaction,
       log: kernel.log.child('acp'),
-      transcripts: new TranscriptFiles(kernel.state),
+      transcripts: new TranscriptFiles(kernel.state, kernel.redaction),
       pending: new PendingTurns(kernel.state),
       children: new ChildLedger(kernel.state, hostProcessGroups()),
       // This build has no way to open a `${secret:NAME}` for an agent (use, never read): a server that names one is refused.

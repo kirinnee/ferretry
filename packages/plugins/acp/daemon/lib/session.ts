@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { RunnerLook, RunnerPaneObservation } from '@ferretry/core-ferrets/contract';
 import { type AcpRecord, MAX_TOOL_PAYLOAD, RESTART_CUT_OFF, type SessionUpdate } from '../../contract/index.ts';
 import type { HeldRequest } from './permission.ts';
+import { counted } from './count.ts';
 
 /**
  * ONE ACP SESSION'S STATE, AS A PURE FOLD. Every fact the turn watch, the live readout and the send path read off a
@@ -114,7 +115,10 @@ export function reduce(view: SessionView, event: SessionEvent): { view: SessionV
       // usage_update
       return {
         view: closed,
-        records: [...settled, { v: 1, at: event.at, kind: 'usage', used: update.used, size: update.size }],
+        records: [
+          ...settled,
+          { v: 1, at: event.at, kind: 'usage', used: counted(update.used), size: counted(update.size) },
+        ],
       };
     }
     case 'prompt-ended':

@@ -35,15 +35,18 @@ export const hasUnmaskable = (servers: readonly AcpMcpServer[]): boolean =>
     .flatMap(server => Object.values('command' in server ? server.env : server.headers))
     .some(value => value !== '' && value.length < MIN_MASKABLE);
 
+/** Applies `text` to every string in a JSON-like value (the keys too), without changing its shape. */
+export function maskDeep(value: unknown, text: (input: string) => string): unknown {
+  if (typeof value === 'string') return text(value);
+  if (Array.isArray(value)) return value.map(item => maskDeep(item, text));
+  if (typeof value === 'object' && value !== null)
+    return Object.fromEntries(Object.entries(value).map(([key, inner]) => [text(key), maskDeep(inner, text)]));
+  return value;
+}
+
 export function scrubber(values: readonly string[]): Scrubber {
   const text = (input: string): string => values.reduce((out, value) => out.split(value).join(MASK), input);
-  const deep = (value: unknown): unknown => {
-    if (typeof value === 'string') return text(value);
-    if (Array.isArray(value)) return value.map(deep);
-    if (typeof value === 'object' && value !== null)
-      return Object.fromEntries(Object.entries(value).map(([key, inner]) => [text(key), deep(inner)]));
-    return value;
-  };
+  const deep = (value: unknown): unknown => maskDeep(value, text);
   return {
     text,
     deep,
