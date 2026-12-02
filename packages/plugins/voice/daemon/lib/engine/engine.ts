@@ -102,6 +102,12 @@ const reasonFor = (error: unknown): string =>
     ? 'its saved files were not the pinned ones, so they were deleted'
     : reasonOf(error);
 
+/** What Settings says when an Install ends on this error: its own code, or a failed download when it is none of ours. */
+function failureOf(error: unknown): { code: VoiceEngineFailureCode; sentence: string } {
+  const code = error instanceof VoiceEngineError && error.code !== 'not_ready' ? error.code : 'download_failed';
+  return { code, sentence: code === 'no_disk' && error instanceof Error ? error.message : SENTENCES[code] };
+}
+
 /**
  * The machine speech engine (owner decision O2, and what it was measured to need): sherpa-onnx in a worker thread,
  * NATIVE where the machine can run its compiled library (Parakeet decodes about six times faster, on several threads) and
@@ -131,6 +137,8 @@ export class SpeechEngine implements VoiceEngineApi {
   private installFailure: string | undefined;
   /** Whether an engine was READY (installed, and not failed) when the running Install began: files saved by an Install that failed its proof are not one. */
   private carrying = false;
+  /** What the running Install's last proof threw: a failure that already IS a proof is not proved a second time. */
+  private proofError: unknown;
   /** The native host's stops since a call last succeeded: a few in a row give the engine up for the WebAssembly one. */
   private readonly stops = new StopLedger();
   /** What an install in flight is fetching, so the progress bar's total follows a fall to WebAssembly. */
@@ -198,9 +206,23 @@ export class SpeechEngine implements VoiceEngineApi {
     return undefined;
   }
 
-  /** Whether one of today's engines is installed whole: what carries speech when Google's does not. */
+  /** Whether one of today's engines is installed whole: what Install may try next when Google's does not run. Never a reason to call an Install done: see {@link carries}. */
   private async fallbackInstalled(): Promise<boolean> {
     return (await this.has(this.nativeSet)) || (await this.has(this.catalog));
+  }
+
+  /**
+   * THE meaning of "a working engine": one was READY (loaded and serving) when this Install began, and its files are still there. Files
+   * alone are never that: an Install that saved every file and then failed its proof leaves files and no engine. Every place that
+   * reports ready, or ends an Install as a success without proving an engine, asks this; files only choose what to try next.
+   */
+  private async carries(): Promise<boolean> {
+    return this.carrying && (await this.installedKind()) !== undefined;
+  }
+
+  /** {@link carries} for today's engines: what keeps speech going, with Google's reason said, when Google's files would not install or start. */
+  private async carriesFallback(): Promise<boolean> {
+    return (await this.carries()) && (await this.fallbackInstalled());
   }
 
   /** What Settings says when Google's engine was given up on and nothing else is installed to take over. */
@@ -342,18 +364,19 @@ export class SpeechEngine implements VoiceEngineApi {
       const wasReady = this.failure === undefined;
       this.failure = undefined;
       this.installFailure = undefined;
+      this.proofError = undefined;
       this.doneBytes = 0;
       this.installKind = this.googleWanted ? 'google' : this.nativeSet.length === 0 ? 'wasm' : 'native';
       const run = this.runInstall(wasReady)
         .catch(async (error: unknown) => {
-          const code = error instanceof VoiceEngineError && error.code !== 'not_ready' ? error.code : 'download_failed';
-          const sentence = code === 'no_disk' && error instanceof Error ? error.message : SENTENCES[code];
-          this.parts.log.warn('voice.engine.install_failed', { code });
+          const failed = failureOf(error);
+          this.parts.log.warn('voice.engine.install_failed', { code: failed.code });
           // ONE RULE for every step of an Install (Google's fetch, verify or probe; the native disk check, download, verify or probe; the
-          // memory check): an engine that is installed and still loads keeps carrying speech, so the engine stays READY on it and the
-          // reason is said beside it. The global failed state is only for an Install with no working engine to fall back on.
-          if (this.carrying && (await this.installedKind()) !== undefined) this.installFailure = sentence;
-          else this.failure = { code, sentence };
+          // memory check): an engine that was ready and still loads keeps carrying speech, so it stays READY and the reason is said beside
+          // it. With none, the files saved so far are only what to try: the engine they make is PROVED, and it is ready only if it loads
+          // (the reason said beside it); otherwise the Install ends failed, with the real code of the step that failed.
+          if (await this.carries()) this.installFailure = failed.sentence;
+          else await this.settleUnproven(failed, error);
         })
         .finally(() => {
           this.installing = undefined;
@@ -362,6 +385,29 @@ export class SpeechEngine implements VoiceEngineApi {
       this.installing = run;
     }
     return await this.view();
+  }
+
+  /**
+   * Ends an Install that failed a step with no engine ready before it. The files saved so far only say what to try: that engine is
+   * PROVED, and it is ready (the failed step's reason said beside it) only if it loads; if it does not, the Install ends failed with the
+   * proof's real code. A failure that already was a proof, or nothing saved to prove, ends failed with the failed step's own.
+   */
+  private async settleUnproven(
+    failed: { code: VoiceEngineFailureCode; sentence: string },
+    error: unknown,
+  ): Promise<void> {
+    const kind = error === this.proofError ? undefined : await this.installedKind();
+    if (kind === undefined) {
+      this.failure = failed;
+      return;
+    }
+    try {
+      await this.proveItLoads(kind);
+      this.installFailure = failed.sentence;
+    } catch (proof) {
+      // The proof's own code (no_memory, load_failed...) says why voice cannot run; anything else keeps the step that failed.
+      this.failure = proof instanceof VoiceEngineError ? failureOf(proof) : failed;
+    }
   }
 
   private async runInstall(wasReady: boolean): Promise<void> {
@@ -462,9 +508,9 @@ export class SpeechEngine implements VoiceEngineApi {
       return true;
     } catch (error) {
       if (!(error instanceof NativeUnavailable)) {
-        // An engine already carries speech: a Google file that would not download, verify or save is Google's failure, said as that, and
-        // that engine stays ready. With nothing else installed it is the person's to see.
-        if (!(await this.fallbackInstalled())) throw error;
+        // An engine was ready and carries speech: a Google file that would not download, verify or save is Google's failure, said as
+        // that, and that engine stays ready. Otherwise it is the person's to see (the Install's own handler proves what is saved).
+        if (!(await this.carriesFallback())) throw error;
         this.googleFailure = reasonOf(error);
         this.parts.log.warn('voice.engine.google_unavailable', { reason: this.googleFailure });
         return true;
@@ -475,8 +521,9 @@ export class SpeechEngine implements VoiceEngineApi {
       this.parts.log.warn('voice.engine.google_unavailable', { reason: error.reason });
       await this.unload();
       for (const file of this.googleSet) if (!VAD_ROLES.includes(file.role)) await files.remove(file);
-      // An engine that already carries speech stays the installed one: nothing else is fetched (a native plan's disk check could gate it out).
-      return await this.fallbackInstalled();
+      // An engine that was ready stays the installed one: nothing else is fetched (a native plan's disk check could gate it out).
+      // Saved files that were never proven are not one: the Install goes on to prove them.
+      return await this.carriesFallback();
     }
   }
 
@@ -543,8 +590,15 @@ export class SpeechEngine implements VoiceEngineApi {
       this.selfTest = { loadMs: loadedAt.loadMs, decodeMs, memoryMb: loadedAt.memoryMb };
       this.parts.log.info('voice.engine.ready', { ...this.selfTest, engine: loadedAt.kind });
     } catch (error) {
-      if (kind !== 'wasm') asUnavailable(error);
-      throw error;
+      let thrown = error;
+      if (kind !== 'wasm')
+        try {
+          asUnavailable(error);
+        } catch (converted) {
+          thrown = converted;
+        }
+      this.proofError = thrown;
+      throw thrown;
     } finally {
       await this.unload();
     }

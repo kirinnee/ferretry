@@ -841,6 +841,11 @@ describe('V-U2-r4 RED→GREEN: the advertised native upgrade fetches native, not
   });
 });
 
+// A Google model larger than the built-in plan, so that the memory that carries WebAssembly is not enough for Google.
+const BIG_MODEL = pin(GOOGLE_MODEL_ROLE, `the google model, larger than the built-in plan ${'x'.repeat(400)}`);
+bodies.set(BIG_MODEL.url, body(BIG_MODEL.text));
+const NEED_MEMORY = LOAD_HEADROOM_BYTES + SPEECH.reduce((sum, file) => sum + file.bytes, 0);
+
 /** The real voice admission handler, over the real engine: whether a new voice session is let in. */
 async function admits(engine: SpeechEngine): Promise<boolean> {
   const accept = voiceStreamAccept({
@@ -884,10 +889,6 @@ describe('V-U2-r6 RED→GREEN: an Install that fails while an installed engine s
     expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
   });
 
-  // A Google model larger than the built-in plan, so that the memory that carries WebAssembly is not enough for Google.
-  const BIG_MODEL = pin(GOOGLE_MODEL_ROLE, `the google model, larger than the built-in plan ${'x'.repeat(400)}`);
-  bodies.set(BIG_MODEL.url, body(BIG_MODEL.text));
-  const NEED_MEMORY = LOAD_HEADROOM_BYTES + SPEECH.reduce((sum, file) => sum + file.bytes, 0);
   const POINTS: readonly {
     readonly step: string;
     readonly options: Parameters<typeof rig>[0];
@@ -979,4 +980,213 @@ describe('V-U2-r7 RED→GREEN: saved files are not a working engine, so a failed
       }
     },
   );
+});
+
+/** Whether a turn can really be opened on this engine right now (the engine loads, whatever it says). */
+async function opens(engine: SpeechEngine): Promise<boolean> {
+  return await engine.openTurn().then(
+    turn => {
+      turn.cancel();
+      return true;
+    },
+    () => false,
+  );
+}
+
+/**
+ * THE INVARIANT of an Install, written once: voice admission (the real handler) accepts IF AND ONLY IF a turn can actually open. An
+ * engine counts as working because it LOADED, never because its files exist; a view that says ready for an engine that will not load
+ * lets a voice session in that then fails, and a view that says failed for an engine that loads shuts out a working one.
+ */
+async function expectAdmissionIffTurnOpens(engine: SpeechEngine, where: string): Promise<boolean> {
+  const admitted = await admits(engine);
+  const opened = await opens(engine);
+  expect({ where, admitted }).toEqual({ where, admitted: opened });
+  return admitted;
+}
+
+describe('V-U2-r8 RED→GREEN: an Install ends ready only on an engine that loaded, at every failure point', () => {
+  type Opts = NonNullable<Parameters<typeof rig>[0]>;
+  type Machine = 'google' | 'native';
+  const WORKER_FAILS = 'worker would not start';
+  interface Fault {
+    readonly step: string;
+    /** Fixed when the engine is built (the machine's own parts). */
+    readonly build?: Opts;
+    readonly apply: (options: Opts, files: Files) => void;
+  }
+  const GOOGLE_FAULTS: readonly Fault[] = [
+    {
+      step: 'Google: the library will not load (probe)',
+      apply: o => {
+        o.script = { probeFails: 'no libEGL' };
+      },
+    },
+    {
+      step: 'Google: the wheel will not download',
+      apply: o => {
+        o.notFound = 'mediapipe.whl';
+      },
+    },
+    {
+      step: 'Google: the wheel is not the pinned one',
+      apply: o => {
+        o.tamper = 'mediapipe.whl';
+      },
+    },
+    {
+      step: 'Google: the model will not download',
+      apply: o => {
+        o.notFound = MODEL.url;
+      },
+    },
+    {
+      step: 'Google: the model is not the pinned one',
+      apply: o => {
+        o.tamper = MODEL.url;
+      },
+    },
+    {
+      step: 'Google: the disk is full',
+      apply: (_o, files) => {
+        files.free = 1;
+      },
+    },
+    {
+      step: 'Google: the model will not load (proof)',
+      apply: o => {
+        o.script = { loadFails: 'bad model' };
+      },
+    },
+    {
+      step: 'Google: not enough memory (proof)',
+      build: { google: { model: BIG_MODEL } },
+      apply: o => {
+        o.memory = NEED_MEMORY;
+      },
+    },
+  ];
+  const NATIVE_FAULTS: readonly Fault[] = [
+    { step: 'native: the addon will not load (probe)', apply: () => undefined },
+    {
+      step: 'native: the disk check',
+      apply: (_o, files) => {
+        files.free = 1;
+      },
+    },
+    {
+      step: 'native: the addon will not download',
+      apply: o => {
+        o.notFound = NATIVE_ADDON.url;
+      },
+    },
+    {
+      step: 'native: the addon is not the pinned one',
+      apply: o => {
+        o.tamper = NATIVE_ADDON.url;
+      },
+    },
+  ];
+  const WASM_FAULTS: readonly { readonly step: string; readonly apply: (options: Opts) => void }[] = [
+    { step: 'WebAssembly works', apply: () => undefined },
+    {
+      step: 'WebAssembly: no_memory',
+      apply: o => {
+        o.memory = 1;
+      },
+    },
+    {
+      step: 'WebAssembly: load_failed',
+      apply: o => {
+        o.wasmLoadFails = WORKER_FAILS;
+      },
+    },
+  ];
+  /** What stood before the Install: nothing, a working engine, or every file saved by an Install that then failed its proof. */
+  const PRIORS = ['nothing', 'a ready engine', 'saved files that never loaded'] as const;
+
+  const ROWS = (['google', 'native'] as const satisfies readonly Machine[]).flatMap(machine =>
+    (machine === 'google' ? GOOGLE_FAULTS : NATIVE_FAULTS).flatMap(fault =>
+      WASM_FAULTS.flatMap(wasm =>
+        PRIORS.filter(prior => prior !== 'a ready engine' || wasm.step === 'WebAssembly works').map(prior => ({
+          name: `${machine} machine, ${fault.step}, ${wasm.step}, after ${prior}`,
+          machine,
+          fault,
+          wasm,
+          prior,
+        })),
+      ),
+    ),
+  );
+
+  test.each(ROWS)('$name: admission accepts iff a turn opens, on every click', async row => {
+    const files = new Files();
+    const shape: Opts = row.machine === 'native' ? { google: 'none', native: true } : {};
+    if (row.prior === 'a ready engine') await install(rig({ files, google: 'none' }).engine);
+    const options: Opts = { files, ...shape, ...row.fault.build };
+    const { engine } = rig(options);
+    if (row.prior === 'saved files that never loaded') {
+      options.wasmLoadFails = WORKER_FAILS;
+      if (row.machine === 'google') options.script = { probeFails: 'no libEGL' };
+      expect((await install(engine)).state).toBe('failed');
+      expect(files.has(SPEECH[0]?.role ?? '')).toBe(true);
+      options.wasmLoadFails = undefined;
+      options.script = undefined;
+    }
+    row.fault.apply(options, files);
+    row.wasm.apply(options);
+    for (let click = 1; click <= 2; click += 1) {
+      const view = await install(engine);
+      const admitted = await expectAdmissionIffTurnOpens(engine, `click ${click}`);
+      expect(view.state === 'ready').toBe(admitted);
+      if (row.prior === 'a ready engine') expect(admitted).toBe(true);
+      if (row.prior !== 'a ready engine' && row.wasm.step !== 'WebAssembly works') expect(admitted).toBe(false);
+      if (!admitted) expect(view.failure?.code).toBeDefined();
+    }
+  });
+
+  test.each([
+    {
+      code: 'no_memory',
+      set: (o: Opts) => {
+        o.memory = 1;
+      },
+    },
+    {
+      code: 'load_failed',
+      set: (o: Opts) => {
+        o.wasmLoadFails = WORKER_FAILS;
+      },
+    },
+  ] as const)(
+    "Sol's case: Google's library cannot load and WebAssembly cannot ($code): every click keeps that real code and refuses voice",
+    async ({ code, set }) => {
+      const files = new Files();
+      const options: Opts = { files, script: { probeFails: 'no libEGL' } };
+      set(options);
+      const { engine } = rig(options);
+      for (let click = 1; click <= 3; click += 1) {
+        const view = await install(engine);
+        expect(files.has(SPEECH[0]?.role ?? '')).toBe(true);
+        expect(view.state).toBe('failed');
+        expect(view.failure?.code).toBe(code);
+        expect(await admits(engine)).toBe(false);
+        expect(await opens(engine)).toBe(false);
+      }
+    },
+  );
+
+  test("saved WebAssembly files that load are ready even when a Google step then fails, with Google's reason said", async () => {
+    const files = new Files();
+    const options: Opts = { files, script: { probeFails: 'no libEGL' }, wasmLoadFails: WORKER_FAILS };
+    const { engine } = rig(options);
+    expect((await install(engine)).state).toBe('failed');
+    options.wasmLoadFails = undefined;
+    options.script = undefined;
+    options.notFound = 'mediapipe.whl';
+    const view = await install(engine);
+    expect(view.state).toBe('ready');
+    expect(view.runtime?.sentence).toContain('The last Install did not finish');
+    expect(await expectAdmissionIffTurnOpens(engine, 'healed')).toBe(true);
+  });
 });
