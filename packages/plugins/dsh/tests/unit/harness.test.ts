@@ -441,6 +441,17 @@ describe('dsh home, transcript and sending', () => {
     await f.host.stop();
   });
 
+  test('the runtime offers the pinned install, says what it will do first, and a machine it cannot place gets a no', async () => {
+    const f = await fixture();
+    const installer = f.harness.runtime?.installer;
+    expect(installer?.command).toContain('Node 24.23.0');
+    expect(installer?.command).toContain('SHA-256');
+    expect(installer?.command).toContain('0.2.2-rc.5');
+    // The test host answers no `uname`, so no pinned release applies and nothing is downloaded.
+    expect(await installer?.run()).toMatchObject({ installed: false });
+    await f.host.stop();
+  });
+
   test('hasConversation is true only for a session folder in the ferret’s own home, false when proved absent', async () => {
     const f = await fixture();
     expect(await f.harness.hasConversation?.(f.spec, SESSION)).toBe(false);

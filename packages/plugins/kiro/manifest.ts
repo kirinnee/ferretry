@@ -1,0 +1,22 @@
+import { definePlugin } from '@ferretry/kernel/manifest';
+import type { ConfigDef } from '@ferretry/kernel/contract';
+import { Harnesses, StartDecide } from '@ferretry/core-ferrets/contract';
+import { KIRO, KIRO_CONFIG, KIRO_HOMES, KIRO_RELEASE_HOST } from './contract/index.ts';
+
+export default definePlugin({
+  id: KIRO,
+  title: 'Kiro',
+  version: '5.0.0',
+  api: 5,
+  core: false,
+  kinds: ['harness'],
+  data: { config: [KIRO_CONFIG as ConfigDef], state: [KIRO_HOMES] },
+  hooks: { takes: [{ hook: Harnesses, key: KIRO }, { hook: StartDecide }] },
+  // `downloads` holds the one pinned release this plugin installs; `tar` unpacks the verified bytes (size and SHA-256 matched) from stdin.
+  permissions: {
+    roots: ['agent-homes', 'downloads'],
+    spawn: ['kiro-cli', 'env', 'which', 'tar', 'uname'],
+    secrets: [],
+    network: [KIRO_RELEASE_HOST],
+  },
+});

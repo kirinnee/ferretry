@@ -9,7 +9,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import type { AcpApi } from '@ferretry/plugin-acp/contract';
 import { milliseconds, ok, seconds, type JsonValue } from '@ferretry/std';
-import { DSH_VERSION, HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
+import { DSH_NODE_VERSION, DSH_VERSION, HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
 import { acpArgv, versionArgv } from './lib/argv.ts';
 import {
   DSH_HOME_ENV,
@@ -19,7 +19,7 @@ import {
   SETTABLE_NAMES,
 } from './lib/environment.ts';
 import { DSH_FACTS, dshHomes } from './lib/home.ts';
-import { installedPaths } from './lib/install.ts';
+import { installDsh, installedPaths } from './lib/install.ts';
 import { mcpServers } from './lib/mcp.ts';
 import { DSH_EFFORTS, DSH_MODELS } from './lib/models.ts';
 import { transcriptEntries, transcriptUsage } from './lib/transcript.ts';
@@ -134,6 +134,11 @@ export function dshHarness(kernel: KernelPorts, config: () => HarnessConfig, acp
       },
       homeEnv: DSH_HOME_ENV,
       detect: discover,
+      // No package manager of its own: setup installs the pinned Node release, then the exact dsh release with the host's npm.
+      installer: {
+        command: `download Node ${DSH_NODE_VERSION} from nodejs.org (size and SHA-256 are checked first), then npm install dsh ${DSH_VERSION} with scripts off`,
+        run: async () => await installDsh(kernel),
+      },
       models: async () => DSH_MODELS,
     },
     discover,

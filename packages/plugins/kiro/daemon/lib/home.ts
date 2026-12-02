@@ -1,0 +1,87 @@
+import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
+import { LaunchRefusal, materializeSkills, type LaunchSpec } from '@ferretry/core-ferrets/contract';
+import type { JsonValue } from '@ferretry/std';
+import { isolatedEnvironment } from './environment.ts';
+
+/** Where Kiro reads each thing below `KIRO_HOME` (which is the ferret's private home): its documented global paths. */
+const INSTRUCTIONS = 'steering/AGENTS.md';
+const MCP_FILE = 'settings/mcp.json';
+const SETTINGS_FILE = 'settings/cli.json';
+export const KIRO_FACTS = {
+  displayName: 'Kiro',
+  instructionFile: 'AGENTS.md',
+  skillsDir: 'skills',
+  // Kiro expands `${VARIABLE}` in a server's env from its own environment, so a vault reference reaches it as a variable.
+  mcp: { format: 'json' as const, file: 'mcp.json', envVariables: true as const },
+  // The signed-in conversation store is a SQLite database whose layout has not been captured, so no byte parser exists.
+  transcriptFormat: 'kiro-none',
+  catalogHalf: 'kiro',
+};
+
+const record = (value: JsonValue): value is Record<string, JsonValue> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Launch parts use the shared MCP shape; Kiro's `settings/mcp.json` names a local server `command` and a remote one `url`. */
+function mcpServer(value: JsonValue): JsonValue {
+  if (!record(value)) throw new LaunchRefusal('Kiro received an unsupported MCP server');
+  // Kiro cannot open a Vault reference, so one must already be a launch variable: never copy a `${secret:…}` into its file.
+  if (/\$\{secret\??:/u.test(JSON.stringify(value)))
+    throw new LaunchRefusal('A Kiro MCP server names a Vault secret in a place Kiro cannot read it from');
+  const env = record(value.env ?? null) ? { env: value.env } : {};
+  if (typeof value.url === 'string')
+    return {
+      url: value.url,
+      ...(record(value.headers ?? null) ? { headers: value.headers } : {}),
+    } as JsonValue;
+  if (typeof value.command !== 'string') throw new LaunchRefusal('Kiro received an unsupported MCP command');
+  const args = Array.isArray(value.args) ? value.args : [];
+  if (!args.every(arg => typeof arg === 'string')) throw new LaunchRefusal('Kiro received an unsupported MCP command');
+  return { command: value.command, args, ...env } as JsonValue;
+}
+
+export function kiroHomes(kernel: Pick<KernelPorts, 'roots'>) {
+  const root = (ferret: FerretId): RootHandle => {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(ferret)) throw new LaunchRefusal('Kiro needs a plain ferret ID');
+    return kernel.roots.root('agent-homes', { ferret, subfolder: ferret });
+  };
+  const resolve = (home: RootHandle, relative: string): FencedPath => {
+    const at = home.resolve(relative);
+    if (!at.ok) throw new LaunchRefusal('The private Kiro home could not be placed');
+    return at.value;
+  };
+  const homeFor = async (ferret: FerretId) => resolve(root(ferret), '');
+  return {
+    homeFor,
+    async prepareHome(spec: LaunchSpec) {
+      if (spec.home !== (await homeFor(spec.ferret)))
+        throw new LaunchRefusal('The launch home is not this ferret’s Kiro home');
+      if (spec.credential !== undefined)
+        throw new LaunchRefusal('Kiro takes no sign-in file; sign it in with a Kiro API key login');
+      const home = root(spec.ferret);
+      const all = kernel.roots.root('agent-homes');
+      await all.ensurePrivateDirectory(resolve(all, spec.ferret));
+      for (const directory of Object.values(isolatedEnvironment(spec.home)).filter(path => path !== spec.home))
+        await home.makeDirectory(resolve(home, directory.slice(spec.home.length + 1)), { mode: 0o700 });
+      for (const folder of ['steering', 'settings']) await home.makeDirectory(resolve(home, folder), { mode: 0o700 });
+      await materializeSkills(home, spec.parts, []);
+      const instruction = resolve(home, INSTRUCTIONS);
+      const text = [
+        ...spec.instructions.map(item => item.text),
+        ...spec.parts.flatMap(part => (part.kind === 'instruction' ? [part.text] : [])),
+      ].join('\n\n');
+      await home.writeText(instruction, `${text}\n`);
+      const servers = Object.fromEntries(
+        spec.parts.flatMap(part => (part.kind === 'mcp' ? [[part.name, mcpServer(part.config)]] : [])),
+      );
+      const mcp = resolve(home, MCP_FILE);
+      await home.writeText(mcp, `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`);
+      // Quiet for a pane no person is watching. Names are settings the 3.8.1 binary defines; values are plain booleans.
+      const settings = resolve(home, SETTINGS_FILE);
+      await home.writeText(
+        settings,
+        `${JSON.stringify({ 'app.disableAutoupdates': true, 'chat.greeting.enabled': false, 'chat.enableNotifications': false }, null, 2)}\n`,
+      );
+      return { files: [instruction, mcp, settings], args: [] };
+    },
+  };
+}

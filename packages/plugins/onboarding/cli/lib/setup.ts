@@ -16,10 +16,12 @@ import {
   type AccountChangeView,
   AccountChangeViewSchema,
   type HarnessScan,
+  harnessName,
   MachineViewSchema,
   ProposalApplyRequestSchema,
   type SetupScan,
   SetupScanSchema,
+  type SetupTool,
   ToolInstallRequestSchema,
   ToolInstallResultSchema,
 } from '@ferretry/plugin-runtimes/contract';
@@ -35,8 +37,6 @@ const ROUTES = {
   propose: 'POST /v1/runtimes/proposals',
   apply: 'POST /v1/runtimes/proposals/:proposalId/apply',
 } as const;
-
-const LABEL: Record<Harness, string> = { 'claude-code': 'Claude Code', codex: 'Codex' };
 
 export interface SetupFlags {
   readonly dryRun: boolean;
@@ -90,7 +90,7 @@ export function renderHarnessScan(scan: HarnessScan): string {
     ...scan.missingCommands.map(command => `Command not found on this machine: ${command}`),
     ...scan.problems.map(problem => `Problem: ${problem}`),
   ];
-  return [LABEL[scan.harness], ...lines.map(line => `  ${line}`)].join('\n');
+  return [harnessName(scan.harness), ...lines.map(line => `  ${line}`)].join('\n');
 }
 
 /** What a staged change would do, for the person deciding whether to apply it. */
@@ -101,7 +101,7 @@ function renderChangeView(view: AccountChangeView): string {
       'Runtimes after this change:',
       ...view.preview.runtimes.map(
         runtime =>
-          `  ${runtime.name} (${LABEL[runtime.harness]}) — ${runtime.launch.available ? 'ready to launch' : runtime.launch.reason}`,
+          `  ${runtime.name} (${harnessName(runtime.harness)}) — ${runtime.launch.available ? 'ready to launch' : runtime.launch.reason}`,
       ),
     );
   return lines.join('\n');
@@ -158,24 +158,47 @@ async function openScan(client: PluginClient): Promise<SetupScan> {
   return scan;
 }
 
-/** Installs the tools the person agreed to, saying the command first; a failure names the command to run by hand. */
-async function installMissing(deps: SetupDeps, scan: SetupScan, missing: readonly Harness[]): Promise<void> {
-  for (const tool of scan.tools)
-    if (!tool.installed && missing.includes(tool.harness))
-      deps.out.report(
-        tool.install.kind === 'runnable'
-          ? `${tool.label} will be installed with: ${tool.install.command}`
-          : `${tool.label} cannot be installed from here: ${tool.install.reason}${tool.install.manualCommand === undefined ? '' : `\n  Run it yourself: ${tool.install.manualCommand}`}`,
-      );
+/** The tools of the scan that are missing and were asked about, in the scan's own order. */
+const missingTools = (scan: SetupScan): Extract<SetupTool, { installed: false }>[] =>
+  scan.tools.filter((tool): tool is Extract<SetupTool, { installed: false }> => !tool.installed);
+
+/** A missing tool Ferretry can install from here: the only kind an install request may carry. */
+type RunnableTool = Extract<SetupTool, { installed: false }> & {
+  readonly install: { readonly kind: 'runnable'; readonly command: string };
+};
+const runnableTools = (tools: readonly Extract<SetupTool, { installed: false }>[]): RunnableTool[] =>
+  tools.filter((tool): tool is RunnableTool => tool.install.kind === 'runnable');
+
+/** What each missing tool's install would do, said BEFORE anybody is asked: the exact command, or why there is none. */
+function reportInstallPlans(deps: SetupDeps, tools: readonly Extract<SetupTool, { installed: false }>[]): void {
+  for (const tool of tools)
+    deps.out.report(
+      tool.install.kind === 'runnable'
+        ? `${tool.label} will be installed with: ${tool.install.command}`
+        : `${tool.label} cannot be installed from here: ${tool.install.reason}${tool.install.manualCommand === undefined ? '' : `\n  Run it yourself: ${tool.install.manualCommand}`}`,
+    );
+}
+
+/**
+ * Installs the tools the person agreed to. The request carries the command they were SHOWN for each, so the daemon refuses
+ * if the machine changed between the look and the yes; a failure names the command to run by hand. Each tool is named by
+ * the scan's own label, so a harness this file has no words for is still said by name.
+ */
+async function installMissing(deps: SetupDeps, tools: readonly RunnableTool[]): Promise<void> {
   deps.out.report('Installing… this can take a few minutes.');
-  const body = ToolInstallRequestSchema.parse({ harnesses: [...missing] });
+  const body = ToolInstallRequestSchema.parse({
+    harnesses: tools.map(tool => tool.harness),
+    shown: tools.map(tool => ({ harness: tool.harness, command: tool.install.command })),
+  });
   const result = ToolInstallResultSchema.parse(await deps.client.call(ROUTES.install, { body }));
+  const label = (harness: Harness): string =>
+    tools.find(tool => tool.harness === harness)?.label ?? harnessName(harness);
   for (const outcome of result.outcomes) {
     if (outcome.outcome === 'failed')
       deps.out.warn(
-        `${LABEL[outcome.harness]} was not installed: ${outcome.reason}\n  Run it yourself: ${outcome.manualCommand}`,
+        `${label(outcome.harness)} was not installed: ${outcome.reason}\n  Run it yourself: ${outcome.manualCommand}`,
       );
-    else deps.out.report(`${LABEL[outcome.harness]} is installed.`);
+    else deps.out.report(`${label(outcome.harness)} is installed.`);
   }
 }
 
@@ -185,11 +208,18 @@ async function interview(deps: SetupDeps, prompt: OnboardPrompt, flags: SetupFla
 
   // Tools come first, and only on a machine that has no setup yet: Import again is about what changed.
   if (scan.format === 'none') {
-    const missing = scan.tools.filter(tool => !tool.installed).map(tool => tool.harness);
+    const missing = missingTools(scan);
     if (missing.length > 0 && !flags.dryRun) {
-      const label = missing.map(harness => LABEL[harness]).join(' and ');
-      if (await askYes(prompt, `${label} ${missing.length === 1 ? 'is' : 'are'} not installed. Install now?`)) {
-        await installMissing(deps, scan, missing);
+      reportInstallPlans(deps, missing);
+      // A tool that can only be installed by hand was explained above; it is never part of the request, so it cannot
+      // block the ones that can be installed.
+      const installable = runnableTools(missing);
+      const label = installable.map(tool => tool.label).join(' and ');
+      if (
+        installable.length > 0 &&
+        (await askYes(prompt, `${label} ${installable.length === 1 ? 'is' : 'are'} not installed. Install now?`))
+      ) {
+        await installMissing(deps, installable);
         scan = SetupScanSchema.parse(await client.call(ROUTES.scan));
       }
     }
@@ -199,13 +229,13 @@ async function interview(deps: SetupDeps, prompt: OnboardPrompt, flags: SetupFla
   for (const harness of scan.harnesses) {
     if (!harness.installed) continue;
     out.report(renderHarnessScan(harness));
-    const name = LABEL[harness.harness];
+    const name = harnessName(harness.harness);
     if (!signedIn(harness))
       out.report(`Your ${name} login is not signed in. You can still import it, and sign in afterwards.`);
     if (await askYes(prompt, `We found ${name} on ${scan.machine}. Use your login and setup?`))
       include.push(harness.harness);
   }
-  for (const note of scan.notes) out.report(`${LABEL[note.harness]}: ${note.text}`);
+  for (const note of scan.notes) out.report(`${harnessName(note.harness)}: ${note.text}`);
 
   const acceptedUpdates: string[] = [];
   for (const update of scan.updates)
@@ -229,13 +259,13 @@ async function interview(deps: SetupDeps, prompt: OnboardPrompt, flags: SetupFla
   const names: Record<string, string> = {};
   for (const runtime of scan.runtimes) {
     if (!include.includes(runtime.harness)) continue;
-    const answer = (await prompt.ask(`Name for the ${LABEL[runtime.harness]} runtime [${runtime.name}]:`)).trim();
+    const answer = (await prompt.ask(`Name for the ${harnessName(runtime.harness)} runtime [${runtime.name}]:`)).trim();
     if (answer !== '') names[runtime.harness] = answer;
   }
   for (const duplicate of scan.duplicates)
     if (include.includes(duplicate.harness))
       out.report(
-        `${duplicate.existing} already uses that ${LABEL[duplicate.harness]} login and profile, so no new runtime is added.`,
+        `${duplicate.existing} already uses that ${harnessName(duplicate.harness)} login and profile, so no new runtime is added.`,
       );
 
   const change: AccountChange = {
@@ -270,7 +300,7 @@ function reportNext(deps: SetupDeps, scan: SetupScan, include: readonly Harness[
     const found = scan.harnesses.find(candidate => candidate.harness === harness);
     if (found !== undefined && !signedIn(found))
       deps.out.report(
-        `${LABEL[harness]} is not signed in yet: find its login with \`${deps.bin} login ls\`, then run \`${deps.bin} login signin <login>\` before you launch.`,
+        `${harnessName(harness)} is not signed in yet: find its login with \`${deps.bin} login ls\`, then run \`${deps.bin} login signin <login>\` before you launch.`,
       );
   }
   deps.out.report(`See what was set up with \`${deps.bin} runtime ls\` and \`${deps.bin} login ls\`.`);

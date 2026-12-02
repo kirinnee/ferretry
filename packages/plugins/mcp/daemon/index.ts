@@ -197,6 +197,7 @@ export default implementDaemon(manifest, {
       held,
       renewal: oauth,
       mcpFormat: harness => ferrets.harnessFacts(harness)?.mcp.format,
+      mcpEnvVariables: harness => ferrets.harnessFacts(harness)?.mcp.envVariables === true,
       layered: async runtime => await layeredMcp(runtimes.current(), runtime),
       client: kernel.identity.binaries.client,
       project: async (spec, options) => {
