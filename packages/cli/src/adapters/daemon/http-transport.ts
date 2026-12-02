@@ -11,9 +11,9 @@ import {
 
 /** How long one request may take: longer than the longest thing the daemon holds open inside one. */
 const DEFAULT_TIMEOUT_MS = 60_000;
-/** The range one call may ask to wait (`PluginClient.call`'s `timeoutMs`); anything else is ignored. */
+/** The range one call may ask to wait (`PluginClient.call`'s `timeoutMs`, 1 s .. 30 min: a tool install may run 15 min of `npm ci` alone); anything else is ignored. */
 const MIN_CALL_TIMEOUT_MS = 1_000;
-const MAX_CALL_TIMEOUT_MS = 600_000;
+const MAX_CALL_TIMEOUT_MS = 1_800_000;
 
 export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
 

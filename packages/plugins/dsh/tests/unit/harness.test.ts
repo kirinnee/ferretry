@@ -446,6 +446,8 @@ describe('dsh home, transcript and sending', () => {
   test('the runtime offers the pinned install, says what it will do first, and a machine it cannot place gets a no', async () => {
     const f = await fixture();
     const installer = f.harness.runtime?.installer;
+    // The size comes first, before anything is installed: it is a private Node plus dsh and its packages (R3, measured).
+    expect(installer?.command.startsWith('about 1.3 GB on disk')).toBe(true);
     expect(installer?.command).toContain('Node 24.23.0');
     expect(installer?.command).toContain('SHA-256');
     expect(installer?.command).toContain('lockfile');

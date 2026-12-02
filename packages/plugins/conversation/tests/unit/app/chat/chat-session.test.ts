@@ -117,7 +117,10 @@ describe('Ferrets’ summary, as the chat draws it', () => {
 
   test('the prompt read is narrowed part by part: an unreadable part, a date without its state, or a non-object drops only itself', () => {
     expect(chatPromptOf('nope')).toBeUndefined();
-    expect(chatPromptOf({ turnStateAt: '2026-11-05T03:00:09.000Z' })).toEqual({});
+    // A date without its state is no turn's date, but it is still when the last turn changed.
+    expect(chatPromptOf({ turnStateAt: '2026-11-05T03:00:09.000Z' })).toEqual({
+      lastTurnAt: '2026-11-05T03:00:09.000Z',
+    });
     expect(
       chatPromptOf({
         turnState: 'bogus',
@@ -130,6 +133,7 @@ describe('Ferrets’ summary, as the chat draws it', () => {
     expect(chatPromptOf({ turnState: 'your-turn', turnStateAt: '2026-11-05T03:00:09.000Z' })).toEqual({
       turnState: 'your-turn',
       turnStateAt: '2026-11-05T03:00:09.000Z',
+      lastTurnAt: '2026-11-05T03:00:09.000Z',
     });
   });
 
@@ -174,5 +178,14 @@ describe('a ferret the chat could not read', () => {
     expect(isUnread(session)).toBe(true);
     expect(sessionTurn(session)).toBeNull();
     expect(isUnread(chatSessionOf(ferretSummary('f1')))).toBe(false);
+  });
+});
+
+describe('a ferret with no terminal pane', () => {
+  test('carries when it started, only when its runner is not tmux', () => {
+    const acp = chatSessionOf(ferretSummary('f1', { runner: 'acp', createdAt: '2026-12-02T10:00:00.000Z' }));
+    expect(acp.agentProcess).toEqual({ startedAt: '2026-12-02T10:00:00.000Z' });
+    expect(chatSessionOf(ferretSummary('f1', { runner: 'tmux' })).agentProcess).toBeUndefined();
+    expect('agentProcess' in chatSessionOf(ferretSummary('f1'))).toBe(false);
   });
 });

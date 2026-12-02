@@ -13,6 +13,7 @@
 
 import type { PanelIntent } from '@ferretry/kernel/manifest';
 import { PanelRight, PanelRightClose } from 'lucide-react';
+import type { PanelRef } from '../layout/engine.ts';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ResizeHandle } from '../ui/resize-handle.tsx';
 import { useLayoutMode } from '../ui/hooks/use-layout-mode.ts';
@@ -20,11 +21,13 @@ import { useAppHook } from './app-hooks.ts';
 import { FerretWorkspaceActionsProvider } from './ferret-workspace-actions.tsx';
 import {
   addressNamesFile,
+  type AgentProcessFacts,
   CHAT_TAB,
   type NewTabChoice,
   newTabChoices,
   panelKey,
   panelPlaced,
+  panelsOf,
   phoneTabs,
   revealPanel,
   sideTabOrFirst,
@@ -109,10 +112,43 @@ export interface FerretWorkspaceProps {
   readonly chat: ReactNode;
   /** Whether this connection may control the ferret; the panels read it (`useFerretWorkspace`). Defaults to true. */
   readonly canControl?: boolean;
+  /**
+   * The ferret has no terminal pane (its agent runs as a process on the ACP runner, like dsh): Processes is not offered and the
+   * Console tab is the Agent process card, handed `agentProcess` through its props. Absent: a tmux ferret, nothing changes.
+   */
+  readonly paneless?: boolean;
+  /** What the Agent process card says; read by the panel that draws it. */
+  readonly agentProcess?: AgentProcessFacts;
 }
 
-export function FerretWorkspace({ daemon, subject, chat, canControl = true }: FerretWorkspaceProps) {
-  const panels = useSlotPanels(SIDE);
+/** What every side panel is handed besides its subject: the host's numbered request, and the Agent process facts when pane-less. */
+const panelProps = (
+  intent: PanelIntent | undefined,
+  agentProcess: AgentProcessFacts | undefined,
+): { readonly props: Readonly<Record<string, unknown>> } | Record<string, never> =>
+  intent === undefined && agentProcess === undefined
+    ? {}
+    : {
+        props: {
+          ...(intent === undefined ? {} : { intent }),
+          ...(agentProcess === undefined ? {} : { agentProcess }),
+        },
+      };
+
+export function FerretWorkspace({
+  daemon,
+  subject,
+  chat,
+  canControl = true,
+  paneless = false,
+  agentProcess,
+}: FerretWorkspaceProps) {
+  const placed = useSlotPanels(SIDE);
+  const panels = useMemo(() => panelsOf(placed, paneless), [placed, paneless]);
+  const included = useCallback(
+    (panel: PanelRef): boolean => panels.some(candidate => panelKey(candidate) === panelKey(panel)),
+    [panels],
+  );
   const phone = useLayoutMode() === 'drawer';
   const sideId = useId();
   const open = useSyncExternalStore(sidePaneOpen.subscribe, sidePaneOpen.get, sidePaneOpen.get);
@@ -121,7 +157,7 @@ export function FerretWorkspace({ daemon, subject, chat, canControl = true }: Fe
   const [wanted, setWanted] = useState<string | undefined>(undefined);
   // Beside the chat the open column shows ONE panel at a time behind a row of tabs (Console, Terminals, Browser…).
   const rowId = useId();
-  const tabs = useMemo(() => sideTabs(panels), [panels]);
+  const tabs = useMemo(() => sideTabs(panels, paneless), [panels, paneless]);
   const [chosenTab, setChosenTab] = useState<string | undefined>(undefined);
   const activeTab = sideTabOrFirst(tabs, chosenTab);
   const { intent, choose, ask } = usePanelIntent(setChosenTab);
@@ -203,10 +239,11 @@ export function FerretWorkspace({ daemon, subject, chat, canControl = true }: Fe
                 />
                 <PanelSlot
                   daemon={daemon}
+                  include={included}
                   phone={{ active: activeTab, labelledBy: key => phoneChipId(rowId, key) }}
                   slot={SIDE}
                   subject={subject}
-                  {...(intent === undefined ? {} : { props: { intent } })}
+                  {...panelProps(intent, agentProcess)}
                 />
               </aside>
             ) : null}
@@ -217,7 +254,16 @@ export function FerretWorkspace({ daemon, subject, chat, canControl = true }: Fe
         </div>
       </FerretWorkspaceActionsProvider>
     );
-  return <PhoneWorkspace canControl={canControl} chat={chat} daemon={daemon} subject={subject} />;
+  return (
+    <PhoneWorkspace
+      canControl={canControl}
+      chat={chat}
+      daemon={daemon}
+      paneless={paneless}
+      subject={subject}
+      {...(agentProcess === undefined ? {} : { agentProcess })}
+    />
+  );
 }
 
 /** The page's one way to the side column: a slim rail on the right edge holding a single toggle, so a closed column costs 40px. */
@@ -272,10 +318,22 @@ function SideToggle({
   );
 }
 
-function PhoneWorkspace({ daemon, subject, chat, canControl = true }: FerretWorkspaceProps) {
-  const panels = useSlotPanels(SIDE);
+function PhoneWorkspace({
+  daemon,
+  subject,
+  chat,
+  canControl = true,
+  paneless = false,
+  agentProcess,
+}: FerretWorkspaceProps) {
+  const placed = useSlotPanels(SIDE);
+  const panels = useMemo(() => panelsOf(placed, paneless), [placed, paneless]);
+  const included = useCallback(
+    (panel: PanelRef): boolean => panels.some(candidate => panelKey(candidate) === panelKey(panel)),
+    [panels],
+  );
   const rowId = useId();
-  const tabs = phoneTabs(panels);
+  const tabs = useMemo(() => phoneTabs(panels, paneless), [panels, paneless]);
   const [chosen, setChosen] = useState(CHAT_TAB);
   const active = tabOrChat(tabs, chosen);
   const { intent, choose, ask } = usePanelIntent(setChosen);
@@ -342,10 +400,11 @@ function PhoneWorkspace({ daemon, subject, chat, canControl = true }: FerretWork
         </div>
         <PanelSlot
           daemon={daemon}
+          include={included}
           phone={{ active: active === CHAT_TAB ? undefined : active, labelledBy: key => phoneChipId(rowId, key) }}
           slot={SIDE}
           subject={subject}
-          {...(intent === undefined ? {} : { props: { intent } })}
+          {...panelProps(intent, agentProcess)}
         />
       </div>
     </FerretWorkspaceActionsProvider>

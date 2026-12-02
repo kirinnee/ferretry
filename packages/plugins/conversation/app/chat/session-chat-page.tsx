@@ -59,6 +59,7 @@ import { paneFrameReader } from '../transcript/pane-frame-reader.ts';
 import { sessionTurn } from '../transcript/session-activity.ts';
 import { ChatTurnContext, useChatTurnReading } from './chat-turn-context.ts';
 import { aboveComposerProps } from './above-composer-props.ts';
+import { agentProcessFacts, isPaneless } from './agent-process.ts';
 import { readHandoff } from './chat-reads.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import type { ChatWidthPreference } from '@ferretry/app';
@@ -298,15 +299,18 @@ export function SessionChatPage({
   // what the harness itself says on it, so the page reads one visible frame through Terminals' snapshot route while the
   // ferret works. A page drawn under an agenda item reads none: viewing an item must not open a terminal.
   const working = session.state.turnState === 'working';
+  // A ferret with no pane (dsh, on the ACP runner) has no screen to read: its line comes from the live feed alone.
+  const paneless = isPaneless(session);
   const readPane = useMemo(
-    () => (embedded ? undefined : paneFrameReader(client, ferretId)),
-    [client, ferretId, embedded],
+    () => (embedded || paneless ? undefined : paneFrameReader(client, ferretId)),
+    [client, ferretId, embedded, paneless],
   );
   const pane = usePaneActivity(readPane, working, undefined, session.config.harness);
   // A ferret the chat could not read claims nothing: no spinner over a turn nobody saw start.
   const statusLive =
     !isUnread(session) && session.state.turnState === undefined && statusMark(session).klass === 'active';
   const liveSample = useLiveActivity(liveActivity);
+  const agentProcess = agentProcessFacts(session, liveSample);
   const turn = sessionTurn(session, pane);
   const compacting = liveSample?.compaction?.phase === 'running';
   const outerTurn = useChatTurnReading();
@@ -576,6 +580,8 @@ export function SessionChatPage({
                 chat
               ) : (
                 <FerretWorkspace
+                  {...(paneless ? { paneless: true } : {})}
+                  {...(agentProcess === undefined ? {} : { agentProcess })}
                   canControl={canControl}
                   chat={
                     <>

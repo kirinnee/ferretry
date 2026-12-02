@@ -3,7 +3,7 @@ import { parseBody } from '../../api/body.ts';
 import { SessionConsoleInputRequestSchema, type SessionConsoleInputResult } from '../../protocol/session-processes.ts';
 import { SessionAttachError } from '../../session/attach/index.ts';
 import { SessionConsoleError } from '../../session/console/index.ts';
-import { type FerretDirectory, knownFerret, pathFerret } from './ferret-path.ts';
+import { type FerretDirectory, paneFerret, pathFerret } from './ferret-path.ts';
 import { ATTACH_REFUSALS } from './session-attach.ts';
 
 /** Typing into one ferret's own pane; the pane is proved the way an attach proves it. */
@@ -35,7 +35,7 @@ export function consoleInputHandler(
   return async call => {
     const id = pathFerret(call);
     const request = await parseBody(call.request, SessionConsoleInputRequestSchema);
-    await knownFerret(ferrets, id);
+    await paneFerret(ferrets, id);
     const written = await pane.write(id, new TextEncoder().encode(request.data)).catch(refuse);
     const response: SessionConsoleInputResult = { written };
     return jsonResponse(response);

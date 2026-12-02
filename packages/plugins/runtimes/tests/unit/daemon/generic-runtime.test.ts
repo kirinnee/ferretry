@@ -74,6 +74,7 @@ async function fixture(
     profile?: readonly string[];
     noInstall?: boolean;
     installer?: boolean;
+    optIn?: boolean;
     binary?: string;
     noManagers?: boolean;
     invalidState?: object;
@@ -104,6 +105,7 @@ async function fixture(
     ...(options.installer === true
       ? {
           installer: {
+            ...(options.optIn === true ? { optIn: true as const } : {}),
             command: 'download Fourth 1.0.0 from its official release',
             run: async () => {
               installerRuns += 1;
@@ -678,6 +680,23 @@ test('a harness with no package manager is installed by its own pinned installer
   expect(f.spawns).toEqual([]);
 });
 
+test('a harness whose installer is opt-in is marked so in the scan, and is still installable on request', async () => {
+  const f = await fixture({ noInstall: true, installer: true, optIn: true });
+  f.installed(false);
+  const scan = await f.host.request('GET', '/v1/runtimes/setup/scan');
+  expect(scan.json<{ tools: unknown[] }>().tools).toContainEqual({
+    harness: 'fourth',
+    label: 'Fourth',
+    installed: false,
+    optIn: true,
+    install: { kind: 'runnable', command: 'download Fourth 1.0.0 from its official release' },
+  });
+  const installed = await f.host.request('POST', '/v1/runtimes/machine/tools/install', {
+    body: { harnesses: ['fourth'] },
+  });
+  expect(installed.json()).toMatchObject({ outcomes: [{ harness: 'fourth', outcome: 'installed' }] });
+});
+
 test('the generic port resolves the configured default and its catalog without legacy model translation', async () => {
   const f = await fixture();
   f.host.setConfig('runtimes.yaml', { defaultRuntime: 'custom' });
@@ -1015,6 +1034,26 @@ test('a runtime added on a login only one registered tool can spend runs that to
     login: 'solo',
   });
   expect((await f.api.get(RuntimeIdSchema.parse('solo-rt')))?.harness).toBe('fourth');
+});
+
+test('a login that is SHARED (Claude Code spends it too, as DeepSeek’s key is for dsh) makes the named tool’s runtime, and the login is not taken from Claude Code', async () => {
+  const f = await fixture({ configured: false });
+  const staged = await f.proposal({
+    kind: 'runtime.put',
+    name: 'shared-rt',
+    credential: 'key',
+    profile: 'fourth-plain',
+    harness: 'fourth',
+    create: true,
+    createPlainProfile: true,
+  });
+  expect(staged.status, JSON.stringify(staged.body)).toBe(200);
+  expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+  expect(f.kernel.config.collection(RUNTIME_ITEMS as never).get('shared-rt')).toMatchObject({
+    harness: 'fourth',
+    login: 'key',
+  });
+  expect((await f.api.get(RuntimeIdSchema.parse('shared-rt')))?.harness).toBe('fourth');
 });
 
 test('a login Claude Code can spend still makes a Claude Code runtime when no harness is named', async () => {

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'bun:test';
 import {
   currentDaemon,
   followInApp,
-  harnessHref,
   machineHash,
   MACHINES_SECTION,
   tabHref,
@@ -54,11 +53,6 @@ describe('machine route', () => {
 
   it('is the hash alone outside the daemon pages, where there is no Settings page to name', () => {
     expect(tabHref(null, 'studio-mac', 'profiles', 'Default')).toBe('#machines/studio-mac/profiles/Default');
-  });
-
-  it('sends an Install link to the Settings tab of the harness plugin', () => {
-    expect(harnessHref('d1', 'codex')).toBe('/d/d1/settings/codex');
-    expect(harnessHref('d1', 'claude-code')).toBe('/d/d1/settings/claude-code');
   });
 
   it('reads the daemon from the page path, and none from any other page', () => {

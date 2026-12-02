@@ -16,6 +16,7 @@
  */
 import { type HarnessKind, harnessKey, supportedKinds } from './harness.ts';
 import type { CodexProvider } from './environment.ts';
+import { keyToolsOf } from './key-tools.ts';
 
 /** What one CLI is given by a login: its variables, and — Codex — the model provider it points at. */
 export interface CredentialHalf {
@@ -134,7 +135,13 @@ export const credentialHarnessKeys = (credential: HalvedCredential): readonly st
   const owner = loginOwner(credential);
   return owner.kind === 'tool'
     ? [owner.tool]
-    : [...credentialHarnesses(credential).map(harnessKey), ...(credential.store === 'environment' ? ['opencode'] : [])];
+    : [
+        ...credentialHarnesses(credential).map(harnessKey),
+        // A tool of a SHARED provider key (dsh, on a DeepSeek login) comes in addition to these, never instead of one (`key-tools.ts`).
+        ...(credential.store === 'environment'
+          ? ['opencode', ...(owner.kind === 'shared' ? keyToolsOf(credential) : [])]
+          : []),
+      ];
 };
 
 /** What `harness` is given by the login, or `undefined` when the login does not drive it. */

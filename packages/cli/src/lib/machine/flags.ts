@@ -23,7 +23,7 @@ export function optionList(invocation: VerbInvocation, name: string): readonly s
 }
 
 /**
- * The words a person may type for each tool the machine setup can install (`claude` for Claude Code, `codex` or `kiro`), and the
+ * The words a person may type for each tool the machine setup can install (`claude` for Claude Code, `codex`, `kiro` or `dsh`), and the
  * harness each names. Only a word in this table is a tool: any other is refused in words, never read as a default.
  */
 const TOOL_WORDS: Readonly<Record<string, MachineHarness>> = {
@@ -31,6 +31,7 @@ const TOOL_WORDS: Readonly<Record<string, MachineHarness>> = {
   'claude-code': 'claude-code',
   codex: 'codex',
   kiro: 'kiro',
+  dsh: 'dsh',
 };
 
 /** A harness as a person typed it. */
@@ -38,7 +39,7 @@ export function parseHarness(value: string): MachineHarness {
   const word = value.trim().toLowerCase();
   const harness = Object.hasOwn(TOOL_WORDS, word) ? TOOL_WORDS[word] : undefined;
   if (harness === undefined)
-    throw new MachineCommandError(`"${value}" is not a tool this machine knows: use claude, codex or kiro.`);
+    throw new MachineCommandError(`"${value}" is not a tool this machine knows: use claude, codex, kiro or dsh.`);
   return harness;
 }
 

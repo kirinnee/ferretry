@@ -29,6 +29,7 @@ import {
   SPENDER_TOOLS,
   variableOwner,
 } from './shared/halves.ts';
+import { KEY_TOOLS, keyToolEnv, keyToolOf } from './shared/key-tools.ts';
 import { looksLikeRawSecret } from '../../contract/secret-shape.ts';
 
 type KindKey = (typeof LOGIN_KINDS)[number];
@@ -90,13 +91,19 @@ const FIELDS: Readonly<Record<KindKey, readonly LoginField[]>> = {
 const HARNESSES: Readonly<Record<KindKey, readonly HarnessKey[]>> = {
   anthropic: [harnessKey('claude')],
   openai: [harnessKey('codex')],
-  'api-key': [harnessKey('claude'), harnessKey('codex'), 'opencode', ...SPENDER_TOOLS],
+  'api-key': [
+    harnessKey('claude'),
+    harnessKey('codex'),
+    'opencode',
+    ...SPENDER_TOOLS,
+    ...KEY_TOOLS.map(item => item.tool),
+  ],
   proxy: [harnessKey('claude'), harnessKey('codex'), 'opencode'],
-  endpoint: [harnessKey('claude'), harnessKey('codex'), 'opencode'],
+  endpoint: [harnessKey('claude'), harnessKey('codex'), 'opencode', ...KEY_TOOLS.map(item => item.tool)],
 };
 
 /** The registered tools beyond Claude Code and Codex that spend an API-key login. */
-const OTHER_TOOLS: readonly string[] = ['opencode', ...SPENDER_TOOLS];
+const OTHER_TOOLS: readonly string[] = ['opencode', ...SPENDER_TOOLS, ...KEY_TOOLS.map(item => item.tool)];
 
 const POLL_MS = 250;
 const POLLS = 20;
@@ -265,6 +272,10 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
         throw new Error('OpenCode accepts API-key and endpoint logins only');
       if (kind === undefined || !credentialHarnessKeys({ ...file, harness: kind }).includes(harness))
         throw new Error(`Login ${login} cannot be spent by ${harness}`);
+      // A tool of a shared provider key (dsh) is handed that one variable and nothing else of the login.
+      // (The check above proved the login carries it, so the variable is there.)
+      const keyTool = keyToolOf(harness);
+      if (keyTool !== undefined) return keyToolEnv(file, keyTool) ?? {};
       const half = OTHER_TOOLS.includes(harness)
         ? { env: { ...file.claude?.env, ...file.codex?.env } }
         : byHarness(harness, { claude: () => file.claude, codex: () => file.codex });

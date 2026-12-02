@@ -382,6 +382,28 @@ describe('recording a turn change that carries what the pane shows', () => {
     should(Object.hasOwn(after, 'permissionRequest')).be.false();
   });
 
+  it('should clear the turn of a ferret that is no longer live, and the date of its last turn too unless told to keep it', async () => {
+    // Arrange
+    const storage = await openStorage();
+    const at = '2026-10-22T07:00:00.000Z';
+    const live = { id: ID, status: 'running', turn: 1, turnState: 'your-turn', turnStateAt: at } as const;
+    await storage.writeState(ID, live);
+
+    // Act
+    const dropped = await recordTurnChange(storage, ID, { from: 'your-turn', to: undefined }, NOW);
+    const droppedDoc = (await storage.readState(ID)) as Record<string, unknown>;
+    await storage.writeState(ID, live);
+    const kept = await recordTurnChange(storage, ID, { from: 'your-turn', to: undefined }, NOW, true);
+    const keptDoc = (await storage.readState(ID)) as Record<string, unknown>;
+
+    // Assert
+    should([dropped, kept]).deepEqual([true, true]);
+    should(Object.hasOwn(droppedDoc, 'turnState')).be.false();
+    should(Object.hasOwn(droppedDoc, 'turnStateAt')).be.false();
+    should(Object.hasOwn(keptDoc, 'turnState')).be.false();
+    should(keptDoc.turnStateAt).equal(at);
+  });
+
   it('should raise a storage failure while deciding a question patch rather than call the document damaged', async () => {
     // Arrange: only a refused document is "nothing written"; a store that cannot answer is a fault the observer must see.
     const failing = {

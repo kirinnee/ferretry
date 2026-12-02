@@ -9,6 +9,7 @@ import type { HarnessKey } from '@ferretry/core-ferrets/contract';
 import { catalogModelValue, type ModelCatalog } from '../catalog/schema.ts';
 import { type HarnessKind, harnessKey, supportedKinds } from '../shared/harness.ts';
 import { variableSpender } from '../shared/halves.ts';
+import { KEY_TOOLS } from '../shared/key-tools.ts';
 import { type PresetTest, type ProviderPreset, presetHarnesses } from '../presets/schema.ts';
 import { presetCatalog } from '../presets/catalog.ts';
 // Parsed when `built-ins.json` is written, never at boot: `../built-ins.ts` says why.
@@ -71,7 +72,7 @@ function halvesView(preset: ProviderPreset, catalogs: CatalogsById): NonNullable
   const usable = presetHarnesses(preset);
   // A provider only one other tool spends (a GitHub Copilot token) names that tool, not the CLI its login file is written under.
   const spender = variableSpender(Object.keys(preset.env));
-  return HALF_ORDER.flatMap(harness => {
+  const own = HALF_ORDER.flatMap(harness => {
     const half = preset.halves[harness];
     if (half === undefined) return [];
     return [
@@ -85,6 +86,13 @@ function halvesView(preset: ProviderPreset, catalogs: CatalogsById): NonNullable
       },
     ];
   });
+  // A tool of this provider's shared key (dsh, on DeepSeek) is one more half, offered whenever the preset is: it takes the same key.
+  const tools = KEY_TOOLS.filter(tool => tool.preset === preset.id).map(tool => ({
+    harness: tool.tool,
+    offered: offered(preset),
+    models: [] as string[],
+  }));
+  return [...own, ...tools];
 }
 
 /** One preset as the wire carries it. */

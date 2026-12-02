@@ -174,7 +174,9 @@ function reportInstallPlans(deps: SetupDeps, tools: readonly Extract<SetupTool, 
   for (const tool of tools)
     deps.out.report(
       tool.install.kind === 'runnable'
-        ? `${tool.label} will be installed with: ${tool.install.command}`
+        ? tool.optIn === true
+          ? `${tool.label} is optional and is only installed if you say yes below: ${tool.install.command}`
+          : `${tool.label} will be installed with: ${tool.install.command}`
         : `${tool.label} cannot be installed from here: ${tool.install.reason}${tool.install.manualCommand === undefined ? '' : `\n  Run it yourself: ${tool.install.manualCommand}`}`,
     );
 }
@@ -213,13 +215,20 @@ async function interview(deps: SetupDeps, prompt: OnboardPrompt, flags: SetupFla
       reportInstallPlans(deps, missing);
       // A tool that can only be installed by hand was explained above; it is never part of the request, so it cannot
       // block the ones that can be installed.
-      const installable = runnableTools(missing);
+      // An opt-in tool (a heavy one, like dsh) is never part of "install everything missing": it is asked about on its own
+      // below, its size first, and an empty answer leaves it out.
+      const installable = runnableTools(missing).filter(tool => tool.optIn !== true);
       const label = installable.map(tool => tool.label).join(' and ');
+      const agreed: RunnableTool[] = [];
       if (
         installable.length > 0 &&
         (await askYes(prompt, `${label} ${installable.length === 1 ? 'is' : 'are'} not installed. Install now?`))
-      ) {
-        await installMissing(deps, installable);
+      )
+        agreed.push(...installable);
+      for (const tool of runnableTools(missing).filter(item => item.optIn === true))
+        if (await askNo(prompt, `Install the optional ${tool.label} too?`)) agreed.push(tool);
+      if (agreed.length > 0) {
+        await installMissing(deps, agreed);
         scan = SetupScanSchema.parse(await client.call(ROUTES.scan));
       }
     }

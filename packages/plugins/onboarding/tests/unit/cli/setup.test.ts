@@ -270,6 +270,92 @@ describe('daemon setup', () => {
     expect([...timeline, ...report].some(line => line.includes('undefined'))).toBe(false);
   });
 
+  describe('an opt-in tool (dsh) is never installed by default', () => {
+    const dshCommand = 'about 1.3 GB on disk (the private Node comes on top): download Node, then npm ci dsh';
+    const codexCommand = 'npm i -g @openai/codex';
+    const dsh = {
+      harness: 'dsh',
+      label: 'dsh',
+      installed: false,
+      optIn: true,
+      install: { kind: 'runnable', command: dshCommand },
+    };
+    const codex = {
+      harness: 'codex',
+      label: 'Codex',
+      installed: false,
+      install: { kind: 'runnable', command: codexCommand },
+    };
+    const without = (...tools: unknown[]) =>
+      scan({
+        tools: [{ harness: 'claude-code', label: 'Claude Code', installed: true }, ...tools],
+        harnesses: [harness('claude-code', true)],
+      } as Partial<SetupScan>);
+    const timelineOf = (fake: ReturnType<typeof daemon>, answers: string[]) => {
+      const timeline: string[] = [];
+      const you = person(...answers);
+      const { deps, report } = setup(fake.client, {
+        ask: async question => {
+          timeline.push(`ASK ${question}`);
+          return await you.prompt.ask(question);
+        },
+      });
+      const say = deps.out.report;
+      deps.out.report = text => {
+        say(text);
+        timeline.push(text);
+      };
+      return { deps, report, timeline };
+    };
+
+    test('a blank answer installs the default group but leaves dsh out, which is offered on its own with its size first', async () => {
+      const fake = daemon({
+        [ROUTE.machine]: machine(),
+        [ROUTE.scan]: [without(codex, dsh), scan()],
+        [ROUTE.install]: { outcomes: [{ harness: 'codex', outcome: 'installed', command: codexCommand }] },
+        [ROUTE.apply]: committed,
+      });
+      const { deps, timeline } = timelineOf(fake, ['', '', 'n', 'n']);
+      await runDaemonSetup(deps, flags);
+      expect(timeline.slice(0, 4)).toEqual([
+        `Codex will be installed with: ${codexCommand}`,
+        `dsh is optional and is only installed if you say yes below: ${dshCommand}`,
+        'ASK Codex is not installed. Install now? [Y/n]',
+        'ASK Install the optional dsh too? [y/N]',
+      ]);
+      expect(fake.calls.find(call => call.route === ROUTE.install)?.body).toEqual({
+        harnesses: ['codex'],
+        shown: [{ harness: 'codex', command: codexCommand }],
+      });
+    });
+
+    test('with only dsh missing, a blank answer installs nothing and asks no default-group question', async () => {
+      const fake = daemon({ [ROUTE.machine]: machine(), [ROUTE.scan]: without(dsh), [ROUTE.apply]: committed });
+      const { deps, timeline } = timelineOf(fake, ['', 'n']);
+      await runDaemonSetup(deps, flags);
+      expect(timeline.filter(line => line.startsWith('ASK ')).slice(0, 1)).toEqual([
+        'ASK Install the optional dsh too? [y/N]',
+      ]);
+      expect(fake.routes()).not.toContain(ROUTE.install);
+    });
+
+    test('an explicit yes installs dsh, and the request carries the command it was shown', async () => {
+      const fake = daemon({
+        [ROUTE.machine]: machine(),
+        [ROUTE.scan]: [without(dsh), scan()],
+        [ROUTE.install]: { outcomes: [{ harness: 'dsh', outcome: 'installed', command: dshCommand }] },
+        [ROUTE.apply]: committed,
+      });
+      const { deps, report } = timelineOf(fake, ['y', 'n', 'n']);
+      await runDaemonSetup(deps, flags);
+      expect(fake.calls.find(call => call.route === ROUTE.install)?.body).toEqual({
+        harnesses: ['dsh'],
+        shown: [{ harness: 'dsh', command: dshCommand }],
+      });
+      expect(report).toContain('dsh is installed.');
+    });
+  });
+
   test('a manual-only tool is explained but never put in the request, so it cannot block the install that can run', async () => {
     const kiroCommand = 'fy machine install kiro';
     const missing = scan({

@@ -260,8 +260,14 @@ describe('the provider list over the real catalog', () => {
   });
   test('every harness any offered half names is one the page can run (none is silently dropped)', () => {
     const named = new Set(realCatalog.presets.flatMap(row => row.halves.map(half => half.harness)));
-    expect([...named].sort()).toEqual(['claude-code', 'codex', 'copilot', 'kiro']);
-    const installed = [...HARNESSES, { key: 'copilot', label: 'GitHub Copilot' }, { key: 'kiro', label: 'Kiro' }];
+    // dsh is one more half of DeepSeek's (it spends the same key), so the picker offers DeepSeek for it once it is installed.
+    expect([...named].sort()).toEqual(['claude-code', 'codex', 'copilot', 'dsh', 'kiro']);
+    const installed = [
+      ...HARNESSES,
+      { key: 'copilot', label: 'GitHub Copilot' },
+      { key: 'dsh', label: 'DeepSeek dsh' },
+      { key: 'kiro', label: 'Kiro' },
+    ];
     const all = providersOf(PresetCatalogSchema.parse(realCatalog), installed);
     for (const row of realCatalog.presets) expect(all.some(provider => provider.id === row.id)).toBe(true);
   });

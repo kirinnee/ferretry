@@ -28,6 +28,8 @@ export async function recordTurnChange(
   id: SessionId,
   change: TurnStateChange,
   at: string,
+  /** Keep the date the last turn changed when the turn is cleared: a pane-less ferret's Agent process card still says it. A tmux ferret's date goes with its turn. */
+  keepLastTurnDate = false,
 ): Promise<boolean> {
   let written = false;
   await storage.updateState(id, raw => {
@@ -38,7 +40,7 @@ export async function recordTurnChange(
     const next: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
     if (change.to === undefined) {
       delete next.turnState;
-      delete next.turnStateAt;
+      if (!keepLastTurnDate) delete next.turnStateAt;
     } else if (change.to !== change.from) {
       // Only a CHANGED turn moves the boundary: a new dialog on the same `needs-input` is not one.
       next.turnState = change.to;
@@ -102,13 +104,15 @@ export class SessionObservationApplier {
     private readonly serial: SerialExecutor,
     /** The question part's foreign behaviour, the same one the observer folds through (handed in by the host). */
     private readonly questions: QuestionStepPolicy,
+    /** Whether a ferret keeps the date of its last turn when its turn is cleared (a pane-less one does; a tmux one never has). */
+    private readonly keepsLastTurnDate: (id: SessionId) => boolean = () => false,
   ) {}
 
   /** Applies one patch; answers whether the state document was written. */
   async apply(id: SessionId, patch: ObserverPatch, at: string): Promise<boolean> {
     return await this.serial.run(id, async () =>
       patch.kind === 'turn'
-        ? await recordTurnChange(this.storage, id, patch.change, at)
+        ? await recordTurnChange(this.storage, id, patch.change, at, this.keepsLastTurnDate(id))
         : await this.question(id, patch),
     );
   }

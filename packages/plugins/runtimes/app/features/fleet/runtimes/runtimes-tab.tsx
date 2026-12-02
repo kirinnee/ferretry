@@ -31,11 +31,12 @@ import { type MoveFerret, moveFerretWith } from '../../../lib/move-ferret.ts';
 import { AccountStatus } from '../shell/account-status.tsx';
 import { type AccountChanges, useAccountChanges } from '../shell/apply-change-panel.tsx';
 import { DisableSwitch, type DisableSwitchParts } from '../shell/disable-switch.tsx';
-import { currentDaemon, followInApp, harnessHref, tabHref } from '../shell/machine-route.ts';
+import { currentDaemon, followInApp, tabHref } from '../shell/machine-route.ts';
 import type { MachineTabProps } from '../shell/machine-tab.ts';
 import { skippedItems } from '../shell/skipped-model.ts';
 import { AddRuntime } from './add-runtime.tsx';
 import { DefaultRuntimeControl } from './default-runtime.tsx';
+import { InstallHarness, type InstallHarnessProps } from './install-harness.tsx';
 import { isDefaultRuntime } from './default-runtime-model.ts';
 import { addRuntimeOf, type MachineData, machineDetailHash, useMachineData, useMachineDetail } from './machine-data.ts';
 import {
@@ -74,19 +75,18 @@ const loginLine = (runtime: RuntimeView, data: MachineData): string => {
 export const launchHref = (daemon: string | null, wrapper: string): string =>
   `${daemon === null ? '' : daemonHomeHref(daemon)}/new?agent=${encodeURIComponent(wrapper)}`;
 
-function MissingHarness({ runtime }: { readonly runtime: RuntimeView }) {
+/** What the Install of a missing tool needs: the machine's client, and what to do once it is installed. */
+type InstallHere = Pick<InstallHarnessProps, 'client' | 'onInstalled'>;
+
+function MissingHarness({ runtime, install }: { readonly runtime: RuntimeView; readonly install: InstallHere }) {
   return (
-    <p className="m-0 flex flex-wrap items-center gap-1 text-cell text-warn" data-runtime-missing-harness="">
-      <TriangleAlert size={14} aria-hidden="true" />
-      <span>{harnessName(runtime.harness)} isn’t installed here</span> ·{' '}
-      <a
-        href={harnessHref(currentDaemon(), runtime.harness)}
-        onClick={followInApp}
-        className="font-semibold text-accent underline"
-      >
-        Install
-      </a>
-    </p>
+    <div className="flex min-w-0 flex-col gap-2">
+      <p className="m-0 flex flex-wrap items-center gap-1 text-cell text-warn" data-runtime-missing-harness="">
+        <TriangleAlert size={14} aria-hidden="true" />
+        <span>{harnessName(runtime.harness)} isn’t installed here</span> ·{' '}
+        <InstallHarness {...install} harness={runtime.harness} label={harnessName(runtime.harness)} />
+      </p>
+    </div>
   );
 }
 
@@ -111,6 +111,7 @@ interface RuntimePageProps {
   readonly onAct: (act: RuntimeAct) => void;
   readonly changes: AccountChanges;
   readonly reload: () => Promise<unknown>;
+  readonly install: InstallHere;
 }
 
 /** A card's second and later lines start under the name: the status glyph's width (w-4) plus the gap (gap-2). */
@@ -166,6 +167,7 @@ function RuntimePage({
   onAct,
   changes,
   reload,
+  install,
 }: RuntimePageProps) {
   const installed = harnessInstalled(machine, runtime.harness);
   const word = runtimeWord(runtime);
@@ -223,13 +225,12 @@ function RuntimePage({
         <div role="status" className="kt-panel flex flex-col gap-1 p-panel" data-runtime-note="missing">
           <p className="m-0 text-row font-semibold text-fg">{harnessName(runtime.harness)} isn’t installed here</p>
           <p className="m-0 text-cell text-muted">Install it on {machineName} to launch this runtime.</p>
-          <a
-            href={harnessHref(currentDaemon(), runtime.harness)}
-            onClick={followInApp}
-            className="text-cell font-semibold text-accent underline"
-          >
-            Install {harnessName(runtime.harness)}
-          </a>
+          <InstallHarness
+            {...install}
+            harness={runtime.harness}
+            label={harnessName(runtime.harness)}
+            className="w-fit cursor-pointer border-0 bg-transparent p-0 text-cell font-semibold text-accent underline"
+          />
         </div>
       )}
       {word === 'needs_sign_in' ? (
@@ -418,6 +419,7 @@ function RuntimeRow({
   onMakeDefault,
   changes,
   reload,
+  install,
 }: {
   readonly runtime: RuntimeView;
   readonly data: MachineData;
@@ -430,6 +432,7 @@ function RuntimeRow({
   readonly onMakeDefault?: (name: string) => void;
   readonly changes: AccountChanges;
   readonly reload: () => Promise<unknown>;
+  readonly install: InstallHere;
 }) {
   const showMakeDefault =
     onMakeDefault !== undefined && runtime.disabled === undefined && !isDefaultRuntime(machine, runtime);
@@ -508,7 +511,7 @@ function RuntimeRow({
         </RuntimeSwitch>
         <SkippedLine name={runtime.name} items={skippedItems(runtime)} className={ROW_INDENT} />
       </div>
-      {harnessInstalled(machine, runtime.harness) ? null : <MissingHarness runtime={runtime} />}
+      {harnessInstalled(machine, runtime.harness) ? null : <MissingHarness runtime={runtime} install={install} />}
     </div>
   );
 }
@@ -542,6 +545,14 @@ export function RuntimesTab({
   const moveFerret = useMemo(() => suppliedMove ?? moveFerretWith(client), [suppliedMove, client]);
   const { state, data, reload } = useMachineData(client);
   const changes = useAccountChanges({ client });
+  // The Install of a missing tool: afterwards the machine and the runtimes are read again, so the "isn’t installed" notes go.
+  const install: InstallHere = {
+    client,
+    onInstalled: () => {
+      (onRefresh ?? onRetry)();
+      void reload();
+    },
+  };
   const [detail, openDetail] = useMachineDetail(machineName, 'runtimes');
   const [addingByHand, setAdding] = useState(false);
   // A link to `add:<tool>` opens the add form with that tool picked (Add a login leads here for a tool with no login).
@@ -656,6 +667,7 @@ export function RuntimesTab({
           onAct={open}
           changes={changes}
           reload={reload}
+          install={install}
         />
         {dialog}
       </>
@@ -742,6 +754,7 @@ export function RuntimesTab({
                   {...(machine === null ? {} : { onMakeDefault: makeDefault })}
                   changes={changes}
                   reload={reload}
+                  install={install}
                 />
               </li>
             ))}

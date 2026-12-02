@@ -156,7 +156,7 @@ describe('Runtimes tab list', () => {
     await own.unmount();
   });
 
-  it('says on the row when the tool is not installed here, with a link to Settings', async () => {
+  it('says on the row when the tool is not installed here, with an Install that acts', async () => {
     const view = await open({
       machine: machine({
         tools: [
@@ -168,8 +168,9 @@ describe('Runtimes tab list', () => {
     const notes = view.container.querySelectorAll('[data-runtime-missing-harness]');
     expect(notes).toHaveLength(1);
     expect(notes[0]?.textContent).toBe('Codex isn’t installed here · Install');
-    // Codex is installed and checked on the Codex plugin's own Settings tab.
-    expect(notes[0]?.querySelector('a')?.getAttribute('href')).toBe('/d/d1/settings/codex');
+    // Install is an action on this page, never a link to a plugin Settings page the tool may not have.
+    expect(notes[0]?.querySelector('a')).toBeNull();
+    expect(notes[0]?.querySelector('button[data-install-harness="codex"]')?.textContent).toBe('Install');
     await view.unmount();
 
     const unknown = await open({ machine: null });
@@ -330,7 +331,7 @@ describe('a runtime’s own page', () => {
     await view.unmount();
   });
 
-  it('notes a missing tool, with the link to install it', async () => {
+  it('notes a missing tool, with the button to install it', async () => {
     const view = await page('claude-default', {
       machine: machine({
         tools: [{ harness: 'claude-code', label: 'Claude Code', installed: false }],
@@ -339,9 +340,126 @@ describe('a runtime’s own page', () => {
     const note = must(view.container.querySelector('[data-runtime-note="missing"]'), 'missing note');
     expect(note.textContent).toContain('Claude Code isn’t installed here');
     expect(note.textContent).toContain('Install it on studio-mac to launch this runtime.');
-    expect(note.querySelector('a')?.textContent).toBe('Install Claude Code');
-    expect(note.querySelector('a')?.getAttribute('href')).toBe('/d/d1/settings/claude-code');
+    expect(note.querySelector('a')).toBeNull();
+    expect(note.querySelector('button[data-install-harness="claude-code"]')?.textContent).toBe('Install');
     await view.unmount();
+  });
+
+  describe('Install of a missing tool (dsh)', () => {
+    const DSH_COMMAND = 'about 1.3 GB on disk (the private Node 24 comes on top): download Node, then npm ci dsh';
+    const scan = (tool: object) => ({
+      machine: 'studio-mac',
+      format: 'present',
+      tools: [tool],
+      harnesses: [],
+      runtimes: [],
+      updates: [],
+      duplicates: [],
+      notes: [],
+      importing: { available: true },
+    });
+    const missingDsh = {
+      harness: 'dsh',
+      label: 'dsh',
+      installed: false,
+      optIn: true,
+      install: { kind: 'runnable', command: DSH_COMMAND },
+    };
+    const dshMachine = () => machine({ tools: [{ harness: 'dsh', label: 'dsh', installed: false }] });
+    const openDsh = async (extra: Record<string, unknown>, calls: Call[]) =>
+      await pageWith(
+        { name: 'dsh-deepseek', harness: 'dsh' },
+        {
+          machine: dshMachine(),
+          calls,
+          routes: { ...reads([runtime({ name: 'dsh-deepseek', harness: 'dsh' })]), ...extra },
+        },
+      );
+
+    it('shows the size before anything is installed, then installs exactly what was shown', async () => {
+      const calls: Call[] = [];
+      const view = await openDsh(
+        {
+          'GET /v1/runtimes/setup/scan': scan(missingDsh),
+          'POST /v1/runtimes/machine/tools/install': {
+            outcomes: [{ harness: 'dsh', outcome: 'installed', command: DSH_COMMAND, output: [] }],
+          },
+        },
+        calls,
+      );
+      await click(view.container, '[data-runtime-note="missing"] [data-install-harness="dsh"]');
+      await settle();
+      expect(text(view.container, '[data-install-command]')).toBe(DSH_COMMAND);
+      // Looking installs nothing.
+      expect(calls.some(call => call.route === 'POST /v1/runtimes/machine/tools/install')).toBe(false);
+      await click(view.container, '[data-install-run="dsh"]');
+      await settle();
+      expect(calls.find(call => call.route === 'POST /v1/runtimes/machine/tools/install')?.body).toEqual({
+        harnesses: ['dsh'],
+        shown: [{ harness: 'dsh', command: DSH_COMMAND }],
+      });
+      expect(text(view.container, '[data-install-note]')).toContain(`Installed with: ${DSH_COMMAND}`);
+      await view.unmount();
+    });
+
+    it('says why when there is no way to install it from here, and offers no Install run', async () => {
+      const view = await openDsh(
+        {
+          'GET /v1/runtimes/setup/scan': scan({
+            harness: 'dsh',
+            label: 'dsh',
+            installed: false,
+            install: {
+              kind: 'no-package-manager',
+              reason: 'No supported package manager.',
+              manualCommand: 'npm i dsh',
+            },
+          }),
+        },
+        [],
+      );
+      await click(view.container, '[data-install-harness="dsh"]');
+      await settle();
+      expect(text(view.container, '[data-install-note]')).toBe(
+        'No supported package manager. Run it yourself: npm i dsh',
+      );
+      expect(view.container.querySelector('[data-install-run]')).toBeNull();
+      await view.unmount();
+    });
+
+    it('says so when the tool turns out to be installed already, and when the machine refuses', async () => {
+      const installed = await openDsh(
+        { 'GET /v1/runtimes/setup/scan': scan({ harness: 'dsh', label: 'dsh', installed: true }) },
+        [],
+      );
+      await click(installed.container, '[data-install-harness="dsh"]');
+      await settle();
+      expect(text(installed.container, '[data-install-note]')).toBe('dsh is already installed.');
+      await installed.unmount();
+
+      const refused = await openDsh(
+        {
+          'GET /v1/runtimes/setup/scan': scan(missingDsh),
+          'POST /v1/runtimes/machine/tools/install': Object.assign(
+            new Error('The install command changed; check the tool again'),
+            { status: 409 },
+          ),
+        },
+        [],
+      );
+      await click(refused.container, '[data-install-harness="dsh"]');
+      await settle();
+      await click(refused.container, '[data-install-run="dsh"]');
+      await settle();
+      expect(text(refused.container, '[data-install-note]')).toContain('The install command changed');
+      await refused.unmount();
+
+      const unreadable = await openDsh({ 'GET /v1/runtimes/setup/scan': new Error('down') }, []);
+      await click(unreadable.container, '[data-install-harness="dsh"]');
+      await settle();
+      expect(text(unreadable.container, '[data-install-note]').length).toBeGreaterThan(0);
+      await unreadable.unmount();
+    });
   });
 
   it('a login that needs sign-in says so and links to where it is signed in', async () => {

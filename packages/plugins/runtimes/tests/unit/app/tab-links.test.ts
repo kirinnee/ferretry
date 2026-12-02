@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { harnessHref, tabHref } from '../../../app/features/fleet/shell/machine-route.ts';
+import { tabHref } from '../../../app/features/fleet/shell/machine-route.ts';
 import runtimes from '../../../manifest.ts';
 
 /**
@@ -30,11 +30,5 @@ describe('the links from the Runtimes screens to other tabs', () => {
     expect(tabHref('d1', 'm', 'profiles')).toStartWith('/d/d1/settings/runtimes/profiles#');
     expect(tabHref('d1', 'm', 'model-sets')).toStartWith('/d/d1/settings/runtimes/model-sets#');
     expect(tabHref('d1', 'm', 'sign-ins')).toStartWith('/d/d1/settings/logins/logins#');
-  });
-
-  test('an Install link names the Settings page of the harness plugin, at its first tab', () => {
-    // The harness plugins (`claude-code`, `codex`) are not Runtimes' needs, so their tabs are not checked here.
-    for (const harness of ['claude-code', 'codex'] as const)
-      expect(settingsPair(harnessHref('d1', harness))).toEqual([harness, undefined]);
   });
 });

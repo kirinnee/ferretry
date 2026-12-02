@@ -382,8 +382,8 @@ export interface PluginClient {
       readonly signal?: AbortSignal;
       /**
        * How long the CLI waits for THIS answer, in milliseconds, instead of its default (60 s): for the one call the daemon
-       * itself lets run longer (Ferretry's `gh pr checks --watch`, 5 minutes). Only the CLI transport reads it; a value
-       * outside 1 s .. 10 min is ignored, and the default applies.
+       * itself lets run longer (Ferretry's `gh pr checks --watch`, 5 minutes; a tool install, up to 30). Only the CLI transport reads it; a value
+       * outside 1 s .. 30 min is ignored, and the default applies.
        */
       readonly timeoutMs?: number;
       /**
