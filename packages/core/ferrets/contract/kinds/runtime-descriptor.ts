@@ -28,7 +28,7 @@ export interface HarnessRuntimeDescriptor {
   /** Arguments to the named package manager. Missing managers are not offered. */
   readonly install?: Readonly<Partial<Record<'npm' | 'brew', readonly string[]>>>;
   /**
-   * For a harness with no package manager of its own: the vendor release it installs itself, pinned and verified.
+   * For a harness with no package manager of its own: the vendor release it installs itself, pinned and verified (see `installPinnedArchive`).
    * `command` is the one sentence setup shows before it runs (a package-manager plan is preferred when both exist).
    */
   readonly installer?: {
