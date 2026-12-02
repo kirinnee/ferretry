@@ -1,3 +1,4 @@
+import { turnsOver } from '../../support/daemon/turns.ts';
 import { describe, expect, test } from 'bun:test';
 import { ApiError, type SocketDownstream } from '@ferretry/kernel/contract';
 import { ferret, owner, testHost, warden } from '@ferretry/kernel/testing';
@@ -69,7 +70,7 @@ describe('GET /v1/voice/stream is declared as the owner decided (O3, unit 4)', (
 describe('the accept step (everything said as a status before the protocol switches)', () => {
   const engine = (state: 'ready' | 'not_installed') => ({
     view: async () => ({ state, machine: 'the-box' }) as never,
-    transcribe: async () => ({ text: '', decodeMs: 0, realTimeFactor: 0 }),
+    openTurn: turnsOver(async () => ({ text: '', decodeMs: 0, realTimeFactor: 0 })),
     detectSpeech: async () => [],
   });
   const deps = (state: 'ready' | 'not_installed', registry = new StreamRegistry()) => ({
@@ -116,7 +117,7 @@ describe('the accept step (everything said as a status before the protocol switc
 describe('voice chat needs fleet.use as well as voice.use (review 2481, blocking 1)', () => {
   const ready = {
     view: async () => ({ state: 'ready', machine: 'the-box' }) as never,
-    transcribe: async () => ({ text: '', decodeMs: 0, realTimeFactor: 0 }),
+    openTurn: turnsOver(async () => ({ text: '', decodeMs: 0, realTimeFactor: 0 })),
     detectSpeech: async () => [],
   };
   /** The caller's governance as the grant rule answers it for a device holding `device`. */

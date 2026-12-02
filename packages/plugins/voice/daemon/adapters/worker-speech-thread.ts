@@ -8,6 +8,8 @@ import type { RequestThread, ReplyThread, SpeechThread } from '../lib/engine/por
 
 /** The speech worker's program: a module of this package, embedded by name in a compiled `fyd` (manifest `workers`). */
 export const SPEECH_WORKER_URL = new URL('../worker/speech.worker.ts', import.meta.url);
+/** Google's speech program: held by the native host (a child process), never run in the daemon; declared so a compiled `fyd` embeds it. */
+export const GOOGLE_WORKER_URL = new URL('../worker/google.worker.ts', import.meta.url);
 /** The reply voice's own thread, so listening never waits for speaking. */
 export const REPLY_WORKER_URL = new URL('../worker/reply.worker.ts', import.meta.url);
 
@@ -106,7 +108,7 @@ export const SPEECH_HOST_URL = new URL('../worker/speech-host.ts', import.meta.u
  * `--plugin-child <program>`: the compiled form below passes the host's spawn guard, and the source form (a `bun` run
  * of the module by path) does not, so a daemon run from source is refused a native host.
  */
-export function nativeHostCommand(engine: 'speech' | 'reply'): HostCommand {
+export function nativeHostCommand(engine: 'speech' | 'reply' | 'google'): HostCommand {
   return import.meta.url.endsWith('.ts')
     ? { program: process.execPath, args: [fileURLToPath(SPEECH_HOST_URL), engine] }
     : { program: process.execPath, args: ['--plugin-child', 'speech-host', engine] };

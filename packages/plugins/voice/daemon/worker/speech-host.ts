@@ -46,8 +46,8 @@ if (!isMainThread) {
 
 async function host(): Promise<void> {
   const engine = process.argv.at(-1);
-  if (engine !== 'speech' && engine !== 'reply') {
-    process.stderr.write('speech-host: name the engine, speech or reply\n');
+  if (engine !== 'speech' && engine !== 'reply' && engine !== 'google') {
+    process.stderr.write('speech-host: name the engine, speech, reply or google\n');
     process.exit(64);
   }
   const extension = import.meta.url.endsWith('.ts') ? 'ts' : 'js';

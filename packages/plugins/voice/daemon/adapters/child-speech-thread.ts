@@ -31,6 +31,11 @@ const DEADLINES_MS: Readonly<Record<string, number>> = {
   load: 180_000,
   probe: 30_000,
   transcribe: 120_000,
+  // Google's stream: a push is a few hundred milliseconds of audio and a finish flushes one window, so a call that has not answered
+  // in this long is stuck; the host is ended and the turn lost, and the next turn starts a new one.
+  push: 20_000,
+  finish: 30_000,
+  reset: 30_000,
   detect: 120_000,
   speak: 60_000,
 };
@@ -190,7 +195,9 @@ export function startChildThread<Call extends { readonly kind: string }, Reply e
     call: (request, transfer) =>
       new Promise((resolve, reject) => {
         void transfer;
-        if (over) {
+        // From the moment it is asked to end (not only when it has exited) the host takes no new call: one accepted during the grace
+        // would be answered by a host that is about to die, or hold a turn's words in one that is being killed.
+        if (over || wanted) {
           reject(new ChildStopped(`The ${words} stopped.`));
           return;
         }

@@ -12,6 +12,9 @@ import {
   type VoiceSpan,
 } from '../../../contract/index.ts';
 import { VoiceEngineError } from '../../../contract/index.ts';
+import { turnsOver } from '../../support/daemon/turns.ts';
+import { TurnUnavailable } from '../../../daemon/lib/google/turns.ts';
+import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
 import { ENTRY_LEASE_MS } from '../../../contract/index.ts';
 import { StreamRegistry } from '../../../daemon/lib/stream/registry.ts';
@@ -60,7 +63,10 @@ const settle = async (): Promise<void> => {
 async function rig(
   overrides: {
     send?: StreamParts['send'];
-    engine?: Partial<StreamParts['engine']>;
+    /** `transcribe` is a decode of the whole take: the turn is built over it (an engine that cannot stream), or `openTurn` is given. */
+    engine?: Partial<StreamParts['engine']> & {
+      transcribe?: (samples: Float32Array) => Promise<{ text: string; decodeMs: number; realTimeFactor: number }>;
+    };
     claimFerret?: StreamParts['claimFerret'];
     mayChat?: StreamParts['mayChat'];
     resolveFerret?: StreamParts['resolveFerret'];
@@ -88,19 +94,21 @@ async function rig(
   };
   const registry = overrides.registry ?? new StreamRegistry();
   let ended = 0;
+  const decode =
+    overrides.engine?.transcribe ??
+    (async (samples: Float32Array) => {
+      transcribed.push(samples.length);
+      const seconds = samples.length / 16_000;
+      return {
+        text: WORDS.slice(0, Math.max(1, Math.min(WORDS.length, Math.floor(seconds * 2)))).join(' '),
+        decodeMs: 10,
+        realTimeFactor: 0.1,
+      };
+    });
   const stream = new VoiceStream({
     engine: {
-      detectSpeech: async samples => fakeSpans(samples),
-      transcribe: async samples => {
-        transcribed.push(samples.length);
-        const seconds = samples.length / 16_000;
-        return {
-          text: WORDS.slice(0, Math.max(1, Math.min(WORDS.length, Math.floor(seconds * 2)))).join(' '),
-          decodeMs: 10,
-          realTimeFactor: 0.1,
-        };
-      },
-      ...overrides.engine,
+      detectSpeech: overrides.engine?.detectSpeech ?? (async samples => fakeSpans(samples)),
+      openTurn: overrides.engine?.openTurn ?? turnsOver(decode),
     },
     clock,
     downstream,
@@ -911,23 +919,163 @@ describe('the voice stream: one chat per FERRET, however it is named (review 248
   });
 });
 
-describe('the voice stream: the final decode starts in the pause, not at its end (voice latency)', () => {
-  test('RED→GREEN: the turn is decoded 0.3 s after the last word, and the send at the pause reuses that decode', async () => {
-    const r = await rig();
+/** An engine that streams: one turn at a time (the next waits until this one is finished or cancelled), as Google's does. */
+function streamingEngine(script: { finish?: () => Promise<void> } = {}) {
+  const log = { opened: 0, pushed: [] as number[], finished: 0, cancelled: 0, waited: 0 };
+  let held = false;
+  const waiters: (() => void)[] = [];
+  const release = (): void => {
+    held = false;
+    waiters.shift()?.();
+  };
+  const openTurn: StreamParts['engine']['openTurn'] = async () => {
+    if (held) {
+      log.waited += 1;
+      await new Promise<void>(resolve => waiters.push(resolve));
+    }
+    held = true;
+    log.opened += 1;
+    let heard = 0;
+    return {
+      push: async samples => {
+        log.pushed.push(samples.length);
+        heard += samples.length;
+        return `${WORDS.slice(0, Math.max(1, Math.min(WORDS.length, Math.floor(heard / 8_000)))).join(' ')}`;
+      },
+      finish: async () => {
+        await script.finish?.();
+        log.finished += 1;
+        release();
+        return { text: 'please check the build', decodeMs: 5, realTimeFactor: 0.05 };
+      },
+      cancel: () => {
+        log.cancelled += 1;
+        release();
+      },
+    };
+  };
+  return { log, engine: { openTurn } };
+}
+
+describe('the voice stream: a turn is a stream, heard as it is spoken', () => {
+  test('RED→GREEN: the stream is given the audio once, in order, shows its words while the person speaks, and only finishes at the pause', async () => {
+    const live = streamingEngine();
+    const r = await rig({ engine: live.engine });
     r.start(chat);
     await r.talk(1_500);
     await r.talk(2_500, { loud: true });
-    await r.talk(600); // 0.6 s of silence: well before the 1.5 s pause
-    const early = r.transcribed.length;
-    expect(r.snapshots().some(item => item.words !== undefined && !item.words.final)).toBe(true);
-    expect(r.sent).toEqual([]);
+    expect(r.snapshots().some(item => item.words !== undefined && !item.words.final)).toBe(true); // words before the pause
+    expect(live.log.finished).toBe(0);
     await r.talk(3_000);
-    expect(r.transcribed).toHaveLength(early); // the pause decoded nothing more
+    expect(live.log.opened).toBe(1);
+    expect(live.log.finished).toBe(1);
+    // Every sample from where the voice began to the end of the turn went in, none twice: the pushes are contiguous.
+    const given = live.log.pushed.reduce((sum, length) => sum + length, 0);
+    expect(given).toBeGreaterThan(2_500 * 16);
+    expect(given).toBeLessThan(5_500 * 16);
     expect(r.sent).toHaveLength(1);
-    expect(r.sent[0]).toMatchObject({ sendId: 'abc123:1' });
+    expect(r.sent[0]?.message).toContain('(voice) please check the build');
     expect(r.snapshot().last).toEqual({ turn: 1, outcome: 'sent', sendId: 'abc123:1' });
   });
 
+  test('V-B38 RED→GREEN: a turn that does not finish in time is GIVEN UP, so the next turn is not made to wait behind it', async () => {
+    let stuck = true;
+    const live = streamingEngine({ finish: () => (stuck ? new Promise<void>(() => undefined) : Promise.resolve()) });
+    const r = await rig({ engine: live.engine });
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(15_000); // the final decode never answers: its budget runs out and the turn is lost, out loud
+    expect(r.snapshot().last).toMatchObject({ outcome: 'failed', code: 'engine_timeout' });
+    expect(live.log.cancelled).toBe(1);
+    // The next turn takes the engine at once: it was freed by the cancel, not by the stuck call coming back.
+    stuck = false;
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    expect(live.log.waited).toBe(0);
+    expect(live.log.opened).toBe(2);
+    expect(r.sent).toHaveLength(1);
+  });
+
+  test('V-B38 RED→GREEN: a speech host that stopped loses that turn only: the stream stays open, and the next turn is sent', async () => {
+    const stopped = new ChildStopped('The speech engine stopped: it crashed (SIGSEGV).');
+    let fail = true;
+    const live = streamingEngine();
+    const r = await rig({
+      engine: {
+        openTurn: async () => {
+          const turn = await live.engine.openTurn();
+          return {
+            ...turn,
+            finish: async () => {
+              if (!fail) return await turn.finish();
+              fail = false;
+              turn.cancel();
+              throw stopped;
+            },
+          };
+        },
+      },
+    });
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'failed', code: 'engine_stopped' });
+    expect(r.snapshot().error).toBeUndefined();
+    expect(r.closes).toEqual([]);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    expect(r.sent).toHaveLength(1);
+  });
+
+  test('a stop while the audio is being given loses the turn, not the stream', async () => {
+    const live = streamingEngine();
+    let fails = 1;
+    const r = await rig({
+      engine: {
+        openTurn: async () => {
+          const turn = await live.engine.openTurn();
+          return {
+            ...turn,
+            push: async samples => {
+              if (fails-- > 0) {
+                turn.cancel();
+                throw new ChildStopped('The speech engine stopped: it was ended by the system.');
+              }
+              return await turn.push(samples);
+            },
+          };
+        },
+      },
+    });
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    expect(r.snapshots().some(item => item.last?.code === 'engine_stopped')).toBe(true); // that turn was lost, out loud
+    expect(r.closes).toEqual([]);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    expect(r.sent.length).toBeGreaterThanOrEqual(1);
+  });
+
+  test('a stream that ends mid-turn frees the engine for the next stream at once', async () => {
+    const live = streamingEngine();
+    const r = await rig({ engine: live.engine });
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    r.stream.close();
+    await settle();
+    expect(live.log.cancelled).toBe(1);
+  });
+});
+
+describe('the voice stream: the final decode starts in the pause, not at its end (voice latency)', () => {
   test('RED→GREEN: voice that comes back after 0.6 s outdates the early decode; the whole turn is decoded and sent once', async () => {
     const r = await rig();
     r.start(chat);
@@ -970,8 +1118,8 @@ describe('the voice stream: interim decodes are best-effort on a busy machine (e
     const state = { running: 0, overlapped: 0, started: 0 };
     return {
       state,
-      engine: (clock: { after: (delay: never, fn: () => void) => () => void }): Partial<StreamParts['engine']> => ({
-        transcribe: async samples => {
+      engine: (clock: { after: (delay: never, fn: () => void) => () => void }) => ({
+        transcribe: async (samples: Float32Array) => {
           state.started += 1;
           state.running += 1;
           if (state.running > 1) state.overlapped += 1;
@@ -1036,5 +1184,55 @@ describe('the voice stream: interim decodes are best-effort on a busy machine (e
     await r.talk(12_000);
     expect(r.snapshot().last).toMatchObject({ outcome: 'failed', code: 'engine_timeout' });
     expect(r.sent).toEqual([]);
+  });
+});
+
+describe('the voice stream: a stream that could not be opened', () => {
+  test('a stop while the stream is being opened loses that turn only, and giving the turn up does not trip over the failed open', async () => {
+    let fails = 1;
+    const live = streamingEngine();
+    const r = await rig({
+      engine: {
+        openTurn: async () => {
+          if (fails-- > 0) throw new ChildStopped('The speech engine stopped: it crashed (SIGSEGV).');
+          return await live.engine.openTurn();
+        },
+      },
+    });
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    expect(r.snapshots().some(item => item.last?.code === 'engine_stopped')).toBe(true);
+    expect(r.closes).toEqual([]);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    expect(r.sent.length).toBeGreaterThanOrEqual(1); // the lost turn is not sent, a later one is
+  });
+});
+
+describe('the voice stream: another chat holds the one transcriber', () => {
+  test('a turn that waited out the lease is lost alone: the stream stays open and the next turn is served', async () => {
+    let waits = 1;
+    const live = streamingEngine();
+    const r = await rig({
+      engine: {
+        openTurn: async () => {
+          if (waits-- > 0) throw new TurnUnavailable('Another voice chat is still being turned into words.');
+          return await live.engine.openTurn();
+        },
+      },
+    });
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    expect(r.snapshots().some(item => item.last?.code === 'engine_behind')).toBe(true);
+    expect(r.closes).toEqual([]);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    expect(r.sent.length).toBeGreaterThanOrEqual(1);
   });
 });
