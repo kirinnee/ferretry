@@ -610,6 +610,14 @@ A ferret started on a login launches with that login's environment, and an agent
     that login.
 - **A `${secret:NAME}` in a Claude settings item, MCP config or instruction** reaches its file in the agent home as that literal reference,
   which nothing resolves (the Vault resolves a reference only into a child's environment): a reference is a name, not a value.
+  **One harness differs — Kiro. GAP.** Its harness expands `${VARIABLE}` itself, so a stdio MCP server's `${secret:NAME}` `env` value is
+  resolved into the Kiro child's environment as `FY_MCPENV_<hash>_<KEY>` and `settings/mcp.json` holds only that `${FY_MCPENV_…}`
+  name. The value is therefore in Kiro's process environment, and an agent's shell tools inherit it: `printenv` shows it. It is the same
+  class as the MCP access token in [mcp-oauth.md](mcp-oauth.md) and a profile's `store: environment` credential. The same holds for
+  a Kiro API-key login's own `KIRO_API_KEY`: Ferretry puts it in Kiro's child environment and nowhere else (no file, log, transcript
+  or sentence of Ferretry's), but Kiro has no documented way to keep it from the tools it starts, so treat an agent on a Kiro login
+  as holding that key. Kiro's own logs under the ferret's `xdg-runtime/kiro-log` and `xdg-state` are written by Kiro: Ferretry could not
+  check them against a real key (no sign-in is made in tests), so whether Kiro writes an expanded value or the key there is unproven.
 
 ### The stored-login rule is a declared heuristic
 

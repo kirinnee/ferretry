@@ -29,6 +29,7 @@
   "DEEPSEEK_API_KEY",
   "KIMI_*",
   "KIMI_API_KEY",
+  "KIRO_API_KEY",
   "LITELLM_*",
   "MINIMAX_*",
   "MINIMAX_API_KEY",

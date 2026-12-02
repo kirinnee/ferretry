@@ -22,6 +22,7 @@ import bedrockMantle from '../../data/models/bedrock-mantle.yaml' with { type: '
 import deepseek from '../../data/models/deepseek.yaml' with { type: 'text' };
 import gateway from '../../data/models/gateway.yaml' with { type: 'text' };
 import githubCopilot from '../../data/models/github-copilot.yaml' with { type: 'text' };
+import kiro from '../../data/models/kiro.yaml' with { type: 'text' };
 import googleGemini from '../../data/models/google-gemini.yaml' with { type: 'text' };
 import googleVertex from '../../data/models/google-vertex.yaml' with { type: 'text' };
 import kimi from '../../data/models/kimi.yaml' with { type: 'text' };
@@ -65,6 +66,7 @@ export const BUILT_IN_MODEL_CATALOG_TEXTS: Readonly<Record<string, string>> = Ob
   'mistral-codex': mistralCodex,
   'google-gemini': googleGemini,
   'github-copilot': githubCopilot,
+  kiro,
   xai,
   mistral,
 });

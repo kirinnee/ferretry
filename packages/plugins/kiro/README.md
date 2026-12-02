@@ -1,7 +1,7 @@
-# Kiro CLI (`kiro-cli`) harness — PR 1 of 2
+# Kiro CLI (`kiro-cli`) harness
 
 AWS's Kiro CLI as an agent target on the harness kit (tmux pane, Conversation types into it), shaped like Copilot and
-Antigravity. PR 2 adds the `KIRO_API_KEY` login (picker tile, create-runtime end to end).
+Antigravity. A ferret signs in with a Kiro API key login (preset `kiro-api-key`: `KIRO_API_KEY`), the one sign-in Ferretry drives.
 
 Measured against `kiro-cli 3.8.1` in a private sandbox with no sign-in, and read from kiro.dev docs. _Measured_ = run here;
 _documented_ = vendor docs; _unproven_ = waits for a signed-in run.
@@ -25,12 +25,12 @@ _documented_ = vendor docs; _unproven_ = waits for a signed-in run.
 ## Not done on purpose
 
 - **Hooks** (`<home>/hooks/*.json`): the kit has no hook part and the owner's rule is no hooks.
-- **KIRO_API_KEY login**: PR 2. Until then `accepts` is empty and a ferret on Kiro shows "not signed in".
+- **Kiro's own browser or device login**: it opens a loopback OAuth listener, so Ferretry never drives it; a start without a Kiro API-key login is refused in one plain sentence (`start.decide`) rather than started to print "Not logged in".
 
 ## Known gaps
 
 1. **The signed-in TUI is uncaptured.** Only the signed-out screens are read; every other screen is unreadable, so Conversation
-   sends no keys until a real capture lands with the API-key sign-in (PR 2).
+   sends no keys until a real signed-in capture lands (a real key is never used in tests).
 2. **Conversations do not continue across a relaunch.** A new chat has no session-id flag, `--list-sessions` needs a sign-in
    (_measured_: "Not logged in"), and its JSON shape is unseen, so a start records none and a relaunch starts a new conversation.
    A recorded id still resumes with `--resume-id`.
@@ -40,3 +40,9 @@ _documented_ = vendor docs; _unproven_ = waits for a signed-in run.
    "not found"; point `binary` at your own install.
 6. **Settings values** (`cli.json`) are plain booleans by key name; whether the TUI honours each is unproven.
 7. **Browser sign-in does not carry:** the per-ferret `XDG_DATA_HOME` is private, so a login made in the owner's own terminal is not seen.
+8. **The key reaches Kiro's tools, and Kiro's own logs are unchecked.** `KIRO_API_KEY` is put in the Kiro child's environment from the
+   Vault (use, never read) and written nowhere by Ferretry — a canary test greps the transcript, logs, errors and every file written
+   into the Kiro home, with the fake `kiro-cli` only. Kiro has no documented child-environment filter (Copilot has
+   `--secret-env-vars`), so its shell tools can `printenv` it, as they can a stdio MCP server's `${secret:}` value (`FY_MCPENV_*`):
+   see `docs/secrets.md`. Whether the real Kiro writes the key or an expanded value into its own `xdg-runtime/kiro-log` or
+   `xdg-state` files is unproven (no real sign-in is ever made here) and cannot be scrubbed from outside.

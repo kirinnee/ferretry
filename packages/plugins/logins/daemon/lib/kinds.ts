@@ -21,7 +21,7 @@ import type { LOGIN_KINDS, LoginFile, LoginView } from '../../contract/index.ts'
 import type { HarnessLoginFlow } from '../../contract/index.ts';
 import type { LaunchStore } from './credentials/credentials-service.ts';
 import { byHarness, harnessKey, supportedKindOfKey, unsupportedHarnessSentence } from './shared/harness.ts';
-import { credentialHarnessKeys } from './shared/halves.ts';
+import { credentialHarnessKeys, SPENDER_TOOLS } from './shared/halves.ts';
 import { looksLikeRawSecret } from '../../contract/secret-shape.ts';
 
 type KindKey = (typeof LOGIN_KINDS)[number];
@@ -83,10 +83,13 @@ const FIELDS: Readonly<Record<KindKey, readonly LoginField[]>> = {
 const HARNESSES: Readonly<Record<KindKey, readonly HarnessKey[]>> = {
   anthropic: [harnessKey('claude')],
   openai: [harnessKey('codex')],
-  'api-key': [harnessKey('claude'), harnessKey('codex'), 'opencode', 'copilot'],
+  'api-key': [harnessKey('claude'), harnessKey('codex'), 'opencode', ...SPENDER_TOOLS],
   proxy: [harnessKey('claude'), harnessKey('codex'), 'opencode'],
   endpoint: [harnessKey('claude'), harnessKey('codex'), 'opencode'],
 };
+
+/** The registered tools beyond Claude Code and Codex that spend an API-key login. */
+const OTHER_TOOLS: readonly string[] = ['opencode', ...SPENDER_TOOLS];
 
 const POLL_MS = 250;
 const POLLS = 20;
@@ -245,7 +248,7 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
     async env(login, harness) {
       const file = known(login, key);
       const kind = supportedKindOfKey(file.harness);
-      if (harness !== 'opencode' && harness !== 'copilot' && supportedKindOfKey(harness) === undefined)
+      if (!OTHER_TOOLS.includes(harness) && supportedKindOfKey(harness) === undefined)
         throw new Error(unsupportedHarnessSentence(harness));
       if (harness === 'opencode' && key === 'anthropic')
         throw new Error('OpenCode refuses an Anthropic subscription; choose an API key or endpoint login');
@@ -253,10 +256,9 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
         throw new Error('OpenCode accepts API-key and endpoint logins only');
       if (kind === undefined || !credentialHarnessKeys({ ...file, harness: kind }).includes(harness))
         throw new Error(`Login ${login} cannot be spent by ${harness}`);
-      const half =
-        harness === 'opencode' || harness === 'copilot'
-          ? { env: { ...file.claude?.env, ...file.codex?.env } }
-          : byHarness(harness, { claude: () => file.claude, codex: () => file.codex });
+      const half = OTHER_TOOLS.includes(harness)
+        ? { env: { ...file.claude?.env, ...file.codex?.env } }
+        : byHarness(harness, { claude: () => file.claude, codex: () => file.codex });
       const merged = { ...(file.env ?? {}), ...(half?.env ?? {}) };
       const out: Record<string, string> = {};
       for (const [name, value] of Object.entries(merged)) {

@@ -1,0 +1,203 @@
+import { expect, test } from 'bun:test';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ChildEnvironmentPort, definePort } from '@ferretry/kernel/contract';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { testHost, fixedClock } from '@ferretry/kernel/testing';
+import {
+  Harnesses,
+  Logins,
+  StartDecide,
+  type LoginKind,
+  type Harness,
+  type RunSpec,
+  type StartDecideInput,
+} from '../../../ferrets/contract/index.ts';
+import { FakeRunner, sampleLaunchSpec } from '../../../ferrets/contract/testing/index.ts';
+import { daemonImplementations } from '../../src/generated/plugins.ts';
+import { VaultPort } from '../../../vault/contract/index.ts';
+import { FakeAsks } from '../../../asks/contract/testing/index.ts';
+import { FakeGate } from '../../../gate/contract/testing/index.ts';
+import { LoginsPort } from '../../../../plugins/logins/contract/index.ts';
+
+// Cross-package halves are loaded by the production registry, as in the Copilot launch SIT.
+const dependencies = ['vault', 'logins', 'kiro'].map(id => {
+  const half = daemonImplementations.find(implementation => implementation.manifest.id === id);
+  if (half === undefined) throw new Error(`No registered ${id} daemon`);
+  return half;
+});
+
+/** The one value the fake `kiro-cli` accepts as signed in: synthetic, never a real key, and no real call is ever made. */
+const CANARY = 'kiro-SYNTHETIC-vault-canary-0001';
+const FAKE = join(import.meta.dir, '../../../../plugins/kiro/tests/sit/bin/kiro-cli');
+const Probe = definePort<{
+  harness(): Harness;
+  kind(): LoginKind;
+  decide(input: StartDecideInput): Promise<{ allow: boolean; reason?: string }>;
+}>('kiro-sit-probe');
+const owner = implementDaemon(
+  definePlugin({
+    id: 'ferrets',
+    title: 'Harness test owner',
+    version: '5.0.0',
+    api: 5,
+    core: true,
+    kinds: [],
+    provides: { probe: Probe },
+    hooks: { offers: [{ hook: Harnesses }, { hook: StartDecide }, { hook: Logins }] },
+  }),
+  {
+    build: ctx => ({
+      provides: {
+        probe: {
+          harness: () => ctx.hooks.providers(Harnesses).get('kiro') as Harness,
+          kind: () => ctx.hooks.providers(Logins).get('api-key') as LoginKind,
+          decide: input => ctx.hooks.decide(StartDecide, input),
+        },
+      },
+    }),
+  },
+);
+
+/** Only the runner opens the real Vault's single-use handle, immediately before exec, as the kernel does. */
+async function execute(
+  run: RunSpec,
+  virtualHome: string,
+  realHome: string,
+  host: Awaited<ReturnType<typeof testHost>>,
+) {
+  // The test host's homes are virtual; the fake runs for real, so the same command is pointed at a private temp folder.
+  for (const folder of ['home', 'tmp']) await mkdir(join(realHome, folder), { recursive: true });
+  const [program, ...args] = run.command.map(part => part.replaceAll(virtualHome, realHome));
+  const env = host.provided(ChildEnvironmentPort).open(run.env);
+  if (env === undefined) throw new Error('Vault handle absent or spent');
+  const child = Bun.spawn([program as string, ...args], {
+    cwd: realHome,
+    env: { PATH: process.env.PATH ?? '', KIRO_DATA_DIR: '/host/leak', ...env },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  return { code, stdout, stderr };
+}
+
+/** Every file under `folder` (database bytes included) that holds the value; the folder is this test's own synthetic home. */
+async function filesHolding(folder: string, value: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    const path = join(folder, entry.name);
+    if (entry.isDirectory()) found.push(...(await filesHolding(path, value)));
+    else if ((await readFile(path)).includes(Buffer.from(value))) found.push(path);
+  }
+  return found;
+}
+
+test('real Logins and Vault hand the Kiro API key to the fake CLI only: no transcript, log, error or file Ferretry writes holds it', async () => {
+  const real = await mkdtemp(join(tmpdir(), 'kiro-sit-'));
+  const control = await mkdtemp(join(tmpdir(), 'kiro-sit-control-'));
+  const host = await testHost({
+    plugins: [owner, ...dependencies],
+    fakes: { gate: new FakeGate(), asks: new FakeAsks() },
+    clock: fixedClock('2026-12-02T09:00:00Z'),
+    config: {
+      'harness-kiro.yaml': { binary: FAKE },
+      logins: {
+        key: {
+          harness: 'codex',
+          store: 'environment',
+          preset: 'kiro-api-key',
+          env: { KIRO_API_KEY: '${secret:KIRO_API_KEY}' },
+        },
+      },
+    },
+    spawn: (program, args) => {
+      const out = Bun.spawnSync([program, ...args], { env: { PATH: process.env.PATH ?? '', HOME: real } });
+      return { exitCode: out.exitCode, signal: null, stdout: out.stdout.toString(), stderr: out.stderr.toString() };
+    },
+  });
+  try {
+    const probe = host.provided(Probe);
+    const harness = probe.harness();
+    const vault = host.provided(VaultPort);
+    const logins = host.provided(LoginsPort);
+    // The scan itself is proven first: a planted canary is found, so an empty result below means something.
+    await writeFile(join(control, 'planted'), `x${CANARY}y`);
+    expect(await filesHolding(control, CANARY)).toEqual([join(control, 'planted')]);
+
+    await vault.put('KIRO_API_KEY' as never, CANARY);
+    // The login is a Kiro login: Kiro alone spends it, and the picker's login view says so.
+    expect((await logins.get('key' as never))?.harnesses).toEqual(['kiro']);
+    expect(await logins.launchRefusal('key', 'kiro')).toBeUndefined();
+    const loginEnv = await probe.kind().env('key', 'kiro');
+    expect(loginEnv).toEqual({ KIRO_API_KEY: '${secret:KIRO_API_KEY}' });
+    const request = {
+      ferret: 'f1',
+      name: 'Fern',
+      role: 'lead',
+      harness: 'kiro',
+      folder: '/work',
+      by: 'owner',
+    } as const;
+    const refusal = await probe.decide(request as never);
+    expect(refusal.allow).toBe(false);
+    expect(await probe.decide({ ...request, login: 'key' } as never)).toEqual({ allow: true });
+
+    const environment = async () => {
+      const resolved = await vault.childEnvironment(sampleLaunchSpec().ferret, loginEnv);
+      if (!resolved.ok) throw new Error('the synthetic key was not resolved');
+      expect(JSON.stringify(resolved.value)).not.toContain(CANARY);
+      return resolved.value;
+    };
+    const { login: _login, ...unsigned } = sampleLaunchSpec('kiro');
+    const spec = { ...unsigned, login: 'key', home: await harness.homeFor(sampleLaunchSpec().ferret), model: 'auto' };
+    expect(await harness.discover()).toMatchObject({ found: true, binary: FAKE, version: '3.8.1' });
+    const runner = new FakeRunner();
+    let run: RunSpec | undefined;
+    const start = runner.start.bind(runner);
+    runner.start = async given => {
+      run = given;
+      return start(given);
+    };
+    const started = await harness.start(spec, runner, await environment());
+    if (!started.ok || run === undefined) throw new Error('start was refused');
+    expect(JSON.stringify(run.command)).not.toContain(CANARY);
+    const signedIn = await execute(run, spec.home, real, host);
+    expect({ code: signedIn.code, stderr: signedIn.stderr }).toEqual({ code: 0, stderr: '' });
+    expect(signedIn.stdout.trim()).toBe('trust_workspace=no trust_all=yes model=auto effort= resume=');
+
+    // Everything Ferretry wrote for this ferret, read back from its virtual home, and every file the fake wrote in the real one.
+    const written = ['steering/AGENTS.md', 'settings/mcp.json', 'settings/cli.json']
+      .map(file => host.rootText('agent-homes', `${spec.ferret}/${file}`) ?? '')
+      .join('\n');
+    expect(written).not.toContain(CANARY);
+    expect(await filesHolding(real, CANARY)).toEqual([]);
+    // Ferretry's logs, its transcript and usage reads, every sentence it said about the start, and the daemon's own state.
+    const said = JSON.stringify([
+      host.logs,
+      host.configChanges,
+      await harness.transcript.read(spec.ferret),
+      await harness.usage.turns(spec.ferret),
+      refusal,
+      signedIn.stderr,
+      harness.startFailure?.('You are not logged in. Login now?'),
+    ]);
+    expect(said).not.toContain(CANARY);
+
+    // A key that is not in the Vault stops the start before anything runs, naming the secret by NAME only.
+    await vault.remove('KIRO_API_KEY' as never);
+    const missing = await vault.childEnvironment(spec.ferret, loginEnv);
+    expect(missing).toEqual({ ok: false, error: { unknown: ['KIRO_API_KEY'] } });
+    expect(JSON.stringify(missing)).not.toContain(CANARY);
+    // The handle was single-use: the same launch cannot open the key a second time.
+    await expect(execute(run, spec.home, real, host)).rejects.toThrow('Vault handle absent or spent');
+  } finally {
+    await host.stop();
+    await rm(real, { recursive: true, force: true });
+    await rm(control, { recursive: true, force: true });
+  }
+});

@@ -25,6 +25,7 @@ import {
 } from '../../../daemon/lib/catalog/schema.ts';
 import { builtInPresets } from '../../../daemon/lib/presets/catalog.ts';
 import { presetHarnesses } from '../../../daemon/lib/presets/schema.ts';
+import { variableSpender } from '../../../daemon/lib/shared/halves.ts';
 
 const CATALOGS = builtInModelCatalogs();
 const PRESETS = builtInPresets();
@@ -71,9 +72,10 @@ describe('the built-in model catalogs', () => {
 
       // Assert — a catalog, and a half of it for every CLI the preset drives
       should(catalog).not.be.undefined();
-      // The Copilot token preset is stored under a stored harness word Logins already has, but it drives Copilot: its half is `copilot`.
+      // The Copilot token and Kiro key presets are stored under a harness word Logins already has, but each drives its own tool: its half is that tool's..
+      const spender = variableSpender(Object.keys(preset?.env ?? {}));
       const halves: readonly string[] =
-        preset?.catalog === 'github-copilot' ? ['copilot'] : presetHarnesses(preset as NonNullable<typeof preset>);
+        spender === undefined ? presetHarnesses(preset as NonNullable<typeof preset>) : [spender];
       for (const harness of halves) {
         const half = (catalog as unknown as Record<string, CatalogHalf | undefined>)[harness] as CatalogHalf;
         should(half).not.be.undefined();

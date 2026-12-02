@@ -128,8 +128,8 @@ export function kiroHarness(
     screenReader: kiroScreen,
     facts: KIRO_FACTS,
     stagesRelaunch: true,
-    // The API-key sign-in is the next PR; until then no login kind is accepted and a ferret shows "not signed in" plainly.
-    accepts: [],
+    // A Kiro API key is the one sign-in a ferret gets (a Kiro API-key login); Kiro's own browser sign-in is never driven.
+    accepts: ['api-key'],
     runtime: {
       get binary() {
         return config().binary ?? 'kiro-cli';

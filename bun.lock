@@ -542,6 +542,7 @@
       "dependencies": {
         "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-logins": "workspace:*",
         "@ferretry/std": "workspace:*",
         "zod": "4.4.3",
       },

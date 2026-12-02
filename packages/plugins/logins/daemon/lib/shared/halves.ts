@@ -69,21 +69,34 @@ export const credentialHarnesses = (credential: HalvedCredential): readonly Harn
   return ORDER.filter(harness => halves[harness] !== undefined);
 };
 
-/** GitHub Copilot's one token variable: a login that carries it is a Copilot login and drives Copilot alone. */
-const COPILOT_TOKEN = 'COPILOT_GITHUB_TOKEN';
+/**
+ * The variables that only ONE registered tool, beyond Claude Code and Codex, spends: a login that carries one is that tool's
+ * login and drives it alone (GitHub Copilot's token, Kiro's API key).
+ */
+const SPENDERS: ReadonlyMap<string, string> = new Map([
+  ['COPILOT_GITHUB_TOKEN', 'copilot'],
+  ['KIRO_API_KEY', 'kiro'],
+]);
+
+/** Those tools' keys: the registered tools beyond Claude Code and Codex that a login names by its variable. */
+export const SPENDER_TOOLS: readonly string[] = [...SPENDERS.values()];
 
 /** The one registered tool, beyond Claude Code and Codex, that spends a login setting any of these variables; absent when none. */
 export const variableSpender = (names: Iterable<string>): string | undefined =>
-  [...names].includes(COPILOT_TOKEN) ? 'copilot' : undefined;
+  [...names].map(name => SPENDERS.get(name)).find(tool => tool !== undefined);
 
-/** Registered harnesses that can spend this login; OpenCode accepts environment logins only, Copilot its token login only. */
-export const credentialHarnessKeys = (credential: HalvedCredential): readonly string[] =>
-  credential.store === 'environment' &&
-  [credential.env, credential.claude?.env, credential.codex?.env].some(
-    env => env !== undefined && variableSpender(Object.keys(env)) !== undefined,
-  )
-    ? ['copilot']
+/** Registered harnesses that can spend this login; OpenCode accepts environment logins only, Copilot and Kiro their own key login only. */
+export const credentialHarnessKeys = (credential: HalvedCredential): readonly string[] => {
+  const spender =
+    credential.store === 'environment'
+      ? [credential.env, credential.claude?.env, credential.codex?.env]
+          .map(env => (env === undefined ? undefined : variableSpender(Object.keys(env))))
+          .find(tool => tool !== undefined)
+      : undefined;
+  return spender !== undefined
+    ? [spender]
     : [...credentialHarnesses(credential).map(harnessKey), ...(credential.store === 'environment' ? ['opencode'] : [])];
+};
 
 /** What `harness` is given by the login, or `undefined` when the login does not drive it. */
 export const credentialHalf = (credential: HalvedCredential, harness: HarnessKind): CredentialHalf | undefined =>

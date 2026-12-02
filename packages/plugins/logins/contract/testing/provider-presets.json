@@ -1392,6 +1392,57 @@
         "variables": ["COPILOT_GITHUB_TOKEN"],
         "keyPrefixes": ["github_pat_"]
       }
+    },
+    {
+      "id": "kiro-api-key",
+      "label": "Kiro API key",
+      "harness": "codex",
+      "summary": "The Kiro CLI signed in with a Kiro API key, on the models your Kiro plan includes.",
+      "group": "popular",
+      "docs": "https://kiro.dev/docs/getting-started/authentication/",
+      "origin": "built-in",
+      "variables": [
+        {
+          "name": "KIRO_API_KEY",
+          "kind": "secret",
+          "secret": "KIRO_API_KEY",
+          "required": true,
+          "allowEmpty": false,
+          "description": "the Kiro API key, handed to the Kiro CLI as KIRO_API_KEY",
+          "harnesses": ["kiro"]
+        }
+      ],
+      "models": [],
+      "test": {
+        "available": false,
+        "reason": "Kiro has no read-only call Ferretry can use to check a key without a sign-in, so the key is tried when a ferret starts."
+      },
+      "quota": {
+        "source": "none",
+        "note": "Kiro bills against your plan's credits; this build shows no remaining allowance."
+      },
+      "unverified": [
+        "Which Kiro plans can create an API key, and which models a key can use, depends on the plan; Ferretry could not check a real key.",
+        "Kiro tries its own browser sign-in first and the key second; Ferretry never drives the browser sign-in."
+      ],
+      "verified": "2026-12-02",
+      "offered": {
+        "available": true
+      },
+      "halves": [
+        {
+          "harness": "kiro",
+          "offered": {
+            "available": true
+          },
+          "models": []
+        }
+      ],
+      "detect": {
+        "hosts": [],
+        "variables": ["KIRO_API_KEY"],
+        "keyPrefixes": []
+      }
     }
   ]
 }

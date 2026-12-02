@@ -403,7 +403,7 @@ export function suggestedModels(
   const listed = provider === undefined ? undefined : suggestions?.providers[provider];
   if (provider === undefined || listed === undefined) return [];
   const known = new Set(
-    [catalog.claude, catalog.codex, catalog.gemini, catalog.copilot, catalog.opencode].flatMap(half =>
+    [catalog.claude, catalog.codex, catalog.gemini, catalog.copilot, catalog.opencode, catalog.kiro].flatMap(half =>
       (half?.models ?? []).map(model => model.id),
     ),
   );
