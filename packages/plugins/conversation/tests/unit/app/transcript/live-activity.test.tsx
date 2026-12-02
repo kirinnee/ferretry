@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { FerretLiveActivity } from '@ferretry/core-ferrets/contract';
-import { LiveActivityLine, type PaneFrameReader, usePaneActivity } from '../../../../app/transcript/live-activity.tsx';
+import {
+  InterruptedLine,
+  LiveActivityLine,
+  type PaneFrameReader,
+  usePaneActivity,
+} from '../../../../app/transcript/live-activity.tsx';
 import { type PaneReading, UNREAD_PANE } from '../../../../app/transcript/session-activity.ts';
 import { ensureDom as installDom } from '@ferretry/app/testing';
 
@@ -254,6 +259,32 @@ describe('LiveActivityLine with the turn’s own clock', () => {
   test('carries the spinner mark, hidden from assistive technology', () => {
     const view = render(<LiveActivityLine activity={null} />);
     expect(view.root.findByProps({ 'data-spinner': '' }).props['aria-hidden']).toBe('true');
+    run(() => view.unmount());
+  });
+});
+
+describe('InterruptedLine (D1 review r2, finding 3)', () => {
+  const CUT = 'the daemon restarted while this turn was running; it was not finished';
+  const frame = (overrides: Partial<FerretLiveActivity> = {}): FerretLiveActivity => ({
+    sessionId: 's1',
+    at: '2026-10-18T07:00:05.000Z',
+    ...overrides,
+  });
+
+  test("draws the runner's sentence for a stopped ferret, with no clock, counts or spinner", () => {
+    const view = render(<InterruptedLine live={frame({ verb: CUT, interrupted: true })} />);
+    const status = view.root.findByProps({ role: 'status' });
+    expect(status.props['data-activity-interrupted']).toBe('');
+    expect(textOf(view.toJSON())).toBe(CUT);
+    expect(view.root.findAllByProps({ 'data-live-elapsed': '0' })).toHaveLength(0);
+    run(() => view.unmount());
+  });
+
+  test('draws nothing for an ordinary frame, even one with a verb, or for none', () => {
+    const view = render(<InterruptedLine live={frame({ verb: 'Pontificating…' })} />);
+    expect(view.toJSON()).toBeNull();
+    run(() => view.update(<InterruptedLine live={null} />));
+    expect(view.toJSON()).toBeNull();
     run(() => view.unmount());
   });
 });

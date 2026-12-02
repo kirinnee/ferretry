@@ -40,7 +40,7 @@ export interface LiveEventsDeps {
   readonly readState: (id: SessionId) => Promise<unknown>;
   /** The registry's record of a ferret: which runner and handle its pane is, and whether it still runs. */
   readonly record: (ferret: FerretId) => FerretRecord | undefined;
-  readonly runner: () => Runner | undefined;
+  readonly runner: (ferret: FerretId) => Runner | undefined;
   readonly transcript: HarnessTranscript;
   readonly clock: ClockPort;
   /** Runs `tick` every `intervalMs` until the answer is called (`kernel.clock.every`). */
@@ -93,6 +93,39 @@ class MaskedLiveActivity implements LiveActivitySource {
 }
 
 /**
+ * A ferret whose last turn a daemon restart cut off says so in its readout: the runner's own sentence is the frame's one text,
+ * so the turn that was not finished is never silently lost. The proof is durable: a ferret stopped by it has the cause's
+ * `explained`, and one that was resumed since (the resume clears the cause) has the runner's own record, read again
+ * (`Runner.interrupted`) until its next prompt. A ferret with a turn working, or any other ferret, is the inner source's, unchanged.
+ */
+class InterruptedLive implements LiveActivitySource {
+  constructor(
+    private readonly inner: LiveActivitySource,
+    private readonly record: LiveEventsDeps['record'],
+    private readonly runner: LiveEventsDeps['runner'],
+    private readonly clock: ClockPort,
+  ) {}
+
+  async sample(sessionId: string, signal: AbortSignal): Promise<SessionLiveActivity | undefined> {
+    const sample = await this.inner.sample(sessionId, signal);
+    if (sample?.turnStartedAt !== undefined) return sample;
+    const id = sessionId as unknown as FerretId;
+    const held = this.record(id);
+    const cause = held?.state === 'stopped' ? held.cause : undefined;
+    const said =
+      cause?.kind === 'terminal_gone' && cause.explained !== undefined
+        ? cause.explained
+        : held === undefined
+          ? undefined
+          : await this.runner(id)
+              ?.interrupted?.(id)
+              .catch(() => undefined);
+    if (said === undefined) return sample;
+    return { ...(sample ?? { sessionId, at: this.clock.now() }), verb: said.slice(0, VERB_MAX), interrupted: true };
+  }
+}
+
+/**
  * The history the readout reads, bound to whoever provides it AT THE TIME OF THE ASK: no provider is an empty history
  * (the readout then says `typical`) and a finished compaction is not kept.
  */
@@ -106,7 +139,7 @@ const paneOf = async (deps: LiveEventsDeps, id: SessionId): Promise<PaneState | 
   const record = deps.record(id as unknown as FerretId);
   if (record === undefined || record.state === 'stopped' || record.handle === undefined) return undefined;
   const look = await deps
-    .runner()
+    .runner(record.id)
     ?.look?.(record.handle as RunnerHandle, record.id)
     .catch(() => undefined);
   if (look?.status === undefined) return undefined;
@@ -130,7 +163,7 @@ export function buildLiveEvents(deps: LiveEventsDeps): {
     hookHistory(deps.history),
   );
   return {
-    live: new MaskedLiveActivity(live, deps.redaction),
+    live: new MaskedLiveActivity(new InterruptedLive(live, deps.record, deps.runner, deps.clock), deps.redaction),
     transcript: new FileTranscriptChanges({
       file: async sessionId => await deps.transcript.reads.transcriptFile(sessionId as SessionId),
       stat: deps.transcript.reads.transcriptStat,

@@ -12,6 +12,8 @@ import type {
   RunnerDelivery,
   RunnerHeldAt,
   RunnerPaneObservation,
+  RunnerRequestAnswer,
+  RunnerRequestOutcome,
   BoundTranscriptReader,
   HarnessTranscriptBytes,
 } from '../kinds.ts';
@@ -197,6 +199,16 @@ export interface FerretHarness {
    * `capture` answers `no_pane` / `plugin_unavailable` as `observe` does; `key` and `paste` answer as `deliver` does.
    */
   readonly form?: HarnessForm;
+  /**
+   * Additive (ACP): answers the permission request the ferret's runner holds (its `RunnerLook.request`, digest
+   * `requestId`) with a person's choice: the runner's `answerRequest`, no key pressed. `unsupported` when the ferret's
+   * runner holds no requests of its own (its prompts are pane prompts: use {@link form}); `no_pane` when the ferret has
+   * no live agent. Like `deliver`, it needs no second act: the runner answers its own protocol.
+   */
+  answerRequest?(
+    requestId: string,
+    answer: RunnerRequestAnswer,
+  ): Promise<Result<RunnerRequestOutcome | 'unsupported', HarnessRefusal>>;
   readonly transcript: BoundTranscriptReader;
   /**
    * Additive (G162): the seam's own ferret's transcript as raw bytes ({@link HarnessTranscriptBytes}), UNMASKED, for

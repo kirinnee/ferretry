@@ -49,7 +49,7 @@ function endedWhy(view: FerretSummary): string | undefined {
     case 'tmux_crashed':
       return 'its terminal server crashed';
     case 'terminal_gone':
-      return 'its terminal ended and how it ended was not recorded';
+      return cause.explained ?? 'its terminal ended and how it ended was not recorded';
     case 'signal':
       return `the agent was killed by signal ${cause.signal}`;
     case 'agent_crashed':

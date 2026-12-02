@@ -9,7 +9,6 @@ import {
   harnessKeyOfRecorded,
   RUNTIME_START_DEADLINE_MS,
   RUNTIME_START_KEY,
-  Runners,
   RuntimeStart,
 } from '../../contract/index.ts';
 import { FerretMonitorSend } from '../adapters/session/monitor/index.ts';
@@ -30,15 +29,22 @@ import type { FeatureContribution, FerretsContext, FerretsFeature } from './type
 const JOB_BACKSTOP_EVERY_MS = 15_000;
 
 function register(f: FerretsContext): FeatureContribution | undefined {
-  const { daemon: ctx, kernel, hooks, registry, service, sessionStore, storeLoaded, pathFerret, mayAct, late } = f;
+  const {
+    daemon: ctx,
+    kernel,
+    hooks,
+    registry,
+    service,
+    sessionStore,
+    storeLoaded,
+    pathFerret,
+    mayAct,
+    late,
+    runnerOf,
+  } = f;
   // THE FERRET'S PANE, through its own runner by the registry's handle (c58-37): never a tmux session name. Both answers are
   // three-valued: a ferret with no handle has no pane (proved gone), a runner that cannot identify or read one is a blind
   // spot the gate refuses on.
-  const runnerOf = (ferret: FerretId) => {
-    const key = registry.get(ferret)?.runner;
-    const found = key === undefined ? 'unavailable' : hooks.provider(Runners, key);
-    return found === 'unavailable' ? undefined : found;
-  };
   const identify = async (id: SessionId) => {
     const record = registry.get(id as unknown as FerretId);
     if (record?.handle === undefined) return 'gone' as const;

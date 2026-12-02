@@ -7,5 +7,5 @@ export const Runners = defineHook('runners', {
   mode: 'provide',
   key: RunnerKeySchema,
   value: z.custom<Runner>(),
-  takers: ['terminals'],
+  takers: ['terminals', 'acp'],
 });
