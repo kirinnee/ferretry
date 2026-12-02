@@ -1,5 +1,5 @@
 import { milliseconds } from '@ferretry/std';
-import { QUESTION_OPEN_KEY, QuestionOpen, Runners } from '../../contract/index.ts';
+import { QUESTION_OPEN_KEY, QuestionOpen } from '../../contract/index.ts';
 import { sharedBootPass } from '../lib/session/auto-resume/boot-gate.ts';
 import { buildTurnWatch } from '../modules/turn-watch.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
@@ -8,7 +8,7 @@ import type { FeatureContribution, FerretsContext, FerretsFeature } from './type
 export const TURN_WATCH_JOB = 'ferrets.turn-watch';
 
 function register(f: FerretsContext): FeatureContribution | undefined {
-  const { kernel, hooks, registry, service, sessionStore, log, ready, storeLoaded, transcripts, late } = f;
+  const { kernel, hooks, registry, service, sessionStore, log, ready, storeLoaded, transcripts, late, runnerOf } = f;
   const { followStatus, removeEnvironment } = f;
   // The turn watch (U4, RULING #44): the session observer's turn part on the main thread, every live ferret's pane looked
   // at through `Runner.look` at today's 2 s tick (a quiet pane backing off to 10 s), one pane per turn of the loop.
@@ -27,10 +27,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         const held = registry.get(ferret.id);
         return held === undefined ? [] : [held];
       }),
-    runner: () => {
-      const found = hooks.provider(Runners, 'tmux');
-      return found === 'unavailable' ? undefined : found;
-    },
+    runner: runnerOf,
     turnObserved: async (ferret, turn) => await service.turnObserved(ferret, turn),
     settleGone: async (ferret, handle, exited, stillGone) =>
       await service.settleGone(ferret, handle, exited, stillGone),

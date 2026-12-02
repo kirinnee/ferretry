@@ -30,6 +30,13 @@ describe('a stopped ferret says why it ended', () => {
     );
   });
 
+  test("status: a turn a daemon restart cut off says so, in the runner's own sentence", () => {
+    const explained = 'the daemon restarted while this turn was running; it was not finished';
+    expect(renderFerret(sessionView({ state: 'stopped', cause: { kind: 'terminal_gone', explained } })).at(-1)).toBe(
+      `  ended: ${explained}`,
+    );
+  });
+
   test('status: a stop, a finish, a live ferret and a launch that never ran add nothing', () => {
     for (const view of [
       sessionView({ state: 'stopped', cause: { kind: 'stopped' } }),

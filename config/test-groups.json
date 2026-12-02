@@ -53,6 +53,7 @@
         "packages/app/tests/integration/p",
         "packages/app/tests/integration/r",
         "packages/app/tests/integration/z",
+        "packages/plugins/acp/",
         "packages/plugins/board/",
         "packages/plugins/conversation/",
         "packages/plugins/skills/"

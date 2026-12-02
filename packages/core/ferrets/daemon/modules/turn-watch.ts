@@ -58,7 +58,7 @@ export interface TurnWatchDeps {
   readonly record: (ferret: FerretId) => FerretRecord | undefined;
   /** Every ferret the registry holds, with the runner handle the list view leaves out: what the gone sweep walks. */
   readonly live?: () => readonly FerretRecord[];
-  readonly runner: () => Runner | undefined;
+  readonly runner: (ferret: FerretId) => Runner | undefined;
   /** The ferret's registry state follows a recorded turn (`FerretsService.turnObserved`). */
   readonly turnObserved: (ferret: FerretId, turn: SessionTurnState) => Promise<void>;
   /**
@@ -70,7 +70,7 @@ export interface TurnWatchDeps {
   readonly settleGone?: (
     ferret: FerretId,
     handle: string | undefined,
-    exited: { readonly from: string; readonly reason: string },
+    exited: { readonly from: string; readonly reason: string; readonly explained?: string },
     stillGone: () => Promise<boolean>,
   ) => Promise<boolean>;
   /**
@@ -221,7 +221,7 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
     const record = ferretOf(id);
     if (record === undefined || record.state === 'stopped' || record.handle === undefined) return undefined;
     const look = await deps
-      .runner()
+      .runner(record.id)
       ?.look?.(record.handle as RunnerHandle, record.id)
       .catch(() => undefined);
     if (look === undefined) noticeGone(record);
@@ -244,9 +244,13 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
     );
     return document.success && OUTCOME_STATUSES.has(document.data.status);
   };
+  const interrupted = async (runner: Runner, ferret: FerretId, from: string) => {
+    const cut = await runner.interruption?.(ferret).catch(() => undefined);
+    return cut === undefined ? { from, reason: GONE_REASON } : { from, reason: cut, explained: cut };
+  };
   const notFinished = async (ferret: FerretId): Promise<boolean> => !(await outcomeRecorded(ferret));
   const noticeGone = (record: FerretRecord): void => {
-    const runner = deps.runner();
+    const runner = deps.runner(record.id);
     const handle = record.handle;
     if (deps.settleGone === undefined || runner?.gone === undefined) return;
     if (deps.bootPass !== undefined && !deps.bootPass.open) return;
@@ -267,7 +271,7 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
           await deps.settleGone?.(
             record.id,
             handle,
-            { from, reason: GONE_REASON },
+            await interrupted(runner, record.id, from),
             async () => (await runner.gone?.(record.id)) === true && (await notFinished(record.id)),
           );
           return;

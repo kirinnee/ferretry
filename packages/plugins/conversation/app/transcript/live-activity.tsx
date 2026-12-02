@@ -26,7 +26,7 @@
 import type { FerretLiveActivity } from '@ferretry/core-ferrets/contract';
 import { useEffect, useState } from 'react';
 import { type LiveScheduler, useCountUp, useLiveElapsed } from '@ferretry/app';
-import { formatElapsedSeconds, formatTokenCount, liveReadout } from './live-counter.ts';
+import { formatElapsedSeconds, formatTokenCount, interruptedSentence, liveReadout } from './live-counter.ts';
 import { type PaneActivity, paneActivityDetail, parsePaneActivity } from './pane-activity.ts';
 import { type PaneReading, UNREAD_PANE } from './session-activity.ts';
 import { Spinner } from '@ferretry/app/ui';
@@ -150,6 +150,23 @@ export function LiveActivityLine({
             {detail}
           </span>
         )}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * THE LINE FOR A TURN A DAEMON RESTART CUT OFF. No turn is working, so there is no clock, no counts and no spinner: only the
+ * runner's own sentence, in the live line's place, for as long as the daemon says it is still the ferret's last word. It wraps,
+ * so a narrow screen shows all of it. Nothing at all is drawn when the sample carries none.
+ */
+export function InterruptedLine({ live }: { readonly live: FerretLiveActivity | null }) {
+  const sentence = interruptedSentence(live);
+  if (sentence === null) return null;
+  return (
+    <div className="fy-live-activity" data-activity-interrupted="" data-transcript-density="chrome" role="status">
+      <span className="min-w-0">
+        <b>{sentence}</b>
       </span>
     </div>
   );

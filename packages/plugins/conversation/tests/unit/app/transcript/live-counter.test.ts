@@ -5,6 +5,7 @@ import {
   formatElapsedSeconds,
   formatTokenCount,
   instantMs,
+  interruptedSentence,
   liveReadout,
 } from '../../../../app/transcript/live-counter.ts';
 import type { PaneActivity } from '../../../../app/transcript/pane-activity.ts';
@@ -196,5 +197,23 @@ describe('liveReadout', () => {
     expect(liveReadout({ turnStartedAt: TURN, live: sample({ verb: 'From sample…' }), pane: pane() }).verb).toBe(
       'Pontificating…',
     );
+  });
+});
+
+describe('the turn a restart cut off (D1 review r2, finding 3)', () => {
+  const CUT = 'the daemon restarted while this turn was running; it was not finished';
+  const interrupted = { turnStartedAt: undefined, verb: CUT, interrupted: true as const };
+
+  test('a stopped ferret has no working turn, so the readout alone drops the sample — the sentence has its own reader', () => {
+    const frame = sample(interrupted);
+    expect(liveReadout({ turnStartedAt: null, live: frame, pane: null }).verb).toBeNull();
+    expect(interruptedSentence(frame)).toBe(CUT);
+  });
+
+  test('only a frame the daemon marked interrupted says it, and never an empty one', () => {
+    expect(interruptedSentence(null)).toBeNull();
+    expect(interruptedSentence(sample({ verb: CUT }))).toBeNull();
+    expect(interruptedSentence(sample({ interrupted: true }))).toBeNull();
+    expect(interruptedSentence(sample({ interrupted: true, verb: ' ' }))).toBeNull();
   });
 });

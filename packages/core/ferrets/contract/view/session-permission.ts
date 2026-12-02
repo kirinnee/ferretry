@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { HarnessSchema } from './session-base.ts';
+import { OpenRecordedHarnessSchema } from '../records.ts';
 
 /**
  * A HARNESS PERMISSION PROMPT, read off the agent's own pane.
@@ -42,7 +42,8 @@ const PermissionRequestIdSchema = z.string().regex(/^[0-9a-f]{16}$/u);
 export const PermissionRequestSchema = z
   .strictObject({
     id: PermissionRequestIdSchema,
-    harness: HarnessSchema,
+    /** The harness's registered family (`claude`, `codex`) or, for any other harness, its own key. */
+    harness: OpenRecordedHarnessSchema,
     /** The harness's own name for the tool: `Bash`, `Read`, `Edit`, `Write`, `WebFetch`, an MCP tool… */
     tool: z.string().min(1).max(120),
     action: PermissionActionSchema,

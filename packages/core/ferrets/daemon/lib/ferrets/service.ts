@@ -220,7 +220,7 @@ export interface FerretsPorts {
   stopUnconfirmed?(ferret: FerretId): Promise<boolean>;
   harness(key: HarnessKey): Harness | undefined;
   harnessKeys(): readonly HarnessKey[];
-  runner(): Runner | undefined;
+  runner(ferret: FerretId): Runner | undefined;
   decide(input: StartDecideInput): Promise<HookDecision>;
   /**
    * Which harness and login a runtime starts with (Runtimes' `runtime.start`). Unbound only in a unit fixture; the daemon
@@ -1230,7 +1230,7 @@ export class FerretsService implements FerretsApi {
             harness: harnessKey,
             mode: launchMode(request.options?.mode),
             birth: birthOf(origin),
-            runner: 'tmux',
+            runner: this.ports.harness(harnessKey)?.runner ?? 'tmux',
             ...(runtimeName === undefined ? {} : { runtime: runtimeName }),
             ...(login === undefined ? {} : { login }),
             folder: folder.value,
@@ -1357,7 +1357,7 @@ export class FerretsService implements FerretsApi {
     if (record.state === 'stopped') return await this.restateStop(record, reason, cause);
     this.ports.stopping?.(ferret);
     const harness = this.ports.harness(record.harness);
-    const runner = this.ports.runner();
+    const runner = this.ports.runner(ferret);
     if (record.handle !== undefined && (harness === undefined || runner === undefined))
       throw new ApiError(503, 'the harness or runner needed to stop this ferret is unavailable', 'plugin_unavailable');
     if (record.handle !== undefined && harness !== undefined && runner !== undefined) {
@@ -1406,7 +1406,7 @@ export class FerretsService implements FerretsApi {
   async settleGone(
     ferret: FerretId,
     handle: string | undefined,
-    exited: { readonly from: string; readonly reason: string },
+    exited: { readonly from: string; readonly reason: string; readonly explained?: string },
     /**
      * Asked INSIDE the ferret's queue, after the compare-and-set: whether the terminal is STILL proven gone. A pane id is
      * not an incarnation (a private tmux server hands `%0` out again), so a proof taken before the queue was reached can
@@ -1422,7 +1422,7 @@ export class FerretsService implements FerretsApi {
         return false;
       if (stillGone !== undefined && !(await stillGone().catch(() => false))) return false;
       this.ports.stopping?.(ferret);
-      await this.settle(record, 'stopped', 'stopped', { kind: 'terminal_gone' });
+      await this.settle(record, 'stopped', 'stopped', { kind: 'terminal_gone', explained: exited.explained });
       await this.ports.history?.(ferret, 'session.exited', {
         reason: exited.reason,
         from: exited.from,
@@ -1461,7 +1461,7 @@ export class FerretsService implements FerretsApi {
       this.ports.stopping?.(ferret);
       // What the pane still shows is kept as the stored last screen (0600, its own folder, masked again on every read),
       // never on the cause or in the journal: both are served to every caller. Best effort and bounded, like a stop's.
-      const runner = this.ports.runner();
+      const runner = this.ports.runner(ferret);
       if (runner !== undefined) await this.keepLastScreen(ferret, runner, handle as RunnerHandle, true);
       await this.settle(record, 'stopped', 'stopped', end.cause);
       await this.ports.history?.(ferret, 'session.exited', {
@@ -1494,7 +1494,7 @@ export class FerretsService implements FerretsApi {
     if (!account.ok) return account;
     const record = account.value === undefined ? found : withLogin(found, account.value.login);
     if (this.ports.harness(record.harness) === undefined) return failed('harness_unavailable', ` is off`);
-    if (this.ports.runner() === undefined) return failed('runner_unavailable', 'no runner plugin is on');
+    if (this.ports.runner(ferret) === undefined) return failed('runner_unavailable', 'no runner plugin is on');
     return await this.loginUsable(record);
   }
 
@@ -1587,7 +1587,7 @@ export class FerretsService implements FerretsApi {
     if (endedOnPurpose(held)) return ENDED_ON_PURPOSE;
     if (held.state !== 'stopped')
       return `ferret ${ferret} is recorded as ${held.state}, so a launch would open no pane and only re-issue its credential: stop it first`;
-    if (this.ports.runner() === undefined) return 'no runner plugin is on';
+    if (this.ports.runner(ferret) === undefined) return 'no runner plugin is on';
     return undefined;
   }
 
@@ -1734,7 +1734,7 @@ export class FerretsService implements FerretsApi {
   async attach(ferret: FerretId, handle: RunnerHandle, origin: LaunchOrigin): Promise<Result<FerretId, StartFailure>> {
     const record = this.registry.get(ferret);
     if (record === undefined) return failed('refused', `no ferret ${ferret}`);
-    const runner = this.ports.runner();
+    const runner = this.ports.runner(ferret);
     if (runner === undefined) return failed('runner_unavailable', 'no runner plugin is on');
     const reader = this.ports.harness(record.harness)?.screenReader;
     const adopted = await runner.attach(handle, record.harness, reader, ferret);
@@ -1911,7 +1911,7 @@ export class FerretsService implements FerretsApi {
       return failed('refused', 'the owner cut off this ferret; a confirmed owner resume is required');
     const harness = this.ports.harness(record.harness);
     if (harness === undefined) return failed('harness_unavailable', `${record.harness} is off`);
-    if (this.ports.runner() === undefined) return failed('runner_unavailable', 'no runner plugin is on');
+    if (this.ports.runner(record.id) === undefined) return failed('runner_unavailable', 'no runner plugin is on');
     const home = await this.home(record, harness);
     if (!home.ok) return home;
     return await this.loginUsable(record);
@@ -1972,7 +1972,7 @@ export class FerretsService implements FerretsApi {
   private async releaseLive(record: FerretRecord): Promise<FerretRecord> {
     this.ports.stopping?.(record.id);
     const harness = this.ports.harness(record.harness);
-    const runner = this.ports.runner();
+    const runner = this.ports.runner(record.id);
     if (record.handle !== undefined && (harness === undefined || runner === undefined))
       throw new ApiError(
         503,
@@ -2177,7 +2177,7 @@ export class FerretsService implements FerretsApi {
         : await this.sessionStep(record, kind, prompt, revive, attached, notInWardenTree);
       if (!session.ok) return await this.abandon(record, session.error.code, session.error.reason);
       turn = session.value;
-      runner = this.ports.runner();
+      runner = this.ports.runner(record.id);
       if (runner === undefined) return await this.abandon(record, 'runner_unavailable', 'no runner plugin is on');
       const tracked = new Proxy(runner, {
         get(target, property) {

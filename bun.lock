@@ -230,6 +230,19 @@
         "react-dom": "^19.0.0",
       },
     },
+    "packages/plugins/acp": {
+      "name": "@ferretry/plugin-acp",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "zod": "4.4.3",
+      },
+      "devDependencies": {
+        "@ferretry/plugin-claude-code": "workspace:*",
+      },
+    },
     "packages/plugins/agenda": {
       "name": "@ferretry/plugin-agenda",
       "version": "5.0.0",
@@ -1084,6 +1097,8 @@
     "@ferretry/plugin-access": ["@ferretry/plugin-access@workspace:packages/plugins/access"],
 
     "@ferretry/plugin-accounts": ["@ferretry/plugin-accounts@workspace:packages/plugins/accounts"],
+
+    "@ferretry/plugin-acp": ["@ferretry/plugin-acp@workspace:packages/plugins/acp"],
 
     "@ferretry/plugin-agenda": ["@ferretry/plugin-agenda@workspace:packages/plugins/agenda"],
 

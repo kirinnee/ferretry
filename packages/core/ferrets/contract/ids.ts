@@ -78,8 +78,8 @@ export const HarnessKeySchema = z
   .regex(KEBAB_NAME, 'a harness key is lowercase letters, digits and -')
   .max(40);
 
-/** A runner key under `runners`: `tmux`. */
-export const RUNNER_KEYS = ['tmux'] as const;
+/** A runner key under `runners`: `tmux` (a pane) or `acp` (an agent spoken to over stdio JSON-RPC, no pane). */
+export const RUNNER_KEYS = ['tmux', 'acp'] as const;
 export const RunnerKeySchema = z.enum(RUNNER_KEYS);
 export type RunnerKey = z.infer<typeof RunnerKeySchema>;
 
@@ -114,10 +114,16 @@ export const START_EXPLAINED_MAX = 300;
  * `start_failed.explained` is the harness's own fixed sentence for a start that failed at its first turn
  * (`Harness.startFailure`), kept so a plugin that hears the ferret stop can say why. Only that sentence is ever kept,
  * never what the pane showed, and only when it fits {@link START_EXPLAINED_MAX}.
+ *
+ * `terminal_gone.explained` is the runner's own sentence for a turn it PROVED a daemon restart cut off (`Runner.interruption`):
+ * the ferret's state, its readout and the journal all say that turn was not finished, instead of an unexplained exit.
  */
 export const FerretEndCauseSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('tmux_crashed') }),
-  z.strictObject({ kind: z.literal('terminal_gone') }),
+  z.strictObject({
+    kind: z.literal('terminal_gone'),
+    explained: z.string().min(1).max(START_EXPLAINED_MAX).optional(),
+  }),
   z.strictObject({ kind: z.literal('signal'), signal: z.number().int().positive() }),
   z.strictObject({ kind: z.literal('agent_crashed'), exitCode: z.number().int() }),
   z.strictObject({ kind: z.literal('stopped') }),

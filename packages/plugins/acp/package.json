@@ -1,0 +1,28 @@
+{
+  "name": "@ferretry/plugin-acp",
+  "version": "5.0.0",
+  "private": true,
+  "description": "The ACP runner: one stdio JSON-RPC agent child per ferret, no pane, with its own transcript",
+  "type": "module",
+  "ferretry": {
+    "id": "acp",
+    "manifest": "./manifest.ts"
+  },
+  "exports": {
+    "./contract": "./contract/index.ts",
+    "./manifest": "./manifest.ts",
+    "./daemon": "./daemon/index.ts",
+    "./app": "./app/index.ts",
+    "./cli": "./cli/index.ts"
+  },
+  "dependencies": {
+    "@ferretry/kernel": "workspace:*",
+    "@ferretry/core-ferrets": "workspace:*",
+    "@ferretry/std": "workspace:*",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@ferretry/plugin-claude-code": "workspace:*"
+  },
+  "sideEffects": false
+}

@@ -82,3 +82,11 @@ export const liveReadout = ({ turnStartedAt, live, pane }: LiveReadoutEvidence):
     inputTokens: sample?.inputTokens ?? null,
   };
 };
+
+/**
+ * The sentence a `live` sample carries for a turn a restart cut off, or `null` when it carries none. It does not depend on a
+ * working turn (there is none: the page reads `turnStartedAt` as null for a stopped or idle ferret), only on the daemon marking the
+ * frame `interrupted` with the sentence as its verb.
+ */
+export const interruptedSentence = (live: FerretLiveActivity | null): string | null =>
+  live?.interrupted === true && live.verb !== undefined && live.verb.trim() !== '' ? live.verb : null;
