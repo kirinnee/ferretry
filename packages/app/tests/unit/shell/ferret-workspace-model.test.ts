@@ -7,6 +7,7 @@ import {
   newTabChoices,
   nextTab,
   panelKey,
+  panelsOf,
   panelPlaced,
   phoneTabs,
   revealPanel,
@@ -218,5 +219,43 @@ describe('fitTabs: a phone row shows whole tabs and puts the rest behind More', 
 
   test('a row that is not measured yet shows every tab', () => {
     expect(fitTabs(tabs, new Map(), 'chat', geometry(0)).hidden).toEqual([]);
+  });
+});
+
+describe('a ferret with no pane (an agent process on the ACP runner)', () => {
+  test('has no Processes tab, and its Console tab is the Agent process card, named so', () => {
+    const labels = phoneTabs(DEFAULT, true).map(tab => tab.label);
+    expect(labels.slice(0, 5)).toEqual(['Chat', 'Agent process', 'Terminals', 'Browser', 'Files']);
+    expect(labels).not.toContain('Console');
+    expect(labels).not.toContain('Processes');
+  });
+
+  test('the side column drops the same tab and keeps the rest in order', () => {
+    expect(
+      sideTabs(DEFAULT, true)
+        .map(tab => tab.label)
+        .slice(0, 4),
+    ).toEqual(['Agent process', 'Terminals', 'Browser', 'Files']);
+  });
+
+  test('a tmux ferret keeps Console and Processes', () => {
+    expect(
+      phoneTabs(DEFAULT, false)
+        .map(tab => tab.label)
+        .slice(0, 3),
+    ).toEqual(['Chat', 'Console', 'Processes']);
+    expect(
+      sideTabs(DEFAULT)
+        .map(tab => tab.label)
+        .slice(0, 2),
+    ).toEqual(['Console', 'Processes']);
+  });
+
+  test('panelsOf leaves a layout with neither panel as it is', () => {
+    const none = placed(['files']);
+    expect(panelsOf(none, true)).toEqual(none);
+    expect(panelsOf(DEFAULT, true).map(panel => panel.id)).not.toContain('processes');
+    expect(panelsOf(DEFAULT, true).map(panel => panel.id)).toContain('console');
+    expect(panelsOf(DEFAULT, false)).toBe(DEFAULT);
   });
 });

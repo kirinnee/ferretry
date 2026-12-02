@@ -169,6 +169,7 @@ export { type DeviceLayout, useDeviceLayout, useDeviceViewport } from './shell/u
 export { PanelReplace, PanelSlot, useSlotHasPanels, useSlotHasUsablePanels, useSlotPanels } from './shell/views.tsx';
 /** @public The ferret page's body: the chat beside the `ferret.side` panels, or on a phone one at a time behind chips and "+" (§5.2). */
 export { FerretWorkspace } from './shell/ferret-workspace.tsx';
+export type { AgentProcessFacts } from './shell/ferret-workspace-model.ts';
 /** @public A panel of a ferret's page asks its workspace to bring another panel of the same ferret on screen (a phone shows one at a time; §5.2). */
 export {
   type FerretWorkspaceActions,

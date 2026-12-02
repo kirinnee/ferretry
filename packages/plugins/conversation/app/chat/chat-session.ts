@@ -72,6 +72,11 @@ export interface ChatSession {
   readonly config: ChatSessionConfig;
   readonly state: ChatSessionState;
   readonly context?: FerretContext | undefined;
+  /**
+   * Present only for a ferret with NO terminal pane (its runner is not tmux: dsh's agent is an ACP process): the facts the
+   * Agent process card needs that the live state does not carry. Absent for a tmux ferret, so its page is unchanged.
+   */
+  readonly agentProcess?: { readonly startedAt: string } | undefined;
 }
 
 /** Whether the chat has read this ferret at all (see {@link UNREAD_STATUS}). */
@@ -138,6 +143,7 @@ const usageOf = (quota: FerretSummary['quota']): ChatSessionState => {
 /** Ferrets' summary of one ferret, with what the observer recorded about its turn (when that was read), as the chat draws it. */
 export const chatSessionOf = (summary: FerretSummary, prompt?: ChatPrompt): ChatSession => ({
   ...(summary.movedTo === undefined ? {} : { movedTo: summary.movedTo }),
+  ...(summary.runner === 'tmux' ? {} : { agentProcess: { startedAt: summary.createdAt } }),
   config: {
     id: summary.id,
     teammate: summary.name,

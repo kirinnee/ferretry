@@ -14,7 +14,7 @@ import {
 } from '../../protocol/session-processes.ts';
 import { SessionAttachError } from '../../session/attach/index.ts';
 import { SessionProcessError, type SessionProcessFailure } from '../../session/processes/service.ts';
-import { type FerretDirectory, knownFerret, pathFerret } from './ferret-path.ts';
+import { type FerretDirectory, paneFerret, pathFerret } from './ferret-path.ts';
 import { ATTACH_REFUSALS } from './session-attach.ts';
 
 /** A ferret's processes: list, follow one's output, stop one. See `SessionProcessService`. */
@@ -76,20 +76,20 @@ export function processHandlers(
   return {
     list: async call => {
       const id = pathFerret(call);
-      await knownFerret(ferrets, id);
+      await paneFerret(ferrets, id);
       return jsonResponse(await processes.list(id).catch(refuse));
     },
     output: async call => {
       const id = pathFerret(call);
       const process = processId(call);
       const offset = after(call);
-      await knownFerret(ferrets, id);
+      await paneFerret(ferrets, id);
       return jsonResponse(await processes.output(id, process, offset).catch(refuse));
     },
     stop: async call => {
       const id = pathFerret(call);
       const process = processId(call);
-      await knownFerret(ferrets, id);
+      await paneFerret(ferrets, id);
       return jsonResponse(await processes.stop(id, process).catch(refuse));
     },
   };

@@ -47,12 +47,28 @@ const titleOf = (id: string): string => {
   return words === '' ? id : words.charAt(0).toUpperCase() + words.slice(1);
 };
 
+/**
+ * A FERRET WITH NO PANE (its agent is an ACP process, not a tmux pane): there is no terminal to show or list processes under.
+ * The Console tab becomes the Agent process card (the Terminals plugin draws it in the same panel), and Processes is not offered.
+ * Whether a ferret has a pane is the page's to say (`paneless`); a layout that lists neither panel is unchanged.
+ */
+const PANE_ONLY_PANELS: readonly string[] = ['processes'];
+const PANELESS_LABELS: Readonly<Record<string, string>> = { console: 'Agent process' };
+
+/** The side panels a ferret can use: all of them, or without the ones that need a pane when it has none. */
+export const panelsOf = (panels: readonly PanelRef[], paneless: boolean): readonly PanelRef[] =>
+  paneless ? panels.filter(panel => !PANE_ONLY_PANELS.includes(panel.id)) : panels;
+
 /** The chip row: Chat first, then the panels the layout placed, v4's own first and the rest in the layout's order. */
-export function phoneTabs(panels: readonly PanelRef[]): readonly PhoneTab[] {
+export function phoneTabs(placed: readonly PanelRef[], paneless = false): readonly PhoneTab[] {
+  const panels = panelsOf(placed, paneless);
   const ranked = panels.map((panel, index) => ({
     index,
     rank: KNOWN[panel.id]?.rank ?? 6,
-    tab: { key: panelKey(panel), label: KNOWN[panel.id]?.label ?? titleOf(panel.id) },
+    tab: {
+      key: panelKey(panel),
+      label: (paneless ? PANELESS_LABELS[panel.id] : undefined) ?? KNOWN[panel.id]?.label ?? titleOf(panel.id),
+    },
   }));
   ranked.sort((a, b) => a.rank - b.rank || a.index - b.index);
   return [{ key: CHAT_TAB, label: 'Chat' }, ...ranked.map(entry => entry.tab)];
@@ -178,8 +194,24 @@ export const addressNamesFile = (search: string): boolean => (new URLSearchParam
  * THE WIDE SIDE COLUMN'S TABS: the same chips the phone has, without Chat (the chat is the page beside the column). Console
  * comes first, so it is the tab the column opens on and the first thing the owner finds.
  */
-export const sideTabs = (panels: readonly PanelRef[]): readonly PhoneTab[] => phoneTabs(panels).slice(1);
+export const sideTabs = (panels: readonly PanelRef[], paneless = false): readonly PhoneTab[] =>
+  phoneTabs(panels, paneless).slice(1);
 
 /** The side tab a key names, or the first one when it names nothing now (nothing chosen yet, or a panel no longer placed). */
 export const sideTabOrFirst = (tabs: readonly PhoneTab[], key: string | undefined): string =>
   tabs.find(tab => tab.key === key)?.key ?? tabs[0]?.key ?? '';
+
+/**
+ * WHAT THE AGENT PROCESS CARD SAYS about a ferret that has no pane. The chat reads the ferret, so it hands these over (as the
+ * `agentProcess` prop of the side panels); the panel that draws the card narrows them again. Instants are ISO-8601 strings.
+ */
+export interface AgentProcessFacts {
+  /** Ferrets' four states: the process is `starting`, `working` a turn, `idle` between turns, or `stopped`. */
+  readonly state: 'starting' | 'working' | 'idle' | 'stopped';
+  /** When the ferret was started. */
+  readonly startedAt?: string;
+  /** When its last turn began or ended, as the turn watch recorded it. */
+  readonly lastTurnAt?: string;
+  /** The runner's own sentence for a turn a daemon restart cut off, while it is still the ferret's last word. */
+  readonly interrupted?: string;
+}

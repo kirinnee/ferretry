@@ -1,7 +1,7 @@
 import { ApiError, type ApiResponse, type CallContext, jsonResponse } from '@ferretry/kernel/contract';
 import type { SessionAttachTarget } from '../../protocol/session-processes.ts';
 import { SessionAttachError, type SessionAttachFailure } from '../../session/attach/index.ts';
-import { type FerretDirectory, knownFerret, pathFerret } from './ferret-path.ts';
+import { type FerretDirectory, paneFerret, pathFerret } from './ferret-path.ts';
 
 /** The daemon-authoritative attach proof. */
 export interface SessionAttachSubsystem {
@@ -40,7 +40,7 @@ export function attachHandler(
 ): (call: CallContext) => Promise<ApiResponse> {
   return async call => {
     const id = pathFerret(call);
-    await knownFerret(ferrets, id);
+    await paneFerret(ferrets, id);
     try {
       return jsonResponse(await attach.resolve(id));
     } catch (error) {

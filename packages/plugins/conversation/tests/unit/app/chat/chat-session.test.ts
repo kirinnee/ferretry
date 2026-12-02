@@ -176,3 +176,12 @@ describe('a ferret the chat could not read', () => {
     expect(isUnread(chatSessionOf(ferretSummary('f1')))).toBe(false);
   });
 });
+
+describe('a ferret with no terminal pane', () => {
+  test('carries when it started, only when its runner is not tmux', () => {
+    const acp = chatSessionOf(ferretSummary('f1', { runner: 'acp', createdAt: '2026-12-02T10:00:00.000Z' }));
+    expect(acp.agentProcess).toEqual({ startedAt: '2026-12-02T10:00:00.000Z' });
+    expect(chatSessionOf(ferretSummary('f1', { runner: 'tmux' })).agentProcess).toBeUndefined();
+    expect('agentProcess' in chatSessionOf(ferretSummary('f1'))).toBe(false);
+  });
+});

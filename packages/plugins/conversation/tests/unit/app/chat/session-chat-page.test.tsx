@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import {
   createLiveActivityHub,
   deviceControls,
+  FerretWorkspace,
   PanelReplace,
   PanelSlot,
   ReferenceSurfaceProvider,
@@ -961,5 +962,36 @@ describe('the ferret’s harness reaches the composer', () => {
   test('a ferret the chat could not read names no harness, so the menu offers what every harness accepts', () => {
     const page = draw({ session: unreadChatSession('shared') });
     expect(page.root.findByType(Composer).props.harness).toBeUndefined();
+  });
+});
+
+describe('a ferret with no terminal pane (dsh, on the ACP runner)', () => {
+  const SNAPSHOT = 'GET /v1/ferrets/:ferretId/snapshot';
+  const settle = () => runAsync(async () => await new Promise(resolve => setTimeout(resolve, 20)));
+  const acpWorking = () => ({
+    ...ferretView('shared', { state: { turnState: 'working', turnStateAt: '2026-12-02T10:05:00.000Z' } }),
+    agentProcess: { startedAt: '2026-12-02T10:00:00.000Z' },
+  });
+
+  test('never reads a pane while it works, and tells the workspace it has none, with the card’s facts', async () => {
+    const client = fakeClient({ [SNAPSHOT]: () => 'a screen' });
+    const page = draw({ session: acpWorking() as never }, client);
+    await settle();
+
+    expect(client.callsTo(SNAPSHOT)).toHaveLength(0);
+    const workspace = page.root.findByType(FerretWorkspace);
+    expect(workspace.props.paneless).toBe(true);
+    expect(workspace.props.agentProcess).toEqual({
+      state: 'working',
+      startedAt: '2026-12-02T10:00:00.000Z',
+      lastTurnAt: '2026-12-02T10:05:00.000Z',
+    });
+  });
+
+  test('a tmux ferret’s workspace is told nothing of the kind', () => {
+    const page = draw({ session: ferretView('shared') });
+    const workspace = page.root.findByType(FerretWorkspace);
+    expect(workspace.props.paneless).toBeUndefined();
+    expect(workspace.props.agentProcess).toBeUndefined();
   });
 });
