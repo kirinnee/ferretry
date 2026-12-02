@@ -16,6 +16,7 @@ import {
 } from '../../../daemon/lib/google/catalog.ts';
 import type { GoogleCall } from '../../../daemon/lib/google/protocol.ts';
 import type { GoogleThread } from '../../../daemon/lib/google/turns.ts';
+import { NATIVE_ADDON_ROLE } from '../../../daemon/lib/native/catalog.ts';
 import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { zip } from '../../support/daemon/zip.ts';
 
@@ -54,6 +55,7 @@ const LIBRARY: GoogleLibrary = {
     entry: 'mediapipe/tasks/c/libmediapipe.so',
   },
 };
+const NATIVE_ADDON = pin(NATIVE_ADDON_ROLE, 'the native addon');
 const MODEL = pin(GOOGLE_MODEL_ROLE, 'the google model');
 const SPEECH: readonly (EngineFile & { readonly text: string })[] = LOAD_ROLES.map(role => pin(role, `speech ${role}`));
 
@@ -62,10 +64,15 @@ const bodies = new Map<string, Uint8Array>([
   [MODEL.url, body(MODEL.text)],
 ]);
 for (const file of SPEECH) bodies.set(file.url, body(file.text));
+bodies.set(NATIVE_ADDON.url, body(NATIVE_ADDON.text));
 
 class Files implements EnginePathsPort {
   readonly held = new Map<string, Uint8Array>();
   readonly reads: string[] = [];
+  /** What the disk says it has free (nothing said by default). */
+  free: number | undefined = undefined;
+  /** Answers given first, one per ask, before `free`: a disk that has room for one step and not the next. */
+  readonly freeFirst: number[] = [];
   async identity() {
     return undefined; // no identity: every file is hashed again at every load, as a port that cannot say does
   }
@@ -73,7 +80,7 @@ class Files implements EnginePathsPort {
     return `/state/voice/models/test/${file.role}`;
   }
   async freeBytes() {
-    return undefined;
+    return this.freeFirst.shift() ?? this.free;
   }
   async size(file: { role: string }) {
     return this.held.get(file.role)?.byteLength;
@@ -179,6 +186,8 @@ function rig(
     withTarget?: boolean;
     noStart?: boolean;
     spawnFails?: boolean;
+    /** This machine has a native build too (its addon is a small pinned file). */
+    native?: boolean;
   } = {},
 ) {
   const files = options.files ?? new Files();
@@ -223,6 +232,9 @@ function rig(
     availableMemory: () => undefined,
     log: { info: m => void logged.push(m), warn: m => void logged.push(m) },
     catalog: SPEECH,
+    ...(options.native === true
+      ? { native: { target: { key: 'test-x64', files: [NATIVE_ADDON] }, threads: () => 4, platform: 'test-x64' } }
+      : {}),
     ...(parts === undefined ? {} : { google: parts }),
   });
   return { engine, files, requested, logged, speechCalls, googleCalls, hosts, voices };
@@ -396,6 +408,24 @@ describe("Google cannot run here: today's engine runs, and the reason is said on
     expect(files.has(GOOGLE_LIB_ROLE)).toBe(false);
     expect(logged).toContain('voice.engine.google_failed');
   });
+
+  test.each([GOOGLE_MODEL_ROLE, GOOGLE_LIB_ROLE])(
+    'V-U2-r2 RED→GREEN: the Google %s present at the WRONG SIZE is Google failing (reason said, file deleted), not an absent engine',
+    async role => {
+      const files = new Files();
+      await install(rig({ files, google: 'none' }).engine);
+      const { engine } = rig({ files });
+      expect((await install(engine)).runtime?.kind).toBe('google');
+      await engine.unload();
+      files.held.set(role, body('cut short')); // another size altogether
+      expect((await engine.view()).runtime?.kind).toBe('google'); // the files are there: it is Google that is asked to start
+      expect((await engine.detectSpeech(new Float32Array(16_000))).length).toBe(1); // today's engine carries on
+      const after = await engine.view();
+      expect(after.runtime).toMatchObject({ kind: 'wasm' });
+      expect(after.runtime?.sentence).toContain('its saved files were not the pinned ones, so they were deleted');
+      expect(files.has(role)).toBe(false);
+    },
+  );
 
   test('with nothing to fall back to, the reason is said and Install is what fetches the built-in engine', async () => {
     const { engine, files } = rig();
@@ -662,6 +692,21 @@ describe('six faults of the first review, each stays inside its own turn, engine
     expect(view.runtime).toMatchObject({ kind: 'wasm' });
     expect(view.runtime?.sentence).toContain('is not the file this version expects');
     expect(files.has(GOOGLE_LIB_ROLE)).toBe(false);
+    expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
+  });
+
+  test('V-U2-r2 RED→GREEN: a follow-on disk failure on the native installer does not gate out the engine that already works', async () => {
+    const files = new Files();
+    await install(rig({ files, google: 'none' }).engine);
+    files.freeFirst.push(10 ** 12); // room for Google's files, which then fail their check...
+    files.free = 1; // ...and none for the native addon Install would otherwise go on to fetch
+    const { engine, requested } = rig({ files, native: true, tamper: 'mediapipe.whl' });
+    const view = await install(engine);
+    expect(view.failure).toBeUndefined();
+    expect(view.state).toBe('ready');
+    expect(view.runtime).toMatchObject({ kind: 'wasm' });
+    expect(view.runtime?.sentence).toContain('is not the file this version expects');
+    expect(requested.some(url => url === NATIVE_ADDON.url)).toBe(false); // nothing more was fetched
     expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
   });
 

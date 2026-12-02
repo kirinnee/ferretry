@@ -195,7 +195,9 @@ export function startChildThread<Call extends { readonly kind: string }, Reply e
     call: (request, transfer) =>
       new Promise((resolve, reject) => {
         void transfer;
-        if (over) {
+        // From the moment it is asked to end (not only when it has exited) the host takes no new call: one accepted during the grace
+        // would be answered by a host that is about to die, or hold a turn's words in one that is being killed.
+        if (over || wanted) {
           reject(new ChildStopped(`The ${words} stopped.`));
           return;
         }

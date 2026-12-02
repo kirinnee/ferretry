@@ -10,6 +10,8 @@ export type GoogleThread = RequestThread<GoogleCall, GoogleReply & { readonly ok
 /** How long a turn waits for another stream's turn to end before it gives up (turns are seconds long). */
 const OPEN_WAIT = seconds(5);
 
+const HOST_ENDED = (): TurnUnavailable => new TurnUnavailable('That voice engine was just restarted; say it again.');
+
 /** The turn was given up (or another stream's turn kept the engine too long): the caller's turn is lost, never the engine. */
 export class TurnUnavailable extends Error {
   constructor(sentence: string) {
@@ -28,22 +30,32 @@ export class TurnUnavailable extends Error {
  */
 export class GoogleTurns {
   private active: GoogleTurn | undefined;
-  private readonly waiting: (() => void)[] = [];
+  private readonly waiting: { readonly wake: () => void; readonly refuse: () => void }[] = [];
+  /** Set the moment the host is ended: nothing queued or opened after that is ever leased this host. */
+  private hostEnded = false;
 
   constructor(
     private readonly thread: GoogleThread,
     private readonly clock: Pick<Clock, 'after'>,
     /** Ends this host (and what is loaded in it) now: the engine loads a new one at its next use. */
-    private readonly abandon: () => void,
+    private readonly end: () => void,
   ) {}
 
+  /** Ends the host, and with it every lease still queued for it: a chat waiting its turn never reaches a transcriber that may hold the last chat's words. */
+  private abandon = (): void => {
+    this.hostEnded = true;
+    for (const waiter of this.waiting.splice(0)) waiter.refuse();
+    this.end();
+  };
+
   async open(): Promise<VoiceTurn> {
+    if (this.hostEnded) throw HOST_ENDED();
     if (this.active !== undefined) {
       let cancel: (() => void) | undefined;
-      let wake: (() => void) | undefined;
-      const turn = new Promise<'free'>(resolve => {
-        wake = () => resolve('free');
-        this.waiting.push(wake);
+      let entry: (typeof this.waiting)[number] | undefined;
+      const turn = new Promise<'free' | 'ended'>(resolve => {
+        entry = { wake: () => resolve('free'), refuse: () => resolve('ended') };
+        this.waiting.push(entry);
       });
       const late = new Promise<'late'>(resolve => {
         cancel = this.clock.after(milliseconds(OPEN_WAIT), () => resolve('late'));
@@ -51,9 +63,10 @@ export class GoogleTurns {
       const first = await Promise.race([turn, late]);
       cancel?.();
       if (first === 'late') {
-        this.waiting.splice(this.waiting.indexOf(wake as () => void), 1);
+        this.waiting.splice(this.waiting.indexOf(entry as (typeof this.waiting)[number]), 1);
         throw new TurnUnavailable('Another voice chat is still being turned into words.');
       }
+      if (first === 'ended') throw HOST_ENDED();
     }
     const next = new GoogleTurn(this.thread, this.abandon, () => this.release(next));
     this.active = next;
@@ -63,7 +76,7 @@ export class GoogleTurns {
   private release(turn: GoogleTurn): void {
     if (this.active !== turn) return;
     this.active = undefined;
-    this.waiting.shift()?.();
+    this.waiting.shift()?.wake();
   }
 }
 
@@ -119,8 +132,9 @@ class GoogleTurn implements VoiceTurn {
   cancel(): void {
     if (this.over) return;
     if (this.flying > 0) {
-      this.close();
+      // The host is ended BEFORE the line is freed: whoever is queued for it is refused, not woken onto a host whose call is still out.
       this.abandon();
+      this.close();
       return;
     }
     // The line stays held until the flush has answered, and a flush that fails ends the host: its words never reach the next chat.

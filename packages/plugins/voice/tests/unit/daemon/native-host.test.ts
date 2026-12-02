@@ -126,6 +126,54 @@ describe('the child thread', () => {
     expect(await gone(warm.pid)).toBe(true);
   });
 
+  test('V-U2-r2 RED→GREEN: a host that is slow to stop (its SIGTERM held) takes no new call from the moment it is asked to end', async () => {
+    // A synthetic slow stop: the real child, whose SIGTERM the test holds until it chooses to deliver it.
+    const signals: string[] = [];
+    const writes: number[] = [];
+    let held: (() => void) | undefined;
+    const slow: typeof spawns = {
+      ...spawns,
+      start: (program, args, options) => {
+        const child = spawns.start(program, args, options);
+        return new Proxy(child, {
+          get: (target, key) => {
+            if (key === 'kill')
+              return (signal?: string) => {
+                signals.push(signal ?? 'SIGTERM');
+                if (signal === 'SIGTERM') held = () => target.kill(signal);
+                else target.kill(signal);
+              };
+            if (key === 'write')
+              return (chunk: string | Uint8Array) => {
+                writes.push(typeof chunk === 'string' ? chunk.length : chunk.byteLength);
+                target.write(chunk);
+              };
+            const value = Reflect.get(target, key) as unknown;
+            return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
+          },
+        });
+      },
+    };
+    const thread = startChildThread<ReplyCall & { kind: string }, { ok: true; kind: string }>({
+      spawn: slow,
+      clock: fixedClock(),
+      command,
+      words: 'reply voice',
+    });
+    const warm = (await thread.call({ kind: 'load', engine: 'native' } as never)) as unknown as { pid: number };
+    const sent = writes.length;
+    const ending = thread.terminate();
+    await Bun.sleep(20);
+    expect(signals).toEqual(['SIGTERM']); // the host is still alive, being asked to end
+    await expect(thread.call({ kind: 'speak', text: 'late', speaker: 0 } as never)).rejects.toBeInstanceOf(
+      ChildStopped,
+    );
+    expect(writes.length).toBe(sent); // nothing was written to the dying host
+    held?.();
+    await ending;
+    expect(await gone(warm.pid)).toBe(true);
+  });
+
   test('a library printing on stdout and stderr (partial lines, binary junk, floods) does not hurt the host: every frame arrives intact', async () => {
     const lines: { message: string; fields: Record<string, unknown> | undefined }[] = [];
     const thread = hostThread(fixedClock(), {

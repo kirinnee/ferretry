@@ -103,12 +103,12 @@ describe('the turns of one Google transcriber', () => {
     await Promise.resolve();
     stuck.cancel();
     expect(abandoned).toBe(1);
-    // The line is free at once: the next turn opens without anything having come back.
+    // The line is not held: the next turn is answered at once (refused: this host is ended) without anything having come back.
     const next = await Promise.race([
-      turns.open(),
+      turns.open().catch((error: unknown) => error),
       new Promise<'waited'>(resolve => setTimeout(() => resolve('waited'), 20)),
     ]);
-    expect(next).not.toBe('waited');
+    expect(next).toBeInstanceOf(TurnUnavailable);
   });
 
   test('a cancel between calls only flushes the transcriber: the host is kept', async () => {
@@ -151,10 +151,11 @@ describe('a host whose flush failed is never leased to the next chat', () => {
     expect(abandoned).toBe(1);
     turn.cancel();
     expect(abandoned).toBe(1);
-    (await turns.open()).cancel();
+    // The ended host leases nothing more: the engine loads a new one (and a new scheduler) at its next use.
+    await expect(turns.open()).rejects.toBeInstanceOf(TurnUnavailable);
   });
 
-  test('a cancel whose reset fails ends the host, and the next chat waits for the reset to have answered', async () => {
+  test('a cancel whose reset fails ends the host, and the next chat waits for the reset to have answered, then is refused', async () => {
     const thread = new FakeThread();
     let fail: (error: Error) => void = () => undefined;
     thread.call = async request => {
@@ -171,15 +172,91 @@ describe('a host whose flush failed is never leased to the next chat', () => {
     await first.push(audio(0.2));
     first.cancel();
     let opened = false;
-    const second = turns.open().then(turn => {
-      opened = true;
-      return turn;
-    });
+    const second = turns.open().then(
+      turn => {
+        opened = true;
+        return turn;
+      },
+      (error: unknown) => error,
+    );
     await Bun.sleep(5);
     expect(opened).toBe(false); // the transcriber is still being flushed
     fail(new Error('the reset failed'));
-    await second;
+    expect(await second).toBeInstanceOf(TurnUnavailable); // never leased the host whose flush failed
+    expect(opened).toBe(false);
     expect(abandoned).toBe(1);
+  });
+});
+
+describe('V-U2-r2 RED→GREEN: a chat already queued for the line is never handed a host that is being ended', () => {
+  /** Two chats on one host: the second is queued (it asked while the first was open) and holds this scheduler. */
+  async function queued(thread: FakeThread) {
+    let abandoned = 0;
+    const turns = new GoogleTurns(thread, clock(), () => {
+      abandoned += 1;
+    });
+    const first = await turns.open();
+    const second = turns.open();
+    const outcome = second.then(
+      turn => ({ turn }),
+      (error: unknown) => ({ error }),
+    );
+    await Promise.resolve();
+    return { turns, first, outcome, abandoned: () => abandoned };
+  }
+
+  test('a finish that throws refuses the queued chat, which never runs a call on the old host', async () => {
+    const thread = new FakeThread();
+    thread.call = async request => {
+      thread.calls.push(request.kind);
+      throw new Error('the flush failed');
+    };
+    const { first, outcome, abandoned } = await queued(thread);
+    await expect(first.finish()).rejects.toThrow('the flush failed');
+    expect(abandoned()).toBe(1);
+    expect(await outcome).toMatchObject({ error: expect.any(TurnUnavailable) });
+    expect(thread.calls).toEqual(['finish']);
+  });
+
+  test('a finish cancelled while its call is in flight refuses the queued chat', async () => {
+    const thread = new FakeThread();
+    thread.stuck.add('finish');
+    const { first, outcome, abandoned } = await queued(thread);
+    const finishing = first.finish();
+    finishing.catch(() => undefined);
+    await Promise.resolve();
+    first.cancel();
+    expect(abandoned()).toBe(1);
+    expect(await outcome).toMatchObject({ error: expect.any(TurnUnavailable) });
+    expect(thread.calls).toEqual(['finish']);
+  });
+
+  test('a cancel whose reset fails refuses the queued chat', async () => {
+    const thread = new FakeThread();
+    thread.call = async request => {
+      thread.calls.push(request.kind);
+      throw new Error('the reset failed');
+    };
+    const { first, outcome, abandoned } = await queued(thread);
+    first.cancel();
+    expect(await outcome).toMatchObject({ error: expect.any(TurnUnavailable) });
+    expect(abandoned()).toBe(1);
+    expect(thread.calls).toEqual(['reset']);
+  });
+
+  test('a chat that asks after the host was ended is refused too, and a queued chat that had given up is not counted twice', async () => {
+    const time = clock();
+    const thread = new FakeThread();
+    thread.stuck.add('finish');
+    const turns = new GoogleTurns(thread, time, () => undefined);
+    const first = await turns.open();
+    const late = turns.open();
+    time.fire();
+    await expect(late).rejects.toBeInstanceOf(TurnUnavailable);
+    first.finish().catch(() => undefined);
+    await Promise.resolve();
+    first.cancel();
+    await expect(turns.open()).rejects.toBeInstanceOf(TurnUnavailable);
   });
 });
 
@@ -190,7 +267,7 @@ describe('a host that answers the wrong thing', () => {
     const turns = new GoogleTurns(thread, clock(), () => undefined);
     const turn = await turns.open();
     await expect(turn.finish()).rejects.toThrow('answered something else');
-    const next = await turns.open(); // the failed turn did not keep the transcriber
-    next.cancel();
+    // The failed turn ended its host and kept nothing of the line: whoever asks next is refused, and the engine starts a new host.
+    await expect(turns.open()).rejects.toBeInstanceOf(TurnUnavailable);
   });
 });

@@ -175,8 +175,20 @@ export class SpeechEngine implements VoiceEngineApi {
     return files.length > 0 && (await missingOf(this.parts.files, files)).length === 0;
   }
 
+  /**
+   * Whether every one of Google's files is on disk, AT ANY SIZE. Google's set is not judged by size alone (as `has` does): a file that is
+   * there at the wrong size is a Google engine that fails its check at the next load, which says why and deletes it, not an absent one
+   * that quietly hands the speech to the built-in engine with nothing said.
+   */
+  private async googleOnDisk(): Promise<boolean> {
+    const set = this.googleSet;
+    if (set.length === 0) return false;
+    for (const file of set) if ((await this.parts.files.size(file)) === undefined) return false;
+    return true;
+  }
+
   private async installedKind(): Promise<EngineKind | undefined> {
-    if (this.googleFailure === undefined && (await this.has(this.googleSet))) return 'google';
+    if (this.googleFailure === undefined && (await this.googleOnDisk())) return 'google';
     if (this.nativeFailure === undefined && (await this.has(this.nativeSet))) return 'native';
     if (await this.has(this.catalog)) return 'wasm';
     return undefined;
@@ -277,8 +289,7 @@ export class SpeechEngine implements VoiceEngineApi {
       this.failure === undefined &&
       installed === undefined &&
       this.googleFailure !== undefined &&
-      this.googleSet.length > 0 &&
-      (await this.has(this.googleSet));
+      (await this.googleOnDisk());
     const failure = this.failure ?? (stranded ? this.strandedFailure() : undefined);
     const state =
       this.installing !== undefined
@@ -347,7 +358,7 @@ export class SpeechEngine implements VoiceEngineApi {
     // Google's engine is tried again by an Install when another engine is installed to carry speech if it fails again, or when its
     // files are gone (they are fetched anew). With neither, its saved files are the ones that just stopped it: Install fetches today's
     // engine instead (Google's stays given up, and the sentence keeps saying why) rather than loop on them.
-    if (this.googleFailure !== undefined && ((await this.fallbackInstalled()) || !(await this.has(this.googleSet)))) {
+    if (this.googleFailure !== undefined && ((await this.fallbackInstalled()) || !(await this.googleOnDisk()))) {
       this.googleFailure = undefined;
       this.installKind = this.googleWanted ? 'google' : this.installKind;
     }
@@ -399,9 +410,11 @@ export class SpeechEngine implements VoiceEngineApi {
   /**
    * Installs Google's engine: its library first and alone (the smallest part), loaded in a throwaway child BEFORE the model is
    * downloaded, so a machine that cannot run it learns that in seconds and fetches today's engine instead of both. Then the model,
-   * and the engine proves itself by decoding once. Answers whether it is now what runs; a machine that could not start it keeps
-   * the reason (said in Settings and the log) and answers false, so the install goes on with today's engine. Anything else that
-   * fails (a download, a hash, the disk) is the person's to see and is thrown.
+   * and the engine proves itself by decoding once. Answers whether the install is SETTLED (nothing more to fetch): Google's engine
+   * now runs, or an engine that already carries speech was kept because Google's failed (its reason said in Settings and the log:
+   * nothing else is fetched then, so a follow-on download or disk failure can never gate out the engine that works). A machine that
+   * could not start it with nothing installed keeps the reason and answers false, so the install goes on with today's engine.
+   * Anything else that fails (a download, a hash, the disk) with nothing installed is the person's to see and is thrown.
    */
   private async installGoogle(
     kit: GoogleKit,
@@ -426,7 +439,7 @@ export class SpeechEngine implements VoiceEngineApi {
         if (!(await this.fallbackInstalled())) throw error;
         this.googleFailure = reasonOf(error);
         this.parts.log.warn('voice.engine.google_unavailable', { reason: this.googleFailure });
-        return false;
+        return true;
       }
       this.googleFailure = error.reason;
       // A start that failed while proving the engine said it in `failure` (nothing was installed to fall back to): Install is falling back now.
@@ -678,7 +691,7 @@ export class SpeechEngine implements VoiceEngineApi {
     const available = this.parts.availableMemory();
     const needed = (files: readonly EngineFile[]): number =>
       LOAD_HEADROOM_BYTES + files.reduce((sum, file) => sum + file.bytes, 0);
-    const kit = this.googleFailure === undefined && (await this.has(this.googleSet)) ? this.googleKit : undefined;
+    const kit = this.googleFailure === undefined && (await this.googleOnDisk()) ? this.googleKit : undefined;
     if (available !== undefined && available < needed(kit === undefined ? this.catalog : this.googleSet))
       throw new VoiceEngineError('no_memory', SENTENCES.no_memory);
     if (kit !== undefined) {
