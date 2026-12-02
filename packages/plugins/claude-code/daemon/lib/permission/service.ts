@@ -1,4 +1,4 @@
-import type { FormKey } from '@ferretry/core-ferrets/contract';
+import type { FormKey, RunnerRequestOutcome } from '@ferretry/core-ferrets/contract';
 import type { PermissionAnswerRequest, PermissionAnswerResult, PermissionRequest } from '../../../contract/index.ts';
 import { parsePermissionPrompt, permissionAnswerKeys, recordedPermissionId } from '../pane/permission-prompt.ts';
 
@@ -34,6 +34,11 @@ export interface FerretPane {
   capture(ferretId: string): Promise<string>;
   /** Presses one key of the closed form set. Rejects when nothing was pressed. */
   key(ferretId: string, key: FormKey): Promise<void>;
+  /**
+   * The ferret's runner holds its own permission requests (ACP, no pane): answers the one held, with no key. `unsupported`
+   * when its prompts are pane prompts, which are answered through `capture` and `key` as ever.
+   */
+  answerRequest?(ferretId: string, answer: PermissionAnswerRequest): Promise<RunnerRequestOutcome | 'unsupported'>;
 }
 
 /** Why an answer was refused before any key was sent. */
@@ -88,6 +93,13 @@ export class PermissionAnswerService {
   }
 
   private async answerNow(ferretId: string, answer: PermissionAnswerRequest): Promise<PermissionAnswerResult> {
+    // A runner that holds its own requests answers the one it holds; only a pane's prompts are re-read and keyed below.
+    const held = await this.pane.answerRequest?.(ferretId, answer);
+    if (held === 'answered') return { requestId: answer.requestId, cleared: true };
+    if (held === 'gone')
+      throw new PermissionAnswerError('gone', 'this request is gone: the agent no longer asks it, so nothing was sent');
+    if (held === 'invalid_choice')
+      throw new PermissionAnswerError('invalid_choice', 'the request has no such choice, so nothing was sent');
     const shown = parsePermissionPrompt(await this.pane.capture(ferretId));
     // The id the card holds is the one Ferrets recorded off the same screen (the runner spells the harness its own way):
     // either names this prompt, and from here on the prompt is known by the id this plugin reads.

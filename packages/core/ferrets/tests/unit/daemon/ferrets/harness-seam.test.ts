@@ -266,6 +266,7 @@ describe('harness-refusals: interrupt presses the HARNESS’s stop key, only und
 test('decision 18: the seam offers deliver, queue (U3), interrupt, transcript and the send path’s pane look and composer acts only; no raw pane write exists', async () => {
   const f = await running();
   expect(Object.keys(f.seam).sort()).toEqual([
+    'answerRequest',
     'askedQuestion',
     'clearComposer',
     'deliver',

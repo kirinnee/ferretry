@@ -1,0 +1,250 @@
+import { definePort, defineState } from '@ferretry/kernel/contract';
+import { z } from 'zod';
+
+/** The plugin's id, and the key of its `runners` value. */
+export const ACP = 'acp';
+
+/** The Agent Client Protocol version this runner speaks (a subset of v1: sessions, prompts, updates, permissions). */
+export const ACP_PROTOCOL_VERSION = 1;
+
+// ─── limits ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The longest line an agent may write before the child is ended: a bound on what one frame can hold in memory. */
+export const MAX_LINE_BYTES = 8 * 1024 * 1024;
+/** Requests to the agent in flight at once; the next is refused, not queued. */
+export const MAX_PENDING_REQUESTS = 64;
+/** Prompts held behind the one running, per ferret. */
+export const MAX_QUEUED_PROMPTS = 32;
+/** `initialize` and `session/new` (or `resume`) must each answer within this, or the start fails. */
+export const STARTUP_DEADLINE_MS = 60_000;
+/** A polite stop: how long `session/close` and a closed stdin get, then SIGTERM, then SIGKILL. */
+export const CLOSE_GRACE_MS = 10_000;
+export const TERM_GRACE_MS = 5_000;
+/** The most of one tool's input or output kept in the transcript, in characters. */
+export const MAX_TOOL_PAYLOAD = 16 * 1024;
+
+// ─── the JSON-RPC frames an agent writes (zod at the boundary: the child is untrusted) ────────────────────────────
+
+const RpcId = z.union([z.string().min(1).max(200), z.number().int()]);
+
+/** One line from the agent. Anything that is not exactly one of these ends the child. */
+export const AgentFrameSchema = z.union([
+  z.looseObject({
+    jsonrpc: z.literal('2.0'),
+    id: RpcId,
+    method: z.string().min(1).max(200),
+    params: z.unknown().optional(),
+  }),
+  z.looseObject({ jsonrpc: z.literal('2.0'), method: z.string().min(1).max(200), params: z.unknown().optional() }),
+  z.looseObject({
+    jsonrpc: z.literal('2.0'),
+    id: RpcId,
+    result: z.unknown().optional(),
+    error: z.looseObject({ code: z.number().int(), message: z.string().optional() }).optional(),
+  }),
+]);
+export type AgentFrame = z.infer<typeof AgentFrameSchema>;
+
+const TextContent = z.looseObject({ type: z.literal('text'), text: z.string() });
+const ToolStatus = z.enum(['pending', 'in_progress', 'completed', 'failed']);
+const ToolKind = z.enum([
+  'read',
+  'edit',
+  'delete',
+  'move',
+  'search',
+  'execute',
+  'think',
+  'fetch',
+  'switch_mode',
+  'other',
+]);
+
+/** The `session/update` kinds this runner reads; any other kind is ignored, never guessed. */
+export const SessionUpdateSchema = z.discriminatedUnion('sessionUpdate', [
+  z.looseObject({ sessionUpdate: z.literal('agent_message_chunk'), content: TextContent }),
+  z.looseObject({ sessionUpdate: z.literal('agent_thought_chunk'), content: TextContent }),
+  z.looseObject({
+    sessionUpdate: z.literal('tool_call'),
+    toolCallId: z.string().min(1).max(200),
+    title: z.string().max(2000).optional(),
+    kind: ToolKind.optional().catch(undefined),
+    status: ToolStatus.optional().catch(undefined),
+    rawInput: z.unknown().optional(),
+  }),
+  z.looseObject({
+    sessionUpdate: z.literal('tool_call_update'),
+    toolCallId: z.string().min(1).max(200),
+    title: z.string().max(2000).optional(),
+    status: ToolStatus.optional().catch(undefined),
+    rawOutput: z.unknown().optional(),
+  }),
+  z.looseObject({
+    sessionUpdate: z.literal('usage_update'),
+    used: z.number().nonnegative(),
+    size: z.number().nonnegative(),
+  }),
+]);
+export type SessionUpdate = z.infer<typeof SessionUpdateSchema>;
+
+export const UpdateParamsSchema = z.looseObject({
+  sessionId: z.string().min(1),
+  update: z.looseObject({ sessionUpdate: z.string() }),
+});
+
+export const PermissionParamsSchema = z.looseObject({
+  sessionId: z.string().min(1),
+  toolCall: z.looseObject({
+    toolCallId: z.string().min(1).max(200),
+    title: z.string().max(2000).optional(),
+    kind: ToolKind.optional().catch(undefined),
+    rawInput: z.unknown().optional(),
+  }),
+  options: z
+    .array(
+      z.looseObject({
+        optionId: z.string().min(1).max(200),
+        name: z.string().min(1).max(300),
+        kind: z.enum(['allow_once', 'allow_always', 'reject_once', 'reject_always']),
+      }),
+    )
+    .min(1)
+    .max(16),
+});
+export type PermissionParams = z.infer<typeof PermissionParamsSchema>;
+
+export const PromptResultSchema = z.looseObject({
+  stopReason: z.enum(['end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled']),
+  usage: z
+    .looseObject({
+      inputTokens: z.number().nonnegative().optional(),
+      outputTokens: z.number().nonnegative().optional(),
+    })
+    .optional(),
+});
+export const NewSessionResultSchema = z.looseObject({ sessionId: z.string().min(1).max(500) });
+
+// ─── what the harness hands the runner (parsed again here: the runner never trusts its caller's shape) ───────────
+
+const McpServerSchema = z.union([
+  z.strictObject({
+    name: z.string().min(1),
+    command: z.string().min(1),
+    args: z.array(z.string()),
+    env: z.record(z.string(), z.string()),
+  }),
+  z.strictObject({
+    name: z.string().min(1),
+    type: z.enum(['http', 'sse']),
+    url: z.string().min(1),
+    headers: z.record(z.string(), z.string()),
+  }),
+]);
+
+export const AcpLaunchSchema = z.strictObject({
+  mcpServers: z.array(McpServerSchema).max(64),
+  resume: z.enum(['session/resume', 'session/load']),
+  permissions: z.enum(['ask', 'allow-once']),
+  config: z
+    .strictObject({ model: z.string().min(1).optional(), reasoning_effort: z.string().min(1).optional() })
+    .optional(),
+});
+
+// ─── the transcript: Ferretry's own record of what an ACP ferret said and did (`acp-v1`) ──────────────────────────
+
+const At = z.string().refine(value => Number.isFinite(Date.parse(value)));
+const Text = z.string().max(256 * 1024);
+
+/**
+ * One line of a ferret's `acp-v1` transcript, written by the runner from what it COMMITTED: the prompts it sent, the
+ * agent's message and thought chunks merged per message, each tool's lifecycle, usage and how each turn ended. Never
+ * written: the `session/new` parameters (MCP env), stderr, or any text of an error the agent sent.
+ */
+export const AcpRecordSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ v: z.literal(1), at: At, kind: z.literal('user'), text: Text }),
+  z.strictObject({ v: z.literal(1), at: At, kind: z.literal('assistant'), text: Text }),
+  z.strictObject({ v: z.literal(1), at: At, kind: z.literal('thought'), text: Text }),
+  z.strictObject({
+    v: z.literal(1),
+    at: At,
+    kind: z.literal('tool'),
+    id: z.string(),
+    title: z.string().optional(),
+    tool: z.string().optional(),
+    status: z.string().optional(),
+    input: z
+      .string()
+      .max(MAX_TOOL_PAYLOAD + 64)
+      .optional(),
+  }),
+  z.strictObject({
+    v: z.literal(1),
+    at: At,
+    kind: z.literal('tool-update'),
+    id: z.string(),
+    status: z.string().optional(),
+    output: z
+      .string()
+      .max(MAX_TOOL_PAYLOAD + 64)
+      .optional(),
+  }),
+  z.strictObject({
+    v: z.literal(1),
+    at: At,
+    kind: z.literal('usage'),
+    inputTokens: z.number().optional(),
+    outputTokens: z.number().optional(),
+    used: z.number().optional(),
+    size: z.number().optional(),
+  }),
+  z.strictObject({
+    v: z.literal(1),
+    at: At,
+    kind: z.literal('turn'),
+    state: z.enum(['started', 'completed', 'aborted']),
+    stopReason: z.string().optional(),
+    cause: z.enum(['daemon-restart', 'agent-error', 'agent-exited']).optional(),
+  }),
+  z.strictObject({
+    v: z.literal(1),
+    at: At,
+    kind: z.literal('permission'),
+    tool: z.string(),
+    asked: z.array(z.string()),
+    chose: z.string().optional(),
+    auto: z.literal(true).optional(),
+  }),
+  z.strictObject({ v: z.literal(1), at: At, kind: z.literal('error'), message: z.string().max(1000) }),
+]);
+export type AcpRecord = z.infer<typeof AcpRecordSchema>;
+
+/** One transcript per ferret and ACP session, `<ferret>.<digest of the session id>`: the agent's own id never names a file. */
+export const ACP_TRANSCRIPTS = defineState({
+  name: 'transcripts',
+  path: '*.jsonl',
+  store: 'jsonl',
+  format: 1,
+  schema: AcpRecordSchema,
+  onDamaged: 'subsystem',
+});
+
+/** The sentence a turn cut off by a daemon restart is told in, in the ferret's journal and its transcript. */
+export const RESTART_CUT_OFF = 'the daemon restarted while this turn was running; it was not finished';
+
+// ─── what a harness plugin may ask of the runner (`uses: { acp: AcpPort }`) ───────────────────────────────────────
+
+/** How a message is put to an ACP agent from outside the runner's own `deliver`: the seam `Harness.inject` is built on. */
+export type AcpSendOutcome = 'handed' | 'unavailable' | 'uncertain';
+
+export interface AcpApi {
+  /**
+   * Puts `text` to the ferret's agent: a prompt now when none is running, else held in the ferret's own FIFO and sent when
+   * the one running ends. `unavailable`: no live agent for this ferret (nothing sent); `uncertain`: it may have been sent.
+   */
+  send(ferret: string, text: string): Promise<AcpSendOutcome>;
+  /** The ACP session id of the ferret's running agent: the `harnessConversation` a harness records after a start or resume. */
+  session(ferret: string): Promise<string | undefined>;
+  /** The ferret's transcript records, oldest first, newest `limit` of them: for a harness to build its `TranscriptReader` from. */
+  records(ferret: string, limit: number): Promise<readonly AcpRecord[]>;
+}
+export const AcpPort = definePort<AcpApi>('acp');

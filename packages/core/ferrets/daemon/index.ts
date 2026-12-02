@@ -134,8 +134,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   const tokens = new FerretTokenDirectory();
   const relocations = new RelocationFence(kernel.state, () => registry.list());
   const workFolders = new RegistryWorkFolders(registry);
-  const runnerOf = (): Runner | undefined => {
-    const found = hooks.provider(Runners, 'tmux');
+  // The ONE answer to "which runner is this ferret on": the `runner` its record names, never a single global.
+  const runnerOf = (ferret: FerretId): Runner | undefined => {
+    const key = registry.get(ferret)?.runner;
+    const found = key === undefined ? 'unavailable' : hooks.provider(Runners, key);
     return found === 'unavailable' ? undefined : found;
   };
   const harnessOf = (key: HarnessKey) => {
@@ -194,10 +196,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     schedule: { onceAfterStart: true },
     run: async () => {
       await ready();
-      const runner = runnerOf();
       for (const [ferret, found] of persistedPanes) {
         const record = registry.get(ferret);
         if (record === undefined) continue;
+        const runner = runnerOf(ferret);
         if (runner === undefined) {
           log.warn('a persisted pane could not be attached: no runner is available', { ferret });
           continue;
@@ -914,6 +916,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     hooks,
     needs,
     log,
+    runnerOf,
     registry,
     service,
     sessionStore,

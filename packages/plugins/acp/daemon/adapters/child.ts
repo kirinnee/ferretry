@@ -1,0 +1,197 @@
+import type { ChildHandle } from '@ferretry/kernel/contract';
+import { type Duration, err, ok, type Result } from '@ferretry/std';
+import { MAX_PENDING_REQUESTS } from '../../contract/index.ts';
+import {
+  decodeFrame,
+  encodeError,
+  encodeNotification,
+  encodeRequest,
+  encodeResult,
+  type FrameFault,
+  kindOf,
+  LineSplitter,
+} from '../lib/codec.ts';
+
+/** Why a request of ours got no result: the agent's own error CODE (its words are never kept), the deadline, or the child's end. */
+export type RpcFailure =
+  | { readonly kind: 'error'; readonly code: number }
+  | { readonly kind: 'timeout' }
+  | { readonly kind: 'exited' }
+  | { readonly kind: 'busy' };
+
+/** What the child's lines turn into for the session that owns it. */
+export interface ChildEvents {
+  /** The agent asks us something (a permission, or a method we do not offer: answered `-32601` by the child itself). */
+  request(id: string | number, method: string, params: unknown): void;
+  notification(method: string, params: unknown): void;
+  /** The child wrote something that is not a frame, or too much: it is ended and this says why, in fixed words. */
+  fault(fault: FrameFault | 'unknown_response'): void;
+  /** The child ended. `status` is its exit code, absent when a signal ended it. */
+  exit(status: number | undefined): void;
+}
+
+export interface Deadlines {
+  after(delay: Duration, fn: () => void): () => void;
+}
+
+interface Pending {
+  readonly resolve: (result: Result<unknown, RpcFailure>) => void;
+  readonly cancel: () => void;
+}
+
+/**
+ * ONE AGENT CHILD AS A JSON-RPC PEER over its stdin and stdout. It owns the pump (lines in, frames out), the pending
+ * requests and their deadlines, and nothing about what the methods mean. Stderr is drained and only COUNTED: its bytes
+ * can carry a token, so none is ever kept as text.
+ */
+export class AgentChild {
+  readonly #pending = new Map<number, Pending>();
+  #next = 1;
+  #ended = false;
+  /** How much the child wrote to stderr; the text is dropped as it arrives. */
+  stderrBytes = 0;
+
+  constructor(
+    private readonly child: ChildHandle,
+    private readonly events: ChildEvents,
+    private readonly clock: Deadlines,
+  ) {
+    void this.#pump();
+    void this.#drain();
+    void child.exited.then(
+      status => this.#end(status ?? undefined),
+      () => this.#end(undefined),
+    );
+  }
+
+  get pid(): number {
+    return this.child.pid;
+  }
+
+  get ended(): boolean {
+    return this.#ended;
+  }
+
+  /** One request: its result, or why there is none. At most {@link MAX_PENDING_REQUESTS} are in flight. */
+  call(method: string, params: unknown, deadline?: Duration): Promise<Result<unknown, RpcFailure>> {
+    if (this.#ended) return Promise.resolve(err({ kind: 'exited' }));
+    if (this.#pending.size >= MAX_PENDING_REQUESTS) return Promise.resolve(err({ kind: 'busy' }));
+    const id = this.#next++;
+    return new Promise(resolve => {
+      const cancel =
+        deadline === undefined
+          ? () => undefined
+          : this.clock.after(deadline, () => this.#settle(id, err({ kind: 'timeout' })));
+      this.#pending.set(id, { resolve, cancel });
+      if (!this.#write(encodeRequest(id, method, params))) this.#settle(id, err({ kind: 'exited' }));
+    });
+  }
+
+  notify(method: string, params: unknown): void {
+    this.#write(encodeNotification(method, params));
+  }
+
+  respond(id: string | number, result: unknown): void {
+    this.#write(encodeResult(id, result));
+  }
+
+  respondError(id: string | number, code: number, message: string): void {
+    this.#write(encodeError(id, code, message));
+  }
+
+  kill(signal: 'SIGTERM' | 'SIGKILL'): void {
+    try {
+      this.child.kill(signal);
+    } catch {
+      // already gone
+    }
+  }
+
+  #write(line: string): boolean {
+    if (this.#ended) return false;
+    try {
+      this.child.write(line);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  #settle(id: number, result: Result<unknown, RpcFailure>): void {
+    const pending = this.#pending.get(id);
+    if (pending === undefined) return;
+    this.#pending.delete(id);
+    pending.cancel();
+    pending.resolve(result);
+  }
+
+  #end(status: number | undefined): void {
+    if (this.#ended) return;
+    this.#ended = true;
+    for (const id of [...this.#pending.keys()]) this.#settle(id, err({ kind: 'exited' }));
+    this.events.exit(status);
+  }
+
+  #fault(fault: FrameFault | 'unknown_response'): void {
+    this.events.fault(fault);
+    this.kill('SIGKILL');
+  }
+
+  async #pump(): Promise<void> {
+    const splitter = new LineSplitter();
+    const reader = this.child.stdout.getReader();
+    try {
+      for (;;) {
+        const read = await reader.read();
+        if (read.done) return;
+        const lines = splitter.push(read.value);
+        if (!lines.ok) return this.#fault(lines.error);
+        for (const line of lines.value) {
+          const frame = decodeFrame(line);
+          if (!frame.ok) return this.#fault(frame.error);
+          const value = frame.value;
+          const kind = kindOf(value);
+          if (kind === 'response') {
+            const id = (value as { id: string | number }).id;
+            const pending = typeof id === 'number' ? this.#pending.get(id) : undefined;
+            if (pending === undefined) return this.#fault('unknown_response');
+            const failed = (value as { error?: { code: number } }).error;
+            this.#settle(
+              id as number,
+              failed === undefined
+                ? ok((value as { result?: unknown }).result)
+                : err({ kind: 'error', code: failed.code }),
+            );
+          } else if (kind === 'request') {
+            this.events.request(
+              (value as { id: string | number }).id,
+              (value as { method: string }).method,
+              (value as { params?: unknown }).params,
+            );
+          } else {
+            this.events.notification((value as { method: string }).method, (value as { params?: unknown }).params);
+          }
+        }
+      }
+    } catch {
+      // a broken pipe is the child's end, which `exited` reports
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  async #drain(): Promise<void> {
+    const reader = this.child.stderr.getReader();
+    try {
+      for (;;) {
+        const read = await reader.read();
+        if (read.done) return;
+        this.stderrBytes += read.value.byteLength;
+      }
+    } catch {
+      // nothing to drain
+    } finally {
+      reader.releaseLock();
+    }
+  }
+}

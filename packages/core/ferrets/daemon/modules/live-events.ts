@@ -40,7 +40,7 @@ export interface LiveEventsDeps {
   readonly readState: (id: SessionId) => Promise<unknown>;
   /** The registry's record of a ferret: which runner and handle its pane is, and whether it still runs. */
   readonly record: (ferret: FerretId) => FerretRecord | undefined;
-  readonly runner: () => Runner | undefined;
+  readonly runner: (ferret: FerretId) => Runner | undefined;
   readonly transcript: HarnessTranscript;
   readonly clock: ClockPort;
   /** Runs `tick` every `intervalMs` until the answer is called (`kernel.clock.every`). */
@@ -106,7 +106,7 @@ const paneOf = async (deps: LiveEventsDeps, id: SessionId): Promise<PaneState | 
   const record = deps.record(id as unknown as FerretId);
   if (record === undefined || record.state === 'stopped' || record.handle === undefined) return undefined;
   const look = await deps
-    .runner()
+    .runner(record.id)
     ?.look?.(record.handle as RunnerHandle, record.id)
     .catch(() => undefined);
   if (look?.status === undefined) return undefined;

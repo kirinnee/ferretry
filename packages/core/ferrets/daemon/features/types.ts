@@ -1,6 +1,6 @@
 import type { CallContext, FerretId, RouteHandler, SocketAccept, StateFileDef } from '@ferretry/kernel/contract';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
-import type { FerretIngestEvidence, FerretsApi, FerretSummary, FerretWaitFiles } from '../../contract/index.ts';
+import type { FerretIngestEvidence, FerretsApi, FerretSummary, FerretWaitFiles, Runner } from '../../contract/index.ts';
 import type manifest from '../../manifest.ts';
 import type { RunnerSessionGit } from '../adapters/session/filesystem/index.ts';
 import type { SessionFilesystem } from '../lib/session/filesystem/index.ts';
@@ -72,6 +72,8 @@ export interface FerretsContext {
   readonly hooks: Daemon['hooks'];
   readonly needs: Daemon['needs'];
   readonly log: ReturnType<Daemon['kernel']['log']['child']>;
+  /** The runner a ferret is on, from its record (`FerretRecord.runner`); `undefined` while that runner's plugin is off. */
+  readonly runnerOf: (ferret: FerretId) => Runner | undefined;
   readonly registry: FerretRegistry;
   readonly service: FerretsService;
   /** The session store (documents, config, state, archive) and the ferret's private session files. */

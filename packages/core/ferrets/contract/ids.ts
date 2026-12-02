@@ -72,8 +72,8 @@ export const HarnessKeySchema = z
   .regex(KEBAB_NAME, 'a harness key is lowercase letters, digits and -')
   .max(40);
 
-/** A runner key under `runners`: `tmux`. */
-export const RUNNER_KEYS = ['tmux'] as const;
+/** A runner key under `runners`: `tmux` (a pane) or `acp` (an agent spoken to over stdio JSON-RPC, no pane). */
+export const RUNNER_KEYS = ['tmux', 'acp'] as const;
 export const RunnerKeySchema = z.enum(RUNNER_KEYS);
 export type RunnerKey = z.infer<typeof RunnerKeySchema>;
 

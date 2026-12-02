@@ -4,8 +4,10 @@ import type {
   FormKey,
   HarnessDeliveryFailure,
   HarnessRefusal,
+  RunnerRequestOutcome,
 } from '@ferretry/core-ferrets/contract';
 import { ApiError, REFUSAL_SENTENCES } from '@ferretry/kernel/contract';
+import type { PermissionAnswerRequest } from '../../contract/index.ts';
 import type { FerretPane } from '../lib/permission/service.ts';
 
 /**
@@ -62,6 +64,20 @@ export class FerretFormPane implements FerretPane {
     if (!read.ok) return refused(ferretId, read.error);
     if (read.value.dead || !read.value.alive) throw new PaneUnknown(ferretId);
     return read.value.visible;
+  }
+
+  /** A runner that holds its own requests answers here; a ferret with no live agent, or a pane's prompts, are `unsupported`. */
+  async answerRequest(
+    ferretId: string,
+    answer: PermissionAnswerRequest,
+  ): Promise<RunnerRequestOutcome | 'unsupported'> {
+    if (this.ferrets.harness === undefined) return 'unsupported';
+    const harness = await this.ferrets.harness(ferretId as FerretId);
+    const sent = await harness?.answerRequest?.(
+      answer.requestId,
+      answer.kind === 'choice' ? { kind: 'choice', number: answer.number } : { kind: 'deny' },
+    );
+    return sent?.ok === true ? sent.value : 'unsupported';
   }
 
   async key(ferretId: string, key: FormKey): Promise<void> {
