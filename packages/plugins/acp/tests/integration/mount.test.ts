@@ -5,7 +5,7 @@ import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
 import { AcpPort, RESTART_CUT_OFF } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
-import { FERRET, realStart, until, world } from '../support/world.ts';
+import { FERRET, realStart, TRUSTED, until, world } from '../support/world.ts';
 
 /** The plugin as the kernel mounts it: `runners:acp` through the hook, `acp` as a port, and only `env` may be spawned. */
 const Probe = definePort<{ runner(): Runner }>('acp-probe');
@@ -48,6 +48,7 @@ describe('the plugin mounted on the kernel test host', () => {
       },
     });
     const runner = host.provided(Probe).runner();
+    host.provided(AcpPort).trust(TRUSTED);
     expect(runner.key).toBe('acp');
     expect(typeof host.provided(AcpPort).send).toBe('function');
     // Not a known launch shape (and `sh` is not a declared program either): nothing starts.
@@ -76,6 +77,7 @@ describe('the plugin mounted on the kernel test host', () => {
       start: (program, args, options) => realStart(program, args, options),
     });
     const runner = host.provided(Probe).runner();
+    host.provided(AcpPort).trust(TRUSTED);
     const w = await world();
     const started = await runner.start(await w.spec({ prompts: [[{ hang: true }]] }));
     if (!started.ok) throw new Error('start refused');

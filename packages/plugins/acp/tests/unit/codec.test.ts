@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { MAX_LINE_BYTES } from '../../contract/index.ts';
 import {
+  codeLabel,
   decodeFrame,
   encodeError,
   encodeNotification,
@@ -75,5 +76,15 @@ describe('the frames we write', () => {
       error: { code: -32601, message: 'method not found' },
     });
     expect(encodeResult(1, null).endsWith('\n')).toBe(true);
+  });
+});
+
+describe('naming an error code the agent chose', () => {
+  test('a code the protocol defines is named; any other number is `other`', () => {
+    expect(codeLabel(-32601)).toBe('-32601');
+    expect(codeLabel(-32000)).toBe('-32000');
+    expect(codeLabel(987654321)).toBe('other');
+    expect(codeLabel(-32099)).toBe('other');
+    expect(codeLabel(0)).toBe('other');
   });
 });

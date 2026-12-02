@@ -11,6 +11,7 @@ const state = { id: 'f1', status: 'running', turn: 1, turnState: 'your-turn', tu
 const sampleOf = async (
   record: Partial<FerretRecord> | undefined,
   mask: (value: string) => string = value => value,
+  runner: Partial<Runner> = {},
 ) => {
   const harness = {
     transcriptStamp: async () => undefined,
@@ -19,7 +20,7 @@ const sampleOf = async (
   const { live } = buildLiveEvents({
     readState: async () => state,
     record: () => record as FerretRecord | undefined,
-    runner: () => ({}) as unknown as Runner,
+    runner: () => runner as unknown as Runner,
     transcript: new HarnessTranscript(
       () => harness,
       () => 'fake-acp' as never,
@@ -52,5 +53,36 @@ describe('the live readout of a ferret a daemon restart cut off', () => {
     expect((await sampleOf({ state: 'stopped', cause: { kind: 'terminal_gone' } }))?.verb).toBeUndefined();
     expect((await sampleOf({ state: 'working' }))?.verb).toBeUndefined();
     expect((await sampleOf(undefined))?.verb).toBeUndefined();
+  });
+
+  it('marks the frame interrupted, so the page draws it where no turn is working', async () => {
+    const sampled = await sampleOf({ state: 'stopped', cause: { kind: 'terminal_gone', explained: CUT } });
+    expect(sampled).toMatchObject({ verb: CUT, interrupted: true });
+  });
+
+  /** The resume clears the cause the journal held; the runner's own record is what keeps the readout saying it. */
+  it("still says it after the ferret was resumed, from the runner's durable record, until that record is gone", async () => {
+    const resumed = { state: 'idle' } as Partial<FerretRecord>;
+    const said = await sampleOf(resumed, undefined, { interrupted: async () => CUT });
+    expect(said).toMatchObject({ verb: CUT, interrupted: true });
+    expect((await sampleOf(resumed, undefined, { interrupted: async () => undefined }))?.verb).toBeUndefined();
+    expect((await sampleOf(resumed, undefined, { interrupted: async () => undefined }))?.interrupted).toBeUndefined();
+  });
+
+  it('a runner that cannot answer says nothing, and a ferret nobody holds is never asked', async () => {
+    const failing = await sampleOf({ state: 'idle' }, undefined, {
+      interrupted: async () => {
+        throw new Error('unreadable');
+      },
+    });
+    expect(failing?.verb).toBeUndefined();
+    let asked = 0;
+    await sampleOf(undefined, undefined, {
+      interrupted: async () => {
+        asked += 1;
+        return CUT;
+      },
+    });
+    expect(asked).toBe(0);
   });
 });

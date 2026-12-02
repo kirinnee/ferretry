@@ -310,6 +310,12 @@ export interface Runner {
    */
   identify?(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerPaneIdentity | 'gone' | undefined>;
   /**
+   * Additive (ACP): the same sentence, read again and never consumed, for as long as the cut-off turn is still the ferret's last word
+   * (until its next prompt). It is what the live readout shows for a ferret a restart cut off, after it was resumed too: the
+   * proof is the runner's own durable record, not a cause that a resume clears. Absent: nothing to say.
+   */
+  interrupted?(ferret: FerretId): Promise<string | undefined>;
+  /**
    * Additive (c58-37, the Warden's "ask to stop background jobs"): ONE signal to ONE pid, delivered only if that pid, with
    * this start, descends from this pane's root at the moment of the call. `false`: not delivered (not a descendant, the
    * pid was reused, it is protected, or the pane is gone). Never init, the daemon or its parents. It is the narrowest

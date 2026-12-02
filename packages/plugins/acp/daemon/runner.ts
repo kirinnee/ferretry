@@ -35,18 +35,29 @@ import {
   PermissionParamsSchema,
   PromptResultSchema,
   RESTART_CUT_OFF,
+  RESTART_LEFTOVER,
   SessionUpdateSchema,
   STARTUP_DEADLINE_MS,
   TERM_GRACE_MS,
   UpdateParamsSchema,
 } from '../contract/index.ts';
 import { AgentChild } from './adapters/child.ts';
+import type { ChildLedger } from './adapters/children.ts';
 import type { PendingTurns, TranscriptFiles } from './adapters/transcripts.ts';
 import { refusedArgv } from './lib/argv.ts';
-import { scrubber, type Scrubber, secretValues } from './lib/scrub.ts';
+import { codeLabel } from './lib/codec.ts';
+import { hasUnmaskable, scrubber, type Scrubber, secretValues } from './lib/scrub.ts';
 import { mcpRefusal, wireServers } from './lib/mcp.ts';
 import { allowOnce, choiceOf, type HeldRequest, holdRequest, outcomeOf } from './lib/permission.ts';
-import { FRESH_VIEW, lookOf, observationOf, reduce, type SessionEvent, type SessionView } from './lib/session.ts';
+import {
+  FRESH_VIEW,
+  interruptedIn,
+  lookOf,
+  observationOf,
+  reduce,
+  type SessionEvent,
+  type SessionView,
+} from './lib/session.ts';
 
 /** What the runner needs from the daemon, each one a port: nothing here reaches around them. */
 export interface AcpDeps {
@@ -57,6 +68,8 @@ export interface AcpDeps {
   readonly transcripts: TranscriptFiles;
   /** The turn each ferret's agent is running, kept apart from the (bounded) transcript. */
   readonly pending: PendingTurns;
+  /** Where each agent child is written down at spawn, so a boot after a hard kill can end what that daemon left running. */
+  readonly children: ChildLedger;
   /**
    * Opens the MCP servers a launch names for THIS ferret's agent, at spawn only (any `${secret:NAME}` in their env or
    * headers). It answers the servers as they are sent in `session/new`, or why they cannot be. The runner never keeps,
@@ -115,9 +128,39 @@ export class AcpRunner implements Runner, AcpApi {
   readonly #byHandle = new Map<string, Live>();
   readonly #byFerret = new Map<FerretId, Live>();
   readonly #starting = new Set<FerretId>();
+  /** EVERY child this runner owns, from the instant it is spawned (a start still shaking hands too) until it is reaped. */
+  readonly #owned = new Set<Live>();
+  /** The executables a harness registered: the only programs a command may name. */
+  readonly #trusted = new Set<string>();
+  /** The ferrets whose agent the boot ended because the old daemon left it running, said once. */
+  readonly #leftovers = new Set<FerretId>();
   #closing = false;
+  #reaped: Promise<void> | undefined;
 
   constructor(private readonly deps: AcpDeps) {}
+
+  trust(executables: readonly string[]): void {
+    for (const path of executables) {
+      if (!isExactPath(path)) throw new Error('a registered executable must be an exact absolute path');
+      this.#trusted.add(path);
+    }
+  }
+
+  /**
+   * Ends what a daemon killed outright left running (see {@link ChildLedger}), once: the first boot question (`gone`, `interruption`)
+   * or start runs it and every later one waits for it (so a resume never races an old agent for the same ferret). The ferrets it ended say so when they are next settled.
+   */
+  reap(): Promise<void> {
+    this.#reaped ??= this.deps.children.reap().then(
+      ferrets => {
+        for (const ferret of ferrets) this.#leftovers.add(ferret);
+        if (ferrets.length > 0)
+          this.deps.log.warn('ACP agents the previous daemon left running were stopped', { count: ferrets.length });
+      },
+      () => undefined,
+    );
+    return this.#reaped;
+  }
 
   // ── start and resume ────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -145,12 +188,16 @@ export class AcpRunner implements Runner, AcpApi {
 
   async #launchOnce(spec: RunSpec, conversation: string | undefined): Promise<Result<RunningFerret, StartRefusal>> {
     const { log, clock } = this.deps;
+    if (this.#closing) {
+      log.warn('an ACP start was refused: the daemon is stopping', { ferret: spec.ferret });
+      return err('unavailable');
+    }
     const launch = AcpLaunchSchema.safeParse(spec.acp);
     if (!launch.success) {
       log.warn('an ACP start was refused: its launch block is not valid', { ferret: spec.ferret });
       return err('failed');
     }
-    const refused = refusedArgv(spec.command);
+    const refused = refusedArgv(spec.command, this.#trusted);
     if (refused !== undefined) {
       log.warn('an ACP start was refused by the argv guard', { ferret: spec.ferret, reason: refused });
       return err('failed');
@@ -160,6 +207,7 @@ export class AcpRunner implements Runner, AcpApi {
       log.warn('an ACP start was refused: this ferret already has an agent', { ferret: spec.ferret });
       return err('failed');
     }
+    await this.reap();
     await this.#settleCutOff(spec.ferret);
     const opened = await this.deps
       .mcp(spec.ferret, launch.data.mcpServers)
@@ -167,6 +215,13 @@ export class AcpRunner implements Runner, AcpApi {
     const bad = opened.ok ? mcpRefusal(opened.value) : opened.error;
     if (!opened.ok || bad !== undefined) {
       log.warn('an ACP start was refused: its MCP servers cannot be handed over', { ferret: spec.ferret });
+      return err('failed');
+    }
+    if (hasUnmaskable(opened.value)) {
+      // A value this short cannot be hidden without mangling every line, and it must never reach a record: no agent is started with it.
+      log.warn('an ACP start was refused: an MCP env or header value is too short to be kept out of the records', {
+        ferret: spec.ferret,
+      });
       return err('failed');
     }
     const [program, ...args] = spec.command;
@@ -205,8 +260,11 @@ export class AcpRunner implements Runner, AcpApi {
       }),
       end: () => end(),
     };
+    // Owned from the spawn: a stop that comes while the handshake is still open reaches this child too.
+    this.#owned.add(live);
     live.child = new AgentChild(handle, this.#events(live), clock);
     const child = live.child;
+    await this.deps.children.record(spec.ferret, child.pid);
     const deadline = milliseconds(STARTUP_DEADLINE_MS);
     const initialized = await child.call(
       'initialize',
@@ -236,6 +294,7 @@ export class AcpRunner implements Runner, AcpApi {
       live.replaying = false;
       if (!reopened.ok) return this.#failed(live, launch.data.resume, reopened.error);
     }
+    if (this.#closing) return this.#failed(live, 'startup', { kind: 'closing' });
     live.sessionId = sessionId as string;
     live.transcript = this.deps.transcripts.nameOf(spec.ferret, live.sessionId);
     for (const [configId, value] of Object.entries(launch.data.config ?? {})) {
@@ -263,7 +322,8 @@ export class AcpRunner implements Runner, AcpApi {
       ferret: live.ferret,
       method,
       failure: failure.kind,
-      code: failure.code,
+      // An agent picks its own numbers: only a code the protocol defines is named, so none can carry a value Ferretry handed it.
+      ...(failure.code === undefined ? {} : { code: codeLabel(failure.code) }),
     });
     live.child?.kill('SIGKILL');
     return err('failed');
@@ -280,8 +340,11 @@ export class AcpRunner implements Runner, AcpApi {
       exit: (status: number | undefined) => {
         live.exit = status === undefined ? {} : { status };
         live.held = undefined;
-        // The child led its own group: whatever it left running (a descendant holding a pipe) ends with it, at once.
-        live.child?.kill('SIGKILL');
+        // The child led its own group: whatever it left running (a descendant holding a pipe) ends with it, once, as it is reaped.
+        // The child is then retired from every list: no later stop signals a pid or group it no longer owns.
+        live.child?.sweepGroup();
+        this.#owned.delete(live);
+        if (live.child !== undefined) void this.deps.children.retire(live.ferret, live.child.pid);
         this.#record(live, { t: 'exited', at: this.deps.clock.now() });
         live.end();
         this.deps.log.info('an ACP agent ended', {
@@ -384,7 +447,7 @@ export class AcpRunner implements Runner, AcpApi {
         this.#record(live, {
           t: 'error',
           at,
-          message: `the agent reported an error (${answered.error.kind === 'error' ? answered.error.code : answered.error.kind})`,
+          message: `the agent reported an error (${answered.error.kind === 'error' ? codeLabel(answered.error.code) : answered.error.kind})`,
         });
       this.#record(live, { t: 'prompt-ended', at, cause: exited ? 'agent-exited' : 'agent-error' });
       await this.deps.pending.clear(live.ferret);
@@ -553,6 +616,7 @@ export class AcpRunner implements Runner, AcpApi {
 
   /** Proved gone: this daemon holds no agent for the ferret at all (every child dies with the daemon). */
   async gone(ferret: FerretId): Promise<boolean> {
+    await this.reap();
     return !this.#byFerret.has(ferret);
   }
 
@@ -592,19 +656,37 @@ export class AcpRunner implements Runner, AcpApi {
    * daemon runs, answers `undefined`.
    */
   async interruption(ferret: FerretId): Promise<string | undefined> {
+    await this.reap();
     if (this.#byFerret.has(ferret)) return undefined;
     return await this.#settleCutOff(ferret);
   }
 
   async #settleCutOff(ferret: FerretId): Promise<string | undefined> {
     const pending = await this.deps.pending.take(ferret);
-    if (pending === undefined) return undefined;
+    const left = this.#leftovers.delete(ferret);
+    if (pending === undefined) {
+      // An agent the old daemon left running was ended, though no turn was running: that is still said, in the journal's words.
+      return left ? RESTART_LEFTOVER : undefined;
+    }
     const at = this.deps.clock.now();
     await this.deps.transcripts.append(pending.transcript, [
       { v: 1, at, kind: 'turn', state: 'aborted', cause: 'daemon-restart' },
       { v: 1, at, kind: 'error', message: RESTART_CUT_OFF },
+      ...(left ? [{ v: 1 as const, at, kind: 'error' as const, message: RESTART_LEFTOVER }] : []),
     ]);
-    return RESTART_CUT_OFF;
+    return left ? `${RESTART_CUT_OFF}. ${RESTART_LEFTOVER}` : RESTART_CUT_OFF;
+  }
+
+  /**
+   * The sentence of a turn a restart cut off, read again from the ferret's own transcript and never consumed: it stays the ferret's
+   * last word until its next prompt, so the live readout still shows it after the ferret was resumed. A ferret this daemon runs
+   * a turn for says nothing.
+   */
+  async interrupted(ferret: FerretId): Promise<string | undefined> {
+    if (this.#byFerret.get(ferret)?.view.phase === 'busy') return undefined;
+    // The ferret's newest transcript: a resume that opened a new session has written nothing there yet, so the cut-off turn's is it.
+    const name = await this.deps.transcripts.latest(ferret);
+    return name === undefined ? undefined : interruptedIn(await this.deps.transcripts.records(name, 40));
   }
 
   /**
@@ -613,7 +695,8 @@ export class AcpRunner implements Runner, AcpApi {
    */
   async shutdown(): Promise<void> {
     this.#closing = true;
-    const all = [...this.#byHandle.values()];
+    // Every child owned right now, one still starting included; a child already reaped is gone from the set and never signalled.
+    const all = [...this.#owned];
     for (const live of all) live.child?.kill('SIGKILL');
     await Promise.all(all.map(async live => await bounded(live.ended, this.deps.clock, TERM_GRACE_MS)));
   }
@@ -629,3 +712,14 @@ const usageOf = (usage: { readonly inputTokens?: number | undefined; readonly ou
   ...(usage.inputTokens === undefined ? {} : { inputTokens: usage.inputTokens }),
   ...(usage.outputTokens === undefined ? {} : { outputTokens: usage.outputTokens }),
 });
+
+/** An exact absolute path: no `.` or `..` part, no doubled or trailing `/`, no NUL. */
+const isExactPath = (path: string): boolean =>
+  typeof path === 'string' &&
+  path.startsWith('/') &&
+  path !== '/' &&
+  !path.includes('\0') &&
+  path
+    .slice(1)
+    .split('/')
+    .every(part => part !== '' && part !== '.' && part !== '..');

@@ -6,7 +6,9 @@
  *
  * A shape is `env`, then any number of `-u NAME` (variables the agent must not inherit), then one or two ABSOLUTE program
  * paths (a runtime and its entry, or a CLI), then the shape's tail EXACTLY. Nothing else is accepted: no assignment, no
- * other `env` option, no relative path, no extra argument.
+ * other `env` option, no relative path, no extra argument. Every program path must also be one a harness REGISTERED (the
+ * exact string, see `AcpApi.trust`): a path nobody registered is refused whatever its shape, so a shape can never be filled
+ * with an executable that ignores the ACP arguments and starts a listener.
  *
  * Pure and total: a command in, the reason it is refused out, or `undefined` when it is a known shape.
  */
@@ -35,6 +37,7 @@ const sameTail = (rest: readonly string[], tail: readonly string[]): boolean =>
 
 export function refusedArgv(
   command: readonly string[],
+  trusted: ReadonlySet<string>,
   shapes: readonly LaunchShape[] = LAUNCH_SHAPES,
 ): string | undefined {
   if (command.length === 0) return 'the agent command is empty';
@@ -52,5 +55,8 @@ export function refusedArgv(
   }
   const rest = command.slice(at);
   const matched = shapes.some(shape => shape.programs === programs.length && sameTail(rest, shape.tail));
-  return matched ? undefined : 'the agent command is not a known ACP launch shape';
+  if (!matched) return 'the agent command is not a known ACP launch shape';
+  return programs.every(program => trusted.has(program))
+    ? undefined
+    : 'the agent command names an executable no harness registered';
 }

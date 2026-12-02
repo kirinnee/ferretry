@@ -1,6 +1,6 @@
 import { definePlugin } from '@ferretry/kernel/manifest';
 import { Runners } from '@ferretry/core-ferrets/contract';
-import { ACP, ACP_PENDING, ACP_TRANSCRIPTS, AcpPort } from './contract/index.ts';
+import { ACP, ACP_CHILDREN, ACP_PENDING, ACP_TRANSCRIPTS, AcpPort } from './contract/index.ts';
 
 /**
  * The ACP runner (`runners:acp`): one stdio JSON-RPC agent child per ferret and no pane. It is a runner like Terminals', so a
@@ -15,7 +15,7 @@ export default definePlugin({
   core: false,
   kinds: ['runner'],
   provides: { acp: AcpPort },
-  data: { state: [ACP_TRANSCRIPTS, ACP_PENDING] },
+  data: { state: [ACP_TRANSCRIPTS, ACP_PENDING, ACP_CHILDREN] },
   hooks: { takes: [{ hook: Runners, key: ACP }] },
   permissions: { spawn: ['env'], network: [], secrets: [] },
 });

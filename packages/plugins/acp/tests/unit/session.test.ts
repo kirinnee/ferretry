@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import type { SessionUpdate } from '../../contract/index.ts';
+import { type AcpRecord, RESTART_CUT_OFF, type SessionUpdate } from '../../contract/index.ts';
 import { holdRequest } from '../../daemon/lib/permission.ts';
 import {
   FRESH_VIEW,
+  interruptedIn,
   lookOf,
   observationOf,
   payload,
@@ -258,5 +259,26 @@ describe('every other event the fold records', () => {
 
   test('a payload over the cap is cut and says so', () => {
     expect(payload('x'.repeat(20_000))?.endsWith('…[truncated]')).toBe(true);
+  });
+});
+
+describe('a transcript that ends with a cut-off turn', () => {
+  const at = '2026-12-02T10:00:00.000Z';
+  const user: AcpRecord = { v: 1, at, kind: 'user', text: 'go' };
+  const started: AcpRecord = { v: 1, at, kind: 'turn', state: 'started' };
+  const aborted: AcpRecord = { v: 1, at, kind: 'turn', state: 'aborted', cause: 'daemon-restart' };
+  const said: AcpRecord = { v: 1, at, kind: 'error', message: RESTART_CUT_OFF };
+  const tool: AcpRecord = { v: 1, at, kind: 'tool', id: 't' };
+
+  test('says the sentence while nothing of a later turn follows, whatever notes sit after the abort', () => {
+    expect(interruptedIn([user, started, tool, aborted, said])).toBe(RESTART_CUT_OFF);
+    expect(interruptedIn([user, started, aborted])).toBe(RESTART_CUT_OFF);
+  });
+
+  test('says nothing once a later prompt or turn was written, for an abort of another cause, or for no records', () => {
+    expect(interruptedIn([user, started, aborted, said, user])).toBeUndefined();
+    expect(interruptedIn([aborted, said, started])).toBeUndefined();
+    expect(interruptedIn([user, { ...aborted, cause: 'agent-error' }])).toBeUndefined();
+    expect(interruptedIn([])).toBeUndefined();
   });
 });

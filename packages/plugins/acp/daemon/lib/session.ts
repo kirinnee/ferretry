@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { RunnerLook, RunnerPaneObservation } from '@ferretry/core-ferrets/contract';
-import { type AcpRecord, MAX_TOOL_PAYLOAD, type SessionUpdate } from '../../contract/index.ts';
+import { type AcpRecord, MAX_TOOL_PAYLOAD, RESTART_CUT_OFF, type SessionUpdate } from '../../contract/index.ts';
 import type { HeldRequest } from './permission.ts';
 
 /**
@@ -193,3 +193,18 @@ export function observationOf(
     ...(held === undefined ? {} : { blockingPrompt: mask(`Allow ${held.toolTitle}?`) }),
   };
 }
+
+/**
+ * Whether the transcript ENDS with a turn a daemon restart cut off: that turn's `aborted` record, with nothing of a later turn (a
+ * prompt, or a turn that started or ended) written since. Answers the one sentence that is said for it; a transcript with no such
+ * tail, or one whose cut-off turn a later turn followed, says nothing.
+ */
+export const interruptedIn = (records: readonly AcpRecord[]): string | undefined => {
+  for (let at = records.length - 1; at >= 0; at -= 1) {
+    const record = records[at] as AcpRecord;
+    if (record.kind === 'turn' && record.state === 'aborted' && record.cause === 'daemon-restart')
+      return RESTART_CUT_OFF;
+    if (record.kind === 'user' || record.kind === 'turn') return undefined;
+  }
+  return undefined;
+};

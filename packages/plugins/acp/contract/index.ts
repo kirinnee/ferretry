@@ -245,6 +245,23 @@ export const ACP_PENDING = defineState({
   onDamaged: { narrower: 'a damaged marker reads as no pending turn' },
 });
 
+/**
+ * `children/<ferret>.json`: the agent child a ferret's runner started, as its process id and the start time that process had
+ * (the pair tells it from a later process that was given the same id). Written at spawn and removed when the child is reaped; a
+ * daemon killed with no chance to stop its children leaves it, and the next daemon's boot reads it to end what is left.
+ */
+export const ACP_CHILDREN = defineState({
+  name: 'child',
+  path: 'children/*.json',
+  store: 'json',
+  format: 1,
+  schema: z.strictObject({ pid: z.number().int().positive(), start: z.string().min(1).max(100) }),
+  onDamaged: { narrower: 'a damaged record reads as no child to end' },
+});
+
+/** What a ferret's journal and transcript say when the boot ended an agent the old daemon left running. */
+export const RESTART_LEFTOVER = 'an agent the old daemon left running was stopped before this one started';
+
 /** The sentence a turn cut off by a daemon restart is told in, in the ferret's journal and its transcript. */
 export const RESTART_CUT_OFF = 'the daemon restarted while this turn was running; it was not finished';
 
@@ -259,6 +276,13 @@ export interface AcpApi {
    * the one running ends. `unavailable`: no live agent for this ferret (nothing sent); `uncertain`: it may have been sent.
    */
   send(ferret: string, text: string): Promise<AcpSendOutcome>;
+  /**
+   * A harness names the executables its agent runs as, each an exact absolute path it resolved (a runtime and its entry file, or a
+   * CLI). The runner starts only a command whose every program path was named here: a path nobody registered is refused, whatever
+   * the rest of the command looks like. A path that is relative, has a `.` or `..` part, a doubled or trailing `/`, or a NUL is not
+   * taken, and `trust` says so by throwing. Repeating a path is harmless.
+   */
+  trust(executables: readonly string[]): void;
   /** The ACP session id of the ferret's running agent: the `harnessConversation` a harness records after a start or resume. */
   session(ferret: string): Promise<string | undefined>;
   /** The ferret's transcript records, oldest first, newest `limit` of them: for a harness to build its `TranscriptReader` from. */

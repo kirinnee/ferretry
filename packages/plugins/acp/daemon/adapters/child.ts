@@ -48,6 +48,7 @@ export class AgentChild {
   readonly #pending = new Map<number, Pending>();
   #next = 1;
   #ended = false;
+  #swept = false;
   #cancelEof: () => void = () => undefined;
   /** How much the child wrote to stderr; the text is dropped as it arrives. */
   stderrBytes = 0;
@@ -100,7 +101,26 @@ export class AgentChild {
     this.#write(encodeError(id, code, message));
   }
 
+  /**
+   * Signals the child's group, while the child is alive. Once it is reaped the handle is retired: its pid (and the group it led) can
+   * belong to another process by now, so no signal is ever sent to it again, whoever asks (the one sweep at the reap is {@link sweepGroup}).
+   */
   kill(signal: 'SIGTERM' | 'SIGKILL'): void {
+    if (this.#ended) return;
+    this.#signal(signal);
+  }
+
+  /**
+   * The ONE group signal after the child is reaped, sent at that instant by its end (never again): whatever the child left running in
+   * its group (a descendant holding a pipe) ends with it. The group can only be one the child led, because it was reaped a moment ago.
+   */
+  sweepGroup(): void {
+    if (this.#swept) return;
+    this.#swept = true;
+    this.#signal('SIGKILL');
+  }
+
+  #signal(signal: 'SIGTERM' | 'SIGKILL'): void {
     try {
       this.child.kill(signal);
     } catch {

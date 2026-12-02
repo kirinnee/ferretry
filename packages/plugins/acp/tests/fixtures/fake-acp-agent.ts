@@ -4,8 +4,8 @@
  * `script.log`; the `session/new` / `resume` / `load` params are written to `script.received` so a test can prove what the
  * runner SENT (and that it wrote nowhere else).
  *
- * Script: { log, received, session?, newError?, replay?: update[], stderr?: string, prompts: Step[][] }
- * Step:   { update } | { permission } | { wait: ms } | { hang } | { crash: code } | { garbage } | { closeStdout } | { orphan } | { end: stopReason }
+ * Script: { log, received, session?, newError?, newErrorCode?, holdInitialize?, replay?: update[], stderr?: string, prompts: Step[][] }
+ * Step:   { update } | { permission } | { wait: ms } | { hang } | { crash: code } | { garbage } | { closeStdout } | { orphan } | { fail: code } | { end: stopReason }
  */
 import { appendFileSync, closeSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,6 +15,8 @@ interface Script {
   received: string;
   session?: string;
   newError?: boolean;
+  newErrorCode?: number;
+  holdInitialize?: boolean;
   replay?: unknown[];
   stderr?: string;
   orphanPid?: string;
@@ -66,7 +68,8 @@ async function runPrompt(id: string | number): Promise<void> {
       // A descendant in the agent's own process group that outlives the agent and holds the pipes.
       const orphan = Bun.spawn(['sleep', '60'], { stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' });
       writeFileSync(script.orphanPid as string, String(orphan.pid));
-    } else if ('garbage' in step) out('this is not json\n');
+    } else if ('fail' in step) return send({ id, error: { code: step.fail as number, message: 'failed' } });
+    else if ('garbage' in step) out('this is not json\n');
     else if ('end' in step)
       return send({ id, result: { stopReason: step.end, usage: { inputTokens: 11, outputTokens: 7 } } });
   }
@@ -87,12 +90,17 @@ function handle(message: {
   log({ method });
   switch (method) {
     case 'initialize':
+      // Never answered: a start stays in its handshake for as long as the test wants it to.
+      if (script.holdInitialize === true) break;
       send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
       break;
     case 'session/new':
       writeFileSync(script.received, JSON.stringify(params));
       if (script.newError === true)
-        send({ id, error: { code: -32000, message: `cannot start: ${JSON.stringify(params)}` } });
+        send({
+          id,
+          error: { code: script.newErrorCode ?? -32000, message: `cannot start: ${JSON.stringify(params)}` },
+        });
       else send({ id, result: { sessionId: SESSION } });
       break;
     case 'session/resume':

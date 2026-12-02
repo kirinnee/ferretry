@@ -69,3 +69,13 @@ export function kindOf(frame: AgentFrame): FrameKind {
   if ('method' in frame) return 'id' in frame && frame.id !== undefined ? 'request' : 'notification';
   return 'response';
 }
+
+/** The JSON-RPC and ACP error codes the protocol itself defines (parse, request, method, params, internal, server, auth, not found). */
+const PROTOCOL_CODES: ReadonlySet<number> = new Set([-32700, -32600, -32601, -32602, -32603, -32000, -32002]);
+
+/**
+ * How an error code the AGENT chose is named in a log or a record: a code the protocol defines as itself, anything else as
+ * `other`. An agent picks its own numbers, and one can equal an MCP value Ferretry handed it, so no agent-chosen number is
+ * ever written as it came.
+ */
+export const codeLabel = (code: number): string => (PROTOCOL_CODES.has(code) ? String(code) : 'other');

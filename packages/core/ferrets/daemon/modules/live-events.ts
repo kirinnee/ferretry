@@ -93,23 +93,35 @@ class MaskedLiveActivity implements LiveActivitySource {
 }
 
 /**
- * A ferret stopped because a daemon restart cut its turn off says so in its readout: the runner's own sentence (the cause's
- * `explained`) is the frame's one text, so the turn that was not finished is never silently lost. Any other ferret is the
- * inner source's, unchanged.
+ * A ferret whose last turn a daemon restart cut off says so in its readout: the runner's own sentence is the frame's one text,
+ * so the turn that was not finished is never silently lost. The proof is durable: a ferret stopped by it has the cause's
+ * `explained`, and one that was resumed since (the resume clears the cause) has the runner's own record, read again
+ * (`Runner.interrupted`) until its next prompt. A ferret with a turn working, or any other ferret, is the inner source's, unchanged.
  */
 class InterruptedLive implements LiveActivitySource {
   constructor(
     private readonly inner: LiveActivitySource,
     private readonly record: LiveEventsDeps['record'],
+    private readonly runner: LiveEventsDeps['runner'],
     private readonly clock: ClockPort,
   ) {}
 
   async sample(sessionId: string, signal: AbortSignal): Promise<SessionLiveActivity | undefined> {
     const sample = await this.inner.sample(sessionId, signal);
-    const held = this.record(sessionId as unknown as FerretId);
+    if (sample?.turnStartedAt !== undefined) return sample;
+    const id = sessionId as unknown as FerretId;
+    const held = this.record(id);
     const cause = held?.state === 'stopped' ? held.cause : undefined;
-    if (cause?.kind !== 'terminal_gone' || cause.explained === undefined) return sample;
-    return { ...(sample ?? { sessionId, at: this.clock.now() }), verb: cause.explained.slice(0, VERB_MAX) };
+    const said =
+      cause?.kind === 'terminal_gone' && cause.explained !== undefined
+        ? cause.explained
+        : held === undefined
+          ? undefined
+          : await this.runner(id)
+              ?.interrupted?.(id)
+              .catch(() => undefined);
+    if (said === undefined) return sample;
+    return { ...(sample ?? { sessionId, at: this.clock.now() }), verb: said.slice(0, VERB_MAX), interrupted: true };
   }
 }
 
@@ -151,7 +163,7 @@ export function buildLiveEvents(deps: LiveEventsDeps): {
     hookHistory(deps.history),
   );
   return {
-    live: new MaskedLiveActivity(new InterruptedLive(live, deps.record, deps.clock), deps.redaction),
+    live: new MaskedLiveActivity(new InterruptedLive(live, deps.record, deps.runner, deps.clock), deps.redaction),
     transcript: new FileTranscriptChanges({
       file: async sessionId => await deps.transcript.reads.transcriptFile(sessionId as SessionId),
       stat: deps.transcript.reads.transcriptStat,

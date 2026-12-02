@@ -4,12 +4,15 @@ import { refusedArgv } from '../../daemon/lib/argv.ts';
 /** The runner's closed launch guard: only an exact known shape starts; everything else is refused by default. */
 describe('the launch guard (an allowlist)', () => {
   const NODE = ['/node/bin/node', '/agent/entry.js'];
+  const TRUSTED = new Set([...NODE, '/usr/bin/agent', '/opt/webster/node', '/opt/webster/headless.js']);
   const REFUSED = 'the agent command is not a known ACP launch shape';
 
   test('the known shapes pass, with any unsets in front', () => {
-    expect(refusedArgv(['env', ...NODE, '--profile', 'acp'])).toBeUndefined();
-    expect(refusedArgv(['env', '-u', 'OTHER_KEY', '-u', 'ANOTHER', ...NODE, '--profile', 'acp'])).toBeUndefined();
-    expect(refusedArgv(['env', '/usr/bin/agent', 'acp'])).toBeUndefined();
+    expect(refusedArgv(['env', ...NODE, '--profile', 'acp'], TRUSTED)).toBeUndefined();
+    expect(
+      refusedArgv(['env', '-u', 'OTHER_KEY', '-u', 'ANOTHER', ...NODE, '--profile', 'acp'], TRUSTED),
+    ).toBeUndefined();
+    expect(refusedArgv(['env', '/usr/bin/agent', 'acp'], TRUSTED)).toBeUndefined();
   });
 
   test.each([
@@ -31,15 +34,28 @@ describe('the launch guard (an allowlist)', () => {
     ['an unset with no name', ['env', '-u']],
     ['a program that is not env', ['sh', '-c', 'true']],
   ])('%s is refused', (_name, command) => {
-    expect(refusedArgv(command)).toBeDefined();
+    expect(refusedArgv(command, TRUSTED)).toBeDefined();
   });
 
   test('a refusal says it is not a known shape, and an empty command says it is empty', () => {
-    expect(refusedArgv(['env', ...NODE, 'web'])).toBe(REFUSED);
-    expect(refusedArgv([])).toBe('the agent command is empty');
+    expect(refusedArgv(['env', ...NODE, 'web'], TRUSTED)).toBe(REFUSED);
+    expect(refusedArgv([], TRUSTED)).toBe('the agent command is empty');
   });
 
   test('a value that merely contains a word is a path, not a mode', () => {
-    expect(refusedArgv(['env', '/opt/webster/node', '/opt/webster/headless.js', '--profile', 'acp'])).toBeUndefined();
+    expect(
+      refusedArgv(['env', '/opt/webster/node', '/opt/webster/headless.js', '--profile', 'acp'], TRUSTED),
+    ).toBeUndefined();
+  });
+
+  /** Sol r2 #1: a shape filled with a path no harness registered would run whatever that path is, listener flags and all. */
+  test('an absolute program nobody registered is refused whatever the rest looks like', () => {
+    const UNREGISTERED = 'the agent command names an executable no harness registered';
+    expect(refusedArgv(['env', '/tmp/any/listener', 'acp'], TRUSTED)).toBe(UNREGISTERED);
+    expect(refusedArgv(['env', ...NODE, '--profile', 'acp'], new Set())).toBe(UNREGISTERED);
+    expect(refusedArgv(['env', '/node/bin/node', '/other/entry.js', '--profile', 'acp'], TRUSTED)).toBe(UNREGISTERED);
+    // The exact string only: a spelling of a registered path is another path.
+    expect(refusedArgv(['env', '/usr/bin/../bin/agent', 'acp'], TRUSTED)).toBe(UNREGISTERED);
+    expect(refusedArgv(['env', '/usr/bin/agent', 'acp'], TRUSTED)).toBeUndefined();
   });
 });

@@ -237,6 +237,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
         "the boot sweep reads this user's process table WITHOUT running a program found on PATH (a planted `ps` could name any same-user pid): /proc/<pid>/cmdline and /proc/<pid>/status on Linux, and the host platform name to choose between that and the absolute system ps; it reads nothing but those two files and `stat`s the system ps candidates, and signals only a pid it matched and re-read (E6 security round; kernel.processes answers about a folder of its own roots only, not an ssh-agent socket path)",
     },
     {
+      pkg: 'acp',
+      folder: 'daemon/adapters/process-groups.ts',
+      reason:
+        "the boot's reaper of agent children a SIGKILLed daemon left running: it reads one pid's start mark and group (/proc/<pid>/stat on Linux, the absolute system ps with an empty environment on macOS) and signals the process group of a leader it has just matched to the recorded start mark; kernel.processes answers about a folder of its own roots only, and no kernel port signals a group (D1 review round 2)",
+    },
+    {
       pkg: 'terminals',
       folder: 'cli/adapters/jobs/process-ports.ts',
       reason:
