@@ -89,6 +89,25 @@ const signalName = (code: string | number | null): string | null => (code === nu
 const MAX_EXTRA_PIPES = 4;
 
 /**
+ * WHO CLOSES THE DAEMON'S END OF AN EXTRA PIPE depends on the runtime, and this is the one place that knows.
+ * - Bun 1.4.0 and later: reading `child.stdio` hands the descriptors to the caller and finalization skips them, so
+ *   `closePipes` is the only close there is (bun-v1.4.4 src/runtime/api/bun/subprocess.rs L903-L936, the getter, and
+ *   L1292-L1301, finalize_streams closing only OwnedFd).
+ * - Bun 1.3.x: Bun keeps the descriptors and closes them when the child is finalized (bun-v1.3.13
+ *   src/bun.js/api/bun/subprocess.zig L726-L745, finalizeStreams), so a close here would be a second close of a number the
+ *   next child may already hold.
+ * One owner either way. FAIL SAFE: a version that is unknown or does not parse counts as "the caller owns them", because
+ * a leaked descriptor per child is the worse failure on what ships (the pinned Bun is 1.4.x, nix/bun.nix).
+ */
+const callerOwnsExtraPipes = (): boolean => {
+  const match = /^(\d+)\.(\d+)/u.exec(Bun.version);
+  if (match === null) return true;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  return !(major === 1 && minor < 4);
+};
+
+/**
  * The NON-secret environment names `git` and `gh` children are given from the daemon's own environment, so a
  * keyring-backed `gh` (the session bus and runtime directory), its own config folder, an ssh agent for clones and an
  * operator's proxy keep working. Every other name, and every token (`GH_TOKEN`, `GITHUB_TOKEN`, ...), stays out: a
@@ -280,12 +299,14 @@ export function bunSpawn(
     // Reading `stdio` hands the daemon's ends over; Bun made them close-on-exec.
     const pipes = extra === 0 ? [] : (child.stdio as unknown as readonly (number | null)[]).slice(3, 3 + extra);
     let pipesOpen = pipes.length > 0;
+    const ownsPipes = callerOwnsExtraPipes();
     const handle: ChildHandle = {
       pid: child.pid,
       pipes: pipes.filter((fd): fd is number => typeof fd === 'number'),
       closePipes: () => {
         if (!pipesOpen) return;
         pipesOpen = false;
+        if (!ownsPipes) return;
         for (const fd of pipes) if (typeof fd === 'number') closeDescriptor(fd, () => undefined);
       },
       stdout: child.stdout,

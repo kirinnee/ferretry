@@ -1,15 +1,18 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
+import { fstatSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { startChildThread } from '../../../daemon/adapters/child-speech-thread.ts';
-import { nativeHostCommand } from '../../../daemon/adapters/worker-speech-thread.ts';
+import type { DiagnosticLog } from '../../../daemon/adapters/host-diagnostics.ts';
+import { readHostPipe } from '../../../daemon/adapters/host-pipe.ts';
+import { nativeHostCommand, SPEECH_HOST_URL } from '../../../daemon/adapters/worker-speech-thread.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
 import type { EnginePathsPort, ReplyThread, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { LOAD_ROLES } from '../../../daemon/lib/engine/protocol.ts';
 import type { ReplyCall } from '../../../daemon/lib/reply/protocol.ts';
-import { encodeFrame, MAX_FRAME_BYTES } from '../../../daemon/lib/native/frames.ts';
+import { encodeFrame, FrameReader, MAX_FRAME_BYTES } from '../../../daemon/lib/native/frames.ts';
 import { NATIVE_ADDON_ROLE, type NativeTarget } from '../../../daemon/lib/native/catalog.ts';
 import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { REPLY_ROLES, type ReplyFile } from '../../../daemon/lib/reply/catalog.ts';
@@ -41,12 +44,13 @@ const gone = async (pid: number): Promise<boolean> => {
   }
   return false;
 };
-const hostThread = (clock = fixedClock()) =>
+const hostThread = (clock = fixedClock(), log?: DiagnosticLog) =>
   startChildThread<ReplyCall & { kind: string }, { ok: true; kind: string }>({
     spawn: spawns,
     clock,
     command,
     words: 'reply voice',
+    ...(log === undefined ? {} : { log }),
   });
 
 afterAll(() => {
@@ -122,15 +126,192 @@ describe('the child thread', () => {
     expect(await gone(warm.pid)).toBe(true);
   });
 
-  test('bytes that are not a frame end the host: the stream cannot be trusted to find the next frame', async () => {
+  test('a library printing on stdout and stderr (partial lines, binary junk, floods) does not hurt the host: every frame arrives intact', async () => {
+    const lines: { message: string; fields: Record<string, unknown> | undefined }[] = [];
+    const thread = hostThread(fixedClock(), {
+      info: (message, fields) => void lines.push({ message, fields: fields as Record<string, unknown> | undefined }),
+    });
+    const warm = (await thread.call({ kind: 'load', engine: 'native' } as never)) as unknown as { pid: number };
+    for (let round = 0; round < 3; round += 1) {
+      const reply = (await thread.call({ kind: 'speak', text: 'NOISE', speaker: 0 } as never)) as unknown as {
+        samples: Float32Array;
+        pid: number;
+      };
+      expect(reply.pid).toBe(warm.pid);
+      expect(reply.samples.length).toBe(160);
+      expect(reply.samples.every(sample => sample === 0.25)).toBe(true);
+    }
+    expect(alive(warm.pid)).toBe(true);
+    await thread.terminate();
+    // What it printed is a diagnostic and nothing else: the log is told how much, never what.
+    const printed = lines.filter(line => line.message.startsWith('speech host printed'));
+    expect(printed.map(line => line.fields?.stream).sort()).toEqual(['stderr', 'stdout']);
+    for (const line of printed) {
+      expect(Object.keys(line.fields ?? {}).sort()).toEqual(['bytes', 'lines', 'pid', 'stream']);
+      expect(Number(line.fields?.bytes)).toBeGreaterThan(0);
+      expect(Number(line.fields?.lines)).toBeGreaterThan(0);
+    }
+    expect(JSON.stringify(lines)).not.toMatch(/graph was optimised|libmediapipe|noise line/u);
+  });
+
+  test('a host that prints a private sentence on stderr leaves no trace of it in the log', async () => {
+    const lines: { message: string; fields: Record<string, unknown> | undefined }[] = [];
+    const thread = hostThread(fixedClock(), {
+      info: (message, fields) => void lines.push({ message, fields: fields as Record<string, unknown> | undefined }),
+    });
+    const sentence = 'the quiet river remembers my bank password';
+    await thread.call({ kind: 'speak', text: `PRIVATE ${sentence}`, speaker: 0 } as never);
+    await thread.terminate();
+    await Bun.sleep(100);
+    const logged = JSON.stringify(lines);
+    expect(logged).not.toContain('quiet river');
+    expect(logged).not.toContain('password');
+    expect(lines.some(line => line.fields?.stream === 'stderr' && Number(line.fields.bytes) > sentence.length)).toBe(
+      true,
+    );
+  });
+
+  test('a host that writes whole answers and exits at once still delivers every one of them', async () => {
+    for (let round = 0; round < 3; round += 1) {
+      const thread = hostThread();
+      const later = Array.from({ length: 7 }, (_, index) =>
+        thread.call({ kind: 'speak', text: `LATER ${index}`, speaker: 0 } as never),
+      );
+      const last = thread.call({ kind: 'speak', text: 'FLUSHEND', speaker: 0 } as never);
+      const replies = (await Promise.all([...later, last])) as unknown as { samples: Float32Array }[];
+      expect(replies).toHaveLength(8);
+      for (const reply of replies) expect(reply.samples.length).toBe(160);
+      // The host has ended: the next call says so at once.
+      await expect(thread.call({ kind: 'speak', text: 'again', speaker: 0 } as never)).rejects.toBeInstanceOf(
+        ChildStopped,
+      );
+    }
+  });
+
+  test('an answer cut short by a closed frame pipe fails the call at once with a plain sentence, not at its deadline', async () => {
     const thread = hostThread();
     const warm = (await thread.call({ kind: 'load', engine: 'native' } as never)) as unknown as { pid: number };
     const failure = (await thread
-      .call({ kind: 'speak', text: 'NOISE', speaker: 0 } as never)
+      .call({ kind: 'speak', text: 'TRUNCATE', speaker: 0 } as never)
+      .catch((e: unknown) => e)) as Error;
+    expect(failure).toBeInstanceOf(ChildStopped);
+    expect(failure.message).toBe('The reply voice stopped: it sent an answer that was cut short.');
+    expect(await gone(warm.pid)).toBe(true);
+  });
+
+  test('a frame pipe closed between answers fails what waits at once, and the host is ended', async () => {
+    const thread = hostThread();
+    const warm = (await thread.call({ kind: 'load', engine: 'native' } as never)) as unknown as { pid: number };
+    const failure = (await thread
+      .call({ kind: 'speak', text: 'CLOSEPIPE', speaker: 0 } as never)
+      .catch((e: unknown) => e)) as Error;
+    expect(failure).toBeInstanceOf(ChildStopped);
+    expect(failure.message).toBe('The reply voice stopped: it closed the pipe its answers go on.');
+    expect(await gone(warm.pid)).toBe(true);
+  });
+
+  test('bytes that are not a frame ON THE FRAME DESCRIPTOR end the host: the stream cannot be trusted to find the next frame', async () => {
+    const thread = hostThread();
+    const warm = (await thread.call({ kind: 'load', engine: 'native' } as never)) as unknown as { pid: number };
+    const failure = (await thread
+      .call({ kind: 'speak', text: 'BADFRAME', speaker: 0 } as never)
       .catch((e: unknown) => e)) as Error;
     expect(failure.message).toMatch(/could not be read/u);
     expect(await gone(warm.pid)).toBe(true);
   });
+
+  test('the real speech host answers on fd 3 and prints nothing but its own diagnostics on stdout', async () => {
+    const child = Bun.spawn([process.execPath, fileURLToPath(SPEECH_HOST_URL), 'reply'], {
+      stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
+      env: { PATH: process.env.PATH ?? '' },
+    });
+    spawns.pids.push(child.pid);
+    const fd = (child.stdio as unknown as readonly (number | null)[])[3] as number;
+    const stdout = new Response(child.stdout).text();
+    child.stdin.write(encodeFrame({ probe: true }));
+    child.stdin.flush();
+    const reader = new FrameReader();
+    let answer: unknown;
+    const watchdog = Bun.sleep(20_000).then(() => 'timeout' as const);
+    const read = (async () => {
+      for await (const chunk of readHostPipe(fd, () => false)) {
+        const [frame] = reader.push(chunk);
+        if (frame !== undefined) {
+          answer = frame.message;
+          return;
+        }
+      }
+    })();
+    await Promise.race([read, watchdog]);
+    expect(answer).toEqual({ probe: true, ok: true });
+    child.stdin.end();
+    expect(await child.exited).toBe(0);
+    expect(await stdout).toBe('');
+  });
+
+  test('the frame pipe has one owner: reading it to its end does not close it, and sequential hosts across finalization all answer', async () => {
+    const spawnReal = async (): Promise<number> => {
+      const child = Bun.spawn([process.execPath, fileURLToPath(SPEECH_HOST_URL), 'reply'], {
+        stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
+        env: { PATH: process.env.PATH ?? '' },
+      });
+      spawns.pids.push(child.pid);
+      const fd = (child.stdio as unknown as readonly (number | null)[])[3] as number;
+      child.stdin.write(encodeFrame({ probe: true }));
+      child.stdin.flush();
+      const reader = new FrameReader();
+      for await (const chunk of readHostPipe(fd, () => false)) if (reader.push(chunk).length > 0) break;
+      child.stdin.end();
+      await child.exited;
+      for await (const _ of readHostPipe(fd, () => false)) void _;
+      // Read to its end: the descriptor is still open, because it is not ours to close.
+      await Bun.sleep(20);
+      expect(() => fstatSync(fd)).not.toThrow();
+      return fd;
+    };
+    for (let round = 0; round < 3; round += 1) {
+      await spawnReal();
+      Bun.gc(true);
+      await Bun.sleep(30);
+      Bun.gc(true);
+      const thread = hostThread();
+      const reply = (await thread.call({
+        kind: 'speak',
+        text: `after host ${round}`,
+        speaker: 0,
+      } as never)) as unknown as {
+        samples: Float32Array;
+      };
+      expect(reply.samples.length).toBe(160);
+      await thread.terminate();
+    }
+  }, 30_000);
+
+  test('retired hosts give their frame descriptor back: after 60 sequential real hosts the process holds no more descriptors', async () => {
+    const open = (): number => readdirSync('/dev/fd').length;
+    const retire = async (round: number): Promise<void> => {
+      const thread = hostThread();
+      await thread.call({ kind: 'speak', text: `host ${round}`, speaker: 0 } as never);
+      await thread.terminate();
+    };
+    // One host first, so what a first start allocates once (a pool, a cache) is not counted as a leak.
+    await retire(-1);
+    const settle = async (): Promise<void> => {
+      for (let pass = 0; pass < 3; pass += 1) {
+        await Bun.sleep(50);
+        Bun.gc(true);
+      }
+    };
+    await settle();
+    const before = open();
+    for (let round = 0; round < 60; round += 1) {
+      await retire(round);
+      if (round % 20 === 19) Bun.gc(true);
+    }
+    await settle();
+    // A leak is one descriptor per host (60 here); the allowance is for whatever the runtime itself opens meanwhile.
+    expect(open() - before).toBeLessThanOrEqual(6);
+  }, 120_000);
 
   test('a request over the frame bound is refused before it is sent, and the host is not hurt', async () => {
     const thread = hostThread();
@@ -151,11 +332,11 @@ describe('the child thread', () => {
   });
 
   test('a host whose daemon is gone (its stdin closed) ends itself: no orphan', async () => {
-    const child = Bun.spawn([process.execPath, FAKE_HOST, 'reply'], { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' });
+    const child = Bun.spawn([process.execPath, FAKE_HOST, 'reply'], { stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
     spawns.pids.push(child.pid);
     child.stdin.write(encodeFrame({ id: 1, kind: 'probe' }));
     child.stdin.flush();
-    await child.stdout.getReader().read();
+    for await (const _ of readHostPipe((child.stdio as unknown as readonly number[])[3] as number, () => false)) break;
     child.stdin.end();
     expect(await Promise.race([child.exited, Bun.sleep(5000).then(() => 'still running')])).toBe(0);
   });

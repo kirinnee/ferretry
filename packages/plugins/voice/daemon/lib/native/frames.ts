@@ -1,5 +1,5 @@
 /**
- * THE FRAMES THE DAEMON AND A NATIVE SPEECH HOST SAY TO EACH OTHER over the host's stdin and stdout (docs/design/voice-modes.md
+ * THE FRAMES THE DAEMON AND A NATIVE SPEECH HOST SAY TO EACH OTHER over the host's stdin (requests) and fd 3 (answers; docs/design/voice-modes.md
  * §2.3.1). One frame is one message:
  *
  *   `FYSH` · u32 payload length · u32 header length · header (JSON) · binary parts
@@ -116,6 +116,11 @@ function decodePayload(payload: Uint8Array): DecodedFrame {
 export class FrameReader {
   private chunks: Uint8Array[] = [];
   private held = 0;
+
+  /** True while bytes of a frame that has not finished are held: a stream that ends now ended in the middle of one. */
+  get incomplete(): boolean {
+    return this.held > 0;
+  }
 
   push(chunk: Uint8Array): DecodedFrame[] {
     this.chunks.push(chunk);
