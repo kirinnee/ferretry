@@ -117,7 +117,10 @@ describe('Ferrets’ summary, as the chat draws it', () => {
 
   test('the prompt read is narrowed part by part: an unreadable part, a date without its state, or a non-object drops only itself', () => {
     expect(chatPromptOf('nope')).toBeUndefined();
-    expect(chatPromptOf({ turnStateAt: '2026-11-05T03:00:09.000Z' })).toEqual({});
+    // A date without its state is no turn's date, but it is still when the last turn changed.
+    expect(chatPromptOf({ turnStateAt: '2026-11-05T03:00:09.000Z' })).toEqual({
+      lastTurnAt: '2026-11-05T03:00:09.000Z',
+    });
     expect(
       chatPromptOf({
         turnState: 'bogus',
@@ -130,6 +133,7 @@ describe('Ferrets’ summary, as the chat draws it', () => {
     expect(chatPromptOf({ turnState: 'your-turn', turnStateAt: '2026-11-05T03:00:09.000Z' })).toEqual({
       turnState: 'your-turn',
       turnStateAt: '2026-11-05T03:00:09.000Z',
+      lastTurnAt: '2026-11-05T03:00:09.000Z',
     });
   });
 

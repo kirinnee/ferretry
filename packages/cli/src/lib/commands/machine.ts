@@ -123,7 +123,7 @@ export async function installTools(
   if (runnable.length < missing.length) deps.out.setExitCode(1);
   if (runnable.length === 0 || options.dryRun) return false;
   if (!(await confirmStep(deps, 'Install now?', options.yes))) return false;
-  deps.out.report('Installing… this can take a few minutes.');
+  deps.out.report('Installing… this can take several minutes (up to 30 for the slowest tool); keep this open.');
   const result = await deps.gateway.installTools(runnable.map(tool => tool.harness));
   let ok = runnable.length === missing.length;
   for (const outcome of result.outcomes) {

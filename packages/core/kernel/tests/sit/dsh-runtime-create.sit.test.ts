@@ -12,6 +12,7 @@ import type { ChildEnvironment } from '../../../vault/contract/index.ts';
 import { FakeSealedDocuments, FakeVault, fakeChildEnvironmentValues } from '../../../vault/contract/testing/index.ts';
 import { AutoResumeDecide, RUNTIME_START_KEY, RuntimeStart } from '../../../ferrets/contract/index.ts';
 import { fakeRuntimes } from '../../../../plugins/runtimes/contract/testing/index.ts';
+import { FerretsPort } from '../../../ferrets/contract/index.ts';
 import { LoginsPort } from '../../../../plugins/logins/contract/index.ts';
 import { DEEPSEEK_LOGIN_AS_PERSISTED } from '../../../../plugins/logins/contract/testing/index.ts';
 import { daemonImplementations } from '../../src/generated/plugins.ts';
@@ -298,4 +299,49 @@ describe('a DeepSeek login to a running dsh ferret', () => {
     expect(await readFile(files.sit, 'utf8').catch(() => '')).not.toContain('--profile acp');
     await host.stop();
   });
+
+  // The Agent process card says when a pane-less ferret's last turn was, and a stop or a done must not take that away: the daemon's
+  // turn watcher treats a stopped ferret as not live and clears its recorded turn on its next pass.
+  for (const action of ['stop', 'signal'] as const) {
+    test(`a dsh ferret keeps its last turn time on the Agent process card after ${action} and the daemon's next turn-watch pass`, async () => {
+      const { host, work } = await build();
+      try {
+        await host.runJob('ferrets.turn-watch');
+        const start = await host.request('POST', '/v1/ferrets', {
+          body: { name: 'dsh-check', folder: work, runtime: 'ds-rt', prompt: 'go' },
+          headers: { 'x-fy-request-id': randomUUID() },
+        });
+        expect(start.status, JSON.stringify(start.json())).toBe(201);
+        const { id } = start.json<{ id: string }>();
+        const path = `/v1/ferrets/${id}`;
+        // What the Agent process card dates its last turn by: the prompt route's recorded turn date (the chat reads it as `lastTurnAt`).
+        const dated = async () =>
+          ((await host.provided(FerretsPort).prompt?.(id as never)) as { turnStateAt?: string } | undefined)
+            ?.turnStateAt;
+        const state = async () => (await host.request('GET', path)).json<{ state: string }>().state;
+        const advance = async () => {
+          await host.clock.advance(2_000);
+          await new Promise(resolve => setTimeout(resolve, 10));
+          await host.clock.advance(0);
+        };
+        for (let i = 0; i < 4; i += 1) await advance();
+        await until(async () => {
+          await advance();
+          return (await dated()) !== undefined;
+        });
+        const before = await dated();
+        const stopped = await host.request('POST', `${path}/${action}`, {
+          body: action === 'stop' ? {} : { kind: 'done' },
+        });
+        expect(stopped.status).toBe(200);
+        expect(await dated()).toBe(before);
+        await advance();
+        await advance();
+        expect(await state()).toBe('stopped');
+        expect(await dated()).toBe(before);
+      } finally {
+        await host.stop();
+      }
+    });
+  }
 });

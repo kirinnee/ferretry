@@ -45,16 +45,18 @@ describe('a ferret with no pane', () => {
 
   test('keeps its last turn after the ferret is stopped or completed, never "No turn yet"', () => {
     const at = '2026-12-02T10:05:00.000Z';
-    const read = chatPromptOf({ turnState: 'your-turn', turnStateAt: at });
-    const through = (state: 'idle' | 'stopped', extra: Record<string, unknown> = {}) =>
+    // What the observer leaves after it clears a stopped ferret's turn: the date, with no turn state beside it.
+    const live = chatPromptOf({ turnState: 'your-turn', turnStateAt: at });
+    const read = chatPromptOf({ turnStateAt: at });
+    const through = (state: 'idle' | 'stopped', extra: Record<string, unknown> = {}, prompt = read) =>
       agentProcessFacts(
         chatSessionOf(
           ferretSummary('f1', { runner: 'acp', state, createdAt: '2026-12-02T10:00:00.000Z', ...extra }),
-          read,
+          prompt,
         ),
         null,
       );
-    expect(through('idle')?.lastTurnAt).toBe(at);
+    expect(through('idle', {}, live)?.lastTurnAt).toBe(at);
     expect(through('stopped')?.lastTurnAt).toBe(at);
     expect(through('stopped', { finishedAt: '2026-12-02T10:09:00.000Z' })?.lastTurnAt).toBe(at);
     // Nothing was read for it: nothing is claimed, as before.

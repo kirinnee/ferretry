@@ -25,6 +25,12 @@ import {
 } from '@ferretry/plugin-runtimes/contract';
 import type { IMachineGateway, MachineHarness } from './ports.ts';
 
+/**
+ * How long the CLI waits for a tool install: the daemon answers only when the installer is done, and its own limits run longer than the
+ * CLI's 60 s default (dsh's `npm ci` alone may take 15 minutes), so a shorter wait reported a timeout over an install that went on to succeed.
+ */
+export const INSTALL_TIMEOUT_MS = 1_800_000;
+
 /** The route keys the Runtimes manifest declares; a typo here is a refused call, not a 404 at run time. */
 export const MACHINE_ROUTES = {
   machine: 'GET /v1/runtimes/machine',
@@ -67,7 +73,9 @@ export class ClientMachineGateway implements IMachineGateway {
 
   async installTools(harnesses: readonly MachineHarness[]): Promise<ToolInstallResult> {
     const body = ToolInstallRequestSchema.parse({ harnesses: [...harnesses] });
-    return ToolInstallResultSchema.parse(await this.client.call(MACHINE_ROUTES.installTools, { body }));
+    return ToolInstallResultSchema.parse(
+      await this.client.call(MACHINE_ROUTES.installTools, { body, timeoutMs: INSTALL_TIMEOUT_MS }),
+    );
   }
 
   async exportBundle(): Promise<CloneBundle> {

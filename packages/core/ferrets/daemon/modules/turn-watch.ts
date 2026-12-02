@@ -199,6 +199,11 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
     answersNotMounted,
     new KeyedSerialExecutor(),
     QUESTIONS_NOT_MOUNTED,
+    // A ferret with no tmux pane has no pane to show its turn: its card still dates its last one after a stop.
+    id => {
+      const record = deps.record(id as unknown as FerretId);
+      return record !== undefined && record.runner !== 'tmux';
+    },
   );
   // The ONE writer, then the registry: only a turn that was written moves the ferret, and never on the tick's time.
   const recording = {

@@ -146,7 +146,7 @@ const usageOf = (quota: FerretSummary['quota']): ChatSessionState => {
  * rides on `agentProcess` alone and no other reader of the state sees it.
  */
 const lastTurnOf = (summary: FerretSummary, prompt: ChatPrompt | undefined): { readonly lastTurnAt?: string } =>
-  summary.state === 'stopped' && prompt?.turnStateAt !== undefined ? { lastTurnAt: prompt.turnStateAt } : {};
+  summary.state === 'stopped' && prompt?.lastTurnAt !== undefined ? { lastTurnAt: prompt.lastTurnAt } : {};
 
 /** Ferrets' summary of one ferret, with what the observer recorded about its turn (when that was read), as the chat draws it. */
 export const chatSessionOf = (summary: FerretSummary, prompt?: ChatPrompt): ChatSession => ({

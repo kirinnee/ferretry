@@ -18,7 +18,8 @@ import should from 'should';
 import { parseArgs } from '../../src/lib/argv.ts';
 import { optionList, parseHarness } from '../../src/lib/machine/flags.ts';
 import { renderMachine, installTools, machineSettingsEdit, parseCloneBundle } from '../../src/lib/commands/machine.ts';
-import { ClientMachineGateway, MACHINE_ROUTES } from '../../src/lib/machine/gateway.ts';
+import { HttpTransport } from '../../src/adapters/daemon/http-transport.ts';
+import { ClientMachineGateway, INSTALL_TIMEOUT_MS, MACHINE_ROUTES } from '../../src/lib/machine/gateway.ts';
 import { runClone } from '../../src/lib/machine/clone-command.ts';
 import { runChange } from '../../src/lib/machine/change.ts';
 import type { IMachineGateway, MachineDeps } from '../../src/lib/machine/ports.ts';
@@ -973,6 +974,50 @@ describe('the machine gateway speaks the Runtimes routes', () => {
         init: { params: { proposalId: 'fy_fprop_aaaaaaaaaaaaaaaaaaaaaa' }, body: {} },
       },
     ]);
+  });
+
+  it('a tool install waits for the installer’s own limits, not the CLI’s 60 s: a slow installer still reports its success', async () => {
+    // The installer stub takes 14 simulated minutes (dsh's `npm ci` may take 15): nothing sleeps, the stub answers only when the
+    // request's wait budget (read from the transport's timer) covers its duration, and otherwise fails as a timed-out request does.
+    const INSTALLER_MS = 14 * 60_000;
+    const original = AbortSignal.timeout;
+    let budget = 0;
+    AbortSignal.timeout = (ms: number) => {
+      budget = ms;
+      return new AbortController().signal;
+    };
+    try {
+      const transport = new HttpTransport({
+        baseUrl: async () => 'http://127.0.0.1:7431',
+        authorization: async () => undefined,
+        fetcher: async () => {
+          if (budget < INSTALLER_MS) throw new DOMException('The operation timed out.', 'TimeoutError');
+          return new Response(
+            JSON.stringify({ outcomes: [{ harness: 'dsh', outcome: 'installed', command: 'npm ci', output: [] }] }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        },
+      });
+      const gateway = new ClientMachineGateway({
+        call: async (route: string, init?: { body?: unknown; timeoutMs?: number }) => {
+          const [method, path] = route.split(' ') as [string, string];
+          const reply = await transport.send({ method, path, body: init?.body } as never, {
+            repeatable: false,
+            ...(init?.timeoutMs === undefined ? {} : { timeoutMs: init.timeoutMs }),
+          });
+          return reply.body;
+        },
+      } as never);
+
+      const result = await gateway.installTools(['dsh']);
+
+      should(result.outcomes).have.length(1);
+      should(result.outcomes[0]?.outcome).equal('installed');
+      should(budget).equal(INSTALL_TIMEOUT_MS);
+      should(INSTALL_TIMEOUT_MS).be.aboveOrEqual(INSTALLER_MS + 60_000);
+    } finally {
+      AbortSignal.timeout = original;
+    }
   });
 
   it('V-0315 names a tool the machine does not know, as claude or codex', () => {
