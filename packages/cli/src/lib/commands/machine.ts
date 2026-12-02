@@ -31,7 +31,7 @@ import {
 } from '../machine/flags.ts';
 import { ClientMachineGateway } from '../machine/gateway.ts';
 import { type MachineDeps, MachineCommandError, type MachineHarness } from '../machine/ports.ts';
-import { HARNESS_LABEL, indent } from '../machine/render.ts';
+import { indent } from '../machine/render.ts';
 import type { ShellContext, ShellVerb } from '../shell-context.ts';
 
 /** "What agents may control", by the word `machine set agent-control` takes, in the order it names them. */
@@ -88,9 +88,9 @@ function autoResumeLines(machine: MachineView): string[] {
   ];
 }
 
-/** How installing one tool ended, in words. */
-function renderInstallOutcome(outcome: ToolInstallOutcome): string {
-  const label = HARNESS_LABEL[outcome.harness];
+/** How installing one tool ended, in words, under the label the daemon's scan gave it (the harness id when it gave none). */
+function renderInstallOutcome(outcome: ToolInstallOutcome, tools: readonly SetupTool[]): string {
+  const label = tools.find(tool => tool.harness === outcome.harness)?.label ?? outcome.harness;
   if (outcome.outcome === 'already-installed') return `${label} was already installed.`;
   if (outcome.outcome === 'installed') return `${label} is installed.`;
   return `${label} was not installed: ${outcome.reason}\n  Run it yourself: ${outcome.manualCommand}`;
@@ -127,7 +127,7 @@ export async function installTools(
   const result = await deps.gateway.installTools(runnable.map(tool => tool.harness));
   let ok = runnable.length === missing.length;
   for (const outcome of result.outcomes) {
-    const text = renderInstallOutcome(outcome);
+    const text = renderInstallOutcome(outcome, scan.tools);
     if (outcome.outcome === 'failed') {
       ok = false;
       deps.out.error(text);
