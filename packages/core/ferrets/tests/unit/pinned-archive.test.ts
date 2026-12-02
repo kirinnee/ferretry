@@ -9,7 +9,23 @@ const hex = async (bytes: Uint8Array) =>
     b.toString(16).padStart(2, '0'),
   ).join('');
 
-async function world(served: () => Response, tarExit = 0) {
+/** What the stubbed `tar` answers to the one-entry listing, and what the publish stub does. */
+interface Scripted {
+  tarExit?: number;
+  listing?: string;
+  listExit?: number;
+  listTruncated?: boolean;
+  publish?: 'ok' | 'throws-unchanged' | 'throws-replaced' | 'throws-unreadable';
+}
+
+async function world(served: () => Response, script: Scripted | number = {}) {
+  const {
+    tarExit = 0,
+    listing = '-rwxr-xr-x 0/0 11 2026-01-01 00:00 bin/tool\n',
+    listExit = 0,
+    listTruncated = false,
+    publish = 'ok',
+  } = typeof script === 'number' ? { tarExit: script } : script;
   const files = new Map<string, Uint8Array>([[DESTINATION, new TextEncoder().encode('existing')]]);
   const requested: string[] = [];
   const tar: { args: readonly string[]; stdin: unknown }[] = [];
@@ -23,14 +39,30 @@ async function world(served: () => Response, tarExit = 0) {
     roots: {
       root: () => ({
         publish: async (path: string, bytes: Uint8Array) => {
+          if (publish === 'throws-unchanged') throw new Error('disk full');
           files.set(path, bytes);
+          if (publish === 'throws-replaced' || publish === 'throws-unreadable')
+            throw new Error('EIO on the folder sync');
           return { outcome: 'published' };
+        },
+        readBytes: async (path: string) => {
+          if (publish === 'throws-unreadable') throw new Error('EIO');
+          return files.get(path);
         },
       }),
     },
     spawn: {
       runBytes: async (_program: string, args: readonly string[], options?: { stdin?: unknown }) => {
         tar.push({ args, stdin: options?.stdin });
+        if (args[0] === '-tvzf')
+          return {
+            exitCode: listExit,
+            signal: null,
+            stdout: new TextEncoder().encode(listing),
+            stderr: new Uint8Array(),
+            stdoutTruncated: listTruncated,
+            stderrTruncated: false,
+          };
         return {
           exitCode: tarExit,
           signal: null,
@@ -62,7 +94,10 @@ describe('the pinned-archive install any plugin can use', () => {
     const w = await world(() => new Response(body as unknown as BodyInit));
     expect(await installPinnedArchive(w.kernel, options(w))).toEqual({ installed: true });
     expect(w.requested).toEqual([w.pin.url]);
-    expect(w.tar).toEqual([{ args: ['-xzOf', '-', 'bin/tool'], stdin: body }]);
+    expect(w.tar).toEqual([
+      { args: ['-tvzf', '-', 'bin/tool'], stdin: body },
+      { args: ['-xzOf', '-', 'bin/tool'], stdin: body },
+    ]);
     expect(text(w.files.get(DESTINATION))).toBe('new program');
   });
   test('a wrong hash, an overrun, a redirect or a 503 each leave the existing file and never reach tar', async () => {
@@ -88,5 +123,42 @@ describe('the pinned-archive install any plugin can use', () => {
       sentence: 'The Tool release could not be unpacked.',
     });
     expect(text(w.files.get(DESTINATION))).toBe('existing');
+  });
+  test('a listing that is not exactly one regular file at the exact path is refused before anything is extracted or published', async () => {
+    const refused = [
+      { listing: 'drwxr-xr-x 0/0 0 2026-01-01 00:00 bin/tool/\n' },
+      { listing: 'lrwxrwxrwx 0/0 0 2026-01-01 00:00 bin/tool -> /etc/passwd\n' },
+      { listing: 'hrwxr-xr-x 0/0 0 2026-01-01 00:00 bin/tool link to bin/other\n' },
+      { listing: '-rw-r--r-- 0/0 3 2026-01-01 00:00 bin/tool/child\n' },
+      { listing: '-rw-r--r-- 0/0 3 2026-01-01 00:00 bin/tool\n-rw-r--r-- 0/0 3 2026-01-01 00:00 bin/tool\n' },
+      { listing: '' },
+      { listExit: 2 },
+      { listTruncated: true },
+    ];
+    for (const script of refused) {
+      const w = await world(() => new Response(body as unknown as BodyInit), script);
+      expect(await installPinnedArchive(w.kernel, options(w))).toEqual({
+        installed: false,
+        sentence: 'The Tool release could not be unpacked.',
+      });
+      expect(w.tar.map(call => call.args[0])).toEqual(['-tvzf']);
+      expect(text(w.files.get(DESTINATION))).toBe('existing');
+    }
+  });
+  test('a publish that throws is a failure while the old file stands, and an install once the rename has put the new bytes there', async () => {
+    const unchanged = await world(() => new Response(body as unknown as BodyInit), { publish: 'throws-unchanged' });
+    expect(await installPinnedArchive(unchanged.kernel, options(unchanged))).toEqual({
+      installed: false,
+      sentence: 'disk full',
+    });
+    expect(text(unchanged.files.get(DESTINATION))).toBe('existing');
+    const replaced = await world(() => new Response(body as unknown as BodyInit), { publish: 'throws-replaced' });
+    expect(await installPinnedArchive(replaced.kernel, options(replaced))).toEqual({ installed: true });
+    expect(text(replaced.files.get(DESTINATION))).toBe('new program');
+    const unreadable = await world(() => new Response(body as unknown as BodyInit), { publish: 'throws-unreadable' });
+    expect(await installPinnedArchive(unreadable.kernel, options(unreadable))).toEqual({
+      installed: false,
+      sentence: 'EIO on the folder sync',
+    });
   });
 });

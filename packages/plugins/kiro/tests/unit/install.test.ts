@@ -51,6 +51,7 @@ function world(
       written.push(`remove ${path}`);
       for (const key of [...files.keys()]) if (key.startsWith(path)) files.delete(key);
     },
+    readBytes: async (path: string) => files.get(path),
     lstat: async (path: string) => (files.has(path) ? { kind: 'file' as const } : undefined),
   };
   const kernel = {
@@ -68,6 +69,15 @@ function world(
       },
       runBytes: async (name: string, args: readonly string[], spawnOptions?: { stdin?: Uint8Array | string }) => {
         spawned.push({ program: name, args, stdin: spawnOptions?.stdin });
+        if (args[0] === '-tvzf')
+          return {
+            exitCode: 0,
+            signal: null,
+            stdout: new TextEncoder().encode(`-rwxr-xr-x 0/0 22 2026-01-01 00:00 ${KIRO_BINARY_PATH}\n`),
+            stderr: new Uint8Array(),
+            stdoutTruncated: false,
+            stderrTruncated: false,
+          };
         const exitCode = options.tarExit ?? 0;
         return {
           exitCode,
@@ -88,7 +98,7 @@ describe('installing the pinned release', () => {
   test('a verified archive goes to tar on stdin, only the program comes back and it replaces the install in one publish', async () => {
     const w = world(body);
     expect(await installRelease(w.kernel, () => pin)).toEqual({ installed: true, binary: BINARY });
-    const tar = w.spawned.find(call => call.program === 'tar');
+    const tar = w.spawned.find(call => call.program === 'tar' && call.args[0] === '-xzOf');
     expect(tar?.args).toEqual(['-xzOf', '-', KIRO_BINARY_PATH]);
     expect(tar?.stdin).toEqual(body);
     expect(text(w.files.get(BINARY))).toBe('synthetic kiro program');

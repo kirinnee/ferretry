@@ -14,6 +14,8 @@ export type PinnedArchiveOutcome =
 
 /** The unpacked member is far smaller than this; the cap only stops a runaway `tar` filling memory. */
 const MAX_MEMBER_BYTES = 1_073_741_824;
+/** One matching entry prints one line; this only stops a listing that matches a huge folder filling memory. */
+const MAX_LISTING_BYTES = 65_536;
 
 /**
  * GET the pinned URL and nothing else. The port never follows a redirect and a pinned address does not need one, so any
@@ -58,6 +60,53 @@ async function downloadVerified(
 }
 
 /**
+ * `tar` selects every entry at or under the name it is given, so printing one member can print a folder's child instead.
+ * The listing must therefore hold exactly ONE entry, it must be a regular file (the first character of a verbose line is `-`;
+ * a folder, symlink, hard link or device is `d`, `l`, `h`, `c`, `b`) and it must be named exactly `member`.
+ */
+async function isOneRegularFile(
+  kernel: Pick<KernelPorts, 'spawn'>,
+  archive: Uint8Array,
+  member: string,
+): Promise<boolean> {
+  const listed = await kernel.spawn.runBytes('tar', ['-tvzf', '-', member], {
+    sealed: true,
+    stdin: archive,
+    timeout: seconds(120),
+    maxStdoutBytes: MAX_LISTING_BYTES,
+    killOnOutputLimit: true,
+  });
+  if (listed.exitCode !== 0 || listed.stdoutTruncated) return false;
+  const lines = new TextDecoder()
+    .decode(listed.stdout)
+    .split('\n')
+    .filter(line => line !== '');
+  const [only] = lines;
+  return lines.length === 1 && only !== undefined && only.startsWith('-') && only.endsWith(` ${member}`);
+}
+
+/**
+ * The root renames the member onto the destination and only THEN syncs the folder, so a publish that throws may already have
+ * replaced the old install. The rename is the commit point: when the destination now holds exactly the verified bytes the
+ * install happened (only its folder sync failed), so say that; otherwise the old file is still there and it failed.
+ */
+async function publishMember(
+  kernel: Pick<KernelPorts, 'roots'>,
+  destination: FencedPath,
+  bytes: Uint8Array,
+): Promise<PinnedArchiveOutcome> {
+  const root = kernel.roots.root('downloads');
+  try {
+    await root.publish(destination, bytes, { mode: 0o700 });
+  } catch (error) {
+    const now = await root.readBytes(destination, bytes.byteLength + 1).catch(() => undefined);
+    if (now === undefined || now.byteLength !== bytes.byteLength || now.some((byte, at) => byte !== bytes[at]))
+      throw error;
+  }
+  return { installed: true };
+}
+
+/**
  * The one way a plugin installs a program from a pinned release archive (`.tar.gz`): download from exactly the pinned URL,
  * check size and SHA-256 BEFORE anything is written, then the system `tar` reads those VERIFIED bytes on its stdin and prints
  * the one named `member` to its stdout. No archive is written and no path is reopened, so nothing unverified is read back.
@@ -77,6 +126,8 @@ export async function installPinnedArchive(
   const { label } = options;
   try {
     const archive = await downloadVerified(kernel, label, options.pin);
+    if (!(await isOneRegularFile(kernel, archive, options.member)))
+      return { installed: false, sentence: `The ${label} release could not be unpacked.` };
     const unpacked = await kernel.spawn.runBytes('tar', ['-xzOf', '-', options.member], {
       sealed: true,
       stdin: archive,
@@ -86,8 +137,7 @@ export async function installPinnedArchive(
     });
     if (unpacked.exitCode !== 0 || unpacked.stdoutTruncated || unpacked.stdout.byteLength === 0)
       return { installed: false, sentence: `The ${label} release could not be unpacked.` };
-    await kernel.roots.root('downloads').publish(options.destination, unpacked.stdout, { mode: 0o700 });
-    return { installed: true };
+    return await publishMember(kernel, options.destination, unpacked.stdout);
   } catch (error) {
     return { installed: false, sentence: error instanceof Error ? error.message : `${label} could not be installed.` };
   }

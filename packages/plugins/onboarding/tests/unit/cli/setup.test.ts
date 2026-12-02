@@ -40,7 +40,7 @@ const machine = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-const harness = (key: 'claude-code' | 'codex', installed: boolean, state = 'signed-in') => ({
+const harness = (key: 'claude-code' | 'codex' | 'kiro', installed: boolean, state = 'signed-in') => ({
   harness: key,
   installed,
   account: { state, ...(state === 'signed-in' ? { email: 'you@example.com' } : {}) },
@@ -222,8 +222,99 @@ describe('daemon setup', () => {
     expect(you.asked[0]).toBe('Codex is not installed. Install now? [Y/n]');
     expect(report).toContain('Codex will be installed with: npm i -g @openai/codex');
     expect(report).toContain('Codex is installed.');
-    expect(fake.calls.find(call => call.route === ROUTE.install)?.body).toEqual({ harnesses: ['codex'] });
+    expect(fake.calls.find(call => call.route === ROUTE.install)?.body).toEqual({
+      harnesses: ['codex'],
+      shown: [{ harness: 'codex', command: 'npm i -g @openai/codex' }],
+    });
     expect(fake.routes().filter(route => route === ROUTE.scan)).toHaveLength(2);
+  });
+
+  test('a missing Kiro is named by the scan, its plan is shown BEFORE the question, and the request carries that plan', async () => {
+    const kiroCommand = 'fy machine install kiro';
+    const missing = scan({
+      tools: [
+        { harness: 'claude-code', label: 'Claude Code', installed: true },
+        { harness: 'kiro', label: 'Kiro CLI', installed: false, install: { kind: 'runnable', command: kiroCommand } },
+      ],
+      harnesses: [harness('claude-code', true)],
+    } as Partial<SetupScan>);
+    const fake = daemon({
+      [ROUTE.machine]: machine(),
+      [ROUTE.scan]: [missing, scan()],
+      [ROUTE.install]: { outcomes: [{ harness: 'kiro', outcome: 'installed', command: kiroCommand }] },
+      [ROUTE.apply]: committed,
+    });
+    const timeline: string[] = [];
+    const you = person('y', 'n', 'n');
+    const { deps, report } = setup(fake.client, {
+      ask: async question => {
+        timeline.push(`ASK ${question}`);
+        return await you.prompt.ask(question);
+      },
+    });
+    const say = deps.out.report;
+    deps.out.report = text => {
+      say(text);
+      timeline.push(text);
+    };
+    await runDaemonSetup(deps, flags);
+    expect(timeline.slice(0, 2)).toEqual([
+      `Kiro CLI will be installed with: ${kiroCommand}`,
+      'ASK Kiro CLI is not installed. Install now? [Y/n]',
+    ]);
+    expect(fake.calls.find(call => call.route === ROUTE.install)?.body).toEqual({
+      harnesses: ['kiro'],
+      shown: [{ harness: 'kiro', command: kiroCommand }],
+    });
+    expect(report).toContain('Kiro CLI is installed.');
+    expect([...timeline, ...report].some(line => line.includes('undefined'))).toBe(false);
+  });
+
+  test('a tool that cannot be installed from here is explained before the question and a failure is named by the scan label', async () => {
+    const missing = scan({
+      tools: [
+        {
+          harness: 'kiro',
+          label: 'Kiro CLI',
+          installed: false,
+          install: { kind: 'no-package-manager', reason: 'no pinned release for this machine' },
+        },
+        {
+          harness: 'codex',
+          label: 'Codex',
+          installed: false,
+          install: { kind: 'no-package-manager', reason: 'no npm', manualCommand: 'npm i -g @openai/codex' },
+        },
+      ],
+      harnesses: [],
+    } as Partial<SetupScan>);
+    const fake = daemon({
+      [ROUTE.machine]: machine(),
+      [ROUTE.scan]: [missing, scan({ tools: [], harnesses: [] })],
+      [ROUTE.install]: {
+        outcomes: [
+          {
+            harness: 'kiro',
+            outcome: 'failed',
+            cause: 'no-package-manager',
+            reason: 'no pinned release',
+            manualCommand: 'install Kiro yourself',
+          },
+          { harness: 'gemini', outcome: 'already-installed' },
+        ],
+      },
+    });
+    const you = person('y');
+    const { deps, report, warn } = setup(fake.client, you.prompt);
+    await runDaemonSetup(deps, flags);
+    expect(you.asked[0]).toBe('Kiro CLI and Codex are not installed. Install now? [Y/n]');
+    expect(report.slice(0, 2)).toEqual([
+      'Kiro CLI cannot be installed from here: no pinned release for this machine',
+      'Codex cannot be installed from here: no npm\n  Run it yourself: npm i -g @openai/codex',
+    ]);
+    expect(fake.calls.find(call => call.route === ROUTE.install)?.body).toEqual({ harnesses: ['kiro', 'codex'] });
+    expect(warn[0]).toBe('Kiro CLI was not installed: no pinned release\n  Run it yourself: install Kiro yourself');
+    expect(report).toContain('gemini is installed.');
   });
 
   test('V-0241 stages and applies nothing when every tool is declined', async () => {
