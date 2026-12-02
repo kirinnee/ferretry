@@ -16,6 +16,7 @@
  */
 import { type HarnessKind, harnessKey, supportedKinds } from './harness.ts';
 import type { CodexProvider } from './environment.ts';
+import { keyToolsOf } from './key-tools.ts';
 
 /** What one CLI is given by a login: its variables, and — Codex — the model provider it points at. */
 export interface CredentialHalf {
@@ -27,6 +28,7 @@ export interface CredentialHalf {
 export interface HalvedCredential {
   readonly harness: HarnessKind;
   readonly store: 'host' | 'ferretry' | 'environment';
+  readonly preset?: string | undefined;
   readonly env?: Readonly<Record<string, string>>;
   readonly codexProvider?: CodexProvider;
   readonly claude?: { readonly env?: Readonly<Record<string, string>>; readonly codexProvider?: CodexProvider };
@@ -76,14 +78,20 @@ const COPILOT_TOKEN = 'COPILOT_GITHUB_TOKEN';
 export const variableSpender = (names: Iterable<string>): string | undefined =>
   [...names].includes(COPILOT_TOKEN) ? 'copilot' : undefined;
 
-/** Registered harnesses that can spend this login; OpenCode accepts environment logins only, Copilot its token login only. */
+/**
+ * Registered harnesses that can spend this login; OpenCode accepts environment logins only, Copilot its token login only, and a
+ * tool of a SHARED provider key (dsh, on a DeepSeek login) comes in addition to the others, never instead of one (`key-tools.ts`).
+ */
 export const credentialHarnessKeys = (credential: HalvedCredential): readonly string[] =>
   credential.store === 'environment' &&
   [credential.env, credential.claude?.env, credential.codex?.env].some(
     env => env !== undefined && variableSpender(Object.keys(env)) !== undefined,
   )
     ? ['copilot']
-    : [...credentialHarnesses(credential).map(harnessKey), ...(credential.store === 'environment' ? ['opencode'] : [])];
+    : [
+        ...credentialHarnesses(credential).map(harnessKey),
+        ...(credential.store === 'environment' ? ['opencode', ...keyToolsOf(credential)] : []),
+      ];
 
 /** What `harness` is given by the login, or `undefined` when the login does not drive it. */
 export const credentialHalf = (credential: HalvedCredential, harness: HarnessKind): CredentialHalf | undefined =>

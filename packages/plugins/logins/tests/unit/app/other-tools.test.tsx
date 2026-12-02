@@ -114,3 +114,42 @@ describe('Add a login: a tool that signs in once for the machine', () => {
     await view.unmount();
   });
 });
+
+describe('Add a login: dsh, a tool of DeepSeek’s shared key', () => {
+  const withDsh = (): ProviderPresetCatalog => ({
+    ...catalog(),
+    tools: [...(catalog().tools ?? []), { key: 'dsh', label: 'DeepSeek dsh' }],
+  });
+
+  it('is a tile that says it signs in with DeepSeek, and opens the DeepSeek provider', async () => {
+    const client = scripted({
+      'GET /v1/logins/presets': withDsh(),
+      'GET /v1/logins': loginList(login()),
+      'GET /v1/grants': OPEN,
+    });
+    const view = await mount(<AddLoginPanel client={client} />);
+    await settle();
+    expect(view.container.querySelector('[data-other-tool-note="dsh"]')?.textContent).toBe(
+      'DeepSeek dsh signs in with DeepSeek.',
+    );
+    await interact(() =>
+      must(view.container.querySelector<HTMLElement>('[data-other-tool-button="dsh"]'), 'the dsh tile').click(),
+    );
+    await settle();
+    expect(view.container.querySelector('[data-add-login-preset="deepseek"]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('leaves Claude Code and Codex on the same DeepSeek provider: its scope still reads as both', async () => {
+    const client = scripted({
+      'GET /v1/logins/presets': withDsh(),
+      'GET /v1/logins': loginList(login()),
+      'GET /v1/grants': OPEN,
+    });
+    const view = await mount(<AddLoginPanel client={client} />);
+    await settle();
+    const tile = must(view.container.querySelector('[data-provider-tile-cell="deepseek"]'), 'the DeepSeek tile');
+    expect(tile.querySelector('[data-login-scope]')?.getAttribute('data-login-scope')).toBe('both');
+    await view.unmount();
+  });
+});

@@ -1017,6 +1017,26 @@ test('a runtime added on a login only one registered tool can spend runs that to
   expect((await f.api.get(RuntimeIdSchema.parse('solo-rt')))?.harness).toBe('fourth');
 });
 
+test('a login that is SHARED (Claude Code spends it too, as DeepSeek’s key is for dsh) makes the named tool’s runtime, and the login is not taken from Claude Code', async () => {
+  const f = await fixture({ configured: false });
+  const staged = await f.proposal({
+    kind: 'runtime.put',
+    name: 'shared-rt',
+    credential: 'key',
+    profile: 'fourth-plain',
+    harness: 'fourth',
+    create: true,
+    createPlainProfile: true,
+  });
+  expect(staged.status, JSON.stringify(staged.body)).toBe(200);
+  expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+  expect(f.kernel.config.collection(RUNTIME_ITEMS as never).get('shared-rt')).toMatchObject({
+    harness: 'fourth',
+    login: 'key',
+  });
+  expect((await f.api.get(RuntimeIdSchema.parse('shared-rt')))?.harness).toBe('fourth');
+});
+
 test('a login Claude Code can spend still makes a Claude Code runtime when no harness is named', async () => {
   const f = await fixture({ configured: false });
   const staged = await f.proposal({

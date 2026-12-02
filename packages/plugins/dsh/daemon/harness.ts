@@ -112,7 +112,7 @@ export function dshHarness(kernel: KernelPorts, config: () => HarnessConfig, acp
       detect: discover,
       // No package manager of its own: setup installs the pinned Node release, then dsh from a checksum-pinned lockfile with THAT Node's npm.
       installer: {
-        command: `download Node ${DSH_NODE_VERSION} from nodejs.org (size and SHA-256 are checked first), then npm ci dsh ${DSH_VERSION} from Ferretry's lockfile (every package's sha512 is checked before it is run) with scripts off`,
+        command: `about 1.3 GB on disk (measured for dsh and its packages; the private Node 24 comes on top): download Node ${DSH_NODE_VERSION} from nodejs.org (size and SHA-256 are checked first), then npm ci dsh ${DSH_VERSION} from Ferretry's lockfile (every package's sha512 is checked before it is run) with scripts off`,
         run: async () => await installDsh(kernel),
       },
       models: async () => DSH_MODELS,

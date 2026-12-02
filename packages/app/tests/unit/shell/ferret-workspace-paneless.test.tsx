@@ -78,10 +78,20 @@ const layout = () => {
   return storage;
 };
 
+/** happy-dom's own viewport switch: assigning `window.innerWidth` would break `setViewport` for every later file in the process. */
+const setViewport = (width: number, height: number): void =>
+  (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport(
+    {
+      width,
+      height,
+    },
+  );
+
 let view: Mounted | null = null;
 afterEach(async () => {
   await view?.unmount();
   view = null;
+  setViewport(1024, 768);
   sidePaneOpen.set(false);
   panelWidths.forget();
 });
@@ -112,5 +122,30 @@ describe('the side column of a ferret with no pane', () => {
     expect(page.querySelector('[data-testid="pane"]')).not.toBeNull();
     expect(page.querySelector('[data-testid="processes"]')).not.toBeNull();
     expect(page.querySelector('[data-testid="card"]')).toBeNull();
+  });
+});
+
+describe('the phone page of a ferret with no pane', () => {
+  const openPhone = async (path: string): Promise<HTMLElement> => {
+    setViewport(390, 844);
+    const app = await bootApp({ surfaces: [plugin], machines: ['d1'], path, storage: layout(), viewport: 'phone' });
+    view = app.view;
+    return app.view.container;
+  };
+  const chips = (page: HTMLElement): string[] =>
+    [...page.querySelectorAll('[data-phone-chip]')].map(chip => chip.textContent?.trim() ?? '');
+
+  test('has the Agent process chip and no Processes, and its card is handed the facts', async () => {
+    const page = await openPhone('/d/d1/acp');
+    expect(chips(page)).toEqual(['Chat', 'Agent process']);
+    await interact(() => page.querySelector<HTMLButtonElement>('[data-phone-chip="panelesspage.console"]')?.click());
+    await settle();
+    expect(page.querySelector('[data-testid="card"]')?.textContent).toBe(FACTS.interrupted);
+    expect(page.querySelector('[data-testid="processes"]')).toBeNull();
+  });
+
+  test('a tmux ferret keeps Console and Processes', async () => {
+    const page = await openPhone('/d/d1/tmux');
+    expect(chips(page)).toEqual(['Chat', 'Console', 'Processes']);
   });
 });

@@ -27,5 +27,15 @@ appendFileSync(
     .sort()
     .join(',')}\n`,
 );
+// Which credential-looking variables reached the agent: NAMES only (the e2e asserts DeepSeek's key is the only one).
+appendFileSync(
+  env.FY_SIT_LOG as string,
+  `env secrets=${Object.keys(env)
+    .filter(name => /KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL/u.test(name))
+    .sort()
+    .join(',')}\n`,
+);
+// Whether the key arrived, and how long it is: never what it is.
+appendFileSync(env.FY_SIT_LOG as string, `env deepseek-key-length=${(env.DEEPSEEK_API_KEY ?? '').length}\n`);
 // The synthetic ACP agent is another package's test fixture: the SIT names its path, and it is loaded by that name, not imported.
 await import(env.FY_SIT_AGENT as string);

@@ -779,6 +779,13 @@
           },
           "docs": "https://api-docs.deepseek.com/quick_start/agent_integrations/codex",
           "models": []
+        },
+        {
+          "harness": "dsh",
+          "offered": {
+            "available": true
+          },
+          "models": []
         }
       ],
       "detect": {

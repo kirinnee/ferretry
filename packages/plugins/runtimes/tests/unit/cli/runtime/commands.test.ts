@@ -192,6 +192,34 @@ describe('runtime verbs', () => {
     );
   });
 
+  it('should make a dsh runtime on a DeepSeek login when --harness dsh is named, with a plain profile of its own', async () => {
+    // A DeepSeek login is spent by Claude Code, Codex, OpenCode AND dsh, so the tool is named; nothing else is asked.
+    const tools = [
+      { harness: 'claude-code', label: 'Claude Code', installed: true },
+      { harness: 'dsh', label: 'DeepSeek dsh', installed: false },
+    ];
+    const world = fakeWorld({ gateway: { machine: () => machine({ tools }) } });
+    await runVerb(world, 'runtime add', ['ds'], { harness: 'dsh', login: 'deepseek' });
+    should(world.gateway.called('stage')[0]?.args[0]).eql({
+      kind: 'runtime.put',
+      name: 'ds',
+      credential: 'deepseek',
+      harness: 'dsh',
+      profile: 'dsh',
+      createPlainProfile: true,
+      create: true,
+      namedByOwner: true,
+    });
+    // By its name in words too.
+    const named = fakeWorld({ gateway: { machine: () => machine({ tools }) } });
+    await runVerb(named, 'runtime add', ['ds2'], { harness: 'DeepSeek dsh', login: 'deepseek' });
+    should(named.gateway.called('stage')[0]?.args[0]).containEql({ harness: 'dsh', credential: 'deepseek' });
+    // A dsh runtime with no login says which one it needs.
+    await should(runVerb(world, 'runtime add', ['x'], { harness: 'dsh' })).be.rejectedWith(
+      /DeepSeek dsh signs in with a login, not on this machine itself: say which one with --login <id>\./,
+    );
+  });
+
   it('should refuse an add that does not say which login and profile', async () => {
     const world = fakeWorld();
     await should(runVerb(world, 'runtime add', ['x'], { profile: 'p' })).be.rejectedWith(/--login/);

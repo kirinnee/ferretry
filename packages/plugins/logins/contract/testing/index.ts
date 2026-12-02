@@ -241,3 +241,19 @@ export function fakeLoginEnvImport(): FakeLoginEnvImport {
     },
   };
 }
+
+/**
+ * The login file `fy login add deepseek` stages on a clean home (the CLI's own test pins that it stages exactly this): one shared
+ * `env` under Claude Code's file kind, every value a `${secret:…}` reference or a plain address, never a key. Other packages'
+ * end-to-end tests write it as the login the daemon holds, so what they start a ferret on is what the CLI makes.
+ */
+export const DEEPSEEK_LOGIN_AS_STAGED = {
+  harness: 'claude-code',
+  store: 'environment',
+  preset: 'deepseek',
+  env: {
+    ANTHROPIC_BASE_URL: 'https://api.deepseek.com/anthropic',
+    ANTHROPIC_AUTH_TOKEN: '${secret:DEEPSEEK_API_KEY}',
+    DEEPSEEK_API_KEY: '${secret:DEEPSEEK_API_KEY}',
+  },
+} as const;
