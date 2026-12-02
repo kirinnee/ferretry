@@ -173,3 +173,89 @@ describe('what a look and an observation say', () => {
     });
   });
 });
+
+const tool = (update: Record<string, unknown>): SessionEvent => ({
+  t: 'update',
+  at: AT,
+  update: update as unknown as SessionUpdate,
+});
+
+describe('every other event the fold records', () => {
+  test('a tool, its update and the usage are records; the status line follows the tool', () => {
+    const { view, records } = fold([
+      tool({
+        sessionUpdate: 'tool_call',
+        toolCallId: 't1',
+        title: 'Run ls',
+        kind: 'execute',
+        status: 'pending',
+        rawInput: { a: 1 },
+      }),
+      tool({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed', rawOutput: 'done' }),
+      tool({ sessionUpdate: 'usage_update', used: 10, size: 100 }),
+    ]);
+    expect(records).toEqual([
+      { v: 1, at: AT, kind: 'tool', id: 't1', title: 'Run ls', tool: 'execute', status: 'pending', input: '{"a":1}' },
+      { v: 1, at: AT, kind: 'tool-update', id: 't1', status: 'completed', output: 'done' },
+      { v: 1, at: AT, kind: 'usage', used: 10, size: 100 },
+    ]);
+    expect(view.tool).toBe('Run ls');
+  });
+
+  test('a tool with no title, kind, status or payload is just its id, and its update only what it said', () => {
+    const { records } = fold([
+      tool({ sessionUpdate: 'tool_call', toolCallId: 't2' }),
+      tool({ sessionUpdate: 'tool_call_update', toolCallId: 't2' }),
+    ]);
+    expect(records).toEqual([
+      { v: 1, at: AT, kind: 'tool', id: 't2' },
+      { v: 1, at: AT, kind: 'tool-update', id: 't2' },
+    ]);
+  });
+
+  test('a turn end carries its usage and its cause; an end that names none is aborted without a reason', () => {
+    const { records } = fold([
+      { t: 'prompt-ended', at: AT, stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 2 } },
+      { t: 'prompt-ended', at: AT, cause: 'agent-exited' },
+    ]);
+    expect(records).toEqual([
+      { v: 1, at: AT, kind: 'usage', inputTokens: 1, outputTokens: 2 },
+      { v: 1, at: AT, kind: 'turn', state: 'completed', stopReason: 'end_turn' },
+      { v: 1, at: AT, kind: 'turn', state: 'aborted', cause: 'agent-exited' },
+    ]);
+  });
+
+  test('a turn that ends after the child did stays exited', () => {
+    const { view } = fold([
+      { t: 'exited', at: AT },
+      { t: 'prompt-ended', at: AT, stopReason: 'end_turn' },
+    ]);
+    expect(view.phase).toBe('exited');
+  });
+
+  test('a question and its answer: the answer says whether the launch mode gave it', () => {
+    const { records } = fold([
+      { t: 'asked', at: AT, tool: 'Run ls', labels: ['Allow once', 'Deny'] },
+      { t: 'chose', at: AT, tool: 'Run ls', label: 'Allow once', auto: false },
+      { t: 'chose', at: AT, tool: 'Run ls', label: 'Allow once', auto: true },
+    ]);
+    expect(records).toEqual([
+      { v: 1, at: AT, kind: 'permission', tool: 'Run ls', asked: ['Allow once', 'Deny'] },
+      { v: 1, at: AT, kind: 'permission', tool: 'Run ls', asked: [], chose: 'Allow once' },
+      { v: 1, at: AT, kind: 'permission', tool: 'Run ls', asked: [], chose: 'Allow once', auto: true },
+    ]);
+  });
+
+  test('an error is a record, and the end of the child changes nothing else', () => {
+    const { view, records } = fold([
+      { t: 'error', at: AT, message: 'the agent sent something that is not a frame' },
+      { t: 'exited', at: AT },
+    ]);
+    expect(records).toEqual([{ v: 1, at: AT, kind: 'error', message: 'the agent sent something that is not a frame' }]);
+    expect(view.phase).toBe('exited');
+  });
+
+  test('a payload over the cap is cut and says so', () => {
+    expect(payload('x'.repeat(20_000))?.endsWith('…[truncated]')).toBe(true);
+  });
+});

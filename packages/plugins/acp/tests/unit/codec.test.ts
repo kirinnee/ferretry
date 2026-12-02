@@ -1,6 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import { MAX_LINE_BYTES } from '../../contract/index.ts';
-import { decodeFrame, encodeRequest, kindOf, LineSplitter } from '../../daemon/lib/codec.ts';
+import {
+  decodeFrame,
+  encodeError,
+  encodeNotification,
+  encodeRequest,
+  encodeResult,
+  kindOf,
+  LineSplitter,
+} from '../../daemon/lib/codec.ts';
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 
@@ -50,5 +58,22 @@ describe('frames', () => {
     expect(encodeRequest(1, 'initialize', { a: 1 })).toBe(
       '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"a":1}}\n',
     );
+  });
+});
+
+describe('the frames we write', () => {
+  test('a result, a notification and an error are each one JSON-RPC line', () => {
+    expect(JSON.parse(encodeResult(3, { ok: true }))).toEqual({ jsonrpc: '2.0', id: 3, result: { ok: true } });
+    expect(JSON.parse(encodeNotification('session/cancel', { sessionId: 's' }))).toEqual({
+      jsonrpc: '2.0',
+      method: 'session/cancel',
+      params: { sessionId: 's' },
+    });
+    expect(JSON.parse(encodeError('a', -32601, 'method not found'))).toEqual({
+      jsonrpc: '2.0',
+      id: 'a',
+      error: { code: -32601, message: 'method not found' },
+    });
+    expect(encodeResult(1, null).endsWith('\n')).toBe(true);
   });
 });
