@@ -68,7 +68,7 @@ import { HOSTED_APP_ORIGIN, HOSTED_APP_RELEASE_KEY } from './lib/shared/hosted.t
 import { endpointFiles, loginFiles, modelFiles } from './lib/config.ts';
 import { sanitizeHarnessEnv } from './lib/shared/harness-env.ts';
 import { type HarnessKind, isKind, supportedKindOfKey } from './lib/shared/harness.ts';
-import { credentialHarnessKeys, SPENDER_TOOLS } from './lib/shared/halves.ts';
+import { ambiguousLoginSentence, credentialHarnessKeys, loginOwner, SPENDER_TOOLS } from './lib/shared/halves.ts';
 
 /** How often the Codex passive reading looks for a rollout that moved: an unchanged one costs a stat. */
 const CODEX_PASSIVE_USAGE_INTERVAL_MS = 30_000;
@@ -365,6 +365,12 @@ export function buildLoginsDaemon() {
         launchRefusal: async (id, harness) => {
           const file = files().get(id);
           const fileKind = file === undefined ? undefined : supportedKindOfKey(file.harness);
+          if (
+            file !== undefined &&
+            fileKind !== undefined &&
+            loginOwner({ ...file, harness: fileKind }).kind === 'ambiguous'
+          )
+            return ambiguousLoginSentence(id);
           const toolOnly =
             file !== undefined &&
             fileKind !== undefined &&

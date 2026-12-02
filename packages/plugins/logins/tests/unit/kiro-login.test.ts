@@ -103,12 +103,14 @@ test('a Kiro key login is spent by Kiro alone, and a Copilot token or an OpenAI 
 
 const COPILOT = '${secret:COPILOT_GITHUB_TOKEN}';
 
-test('a login with two tools’ keys is owned by the same tool whichever variable is written first', () => {
+test('a preset login with two tools’ keys is owned by its preset whichever variable is written first', () => {
   const both = ['KIRO_API_KEY', 'COPILOT_GITHUB_TOKEN'];
-  expect(variableSpender(both)).toBe('copilot');
-  expect(variableSpender(both.toReversed())).toBe('copilot');
+  // Two tools' keys name no one tool by themselves, in either order.
+  expect(variableSpender(both)).toBeUndefined();
+  expect(variableSpender(both.toReversed())).toBeUndefined();
   const env = (...names: string[]) => Object.fromEntries(names.map(name => [name, KEY]));
-  const login = (shape: Record<string, unknown>) => ({ harness: 'codex', store: 'environment', ...shape }) as never;
+  const login = (shape: Record<string, unknown>, preset = 'github-copilot-api-key') =>
+    ({ harness: 'codex', store: 'environment', preset, ...shape }) as never;
   for (const shape of [
     { env: env(...both) },
     { env: env(...both.toReversed()) },
@@ -116,8 +118,10 @@ test('a login with two tools’ keys is owned by the same tool whichever variabl
     { env: env('COPILOT_GITHUB_TOKEN'), codex: { env: env('KIRO_API_KEY') } },
     { claude: { env: env('KIRO_API_KEY') }, codex: { env: env('COPILOT_GITHUB_TOKEN') } },
     { claude: { env: env('COPILOT_GITHUB_TOKEN') }, codex: { env: env('KIRO_API_KEY') } },
-  ])
+  ]) {
     expect(credentialHarnessKeys(login(shape))).toEqual(['copilot']);
+    expect(credentialHarnessKeys(login(shape, 'kiro-api-key'))).toEqual(['kiro']);
+  }
 });
 
 test('each harness is given only its own tool’s credential variable', async () => {
@@ -160,12 +164,11 @@ test('each harness is given only its own tool’s credential variable', async ()
       expect(await kind.env(login, 'copilot')).toEqual({ COPILOT_GITHUB_TOKEN: COPILOT });
       await expect(kind.env(login, 'kiro')).rejects.toThrow('cannot be spent by kiro');
     }
-    // The same two keys the other way round: Kiro is refused the login, so it is never handed Copilot's token.
-    expect((await api.get('kiro-with-copilot' as never))?.harnesses).toEqual(['copilot']);
-    expect(await api.launchRefusal('kiro-with-copilot', 'kiro')).toBe(
-      'Login kiro-with-copilot cannot be spent by kiro',
-    );
-    await expect(kind.env('kiro-with-copilot', 'kiro')).rejects.toThrow('cannot be spent by kiro');
+    // The same two keys the other way round: the Kiro preset owns the login, and Kiro is handed its own key and not Copilot's token.
+    expect((await api.get('kiro-with-copilot' as never))?.harnesses).toEqual(['kiro']);
+    expect(await api.launchRefusal('kiro-with-copilot', 'kiro')).toBeUndefined();
+    expect(await kind.env('kiro-with-copilot', 'kiro')).toEqual({ KIRO_API_KEY: KEY });
+    await expect(kind.env('kiro-with-copilot', 'copilot')).rejects.toThrow('cannot be spent by copilot');
   } finally {
     await host.stop();
   }

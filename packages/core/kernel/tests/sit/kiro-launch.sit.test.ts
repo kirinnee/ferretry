@@ -317,3 +317,90 @@ test('a Kiro runtime made from a login the CLI added starts through the real Fer
     await rm(real, { recursive: true, force: true });
   }
 });
+
+const COPILOT_FAKE = join(import.meta.dir, '../../../../plugins/copilot/tests/sit/bin/copilot');
+const SUPPLEMENTAL = [
+  'ANTHROPIC_API_KEY',
+  'OPENAI_API_KEY',
+  'DEEPSEEK_API_KEY',
+  'KIRO_API_KEY',
+  'COPILOT_GITHUB_TOKEN',
+];
+
+/** One tool per host: Kiro and Copilot name the same home, so the production registry never loads both in one test. */
+const ROUTING_CASES = [
+  { tool: 'kiro', preset: 'kiro-api-key', own: 'KIRO_API_KEY', binary: FAKE },
+  { tool: 'copilot', preset: 'github-copilot-api-key', own: 'COPILOT_GITHUB_TOKEN', binary: COPILOT_FAKE },
+] as const;
+
+test.each(ROUTING_CASES)(
+  'a $tool ferret started through the real handler is given its own key and no other provider’s secret',
+  async ({ tool, preset, own, binary }) => {
+    const real = await mkdtemp(join(tmpdir(), 'kiro-routing-'));
+    const runner = new FakeRunner();
+    const specs: RunSpec[] = [];
+    const start = runner.start.bind(runner);
+    runner.start = async given => {
+      specs.push(given);
+      return start(given);
+    };
+    const terminals = implementDaemon(
+      definePlugin({
+        id: 'terminals',
+        title: 'Runner fixture',
+        version: '5.0.0',
+        api: 5,
+        core: false,
+        kinds: [],
+        hooks: { takes: [{ hook: Runners, key: 'tmux' }] },
+      }),
+      { build: () => ({ hooks: { 'runners:tmux': runner } }) },
+    );
+    // The login is made for one tool and ALSO carries every other tool's and provider's secret reference.
+    const wide = {
+      harness: 'codex',
+      store: 'environment',
+      preset,
+      env: Object.fromEntries(SUPPLEMENTAL.map(name => [name, `\${secret:${name}}`])),
+    };
+    const host = await testHost({
+      everyDirectory: true,
+      plugins: ['vault', 'ferrets', 'logins', 'runtimes', tool].map(registered).concat(terminals),
+      gate: new (class extends StandInAdmission {
+        judgeConfigWrite = () => 'apply' as const;
+      })(() => ownerStanding()),
+      fakes: { gate: new FakeGate(), asks: new FakeAsks() },
+      config: { [`harness-${tool}.yaml`]: { binary }, profiles: { plain: { contents: [] } }, logins: { wide } },
+      spawn: (program, args) => {
+        const out = Bun.spawnSync([program, ...args], { env: { PATH: process.env.PATH ?? '', HOME: real } });
+        return { exitCode: out.exitCode, signal: null, stdout: out.stdout.toString(), stderr: out.stderr.toString() };
+      },
+    });
+    try {
+      const vault = host.provided(VaultPort);
+      for (const name of SUPPLEMENTAL) await vault.put(name as never, `${name}-SYNTHETIC-routing-value`);
+      const staged = await host.request('POST', '/v1/runtimes/proposals', {
+        body: { change: { kind: 'runtime.put', name: 'wide', credential: 'wide', profile: 'plain', create: true } },
+      });
+      expect(staged.status, staged.body).toBe(200);
+      const applied = await host.request('POST', `/v1/runtimes/proposals/${staged.json<{ id: string }>().id}/apply`, {
+        body: {},
+      });
+      expect(applied.status, applied.body).toBe(200);
+      const started = await host.request('POST', '/v1/ferrets', {
+        headers: { 'x-fy-request-id': `routing-${tool}` },
+        body: { runtime: 'wide', folder: '/work/project', mode: 'interactive', name: 'Fern' },
+      });
+      expect(started.status, started.body).toBe(201);
+      const run = specs[0];
+      if (run === undefined) throw new Error('the runner was never reached');
+      const env = host.provided(ChildEnvironmentPort).open(run.env);
+      if (env === undefined) throw new Error('Vault handle absent or spent');
+      // Names only: the one key the tool needs is there, no other tool's or provider's secret is.
+      expect(Object.keys(env).filter(variable => SUPPLEMENTAL.includes(variable))).toEqual([own]);
+    } finally {
+      await host.stop();
+      await rm(real, { recursive: true, force: true });
+    }
+  },
+);

@@ -27,6 +27,8 @@ export interface CredentialHalf {
 export interface HalvedCredential {
   readonly harness: HarnessKind;
   readonly store: 'host' | 'ferretry' | 'environment';
+  /** The preset the login was made from, when it was. */
+  readonly preset?: string;
   readonly env?: Readonly<Record<string, string>>;
   readonly codexProvider?: CodexProvider;
   readonly claude?: { readonly env?: Readonly<Record<string, string>>; readonly codexProvider?: CodexProvider };
@@ -70,42 +72,68 @@ export const credentialHarnesses = (credential: HalvedCredential): readonly Harn
 };
 
 /**
- * The variables that only ONE registered tool, beyond Claude Code and Codex, spends: a login that carries one is that tool's
- * login and drives it alone (GitHub Copilot's token, Kiro's API key).
+ * The tools beyond Claude Code and Codex that spend ONE key of their own (GitHub Copilot's token, Kiro's API key): the preset a login
+ * for that tool is made from, and the one credential variable the tool is given.
  */
-const SPENDERS: ReadonlyMap<string, string> = new Map([
-  ['COPILOT_GITHUB_TOKEN', 'copilot'],
-  ['KIRO_API_KEY', 'kiro'],
-]);
+const EXCLUSIVE: readonly { readonly tool: string; readonly preset: string; readonly variable: string }[] = [
+  { tool: 'copilot', preset: 'github-copilot-api-key', variable: 'COPILOT_GITHUB_TOKEN' },
+  { tool: 'kiro', preset: 'kiro-api-key', variable: 'KIRO_API_KEY' },
+];
 
-/** Those tools' keys: the registered tools beyond Claude Code and Codex that a login names by its variable. */
-export const SPENDER_TOOLS: readonly string[] = [...SPENDERS.values()];
-
-/**
- * The one registered tool, beyond Claude Code and Codex, that spends a login setting any of these variables; absent when none.
- * A login carrying two tools' keys is owned by the first tool in {@link SPENDERS}' own order, never by the order the person (or a
- * file) wrote the variables in, so one login is always one tool's.
- */
-export const variableSpender = (names: Iterable<string>): string | undefined => {
-  const named = new Set(names);
-  return [...SPENDERS].find(([name]) => named.has(name))?.[1];
-};
+/** Those tools: the registered tools beyond Claude Code and Codex that a login can be made for by its key. */
+export const SPENDER_TOOLS: readonly string[] = EXCLUSIVE.map(item => item.tool);
 
 /** The tool whose key this variable is; absent for any other name. */
-export const variableOwner = (name: string): string | undefined => SPENDERS.get(name);
+export const variableOwner = (name: string): string | undefined => EXCLUSIVE.find(item => item.variable === name)?.tool;
 
-/** Registered harnesses that can spend this login; OpenCode accepts environment logins only, Copilot and Kiro their own key login only. */
+/** The one credential variable an exclusive tool is given; absent for any other harness. */
+export const exclusiveVariable = (tool: string): string | undefined =>
+  EXCLUSIVE.find(item => item.tool === tool)?.variable;
+
+/**
+ * The one tool whose key any of these variables is; absent when none, and absent when two tools' keys are named (nothing here
+ * can say which one the login is for).
+ */
+export const variableSpender = (names: Iterable<string>): string | undefined => {
+  const tools = new Set([...names].flatMap(name => variableOwner(name) ?? []));
+  return tools.size === 1 ? [...tools][0] : undefined;
+};
+
+/** The one plain sentence a login that names two tools' keys and no preset is refused with. */
+export const ambiguousLoginSentence = (login: string): string =>
+  `Login ${login} holds keys for two different tools and was not made from a preset, so it is not clear which tool it is for; give each key its own login`;
+
+/**
+ * Who owns an environment login: an exclusive `tool` (its preset says so), the `shared` provider harnesses (Claude Code, Codex, OpenCode),
+ * or nobody clearly (`ambiguous`). The DECLARED preset decides — never which variables the login happens to carry, so a supplemental
+ * key cannot take a login over. Only a login with no preset falls back to its variable names, and two tools' keys there are ambiguous.
+ */
+export function loginOwner(
+  credential: HalvedCredential,
+): { readonly kind: 'tool'; readonly tool: string } | { readonly kind: 'shared' | 'ambiguous' } {
+  if (credential.store !== 'environment') return { kind: 'shared' };
+  if (credential.preset !== undefined) {
+    const declared = EXCLUSIVE.find(item => item.preset === credential.preset);
+    return declared === undefined ? { kind: 'shared' } : { kind: 'tool', tool: declared.tool };
+  }
+  const tools = new Set(
+    [credential.env, credential.claude?.env, credential.codex?.env].flatMap(env =>
+      Object.keys(env ?? {}).flatMap(name => variableOwner(name) ?? []),
+    ),
+  );
+  if (tools.size > 1) return { kind: 'ambiguous' };
+  const [tool] = tools;
+  return tool === undefined ? { kind: 'shared' } : { kind: 'tool', tool };
+}
+
+/**
+ * Registered harnesses that can spend this login; OpenCode accepts environment logins only, Copilot and Kiro the login made for them.
+ * An ambiguous login advertises what a keyless login would (a login must name a harness); every launch of it is refused instead.
+ */
 export const credentialHarnessKeys = (credential: HalvedCredential): readonly string[] => {
-  const spender =
-    credential.store === 'environment'
-      ? variableSpender(
-          [credential.env, credential.claude?.env, credential.codex?.env].flatMap(env =>
-            env === undefined ? [] : Object.keys(env),
-          ),
-        )
-      : undefined;
-  return spender !== undefined
-    ? [spender]
+  const owner = loginOwner(credential);
+  return owner.kind === 'tool'
+    ? [owner.tool]
     : [...credentialHarnesses(credential).map(harnessKey), ...(credential.store === 'environment' ? ['opencode'] : [])];
 };
 
