@@ -52,5 +52,12 @@ export function nodeReleaseFor(uname: string): NodeRelease | undefined {
     : NODE_RELEASES.find(release => release.target === `${os}-${arch}`);
 }
 
-/** The one regular file of the archive this plugin keeps: the program (the archive's `bin/npm` is a link and is never read). */
-export const nodeMember = (release: NodeRelease): string => `node-v${DSH_NODE_VERSION}-${release.target}/bin/node`;
+/**
+ * What of the archive this plugin keeps, relative to its single top folder (`node-v24.23.0-<target>/`, which the unpack strips):
+ * the program, and the `npm` Node ships with, which installs dsh. `bin/npm` is a link into that tree and is never used: the
+ * installed Node runs `lib/node_modules/npm/bin/npm-cli.js` itself.
+ */
+export const nodeMembers = (release: NodeRelease): readonly string[] => {
+  const top = `node-v${DSH_NODE_VERSION}-${release.target}`;
+  return [`${top}/bin/node`, `${top}/lib/node_modules/npm`];
+};

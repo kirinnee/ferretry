@@ -1,5 +1,5 @@
 // Realworld: the real pinned dsh, signed out, started the way Ferretry starts it. It needs the pinned Node and the installed dsh, so
-// it runs only where FY_DSH_NODE and FY_DSH_ENTRY name them (nix: `packages.<system>.nodejs-dsh`); everywhere else it is skipped.
+// it runs only where FY_DSH_NODE and FY_DSH_ENTRY name them (nix: `packages.<system>.nodejs_dsh`); everywhere else it is skipped.
 // No account, key or network call is made: signed out, dsh cannot reach a model, and telemetry is off.
 import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readdir, readFile, readlink, rm, writeFile } from 'node:fs/promises';

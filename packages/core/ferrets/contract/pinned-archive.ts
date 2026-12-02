@@ -147,3 +147,56 @@ export async function installPinnedArchive(
     return { installed: false, sentence: error instanceof Error ? error.message : `${label} could not be installed.` };
   }
 }
+
+/** Printing nothing is expected; a `tar` that talks this much is not unpacking what it was asked to. */
+const MAX_TREE_OUTPUT_BYTES = 65_536;
+
+/**
+ * The same verified download, unpacked as a TREE: the named `members` (each a file or a folder with everything under it) are
+ * written under `destination`, an existing folder in the plugin's own `downloads` root, with the first `strip` path
+ * components removed (a release archive's single top folder). It exists for a runtime that is more than one program (Node and
+ * the `npm` it ships), where {@link installPinnedArchive}'s one regular file is not enough. The size and SHA-256 are checked
+ * before `tar` is started and `tar` reads those VERIFIED bytes on its stdin, so nothing unverified is ever written. A member the
+ * archive does not hold, or any other `tar` failure, is one plain sentence. Unlike the single-file install this writes straight
+ * into `destination` and is not atomic: the caller gives it a folder nothing else uses yet and publishes that folder as a unit
+ * only once everything has been checked.
+ */
+export async function unpackPinnedArchive(
+  kernel: Pick<KernelPorts, 'fetch' | 'spawn'>,
+  options: {
+    readonly label: string;
+    readonly pin: PinnedArchive;
+    readonly members: readonly string[];
+    readonly destination: FencedPath;
+    readonly strip?: number;
+  },
+): Promise<PinnedArchiveOutcome> {
+  const { label } = options;
+  try {
+    const archive = await downloadVerified(kernel, label, options.pin);
+    const unpacked = await kernel.spawn.runBytes(
+      'tar',
+      [
+        '-xzf',
+        '-',
+        '-C',
+        options.destination,
+        '--no-same-owner',
+        ...(options.strip === undefined ? [] : [`--strip-components=${options.strip}`]),
+        ...options.members,
+      ],
+      {
+        sealed: true,
+        stdin: archive,
+        timeout: seconds(300),
+        maxStdoutBytes: MAX_TREE_OUTPUT_BYTES,
+        killOnOutputLimit: true,
+      },
+    );
+    return unpacked.exitCode === 0 && !unpacked.stdoutTruncated
+      ? { installed: true }
+      : { installed: false, sentence: `The ${label} release could not be unpacked.` };
+  } catch (error) {
+    return { installed: false, sentence: error instanceof Error ? error.message : `${label} could not be installed.` };
+  }
+}

@@ -5,14 +5,34 @@ import { join } from 'node:path';
 import { definePort, type ChildHandle, type SpawnOptions } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
-import { Harnesses, Runners, StartDecide, type Harness, type Runner } from '../../../ferrets/contract/index.ts';
-import { emptyChildEnvironment, fenced, sampleLaunchSpec } from '../../../ferrets/contract/testing/index.ts';
+import {
+  Harnesses,
+  LaunchParts,
+  Runners,
+  StartDecide,
+  type Harness,
+  type HarnessFacts,
+  type HarnessKey,
+  type LaunchPart,
+  type LaunchSpec,
+  type Runner,
+} from '../../../ferrets/contract/index.ts';
+import {
+  emptyChildEnvironment,
+  FakeFerrets,
+  fenced,
+  sampleLaunchSpec,
+} from '../../../ferrets/contract/testing/index.ts';
+import { FakeSealedDocuments, FakeVault } from '../../../vault/contract/testing/index.ts';
 import { PermissionRequestSchema } from '../../../../plugins/claude-code/contract/index.ts';
+import type { RuntimeId } from '../../../../plugins/runtimes/contract/index.ts';
+import { fakeRuntimes } from '../../../../plugins/runtimes/contract/testing/index.ts';
 import { daemonImplementations } from '../../src/generated/plugins.ts';
 
-// The production halves of the ACP runner and of dsh, loaded the way the daemon loads them. The only fakes are the program dsh
-// would be (a synthetic `node` shim and a synthetic dsh entry that speaks the ACP runner's own test agent) and the host's spawn.
-const dependencies = ['acp', 'dsh'].map(id => {
+// The production halves of the ACP runner, of dsh and of MCP (whose launch-parts source composes the servers a profile carries),
+// loaded the way the daemon loads them. The only fakes are the program dsh would be (a synthetic `node` shim and a synthetic dsh
+// entry that speaks the ACP runner's own test agent), the host's spawn, and the ports MCP needs from Ferrets, the Vault and Runtimes.
+const dependencies = ['acp', 'dsh', 'mcp'].map(id => {
   const half = daemonImplementations.find(implementation => implementation.manifest.id === id);
   if (half === undefined) throw new Error(`No registered ${id} daemon`);
   return half;
@@ -24,7 +44,12 @@ const ENTRY = join(DSH, 'bin/dsh.ts');
 const AGENT = join(import.meta.dir, '../../../../plugins/acp/tests/fixtures/fake-acp-agent.ts');
 const CANARY = 'canary-SYNTHETIC-mcp-value-7141';
 
-const Probe = definePort<{ harness(): Harness; runner(): Runner }>('dsh-sit-probe');
+const Probe = definePort<{
+  harness(): Harness;
+  runner(): Runner;
+  /** What every `launch.parts` source contributes to this launch, as Ferrets collects it. */
+  parts(spec: Omit<LaunchSpec, 'parts'>): Promise<readonly LaunchPart[]>;
+}>('dsh-sit-probe');
 const owner = implementDaemon(
   definePlugin({
     id: 'ferrets',
@@ -34,7 +59,7 @@ const owner = implementDaemon(
     core: true,
     kinds: [],
     provides: { probe: Probe },
-    hooks: { offers: [{ hook: Harnesses }, { hook: StartDecide }, { hook: Runners }] },
+    hooks: { offers: [{ hook: Harnesses }, { hook: StartDecide }, { hook: Runners }, { hook: LaunchParts }] },
   }),
   {
     build: ctx => ({
@@ -42,6 +67,8 @@ const owner = implementDaemon(
         probe: {
           harness: () => ctx.hooks.providers(Harnesses).get('dsh') as Harness,
           runner: () => ctx.hooks.providers(Runners).get('acp') as Runner,
+          parts: async spec =>
+            (await Promise.all(ctx.hooks.contributions(LaunchParts).map(source => source.item.parts(spec)))).flat(),
         },
       },
     }),
@@ -132,11 +159,28 @@ async function build(permissionMode: 'auto' | 'skip', script: Record<string, unk
     NODE_OPTIONS: '--no-warnings',
     ANTHROPIC_API_KEY: 'host-anthropic-key-must-be-unset',
   };
+  // Ferrets' answer to "what does this harness say about itself": dsh's own facts, read once the host is built.
+  const known: { facts?: HarnessFacts } = {};
+  class Ferrets extends FakeFerrets {
+    override harnessFacts(key: HarnessKey): HarnessFacts | undefined {
+      return key === 'dsh' ? known.facts : super.harnessFacts(key);
+    }
+  }
+  const runtimes = fakeRuntimes();
+  runtimes.setProfiles([], [{ runtime: 'rt' as RuntimeId, profile: 'work', mcp: ['tools', 'vaulted'], skills: [] }]);
   const host = await testHost({
     plugins: [owner, ...dependencies],
     clock: fixedClock('2026-12-02T09:00:00Z'),
-    uses: { logins: { launchRefusal: async () => undefined } },
-    config: { 'harness-dsh.yaml': { node: NODE, entry: ENTRY, permissionMode } },
+    fakes: { ferrets: new Ferrets(), vault: new FakeVault(), sealed: new FakeSealedDocuments() },
+    uses: { logins: { launchRefusal: async () => undefined }, runtimes },
+    config: {
+      'harness-dsh.yaml': { node: NODE, entry: ENTRY, permissionMode },
+      // The profile's servers, as `config/mcp/<name>.yaml` holds them.
+      mcp: {
+        tools: { command: '/bin/true', args: ['--serve'], env: { MODE: 'fast' } },
+        vaulted: { command: '/bin/true', env: { TOKEN: '${secret:WORK_TOKEN}' } },
+      },
+    },
     spawn: (program, args) => {
       const out = Bun.spawnSync([program, ...args], { env: { ...process.env, ...hostEnv } });
       return { exitCode: out.exitCode, signal: null, stdout: out.stdout.toString(), stderr: out.stderr.toString() };
@@ -145,8 +189,10 @@ async function build(permissionMode: 'auto' | 'skip', script: Record<string, unk
   });
   const probe = host.provided(Probe);
   const harness = probe.harness();
+  known.facts = harness.facts;
   const spec = {
     ...sampleLaunchSpec('dsh'),
+    runtime: 'rt' as RuntimeId,
     home: await harness.homeFor(sampleLaunchSpec().ferret),
     folder: fenced(work),
     login: 'deepseek',
@@ -157,7 +203,7 @@ async function build(permissionMode: 'auto' | 'skip', script: Record<string, unk
       .filter(line => line.startsWith('{"method"'))
       .map(line => (JSON.parse(line) as { method: string }).method);
   const logs = () => JSON.stringify(host.logs);
-  return { host, harness, runner: probe.runner(), spec, files, methods, logs };
+  return { host, harness, runner: probe.runner(), parts: probe.parts, spec, files, methods, logs };
 }
 
 const until = async (done: () => boolean | Promise<boolean>, ms = 5_000): Promise<void> => {
@@ -271,6 +317,29 @@ describe('a ferret on a fake dsh, through the real ACP runner and the real dsh h
     expect(logs()).not.toContain(CANARY);
     for (const file of ['AGENTS.md', 'cordis.patch.yml'])
       expect(host.rootText('agent-homes', `f1/${file}`) ?? '').not.toContain(CANARY);
+    await harness.stop(spec.ferret, started.value.running.handle, runner, 'now');
+    await host.stop();
+  });
+
+  test('review finding 2: the profile’s plain stdio server, composed by the PRODUCTION launch-parts source, reaches session/new; one that names a stored secret is refused in a sentence', async () => {
+    const { host, harness, runner, parts, spec, files, logs } = await build('skip', {});
+    const { parts: _none, ...bare } = spec;
+    const composed = await parts(bare);
+    expect(composed.filter(part => part.kind === 'mcp').map(part => part.kind === 'mcp' && part.name)).toEqual([
+      'tools',
+      'vaulted',
+    ]);
+    // The stored-secret server is the harness's own refusal, never a silent omission…
+    await expect(harness.start({ ...spec, parts: composed }, runner, emptyChildEnvironment())).rejects.toThrow(
+      'dsh cannot be given an MCP server that needs a stored secret yet',
+    );
+    // …and without it, the plain one reaches the agent exactly as the profile holds it.
+    const plain = composed.filter(part => part.kind !== 'mcp' || part.name === 'tools');
+    const started = await harness.start({ ...spec, parts: plain }, runner, emptyChildEnvironment());
+    if (!started.ok) throw new Error(`start refused\n${logs()}`);
+    expect(JSON.parse(await readFile(files.received, 'utf8')).mcpServers).toEqual([
+      { name: 'tools', command: '/bin/true', args: ['--serve'], env: [{ name: 'MODE', value: 'fast' }] },
+    ]);
     await harness.stop(spec.ferret, started.value.running.handle, runner, 'now');
     await host.stop();
   });

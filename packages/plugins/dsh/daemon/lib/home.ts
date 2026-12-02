@@ -13,8 +13,9 @@ export const DSH_FACTS: HarnessFacts = {
   // The user-global chain dsh's `agent-instructions` plugin reads first (`$DSH_HOME/AGENTS.md`), active in the `acp` profile.
   instructionFile: 'AGENTS.md',
   skillsDir: 'skills',
-  // dsh takes MCP servers on `session/new` and `session/resume`, never from a file; this name is the contract's required one.
-  mcp: { format: 'json', file: 'mcp.json' },
+  // dsh takes MCP servers on `session/new` and `session/resume`, never from a file; `file` is the contract's required name and `acp`
+  // makes MCP's launch parts serve this harness (a recorded harness is the only other one served without declaring a variable format).
+  mcp: { format: 'json', file: 'mcp.json', acp: true },
   transcriptFormat: 'acp-v1',
   catalogHalf: 'dsh',
 };

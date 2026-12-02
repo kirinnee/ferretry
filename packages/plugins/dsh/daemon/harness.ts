@@ -8,27 +8,19 @@ import {
   type TranscriptEntry,
 } from '@ferretry/core-ferrets/contract';
 import type { AcpApi } from '@ferretry/plugin-acp/contract';
-import { milliseconds, ok, seconds, type JsonValue } from '@ferretry/std';
+import { milliseconds, ok, type JsonValue } from '@ferretry/std';
 import { DSH_NODE_VERSION, DSH_VERSION, HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
-import { acpArgv, versionArgv } from './lib/argv.ts';
-import {
-  DSH_HOME_ENV,
-  DSH_TELEMETRY_ENV,
-  isolatedCommand,
-  isolatedEnvironment,
-  SETTABLE_NAMES,
-} from './lib/environment.ts';
+import { acpArgv } from './lib/argv.ts';
+import { DSH_HOME_ENV, isolatedCommand, SETTABLE_NAMES } from './lib/environment.ts';
 import { DSH_FACTS, dshHomes } from './lib/home.ts';
 import { installDsh, installedPaths } from './lib/install.ts';
 import { mcpServers } from './lib/mcp.ts';
 import { DSH_EFFORTS, DSH_MODELS } from './lib/models.ts';
 import { transcriptEntries, transcriptUsage } from './lib/transcript.ts';
+import { runsPinnedDsh } from './lib/verify.ts';
 
 /** One sentence for a missing dsh, whether a person asks which runtimes exist or launches directly. */
 const DSH_MISSING = `dsh ${DSH_VERSION} is not installed: install the pinned dsh and its Node 24.23, or set their paths`;
-
-/** The Node release dsh runs on (see `DSH_NODE_VERSION`): `v24.23.x` only, since a different Node crashes dsh at boot. */
-const NODE_VERSION = /^v24\.23\.\d+$/u;
 
 const POLL = milliseconds(1000);
 
@@ -51,23 +43,7 @@ export function dshHarness(kernel: KernelPorts, config: () => HarnessConfig, acp
     const node = configured.node ?? placed.node;
     const entry = configured.entry ?? placed.entry;
     if (node === undefined || entry === undefined) return undefined;
-    const root = kernel.roots.root('agent-homes');
-    const at = root.resolve('probe');
-    if (!at.ok) return undefined;
-    await root.ensurePrivateDirectory(at.value);
-    const env = { ...isolatedEnvironment(at.value), ...DSH_TELEMETRY_ENV };
-    // A path that no longer exists makes the spawn throw (ENOENT): that is "not installed", not a failure.
-    const runtime = await kernel.spawn
-      .run(node, ['--version'], { env, cwd: at.value, sealed: true, timeout: seconds(5) })
-      .catch(() => undefined);
-    if (runtime === undefined || runtime.exitCode !== 0 || !NODE_VERSION.test(runtime.stdout.trim())) return undefined;
-    const printed = await kernel.spawn
-      .run(node, versionArgv(entry), { env, cwd: at.value, sealed: true, timeout: seconds(20) })
-      .catch(() => undefined);
-    // Pinned exactly: a developer preview's ACP surface may change between builds, so only the release this plugin was built for runs.
-    return printed?.exitCode === 0 && printed.stdout.trim() === DSH_VERSION
-      ? { node, entry, binary: node, version: DSH_VERSION }
-      : undefined;
+    return (await runsPinnedDsh(kernel, node, entry)) ? { node, entry, binary: node, version: DSH_VERSION } : undefined;
   };
   const launch = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
     if (spec.harness !== 'dsh') throw new LaunchRefusal('This launch is not for dsh');
@@ -134,9 +110,9 @@ export function dshHarness(kernel: KernelPorts, config: () => HarnessConfig, acp
       },
       homeEnv: DSH_HOME_ENV,
       detect: discover,
-      // No package manager of its own: setup installs the pinned Node release, then the exact dsh release with the host's npm.
+      // No package manager of its own: setup installs the pinned Node release, then dsh from a checksum-pinned lockfile with THAT Node's npm.
       installer: {
-        command: `download Node ${DSH_NODE_VERSION} from nodejs.org (size and SHA-256 are checked first), then npm install dsh ${DSH_VERSION} with scripts off`,
+        command: `download Node ${DSH_NODE_VERSION} from nodejs.org (size and SHA-256 are checked first), then npm ci dsh ${DSH_VERSION} from Ferretry's lockfile (every package's sha512 is checked before it is run) with scripts off`,
         run: async () => await installDsh(kernel),
       },
       models: async () => DSH_MODELS,

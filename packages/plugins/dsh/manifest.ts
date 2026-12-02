@@ -8,9 +8,10 @@ import { DSH, DSH_CONFIG, DSH_HOMES, DSH_NODE_HOST } from './contract/index.ts';
 /**
  * dsh as an agent target: its ferrets run on the ACP runner (`Harness.runner = 'acp'`), a `dsh --profile acp` child per ferret
  * over stdio. This plugin never starts dsh itself (the runner does, from the command it composes) and never opens a port.
- * `downloads` holds the pinned Node and the pinned dsh install; `tar` unpacks the verified Node bytes (size and SHA-256
- * matched) from stdin and `npm` installs the exact dsh release with scripts off. The only host this plugin's own downloads reach
- * is nodejs.org; `npm` reaches its registry as its own process.
+ * `downloads` holds the pinned Node, its `npm` and the dsh install as one folder; `tar` unpacks the verified Node bytes (size and
+ * SHA-256 matched) from stdin, and that Node runs its own `npm ci` over the committed lockfile with scripts off (it is started by its
+ * path, so no `npm` of the host is ever spawned). The only host this plugin's own downloads reach is nodejs.org; `npm` reaches
+ * registry.npmjs.org as its own process, outside the kernel's network gate, and refuses any package whose sha512 is not the lockfile's.
  */
 export default definePlugin({
   id: DSH,
@@ -24,7 +25,7 @@ export default definePlugin({
   hooks: { takes: [{ hook: Harnesses, key: DSH }, { hook: StartDecide }] },
   permissions: {
     roots: ['agent-homes', 'downloads'],
-    spawn: ['node', 'env', 'which', 'tar', 'npm', 'uname'],
+    spawn: ['node', 'env', 'which', 'tar', 'uname'],
     secrets: [],
     network: [DSH_NODE_HOST],
   },

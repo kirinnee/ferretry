@@ -18,7 +18,7 @@ import {
 import type { AcpApi, AcpRecord, AcpSendOutcome } from '@ferretry/plugin-acp/contract';
 import daemon from '../../daemon/index.ts';
 import { DSH_VERSION } from '../../contract/index.ts';
-import { ENTRY_PATH, NODE_PATH } from '../../daemon/lib/install.ts';
+import { CURRENT_PATH, ENTRY_IN_RUNTIME, NODE_IN_RUNTIME } from '../../daemon/lib/install.ts';
 
 const SESSION = 'session-b783495e-4400-4b67-8ea3-09c45e2b7e61';
 const NODE = '/fake/node';
@@ -183,11 +183,13 @@ describe('dsh discovery pins one release and one Node', () => {
   test('the install this plugin made is found when nothing is configured', async () => {
     const f = await fixture({ config: { node: undefined, entry: undefined } });
     expect(await f.harness.discover()).toMatchObject({ found: false });
-    f.host.putRoot('downloads', NODE_PATH, '#!/bin/sh\n');
-    f.host.putRoot('downloads', ENTRY_PATH, '// entry\n');
+    // `dsh/current` names the one install folder in use: the Node and the entry are found only inside it.
+    f.host.putRoot('downloads', CURRENT_PATH, 'runtime-0123456789abcdef\n');
+    f.host.putRoot('downloads', `dsh/runtime-0123456789abcdef/${NODE_IN_RUNTIME}`, '#!/bin/sh\n');
+    f.host.putRoot('downloads', `dsh/runtime-0123456789abcdef/${ENTRY_IN_RUNTIME}`, '// entry\n');
     const found = await f.harness.discover();
     expect(found).toMatchObject({ found: true, version: DSH_VERSION });
-    expect(found.found && found.binary.endsWith(NODE_PATH)).toBe(true);
+    expect(found.found && found.binary.endsWith(`runtime-0123456789abcdef/${NODE_IN_RUNTIME}`)).toBe(true);
     await f.host.stop();
   });
 
@@ -446,6 +448,7 @@ describe('dsh home, transcript and sending', () => {
     const installer = f.harness.runtime?.installer;
     expect(installer?.command).toContain('Node 24.23.0');
     expect(installer?.command).toContain('SHA-256');
+    expect(installer?.command).toContain('lockfile');
     expect(installer?.command).toContain('0.2.2-rc.5');
     // The test host answers no `uname`, so no pinned release applies and nothing is downloaded.
     expect(await installer?.run()).toMatchObject({ installed: false });

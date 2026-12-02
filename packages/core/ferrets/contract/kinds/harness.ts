@@ -262,6 +262,12 @@ export interface HarnessFacts {
      * `${secret:NAME}` reference. Its file then names a launch variable and the launch binds that variable to the reference.
      */
     readonly envVariables?: true;
+    /**
+     * The harness takes its MCP servers from the launch's `mcp` parts over the ACP runner (`session/new`), never from a file.
+     * MCP's launch-part source then serves it too; a server naming a stored `${secret:NAME}` stays a reference the harness
+     * refuses in one sentence (an agent cannot be handed a secret over that protocol).
+     */
+    readonly acp?: true;
   };
   /** The parser id for its transcript bytes (`HarnessTranscriptBytes.format`). */
   readonly transcriptFormat: TranscriptFormatId;
