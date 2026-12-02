@@ -155,6 +155,28 @@ describe('a host whose flush failed is never leased to the next chat', () => {
     await expect(turns.open()).rejects.toBeInstanceOf(TurnUnavailable);
   });
 
+  test('V-U2-r5 RED→GREEN: a cancel in the microtask after a failed finish reply still ends the host, so the next chat never sees the old words', async () => {
+    const thread = new FakeThread();
+    const answer = thread.call.bind(thread);
+    thread.call = async request => {
+      if (request.kind !== 'finish') return await answer(request);
+      thread.calls.push(request.kind);
+      throw new Error('the flush failed');
+    };
+    let abandoned = 0;
+    const turns = new GoogleTurns(thread, clock(), () => {
+      abandoned += 1;
+    });
+    const turn = await turns.open();
+    const finishing = turn.finish();
+    // The call has failed and its flight count is back to zero, but the finish has not yet seen the failure.
+    queueMicrotask(() => turn.cancel());
+    await expect(finishing).rejects.toThrow('the flush failed');
+    expect(abandoned).toBe(1);
+    await expect(turns.open()).rejects.toBeInstanceOf(TurnUnavailable);
+    expect(thread.calls).toEqual(['finish', 'reset']);
+  });
+
   test('a cancel whose reset fails ends the host, and the next chat waits for the reset to have answered, then is refused', async () => {
     const thread = new FakeThread();
     let fail: (error: Error) => void = () => undefined;

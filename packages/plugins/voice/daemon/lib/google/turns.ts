@@ -43,6 +43,7 @@ export class GoogleTurns {
 
   /** Ends the host, and with it every lease still queued for it: a chat waiting its turn never reaches a transcriber that may hold the last chat's words. */
   private abandon = (): void => {
+    if (this.hostEnded) return;
     this.hostEnded = true;
     for (const waiter of this.waiting.splice(0)) waiter.refuse();
     this.end();
@@ -134,8 +135,8 @@ class GoogleTurn implements VoiceTurn {
         realTimeFactor: heard === 0 ? 0 : reply.decodeMs / 1000 / heard,
       };
     } catch (error) {
-      // A flush that failed leaves the transcriber holding this chat's words: that host is ended, never leased to the next chat.
-      if (!this.over) this.abandon();
+      // A flush that failed leaves the transcriber holding this chat's words: that host is ended, never leased to the next chat - even if a cancel slipped in after the call failed.
+      if (!(error instanceof TurnUnavailable)) this.abandon();
       throw error;
     } finally {
       this.close();
