@@ -263,6 +263,8 @@ describe('the daemon agenda', () => {
   const MACHINE = 'machine-agenda';
   test('lists open and resolved notices, reads one, and lets the owner dismiss or resolve; snooze is refused in words', async () => {
     const { host, asks } = await world();
+    /** The owner at the host, as a client calls: with the request id its answer carries. */
+    const ownerWithId = (id: string) => ({ headers: { ...as(owner()).headers, 'x-fy-request-id': id } });
     const a = await raiseAsk(asks, MACHINE, 'e1', { kind: 'notice', subject: 'Disk almost full' });
     await raiseAsk(asks, MACHINE, 'e2', { kind: 'notice', subject: 'Update ready' });
     const listed = await host.request('GET', '/v1/machine/agenda', { ...as(owner()) });
@@ -273,7 +275,7 @@ describe('the daemon agenda', () => {
     expect((await host.request('GET', '/v1/machine/agenda/A99', { ...as(owner()) })).status).toBe(404);
     const dismissed = await host.request('POST', '/v1/machine/agenda', {
       body: { action: 'dismiss', id: a.id },
-      ...as(owner()),
+      ...ownerWithId('dismiss-1'),
     });
     expect(dismissed.json<{ items: unknown[]; resolved: unknown[] }>()).toMatchObject({ items: [{}], resolved: [{}] });
     const snooze = await host.request('POST', '/v1/machine/agenda', {
@@ -283,9 +285,19 @@ describe('the daemon agenda', () => {
     expect(snooze.status).toBe(400);
     expect(JSON.stringify(snooze.json())).toContain('a notice is read, not snoozed');
     expect(
-      (await host.request('POST', '/v1/machine/agenda', { body: { action: 'dismiss', id: 'nope' }, ...as(owner()) }))
-        .status,
+      (
+        await host.request('POST', '/v1/machine/agenda', {
+          body: { action: 'dismiss', id: 'nope' },
+          ...ownerWithId('dismiss-2'),
+        })
+      ).status,
     ).toBe(400);
+    // An answer with no request id is refused before anything is read or applied.
+    expect(
+      (
+        await host.request('POST', '/v1/machine/agenda', { body: { action: 'dismiss', id: 'A2' }, ...as(owner()) })
+      ).json<{ code: string }>().code,
+    ).toBe('missing_request_id');
     expect((await host.request('GET', '/v1/machine/agenda', { ...as({ kind: 'ferret', id: 'f1' }) })).status).toBe(403);
   });
 });

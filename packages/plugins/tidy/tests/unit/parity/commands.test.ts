@@ -11,6 +11,7 @@ interface Call {
     readonly params?: Record<string, string>;
     readonly query?: Record<string, string>;
     readonly body?: unknown;
+    readonly headers?: Record<string, string>;
   };
 }
 
@@ -105,7 +106,11 @@ describe('fy tidy', () => {
       },
       {
         route: 'POST /v1/ferrets/:ferretId/agenda',
-        init: { params: { ferretId: 'lead' }, body: { action: 'resolve', id: 'A2', note: 'cleaning up' } },
+        init: {
+          params: { ferretId: 'lead' },
+          body: { action: 'resolve', id: 'A2', note: 'cleaning up' },
+          headers: { 'x-fy-request-id': expect.any(String) },
+        },
       },
     ]);
     expect(t.out[0]).toContain('Tidied: dropped 1 task(s), closed 1 ask(s).');
@@ -147,7 +152,11 @@ describe('fy tidy', () => {
       },
       {
         route: 'POST /v1/ferrets/:ferretId/agenda',
-        init: { params: { ferretId: 'worker' }, body: { action: 'resolve', id: 'A2', note: 'owner clean-up' } },
+        init: {
+          params: { ferretId: 'worker' },
+          body: { action: 'resolve', id: 'A2', note: 'owner clean-up' },
+          headers: { 'x-fy-request-id': expect.any(String) },
+        },
       },
     ]);
   });

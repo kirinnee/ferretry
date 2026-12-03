@@ -23,10 +23,18 @@ import {
   type ApiResponse,
   type CallContext,
   decodeParameter,
+  headerValue,
   jsonResponse,
   queryValue,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
+import {
+  MISSING_REQUEST_ID,
+  REQUEST_ID_HEADER,
+  REQUEST_ID_REUSED,
+  RequestIdSchema,
+} from '../../../contract/request-id.ts';
+import { RequestIdReusedError, type RequestStamp, requestKey } from '../agenda/request-receipts.ts';
 import { parseBody } from './body.ts';
 import {
   ABSENT,
@@ -284,6 +292,8 @@ async function sendReplies(
   context: Call,
 ): Promise<ApiResponse> {
   const sessionId = pathSessionId(context);
+  // Sending what is held is idempotent (a second send finds nothing held), so this asks for the id without a receipt.
+  requestStamp(context, sessionId, null);
   const before = await agenda.list(sessionId);
   if (!before.ok) return refusal(before.error);
   await replies.sendNow(sessionId);
@@ -374,6 +384,62 @@ async function apply(
   const sessionId = pathSessionId(context);
   const request = await parseBody(context.request, AgendaActionRequestSchema);
   const actor = agendaActor(context.actor);
+  const run = () =>
+    applyAction(agenda, notifications, replies, config, gates, context, sessionId, request, actor, sources, reach);
+  // A HUMAN'S ANSWER (or closing an item out) is applied ONCE per request id: a resend of the same request, however late,
+  // is answered from the board's receipt and never applied again. Every other action is the ferret's or idempotent.
+  if (actor.kind !== 'human' || (request.action !== 'resolve' && request.action !== 'dismiss')) return await run();
+  const stamp = requestStamp(context, sessionId, request);
+  try {
+    return await agenda.once(sessionId, stamp, run, async () => await boardNow());
+  } catch (error) {
+    throw error instanceof RequestIdReusedError ? new ApiError(409, error.message, REQUEST_ID_REUSED) : error;
+  }
+
+  /** What a resend of an applied answer is told: the board as it is now, marked as a repeat. */
+  async function boardNow(): Promise<ApiResponse> {
+    const result = await agenda.list(sessionId);
+    if (!result.ok) return refusal(result.error);
+    const snapshot = await readableSnapshot(
+      agenda,
+      reach,
+      context,
+      await withReplies(replies, sessionId, result.value),
+    );
+    return jsonResponse({ ...snapshot, replayed: true });
+  }
+}
+
+/** The id the request carries, and the fingerprint of the request: the board, the caller and the body. */
+function requestStamp(context: Call, sessionId: string, body: unknown): RequestStamp {
+  const given = headerValue(context.request, REQUEST_ID_HEADER)?.trim() ?? '';
+  if (given === '')
+    throw new ApiError(
+      400,
+      `an answer must carry ${REQUEST_ID_HEADER}: without it a resent answer is applied twice`,
+      MISSING_REQUEST_ID,
+    );
+  const id = RequestIdSchema.safeParse(given);
+  if (!id.success) throw new ApiError(400, `${REQUEST_ID_HEADER} is not a usable request id`, 'invalid_request');
+  // The caller is part of the key, so an id another caller used is refused, never replayed to this one.
+  const key = requestKey([sessionId, context.actor ?? '', deviceOf(context), body]);
+  if (key === undefined) throw new ApiError(400, 'the request has no usable spelling', 'invalid_request');
+  return { id: id.data, key };
+}
+
+async function applyAction(
+  agenda: AgendaService,
+  notifications: DirectNotificationSubsystem | undefined,
+  replies: HeldReplies,
+  config: AgendaConfigPort | undefined,
+  gates: AgendaGatePort | undefined,
+  context: Call,
+  sessionId: string,
+  request: AgendaActionRequest,
+  actor: AgendaActor,
+  sources: SourceAnswers | undefined,
+  reach: FerretReach | undefined,
+): Promise<ApiResponse> {
   if (
     request.action === 'resolve' &&
     request.attachments !== undefined &&

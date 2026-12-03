@@ -1121,6 +1121,17 @@ went", so `send()` threw before it told the tracker. The deliverer saw a ledger 
 
 The Warden's `inbox_stuck` ([B148](#b148-a-ferret-whose-inbox-is-stuck)) is the detector for whatever still gets past these.
 
+## An answer to an agenda item is applied once
+
+A person's answer to an agenda item (`resolve` or `dismiss` on `POST /v1/ferrets/:ferretId/agenda` or
+`POST /v1/machine/agenda`) is the same kind of act as a send: the reply can be lost and the client resends. So it follows
+the send's rule — the client mints **one `x-fy-request-id` per answer** and the daemon refuses an answer without one
+(`400` `missing_request_id`, the same refusal and word as a send's). The daemon applies an id once and keeps its receipt in
+the same atomic write as the answer; a resend of an applied id is answered `200` with the board as it is now and
+`replayed: true`, and the same id with different words or from another caller is `409` `request_id_reused`. The rule, the
+receipt's contents and its bound are [One answer, once](agenda.md#one-answer-once). Send now
+(`POST …/agenda/replies`) needs the id too but keeps no receipt: sending what is held is already idempotent.
+
 ## Declared gaps
 
 - **A message held in Claude's own queue while the ferret is idle is not pushed.** Claude submits what it

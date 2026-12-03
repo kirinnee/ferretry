@@ -97,7 +97,8 @@ export async function readEveryBoard(client: AsksClient, options: { readonly qui
 
 /** Answer one ask. A refusal rejects with the daemon's own sentence. */
 export async function answerAsk(client: AsksClient, ferretId: string, body: AgendaActionRequest): Promise<void> {
-  await client.call(ANSWER_ROUTE, { params: { ferretId }, body });
+  // One id per answer: the daemon applies a human's answer once per id (docs/agenda.md § One answer, once).
+  await client.call(ANSWER_ROUTE, { params: { ferretId }, body, headers: { 'x-fy-request-id': crypto.randomUUID() } });
 }
 
 /** The sentence a failure reads as. */

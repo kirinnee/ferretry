@@ -17,6 +17,8 @@ import { MAX_AGENDA_CONVERSATION_FRAGMENT_LENGTH } from '../protocol/agenda-vers
 import { formatTaskRef } from '../protocol/board-refs.ts';
 import type { TaskAskOperation } from './task-asks.ts';
 import { KeyedSerialQueue } from './serial-queue.ts';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { type RequestReceipt, RequestIdReusedError, type RequestStamp, stampMutation } from './request-receipts.ts';
 import {
   isAncestorOf,
   isSubFerret,
@@ -235,6 +237,10 @@ const CLOSE_OFFERED_KINDS: ReadonlySet<AgendaKind> = new Set<AgendaKind>(['task'
 
 export class AgendaService {
   private readonly mutations = new KeyedSerialQueue();
+  /** The request a human's answer is being applied for, so the write that commits it also writes its receipt. */
+  private readonly requests = new AsyncLocalStorage<{ readonly sessionId: string; readonly stamp: RequestStamp }>();
+  /** Requests being applied right now, by ferret and id: a second arrival of one waits for it instead of racing it. */
+  private readonly flights = new Map<string, { readonly key: string; readonly done: Promise<unknown> }>();
   constructor(
     private readonly repository: AgendaLedgerRepository,
     private readonly clock: AgendaClock,
@@ -259,6 +265,45 @@ export class AgendaService {
     /** Which version of an item each device last opened. */
     private readonly seen: AgendaSeenStore = NO_AGENDA_SEEN,
   ) {}
+
+  /** The receipt this board holds for a request id, or `undefined` when it applied none under that id. */
+  async receiptOf(sessionId: string, requestId: string): Promise<RequestReceipt | undefined> {
+    // A board that cannot be read holds no receipt we can show; the apply that follows reads the same board and states
+    // the refusal itself (`corrupt`), so nothing is applied on the strength of a read that failed.
+    const held = (await this.repository.read(sessionId).catch(() => null))?.requests;
+    return held !== undefined && Object.hasOwn(held, requestId) ? held[requestId] : undefined;
+  }
+
+  /**
+   * Applies ONE request ONCE. `run` applies it; `replay` answers a request this board already applied (the caller's
+   * own words for "here is the board now"). Under `run`, a human's answer written to `sessionId` commits together
+   * with its receipt, in the one write that commits the answer.
+   *
+   * - The id was applied for the same `key` (the same caller asking the same thing): `replay`, `run` never starts.
+   * - The id was applied or is being applied for another `key`: {@link RequestIdReusedError}, which names nothing of the first.
+   * - The same request is being applied right now: this one waits for it, then answers by the rules above.
+   */
+  async once<T>(sessionId: string, stamp: RequestStamp, run: () => Promise<T>, replay: () => Promise<T>): Promise<T> {
+    const flight = `${sessionId}\0${stamp.id}`;
+    for (;;) {
+      const running = this.flights.get(flight);
+      if (running === undefined) break;
+      if (running.key !== stamp.key) throw new RequestIdReusedError();
+      await running.done.catch(() => undefined);
+    }
+    // Registered with no await since the check above: two arrivals cannot both find the flight empty.
+    let release: () => void = () => undefined;
+    this.flights.set(flight, { key: stamp.key, done: new Promise<void>(resolve => (release = resolve)) });
+    try {
+      const receipt = await this.receiptOf(sessionId, stamp.id);
+      if (receipt === undefined) return await this.requests.run({ sessionId, stamp }, run);
+      if (receipt.key !== stamp.key) throw new RequestIdReusedError();
+      return await replay();
+    } finally {
+      this.flights.delete(flight);
+      release();
+    }
+  }
 
   /** A missing board owner, confirmed by its registry rather than a failed board read. */
   async missing(sessionId: string): Promise<boolean> {
@@ -973,14 +1018,25 @@ export class AgendaService {
         ? await nextOwnerAnswerSequence(this.repository, command.at)
         : undefined;
     if (typeof sequence === 'object') return sequence;
+    // The receipt of the request this answer is for rides in the SAME transaction: one write, so a crash leaves both
+    // or neither. Only a human's answer, resolve or dismiss of THIS board is stamped.
+    const scoped = this.requests.getStore();
+    const stamp =
+      scoped?.sessionId === sessionId &&
+      command.actor.kind === 'human' &&
+      ['answer', 'resolve', 'dismiss'].includes(command.action)
+        ? scoped.stamp
+        : undefined;
     const mutation = await this.repository.transact(
       sessionId,
-      current =>
-        applyAgendaCommandToSession(
+      current => {
+        const applied = applyAgendaCommandToSession(
           orderedOwnerAnswer(current, 'id' in command ? command.id : undefined, sequence),
           sessionId,
           command,
-        ),
+        );
+        return stamp === undefined ? applied : stampMutation(applied, stamp, command.at);
+      },
       versionAuthor(command.actor),
       { actor: command.actor, via },
     );

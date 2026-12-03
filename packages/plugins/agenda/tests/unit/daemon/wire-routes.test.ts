@@ -88,6 +88,8 @@ async function call(
   body?: unknown,
   standing: CallStanding = ownerStanding(),
   params: [string, string][] = [],
+  /** A client sends its request id with every call; a case that wants it missing says so. */
+  requestId: string | null = 'req-1',
 ) {
   try {
     const response = await handler({
@@ -97,7 +99,7 @@ async function call(
         method: body === undefined ? 'GET' : 'POST',
         path: '/v1/machine/agenda',
         query: new Map(),
-        headers: new Map(),
+        headers: new Map(requestId === null ? [] : [['x-fy-request-id', requestId]]),
         arrival: testArrival(owner()),
         text: async () => (body === undefined ? '' : JSON.stringify(body)),
       },
@@ -184,7 +186,9 @@ test('R-0305 machine POST forwards all four verbs with id, note and snooze time'
     expect(result.status).toBe(200);
     expect(DaemonAgendaSchema.parse(result.json())).toEqual(snapshot(board));
     const { id, ...verb } = action;
-    expect(applied.at(-1)).toEqual(AskOwnerActionSchema.parse({ ...verb, ref: { ferret: board, id } }));
+    // The id rides only on the verbs that answer or close an ask: Asks applies those once per id.
+    const once = action.action === 'resolve' || action.action === 'dismiss' ? { request: 'req-1' } : {};
+    expect(applied.at(-1)).toEqual(AskOwnerActionSchema.parse({ ...verb, ref: { ferret: board, id }, ...once }));
   }
   for (const body of [
     { action: 'dismiss', ask: 'A1' },
@@ -194,6 +198,35 @@ test('R-0305 machine POST forwards all four verbs with id, note and snooze time'
     expect((await call(handlers['POST /v1/machine/agenda'], body)).status).toBe(400);
   }
   expect(applied).toHaveLength(4);
+});
+
+test('machine POST refuses an answer with no request id, and names the id a resend must keep', async () => {
+  const handlers = routes({
+    snapshots: async () => [snapshot(board)],
+    ownerAction: async () => {
+      throw new Error('must not apply');
+    },
+  });
+  for (const action of [
+    { action: 'dismiss', id: 'A1' },
+    { action: 'resolve', id: 'A1' },
+  ]) {
+    const refused = await call(handlers['POST /v1/machine/agenda'], action, ownerStanding(), [], null);
+    expect(refused.status).toBe(400);
+    expect(refused.json()).toMatchObject({ code: 'missing_request_id' });
+  }
+});
+
+test('machine POST answers a reused request id with 409 request_id_reused', async () => {
+  const handlers = routes({
+    snapshots: async () => [snapshot(board)],
+    ownerAction: async () => {
+      throw new AskOwnerActionError('request_id_reused', 'that request id was already used');
+    },
+  });
+  const refused = await call(handlers['POST /v1/machine/agenda'], { action: 'dismiss', id: 'A1' });
+  expect(refused.status).toBe(409);
+  expect(refused.json()).toMatchObject({ code: 'request_id_reused' });
 });
 
 test('G40 machine owner routes refuse ferret and warden standing before reading or mutating', async () => {

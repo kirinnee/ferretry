@@ -596,8 +596,8 @@ Hides one open agenda item until a time and lists it again afterwards — the da
   string), `GET /v1/projects`, `GET /v1/agenda/open`, `POST /v1/ferrets/:ferretId/agenda`, `GET /v1/machine/agenda` and
   `POST /v1/machine/agenda`. They are the manifest's `permissions.delegate` list, the kernel refuses any other key, and a
   delegated arrival is looked up in the API route table alone. **Never delegated:** the pull-request post route, the git
-  accounts route, the terminals route and the board lanes route. Only `x-fy-request-id` crosses (send, start and
-  restart carry one), and the kernel masks the host's admin and warden token literals in every answer.
+  accounts route, the terminals route and the board lanes route. Only `x-fy-request-id` crosses (send, start,
+  restart and a resolve carry one), and the kernel masks the host's admin and warden token literals in every answer.
 - **The agenda sends only `resolve` and `snooze`.** Never a dismiss, un-snooze, edit or add. A ferret's own board takes the
   full resolve (`askVersion`, `response`). The machine's own list (`/v1/machine/agenda`) takes a bare `{action, id}` plus
   `note` or `until`, with nowhere to put a decision, so `answer_attention` on a machine item that needs a choice, verdict or

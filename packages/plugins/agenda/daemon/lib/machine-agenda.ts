@@ -32,10 +32,16 @@ export class MachineAgendaView {
     return found;
   }
 
-  async act(action: DaemonAgendaAction): Promise<DaemonAgenda> {
+  async act(action: DaemonAgendaAction, request?: string): Promise<DaemonAgenda> {
     const id = AskIdSchema.safeParse(action.id);
     if (!id.success) throw new MachineAgendaError('invalid', 'that is not an ask id');
     const { id: _id, ...verb } = action;
-    return await this.asks.ownerAction({ ...verb, ref: { ferret: this.board, id: id.data } });
+    // The id rides only on the verbs that answer or close an ask; Asks applies such a verb once per id.
+    const once = request !== undefined && (verb.action === 'resolve' || verb.action === 'dismiss');
+    return await this.asks.ownerAction({
+      ...verb,
+      ref: { ferret: this.board, id: id.data },
+      ...(once ? { request } : {}),
+    });
   }
 }

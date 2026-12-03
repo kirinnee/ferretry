@@ -510,6 +510,25 @@ describe('the owner’s actions on the machine agenda through the Asks port', ()
     expect(woken.items.find(each => each.id === c.id)?.parked).toBeUndefined();
   });
 
+  it('should apply an owner verb once per request id, answer a resend with the board, and refuse the id for another verb', async () => {
+    // Arrange
+    const half = await world();
+    const a = await machine(half, 'm1');
+    const b = await machine(half, 'm2');
+
+    // Act
+    const first = await half.asks.ownerAction({ action: 'dismiss', ref: ref(a.id), request: 'dismiss-1' });
+    await half.asks.ownerAction({ action: 'resolve', ref: ref(b.id), request: 'resolve-1' });
+    const resent = await half.asks.ownerAction({ action: 'dismiss', ref: ref(a.id), request: 'dismiss-1' });
+    const reused = half.asks.ownerAction({ action: 'dismiss', ref: ref(b.id), request: 'dismiss-1' });
+
+    // Assert — a resend after the item left the board is the board, not the "not found" a second apply would be
+    expect(first.resolved.map(each => each.id)).toEqual([a.id]);
+    expect(resent.resolved.map(each => each.id).toSorted()).toEqual([a.id, b.id].toSorted());
+    await expect(reused).rejects.toMatchObject({ name: 'AskOwnerActionError', code: 'request_id_reused' });
+    await expect(reused).rejects.not.toMatchObject({ message: expect.stringContaining('handled') });
+  });
+
   it('should say why the engine refused, and leave a ferret’s board to its own route', async () => {
     // Arrange
     const half = await world();

@@ -1838,6 +1838,43 @@ The task panel has no Items view: the Tasks tab is **Kanban** or **List** (List 
 agenda, so it appears here and in the Inbox, and a task ask swipes as an item's answer does (**→ Done**, **← Not good**,
 **↓ Skip**) wherever its ask is drawn.
 
+## One answer, once
+
+A human's answer reaches the daemon over a link that can lose the reply, so the same answer may arrive twice: a phone
+resends what it never heard back about. "The first answer wins" (above, [States](#states)) only holds while the answer is
+with the ferret, and lifts the moment the ferret replies, so on its own a late resend would be applied a second time. The
+request id closes that.
+
+**The header.** An answer that a person gives — `resolve` (with or without a `response`) or `dismiss` — carries
+`x-fy-request-id`: one id per answer, the same id on every resend of it (1 to 128 letters, digits and `_ . : -`). It is
+required on `POST /v1/ferrets/:ferretId/agenda`, on `POST /v1/machine/agenda` and on `POST /v1/ferrets/:ferretId/agenda/replies`
+(Send now). There is no fallback for a client that does not send it. A ferret's own actions and the owner's other actions
+(`snooze`, `edit`, `add`, …) carry none.
+
+| Request                                                          | Answer                                                                               |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| a person's `resolve` / `dismiss` with no id                      | `400` `missing_request_id`, nothing applied                                          |
+| an id this ferret's board has not applied                        | applied; the answer and its receipt are written together                             |
+| an id already applied, same caller, same words                   | `200`, the board **as it is now**, plus `"replayed": true`; nothing is applied again |
+| an id already applied, different words **or a different caller** | `409` `request_id_reused`; one fixed sentence, nothing of the first answer           |
+| an answer the board refused (`ask_changed`, not found, …)        | the refusal as before; it applied nothing, so the id is free to be sent again        |
+
+A replay answers with the board as it stands now, not a stored copy of the first reply: the first reply is a whole board,
+and keeping hundreds of them in a file that is rewritten on every change would bloat it. Its body is the same shape as the
+first, so a client reads it the same way; `replayed: true` is the only difference.
+
+**The receipt.** It lives in the ferret's own agenda document (`agenda.json`, `requests`), written by the SAME atomic write
+as the answer, so there is no instant at which a crash leaves an answer applied with no receipt, or a receipt with no
+answer. It holds the id, a SHA-256 fingerprint of what was asked (the ferret, the caller and the canonical body) and the
+instant. It holds no answer text, no note, no response body and nothing of an input request. It is bounded: the newest 512
+per ferret and none older than 7 days (a person answers a few times a day, so the count is a ceiling a board does not
+reach and the age keeps the document small; a resend older than that is treated as a new answer, which "the first answer
+wins" still holds while the answer is with the ferret).
+
+**Who may replay.** Only the caller whose request it was: the caller (the host, or the paired device) is part of the
+fingerprint, so another caller presenting the same id gets the `409` above and learns nothing from it. The machine agenda
+keeps its receipts in the machine ledger, the same way.
+
 ## Delivery
 
 How the owner's item actions — an answer, a done, a dismiss, a Discuss or a request for more information —

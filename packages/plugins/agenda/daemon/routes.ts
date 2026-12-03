@@ -1,4 +1,13 @@
-import { AskOwnerActionError, askBuzzKind, type AskId, type AsksApi } from '@ferretry/core-asks/contract';
+import {
+  AskOwnerActionError,
+  askBuzzKind,
+  type AskId,
+  type AsksApi,
+  MISSING_REQUEST_ID,
+  REQUEST_ID_HEADER,
+  REQUEST_ID_REUSED,
+  RequestIdSchema,
+} from '@ferretry/core-asks/contract';
 import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import {
@@ -6,6 +15,7 @@ import {
   type CallContext,
   decodeParameter,
   type FerretId,
+  headerValue,
   jsonResponse,
   queryValue,
   type RouteHandler,
@@ -83,6 +93,20 @@ const queryOf = (call: CallContext) => {
   return parsed.data;
 };
 
+/** The id an answer carries, or the 400 that says it must. */
+function requestIdOf(call: CallContext): string {
+  const given = headerValue(call.request, REQUEST_ID_HEADER)?.trim() ?? '';
+  if (given === '')
+    throw new ApiError(
+      400,
+      `an answer must carry ${REQUEST_ID_HEADER}: without it a resent answer is applied twice`,
+      MISSING_REQUEST_ID,
+    );
+  const id = RequestIdSchema.safeParse(given);
+  if (!id.success) throw new ApiError(400, `${REQUEST_ID_HEADER} is not a usable request id`, 'invalid_request');
+  return id.data;
+}
+
 function machineFailure(error: unknown): never {
   if (error instanceof MachineAgendaError || error instanceof AskOwnerActionError) {
     const reason = error instanceof MachineAgendaError ? error.reason : error.code;
@@ -91,7 +115,7 @@ function machineFailure(error: unknown): never {
         ? 404
         : reason === 'forbidden'
           ? 403
-          : ['read-only', 'full', 'ask_changed', 'stale'].includes(reason)
+          : ['read-only', 'full', 'ask_changed', 'stale', REQUEST_ID_REUSED].includes(reason)
             ? 409
             : reason === 'rate-limited'
               ? 429
@@ -179,7 +203,9 @@ export function agendaRoutes(parts: AgendaRouteParts) {
     'POST /v1/machine/agenda': (async call => {
       ownerOnly(call, OWNER_ONLY);
       const action = await parseBody(call.request, DaemonAgendaActionSchema);
-      return jsonResponse(DaemonAgendaSchema.parse(await parts.machine.act(action).catch(machineFailure)));
+      // An answer to the machine agenda (a resolve or a dismiss) is applied once per request id, as a ferret's is.
+      const request = action.action === 'resolve' || action.action === 'dismiss' ? requestIdOf(call) : undefined;
+      return jsonResponse(DaemonAgendaSchema.parse(await parts.machine.act(action, request).catch(machineFailure)));
     }) satisfies RouteHandler,
   } as const;
 }

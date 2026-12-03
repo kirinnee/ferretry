@@ -45,9 +45,11 @@ export class RouteAgendaGateway implements IAgendaGateway {
   async apply(ferretId: string, request: AgendaActionRequest): Promise<AgendaListSnapshot> {
     this.#requireMachineOwner(ferretId);
     const body = AgendaActionRequestSchema.parse(request);
+    // One id per call: a human's answer is applied once per id (docs/agenda.md § One answer, once).
+    const headers = { 'x-fy-request-id': crypto.randomUUID() };
     const answer = isMachineAgendaId(ferretId)
-      ? await this.client.call('POST /v1/machine/agenda', { body })
-      : await this.client.call('POST /v1/ferrets/:ferretId/agenda', { params: { ferretId }, body });
+      ? await this.client.call('POST /v1/machine/agenda', { body, headers })
+      : await this.client.call('POST /v1/ferrets/:ferretId/agenda', { params: { ferretId }, body, headers });
     return AgendaListSnapshotSchema.parse(answer);
   }
 
@@ -55,7 +57,11 @@ export class RouteAgendaGateway implements IAgendaGateway {
     this.#requireMachineOwner(ferretId);
     if (isMachineAgendaId(ferretId)) throw new Error('the machine agenda has no held replies to send');
     return AgendaListSnapshotSchema.parse(
-      await this.client.call('POST /v1/ferrets/:ferretId/agenda/replies', { params: { ferretId }, body: {} }),
+      await this.client.call('POST /v1/ferrets/:ferretId/agenda/replies', {
+        params: { ferretId },
+        body: {},
+        headers: { 'x-fy-request-id': crypto.randomUUID() },
+      }),
     );
   }
 

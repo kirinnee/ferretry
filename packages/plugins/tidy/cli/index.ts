@@ -114,6 +114,7 @@ export default implementCli(manifest, {
             await client.call('POST /v1/ferrets/:ferretId/agenda', {
               params: { ferretId: plan.ferret },
               body: { action: 'resolve', id: each.id, note: why },
+              headers: { 'x-fy-request-id': crypto.randomUUID() },
             });
             closed.push(outcome);
           } catch (error) {

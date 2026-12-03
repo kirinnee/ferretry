@@ -183,14 +183,20 @@ describe('what the tools send', () => {
     should(r.delegate.calls.some(entry => entry.call.method === 'POST')).be.false();
   });
 
-  it('puts a request id on every send, start and restart and on nothing else', async () => {
+  it('puts a request id on every send, start, restart and answer (resolve) and on nothing else', async () => {
     const r = await everyCall();
+    // An answer to an agenda item is applied once per request id, so a resolve carries one; a snooze needs none.
+    const answers = (call: { readonly path: string; readonly body?: unknown }): boolean =>
+      /\/agenda$/u.test(call.path) && (call.body as { action?: string } | undefined)?.action === 'resolve';
     const writes = r.delegate.calls.filter(
       ({ call }) =>
         call.method === 'POST' &&
-        (call.path.endsWith('/send') || call.path === '/v1/restarts' || call.path === '/v1/ferrets'),
+        (call.path.endsWith('/send') || call.path === '/v1/restarts' || call.path === '/v1/ferrets' || answers(call)),
     );
-    should(writes.length).equal(3);
+    should(writes.length).equal(
+      3 + r.delegate.calls.filter(({ call }) => call.method === 'POST' && answers(call)).length,
+    );
+    should(writes.length).be.above(3);
     for (const { call } of writes) should(call.requestId).match(/^req-\d+$/u);
     for (const { call } of r.delegate.calls.filter(entry => !writes.includes(entry)))
       should(call.requestId).be.undefined();
