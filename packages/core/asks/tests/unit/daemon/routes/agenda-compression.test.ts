@@ -16,10 +16,11 @@ import {
 } from '@ferretry/kernel/contract';
 import { Dispatcher, type MountedRoute } from '@ferretry/kernel/host';
 import { owner, testArrival } from '@ferretry/kernel/testing';
-import { INPUT_LIST_SUBJECT } from '../../../../contract/index.ts';
+import { agendaListSnapshot, INPUT_LIST_SUBJECT, INPUT_LIST_WHY } from '../../../../contract/index.ts';
 import type { RaiseAgendaRequest } from '../../../../daemon/lib/agenda/index.ts';
 import { agendaRoutes } from '../../../../daemon/lib/routes/agenda.ts';
 import manifest from '../../../../manifest.ts';
+import { projectionSnapshot } from '../fixtures/agenda-projection.ts';
 import { agendaService, NO_HELD_REPLIES } from './support.ts';
 
 const SECRET_NAME = 'PROD_DB_PASSWORD';
@@ -91,7 +92,11 @@ function world() {
     );
     if (!raised.ok) throw new Error(JSON.stringify(raised.error));
   };
-  return { read, raise };
+  const edit = async (id: string, patch: Record<string, unknown>) => {
+    const edited = await agenda.edit('s1', id as never, patch as never, { kind: 'human' });
+    if (!edited.ok) throw new Error(JSON.stringify(edited.error));
+  };
+  return { read, raise, edit };
 }
 
 const plainOf = (response: ApiResponse): string =>
@@ -143,5 +148,36 @@ describe('GET /v1/ferrets/:ferretId/agenda is compressed when it is big', () => 
     expect(one.status).toBe(200);
     expect(one.gzip).toBeUndefined();
     expect(one.body).toContain(SECRET_NAME);
+  });
+
+  it('carries none of an input card’s earlier wording in the list either, though its edit history keeps it', async () => {
+    const { read, raise, edit } = world();
+    for (let index = 1; index <= 8; index += 1) await raise(ordinary(index), 'agent');
+    await raise(pasteCard, 'daemon');
+    // The owner rewords the open card: the words it was raised with now sit in revisions[].previous.
+    await edit('A9', { subject: 'Reworded paste', why: 'Reworded reason' });
+    const listed = plainOf(await read(PATH));
+    for (const leaked of [SECRET_NAME, '40 characters', '/home/owner/.env', 'sealed:vercel']) {
+      expect(listed).not.toContain(leaked);
+    }
+    const card = (
+      JSON.parse(listed) as { items: { id: string; revisions?: { previous: { subject?: string; why?: string } }[] }[] }
+    ).items.find(item => item.id === 'A9');
+    expect(card?.revisions?.[0]?.previous).toMatchObject({ subject: INPUT_LIST_SUBJECT, why: INPUT_LIST_WHY });
+    const one = await read(`${PATH}/A9`);
+    expect(one.gzip).toBeUndefined();
+    expect(one.body).toContain(SECRET_NAME);
+    expect(one.body).toContain('Reworded paste');
+  });
+
+  it('cuts a closed input card’s header title from the list’s words, not from its own', () => {
+    const snapshot = projectionSnapshot(1, 1);
+    const { title: _title, ...untitled } = snapshot.resolved[0] as (typeof snapshot.resolved)[number] & {
+      title?: string;
+    };
+    const closed = { ...untitled, kind: 'input' as const, subject: PASTE_WORDS, why: PASTE_WORDS };
+    const listed = agendaListSnapshot({ ...snapshot, resolved: [closed] }).resolved[0];
+    expect(JSON.stringify(listed)).not.toContain(SECRET_NAME);
+    expect(listed).toMatchObject({ projection: 'header', subject: INPUT_LIST_SUBJECT });
   });
 });

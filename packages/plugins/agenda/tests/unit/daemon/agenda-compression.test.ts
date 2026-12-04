@@ -2,11 +2,17 @@
  * The roll-up and the daemon's own agenda are COMPRESSED reads once they are big (BREACH audit: docs/relay-protocol.md §14),
  * through the real dispatcher, the manifest's own descriptors and the real handlers: 8 KiB or more leaves as gzip, a small
  * answer and a caller that did not ask leave plain, and an input card in either carries the list's fixed words and none of
- * its target's (a secret's name, its length, where it came from).
+ * its target's (a secret's name, its length, where it came from), in its edit history too.
  */
 import { expect, test } from 'bun:test';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { AskBoardSnapshotSchema, AskItemSchema, type AsksApi, INPUT_LIST_SUBJECT } from '@ferretry/core-asks/contract';
+import {
+  AskBoardSnapshotSchema,
+  AskItemSchema,
+  type AsksApi,
+  INPUT_LIST_SUBJECT,
+  INPUT_LIST_WHY,
+} from '@ferretry/core-asks/contract';
 import { ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import {
   type ApiRequest,
@@ -48,8 +54,12 @@ const ordinary = (id: string, context = 'The work waits on this answer. '.repeat
 const pasteCard = (id: string) =>
   AskItemSchema.parse({
     id,
-    subject: PASTE_WORDS,
-    why: PASTE_WORDS,
+    subject: 'Reworded paste',
+    why: 'Reworded reason',
+    // The owner reworded the open card: the words it was raised with sit in its edit history.
+    revisions: [
+      { at: AT, by: 'human', changed: ['subject', 'why'], previous: { subject: PASTE_WORDS, why: PASTE_WORDS } },
+    ],
     howToResolve: 'Open the input and allow it.',
     context: 'The agent says: please paste it',
     source: 'question',
@@ -136,6 +146,7 @@ for (const [key, path, boards] of [
     for (const leaked of [SECRET_NAME, '40 characters', '/home/owner/.env', 'sealed:vercel'])
       expect(plain.body).not.toContain(leaked);
     expect(plain.body).toContain(INPUT_LIST_SUBJECT);
+    expect(plain.body).toContain(`"previous":{"subject":"${INPUT_LIST_SUBJECT}","why":"${INPUT_LIST_WHY}"}`);
     expect(plain.body).toContain(REQUEST);
   });
 
