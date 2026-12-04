@@ -27,6 +27,7 @@ import {
   type CarrierWalkSocket,
   HEARTBEAT_GRACE_SECONDS,
   HEARTBEAT_REQUEST,
+  HEARTBEAT_RESPONSE,
   RELAY_CLOSE_CODES,
 } from '@ferretry/app';
 import type { RelayCarrierSocket } from '../adapters/browser-relay-dial.ts';
@@ -43,6 +44,8 @@ export const KEEPALIVE_INTERVAL_MS = RELAY_KEEPALIVE_INTERVAL_MS;
 export const KEEPALIVE_DEADLINE_MS = RELAY_KEEPALIVE_DEADLINE_MS;
 /** The shorter deadline a liveness check uses. */
 export const LIVENESS_CHECK_DEADLINE_MS = 4_000;
+/** How many unanswered pings are remembered for round-trip matching; the heartbeat deadline closes a silent socket long before. */
+const PINGS_IN_FLIGHT_MAX = 8;
 /** How late a heartbeat deadline may fire before the silence it measured is not believed. */
 export const HEARTBEAT_LATE_TOLERANCE_MS = 2_000;
 /** The relay leg's deadline: the full heartbeat grace, because it is the last resort. */
@@ -87,6 +90,11 @@ export interface WalkObserver {
   lost?(method: ConnectionMethod): void;
   /** An accepted session's carrier ended under this browser (not a close this side made). */
   dropped?(method: ConnectionMethod, end: CarrierSessionEnd): void;
+  /**
+   * The round trip of one answered ping, in ms: this side sent `fy-ping` and the matching `fy-pong` came back. A ping that
+   * is never answered reports nothing here — that is a drop (`dropped`), not a long round trip.
+   */
+  rtt?(method: ConnectionMethod, ms: number): void;
 }
 
 export interface CarrierSocketDependencies {
@@ -218,6 +226,14 @@ class WalkingSocket implements ScopedSocket {
   #lastHeardAt: number;
   #pongDeadline: { readonly within: number; readonly cancel: () => void } | undefined;
   #forgiven = false;
+  /**
+   * When each ping still waiting for its pong was sent, oldest first. Every carrier answers a ping with ONE pong, in
+   * order, on a live socket (see {@link #ponged}), so the next pong answers the head of this queue. Bounded by
+   * {@link PINGS_IN_FLIGHT_MAX}.
+   */
+  #pingSentAts: number[] = [];
+  /** Pongs still to arrive for pings that fell off the full queue: they are read, and never measured. */
+  #pongsUnmatched = 0;
   #stopKeepalive: (() => void) | undefined;
   /**
    * The close code of the accepted carrier that ended under this browser, until the shell says whether a request was
@@ -411,8 +427,12 @@ class WalkingSocket implements ScopedSocket {
       };
       socket.onText = text => {
         if (!inbound()) return;
+        // The round trip is worked out first (it reads `#forgiven`, which `#alive` clears) but reported last: the
+        // observer is a reader of the link, so a failure in it must never come before, or into, the receive path.
+        const sample = text === HEARTBEAT_RESPONSE ? this.#ponged() : undefined;
         this.#alive();
         this.events.onText(text);
+        if (sample !== undefined) this.#report(sample);
       };
       socket.onBinary = bytes => {
         // The rendezvous explains a refusal (a control `error` on its own id) BEFORE it hangs up: while dialling that is
@@ -538,6 +558,13 @@ class WalkingSocket implements ScopedSocket {
 
   #ping(withinMs: number): void {
     this.#socket?.sendText(HEARTBEAT_REQUEST);
+    if (this.#pingSentAts.length >= PINGS_IN_FLIGHT_MAX) {
+      // Never reached while the deadline closes a silent socket; if it is, the oldest ping is given up and its pong,
+      // should one still come, is skipped so the queue stays aligned with the pongs.
+      this.#pingSentAts.shift();
+      this.#pongsUnmatched += 1;
+    }
+    this.#pingSentAts.push(this.deps.now());
     this.#armDeadline(withinMs);
   }
 
@@ -557,6 +584,38 @@ class WalkingSocket implements ScopedSocket {
       this.#carrierEnded(RELAY_CLOSE_CODES.heartbeatTimeout, reason, { close: 'no heartbeat' });
     });
     this.#pongDeadline = { within: withinMs, cancel };
+  }
+
+  /**
+   * A `fy-pong` arrived: the round trip of the ping it answers, or `undefined` when that cannot be said. Only a pong
+   * counts — other traffic proves life but not a round trip — and a ping that went late because the page was frozen
+   * (`#forgiven`) measured the page, not the link.
+   *
+   * A pong is not tagged with its ping, and does not need to be: every carrier this session crosses answers each
+   * `fy-ping` with exactly one `fy-pong`, in order, for as long as the socket is open — the daemon's direct and
+   * tunnel listener (`direct-carrier.ts`) and its WebRTC session (`webrtc/session.ts`, over an `ordered`, fully
+   * reliable data channel) reply to every ping, and the rendezvous edge auto-responds to every one
+   * (`WebSocketRequestResponsePair`). So the oldest unanswered ping is the one this pong answers, even while later
+   * pings are already out (a link slower than the ping interval).
+   */
+  #ponged(): number | undefined {
+    if (this.#pongsUnmatched > 0) {
+      this.#pongsUnmatched -= 1;
+      return undefined;
+    }
+    const sentAt = this.#pingSentAts.shift();
+    if (sentAt === undefined || this.#forgiven || this.#phase !== 'accepted') return undefined;
+    return Math.max(0, this.deps.now() - sentAt);
+  }
+
+  /** Tells the observer one round trip; whatever it does, it never reaches this socket. */
+  #report(ms: number): void {
+    if (this.#ended) return;
+    try {
+      this.walk.observer.rtt?.(this.#method, ms);
+    } catch {
+      // The link-quality reader failed: the carrier is unaffected, and the sample is simply lost.
+    }
   }
 
   #alive(): void {
