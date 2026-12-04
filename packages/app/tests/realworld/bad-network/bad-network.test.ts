@@ -24,6 +24,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CLEAN, PROFILE_A, PROFILE_B } from '../../../../../scripts/test/shaper/index.ts';
 import { loadCapMs } from './cap.ts';
+import { renderComparison } from './compare.ts';
 import { measureProfile } from './measure.ts';
 import { outboundProof } from './proof.ts';
 import { pairPhone } from './phone.ts';
@@ -94,6 +95,7 @@ describe.skipIf(!enabled)('the bad-network rig', () => {
       );
       await writeFile(join(outDirectory, 'results.json'), `${JSON.stringify(results, null, 2)}\n`);
       await writeFile(join(outDirectory, 'tables.md'), renderTables(results));
+      await writeFile(join(outDirectory, 'compare.md'), renderComparison(results));
     }
     log('done');
   });

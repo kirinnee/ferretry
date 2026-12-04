@@ -46,7 +46,7 @@ const reasons = (failures: readonly string[]): string => {
 };
 
 /** A cell as a table entry: "median / worst (n runs)", "failed (reason)", or both. */
-const formatCell = (cell: Cell | undefined): string => {
+export const formatCell = (cell: Cell | undefined): string => {
   if (cell === undefined) return 'not run';
   const runs = cell.values.length + cell.failures.length;
   if (cell.kind === 'text') {
@@ -68,7 +68,7 @@ const formatCell = (cell: Cell | undefined): string => {
 };
 
 /** Every metric, in table order: key, what the row says. */
-const METRICS: readonly (readonly [key: string, label: string])[] = [
+export const METRICS: readonly (readonly [key: string, label: string])[] = [
   ['openCurrent', '1a Cold open to a readable agenda (worker installed, release current)'],
   ['openDue', '1b First open after 10 min (the release check is due)'],
   ['offlineShell', '1c Offline: the app shell paints'],
@@ -84,6 +84,13 @@ const METRICS: readonly (readonly [key: string, label: string])[] = [
   ['offeredSiteUp', '2f … offered: phone → site'],
   ['offeredDaemonDown', '2g … offered: daemon → phone'],
   ['offeredDaemonUp', '2h … offered: phone → daemon'],
+  [
+    'boardReads',
+    '2i Board reads per cold open (daemon sessions that received 500 KB or more, counted a fixed time after the agenda showed)',
+  ],
+  ['boardSessions', '2j … every daemon session that received 50 KB or more, in KB'],
+  ['boardReadsLong', '2i′ Board reads, counted 60 s after the agenda showed (A, re-run)'],
+  ['boardSessionsLong', '2j′ … every daemon session that received 50 KB or more, in KB (A, re-run)'],
   ['answerBeforeApplied', '3a Blackout 30 s before the answer lands: times the daemon applied it'],
   ['answerBeforeSettle', '3b … restore → the daemon holds the answer, with nobody touching the phone'],
   ['answerBeforeUI', '3c … what the phone showed about it'],

@@ -13,7 +13,16 @@
  */
 import type { BrowserContext, Page } from 'playwright-core';
 import { type Cell, emptyCell, type ProfileResults } from './results.ts';
-import { agendaUrl, openAgenda, prepareKeeper, readDropsSince, screenText, waitFor, watchBus } from './phone.ts';
+import {
+  agendaUrl,
+  countBigSessions,
+  openAgenda,
+  prepareKeeper,
+  readDropsSince,
+  screenText,
+  waitFor,
+  watchBus,
+} from './phone.ts';
 import type { World } from './world.ts';
 import { LEAD_FERRET } from './seed.ts';
 
@@ -21,6 +30,11 @@ import { LEAD_FERRET } from './seed.ts';
 const SETTLE_CAP_MS = 60_000;
 /** After the reply was lost, how long to watch the daemon for a second apply. */
 const RESEND_WATCH_MS = 30_000;
+
+/** A board read is 1,091 KB; a session that received at least this much is one (see `countBigSessions`). */
+const BOARD_READ_MIN_BYTES = 500 * 1024;
+/** How long a cold open stays up after the agenda is readable, so a second read that follows it is counted. */
+const AFTER_OPEN_WATCH_MS = Number(process.env.FY_BAD_NETWORK_WATCH_MS ?? '20000');
 
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -68,8 +82,15 @@ const coldOpens = async (
       await prepareKeeper(world, phone.context, mode);
       world.resetCounters();
       const page = await freshPage(phone);
+      const bigReads = countBigSessions(page, new URL(world.daemonOrigin).port, BOARD_READ_MIN_BYTES);
       const opened = await openAgenda(world, page, options.loadCapMs);
       const bytes = world.counters();
+      // After the bytes are taken (so no number above moves): keep the page open a while, then count the board reads it made.
+      if (mode === 'current' && opened.ok) await sleep(AFTER_OPEN_WATCH_MS);
+      if (mode === 'current') {
+        cell(out, 'boardReads', 'count').values.push(bigReads.count());
+        cell(out, 'boardSessions', 'text').values.push(`${bigReads.sizesKb().join(' + ') || 'none'} KB`);
+      }
       await page.close();
       options.log(`${key} run ${run}: ${opened.ok ? `${Math.round(opened.ms)} ms` : `failed ${opened.reason}`}`);
       if (opened.ok) cell(out, key, 'ms').values.push(opened.ms);
@@ -114,10 +135,15 @@ const offlineOpens = async (phone: Phone, out: Record<string, Mutable>): Promise
       );
     }
     const readable = await page
-      .waitForFunction(() => document.querySelector('[data-agenda-row]') !== null, null, {
-        timeout: 15_000,
-        polling: 100,
-      })
+      // Offline the app shows its saved copy: those rows carry `data-agenda-offline-item`, never `data-agenda-row`.
+      // Only this step accepts one; every other step counts live `[data-agenda-row]` rows only.
+      .waitForFunction(
+        () =>
+          document.querySelector('[data-agenda-row]') !== null ||
+          document.querySelector('[data-agenda-offline-item]') !== null,
+        null,
+        { timeout: 15_000, polling: 100 },
+      )
       .then(() => true)
       .catch(() => false);
     if (readable) cell(out, 'openOffline', 'ms').values.push(performance.now() - started);
@@ -364,7 +390,7 @@ const voice = async (phone: Phone, out: Record<string, Mutable>): Promise<void> 
     if (!offered) {
       // Not a finding about the link: the sandbox's ferret is stopped, and Voice mode is offered for a running one.
       cell(out, 'voicePath', 'text').failures.push(
-        'not measurable on base: Voice-mode button absent for a stopped ferret in the sandbox',
+        'not measurable by this rig: Voice-mode button absent for a stopped ferret in the sandbox (the rig has no running ferret)',
       );
       return;
     }
