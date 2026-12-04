@@ -273,8 +273,11 @@ export class AgendaOutbox {
   /** Failed tries in a row, per ferret; a moment the signal came back resets it. */
   readonly #failures = new Map<string, number>();
   readonly #timers = new Map<string, unknown>();
-  /** Ferrets whose last drain stopped at a head still being written: its commit must drain them again. */
-  readonly #parked = new Set<string>();
+  /**
+   * Ferrets woken (a commit, a reconnect, a backoff timer, an offer) while their drain was running or LEAVING: the drain
+   * cannot be trusted to look again, so a fresh one starts once it has cleared. The value: whether a wake was the signal.
+   */
+  readonly #wake = new Map<string, boolean>();
   /** Ferrets whose lock another tab holds: their answers count as queued while they wait for it. */
   readonly #busy = new Set<string>();
   #refusals: readonly AgendaOutboxRefusal[] = [];
@@ -390,23 +393,8 @@ export class AgendaOutbox {
       // Wiped (or finished) while the put was open: the row it wrote must not outlive the entry.
       await this.#backend.delete(entry.id).catch(() => undefined);
     }
-    this.#drainAfterCommit(entry.daemonId, entry.ferretId);
+    void this.drain(entry.daemonId, entry.ferretId);
     return { id: entry.id, settled, queued: queuedPromise };
-  }
-
-  /**
-   * A write landed. A drain that stopped at it while it was being written may still be LEAVING (its lock not yet given
-   * back): joining it would send nothing, so that drain is followed by a new one once it has cleared.
-   */
-  #drainAfterCommit(daemonId: string, ferretId: string): void {
-    const key = ferretKey(daemonId, ferretId);
-    const leaving = this.#parked.has(key) ? this.#flights.get(key) : undefined;
-    if (leaving === undefined) {
-      void this.drain(daemonId, ferretId);
-      return;
-    }
-    const again = (): void => void this.drain(daemonId, ferretId);
-    leaving.then(again, again);
   }
 
   /** The signal may be back: forget the backoff and send every waiting ferret's answers now. */
@@ -430,18 +418,27 @@ export class AgendaOutbox {
   /** Sends one ferret's answers in order, stopping at the first that cannot leave. `signal`: the signal itself came back. */
   drain(daemonId: string, ferretId: string, signal = false): Promise<void> {
     const key = ferretKey(daemonId, ferretId);
+    const running = this.#flights.get(key);
+    if (running !== undefined) {
+      // ONE RULE for every wake-up: a drain running — or leaving, its lock not yet given back — may never look again, so it
+      // is followed by a new one. A backoff timer stays until a drain really starts (and cancels it).
+      this.#wake.set(key, (this.#wake.get(key) ?? false) || signal);
+      return running;
+    }
     if (signal) {
       this.#failures.delete(key);
       this.#cancelTimer(key);
     }
-    const running = this.#flights.get(key);
-    if (running !== undefined) return running;
-    this.#parked.delete(key);
     const flight = this.#drainFerret(daemonId, ferretId).finally(() => {
       this.#busy.delete(key);
       this.#flights.delete(key);
       this.#sending.delete(key);
       this.#publish();
+      const woken = this.#wake.get(key);
+      this.#wake.delete(key);
+      // A wake that is not the signal and finds a retry already set (the drain failed and backed off) has nothing to add.
+      if (woken !== undefined && !this.#stopped && (woken || !this.#timers.has(key)))
+        void this.drain(daemonId, ferretId, woken);
     });
     this.#flights.set(key, flight);
     return flight;
@@ -477,11 +474,8 @@ export class AgendaOutbox {
         .filter(entry => entry.daemonId === daemonId && entry.ferretId === ferretId)
         .sort(order)[0];
       if (next === undefined) return;
-      // The head is still being written: it goes (and what is behind it) once the write lands, which drains again.
-      if (this.#commits.get(next.id) === 'saving') {
-        this.#parked.add(key);
-        return;
-      }
+      // The head is still being written: it goes (and what is behind it) once the write lands, which wakes a drain again.
+      if (this.#commits.get(next.id) === 'saving') return;
       const sender = this.#resolve(daemonId);
       if (sender === null) {
         // Nothing to dial with: hold, and look again by backoff in case no trigger comes.
@@ -652,6 +646,7 @@ export class AgendaOutbox {
       waiter?.reject(new AgendaOutboxWiped());
     }
     for (const key of [...this.#timers.keys()]) if (key.startsWith(`${daemonId}\u0000`)) this.#cancelTimer(key);
+    for (const key of [...this.#wake.keys()]) if (key.startsWith(`${daemonId}\u0000`)) this.#wake.delete(key);
     for (const key of [...this.#failures.keys()]) if (key.startsWith(`${daemonId}\u0000`)) this.#failures.delete(key);
     this.#refusals = this.#refusals.filter(refusal => refusal.daemonId !== daemonId);
     this.#publish();
@@ -665,6 +660,7 @@ export class AgendaOutbox {
   /** Stops every timer; nothing is sent again from this outbox. */
   stop(): void {
     this.#stopped = true;
+    this.#wake.clear();
     for (const key of [...this.#timers.keys()]) this.#cancelTimer(key);
     this.#listeners.clear();
   }

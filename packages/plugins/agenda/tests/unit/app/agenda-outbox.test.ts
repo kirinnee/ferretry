@@ -806,3 +806,94 @@ describe('the answer outbox, round 2 (PR 2769 recheck)', () => {
     expect(daemon.attempted).toEqual([]);
   });
 });
+
+/** A Web Lock that gives itself back late: the drain's task has returned, the request for the lock has not settled. */
+const leavingLocks = () => {
+  let open = false;
+  const waiting: (() => void)[] = [];
+  const locks: AgendaOutboxLocks = {
+    run: async (_name, task) => {
+      const result = await task();
+      if (!open) await new Promise<void>(resolve => waiting.push(resolve));
+      return result;
+    },
+  };
+  return {
+    locks,
+    /** Every drain leaving now, and every one after it, gets its lock back. */
+    leave: (): void => {
+      open = true;
+      for (const resolve of waiting.splice(0)) resolve();
+    },
+  };
+};
+
+describe('the answer outbox, round 3 (PR 2769 recheck): a wake-up while a drain is leaving is never lost', () => {
+  it('sends an answer committed while an empty-queue drain is leaving, and lets the held board read start', async () => {
+    const daemon = new ScriptedDaemon();
+    const { locks, leave } = leavingLocks();
+    const { client } = clientOver(daemon, undefined, undefined, { locks });
+    // A drain finds nothing to send and has returned from its lock task, but has not given the lock back.
+    void client.outbox.drain('daemon-a', 'ferret-1');
+    await settle();
+
+    const answering = client.dismiss(daemonA, scopeA, 'A1');
+    await settle();
+    const reading = client.revalidate(daemonA, scopeA);
+    await settle();
+    expect(await state(reading)).toBe('pending');
+    expect(daemon.attempted).toEqual([]);
+
+    leave();
+    await answering;
+    expect(daemon.attempted).toEqual(['req-1']);
+    expect(await state(reading)).toBe('resolved');
+    expect(client.outbox.snapshot()).toEqual([]);
+  });
+
+  it('retries a failed send when the signal comes back while its drain is leaving, and keeps the backoff until then', async () => {
+    const daemon = new ScriptedDaemon();
+    daemon.mode = 'down';
+    const { locks, leave } = leavingLocks();
+    const { client, timers } = clientOver(daemon, undefined, undefined, { locks });
+    const answering = client.dismiss(daemonA, scopeA, 'A1');
+    await settle();
+    // The send failed and its backoff is set; the drain is still leaving.
+    expect(daemon.attempted).toEqual(['req-1']);
+    expect(timers.pending.size).toBe(1);
+
+    daemon.mode = 'up';
+    void client.outbox.drainDaemon('daemon-a');
+    await settle();
+    // The reconnect did not take the only retry timer away.
+    expect(timers.pending.size).toBe(1);
+
+    leave();
+    await answering;
+    expect(daemon.attempted).toEqual(['req-1', 'req-1']);
+    expect(daemon.applied).toBe(1);
+    expect(client.outbox.snapshot()).toEqual([]);
+  });
+
+  it('retries a failed send when its backoff timer fires while its drain is leaving', async () => {
+    const daemon = new ScriptedDaemon();
+    daemon.mode = 'down';
+    const { locks, leave } = leavingLocks();
+    const { client, timers } = clientOver(daemon, undefined, undefined, { locks });
+    const answering = client.dismiss(daemonA, scopeA, 'A1');
+    await settle();
+    expect(daemon.attempted).toEqual(['req-1']);
+    expect(timers.pending.size).toBe(1);
+
+    daemon.mode = 'up';
+    timers.fire();
+    await settle();
+    expect(timers.pending.size).toBe(0);
+
+    leave();
+    await answering;
+    expect(daemon.attempted).toEqual(['req-1', 'req-1']);
+    expect(daemon.applied).toBe(1);
+    expect(client.outbox.snapshot()).toEqual([]);
+  });
+});
