@@ -442,9 +442,7 @@ export default provideToShell(implementApp(manifest, { build: ctx => buildConnec
     // A machine whose plugin list cannot be read gets one stop page and none of this plugin's panels, so the same
     // "Pair again" offer for a long relay-only outage is also a device view (it stands down while the card is drawn).
     // One quiet line while the link mode is on, with a link to its switch (Settings › This device).
-    'link-banner': linkBannerView(() =>
-      connect === undefined ? undefined : { mode: connect.linkMode, daemons: connect.daemons },
-    ),
+    'link-banner': linkBannerView(() => (connect === undefined ? undefined : { mode: connect.linkMode })),
     'pair-again': pairAgainView(() =>
       connect === undefined ? undefined : { health: connect.health, now: connect.now, daemons: connect.daemons },
     ),

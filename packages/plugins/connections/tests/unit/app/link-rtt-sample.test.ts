@@ -105,7 +105,7 @@ test('other traffic after a ping proves life but is not a round trip', async () 
   expect(rtts).toEqual([]);
 });
 
-test('overlapping pings are ambiguous: no sample, whichever pong comes first', async () => {
+test('overlapping pings are matched oldest-first: each pong is the round trip of the oldest ping unanswered', async () => {
   const { socket, clock, rtts, fire } = await openSession();
   clock.at = KEEPALIVE_INTERVAL_MS;
   fire(KEEPALIVE_INTERVAL_MS, 'newest');
@@ -115,11 +115,47 @@ test('overlapping pings are ambiguous: no sample, whichever pong comes first', a
   expect(socket.texts.filter(text => text === 'fy-ping')).toHaveLength(2);
   clock.at += 100;
   socket.onText?.('fy-pong');
+  clock.at += 50;
   socket.onText?.('fy-pong');
-  expect(rtts).toEqual([]);
+  // ping 1 left at 5000, ping 2 at 10100; the pongs came at 10200 and 10250.
+  expect(rtts).toEqual([5_200, 150]);
 });
 
-test('a ping sent after the overlap is over measures again', async () => {
+test('a link slower than the ping interval still measures: every ping answered, always another ping out', async () => {
+  const RTT = 6_000;
+  const { socket, clock, rtts, closes, fire } = await openSession();
+  // Five-second cadence, six-second round trip: each pong lands after the next ping has gone out, for as long as it lasts.
+  const events = Array.from({ length: 6 }, (_, k) => k + 1).flatMap(tick => [
+    { at: tick * KEEPALIVE_INTERVAL_MS, kind: 'ping' as const },
+    { at: tick * KEEPALIVE_INTERVAL_MS + RTT, kind: 'pong' as const },
+  ]);
+  events.sort((a, b) => a.at - b.at || (a.kind === 'ping' ? -1 : 1));
+  for (const event of events) {
+    clock.at = event.at;
+    if (event.kind === 'ping') fire(KEEPALIVE_INTERVAL_MS, 'newest');
+    else socket.onText?.('fy-pong');
+  }
+  expect(socket.texts.filter(text => text === 'fy-ping')).toHaveLength(6);
+  expect(rtts).toEqual([RTT, RTT, RTT, RTT, RTT, RTT]);
+  expect(closes).toEqual([]);
+});
+
+test('a pong for a ping given up on is read and never measured', async () => {
+  const { socket, clock, rtts, fire } = await openSession();
+  // Nine pings with no pong at all: the queue holds eight, so the oldest is given up.
+  for (let tick = 1; tick <= 9; tick += 1) {
+    clock.at = tick * KEEPALIVE_INTERVAL_MS;
+    fire(KEEPALIVE_INTERVAL_MS, 'newest');
+  }
+  // The pongs answer pings 1..9 in order: ping 1's is skipped, and every other keeps its own ping's time.
+  clock.at = 9 * KEEPALIVE_INTERVAL_MS + 100;
+  for (let pong = 1; pong <= 9; pong += 1) socket.onText?.('fy-pong');
+  expect(rtts).toEqual(
+    [2, 3, 4, 5, 6, 7, 8, 9].map(ping => 9 * KEEPALIVE_INTERVAL_MS + 100 - ping * KEEPALIVE_INTERVAL_MS),
+  );
+});
+
+test('a ping sent after an overlap measures its own pong', async () => {
   const { socket, clock, rtts, fire } = await openSession();
   clock.at = KEEPALIVE_INTERVAL_MS;
   fire(KEEPALIVE_INTERVAL_MS, 'newest');
@@ -128,6 +164,7 @@ test('a ping sent after the overlap is over measures again', async () => {
   clock.at += 100;
   socket.onText?.('fy-pong');
   socket.onText?.('fy-pong');
+  rtts.length = 0;
   clock.at += 5_000;
   fire(KEEPALIVE_INTERVAL_MS, 'newest');
   clock.at += 120;

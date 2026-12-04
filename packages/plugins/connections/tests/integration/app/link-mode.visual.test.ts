@@ -100,7 +100,7 @@ describe('the slow-connection banner and its switch', () => {
 
           await link.click();
           expect(await tab.evaluate(() => (window as unknown as { __navigated: string[] }).__navigated)).toEqual([
-            '/d/d1/settings/device',
+            '/settings',
           ]);
 
           // The person turns it off: the banner goes though the detector still says slow.

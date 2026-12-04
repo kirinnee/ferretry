@@ -32,22 +32,7 @@ w.__feed = rttMs => {
   store.rtt(rttMs);
 };
 
-const held = {
-  daemons: [
-    {
-      daemon: 'd1',
-      machine: 'Studio laptop',
-      deviceId: 'device-1',
-      address: 'http://127.0.0.1:1',
-      carriers: [],
-      pairedAt: 1,
-      lastSelectedAt: 1,
-    },
-  ],
-  selected: 'd1',
-};
-const daemons = { snapshot: () => held, subscribe: () => () => undefined } as never;
-const Banner = linkBannerView(() => ({ mode: store, daemons }));
+const Banner = linkBannerView(() => ({ mode: store }));
 
 createRoot(document.getElementById('root') as HTMLElement).render(
   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>

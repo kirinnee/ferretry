@@ -44,6 +44,8 @@ export const KEEPALIVE_INTERVAL_MS = RELAY_KEEPALIVE_INTERVAL_MS;
 export const KEEPALIVE_DEADLINE_MS = RELAY_KEEPALIVE_DEADLINE_MS;
 /** The shorter deadline a liveness check uses. */
 export const LIVENESS_CHECK_DEADLINE_MS = 4_000;
+/** How many unanswered pings are remembered for round-trip matching; the heartbeat deadline closes a silent socket long before. */
+const PINGS_IN_FLIGHT_MAX = 8;
 /** How late a heartbeat deadline may fire before the silence it measured is not believed. */
 export const HEARTBEAT_LATE_TOLERANCE_MS = 2_000;
 /** The relay leg's deadline: the full heartbeat grace, because it is the last resort. */
@@ -224,12 +226,14 @@ class WalkingSocket implements ScopedSocket {
   #lastHeardAt: number;
   #pongDeadline: { readonly within: number; readonly cancel: () => void } | undefined;
   #forgiven = false;
-  /** When the newest ping was sent. Only a measurement while exactly one ping is out ({@link #pingsOut}). */
-  #pingSentAt: number | undefined;
-  /** Pings sent whose pong has not come back yet. */
-  #pingsOut = 0;
-  /** A second ping went out while an earlier one waited: the pongs cannot be told apart until none is out. */
-  #pingOverlapped = false;
+  /**
+   * When each ping still waiting for its pong was sent, oldest first. Every carrier answers a ping with ONE pong, in
+   * order, on a live socket (see {@link #ponged}), so the next pong answers the head of this queue. Bounded by
+   * {@link PINGS_IN_FLIGHT_MAX}.
+   */
+  #pingSentAts: number[] = [];
+  /** Pongs still to arrive for pings that fell off the full queue: they are read, and never measured. */
+  #pongsUnmatched = 0;
   #stopKeepalive: (() => void) | undefined;
   /**
    * The close code of the accepted carrier that ended under this browser, until the shell says whether a request was
@@ -554,9 +558,13 @@ class WalkingSocket implements ScopedSocket {
 
   #ping(withinMs: number): void {
     this.#socket?.sendText(HEARTBEAT_REQUEST);
-    if (this.#pingsOut > 0) this.#pingOverlapped = true;
-    this.#pingsOut += 1;
-    this.#pingSentAt = this.deps.now();
+    if (this.#pingSentAts.length >= PINGS_IN_FLIGHT_MAX) {
+      // Never reached while the deadline closes a silent socket; if it is, the oldest ping is given up and its pong,
+      // should one still come, is skipped so the queue stays aligned with the pongs.
+      this.#pingSentAts.shift();
+      this.#pongsUnmatched += 1;
+    }
+    this.#pingSentAts.push(this.deps.now());
     this.#armDeadline(withinMs);
   }
 
@@ -581,19 +589,22 @@ class WalkingSocket implements ScopedSocket {
   /**
    * A `fy-pong` arrived: the round trip of the ping it answers, or `undefined` when that cannot be said. Only a pong
    * counts — other traffic proves life but not a round trip — and a ping that went late because the page was frozen
-   * (`#forgiven`) measured the page, not the link. A pong is not tagged with its ping, so while two pings overlap no
-   * pong can be matched to either: those are skipped, and measuring resumes once every ping sent has been answered.
+   * (`#forgiven`) measured the page, not the link.
+   *
+   * A pong is not tagged with its ping, and does not need to be: every carrier this session crosses answers each
+   * `fy-ping` with exactly one `fy-pong`, in order, for as long as the socket is open — the daemon's direct and
+   * tunnel listener (`direct-carrier.ts`) and its WebRTC session (`webrtc/session.ts`, over an `ordered`, fully
+   * reliable data channel) reply to every ping, and the rendezvous edge auto-responds to every one
+   * (`WebSocketRequestResponsePair`). So the oldest unanswered ping is the one this pong answers, even while later
+   * pings are already out (a link slower than the ping interval).
    */
   #ponged(): number | undefined {
-    if (this.#pingsOut === 0) return undefined;
-    this.#pingsOut -= 1;
-    const sentAt = this.#pingSentAt;
-    const clean = !this.#pingOverlapped;
-    if (this.#pingsOut === 0) {
-      this.#pingOverlapped = false;
-      this.#pingSentAt = undefined;
+    if (this.#pongsUnmatched > 0) {
+      this.#pongsUnmatched -= 1;
+      return undefined;
     }
-    if (!clean || sentAt === undefined || this.#forgiven || this.#phase !== 'accepted') return undefined;
+    const sentAt = this.#pingSentAts.shift();
+    if (sentAt === undefined || this.#forgiven || this.#phase !== 'accepted') return undefined;
     return Math.max(0, this.deps.now() - sentAt);
   }
 
