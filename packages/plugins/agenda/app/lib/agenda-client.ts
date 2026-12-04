@@ -307,6 +307,9 @@ export const markAgendaVersionSeen = async (
  */
 export const AGENDA_READS_PER_DAEMON = 4;
 
+/** How many boards a machine keeps fresh in the high performance mode after their view closed (beyond the mounted ones). */
+export const RECENT_OPENED_BOARDS = 3;
+
 interface ConnectionBinding {
   readonly generation: number;
 }
@@ -340,10 +343,13 @@ export class DaemonAgendaClient {
   /** Board reads in flight, bounded per daemon: see {@link AGENDA_READS_PER_DAEMON}. */
   readonly #reads = new Map<DaemonId, ConcurrencyLimit>();
   /**
-   * The ferret boards a person opened (a tap, a detail view, an answer). In the high performance mode they are the only
-   * boards a background refresh (`asks.changed`, a reconnect) reads: a board that was only listed waits for a tap.
+   * The ferret boards a person opened (a tap, a detail view, an answer), BOUNDED: the boards a mounted item view holds
+   * ({@link retain}) plus, per machine, the {@link RECENT_OPENED_BOARDS} most recent others. In the high performance mode
+   * they are the only boards a background refresh (`asks.changed`, a reconnect) reads: a board that was only listed waits
+   * for a tap, and so does one opened long ago and left.
    */
-  readonly #opened = new Set<string>();
+  readonly #recent = new Map<DaemonId, string[]>();
+  readonly #mounted = new Map<string, number>();
   /** Every conversation's open and parked items per machine: what the Inbox lists parked items from. */
   readonly rollup: AgendaRollupStore;
   /**
@@ -402,20 +408,46 @@ export class DaemonAgendaClient {
       return read.request();
     }
     // A ferret's board hydrated by name is one a view asked for (a detail or a panel), not one the list fans out to.
-    this.#opened.add(daemonSessionKey(scope));
+    this.#touch(scope);
     return this.#load(daemon, scope, false);
+  }
+
+  /** A mounted item view holds this board open until the returned function is called: it is kept fresh meanwhile. */
+  retain(scope: DaemonSessionScope): () => void {
+    const key = daemonSessionKey(scope);
+    this.#mounted.set(key, (this.#mounted.get(key) ?? 0) + 1);
+    let held = true;
+    return () => {
+      const count = this.#mounted.get(key);
+      if (!held || count === undefined) return;
+      held = false;
+      if (count <= 1) this.#mounted.delete(key);
+      else this.#mounted.set(key, count - 1);
+    };
+  }
+
+  /** Marks the board opened now: the newest of the machine's recent set, the oldest beyond the bound forgotten. */
+  #touch(scope: DaemonSessionScope): void {
+    const key = daemonSessionKey(scope);
+    const kept = [key, ...(this.#recent.get(scope.daemonId) ?? []).filter(held => held !== key)];
+    this.#recent.set(scope.daemonId, kept.slice(0, RECENT_OPENED_BOARDS));
   }
 
   /** A person opened this ferret's board (a tapped card): it is read now and kept fresh in the high performance mode. */
   openBoard(daemon: DaemonConnection, scope: DaemonSessionScope): Promise<void> {
     assertScopeDaemon(daemon, scope);
-    this.#opened.add(daemonSessionKey(scope));
+    this.#touch(scope);
     return this.revalidate(daemon, scope);
   }
 
   /** Whether a background refresh may read this board now: always in normal mode, only an opened one in the saver mode. */
   #mayRefresh(scope: DaemonSessionScope): boolean {
-    return !saverModeNow() || isMachineAgendaId(scope.sessionId) || this.#opened.has(daemonSessionKey(scope));
+    return !saverModeNow() || isMachineAgendaId(scope.sessionId) || this.#isOpen(scope);
+  }
+
+  #isOpen(scope: DaemonSessionScope): boolean {
+    const key = daemonSessionKey(scope);
+    return this.#mounted.has(key) || (this.#recent.get(scope.daemonId) ?? []).includes(key);
   }
 
   /** Refreshes a complete board even when this session is already hydrated. */
@@ -654,6 +686,8 @@ export class DaemonAgendaClient {
     this.#machineReads.delete(daemonId);
     this.#generations.set(daemonId, (this.#generations.get(daemonId) ?? 0) + 1);
     this.#bindings.delete(daemonId);
+    this.#recent.delete(daemonId);
+    for (const key of [...this.#mounted.keys()]) if (JSON.parse(key)[0] === daemonId) this.#mounted.delete(key);
     this.store.clearDaemon(daemonId);
     this.rollup.clearDaemon(daemonId);
     this.#clearInFlight(this.#fullInFlight, daemonId);
@@ -672,7 +706,7 @@ export class DaemonAgendaClient {
     const generation = this.#bind(daemon);
     const key = daemonSessionKey(scope);
     // An answer is given on a board the person has open: it is kept fresh like any opened board.
-    if (!isMachineAgendaId(scope.sessionId)) this.#opened.add(key);
+    if (!isMachineAgendaId(scope.sessionId)) this.#touch(scope);
     const revision = this.#advanceBoardRevision(key);
     // Kept on this device first, under the id it is sent with, however many times it is sent.
     const submission = Promise.resolve().then(() =>

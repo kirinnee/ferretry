@@ -16,6 +16,7 @@ import {
   fetchAgendaVersion as fetchAgendaVersionBy,
   fetchAgendaVersions as fetchAgendaVersionsBy,
   MAX_CONVERSATION_FRAGMENTS,
+  RECENT_OPENED_BOARDS,
   markAgendaVersionSeen as markAgendaVersionSeenBy,
   sendAgendaReplies as sendAgendaRepliesBy,
 } from '../../../app/lib/agenda-client.ts';
@@ -1049,6 +1050,65 @@ describe('the high performance mode: background refreshes read only the boards a
       client.reconnected(daemonA);
       await tick();
       should(calls).equal(4);
+    }));
+
+  it('bounds the background refresh to the boards open now plus the few opened last, not every board ever opened', () =>
+    withMode(async () => {
+      let calls = 0;
+      const client = new FetchAgendaClient(undefined, async input => {
+        calls += 1;
+        return response(snapshot(decodeURIComponent(/ferrets\/([^/]+)\/agenda/u.exec(String(input))?.[1] ?? '')));
+      });
+      mode.current = 'saver';
+      const release = client.retain(scopeFor('still-open'));
+      await client.openBoard(daemonA, scopeFor('still-open'));
+      for (let index = 0; index < 32; index += 1) await client.openBoard(daemonA, scopeFor(`opened-${index}`));
+      calls = 0;
+      client.reconnected(daemonA);
+      await tick();
+      // The mounted board plus the most recent ones only: never the 33 reads of every board opened.
+      should(calls).be.belowOrEqual(RECENT_OPENED_BOARDS + 1);
+      should(calls).be.aboveOrEqual(1);
+      // A board still open is refreshed on its own change, however long ago it was opened.
+      calls = 0;
+      client.noteEvent(daemonA, { ferret: 'still-open' });
+      await tick();
+      should(calls).equal(1);
+      // A board opened long ago and left is not: it waits for a tap, which reads it fresh.
+      client.noteEvent(daemonA, { ferret: 'opened-0' });
+      await tick();
+      should(calls).equal(1);
+      await client.openBoard(daemonA, scopeFor('opened-0'));
+      should(calls).equal(2);
+      // Once its view is gone it falls to the recent set like any other.
+      release();
+      for (let index = 0; index < RECENT_OPENED_BOARDS; index += 1)
+        await client.openBoard(daemonA, scopeFor(`later-${index}`));
+      calls = 0;
+      client.noteEvent(daemonA, { ferret: 'still-open' });
+      await tick();
+      should(calls).equal(0);
+    }));
+
+  it('forgets which boards were open when the machine is cleared', () =>
+    withMode(async () => {
+      let calls = 0;
+      const client = new FetchAgendaClient(undefined, async input => {
+        calls += 1;
+        return response(snapshot(decodeURIComponent(/ferrets\/([^/]+)\/agenda/u.exec(String(input))?.[1] ?? '')));
+      });
+      mode.current = 'saver';
+      client.retain(scopeFor('open-view'));
+      await client.openBoard(daemonA, scopeFor('open-view'));
+      await client.openBoard(daemonA, scopeFor('tapped'));
+      client.clearDaemon(daemonA.daemonId);
+      await client.revalidate(daemonA, scopeFor('open-view'));
+      await client.revalidate(daemonA, scopeFor('tapped'));
+      calls = 0;
+      client.reconnected(daemonA);
+      client.noteEvent(daemonA, { ferret: 'tapped' });
+      await tick();
+      should(calls).equal(0);
     }));
 
   it('always keeps the machine ledger fresh, and reads listed boards again once the mode is off', () =>

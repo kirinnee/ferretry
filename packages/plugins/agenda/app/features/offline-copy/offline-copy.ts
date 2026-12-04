@@ -7,6 +7,7 @@
  * machine's row and key (`wipe`); the answer outbox is not here and is never touched by this file.
  */
 
+import { nextReadStamp } from '../../lib/read-stamp.ts';
 import { RECORD_FORMAT } from '../../shell.ts';
 import { newCopyKey, seal, unseal } from './copy-crypto.ts';
 import { browserCopyStore, type CopyStore, MemoryCopyStore, sealedOf } from './copy-store.ts';
@@ -34,8 +35,12 @@ export class OfflineCopy {
   readonly #crypto: Crypto;
   /** Machines being wiped: a save that began before a wipe finishes into nothing (see {@link save}). */
   readonly #wipes = new Map<string, number>();
-  /** Machines that refused this device (`4403`): nothing is saved for them until a live read lands again ({@link live}). */
-  readonly #refused = new Set<string>();
+  /**
+   * Machines that refused this device (`4403`), each with the stamp the refusal took (`read-stamp.ts`): a copy is saved
+   * for it only from a roll-up read that STARTED after that stamp, which also lifts the refusal. The state lives here, not
+   * in the Inbox's hook, so it holds while the Inbox is not mounted and across a re-pair.
+   */
+  readonly #refused = new Map<string, number>();
   /** Who hears a wipe (the Inbox's hook), so a copy it already holds in memory goes with the row. */
   readonly #listeners = new Set<(daemonId: string) => void>();
   /** Key creations in flight, so two saves at once seal under ONE key. */
@@ -65,20 +70,34 @@ export class OfflineCopy {
     return found;
   }
 
-  /** Writes `items` as this machine's copy. An empty list is a copy too (the machine said nothing needs you). Never throws. */
-  async save(daemonId: string, items: readonly CopiedItem[]): Promise<void> {
-    if (this.#refused.has(daemonId)) return;
+  /**
+   * Writes `items` as this machine's copy. An empty list is a copy too (the machine said nothing needs you). Never throws.
+   * `began` is the stamp of the roll-up read the items came from: a refused machine is saved for only by a read that
+   * began after the refusal. Answers whether the copy was written, so the caller never records a save that did not happen.
+   */
+  async save(daemonId: string, items: readonly CopiedItem[], began?: number): Promise<boolean> {
+    const refusedAt = this.#refused.get(daemonId);
+    if (refusedAt !== undefined) {
+      if (began === undefined || began <= refusedAt) return false;
+      this.#refused.delete(daemonId);
+    }
     try {
       const epoch = this.#wipes.get(daemonId) ?? 0;
       const key = await this.#keyOf(daemonId, true);
-      if (key === undefined) return;
+      if (key === undefined) return false;
       const sealed = await seal(key, JSON.stringify(items), bindingOf(daemonId), this.#crypto);
       // A wipe landed while this was sealing: writing now would leave a row (and a key) the person deleted.
-      if ((this.#wipes.get(daemonId) ?? 0) !== epoch) return await this.#store.wipe(daemonId);
+      if ((this.#wipes.get(daemonId) ?? 0) !== epoch) {
+        await this.#store.wipe(daemonId);
+        return false;
+      }
       await this.#store.put({ format: RECORD_FORMAT, daemonId, savedAt: this.#now(), ...sealed });
-      if ((this.#wipes.get(daemonId) ?? 0) !== epoch) await this.#store.wipe(daemonId);
+      if ((this.#wipes.get(daemonId) ?? 0) === epoch) return true;
+      await this.#store.wipe(daemonId);
+      return false;
     } catch {
       // a copy that cannot be written is simply not there
+      return false;
     }
   }
 
@@ -105,17 +124,13 @@ export class OfflineCopy {
   }
 
   /**
-   * The machine refused this device (`4403`): its copy is wiped AND nothing is saved for it until {@link live}. A roll-up
-   * that completes in the same tick as the refusal would otherwise save a row straight after the wipe.
+   * The machine refused this device (`4403`): its copy is wiped AND nothing is saved for it until a roll-up read that
+   * began after this call lands ({@link save}). A read that completes in the same tick as the refusal began before it,
+   * and would otherwise save a row straight after the wipe.
    */
   async refuse(daemonId: string): Promise<void> {
-    this.#refused.add(daemonId);
+    this.#refused.set(daemonId, nextReadStamp());
     await this.wipe(daemonId, true);
-  }
-
-  /** A live read of this machine landed after a refusal: it accepts this device again, so its copy may be saved. */
-  live(daemonId: string): void {
-    this.#refused.delete(daemonId);
   }
 
   /** Deletes a machine's copy: its row and its key. Never throws. The person's own unpair also forgets a refusal. */

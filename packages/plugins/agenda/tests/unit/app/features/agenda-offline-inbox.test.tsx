@@ -434,3 +434,71 @@ describe('the offline copy: round 1', () => {
     await offlineCopy().wipe('bn-copy-race');
   });
 });
+
+describe('the offline copy: round 2 (the refusal lives in the copy store, ordered by when each read began)', () => {
+  const titles = async (id: string) => (await offlineCopy().read(id))?.items.map(entry => entry.title);
+
+  test('a refusal that lands while the Inbox is not mounted does not stop the next complete read from saving', async () => {
+    const studio = daemonConnection({ daemonId: 'bn-r2-unmounted' });
+    const live = fakeClient(studio, { a: [rolledItem('A1')] }, { rollup: 'ok' });
+    await mountInbox(studio, live.client, manualTimers().timers);
+    expect(await titles('bn-r2-unmounted')).toEqual(['Ask A1']);
+
+    // The Inbox is closed when the machine refuses this device: nothing in the page hears it.
+    await release();
+    await app.shell.refused?.('bn-r2-unmounted');
+    expect(await titles('bn-r2-unmounted')).toBeUndefined();
+
+    // Back on the Inbox: its first complete read (the same items) began after the refusal, so the copy is kept again.
+    await mountInbox(studio, live.client, manualTimers().timers);
+    await interact(() => live.client.rollup.read(studio));
+    await settle();
+    expect(await titles('bn-r2-unmounted')).toEqual(['Ask A1']);
+    await offlineCopy().wipe('bn-r2-unmounted');
+  });
+
+  test('a re-pair after a refusal keeps the copy again: the new record’s first complete read saves it', async () => {
+    const studio = daemonConnection({ daemonId: 'bn-r2-repair' });
+    const live = fakeClient(studio, { a: [rolledItem('A1')] }, { rollup: 'ok' });
+    await mountInbox(studio, live.client, manualTimers().timers);
+    await interact(async () => {
+      await app.shell.refused?.('bn-r2-repair');
+    });
+    await settle();
+    expect(await titles('bn-r2-repair')).toBeUndefined();
+
+    // The record is replaced without an unpair hook: the half only forgets the machine's roll-up.
+    await release();
+    live.client.rollup.clearDaemon(studio.daemonId);
+    await mountInbox(studio, live.client, manualTimers().timers);
+    await interact(() => live.client.rollup.read(studio));
+    await settle();
+    expect(await titles('bn-r2-repair')).toEqual(['Ask A1']);
+    await offlineCopy().wipe('bn-r2-repair');
+  });
+
+  test('a read that began before the refusal never saves, and a skipped save is not remembered as a saved one', async () => {
+    const studio = daemonConnection({ daemonId: 'bn-r2-before' });
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      open = resolve;
+    });
+    const mode: { rollup: RollupMode; gate: Promise<void> } = { rollup: 'gate', gate };
+    const racing = fakeClient(studio, { a: [rolledItem('A1')] }, mode);
+    await mountInbox(studio, racing.client, manualTimers().timers);
+
+    await interact(async () => {
+      await app.shell.refused?.('bn-r2-before');
+    });
+    await interact(() => open());
+    await settle();
+    expect(await titles('bn-r2-before'), 'the read in flight at the refusal saved nothing').toBeUndefined();
+
+    // The same items again, from a read that began after it: kept (the skipped save left no signature behind).
+    mode.rollup = 'ok';
+    await interact(() => racing.client.rollup.read(studio));
+    await settle();
+    expect(await titles('bn-r2-before')).toEqual(['Ask A1']);
+    await offlineCopy().wipe('bn-r2-before');
+  });
+});

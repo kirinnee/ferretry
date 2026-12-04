@@ -32,13 +32,6 @@ interface Machine {
 const NONE: readonly OfflineMachineCopy[] = [];
 
 /**
- * Where a wiped machine stands before its copy may be saved again: `wiped` (the wipe happened, its roll-up has not been
- * seen unread since), then `unread` (it was seen pending or failed: the next roll-up read to the end is a read made AFTER
- * the wipe, not one that was already landing when it happened).
- */
-type AfterWipe = 'wiped' | 'unread';
-
-/**
  * @param machines the machines the Inbox reads
  * @param rollup the roll-up store's snapshot (`complete`: read to the end; `failed`: the last read failed; `boards`: held rows)
  * @param timers the clock the pending grace runs on
@@ -53,7 +46,6 @@ export function useOfflineCopies(
   copy: OfflineCopy = offlineCopy(),
 ): readonly OfflineMachineCopy[] {
   const saved = useRef(new Map<DaemonId, string>());
-  const afterWipe = useRef(new Map<DaemonId, AfterWipe>());
   /** How many times each machine's copy was wiped: a read that began before a wipe must not hand its copy back. */
   const wipes = useRef(new Map<DaemonId, number>());
   const [read, setRead] = useState<ReadonlyMap<DaemonId, ReadCopy | null>>(new Map());
@@ -64,31 +56,26 @@ export function useOfflineCopies(
       copy.onWipe(id => {
         const daemonId = id as DaemonId;
         wipes.current.set(daemonId, (wipes.current.get(daemonId) ?? 0) + 1);
-        afterWipe.current.set(daemonId, 'wiped');
         saved.current.delete(daemonId);
         setRead(held => new Map(held).set(daemonId, null));
       }),
     [copy],
   );
 
-  // SAVE: after a roll-up read that landed to the end, once per change of what it says. After a wipe, only a read that
-  // landed AFTER the machine was seen unread: a roll-up completing in the same tick as a `4403` saves nothing.
+  // SAVE: after a roll-up read that landed to the end, once per change of what it says. The copy store says whether it
+  // wrote: a machine that refused this device takes only a read that began AFTER the refusal (a roll-up completing in the
+  // same tick as a `4403` saves nothing), and a save that did not happen is not remembered as one.
   useEffect(() => {
     for (const { daemonId } of machines) {
-      const standing = afterWipe.current.get(daemonId);
-      if (standing !== undefined) {
-        if (!rollup.complete.has(daemonId)) afterWipe.current.set(daemonId, 'unread');
-        if (standing === 'wiped' || !rollup.complete.has(daemonId)) continue;
-        afterWipe.current.delete(daemonId);
-        copy.live(daemonId);
-      }
       const boards = rollup.boards.get(daemonId);
       if (boards === undefined || !rollup.complete.has(daemonId)) continue;
       const items = selectItems(boards);
       const signature = JSON.stringify(items);
       if (saved.current.get(daemonId) === signature) continue;
       saved.current.set(daemonId, signature);
-      void copy.save(daemonId, items);
+      void copy.save(daemonId, items, rollup.began.get(daemonId)).then(wrote => {
+        if (!wrote && saved.current.get(daemonId) === signature) saved.current.delete(daemonId);
+      });
     }
   }, [machines, rollup, copy]);
 

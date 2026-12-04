@@ -53,6 +53,7 @@ function Board({
   const scope = useMemo(() => daemonSessionScope(runtime.connection, ferret), [runtime.connection, ferret]);
   useEffect(() => {
     runtime.agenda.hydrate(runtime.connection, scope).catch(() => undefined);
+    return runtime.agenda.retain(scope);
   }, [runtime, scope]);
   const store = runtime.agenda.store;
   useSyncExternalStore(

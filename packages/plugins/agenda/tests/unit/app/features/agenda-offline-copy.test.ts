@@ -3,6 +3,7 @@ import type { AgendaItem } from '@ferretry/core-asks/contract';
 import app from '../../../../app/index.ts';
 import { newCopyKey, seal, unseal } from '../../../../app/features/offline-copy/copy-crypto.ts';
 import { MemoryCopyStore } from '../../../../app/features/offline-copy/copy-store.ts';
+import { nextReadStamp } from '../../../../app/lib/read-stamp.ts';
 import { OfflineCopy, offlineCopy } from '../../../../app/features/offline-copy/offline-copy.ts';
 import { offlineCopyLine, pstClock } from '../../../../app/features/offline-copy/pst-clock.ts';
 import { COPY_ITEMS, type CopiedItem, selectItems } from '../../../../app/features/offline-copy/select-items.ts';
@@ -188,17 +189,22 @@ describe('the agenda offline copy: a refused machine', () => {
     expect(wiped).toEqual(['studio']);
     expect(await copy.read('studio')).toBeNull();
 
-    // A save that arrives after the refusal (a roll-up completing in the same tick) leaves nothing behind.
-    await copy.save('studio', [copied('A2')]);
+    // A save from a read that began before the refusal (a roll-up completing in the same tick) leaves nothing behind,
+    // and says so.
+    const before = nextReadStamp();
+    await copy.refuse('studio');
+    expect(await copy.save('studio', [copied('A2')], before)).toBe(false);
+    expect(await copy.save('studio', [copied('A2')])).toBe(false);
     expect(await copy.read('studio')).toBeNull();
 
-    copy.live('studio');
-    await copy.save('studio', [copied('A3')]);
+    // A read that began after it lands: the machine accepts this device again.
+    expect(await copy.save('studio', [copied('A3')], nextReadStamp())).toBe(true);
     expect((await copy.read('studio'))?.items.map(entry => entry.id)).toEqual(['A3']);
+    expect(await copy.save('studio', [copied('A4')], before)).toBe(true);
 
     stop();
     await copy.wipe('studio');
-    expect(wiped).toEqual(['studio']);
+    expect(wiped).toEqual(['studio', 'studio']);
   });
 
   test('the person’s own unpair forgets a refusal along with the copy', async () => {
