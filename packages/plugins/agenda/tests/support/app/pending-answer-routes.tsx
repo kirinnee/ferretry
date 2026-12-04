@@ -47,7 +47,11 @@ export const pendingAnswerRoutes = () => {
       if (route === 'GET /v1/ferrets/:ferretId/agenda-mode')
         return { enabled: true, restartRequired: false, note: 'Takes effect at next launch.' };
       if (route === 'POST /v1/ferrets/:ferretId/agenda') {
-        await new Promise<void>((resolve, reject) => commits.push({ resolve, reject }));
+        // A refusal here is the daemon's own answer (a `409`): an answer that merely could not be sent is kept by the outbox
+        // and tried again, never "Not sent" (see `agenda-outbox.test.ts`).
+        await new Promise<void>((resolve, reject) =>
+          commits.push({ resolve, reject: reason => reject(Object.assign(reason, { status: 409 })) }),
+        );
         items = items.map(item =>
           item.id !== init?.body?.id
             ? item
