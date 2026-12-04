@@ -117,11 +117,25 @@ const notificationWatchView = lazyComponent<BackgroundViewProps>(
       .AgendaNotificationWatchView as AppComponent<BackgroundViewProps>,
 ) as NonNullable<ShellProvides['background']>[string];
 
+/**
+ * The answer outbox's host (`features/outbox`): mounted once per paired daemon at the frame root, so an answer queued before a
+ * reload goes out when the machine answers again, with no Agenda page open. It draws nothing.
+ */
+const outboxHostView = lazyComponent<BackgroundViewProps>(
+  async () =>
+    (await import('./features/outbox/agenda-outbox-host.ts')).agendaOutboxHost(
+      fleet,
+    ) as AppComponent<BackgroundViewProps>,
+) as NonNullable<ShellProvides['background']>[string];
+
 export default provideToShell(half, {
   commands: agendaCommands,
   fragments: [{ form: 'keyed', key: 'agenda' }],
   device: { 'deep-link': deepLinkView, 'notification-filter': filterBootView },
-  background: { 'notification-watch': notificationWatchView },
+  background: { 'notification-watch': notificationWatchView, 'outbox-host': outboxHostView },
+  // The person's own unpair: the answers still queued for that machine are not theirs to send any more (O2: never on a
+  // closed session, which a relay can forge).
+  forget: daemon => import('./lib/agenda-fleet.ts').then(({ fleetIn }) => fleetIn(fleet).agenda.outbox.wipe(daemon)),
   // Ferrets' list gathers the ferrets that wait on the owner (`ferrets.needs-you`); which they are is this half's fact.
   hooks: {
     'ferrets.needs-you': ({ client }) => needsYouOf(client),

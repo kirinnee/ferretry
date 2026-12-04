@@ -402,6 +402,13 @@ export interface ShellProvides {
    * sends) is the plugin's to drop here. A throw or a rejection costs only this plugin.
    */
   readonly forget?: (daemon: string) => void | Promise<void>;
+  /**
+   * Any plugin: told, with the daemon's id only, each time a sealed session-end refuses this device (`4403`) or the
+   * address turns out to be another daemon — on whichever read met it first, not only this plugin's. The pairing and its
+   * key stay (this is NOT `forget`); what the plugin holds of that machine's content on this device (a cached copy) is
+   * its to drop here, and its own unsent work is not. A throw or a rejection costs only this plugin.
+   */
+  readonly refused?: (daemon: string) => void | Promise<void>;
 }
 
 /** An app half with its `shell` section. */
@@ -603,6 +610,16 @@ export function registeredForgets(
   return surfaces.flatMap(entry => {
     const forget = shellProvidesOf(entry)?.forget;
     return forget === undefined ? [] : [{ plugin: entry.id, forget }];
+  });
+}
+
+/** Every plugin's `refused` hook, in registry order; a skeleton half provides none. */
+export function registeredRefuseds(
+  surfaces: readonly SurfaceEntry[],
+): readonly { readonly plugin: string; readonly refused: (daemon: string) => void | Promise<void> }[] {
+  return surfaces.flatMap(entry => {
+    const refused = shellProvidesOf(entry)?.refused;
+    return refused === undefined ? [] : [{ plugin: entry.id, refused }];
   });
 }
 

@@ -40,13 +40,18 @@ export const fetchAgendaRollup = async (_daemon: DaemonConnection, client: Agend
   throw new DaemonResponseError(502, 'the roll-up did not end', undefined);
 };
 
-/** What the Inbox holds of the roll-ups: each machine's boards, and which machines have been read to the end. */
+/**
+ * What the Inbox holds of the roll-ups: each machine's boards, which machines have been read to the end, and which
+ * machines' LAST read failed. A machine in neither set has not answered yet: "Nothing needs you" is the Inbox's to say
+ * only of a machine in `complete`, never of one still being read or one that could not be reached.
+ */
 export interface RollupSnapshot {
   readonly boards: ReadonlyMap<DaemonId, RollupBoards>;
   readonly complete: ReadonlySet<DaemonId>;
+  readonly failed: ReadonlySet<DaemonId>;
 }
 
-const NOTHING: RollupSnapshot = { boards: new Map(), complete: new Set() };
+const NOTHING: RollupSnapshot = { boards: new Map(), complete: new Set(), failed: new Set() };
 
 /** The roll-ups of every machine the Inbox has read, behind the store shape `useSyncExternalStore` wants. */
 export class AgendaRollupStore {
@@ -94,26 +99,32 @@ export class AgendaRollupStore {
   clearDaemon(daemonId: DaemonId): void {
     this.#generations.set(daemonId, (this.#generations.get(daemonId) ?? 0) + 1);
     this.#inFlight.delete(daemonId);
-    if (!this.#snapshot.boards.has(daemonId) && !this.#snapshot.complete.has(daemonId)) return;
-    const boards = new Map(this.#snapshot.boards);
-    const complete = new Set(this.#snapshot.complete);
+    const { boards: held, complete: whole, failed: gone } = this.#snapshot;
+    if (!held.has(daemonId) && !whole.has(daemonId) && !gone.has(daemonId)) return;
+    const boards = new Map(held);
+    const complete = new Set(whole);
+    const failed = new Set(gone);
     boards.delete(daemonId);
     complete.delete(daemonId);
-    this.#publish({ boards, complete });
+    failed.delete(daemonId);
+    this.#publish({ boards, complete, failed });
   }
 
   #hold(daemonId: DaemonId, held: RollupBoards, whole: boolean): void {
     const boards = new Map(this.#snapshot.boards).set(daemonId, held);
     const complete = new Set(this.#snapshot.complete);
+    const failed = new Set(this.#snapshot.failed);
     if (whole) complete.add(daemonId);
-    this.#publish({ boards, complete });
+    failed.delete(daemonId);
+    this.#publish({ boards, complete, failed });
   }
 
   #fail(daemonId: DaemonId): void {
-    if (!this.#snapshot.complete.has(daemonId)) return;
+    if (this.#snapshot.failed.has(daemonId) && !this.#snapshot.complete.has(daemonId)) return;
     const complete = new Set(this.#snapshot.complete);
+    const failed = new Set(this.#snapshot.failed).add(daemonId);
     complete.delete(daemonId);
-    this.#publish({ boards: this.#snapshot.boards, complete });
+    this.#publish({ boards: this.#snapshot.boards, complete, failed });
   }
 
   #publish(snapshot: RollupSnapshot): void {

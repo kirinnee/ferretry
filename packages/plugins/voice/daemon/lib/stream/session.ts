@@ -174,6 +174,9 @@ export class VoiceStream implements SocketHandler {
   private muted = false;
   private ended = false;
   private stepping = false;
+  /** Uplink units received, and how many of them an idle pass has looked at (never advanced while a turn is open). */
+  private unitsIn = 0;
+  private unitsScanned = 0;
   private fatal: { code: string; message: string } | undefined;
   private openedAt = 0;
   private lastUnitAt = 0;
@@ -566,6 +569,7 @@ export class VoiceStream implements SocketHandler {
     }
     this.lastUnitAt = now;
     const unit = decodeUplinkUnit(bytes);
+    this.unitsIn += 1;
     if (unit.echo !== undefined) {
       const seq = this.issued.get(unit.echo);
       if (seq !== undefined && seq > this.echoSeq) {
@@ -621,14 +625,24 @@ export class VoiceStream implements SocketHandler {
     if (this.stepping) return;
     this.stepping = true;
     try {
-      if (this.muted) return;
-      if (this.phase === 'idle') await this.listen();
-      else if (this.phase === 'hearing') await this.hear();
+      // Muting ends an open utterance; audio buffered before the mute is looked at before it is acknowledged.
+      if (this.phase === 'hearing') await this.hear(this.muted);
+      else if (this.phase === 'idle') {
+        if (this.muted && this.samples.length <= this.seenLength) this.unitsScanned = this.unitsIn;
+        else await this.scanIdle();
+      }
     } catch (error) {
       this.failTurn(this.codeOf(error));
     } finally {
       this.stepping = false;
     }
+  }
+
+  /** An idle pass: what arrived before it read the buffer is seen (an opened turn's outcome is its acknowledgment). */
+  private async scanIdle(): Promise<void> {
+    const mark = this.unitsIn;
+    await this.listen();
+    if (this.phase === 'idle') this.unitsScanned = mark;
   }
 
   /** No turn is open: look at what has arrived for a voice. */
@@ -638,12 +652,12 @@ export class VoiceStream implements SocketHandler {
     const at = this.samples.length;
     if (at < SECOND / 4) return;
     const spans = await this.call(() => this.parts.engine.detectSpeech(this.samples.slice(0, at)));
-    this.seenLength = at;
     const first = spans[0];
-    if (first === undefined) {
-      if (this.samples.length > IDLE_KEEP) this.samples.dropBefore(this.samples.length - IDLE_KEEP);
-      return;
-    }
+    // Only the scanned prefix `[0, at)` may be trimmed; what arrived during the pass is unseen, and seenLength moves down with the cut.
+    const cut = first === undefined ? Math.min(at, Math.max(0, this.samples.length - IDLE_KEEP)) : 0;
+    if (cut > 0) this.samples.dropBefore(cut);
+    this.seenLength = at - cut;
+    if (first === undefined) return;
     this.turn += 1;
     this.turnStart = Math.max(0, first.start - LEAD_IN);
     this.lastSpeechEnd = spans[spans.length - 1]?.end ?? first.end;
@@ -654,7 +668,7 @@ export class VoiceStream implements SocketHandler {
   }
 
   /** A turn is open: find the end of the voice, and give the turn's stream the audio as it comes, so its words show while the person speaks. */
-  private async hear(): Promise<void> {
+  private async hear(muted = false): Promise<void> {
     const at = this.samples.length;
     if (at - this.seenLength > BEHIND) return this.failTurn('engine_behind');
     const from = Math.max(this.turnStart, at - (this.pauseSamples + SECOND));
@@ -664,7 +678,7 @@ export class VoiceStream implements SocketHandler {
     if (last !== undefined) this.lastSpeechEnd = Math.max(this.lastSpeechEnd, from + last.end);
     const silence = at - this.lastSpeechEnd;
     const length = at - this.turnStart;
-    if (silence >= this.pauseSamples || length >= (TURN_MAX_MS / 1000) * SECOND) {
+    if (muted || silence >= this.pauseSamples || length >= (TURN_MAX_MS / 1000) * SECOND) {
       await this.finishTurn(Math.min(at, this.lastSpeechEnd + LEAD_IN));
       return;
     }
@@ -904,6 +918,7 @@ export class VoiceStream implements SocketHandler {
       nonce,
       turn: this.turn,
       ...(this.last === undefined ? {} : { last: this.last }),
+      scanned: this.unitsScanned,
       ...(this.fatal === undefined ? {} : { error: this.fatal }),
     };
     if (this.start?.reply !== 'machine') {

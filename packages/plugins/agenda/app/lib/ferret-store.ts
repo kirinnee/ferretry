@@ -11,6 +11,7 @@
 import type { AgendaRollupStore, RollupSnapshot } from './agenda-rollup.ts';
 import { type AgendaCall, agendaCall } from './agenda-call.ts';
 import { FERRETS_LIST } from './agenda-wire.ts';
+import { retryDelay } from './inbox-board-reads.ts';
 import { type FerretView, type ListedFerret, ferretViews, parseFerretList } from './ferret-view.ts';
 import type { DaemonConnection, DaemonId } from './machine.ts';
 import { ListRefresh, type ListRefreshEnvironment, browserListRefreshEnvironment } from '../shell.ts';
@@ -18,6 +19,11 @@ import { ListRefresh, type ListRefreshEnvironment, browserListRefreshEnvironment
 /** One machine's ferrets as the inbox reads them: `null` until the first list read answers. */
 export interface FleetMachine {
   readonly sessions: readonly FerretView[] | null;
+  /**
+   * The latest list read failed: `sessions` then holds the last good list (or, with none, only what the roll-up names),
+   * which is not "the machine has no ferrets". The Inbox says it cannot reach the machine instead of "Nothing needs you".
+   */
+  readonly listFailed?: boolean;
 }
 
 export interface FleetSnapshot {
@@ -38,6 +44,9 @@ export class AgendaFerretStore implements DaemonFleetStore {
   readonly #list: ListRefresh<void>;
   readonly #rollupRead: ListRefresh<void>;
   #rows: readonly ListedFerret[] | null = null;
+  #listFailed = false;
+  #failures = 0;
+  #cancelRetry: (() => void) | undefined;
   #rollup: RollupSnapshot;
   #snapshot: FleetSnapshot;
 
@@ -45,7 +54,7 @@ export class AgendaFerretStore implements DaemonFleetStore {
     private readonly client: AgendaCall,
     private readonly connection: DaemonConnection,
     rollup: AgendaRollupStore,
-    environment: ListRefreshEnvironment = browserListRefreshEnvironment,
+    private readonly environment: ListRefreshEnvironment = browserListRefreshEnvironment,
   ) {
     this.#rollup = rollup.getSnapshot();
     this.#snapshot = this.#build();
@@ -81,6 +90,8 @@ export class AgendaFerretStore implements DaemonFleetStore {
   }
 
   stop(): void {
+    this.#cancelRetry?.();
+    this.#cancelRetry = undefined;
     this.#list.stop();
     this.#rollupRead.stop();
   }
@@ -88,17 +99,34 @@ export class AgendaFerretStore implements DaemonFleetStore {
   async #readList(): Promise<void> {
     try {
       this.#rows = parseFerretList(await agendaCall(this.client, FERRETS_LIST));
+      this.#listFailed = false;
+      this.#failures = 0;
     } catch {
-      // A list that could not be read keeps the last good one; the first failure shows the ferrets the roll-up names.
+      // A list that could not be read keeps the last good one on screen (or, with none, the ferrets the roll-up names),
+      // and says the list is missing — a failed list is never "no ferrets", before or after an earlier good read.
+      this.#listFailed = true;
       this.#rows ??= [];
+      this.#retryList();
     }
     this.#publish();
+  }
+
+  /** A list that has never been read is asked again by backoff, so "Can't reach" does not wait for a ferret to change. */
+  #retryList(): void {
+    this.#cancelRetry?.();
+    this.#failures += 1;
+    this.#cancelRetry = this.environment.schedule(() => {
+      this.#cancelRetry = undefined;
+      void this.#list.request().catch(() => undefined);
+    }, retryDelay(this.#failures));
   }
 
   #build(): FleetSnapshot {
     const boards = this.#rollup.boards.get(this.connection.daemonId) ?? new Map();
     const sessions = this.#rows === null ? null : ferretViews(this.#rows, boards);
-    return { daemons: new Map([[this.connection.daemonId, { sessions }]]) };
+    return {
+      daemons: new Map([[this.connection.daemonId, { sessions, ...(this.#listFailed ? { listFailed: true } : {}) }]]),
+    };
   }
 
   #publish(): void {
