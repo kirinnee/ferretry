@@ -1,0 +1,159 @@
+/**
+ * How long the router gives a DIRECT leg to be accepted (`app/carriers/router.ts`, `app/lib/keepalive-timing.ts`): it
+ * follows the last round trip measured to the machine, so a slow-but-alive link is not abandoned for the relay (or for
+ * nothing, where the relay is off). The production path through the real kernel session layer, scripted network and
+ * hand-fired timers, as in `carrier-router.test.ts`.
+ */
+import { describe, expect, test } from 'bun:test';
+import type { BrowserSocket } from '../../../app/adapters/browser-relay-dial.ts';
+import { RELAY_SESSION_DEADLINE_MS } from '../../../app/carriers/carrier-socket.ts';
+import { DIRECT_ACCEPT_CAP_MS } from '../../../app/lib/keepalive-timing.ts';
+import { MachineRttLog } from '../../../app/lib/machine-rtt.ts';
+import { BrowserNetwork } from '../../support/browser-network.ts';
+import { carriedOver, rig } from '../../support/router-rig.ts';
+
+const DIRECT = 'https://laptop.example.test';
+const RELAY = 'wss://relay.example';
+const DIRECT_HOST = new URL(DIRECT).host;
+const RELAY_HOST = new URL(RELAY).host;
+const pause = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 15));
+const DIRECT_ONLY = [{ kind: 'direct', url: DIRECT }] as const;
+const DIRECT_AND_RELAY = [...DIRECT_ONLY, { kind: 'relay', url: RELAY }] as const;
+const request = { method: 'GET', path: '/v1/carriers' } as const;
+
+/** The daemon behind `inner` answers only once `release()` is called: a link whose handshake takes several slow round trips. */
+function slow(inner: BrowserSocket): { readonly socket: BrowserSocket; readonly release: () => void } {
+  const held: (() => void)[] = [];
+  let open = false;
+  const gate = (run: () => void): void => (open ? run() : void held.push(run));
+  const socket: BrowserSocket = {
+    binaryType: inner.binaryType,
+    onopen: null,
+    onclose: null,
+    onerror: null,
+    onmessage: null,
+    send: data => inner.send(data),
+    close: (code, reason) => inner.close(code, reason),
+  };
+  inner.onopen = () => gate(() => socket.onopen?.());
+  inner.onmessage = event => gate(() => socket.onmessage?.(event));
+  inner.onclose = event => gate(() => socket.onclose?.(event));
+  return {
+    socket,
+    release: () => {
+      open = true;
+      for (const run of held.splice(0)) run();
+    },
+  };
+}
+
+const outcome = (pending: Promise<{ readonly status: number }>): Promise<number | 'failed'> =>
+  pending.then(
+    answer => answer.status,
+    () => 'failed' as const,
+  );
+
+describe('a direct leg is given as long as the machine’s last round trip says it needs', () => {
+  test('with a 1.6 s history the daemon still accepting at 8 s is accepted: the 4 s deadline is gone', async () => {
+    let release = (): void => undefined;
+    const r = await rig(
+      { [DIRECT_HOST]: { kind: 'carries', carrier: 'direct' } },
+      DIRECT_ONLY,
+      'auto',
+      null,
+      network => url => {
+        const gated = slow(network.openSocket(url));
+        release = gated.release;
+        return gated.socket;
+      },
+      fx => {
+        const machineRtt = new MachineRttLog(null);
+        machineRtt.record(fx.daemonId, 1_600);
+        return { machineRtt };
+      },
+    );
+    const transport = await r.connect();
+    if (transport === undefined) throw new Error('no transport');
+
+    const pending = outcome(transport.request(request));
+    await pause();
+    const armed = r.timers.pending.map(timer => timer.ms);
+    // 4 s pass with the daemon still handshaking: nothing is armed for 4 s any more, so nothing ends the leg.
+    r.timers.fireExactly(4_000);
+    await pause();
+    release();
+
+    expect(armed).toContain(8_000);
+    expect(armed).not.toContain(4_000);
+    expect(await pending).toBe(200);
+    expect(carriedOver(r.fx)).toEqual(['/v1/carriers direct']);
+    r.fx.layer.close();
+  });
+
+  test('the deadline never passes 15 s, however slow the machine was measured', async () => {
+    const r = await rig({ [DIRECT_HOST]: { kind: 'silent' } }, DIRECT_ONLY, 'auto', null, undefined, fx => {
+      const machineRtt = new MachineRttLog(null);
+      machineRtt.record(fx.daemonId, 40_000);
+      return { machineRtt };
+    });
+    const transport = await r.connect();
+    if (transport === undefined) throw new Error('no transport');
+    const pending = outcome(transport.request(request));
+    await pause();
+    expect(r.timers.pending.map(timer => timer.ms)).toContain(DIRECT_ACCEPT_CAP_MS);
+    r.timers.fireExactly(DIRECT_ACCEPT_CAP_MS);
+    // The retry that a machine with no history gets is not given to one that has history.
+    await pause();
+    expect(await pending).toBe('failed');
+    expect(r.network.dialled).toHaveLength(1);
+    r.fx.layer.close();
+  });
+});
+
+describe('a machine with no history, and no relay to fall back on, is tried a second time at 15 s', () => {
+  /** The first dial hears nothing; every later one reaches the daemon. */
+  const firstSilent = (network: BrowserNetwork, fx: ConstructorParameters<typeof BrowserNetwork>[0]) => {
+    let dials = 0;
+    const dead = new BrowserNetwork(fx, { [DIRECT_HOST]: { kind: 'silent' } });
+    return (url: string): BrowserSocket => {
+      dials += 1;
+      return dials === 1 ? dead.openSocket(url) : network.openSocket(url);
+    };
+  };
+  const noHistory = () => ({ machineRtt: new MachineRttLog(null) });
+
+  test('4 s, then once more at 15 s, which succeeds', async () => {
+    const hosts = { [DIRECT_HOST]: { kind: 'carries', carrier: 'direct' } } as const;
+    const r = await rig(hosts, DIRECT_ONLY, 'auto', null, firstSilent, noHistory);
+    const transport = await r.connect();
+    if (transport === undefined) throw new Error('no transport');
+
+    const pending = outcome(transport.request(request));
+    await pause();
+    expect(r.timers.pending.map(timer => timer.ms)).toContain(4_000);
+    r.timers.fireExactly(4_000);
+    await pause();
+    expect(r.timers.pending.map(timer => timer.ms)).toContain(15_000);
+
+    expect(await pending).toBe(200);
+    expect(carriedOver(r.fx)).toEqual(['/v1/carriers direct']);
+    r.fx.layer.close();
+  });
+
+  test('a relay that follows is never kept waiting for it: 4 s, then the relay', async () => {
+    const hosts = { [DIRECT_HOST]: { kind: 'silent' }, [RELAY_HOST]: { kind: 'carries', carrier: 'relay' } } as const;
+    const r = await rig(hosts, DIRECT_AND_RELAY, 'auto', null, undefined, noHistory);
+    const transport = await r.connect();
+    if (transport === undefined) throw new Error('no transport');
+
+    const pending = outcome(transport.request(request));
+    await pause();
+    r.timers.fireExactly(4_000);
+
+    expect(await pending).toBe(200);
+    expect(r.network.dialled.map(url => new URL(url).host)).toEqual([DIRECT_HOST, RELAY_HOST]);
+    expect(r.timers.pending.map(timer => timer.ms)).not.toContain(DIRECT_ACCEPT_CAP_MS);
+    expect(r.timers.pending.map(timer => timer.ms)).toContain(RELAY_SESSION_DEADLINE_MS);
+    r.fx.layer.close();
+  });
+});
