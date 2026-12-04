@@ -635,6 +635,23 @@
         },
         "models": [
           {
+            "id": "MiniMax-M4",
+            "label": "MiniMax M4",
+            "tier": "best",
+            "context": 1000000,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "minimax",
+              "input": 0.8,
+              "output": 3.1,
+              "cacheRead": 0.05,
+              "cacheWrite": 0.8,
+              "source": "https://platform.minimax.io/docs/guides/pricing-paygo",
+              "verified": "2026-12-04"
+            }
+          },
+          {
             "id": "MiniMax-M3",
             "label": "MiniMax M3",
             "tier": "best",
@@ -699,6 +716,23 @@
               "cacheWrite": 0.15,
               "source": "https://platform.minimax.io/docs/guides/pricing-paygo",
               "verified": "2026-10-20"
+            }
+          },
+          {
+            "id": "MiniMax-M4",
+            "label": "MiniMax M4",
+            "tier": "best",
+            "context": 1000000,
+            "efforts": [],
+            "default": false,
+            "price": {
+              "provider": "minimax",
+              "input": 0.8,
+              "output": 3.1,
+              "cacheRead": 0.05,
+              "cacheWrite": 0.8,
+              "source": "https://platform.minimax.io/docs/guides/pricing-paygo",
+              "verified": "2026-12-04"
             }
           },
           {
