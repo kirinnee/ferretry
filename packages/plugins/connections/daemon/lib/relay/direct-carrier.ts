@@ -117,7 +117,15 @@ export class DirectSession implements SocketHandler {
     this.#lastFrameAt = this.deps.clock.now();
     this.#bytesIn += typeof frame === 'string' ? frame.length : frame.byteLength;
     if (frame === HEARTBEAT_REQUEST) {
-      this.#send(HEARTBEAT_RESPONSE);
+      // Bun's `ServerWebSocket.send` returns -1 when the message was queued under backpressure (still delivered, late)
+      // and 0 when it was DROPPED (the connection is closed or already holds more than `backpressureLimit` bytes);
+      // `fy-pong` is never empty, so 0 here is a drop (https://bun.com/docs/runtime/http/websockets#backpressure).
+      // A client matches each pong to its oldest unanswered ping, so one lost pong would shift every later answer onto an
+      // older ping for as long as the socket lived. The socket is closed instead, exactly as for a frame this daemon
+      // cannot carry, and the client's next session starts with an empty queue.
+      if (this.#send(HEARTBEAT_RESPONSE) === 0) {
+        this.#end(SESSION_CLOSE_CODES.relayInternal, 'the daemon could not carry this frame');
+      }
       return;
     }
     if (frame === HEARTBEAT_RESPONSE) return;
@@ -173,10 +181,10 @@ export class DirectSession implements SocketHandler {
     this.release();
     this.#report(ended);
   }
-  /** One socket write, counted for the session's closing line. */
-  #send(frame: Uint8Array | string): void {
+  /** One socket write, counted for the session's closing line; the transport's own answer (Bun: bytes, -1 or 0). */
+  #send(frame: Uint8Array | string): number | undefined {
     this.#bytesOut += typeof frame === 'string' ? frame.length : frame.byteLength;
-    this.downstream.send(frame);
+    return this.downstream.send(frame);
   }
   /**
    * The one line a tunnel session's end earns. A close with no report from the transport and none from this daemon is

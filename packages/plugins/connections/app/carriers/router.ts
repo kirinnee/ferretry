@@ -146,6 +146,8 @@ export interface CarrierRouterDependencies extends CarrierSocketDependencies {
   readonly tunnelService?: () => Promise<TunnelServiceState>;
   readonly health?: CarrierHealthReporter;
   readonly drops?: Pick<CarrierDropLog, 'dropped' | 'reconnected'>;
+  /** Told the round trip (ms) of every answered ping on any held session: the link-quality signal's one measurement. */
+  readonly rtt?: (ms: number) => void;
   /**
    * This browser's WebRTC dialer (R677). Absent where the browser has no `RTCPeerConnection`: WebRTC is then passed
    * over untried, and the choice says so.
@@ -875,6 +877,7 @@ export class CarrierRouter {
         method: ConnectionMethod,
         end: Parameters<NonNullable<CarrierRouterDependencies['drops']>['dropped']>[3],
       ) => this.deps.drops?.dropped(daemonId, method.kind, 'requests', end),
+      rtt: (_method: ConnectionMethod, ms: number) => this.deps.rtt?.(ms),
     };
   }
 
