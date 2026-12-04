@@ -398,21 +398,34 @@ export class AgendaOutbox {
   }
 
   /** The signal may be back: forget the backoff and send every waiting ferret's answers now. */
-  drainAll(): Promise<void> {
-    const ferrets = new Map<string, { daemonId: string; ferretId: string }>();
-    for (const entry of this.#entries.values())
-      ferrets.set(ferretKey(entry.daemonId, entry.ferretId), { daemonId: entry.daemonId, ferretId: entry.ferretId });
-    return Promise.all(
-      [...ferrets.values()].map(({ daemonId, ferretId }) => this.drain(daemonId, ferretId, true)),
-    ).then(() => undefined);
+  async drainAll(): Promise<void> {
+    const ferrets = await this.#recoverable(() => true);
+    await Promise.all(ferrets.map(({ daemonId, ferretId }) => this.drain(daemonId, ferretId, true)));
   }
 
   /** The machine may be reachable again (its feed is live, the browser is online): send what waits for it now. */
   async drainDaemon(daemonId: string): Promise<void> {
     await this.load();
-    const ferrets = new Set<string>();
-    for (const entry of this.#entries.values()) if (entry.daemonId === daemonId) ferrets.add(entry.ferretId);
-    await Promise.all([...ferrets].map(ferretId => this.drain(daemonId, ferretId, true)));
+    const ferrets = await this.#recoverable(entry => entry.daemonId === daemonId);
+    await Promise.all(ferrets.map(({ ferretId }) => this.drain(daemonId, ferretId, true)));
+  }
+
+  /**
+   * The ferrets a recovery must drain: the ones this page knows, plus the ones a FRESH read of the shared store names — a
+   * row another tab saved (and then closed) is not in this page's memory, and `load` only ever read the store once. Which
+   * rows are sent, and in which order, stays with each drain's own reconcile under the ferret's lock.
+   */
+  async #recoverable(
+    wanted: (entry: AgendaOutboxEntry) => boolean,
+  ): Promise<readonly { readonly daemonId: string; readonly ferretId: string }[]> {
+    const ferrets = new Map<string, { readonly daemonId: string; readonly ferretId: string }>();
+    const note = (entry: AgendaOutboxEntry): void => {
+      if (wanted(entry)) ferrets.set(ferretKey(entry.daemonId, entry.ferretId), entry);
+    };
+    for (const entry of this.#entries.values()) note(entry);
+    const stored = await this.#backend.all().catch((): readonly AgendaOutboxEntry[] => []);
+    for (const row of stored) if (!this.#gone.has(row.id)) note(row);
+    return [...ferrets.values()].map(({ daemonId, ferretId }) => ({ daemonId, ferretId }));
   }
 
   /** Sends one ferret's answers in order, stopping at the first that cannot leave. `signal`: the signal itself came back. */

@@ -897,3 +897,62 @@ describe('the answer outbox, round 3 (PR 2769 recheck): a wake-up while a drain 
     expect(client.outbox.snapshot()).toEqual([]);
   });
 });
+
+describe('the answer outbox, round 4 (PR 2769 recheck): a recovery finds a row another tab left in the store', () => {
+  /** Tab B is open with an empty queue and has already read the store; tab A then saves an answer offline and goes away. */
+  const strandedByAnotherTab = async () => {
+    const backend = new MemoryAgendaOutboxBackend();
+    const daemon = new ScriptedDaemon();
+    daemon.mode = 'down';
+    const locks = sharedLocks();
+    const tabB = clientOver(daemon, backend, manualTimers(), { locks });
+    await tabB.client.outbox.load();
+    expect(tabB.client.outbox.snapshot()).toEqual([]);
+
+    const tabA = clientOver(daemon, backend, manualTimers(), { locks });
+    void tabA.client.dismiss(daemonA, scopeA, 'A1').catch(() => undefined);
+    await settle();
+    tabA.client.outbox.stop();
+    expect((await backend.all()).map(row => row.id)).toEqual(['req-1']);
+    // Tab A's own failed try is behind it; from here only tab B can send the row.
+    daemon.arrived.length = 0;
+    daemon.attempted.length = 0;
+    daemon.mode = 'up';
+    return { backend, daemon, tabB };
+  };
+
+  it('sends it, once and under its original request id, when the machine’s feed comes live or a client is offered', async () => {
+    const { backend, daemon, tabB } = await strandedByAnotherTab();
+
+    await tabB.client.outbox.drainDaemon('daemon-a');
+    await settle();
+    expect(daemon.arrived).toEqual(['req-1']);
+    expect(daemon.applied).toBe(1);
+    expect(await backend.all()).toEqual([]);
+    expect(tabB.client.outbox.snapshot()).toEqual([]);
+
+    // Asked again, there is nothing left to send: it is not sent twice.
+    await tabB.client.outbox.drainDaemon('daemon-a');
+    await settle();
+    expect(daemon.arrived).toEqual(['req-1']);
+  });
+
+  it('sends it, once and under its original request id, when the browser comes online', async () => {
+    const { backend, daemon, tabB } = await strandedByAnotherTab();
+
+    await tabB.client.outbox.drainAll();
+    await settle();
+    expect(daemon.arrived).toEqual(['req-1']);
+    expect(daemon.applied).toBe(1);
+    expect(await backend.all()).toEqual([]);
+  });
+
+  it('leaves a row of another machine alone when one machine’s feed comes live', async () => {
+    const { backend, daemon, tabB } = await strandedByAnotherTab();
+
+    await tabB.client.outbox.drainDaemon('daemon-b');
+    await settle();
+    expect(daemon.arrived).toEqual([]);
+    expect((await backend.all()).map(row => row.id)).toEqual(['req-1']);
+  });
+});
