@@ -26,7 +26,8 @@ import { documentRelayDiscovery } from '../../../app/discovery/hosted-relay.ts';
 import type { CarrierPreference } from '../../../app/lib/carrier-preference.ts';
 import { BrowserNetwork, HandTimers, type ScriptedHost } from '../../support/browser-network.ts';
 import { kernelFixture } from '../../support/kernel-session.ts';
-import { carriedOver, rig } from '../../support/router-rig.ts';
+import { BUSY_RETRIES_MAX } from '../../../app/lib/keepalive-timing.ts';
+import { carriedOver, promptBusyRetries, rig } from '../../support/router-rig.ts';
 
 const shellCrypto = new WebCryptoRelayCrypto();
 const DIRECT = 'https://laptop.example.test';
@@ -771,6 +772,9 @@ const refusesAtHello = (real: BrowserSocket): BrowserSocket => {
 };
 
 describe('a stream the rendezvous refuses for its ceiling is not walked onward (connections-app R2 finding 3)', () => {
+  // A full link is dialled AGAIN on the same relay (a few times, after a wait) before the refusal is the stream's answer;
+  // the next relay is still never dialled.
+  const onlyThisRelay = Array.from({ length: 1 + BUSY_RETRIES_MAX }, () => RELAY_HOST);
   const streamOver = async (hostA: ScriptedHost, wrap: (network: BrowserNetwork) => (url: string) => BrowserSocket) => {
     const r = await rig(
       { [RELAY_HOST]: hostA, [RELAY_TWO_HOST]: { kind: 'carries', carrier: 'relay' } },
@@ -781,6 +785,7 @@ describe('a stream the rendezvous refuses for its ceiling is not walked onward (
       'relay',
       null,
       wrap,
+      (_fx, _network, timers) => promptBusyRetries(timers),
     );
     const transport = await r.connect();
     if (transport === undefined) throw new Error('no transport');
@@ -801,7 +806,7 @@ describe('a stream the rendezvous refuses for its ceiling is not walked onward (
     );
 
     expect(ended).toBe('no daemon holds this rendezvous');
-    expect(hostsOf(r.network.dialled)).toEqual([RELAY_HOST]);
+    expect(hostsOf(r.network.dialled)).toEqual(onlyThisRelay);
     r.fx.layer.close();
   });
 
@@ -815,7 +820,7 @@ describe('a stream the rendezvous refuses for its ceiling is not walked onward (
     expect(code).toBe(4429);
     expect(code).toBe(RELAY_CLOSE_CODES.rendezvousBusy);
     expect(ended).toBe('no daemon holds this rendezvous');
-    expect(hostsOf(r.network.dialled)).toEqual([RELAY_HOST]);
+    expect(hostsOf(r.network.dialled)).toEqual(onlyThisRelay);
     r.fx.layer.close();
   });
 
@@ -826,7 +831,7 @@ describe('a stream the rendezvous refuses for its ceiling is not walked onward (
     });
 
     expect(ended).toBe('session limit reached');
-    expect(hostsOf(r.network.dialled)).toEqual([RELAY_HOST]);
+    expect(hostsOf(r.network.dialled)).toEqual(onlyThisRelay);
     r.fx.layer.close();
   });
 
