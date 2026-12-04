@@ -70,16 +70,29 @@ const NO_TUNNEL_STATES: Readonly<Record<string, TunnelSwitchState>> = Object.fre
 
 /** The document's connect parts, built once per set of shell ports (`registeredConnect` runs once per document). */
 type Connect = ReturnType<typeof buildConnect>;
-const built = new WeakMap<ConnectPorts, Connect>();
+const built = new WeakMap<ConnectPorts, { readonly connect: Connect; readonly withdrawLinkMode: () => void }>();
 let connect: Connect | undefined;
 
-function connectFor(ports: ConnectPorts): Connect {
+/**
+ * The document's connect parts. Registering them is also what publishes the device's link mode for the other plugins
+ * to read (`contract/link-mode.ts`): `buildConnect` alone, which a test or a scratch build calls, never does.
+ */
+export function connectFor(ports: ConnectPorts): Connect {
   const known = built.get(ports);
-  if (known !== undefined) return known;
+  if (known !== undefined) return known.connect;
   const fresh = buildConnect(ports);
-  built.set(ports, fresh);
+  built.set(ports, { connect: fresh, withdrawLinkMode: publishLinkMode(fresh.linkMode) });
   connect = fresh;
   return fresh;
+}
+
+/** The document's connect parts are torn down: the link mode is withdrawn, and readers hear 'normal' again. */
+export function releaseConnect(ports: ConnectPorts): void {
+  const known = built.get(ports);
+  if (known === undefined) return;
+  built.delete(ports);
+  known.withdrawLinkMode();
+  if (connect === known.connect) connect = undefined;
 }
 
 /** Builds the document's router and pairing walk from the shell's ports (`registeredConnect`, once per document). */
@@ -131,7 +144,6 @@ export function buildConnect(
   const drops = new CarrierDropLog(browserCarrierDropEnvironment(ports.now));
   // The device's link mode: the round trip of every answered ping and the drops above, under the person's own switch.
   const linkMode = browserLinkModeStore(ports.now, drops);
-  publishLinkMode(linkMode);
   const router = new CarrierRouter({
     health,
     drops,

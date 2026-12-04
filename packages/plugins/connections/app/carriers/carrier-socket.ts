@@ -224,8 +224,12 @@ class WalkingSocket implements ScopedSocket {
   #lastHeardAt: number;
   #pongDeadline: { readonly within: number; readonly cancel: () => void } | undefined;
   #forgiven = false;
-  /** When the oldest ping still waiting for its pong was sent; `undefined` while none waits. */
+  /** When the newest ping was sent. Only a measurement while exactly one ping is out ({@link #pingsOut}). */
   #pingSentAt: number | undefined;
+  /** Pings sent whose pong has not come back yet. */
+  #pingsOut = 0;
+  /** A second ping went out while an earlier one waited: the pongs cannot be told apart until none is out. */
+  #pingOverlapped = false;
   #stopKeepalive: (() => void) | undefined;
   /**
    * The close code of the accepted carrier that ended under this browser, until the shell says whether a request was
@@ -419,9 +423,12 @@ class WalkingSocket implements ScopedSocket {
       };
       socket.onText = text => {
         if (!inbound()) return;
-        if (text === HEARTBEAT_RESPONSE) this.#ponged();
+        // The round trip is worked out first (it reads `#forgiven`, which `#alive` clears) but reported last: the
+        // observer is a reader of the link, so a failure in it must never come before, or into, the receive path.
+        const sample = text === HEARTBEAT_RESPONSE ? this.#ponged() : undefined;
         this.#alive();
         this.events.onText(text);
+        if (sample !== undefined) this.#report(sample);
       };
       socket.onBinary = bytes => {
         // The rendezvous explains a refusal (a control `error` on its own id) BEFORE it hangs up: while dialling that is
@@ -547,7 +554,9 @@ class WalkingSocket implements ScopedSocket {
 
   #ping(withinMs: number): void {
     this.#socket?.sendText(HEARTBEAT_REQUEST);
-    this.#pingSentAt ??= this.deps.now();
+    if (this.#pingsOut > 0) this.#pingOverlapped = true;
+    this.#pingsOut += 1;
+    this.#pingSentAt = this.deps.now();
     this.#armDeadline(withinMs);
   }
 
@@ -570,14 +579,32 @@ class WalkingSocket implements ScopedSocket {
   }
 
   /**
-   * A `fy-pong` arrived: the round trip of the ping it answers. Only a pong counts — other traffic proves life but not a
-   * round trip — and a ping that went late because the page was frozen (`#forgiven`) measured the page, not the link.
+   * A `fy-pong` arrived: the round trip of the ping it answers, or `undefined` when that cannot be said. Only a pong
+   * counts — other traffic proves life but not a round trip — and a ping that went late because the page was frozen
+   * (`#forgiven`) measured the page, not the link. A pong is not tagged with its ping, so while two pings overlap no
+   * pong can be matched to either: those are skipped, and measuring resumes once every ping sent has been answered.
    */
-  #ponged(): void {
+  #ponged(): number | undefined {
+    if (this.#pingsOut === 0) return undefined;
+    this.#pingsOut -= 1;
     const sentAt = this.#pingSentAt;
-    this.#pingSentAt = undefined;
-    if (sentAt === undefined || this.#forgiven || this.#phase !== 'accepted') return;
-    this.walk.observer.rtt?.(this.#method, Math.max(0, this.deps.now() - sentAt));
+    const clean = !this.#pingOverlapped;
+    if (this.#pingsOut === 0) {
+      this.#pingOverlapped = false;
+      this.#pingSentAt = undefined;
+    }
+    if (!clean || sentAt === undefined || this.#forgiven || this.#phase !== 'accepted') return undefined;
+    return Math.max(0, this.deps.now() - sentAt);
+  }
+
+  /** Tells the observer one round trip; whatever it does, it never reaches this socket. */
+  #report(ms: number): void {
+    if (this.#ended) return;
+    try {
+      this.walk.observer.rtt?.(this.#method, ms);
+    } catch {
+      // The link-quality reader failed: the carrier is unaffected, and the sample is simply lost.
+    }
   }
 
   #alive(): void {

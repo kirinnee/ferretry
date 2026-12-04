@@ -26,7 +26,7 @@ class Socket implements RelayCarrierSocket {
   close(): void {}
 }
 
-async function openSession() {
+async function openSession(overrides: { rtt?: (ms: number) => void; onText?: (text: string) => void } = {}) {
   const held: ScopedSocket[] = [];
   const clock = { at: 0 };
   const armed: { delay: number; run: () => void; ran: boolean }[] = [];
@@ -38,10 +38,13 @@ async function openSession() {
     failed: () => undefined,
     committed: () => undefined,
     exhausted: () => ({ code: 4400, reason: 'exhausted' }),
-    rtt: (_method, ms) => void rtts.push(ms),
+    rtt: (_method, ms) => {
+      rtts.push(ms);
+      overrides.rtt?.(ms);
+    },
   };
   const events: CarrierSocketEvents = {
-    onText: () => undefined,
+    onText: text => overrides.onText?.(text),
     onBinary: () => undefined,
     onClose: code => void closes.push(code),
   };
@@ -100,4 +103,68 @@ test('other traffic after a ping proves life but is not a round trip', async () 
   clock.at += 400;
   socket.onBinary?.(new Uint8Array([1]));
   expect(rtts).toEqual([]);
+});
+
+test('overlapping pings are ambiguous: no sample, whichever pong comes first', async () => {
+  const { socket, clock, rtts, fire } = await openSession();
+  clock.at = KEEPALIVE_INTERVAL_MS;
+  fire(KEEPALIVE_INTERVAL_MS, 'newest');
+  // The first ping is still unanswered when the next one goes out.
+  clock.at = 2 * KEEPALIVE_INTERVAL_MS + 100;
+  fire(KEEPALIVE_INTERVAL_MS, 'newest');
+  expect(socket.texts.filter(text => text === 'fy-ping')).toHaveLength(2);
+  clock.at += 100;
+  socket.onText?.('fy-pong');
+  socket.onText?.('fy-pong');
+  expect(rtts).toEqual([]);
+});
+
+test('a ping sent after the overlap is over measures again', async () => {
+  const { socket, clock, rtts, fire } = await openSession();
+  clock.at = KEEPALIVE_INTERVAL_MS;
+  fire(KEEPALIVE_INTERVAL_MS, 'newest');
+  clock.at += 100;
+  fire(KEEPALIVE_INTERVAL_MS, 'newest');
+  clock.at += 100;
+  socket.onText?.('fy-pong');
+  socket.onText?.('fy-pong');
+  clock.at += 5_000;
+  fire(KEEPALIVE_INTERVAL_MS, 'newest');
+  clock.at += 120;
+  socket.onText?.('fy-pong');
+  expect(rtts).toEqual([120]);
+});
+
+test('an observer that throws never touches the socket: the pong is delivered and the carrier lives', async () => {
+  const delivered: string[] = [];
+  const { socket, clock, closes, fire } = await openSession({
+    rtt: () => {
+      throw new Error('observer broke');
+    },
+    onText: text => void delivered.push(text),
+  });
+  delivered.length = 0;
+  clock.at = KEEPALIVE_INTERVAL_MS;
+  fire(KEEPALIVE_INTERVAL_MS, 'newest');
+  clock.at += 200;
+  socket.onText?.('fy-pong');
+  expect(delivered).toEqual(['fy-pong']);
+  // The pong cancelled the deadline: running it now must find nothing armed to close the carrier.
+  clock.at += KEEPALIVE_DEADLINE_MS;
+  fire(KEEPALIVE_DEADLINE_MS, 'oldest');
+  expect(closes).toEqual([]);
+});
+
+test('the observer runs after the frame is delivered', async () => {
+  const order: string[] = [];
+  const { socket, clock, fire } = await openSession({
+    rtt: () => void order.push('rtt'),
+    onText: () => void order.push('frame'),
+  });
+  order.length = 0;
+  clock.at = KEEPALIVE_INTERVAL_MS;
+  fire(KEEPALIVE_INTERVAL_MS, 'newest');
+  clock.at += 50;
+  socket.onText?.('fy-pong');
+  expect(order).toEqual(['frame', 'rtt']);
 });

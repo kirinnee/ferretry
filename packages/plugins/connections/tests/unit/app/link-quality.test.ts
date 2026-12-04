@@ -13,6 +13,7 @@ import {
   type LinkState,
   median,
   readLink,
+  RTT_STALE_MS,
   SLOW_FOR_MS,
 } from '../../../app/features/link-quality/detector.ts';
 import { LINK_MODE_SETTING_KEY, LinkModeStore } from '../../../app/features/link-quality/link-mode-store.ts';
@@ -96,6 +97,53 @@ describe('the detector', () => {
     const dropped = feed(fast, 100, 150 * S, 100 * S, [150 * S]);
     expect(dropped.saver).toBe(true);
     expect(feed(dropped, 100, 255 * S, 40 * S, [150 * S]).saver).toBe(false);
+  });
+});
+
+describe('a measurement goes stale', () => {
+  const sample = (state: LinkState, now: number, rttMs: number) =>
+    readLink(state, { now, rttMs, dropsAt: [], hints: {} });
+
+  test('the staleness window is shorter than the slow timer, so one old sample cannot ride along', () => {
+    expect(RTT_STALE_MS).toBeLessThan(SLOW_FOR_MS);
+  });
+
+  test('one slow sample, then one fast sample 31 s later, is not 30 s of slow', () => {
+    const first = sample(INITIAL_LINK_STATE, 0, 1_300);
+    expect(sample(first, 31 * S, 100).saver).toBe(false);
+  });
+
+  test('a slow stretch that went unmeasured does not count toward the 30 s', () => {
+    // Slow for 20 s, nothing heard for 40 s, slow again for 20 s: never 30 s of measured slow in a row.
+    const first = feed(INITIAL_LINK_STATE, 1_300, 0, 20 * S);
+    expect(first.saver).toBe(false);
+    const again = feed(first, 1_300, 60 * S, 20 * S);
+    expect(again.saver).toBe(false);
+    // The timer restarted at 60 s, so it does turn on 30 s after that.
+    expect(feed(first, 1_300, 60 * S, SLOW_FOR_MS).saver).toBe(true);
+  });
+
+  test('two fast samples 121 s apart are not 2 minutes of fast: the mode stays on', () => {
+    const on = feed(INITIAL_LINK_STATE, 900, 0, 40 * S);
+    expect(on.saver).toBe(true);
+    // Fast readings 45 s to 60 s start the quiet clock; the next one comes 121 s after the last.
+    const fast = feed(on, 100, 45 * S, 15 * S);
+    expect(fast.saver).toBe(true);
+    expect(sample(fast, 60 * S + 121 * S, 100).saver).toBe(true);
+    // The same quiet kept up without a gap does turn it off.
+    expect(feed(on, 100, 45 * S, FAST_FOR_MS + 30 * S).saver).toBe(false);
+  });
+
+  test('old samples leave the median', () => {
+    const old = feed(INITIAL_LINK_STATE, 1_300, 0, 10 * S);
+    const next = sample(old, 10 * S + RTT_STALE_MS + 1, 100);
+    expect(next.rtts.map(entry => entry.ms)).toEqual([100]);
+  });
+
+  test('drops and browser hints still turn it on with no fresh measurement', () => {
+    const stale = sample(INITIAL_LINK_STATE, 0, 100);
+    expect(readLink(stale, { now: 500 * S, dropsAt: [450 * S, 490 * S], hints: {} }).saver).toBe(true);
+    expect(readLink(stale, { now: 500 * S, dropsAt: [], hints: { saveData: true } }).saver).toBe(true);
   });
 });
 

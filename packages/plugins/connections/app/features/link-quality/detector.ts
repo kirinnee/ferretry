@@ -9,6 +9,10 @@
  * OFF only after {@link FAST_FOR_MS} below {@link FAST_RTT_MS} with no drop, so a link that flickers does not flap the
  *     screen. Between the two thresholds nothing changes.
  *
+ * A measurement is only as good as it is new. A round trip older than {@link RTT_STALE_MS} is forgotten, and when the
+ * newest one is that old the two sustained timers (slow for 30 s, fast for 2 min) start over: a gap in the measurement
+ * is not time spent slow or fast. A drop or a browser hint needs no measurement and works either way.
+ *
  * The thresholds are guesses tuned against the bad-network rig: its profile A (800 ms) and B (2,000 ms) are far above
  * ON, the clean control (a few ms) far below OFF. The clock is passed in, never read.
  */
@@ -31,6 +35,18 @@ const DROPS_KEPT_MS = 10 * 60_000;
  * history). TUNABLE: like every threshold above, it is a guess to be tuned from the bad-network rig's data.
  */
 const RTT_SAMPLES_KEPT = 5;
+/**
+ * A round trip older than this no longer says how the link is now. The ping runs every 5 s, so four pings in a row can
+ * be missed or skipped (an unmatchable overlap, a frozen page) before the measurement lapses. It must stay under
+ * {@link SLOW_FOR_MS}, or a lone old sample could stand for the whole slow stretch. TUNABLE.
+ */
+export const RTT_STALE_MS = 20_000;
+
+/** One measured round trip and when it arrived. */
+interface RttSample {
+  readonly at: number;
+  readonly ms: number;
+}
 
 /** The slice of `navigator.connection` the detector reads; every part may be missing (iOS has none). */
 export interface LinkHints {
@@ -41,8 +57,8 @@ export interface LinkHints {
 
 /** What the detector remembers between readings. A plain value: the store owns where it lives. */
 export interface LinkState {
-  /** Newest last, at most {@link RTT_SAMPLES_KEPT}. */
-  readonly rtts: readonly number[];
+  /** Newest last, at most {@link RTT_SAMPLES_KEPT}, none older than {@link RTT_STALE_MS} at the last reading. */
+  readonly rtts: readonly RttSample[];
   /** Since when the median has been {@link SLOW_RTT_MS} or more, without a gap. */
   readonly slowSince: number | undefined;
   /** Since when the median has been below {@link FAST_RTT_MS} with no drop, without a gap. */
@@ -85,20 +101,25 @@ export function hintsSayBad(hints: LinkHints): boolean {
 /** One reading in, the next state out. Pure: the same state and reading always give the same answer. */
 export function readLink(state: LinkState, reading: LinkReading): LinkState {
   const { now } = reading;
+  const fresh = state.rtts.filter(sample => sample.at <= now && now - sample.at <= RTT_STALE_MS);
+  // Nothing fresh left: the measurement lapsed, and the time since then was neither slow nor fast.
+  const measured = fresh.length > 0;
   const rtts =
     reading.rttMs !== undefined && Number.isFinite(reading.rttMs) && reading.rttMs >= 0
-      ? [...state.rtts, reading.rttMs].slice(-RTT_SAMPLES_KEPT)
-      : state.rtts;
-  const middle = median(rtts);
+      ? [...fresh, { at: now, ms: reading.rttMs }].slice(-RTT_SAMPLES_KEPT)
+      : fresh;
+  const middle = median(rtts.map(sample => sample.ms));
+  const priorSlowSince = measured ? state.slowSince : undefined;
+  const priorFastSince = measured ? state.fastSince : undefined;
   const recent = reading.dropsAt.filter(at => now - at <= DROPS_KEPT_MS && at <= now);
   const inWindow = recent.filter(at => now - at <= DROPS_WINDOW_MS).length;
   const lastDrop = recent.length === 0 ? undefined : Math.max(...recent);
 
-  const slowSince = middle !== undefined && middle >= SLOW_RTT_MS ? (state.slowSince ?? now) : undefined;
+  const slowSince = middle !== undefined && middle >= SLOW_RTT_MS ? (priorSlowSince ?? now) : undefined;
   // A drop restarts the quiet clock: fast means fast AND no drop since it began.
   const quiet =
-    middle !== undefined && middle < FAST_RTT_MS && (lastDrop === undefined || lastDrop < (state.fastSince ?? now));
-  const fastSince = quiet ? (state.fastSince ?? now) : undefined;
+    middle !== undefined && middle < FAST_RTT_MS && (lastDrop === undefined || lastDrop < (priorFastSince ?? now));
+  const fastSince = quiet ? (priorFastSince ?? now) : undefined;
 
   const slow = slowSince !== undefined && now - slowSince >= SLOW_FOR_MS;
   const turnOn = slow || inWindow >= DROPS_TO_TURN_ON || hintsSayBad(reading.hints);
