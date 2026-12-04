@@ -1,0 +1,18 @@
+2026-12-04T04:15:17.460Z world up: 10 big board items; results go to /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/0a879f20-0f08-4be2-8c30-0dedfab7e995/scratchpad/out-ab
+2026-12-04T04:15:20.126Z == profile A: 800 ms RTT, 256 kbps, 3% loss, cold-open cap 142 s (5-min load 5.5)
+2026-12-04T04:17:41.883Z [A] openCurrent run 1: failed no readable agenda in 142 s (timed out; page said: "Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y")
+2026-12-04T04:20:03.682Z [A] openCurrent run 2: failed no readable agenda in 142 s (timed out; page said: "Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y")
+2026-12-04T04:22:25.432Z [A] openCurrent run 3: failed no readable agenda in 142 s (timed out; page said: "Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y")
+2026-12-04T04:24:47.194Z [A] openCurrent run 4: failed no readable agenda in 142 s (timed out; page said: "Agenda Open All Reading what your ferrets asked…")
+2026-12-04T04:27:08.954Z [A] openCurrent run 5: failed no readable agenda in 142 s (timed out; page said: "Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y")
+2026-12-04T04:27:08.954Z [A] openCurrent took 709 s
+2026-12-04T04:27:09.059Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 6 TCP sockets owned, 0 with a non-loopback peer
+2026-12-04T04:27:09.060Z == profile B: 2000 ms RTT, 64 kbps, 10% loss, cold-open cap 709 s (5-min load 6.5)
+2026-12-04T04:38:58.517Z [B] openCurrent run 1: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T04:50:47.994Z [B] openCurrent run 2: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T05:02:37.478Z [B] openCurrent run 3: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T05:14:26.975Z [B] openCurrent run 4: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T05:26:16.447Z [B] openCurrent run 5: failed no readable agenda in 709 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T05:26:16.447Z [B] openCurrent took 3547 s
+2026-12-04T05:26:16.569Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 0 TCP sockets owned, 0 with a non-loopback peer
+2026-12-04T05:26:16.570Z done
