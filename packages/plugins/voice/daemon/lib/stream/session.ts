@@ -625,18 +625,12 @@ export class VoiceStream implements SocketHandler {
     if (this.stepping) return;
     this.stepping = true;
     try {
-      if (this.muted) {
-        // Muted time is dropped on arrival, but what arrived BEFORE the mute is still in the buffer: it is looked at (and a
-        // voice in it becomes a turn) before it is acknowledged, so a handoff never leaves audio the machine never inspected.
-        if (this.phase === 'idle' && this.samples.length > this.seenLength) await this.scanIdle();
-        else if (this.phase === 'idle') this.unitsScanned = this.unitsIn;
-        // Muting ends an utterance already open: no more of it will arrive, so it is finished and delivered, not left to stall.
-        else if (this.phase === 'hearing') await this.hear(true);
-        return;
+      // Muting ends an open utterance; audio buffered before the mute is looked at before it is acknowledged.
+      if (this.phase === 'hearing') await this.hear(this.muted);
+      else if (this.phase === 'idle') {
+        if (this.muted && this.samples.length <= this.seenLength) this.unitsScanned = this.unitsIn;
+        else await this.scanIdle();
       }
-      if (this.phase === 'idle') {
-        await this.scanIdle();
-      } else if (this.phase === 'hearing') await this.hear();
     } catch (error) {
       this.failTurn(this.codeOf(error));
     } finally {
@@ -644,9 +638,8 @@ export class VoiceStream implements SocketHandler {
     }
   }
 
-  /** One idle pass over the buffer, then the units it covered count as looked at (unless it opened a turn: that turn's outcome is the acknowledgment). */
+  /** An idle pass: what arrived before it read the buffer is seen (an opened turn's outcome is its acknowledgment). */
   private async scanIdle(): Promise<void> {
-    // What arrived before this pass reads the buffer (it reads it before its first wait) is what the pass has seen.
     const mark = this.unitsIn;
     await this.listen();
     if (this.phase === 'idle') this.unitsScanned = mark;
