@@ -10,7 +10,7 @@ import {
   keepaliveDeadlineMs,
   median,
 } from '../../../app/lib/keepalive-timing.ts';
-import { MACHINE_RTT_KEY, MACHINE_RTT_LIMIT, MachineRttLog } from '../../../app/lib/machine-rtt.ts';
+import { browserMachineRtt, MACHINE_RTT_KEY, MACHINE_RTT_LIMIT, MachineRttLog } from '../../../app/lib/machine-rtt.ts';
 
 describe('the keepalive deadline', () => {
   test('is max(5 s, 4 x median RTT + 2 s), capped at 20 s', () => {
@@ -84,5 +84,45 @@ describe('the last round trip kept per machine', () => {
     for (let machine = 0; machine < MACHINE_RTT_LIMIT; machine += 1) log.record(`m${String(machine)}`, 100);
     expect(log.last('daemon-a')).toBeUndefined();
     expect(log.last('m0')).toBe(100);
+  });
+});
+
+describe('the page’s own log', () => {
+  const withLocalStorage = (value: () => unknown, run: () => void): void => {
+    const held = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, get: value });
+    try {
+      run();
+    } finally {
+      if (held === undefined) Reflect.deleteProperty(globalThis, 'localStorage');
+      else Object.defineProperty(globalThis, 'localStorage', held);
+    }
+  };
+
+  test('lives in memory where the browser has no localStorage, or refuses it', () => {
+    for (const refusing of [
+      () => undefined,
+      () => null,
+      () => {
+        throw new Error('denied');
+      },
+    ]) {
+      withLocalStorage(refusing, () => {
+        const log = browserMachineRtt();
+        log.record('daemon-a', 700);
+        expect(log.last('daemon-a')).toBe(700);
+      });
+    }
+  });
+
+  test('keeps a machine’s round trip in localStorage across a reload', () => {
+    const store = memoryStore();
+    withLocalStorage(
+      () => store,
+      () => {
+        browserMachineRtt().record('daemon-a', 900);
+        expect(browserMachineRtt().last('daemon-a')).toBe(900);
+      },
+    );
   });
 });
