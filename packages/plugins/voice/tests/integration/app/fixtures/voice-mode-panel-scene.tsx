@@ -1,6 +1,7 @@
 /**
  * Voice mode's panel (`VoiceModeSlot` and the Voice mode button) in front of a stand-in composer, over a fake machine.
- * `?theme=<family>-<mode>&talk=hearing|working|refused|notinstalled|speaking|lost|unreachable`. `lost`: the machine drops the stream
+ * `?theme=<family>-<mode>&talk=hearing|working|refused|notinstalled|speaking|lost|unreachable|slow`. `slow`: the link is in high
+ * performance mode (what Connections publishes), so pressing starts on the phone with its banner and no stream opens. `lost`: the machine drops the stream
  * mid-chat and the panel carries on with the phone's own engine; `unreachable`: the machine cannot be reached on press. The
  * phone's engine is a scripted recognition (it "hears" one sentence, then a pause) and its send route is a fake that records
  * the messages in `window.__fake.sent`. The stand-in composer is a text box holding the draft
@@ -20,6 +21,7 @@ import {
 } from '../../../../contract/index.ts';
 import { ReadAloudProvider } from '../../../../app/hooks/use-read-aloud.ts';
 import { createReadAloud } from '../../../../app/lib/voice-chat/read-aloud.ts';
+import { publishLinkMode } from '@ferretry/plugin-connections/contract';
 import { VoiceModeButton } from '../../../../app/components/voice-mode-button.tsx';
 import { VoiceModeSlot } from '../../../../app/components/voice-mode-panel.tsx';
 import { PhoneSession } from '../../../../app/components/voice-mode-phone.tsx';
@@ -33,6 +35,7 @@ import type { MicSource } from '../../../../app/lib/stream/voice-stream.ts';
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const talk = params.get('talk') ?? 'hearing';
+if (talk === 'slow') publishLinkMode({ linkMode: () => 'saver', subscribe: () => () => undefined });
 
 const fake = {
   starts: [] as string[],

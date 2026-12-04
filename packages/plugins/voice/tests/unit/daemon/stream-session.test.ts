@@ -512,6 +512,54 @@ describe('the voice stream: when it sends, and when it must not', () => {
   });
 });
 
+describe('the voice stream: `scanned` says how much uplink audio the machine has looked at', () => {
+  const units = (ms: number): number => Math.ceil(ms / 40);
+
+  test('an empty pass counts, even over less than a quarter second of audio; it never passes the units sent', async () => {
+    const r = await rig();
+    r.start(chat);
+    await r.talk(440);
+    const seen = r.snapshots().map(each => each.scanned);
+    // The first tick looks at four units (160 ms: under the quarter second a voice check needs) and finds nothing to open.
+    expect(seen.some(count => count !== undefined && count > 0 && count < 6)).toBe(true);
+    await r.talk(1_000);
+    const last = r.snapshot().scanned ?? -1;
+    expect(last).toBeGreaterThanOrEqual(units(440));
+    expect(last).toBeLessThanOrEqual(units(440) + units(1_000));
+    for (let index = 1; index < seen.length; index += 1)
+      expect(seen[index] ?? 0).toBeGreaterThanOrEqual(seen[index - 1] ?? 0);
+  });
+
+  test('it does not move while a turn is open: the turn outcome is the acknowledgment, and the count catches up after it', async () => {
+    const r = await rig();
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    const open = r.snapshots().filter(each => each.turn === 1 && each.last?.turn !== 1);
+    expect(open.length).toBeGreaterThan(3);
+    const first = open[0]?.scanned;
+    expect(first).toBeDefined();
+    // Every snapshot while the turn is open carries the same count: it never passes a unit the open turn holds.
+    for (const each of open) expect(each.scanned).toBe(first);
+    expect(first ?? 0).toBeLessThan(units(1_500) + units(2_500));
+    await r.talk(3_000);
+    expect(r.snapshot().last).toMatchObject({ turn: 1, outcome: 'sent' });
+    const sent = units(1_500) + units(2_500) + units(3_000);
+    await r.talk(600);
+    expect(r.snapshot().scanned ?? -1).toBeGreaterThanOrEqual(sent);
+    expect(r.snapshot().scanned ?? Number.MAX_SAFE_INTEGER).toBeLessThanOrEqual(sent + units(600));
+  });
+
+  test('a muted phone has nothing the machine has not seen: it counts every unit received', async () => {
+    const r = await rig();
+    r.start(chat);
+    await r.talk(40, { control: 'muted' });
+    await r.talk(1_000, { control: 'muted' });
+    await r.talk(400, { control: 'muted' });
+    expect(r.snapshot().scanned ?? -1).toBeGreaterThanOrEqual(units(40) + units(1_000));
+  });
+});
+
 describe('the voice stream: an engine that cannot keep up fails out loud', () => {
   test('a FINAL decode that never answers fails the turn as engine_timeout, and the next turn starts clean', async () => {
     let hung = true; // every decode of the first turn (interim, early and final) hangs; only the final one can lose the turn
@@ -1234,5 +1282,82 @@ describe('the voice stream: another chat holds the one transcriber', () => {
     await r.talk(2_500, { loud: true });
     await r.talk(3_000);
     expect(r.sent.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('the voice stream: Mute does not acknowledge speech the machine has not looked at', () => {
+  test('voiced units buffered before the mute stay outstanding until a pass has looked at them; the utterance is then delivered once', async () => {
+    // The first voice check is slow: units 13-22 (a voice) arrive and the person mutes while it is still running.
+    let release!: () => void;
+    const slow = new Promise<void>(resolve => (release = resolve));
+    let calls = 0;
+    const r = await rig({
+      engine: {
+        detectSpeech: async samples => {
+          calls += 1;
+          // Call 1 is the model warm-up; call 2 is the first pass over the silence.
+          if (calls === 2) await slow;
+          return fakeSpans(samples);
+        },
+      },
+    });
+    r.start(chat);
+    await r.talk(480); // units 1-12: silence; the pass over them is the slow one
+    await r.talk(400, { loud: true }); // units 13-22
+    await r.talk(280, { control: 'muted' }); // units 23-29
+    expect(calls).toBe(2);
+    release();
+    await r.talk(40, { control: 'muted' });
+    await r.talk(4_000, { control: 'muted' });
+    // The pass that was running had looked at what it read (the silence), never the voice behind it: no snapshot without a turn claims more.
+    for (const each of r.snapshots()) if (each.turn === 0) expect(each.scanned ?? 0).toBeLessThanOrEqual(12);
+    // The next pass found the voice, the muting ended that utterance, and it was delivered once.
+    expect(r.sent).toHaveLength(1);
+    expect(r.snapshot().last).toMatchObject({ turn: 1, outcome: 'sent' });
+    expect(r.snapshot().scanned ?? 0).toBeGreaterThanOrEqual(30);
+  });
+
+  test('with the idle buffer already full, voice sent during a held pass and then muted is never trimmed away or called scanned', async () => {
+    // The idle buffer keeps 1.5 s; a pass that read the full buffer is held while 400 ms of voice arrives and the person mutes.
+    let hold = false;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    let held = false;
+    const r = await rig({
+      engine: {
+        detectSpeech: async samples => {
+          if (hold && !held) {
+            held = true;
+            await gate;
+          }
+          return fakeSpans(samples);
+        },
+      },
+    });
+    r.start(chat);
+    await r.talk(4_000); // plenty of silence: the idle buffer is full
+    hold = true;
+    await r.talk(200); // the next pass reads the full buffer and is held
+    expect(held).toBe(true);
+    await r.talk(400, { loud: true }); // the voice, behind the held pass
+    await r.talk(280, { control: 'muted' });
+    release();
+    await r.talk(40, { control: 'muted' });
+    await r.talk(4_000, { control: 'muted' });
+    // No snapshot without a turn claims the voice was scanned: the held pass only read the silence in front of it.
+    const received = Math.ceil((4_000 + 200) / 40);
+    for (const each of r.snapshots()) if (each.turn === 0) expect(each.scanned ?? 0).toBeLessThanOrEqual(received);
+    // The next pass found the voice, and it was delivered once.
+    expect(r.sent).toHaveLength(1);
+    expect(r.snapshot().last).toMatchObject({ turn: 1, outcome: 'sent' });
+  });
+
+  test('a mute with nothing buffered acknowledges every unit received, as before', async () => {
+    const r = await rig();
+    r.start(chat);
+    await r.talk(1_000);
+    await r.talk(1_000, { control: 'muted' });
+    expect(r.snapshot().turn).toBe(0);
+    expect(r.snapshot().scanned ?? -1).toBeGreaterThanOrEqual(Math.ceil(1_000 / 40) + Math.ceil(1_000 / 40) - 6);
   });
 });
