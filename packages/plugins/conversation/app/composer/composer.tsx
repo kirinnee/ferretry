@@ -80,6 +80,7 @@ import {
   reinsertTranscriptionText,
 } from './seam.ts';
 import type { WorkSearchPort } from '../search/work-search.ts';
+import { type SendEnd, startSend } from './instant-send.ts';
 import { useSendOutbox } from './send-outbox-wiring.ts';
 import { STILL_UNCONFIRMED_LINE, type UnconfirmedAction, unconfirmedSendOf } from './unconfirmed-send.ts';
 import { UnconfirmedSendNotice } from './unconfirmed-send-notice.tsx';
@@ -105,10 +106,6 @@ interface SendFailure {
  * already be with the daemon, and a resend under a new id would apply it twice — the transcript's send
  * row settles that one, retrying under the original id only what it proves absent.
  */
-/** A message that could wait for the connection only in this tab's memory: not sent, and still in the box. */
-const UNSTORED_SEND_COPY =
-  'Not sent — this device could not keep the message until the connection is back. Your message is still here; send it again once you are connected.';
-
 const sendFailure = (cause: unknown): SendFailure => {
   const delivery = carrierDelivery(cause);
   if (delivery === 'unsent')
@@ -518,8 +515,11 @@ export function Composer({
   /** The session showing now — what a send finishing after a switch is checked against. */
   const scopeKeyNow = useRef(scopeKey);
   scopeKeyNow.current = scopeKey;
+  /** The words the last press took out of the box, until the box has emptied: a second press on them sends nothing. */
+  const sentFrom = useRef<string | null>(null);
   const [draftState, setDraftState] = useState(() => ({ key: scopeKey, text: draftStore.load(scope) }));
   const draft = draftState.key === scopeKey ? draftState.text : draftStore.load(scope);
+  if (sentFrom.current !== null && sentFrom.current !== draft) sentFrom.current = null;
   const setDraft = useCallback((text: string) => setDraftState({ key: daemonFerretKey(scope), text }), [scope]);
   const [sending, setSending] = useState(false);
   /** A press that ended a composition, waiting for the render that holds the word it read (`submit`). */
@@ -867,23 +867,16 @@ export function Composer({
    * otherwise interrupt real work. Every ordinary send (Enter, the ↑ button, any send-key mode) is
    * queued behind a running turn instead.
    */
-  /** Everything a message that reached the agent leaves behind in this composer, cleared. */
   /**
-   * A send went. It may finish long after the press, and the composer may be showing ANOTHER session by
-   * then: that session's text, files and place are not this send's to empty, so only the sent session's
-   * saved draft is let go. Otherwise exactly the sent words leave the draft — on every device — and anything
-   * typed since, here or elsewhere, stays.
+   * The words of a send leave the box — as soon as the press is taken, since they are in the outbox by then. It may be
+   * undone long after the press, and the composer may be showing ANOTHER session by then: that session's text, files and
+   * place are not this send's to empty, so only the sent session's saved draft is let go. Otherwise exactly the sent
+   * words leave the draft — on every device — and anything typed since, here or elsewhere, stays.
    */
-  const finishSent = (
-    mark: SharedDraftSendMark,
-    sentScope: DaemonFerretScope,
-    sent: ComposerSent,
-    requestId?: string,
-  ): void => {
+  const emptyBox = (mark: SharedDraftSendMark, sentScope: DaemonFerretScope, requestId?: string): void => {
     const left = shared.sent(mark, requestId);
     if (left === null || daemonFerretKey(sentScope) !== scopeKeyNow.current) {
       draftStore.clear(sentScope);
-      onSent?.(sent);
       return;
     }
     setRecalled(false);
@@ -896,11 +889,17 @@ export function Composer({
     // The next message starts as text, not as commands.
     setVim(initialVimState);
     if (left === '') draftStore.clear(sentScope);
-    onSent?.(sent);
+  };
+
+  /** A send that did not go gives its words back: in front of whatever was typed since, in the box they came from. */
+  const giveBack = (words: string, sentScope: DaemonFerretScope): void => {
+    const join = (now: string): string => (now.trim() === '' ? words : `${words}\n${now}`);
+    if (daemonFerretKey(sentScope) === scopeKeyNow.current) setDraft(join(draftNow.current));
+    else draftStore.save(sentScope, join(draftStore.load(sentScope)));
   };
 
   const submit = async (interrupt = false) => {
-    if (!canSubmit || submitLock.current) return;
+    if (!canSubmit || submitLock.current || sentFrom.current === draft) return;
     // The word a phone keyboard is still composing is part of the message: the composition ends here,
     // and when that changed the text this press goes once the composer holds it (the effect below).
     if (inputRef.current?.endComposition?.() === true) {
@@ -922,88 +921,63 @@ export function Composer({
     // What this press sends, remembered against everything typed before it lands.
     const mark = shared.markSend();
     const sentScope = scope;
-    setSending(true);
     setError(null);
     setOccupied(null);
     setUnconfirmed(null);
-    try {
-      const typed = draft.trim();
-      // The block is plain text in the message: that is how an agent receives it, and how the sent
-      // message redraws it as a chip.
-      const message = isDetached
-        ? typed
-        : location?.kind === 'ready'
-          ? `${typed === '' ? 'Here is where I am.' : typed}\n\n${formatLocationBlock(location.fix)}`
-          : typed || 'See the attached files.';
-      // The clear the send carries, once this device's last keystroke is answered — a second at most, and
-      // nothing at all (the send still goes) if it is not.
-      const clear = shared.sendClear(mark);
-      const sharedDraft = clear instanceof Promise ? await clear : clear;
-      const input = {
+    const typed = draft.trim();
+    // The block is plain text in the message: that is how an agent receives it, and how the sent
+    // message redraws it as a chip.
+    const message = isDetached
+      ? typed
+      : location?.kind === 'ready'
+        ? `${typed === '' ? 'Here is where I am.' : typed}\n\n${formatLocationBlock(location.fix)}`
+        : typed || 'See the attached files.';
+    const started = startSend(
+      { outbox, api, daemonId: daemon.daemonId, ferretId },
+      {
         message,
-        ...(attachmentIds.length === 0 ? {} : { attachmentIds: [...attachmentIds] }),
-        now: interrupt,
-        // The send itself takes its words out of the shared draft once it lands, composer or not.
-        ...(sharedDraft === undefined ? {} : { sharedDraft }),
-      };
-      let sent: { readonly disposition?: unknown } | undefined;
-      let requestId: string | undefined;
-      if (outbox === null) {
-        sent = await api.send(ferretId, input);
-      } else {
-        // Saved on this device first; the machine hears of it second. Offline, it stays and goes later.
-        const { entry, outcome, stored } = await outbox.submit(
-          {
-            daemonId: daemon.daemonId,
-            ferretId,
-            message,
-            attachmentIds: input.attachmentIds ?? [],
-            // Files that waited for the connection: the outbox uploads them before it sends.
-            files: attachments.deferred.map(entry => ({
-              name: entry.file.name,
-              type: entry.file.type,
-              blob: entry.file,
-            })),
-            now: interrupt,
-            // The "re" chips, kept with the message so a later attempt is still about the same item.
-            references: referencesOf(api),
-            ...(sharedDraft === undefined ? {} : { sharedDraft }),
-          },
-          { send: (target, body, requestId) => api.send(target, body, requestId) },
-        );
-        if (outcome.kind === 'refused') {
-          await outbox.cancel(entry.id);
-          throw outcome.error;
-        }
-        // Waiting for the connection, and this device could not store it: it would live only in this tab.
-        // Emptying the draft now — on every device, since it is shared — would leave the words nowhere
-        // that survives the tab, so the message is taken back and the draft kept as it is.
-        if (outcome.kind === 'waiting' && !stored) {
-          await outbox.cancel(entry.id);
-          throw new Error(UNSTORED_SEND_COPY);
-        }
-        sent = outcome.kind === 'sent' ? (outcome.result as typeof sent) : undefined;
-        requestId = entry.id;
+        attachmentIds,
+        // Files that waited for the connection: the outbox uploads them before it sends.
+        files: attachments.deferred.map(entry => ({ name: entry.file.name, type: entry.file.type, blob: entry.file })),
+        interrupt,
+        references: referencesOf(api),
+        // The clear the send carries, once this device's last keystroke is answered — a second at most, and nothing
+        // at all (the send still goes) if it is not. The row is on screen before it is known.
+        clear: shared.sendClear(mark),
+      },
+    );
+    const instant = started.requestId !== undefined;
+    const finish = (end: SendEnd): void => {
+      if (end.ok) {
+        // Remembered only while it waits in the agent's queue: ↑ in an empty box brings it back.
+        lastQueued.current = isQueuedDisposition(end.disposition) ? { key: scopeKey, text: message } : null;
+        if (!instant) emptyBox(mark, sentScope, end.requestId);
+        onSent?.({ words: typed, sendId: end.sendId, disposition: end.disposition });
+        return;
       }
-      // Remembered only while it waits in the agent's queue: ↑ in an empty box brings it back.
-      lastQueued.current = isQueuedDisposition(sent?.disposition) ? { key: scopeKey, text: message } : null;
-      const disposition = typeof sent?.disposition === 'string' ? sent.disposition : undefined;
-      const sendId =
-        requestId ??
-        (typeof (sent as { sendId?: unknown } | undefined)?.sendId === 'string'
-          ? (sent as { sendId: string }).sendId
-          : undefined);
-      finishSent(mark, sentScope, { words: typed, sendId, disposition }, requestId);
-    } catch (cause) {
       shared.abandonSend(mark);
       onSendFailed?.();
-      const held = occupiedDraftOf(cause);
-      const typed = unconfirmedSendOf(cause);
+      if (instant) giveBack(typed, sentScope);
+      const held = occupiedDraftOf(end.cause);
+      const unconfirmedId = unconfirmedSendOf(end.cause);
       // Typed but never shown: the person's text, files and location stay exactly as they were, so the
       // notice's taps — or an edit — start from what they wrote.
-      if (typed !== undefined) setUnconfirmed({ sendId: typed, busy: false });
-      else if (held === undefined) setError(sendFailure(cause));
+      if (unconfirmedId !== undefined) setUnconfirmed({ sendId: unconfirmedId, busy: false });
+      else if (held === undefined) setError(sendFailure(end.cause));
       else setOccupied({ draft: held, busy: false });
+    };
+    if (instant) {
+      // The row is drawn and the words are in the outbox: the box empties NOW. The lock holds until it has emptied, so a
+      // second press on the same words is no second message.
+      sentFrom.current = draft;
+      emptyBox(mark, sentScope, started.requestId);
+      submitLock.current = false;
+      void started.end.then(finish);
+      return;
+    }
+    setSending(true);
+    try {
+      finish(await started.end);
     } finally {
       submitLock.current = false;
       setSending(false);
@@ -1078,7 +1052,8 @@ export function Composer({
       else await api.retrySend?.(ferretId, pending.sendId, true);
       lastQueued.current = null;
       setUnconfirmed(null);
-      finishSent(mark, sentScope, { words: draft.trim(), sendId: pending.sendId, disposition: 'delivered' });
+      emptyBox(mark, sentScope);
+      onSent?.({ words: draft.trim(), sendId: pending.sendId, disposition: 'delivered' });
     } catch (cause) {
       shared.abandonSend(mark);
       const again = unconfirmedSendOf(cause) !== undefined;

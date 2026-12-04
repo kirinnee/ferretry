@@ -58,7 +58,17 @@ export interface OutboxEntry {
    * that once the message lands — however much later, and whether or not a composer is still open.
    */
   readonly sharedDraft?: DraftSent;
+  /** Where it is right now; in memory only, never stored. An entry read from storage is `waiting` until it is tried. */
+  readonly phase?: OutboxPhase;
+  /** What the machine made of a `sent` entry (`queued`, `delivered`); in memory only. */
+  readonly disposition?: string;
 }
+
+/**
+ * Where a message that left the box is, in plain terms: a request is out (`sending`), nothing could be sent yet
+ * (`waiting`), or the machine accepted it and this device keeps the row until the machine's own record has it (`sent`).
+ */
+export type OutboxPhase = 'sending' | 'waiting' | 'sent';
 
 /** Where entries are kept. IndexedDB in a browser; a Map in a test. */
 export interface OutboxBackend {
@@ -188,9 +198,24 @@ export interface OutboxEnqueue {
   readonly now?: boolean;
   /** The Agenda items it is about; see {@link OutboxEntry.references}. */
   readonly references?: readonly string[];
-  /** See {@link OutboxEntry.sharedDraft}. */
-  readonly sharedDraft?: DraftSent;
+  /**
+   * See {@link OutboxEntry.sharedDraft}. A promise is the clear that is still being worked out: the row shows at once
+   * and the send leaves when it settles.
+   */
+  readonly sharedDraft?: DraftSent | Promise<DraftSent | undefined>;
 }
+
+/** A landed entry is dropped after this long, or beyond this many, even if the machine's record never showed it. */
+const LANDED_KEEP_MS = 10 * 60_000;
+const LANDED_KEEP_MAX = 50;
+
+const browserOffline = (): boolean => typeof navigator !== 'undefined' && navigator.onLine === false;
+
+/** The entry as it is written to this device: the in-memory phase is not part of the stored shape. */
+const toStored = (entry: OutboxEntry): OutboxEntry => {
+  const { phase: _phase, disposition: _disposition, ...rest } = entry;
+  return rest;
+};
 
 export class SendOutbox {
   readonly #backend: OutboxBackend;
@@ -211,7 +236,10 @@ export class SendOutbox {
   /** The id each ferret's drain is sending right now. */
   readonly #sending = new Map<string, string>();
   readonly #outcomes = new Map<string, OutboxOutcome>();
+  /** Messages the machine accepted whose own record this device has not seen yet: still drawn, never sent again. */
+  readonly #landed = new Map<string, { readonly entry: OutboxEntry; readonly at: number }>();
   #snapshot: readonly OutboxEntry[] = [];
+  #shown: readonly OutboxEntry[] = [];
   #seq = 0;
   #timer: unknown = null;
   #loaded: Promise<void> | null = null;
@@ -253,6 +281,16 @@ export class SendOutbox {
   /** Every entry, oldest first. The same array until something changes, so it can feed `useSyncExternalStore`. */
   snapshot = (): readonly OutboxEntry[] => this.#snapshot;
 
+  /** Every entry still to be sent AND every one the machine accepted but has not shown yet — what a chat draws. */
+  shown = (): readonly OutboxEntry[] => this.#shown;
+
+  /** The machine's own record has these ids: the rows kept for them are dropped. */
+  confirm(ids: Iterable<string>): void {
+    let changed = false;
+    for (const id of ids) changed = this.#landed.delete(id) || changed;
+    if (changed) this.#publish();
+  }
+
   entriesFor(daemonId: string, ferretId?: string): readonly OutboxEntry[] {
     return this.#snapshot.filter(
       entry => entry.daemonId === daemonId && (ferretId === undefined || entry.ferretId === ferretId),
@@ -261,12 +299,51 @@ export class SendOutbox {
 
   /** Writes the message to this device and returns. Nothing is requested until {@link submit} or {@link drain}. */
   async enqueue(input: OutboxEnqueue): Promise<OutboxEntry> {
-    return (await this.#enqueue(input)).entry;
+    const entry = this.#insert(input, 'waiting');
+    await this.#persist(entry);
+    return entry;
   }
 
-  /** Enqueues, and says whether the entry reached this device's storage or lives only in this tab. */
-  async #enqueue(input: OutboxEnqueue): Promise<{ readonly entry: OutboxEntry; readonly stored: boolean }> {
-    await this.load();
+  /**
+   * Puts the message in the outbox NOW — the row is in {@link snapshot} before this returns, with nothing awaited — then
+   * saves it on this device, waits for the clear it carries, and sends. `result` says how THIS entry ended.
+   */
+  start(
+    input: OutboxEnqueue,
+    via?: OutboxVia,
+  ): {
+    readonly entry: OutboxEntry;
+    readonly result: Promise<{ readonly outcome: OutboxOutcome; readonly stored: boolean }>;
+  } {
+    const entry = this.#insert(input, browserOffline() ? 'waiting' : 'sending');
+    const kept = this.#persist(entry);
+    const clear = input.sharedDraft instanceof Promise ? input.sharedDraft : undefined;
+    const result = (async () => {
+      if (clear !== undefined) await this.#carry(entry.id, clear);
+      const saved = await kept;
+      await this.drain(
+        entry.daemonId,
+        entry.ferretId,
+        via === undefined ? undefined : { id: entry.id, send: via.send },
+      );
+      const outcome = this.#outcomes.get(entry.id) ?? { kind: 'waiting', reason: WAITING_REASON };
+      this.#outcomes.delete(entry.id);
+      return { outcome, stored: saved };
+    })();
+    return { entry, result };
+  }
+
+  /** Enqueues, drains the ferret and says how THIS entry ended. */
+  async submit(
+    input: OutboxEnqueue,
+    via?: OutboxVia,
+  ): Promise<{ readonly entry: OutboxEntry; readonly outcome: OutboxOutcome; readonly stored: boolean }> {
+    const started = this.start(input, via);
+    return { entry: started.entry, ...(await started.result) };
+  }
+
+  /** The entry in memory, in order, drawn at once. */
+  #insert(input: OutboxEnqueue, phase: OutboxPhase): OutboxEntry {
     this.#seq += 1;
     const entry: OutboxEntry = {
       format: RECORD_FORMAT,
@@ -278,25 +355,26 @@ export class SendOutbox {
       attachmentIds: [...(input.attachmentIds ?? [])],
       files: [...(input.files ?? [])],
       now: input.now === true,
-      ...(input.sharedDraft === undefined ? {} : { sharedDraft: input.sharedDraft }),
+      ...(input.sharedDraft === undefined || input.sharedDraft instanceof Promise
+        ? {}
+        : { sharedDraft: input.sharedDraft }),
       createdAt: new Date(this.#clock()).toISOString(),
       seq: this.#seq,
+      phase,
     };
     this.#entries.set(entry.id, entry);
     this.#publish();
-    return { entry, stored: await this.#persist(entry) };
+    return entry;
   }
 
-  /** Enqueues, drains the ferret and says how THIS entry ended. */
-  async submit(
-    input: OutboxEnqueue,
-    via?: OutboxVia,
-  ): Promise<{ readonly entry: OutboxEntry; readonly outcome: OutboxOutcome; readonly stored: boolean }> {
-    const { entry, stored } = await this.#enqueue(input);
-    await this.drain(entry.daemonId, entry.ferretId, via === undefined ? undefined : { id: entry.id, send: via.send });
-    const outcome = this.#outcomes.get(entry.id) ?? { kind: 'waiting', reason: WAITING_REASON };
-    this.#outcomes.delete(entry.id);
-    return { entry, outcome, stored };
+  /** The clear a send waited for arrives: it rides with the entry from now on, on this device too. */
+  async #carry(id: string, clear: Promise<DraftSent | undefined>): Promise<void> {
+    const sharedDraft = await clear.catch(() => undefined);
+    const live = this.#entries.get(id);
+    if (sharedDraft === undefined || live === undefined) return;
+    const next: OutboxEntry = { ...live, sharedDraft };
+    this.#entries.set(id, next);
+    await this.#persist(next);
   }
 
   /** Sends one ferret's entries in order, stopping at the first that cannot leave. */
@@ -358,6 +436,7 @@ export class SendOutbox {
     this.stop();
     const ids = [...this.#entries.keys()];
     this.#entries.clear();
+    this.#landed.clear();
     this.#rounds = 0;
     this.#publish();
     await Promise.all(ids.map(id => this.#backend.delete(id).catch(() => undefined)));
@@ -409,6 +488,7 @@ export class SendOutbox {
       sender = null;
     }
     const viaThis = via !== undefined && via.id === entry.id;
+    this.#setPhase(entry.id, 'sending');
     if (sender === null && (!viaThis || entry.files.length > 0))
       return await this.#hold(entry, { kind: 'waiting', reason: WAITING_REASON });
     let current = entry;
@@ -452,7 +532,7 @@ export class SendOutbox {
       this.#entries.delete(current.id);
       this.#rounds = 0;
       this.#outcomes.set(current.id, { kind: 'sent', result });
-      this.#publish();
+      this.#land(current, result);
       await this.#backend.delete(current.id).catch(() => undefined);
       return true;
     } catch (error) {
@@ -475,6 +555,7 @@ export class SendOutbox {
       attachmentIds: entry.attachmentIds,
       files: entry.files,
       reason: outcome.reason,
+      phase: 'waiting',
       ...(outcome.kind === 'refused' ? { refused: true as const } : {}),
     };
     this.#entries.set(entry.id, next);
@@ -485,20 +566,46 @@ export class SendOutbox {
 
   /** Writes an entry to this device's storage; `false` when storage refused it and it lives only in this tab. */
   async #persist(entry: OutboxEntry): Promise<boolean> {
-    return await this.#backend.put(entry).then(
+    return await this.#backend.put(toStored(entry)).then(
       () => true,
       () => false,
     );
   }
 
+  /** The machine accepted it: the row stays, as `sent`, until the machine's own record has it; the stored copy goes. */
+  #land(entry: OutboxEntry, result: unknown): void {
+    const disposition = (result as { readonly disposition?: unknown } | null | undefined)?.disposition;
+    const now = this.#clock();
+    this.#landed.set(entry.id, {
+      entry: { ...entry, files: [], phase: 'sent', ...(typeof disposition === 'string' ? { disposition } : {}) },
+      at: now,
+    });
+    for (const [id, landed] of this.#landed) if (now - landed.at > LANDED_KEEP_MS) this.#landed.delete(id);
+    for (const id of [...this.#landed.keys()].slice(0, Math.max(0, this.#landed.size - LANDED_KEEP_MAX)))
+      this.#landed.delete(id);
+    this.#publish();
+  }
+
+  #setPhase(id: string, phase: OutboxPhase): void {
+    const live = this.#entries.get(id);
+    if (live === undefined || live.phase === phase) return;
+    this.#entries.set(id, { ...live, phase });
+    this.#publish();
+  }
+
   #publish(): void {
     this.#snapshot = [...this.#entries.values()].sort(order);
+    this.#shown =
+      this.#landed.size === 0
+        ? this.#snapshot
+        : [...this.#snapshot, ...[...this.#landed.values()].map(l => l.entry)].sort(order);
     for (const listener of this.#listeners) listener();
   }
 
   /** While anything waits for a connection, look again after a while: a reconnect signal can be missed. */
   #scheduleRetry(): void {
-    if (this.#timer !== null) return;
+    // A drain in flight looks again itself when it ends: what it is sending is not "waiting" yet.
+    if (this.#timer !== null || this.#flights.size > 0) return;
     if (!this.#snapshot.some(entry => entry.refused !== true)) return;
     const delay = fullJitterDelay(this.#rounds, {
       random: this.#random,

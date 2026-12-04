@@ -44,15 +44,29 @@ export interface SendReceipt {
 const ANSWERED_DETAIL = 'the agent has replied since this message arrived';
 
 /**
- * A message still in this device's outbox is tick one: ✓ saved here, with "waiting for connection" (and its place
- * in line when several wait). One a machine refused is not waiting — it needs the person, so it wears the red mark.
+ * A message still in this device's outbox is tick one: ✓ "Queued on this phone", with "waiting for connection" (and its
+ * place in line when several wait); "Sending" while its request is out; "Sent" once the machine accepted it and this
+ * device is only waiting for the machine's own record. One a machine refused is not waiting — it needs the person, so it wears the red mark.
  */
 const outboxReceipt = (record: LedgerSendRecord, detail: string): SendReceipt | undefined => {
   const outbox = record.outbox;
   if (outbox === undefined) return undefined;
   if (outbox.refused === true) return { kind: 'failed', name: 'Not sent', detail: outbox.reason, chip: 'not sent' };
+  if (outbox.phase === 'sending')
+    return { kind: 'sending', name: 'Sending', detail: `${detail}; on its way to the machine` };
+  if (outbox.phase === 'sent')
+    return {
+      kind: outbox.disposition === 'delivered' ? 'delivered' : 'queued',
+      name: 'Sent',
+      detail: `${detail}; the machine has it`,
+    };
   const chip = outbox.of > 1 ? `${outbox.reason} · ${outbox.position} of ${outbox.of}` : outbox.reason;
-  return { kind: 'saved', name: 'Saved on this device', detail: `${detail}; ${outbox.reason}`, chip };
+  return {
+    kind: 'saved',
+    name: 'Queued on this phone',
+    detail: `${detail}; ${outbox.reason} — it sends when you’re back online`,
+    chip,
+  };
 };
 
 /**
@@ -171,9 +185,9 @@ export const RECEIPT_LEGEND: readonly ReceiptLegendRow[] = [
   },
   {
     kind: 'saved',
-    name: 'Saved on this device',
+    name: 'Queued on this phone',
     meaning:
-      'One tick: it is kept on this phone or computer and goes to the machine as soon as there is a connection. You can edit or cancel it until then.',
+      'One tick: there is no connection yet, so it is kept on this phone or computer and goes to the machine as soon as you are back online. You can edit or cancel it until then. Once the machine has it, it reads Sent.',
   },
   {
     kind: 'queued',

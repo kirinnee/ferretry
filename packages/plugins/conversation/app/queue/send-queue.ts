@@ -9,7 +9,7 @@ import { DaemonCallError } from '@ferretry/app';
 import { heldRead, type PluginClient } from '@ferretry/kernel/manifest';
 import { FerretQueueSchema, type QueuedMessage, QueueEditRequestSchema } from '@ferretry/core-mailbox/contract';
 import type { LedgerSendRecord } from '../chat/send-ledger.ts';
-import { type OutboxEntry, type SendOutbox, WAITING_REASON } from '../composer/send-outbox.ts';
+import { type OutboxEntry, type OutboxPhase, type SendOutbox, WAITING_REASON } from '../composer/send-outbox.ts';
 
 /** The half's client, as far as the queue uses it. */
 type QueueClient = Pick<PluginClient, 'call' | 'conditional'>;
@@ -318,6 +318,10 @@ export interface OutboxView {
   /** Its place among this ferret's entries that are still on the device (1-based), and how many there are. */
   readonly position: number;
   readonly of: number;
+  /** Where it is: a request is out, nothing could be sent yet, or the machine accepted it and this row waits for its record. */
+  readonly phase?: OutboxPhase;
+  /** For `sent`: what the machine made of it (`queued`, `delivered`). */
+  readonly disposition?: string;
   /** Names of the files it carries that are not uploaded yet: they go up before the send. */
   readonly files?: readonly string[];
 }
@@ -335,29 +339,43 @@ export const joinOutbox = (
   entries: readonly OutboxEntry[],
 ): readonly LedgerSendRecord[] => {
   const known = new Set(rows.map(row => row.sendId));
-  const waiting = entries.filter(entry => !known.has(entry.id));
-  if (waiting.length === 0) return rows;
+  const unknown = entries.filter(entry => !known.has(entry.id));
+  if (unknown.length === 0) return rows;
+  // "Nth of M" counts only what is still on this device, not what the machine already accepted.
+  const waiting = unknown.filter(entry => entry.phase !== 'sent');
   return [
     ...rows,
-    ...waiting.map(
-      (entry, index): LedgerSendRecord => ({
+    ...unknown.map((entry): LedgerSendRecord => {
+      const delivered = entry.phase === 'sent' && entry.disposition === 'delivered';
+      return {
         sendId: entry.id,
         acceptedAt: entry.createdAt,
         message: entry.message,
         attachmentIds: [...entry.attachmentIds],
-        fate: 'accepted',
+        fate: delivered ? 'delivered' : 'accepted',
         senderKind: 'human',
-        queue: { state: 'queued', stateAt: entry.createdAt, revision: 0 },
+        ...(delivered ? {} : { queue: { state: 'queued' as const, stateAt: entry.createdAt, revision: 0 } }),
         outbox: {
           reason: entry.reason ?? WAITING_REASON,
           ...(entry.refused === true ? { refused: true as const } : {}),
-          position: index + 1,
+          phase: entry.phase ?? 'waiting',
+          ...(entry.disposition === undefined ? {} : { disposition: entry.disposition }),
+          position: waiting.indexOf(entry) + 1,
           of: waiting.length,
           ...(entry.files.length === 0 ? {} : { files: entry.files.map(file => file.name) }),
         },
-      }),
-    ),
+      };
+    }),
   ];
+};
+
+/** The ids of rows this device kept after the machine accepted them that the machine's own rows now show. */
+export const landedIdsShown = (
+  rows: readonly LedgerSendRecord[],
+  entries: readonly OutboxEntry[],
+): readonly string[] => {
+  const known = new Set(rows.map(row => row.sendId));
+  return entries.filter(entry => entry.phase === 'sent' && known.has(entry.id)).map(entry => entry.id);
 };
 
 /** What taking one message back out of a ferret's queue came to: gone, or already in the agent's hands. */

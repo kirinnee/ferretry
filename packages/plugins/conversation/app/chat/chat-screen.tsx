@@ -41,7 +41,7 @@ import { isDeviceRefused } from '../features/offline-copy/device-refused.ts';
 import { OfflineCopyNote } from '../features/offline-copy/offline-copy-note.tsx';
 import { useOfflineCopy } from '../features/offline-copy/use-offline-copy.ts';
 import { QueueActionsContext } from '../queue/queue-actions-context.tsx';
-import { joinOutbox, joinQueue, queueActions } from '../queue/send-queue.ts';
+import { joinOutbox, joinQueue, landedIdsShown, queueActions } from '../queue/send-queue.ts';
 import { useSendView } from '../queue/use-send-view.ts';
 import { pendingQuestionOf, type PendingQuestion } from '../questions/question-form.tsx';
 import { logSearchOf, type ChatSearchPort } from '../search/chat-search.tsx';
@@ -279,7 +279,13 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     () => outboxAll.filter(entry => entry.daemonId === daemonId && entry.ferretId === ferretId),
     [outboxAll, daemonId, ferretId],
   );
-  const joinedSends = useMemo(() => joinOutbox(joinQueue(sends, queue), outboxEntries), [sends, queue, outboxEntries]);
+  const machineSends = useMemo(() => joinQueue(sends, queue), [sends, queue]);
+  const joinedSends = useMemo(() => joinOutbox(machineSends, outboxEntries), [machineSends, outboxEntries]);
+  // A message the machine accepted keeps its row here until the machine's own record shows it; then this device lets go.
+  useEffect(() => {
+    const shown = landedIdsShown(machineSends, outboxEntries);
+    if (shown.length > 0) outbox?.confirm(shown);
+  }, [machineSends, outboxEntries, outbox]);
   const {
     view: sendViewState,
     tick: settledTick,
@@ -396,12 +402,8 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
 function useSyncOutbox(
   outbox: ReturnType<typeof useSendOutbox>,
   none: (listener: () => void) => () => void,
-): ReturnType<NonNullable<ReturnType<typeof useSendOutbox>>['snapshot']> {
-  return useSyncExternalStore(
-    outbox?.subscribe ?? none,
-    outbox?.snapshot ?? emptyOutbox,
-    outbox?.snapshot ?? emptyOutbox,
-  );
+): ReturnType<NonNullable<ReturnType<typeof useSendOutbox>>['shown']> {
+  return useSyncExternalStore(outbox?.subscribe ?? none, outbox?.shown ?? emptyOutbox, outbox?.shown ?? emptyOutbox);
 }
 
 const NO_ENTRIES: readonly never[] = [];

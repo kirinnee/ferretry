@@ -588,9 +588,9 @@ describe('joinOutbox', () => {
       senderKind: 'human',
       attachmentIds: ['a'],
       queue: { state: 'queued', revision: 0 },
-      outbox: { reason: 'waiting for connection', position: 1, of: 2 },
+      outbox: { reason: 'waiting for connection', phase: 'waiting', position: 1, of: 2 },
     });
-    expect(joined[2]?.outbox).toEqual({ reason: 'x', refused: true, position: 2, of: 2 });
+    expect(joined[2]?.outbox).toEqual({ reason: 'x', refused: true, phase: 'waiting', position: 2, of: 2 });
   });
 
   test('files still to upload are named on the bubble, and a message with none names nothing', () => {
