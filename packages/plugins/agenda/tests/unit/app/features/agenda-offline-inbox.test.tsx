@@ -242,6 +242,8 @@ describe('the Inbox offline copy', () => {
     expect(text).toContain('Ship · Hold');
     expect(text).not.toContain('Nothing needs you');
     expect(view.container.querySelectorAll('[data-agenda-offline-copy] button')).toHaveLength(0);
+    // A copy row is never mistaken for a live row (a page that clicks the first `[data-agenda-row]` must find a live one).
+    expect(view.container.querySelectorAll('[data-agenda-row]')).toHaveLength(0);
   });
 
   test('a pending read draws the copy only after a short grace, so a good link never flashes it', async () => {
