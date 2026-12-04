@@ -51,18 +51,21 @@ describe('RouteAgendaGateway speaks the agenda routes through the plugin client'
     await expect(gateway.readItem(SESSION, 'A2')).rejects.toThrow('daemon returned another agenda item');
   });
 
+  // A human's answer carries one fresh request id per call (docs/agenda.md § One answer, once).
+  const ID = { 'x-fy-request-id': expect.any(String) };
+
   test('apply posts the checked request to the right board and returns the new snapshot', async () => {
     const request = { action: 'dismiss', id: 'A1' } as const;
     const ferret = world({ ...board, resolved: [] });
     expect((await ferret.gateway.apply(SESSION, request)).count).toBe(1);
     expect(ferret.calls[0]).toEqual({
       route: 'POST /v1/ferrets/:ferretId/agenda',
-      init: { params: { ferretId: SESSION }, body: request },
+      init: { params: { ferretId: SESSION }, body: request, headers: ID },
     });
 
     const machine = world({ ...board, resolved: [] });
     await machine.gateway.apply(MACHINE_AGENDA_ID, request);
-    expect(machine.calls[0]).toEqual({ route: 'POST /v1/machine/agenda', init: { body: request } });
+    expect(machine.calls[0]).toEqual({ route: 'POST /v1/machine/agenda', init: { body: request, headers: ID } });
   });
 
   test('apply refuses a request the contract does not know, before anything is sent', async () => {
@@ -76,7 +79,7 @@ describe('RouteAgendaGateway speaks the agenda routes through the plugin client'
     await ferret.gateway.sendReplies(SESSION);
     expect(ferret.calls[0]).toEqual({
       route: 'POST /v1/ferrets/:ferretId/agenda/replies',
-      init: { params: { ferretId: SESSION }, body: {} },
+      init: { params: { ferretId: SESSION }, body: {}, headers: ID },
     });
 
     const machine = world({});

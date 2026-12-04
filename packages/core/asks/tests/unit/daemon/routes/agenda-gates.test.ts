@@ -81,7 +81,10 @@ const post = async (gates: FakeGates, caller: Caller, body: unknown) => {
     method: 'POST',
     path: '/v1/ferrets/s1/agenda',
     query: new Map(),
-    headers: new Map([['content-type', 'application/json']]),
+    headers: new Map([
+      ['content-type', 'application/json'],
+      ['x-fy-request-id', crypto.randomUUID()],
+    ]),
     arrival: testArrival(owner()),
     text: async () => JSON.stringify(body),
   };

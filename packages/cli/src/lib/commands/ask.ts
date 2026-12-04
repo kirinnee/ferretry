@@ -321,9 +321,11 @@ export const askVerb: ShellVerb = async ctx => {
     const body = answerOf(ctx, rest.slice(1));
     const { ferretId, id } = await resolveRef(ctx, word);
     try {
-      await ctx
-        .client(ASKS)
-        .call(ASK_ROUTES.answer, { params: { ferretId }, body: { action: 'resolve', id, ...body } });
+      await ctx.client(ASKS).call(ASK_ROUTES.answer, {
+        params: { ferretId },
+        body: { action: 'resolve', id, ...body },
+        headers: { 'x-fy-request-id': crypto.randomUUID() },
+      });
     } catch (error) {
       const words = (body.response as { kind?: unknown } | undefined)?.kind === 'open-question';
       if (words && error instanceof DaemonRefusal && WANTS_A_CHOICE.test(error.message))

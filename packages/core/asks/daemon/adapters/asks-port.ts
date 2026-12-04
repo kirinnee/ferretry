@@ -20,9 +20,12 @@ import {
   type CloseReason,
   CloseReasonSchema,
   type EntryId,
+  REQUEST_ID_REUSED,
+  type RequestCall,
   type SourceKey,
 } from '../../contract/index.ts';
 import type { AgendaActor, AgendaService, RaiseAgendaRequest } from '../lib/agenda/index.ts';
+import { RequestIdReusedError, requestKey } from '../lib/agenda/request-receipts.ts';
 import { SerialQueue } from '../lib/agenda/serial-queue.ts';
 import { machineNoticeRef } from '../lib/agenda/service.ts';
 import { askedTaskAsks, taskAskReference } from '../lib/protocol/agenda-task-asks.ts';
@@ -288,7 +291,7 @@ export function asksPort(
     | 'raisedObligations'
     | 'cardAsk'
   > &
-    Partial<Pick<AgendaService, 'missing' | 'ownerAnswerBarrier'>>,
+    Partial<Pick<AgendaService, 'missing' | 'ownerAnswerBarrier' | 'once'>>,
   boards: AskBoards,
   sources: (key: SourceKey) => AskSourceSpec | 'unavailable',
   tell?: NonNullable<AsksApi['tell']>,
@@ -413,15 +416,39 @@ export function asksPort(
       if (ferret !== MACHINE_AGENDA_ID)
         throw new AskOwnerActionError('forbidden', 'these owner actions belong to the machine agenda');
       const actor: AgendaActor = { kind: 'human' };
-      const mutation = await (action.action === 'dismiss'
-        ? agenda.dismiss(ferret, id, actor, action.note)
-        : action.action === 'snooze'
-          ? agenda.snooze(ferret, id, action.until, actor)
-          : action.action === 'unsnooze'
-            ? agenda.unsnooze(ferret, id, actor)
-            : agenda.resolve(ferret, id, actor, action.note));
-      if (!mutation.ok) throw new AskOwnerActionError(mutation.error.code, mutation.error.message);
-      return mutation.snapshot;
+      const apply = async () => {
+        const mutation = await (action.action === 'dismiss'
+          ? agenda.dismiss(ferret, id, actor, action.note)
+          : action.action === 'snooze'
+            ? agenda.snooze(ferret, id, action.until, actor)
+            : action.action === 'unsnooze'
+              ? agenda.unsnooze(ferret, id, actor)
+              : agenda.resolve(ferret, id, actor, action.note));
+        if (!mutation.ok) throw new AskOwnerActionError(mutation.error.code, mutation.error.message);
+        return mutation.snapshot;
+      };
+      const request = 'request' in action ? action.request : undefined;
+      if (request === undefined || agenda.once === undefined) return await apply();
+      // The id is applied ONCE: its receipt is written with the answer, and the fingerprint is the verb AND its caller.
+      const { request: _call, ...verb } = action as typeof action & { readonly request: RequestCall };
+      const key = requestKey(['machine-agenda', request.by, verb]);
+      if (key === undefined) throw new AskOwnerActionError('invalid', 'that request has no usable spelling');
+      const replay = async () => {
+        const listed = await agenda.list(ferret, PORT_ACTOR);
+        if (!listed.ok) throw new AskOwnerActionError(listed.error.code, listed.error.message);
+        return { ...listed.value, replayed: true as const };
+      };
+      try {
+        return await agenda.once<AgendaSnapshot & { readonly replayed?: true }>(
+          ferret,
+          { id: request.id, key },
+          apply,
+          replay,
+        );
+      } catch (error) {
+        if (error instanceof RequestIdReusedError) throw new AskOwnerActionError(REQUEST_ID_REUSED, error.message);
+        throw error;
+      }
     },
     ownerDismiss: async (ref, note) => {
       const mutation = await agenda.dismiss(ref.ferret, ref.id, { kind: 'human' }, note);

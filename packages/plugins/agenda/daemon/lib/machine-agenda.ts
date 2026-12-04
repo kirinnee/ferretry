@@ -1,6 +1,6 @@
-import { AskIdSchema, type AsksApi, type AskBoardSnapshot } from '@ferretry/core-asks/contract';
+import { AskIdSchema, type AsksApi, type AskBoardSnapshot, type RequestCall } from '@ferretry/core-asks/contract';
 import type { FerretId } from '@ferretry/kernel/contract';
-import type { DaemonAgenda, DaemonAgendaAction } from '../../contract/index.ts';
+import type { DaemonAgendaAction, DaemonAgendaAnswer } from '../../contract/index.ts';
 
 export class MachineAgendaError extends Error {
   override readonly name = 'MachineAgendaError';
@@ -32,10 +32,16 @@ export class MachineAgendaView {
     return found;
   }
 
-  async act(action: DaemonAgendaAction): Promise<DaemonAgenda> {
+  async act(action: DaemonAgendaAction, request?: RequestCall): Promise<DaemonAgendaAnswer> {
     const id = AskIdSchema.safeParse(action.id);
     if (!id.success) throw new MachineAgendaError('invalid', 'that is not an ask id');
     const { id: _id, ...verb } = action;
-    return await this.asks.ownerAction({ ...verb, ref: { ferret: this.board, id: id.data } });
+    // The id rides only on the verbs that answer or close an ask; Asks applies such a verb once per id.
+    const once = request !== undefined && (verb.action === 'resolve' || verb.action === 'dismiss');
+    return await this.asks.ownerAction({
+      ...verb,
+      ref: { ferret: this.board, id: id.data },
+      ...(once ? { request } : {}),
+    });
   }
 }
