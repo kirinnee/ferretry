@@ -12,6 +12,7 @@ import { type PasskeyHandler, type PasskeyNeed, type PromptOrigin, requestOrigin
 import { backoffKey, StepUpBackoff } from './step-up-backoff.ts';
 import { confirmedSocket } from './confirmed-socket.ts';
 import type { SurfaceEntry } from '../surfaces/registry.ts';
+import { fullJitter, onSlowLink, patient } from './link-patience.ts';
 import { untilAborted } from './machine-deadline.ts';
 import { DEVICE_NOT_ACCEPTED_SENTENCE } from './sentences.ts';
 import {
@@ -142,6 +143,10 @@ export interface DaemonClientOptions {
    * poll, an effect re-run by a re-render — never opens the prompt (A555 r7).
    */
   readonly personActing?: () => boolean;
+  /** Whether this device is on a slow link: bootstrap reads then wait longer ({@link patient}). The link mode port when absent. */
+  readonly slowLink?: () => boolean;
+  /** The draw behind the re-read's jitter ({@link fullJitter}), in [0, 1). `Math.random` when absent. */
+  readonly random?: () => number;
 }
 
 /** The browser's transient user activation; `false` where there is none to read (a test, a worker). */
@@ -259,6 +264,8 @@ export class DaemonClient {
   #refused = false;
   readonly #rereadAfterMs: readonly number[];
   readonly #bootstrapDeadlineMs: number;
+  readonly #slowLink: () => boolean;
+  readonly #random: () => number;
   /** Sockets handed out before the live list answered: each is told once if this client stops first. */
   readonly #waitingSockets = new Set<() => void>();
   /** Failed reads in a row, and the pending re-read's timer; both reset by an answered read. */
@@ -280,6 +287,8 @@ export class DaemonClient {
     this.#surfaces = options.surfaces;
     this.#rereadAfterMs = options.rereadAfterMs ?? DEFAULT_REREAD_AFTER_MS;
     this.#bootstrapDeadlineMs = options.bootstrapDeadlineMs ?? DEFAULT_BOOTSTRAP_DEADLINE_MS;
+    this.#slowLink = options.slowLink ?? onSlowLink;
+    this.#random = options.random ?? Math.random;
     this.#passkey = options.passkey;
     this.#learnName = options.learnName;
     this.#onRead = options.onRead;
@@ -341,6 +350,15 @@ export class DaemonClient {
       this.#reading = undefined;
     });
     return this.#reading;
+  }
+
+  /**
+   * Asks again NOW if the plugin list is unreadable (the device came back online, the feed reopened), instead of waiting
+   * out the rest of the backoff. A readable list, a read in flight and a stopped or refused client are left alone.
+   */
+  retryNow(): void {
+    if (this.#stopped || this.#refused || this.#reading !== undefined || this.#inventory?.kind !== 'unreadable') return;
+    void this.refresh();
   }
 
   get inventory(): Inventory | undefined {
@@ -482,6 +500,7 @@ export class DaemonClient {
   #setFeedLive(live: boolean): void {
     if (this.#feedLive === live) return;
     this.#feedLive = live;
+    if (live) this.retryNow(); // the feed is back: an unreadable list need not wait out its backoff
     for (const listener of [...this.#liveListeners]) listener(live);
   }
 
@@ -498,7 +517,7 @@ export class DaemonClient {
     try {
       const answer = await within(
         signal => this.#transport.request({ method: 'GET', path: parseRouteKey(INVENTORY_ROUTE).path, signal }),
-        this.#bootstrapDeadlineMs,
+        patient(this.#bootstrapDeadlineMs, this.#slowLink()),
       );
       inventory = inventoryFromAnswer(answer);
     } catch (error) {
@@ -509,7 +528,7 @@ export class DaemonClient {
     try {
       const health = await within(
         signal => this.#transport.request({ method: 'GET', path: parseRouteKey(HEALTH_ROUTE).path, signal }),
-        this.#bootstrapDeadlineMs,
+        patient(this.#bootstrapDeadlineMs, this.#slowLink()),
       );
       const parsed = HealthEnvelopeSchema.safeParse(health.body);
       this.#daemonVersion = parsed.success ? parsed.data.version : undefined;
@@ -547,7 +566,7 @@ export class DaemonClient {
     }
     const waits = this.#rereadAfterMs;
     if (this.#stopped || this.#refused || waits.length === 0) return;
-    const wait = waits[Math.min(this.#failedReads, waits.length - 1)] as number;
+    const wait = fullJitter(waits[Math.min(this.#failedReads, waits.length - 1)] as number, this.#random);
     this.#failedReads += 1;
     this.#rereadTimer = setTimeout(() => {
       this.#rereadTimer = undefined;

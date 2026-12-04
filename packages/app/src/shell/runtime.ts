@@ -48,6 +48,7 @@ import {
 } from '../connect/provides.ts';
 import { type AddressBrowser, AddressTaker, type HoldClock, REAL_CLOCK } from '../router/address.ts';
 import { viewsOf } from '../layout/engine.ts';
+import { startNoWaitSync } from '../release/no-wait-sync.ts';
 import { HandOffs } from './hand-off.ts';
 import type { NotificationOpenInbox } from '../worker/notification-open.ts';
 import type { LinkProvision } from '../ui/external-link.tsx';
@@ -192,6 +193,9 @@ export class ShellRuntime {
         if (device !== undefined) this.#shape?.saveGrants(daemon, device, rows);
       },
     );
+    // A slow link is told to the release worker, and a link that came back is not waited for (`retryReads`).
+    startNoWaitSync(globalThis.navigator?.serviceWorker);
+    globalThis.addEventListener?.('online', () => this.retryReads());
     this.appVersion = options.appVersion;
     this.surfaces = options.surfaces;
     this.byId = indexSurfaces(options.surfaces);
@@ -485,6 +489,12 @@ export class ShellRuntime {
       typeof built.destination === 'function'
       ? (built as LinkProvision)
       : undefined;
+  }
+
+  /** The device came back online: every machine whose plugin list is unreadable asks again now, not after its backoff. */
+  retryReads(): void {
+    for (const connection of this.#connections.values())
+      if (connection.kind === 'connected') connection.client.retryNow();
   }
 
   /** The plugin that provides link behaviour (S7), or `undefined` when none does. */

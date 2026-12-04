@@ -12,6 +12,8 @@
  * cancelled here (its owner holds the transport and may still use a late answer); only the waiting stops.
  */
 
+import { onSlowLink, patient } from './link-patience.ts';
+
 /** The timer, injected so no suite waits on a real clock. Returns how to cancel the run. */
 export type DeadlineSchedule = (run: () => void, delayMs: number) => () => void;
 
@@ -42,7 +44,7 @@ export class MachineDeadlineError extends Error {
  */
 export const withDeadline = <T>(
   read: Promise<T>,
-  deadlineMs: number = MACHINE_READ_DEADLINE_MS,
+  deadlineMs: number = patient(MACHINE_READ_DEADLINE_MS, onSlowLink()), // longer on a slow link (link-patience.ts)
   schedule: DeadlineSchedule = realSchedule,
 ): Promise<T> => {
   const bounded = new Promise<T>((resolve, reject) => {

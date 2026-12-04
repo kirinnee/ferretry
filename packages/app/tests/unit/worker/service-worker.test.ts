@@ -34,6 +34,8 @@ async function startWorker(
     readonly windows?: readonly { readonly url: string }[];
     /** Lines already on screen, by tag: another machine's, for instance. */
     readonly lines?: readonly string[];
+    /** The worker's timers are recorded in `timers` and never fire: a wait it schedules is a wait it would have paid. */
+    readonly recordTimers?: boolean;
   } = {},
 ) {
   const signer = await releaseSigner();
@@ -70,6 +72,10 @@ async function startWorker(
   ]);
   const stored = new Map<string, Map<string, Response>>();
   let state: unknown = null;
+  /** The release list and its signature the site served, in order; `holdRelease` makes them hang (a bad link). */
+  const releaseRequests: string[] = [];
+  const timers: { fire: () => void; milliseconds: number }[] = [];
+  let holdRelease: Promise<void> | undefined;
   // Only the browser ports are fake. The bundled keeper verifies a real Ed25519 signature and file hashes.
   const keeperDatabase = {
     objectStoreNames: { contains: () => true },
@@ -109,7 +115,10 @@ async function startWorker(
   };
   runInNewContext(await result.outputs[0]!.text(), {
     MessageChannel,
-    setTimeout,
+    setTimeout:
+      options.recordTimers === true
+        ? (fire: () => void, milliseconds: number) => timers.push({ fire, milliseconds })
+        : setTimeout,
     clearTimeout,
     URL,
     Response,
@@ -198,6 +207,10 @@ async function startWorker(
     },
     fetch: async (input: string | Request) => {
       const url = new URL(typeof input === 'string' ? input : input.url);
+      if (url.origin === APP_ORIGIN && url.pathname.startsWith('/release-manifest')) {
+        releaseRequests.push(url.pathname.slice(1));
+        await holdRelease;
+      }
       const body = url.origin === APP_ORIGIN ? site.get(url.pathname.slice(1)) : 'passed through';
       return new Response(body ?? 'missing', { status: body === undefined ? 404 : 200 });
     },
@@ -224,6 +237,18 @@ async function startWorker(
     inputs,
     state: () => state,
     live: () => live,
+    releaseRequests,
+    timers,
+    /** From now on the release list hangs until `release()` is called. */
+    hangRelease: () => {
+      let release = (): void => undefined;
+      holdRelease = new Promise<void>(done => (release = done));
+      return release;
+    },
+    /** Forgets that the site ever answered a check, so a page load is due to wait for one. */
+    forgetChecks: () => {
+      state = { ...(state as object), checkedAt: null };
+    },
   };
 }
 
@@ -691,4 +716,69 @@ test('S6 a tap tells the page which of the daemon’s tags it was, and only a we
   await machine.dispatch('notificationclick', { notification: { data: { url: chat, tag: 7 }, close: () => {} } });
   expect(machine.routedTo).toEqual([{ url: chat, tag: 'agenda-A3' }, { url: chat }, { url: chat }]);
   expect(machine.opened).toEqual([]);
+});
+
+/** A navigation: the answer, as a promise. A `Request` cannot be built with the navigate mode the worker acts on. */
+function navigate(worker: Awaited<ReturnType<typeof startWorker>>): Promise<Response> {
+  let answer: Promise<Response> | undefined;
+  worker.listeners.get('fetch')![0]!({
+    request: { url: `${APP_ORIGIN}/app/`, method: 'GET', mode: 'navigate' },
+    stopImmediatePropagation: () => undefined,
+    waitUntil: () => undefined,
+    respondWith: (response: Promise<Response>) => {
+      answer = response;
+    },
+  });
+  return answer!;
+}
+
+const tellWorkerNoWait = async (worker: Awaited<ReturnType<typeof startWorker>>, on: boolean): Promise<void> => {
+  const pending: Promise<unknown>[] = [];
+  worker.listeners.get('message')![0]!({
+    data: { type: 'fy-release-no-wait', on },
+    ports: [{ postMessage: () => undefined }],
+    stopImmediatePropagation: () => undefined,
+    waitUntil: (p: Promise<unknown>) => pending.push(p),
+  });
+  await Promise.all(pending);
+};
+
+test('D1 a page that said "slow link" is answered from the installed release while the release list hangs; no wait is scheduled, and the check still starts', async () => {
+  const worker = await startWorker({ recordTimers: true });
+  await worker.dispatch('install', {});
+  await tellWorkerNoWait(worker, true);
+  worker.forgetChecks();
+  const checksBefore = worker.releaseRequests.length;
+  const release = worker.hangRelease();
+  const response = await navigate(worker);
+  expect(await response.text()).toBe(worker.signed.files['app/index.html']!);
+  expect(worker.timers).toEqual([]); // no 2.5 s wait was even scheduled
+  // The wait is gone, the CHECK is not: this load asked the site for the list, and the request is still out.
+  for (let i = 0; i < 50 && worker.releaseRequests.length === checksBefore; i += 1)
+    await new Promise(r => setTimeout(r, 4));
+  expect(worker.releaseRequests.length).toBeGreaterThan(checksBefore);
+  release();
+});
+
+test('D1 control: without the page’s word, a load whose check is due schedules its 2.5 s wait for a hung release list, and answers when it ends', async () => {
+  const worker = await startWorker({ recordTimers: true });
+  await worker.dispatch('install', {});
+  worker.forgetChecks();
+  const release = worker.hangRelease();
+  const answer = navigate(worker);
+  for (let i = 0; i < 50 && worker.timers.length === 0; i += 1) await new Promise(r => setTimeout(r, 4));
+  expect(worker.timers.map(timer => timer.milliseconds)).toEqual([2_500]);
+  worker.timers[0]!.fire();
+  expect(await (await answer).text()).toBe(worker.signed.files['app/index.html']!);
+  release();
+});
+
+test('D1 the word survives a check that installs a release, and turning it off restores the wait', async () => {
+  const worker = await startWorker();
+  await worker.dispatch('install', {});
+  await tellWorkerNoWait(worker, true);
+  await worker.dispatch('install', {}); // a full check, answered: it saves the record
+  expect((worker.state() as { noWait?: boolean }).noWait).toBe(true);
+  await tellWorkerNoWait(worker, false);
+  expect((worker.state() as { noWait?: boolean }).noWait).toBe(false);
 });

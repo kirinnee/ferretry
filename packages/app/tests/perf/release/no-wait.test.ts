@@ -1,0 +1,37 @@
+/**
+ * D1 of the bad-network plan, as a BUDGET: with the page's word that the link is slow, a page load does not wait for a
+ * release list that never answers. (The correctness of the same rule — the check still starts, nothing it trusts moves —
+ * is in `tests/unit/release/no-wait.test.ts` and `tests/unit/worker/service-worker.test.ts`.)
+ */
+import { expect, test } from 'bun:test';
+import { ReleaseKeeper, type ReleaseNetwork } from '../../../src/release/keeper.ts';
+
+const hung: ReleaseNetwork = { get: () => new Promise(() => undefined) };
+
+const keeperWith = (stored: unknown) =>
+  new ReleaseKeeper({
+    network: hung,
+    caches: { put: async () => undefined, get: async () => null, names: async () => [], remove: async () => undefined },
+    state: { load: async () => stored, save: async () => undefined },
+    compiledKey: 'unused',
+    allowUnsigned: false,
+    rewrites: [],
+    headers: [],
+  });
+
+const loadTime = async (stored: unknown): Promise<number> => {
+  const keeper = keeperWith(stored);
+  const began = performance.now();
+  const due = keeper.checkIsDue();
+  const check = keeper.update(); // starts, and hangs on the release list
+  await keeper.waitForCheck(due, check, ms => new Promise(done => setTimeout(done, ms)));
+  return performance.now() - began;
+};
+
+test('noWait: a load is not held by a hung release list (under 300 ms)', async () => {
+  expect(await loadTime({ noWait: true })).toBeLessThan(300);
+});
+
+test('control: without it a due check holds the load for its 2.5 s deadline', async () => {
+  expect(await loadTime(null)).toBeGreaterThan(2_300);
+});

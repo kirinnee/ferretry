@@ -98,6 +98,18 @@ export interface KeeperState {
    * only shorten or lengthen a wait, never change what is trusted.
    */
   readonly checkedAt: number | null;
+  /**
+   * When (ms since the epoch) the last check found the site UNREACHABLE. Same trust class as `checkedAt`: it only
+   * decides whether a page load waits, so a phone whose checks keep failing stops paying the wait on every open.
+   * Absent until a check has found the site unreachable.
+   */
+  readonly triedAt?: number | null;
+  /**
+   * Written by the page from the link mode (saver on): a page load never waits for the check, which still runs and
+   * finishes behind the load. Same trust class as `checkedAt`: it can only SHORTEN a wait, never change what is trusted.
+   * Absent until the page has said so.
+   */
+  readonly noWait?: boolean;
 }
 
 export interface ReleaseStateStore {
@@ -126,6 +138,12 @@ export const RELEASE_CHECK_DEADLINE_MS = 2_500;
  * every open. The check still runs on every load; it just is not waited for.
  */
 export const RELEASE_RECENT_CHECK_MS = 10 * 60_000;
+
+/** The same for a check the site did not answer (`triedAt`): shorter, since nothing was learned from it. */
+export const RELEASE_RECENT_TRY_MS = 2 * 60_000;
+
+/** How many release files are fetched at once (each still hash-checked; the install is all-or-nothing). */
+const FETCH_CONCURRENCY = 4;
 
 /**
  * Waits for a page load's check, but never longer than `milliseconds` — and never throws. The check keeps running
@@ -184,6 +202,8 @@ interface VerifiedState {
   readonly endorsements: readonly SignedRelease[];
   readonly lastOutcome: ReleaseOutcome | null;
   readonly checkedAt: number | null;
+  readonly triedAt: number | null;
+  readonly noWait: boolean;
 }
 
 const decoder = new TextDecoder();
@@ -205,6 +225,17 @@ const checkedAtOf = (stored: unknown): number | null => {
   const value = field(stored, 'checkedAt');
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 };
+
+const triedAtOf = (stored: unknown): number | null => {
+  const value = field(stored, 'triedAt');
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+};
+
+const noWaitOf = (stored: unknown): boolean => field(stored, 'noWait') === true;
+
+/** True when `stamp` is a past instant less than `within` ms old. A missing or future-dated stamp is not recent. */
+const recent = (stamp: number | null, now: number, within: number): boolean =>
+  stamp !== null && now - stamp >= 0 && now - stamp < within;
 
 const installedOrder = (release: VerifiedRelease | null): InstalledOrder | null =>
   release === null
@@ -288,18 +319,31 @@ export class ReleaseKeeper {
       endorsements,
       lastOutcome: outcome.success ? outcome.data : null,
       checkedAt: checkedAtOf(stored),
+      triedAt: triedAtOf(stored),
+      noWait: noWaitOf(stored),
     };
   }
 
   async #save(state: VerifiedState, changes: Partial<KeeperState>): Promise<void> {
-    await this.options.state.save({
+    const next: KeeperState = {
       active: state.active?.signed ?? null,
       previous: state.previous?.signed ?? null,
       endorsements: state.endorsements,
       lastOutcome: state.lastOutcome,
       checkedAt: state.checkedAt,
+      ...(state.triedAt === null ? {} : { triedAt: state.triedAt }),
+      // The page owns this field, and a check holds its state for a long time: read it fresh so a save never undoes it.
+      ...(noWaitOf(await this.options.state.load()) ? { noWait: true } : {}),
       ...changes,
-    });
+    };
+    // A `triedAt` that is cleared (a check the site answered) is left out of the record, not written as null.
+    const { triedAt, ...rest } = next;
+    await this.options.state.save(triedAt === null || triedAt === undefined ? rest : next);
+  }
+
+  /** The page's word that it is on a slow link (`KeeperState.noWait`). Touches nothing else in the record. */
+  async setNoWait(noWait: boolean): Promise<void> {
+    await this.#save(await this.#load(), { noWait });
   }
 
   /** The last update check's outcome, for a page that has just opened. */
@@ -313,9 +357,27 @@ export class ReleaseKeeper {
    * Read BEFORE the load's own check starts, which stamps it when the site answers.
    */
   async checkIsDue(): Promise<boolean> {
-    const checkedAt = checkedAtOf(await this.options.state.load());
-    const age = (this.options.now ?? Date.now)() - (checkedAt ?? Number.NEGATIVE_INFINITY);
-    return !(age >= 0 && age < RELEASE_RECENT_CHECK_MS);
+    const stored = await this.options.state.load();
+    if (noWaitOf(stored)) return false;
+    const now = this.#now();
+    return !(
+      recent(checkedAtOf(stored), now, RELEASE_RECENT_CHECK_MS) || recent(triedAtOf(stored), now, RELEASE_RECENT_TRY_MS)
+    );
+  }
+
+  /**
+   * What a page load does about its own check (`check`, already started): waits for it up to
+   * `RELEASE_CHECK_DEADLINE_MS` when a check is due, and not at all when none is (`checkIsDue`: a recent answer, a
+   * recent failure, or the page's `noWait`). The check is never cancelled or skipped here; only the wait is.
+   * `checkIsDue` is asked BEFORE the load's own check starts (the check stamps the time when the site answers), so the
+   * caller passes the question in rather than asking after.
+   */
+  async waitForCheck(
+    due: Promise<boolean>,
+    check: Promise<unknown>,
+    wait: (milliseconds: number) => Promise<void>,
+  ): Promise<void> {
+    if (await due.catch(() => true)) await settleWithin(check, RELEASE_CHECK_DEADLINE_MS, wait);
   }
 
   /** Fetches, verifies and installs the release the site serves now. */
@@ -333,7 +395,9 @@ export class ReleaseKeeper {
     if (outcome.status !== 'updated') {
       await this.#save(
         await this.#load(),
-        outcome.status === 'unreachable' ? { lastOutcome: outcome } : { lastOutcome: outcome, checkedAt: this.#now() },
+        outcome.status === 'unreachable'
+          ? { lastOutcome: outcome, triedAt: this.#now() }
+          : { lastOutcome: outcome, checkedAt: this.#now(), triedAt: null },
       );
     }
     return outcome;
@@ -385,6 +449,7 @@ export class ReleaseKeeper {
           : [...state.endorsements, candidate].slice(-ENDORSEMENT_LIMIT),
       lastOutcome: outcome,
       checkedAt: this.#now(),
+      triedAt: null,
     });
     this.#floor = Math.max(this.#floor, manifest.sequence);
     await this.#prune([cacheName, state.active?.cacheName]);
@@ -402,18 +467,35 @@ export class ReleaseKeeper {
     manifest: ReleaseManifest,
     active: VerifiedRelease | null,
   ): Promise<Map<string, Uint8Array> | 'unreachable' | 'hash-mismatch'> {
-    const files = new Map<string, Uint8Array>();
-    for (const path of Object.keys(manifest.files)) {
-      if (isDeferredReleaseFile(path)) continue;
-      const reusable = active !== null && active.manifest.files[path] === manifest.files[path];
-      const cached = reusable ? await this.options.caches.get(active.cacheName, path) : null;
-      const intact = cached !== null && (await verifyReleaseFile(manifest, path, cached)) ? cached : null;
-      const bytes = intact ?? (await this.options.network.get(path));
-      if (bytes === null) return 'unreachable';
-      if (!(await verifyReleaseFile(manifest, path, bytes))) return 'hash-mismatch';
-      files.set(path, bytes);
-    }
-    return files;
+    const paths = Object.keys(manifest.files).filter(path => !isDeferredReleaseFile(path));
+    const results: (Uint8Array | 'unreachable' | 'hash-mismatch' | undefined)[] = Array.from(paths, () => undefined);
+    let next = 0;
+    let failed = false;
+    const lane = async (): Promise<void> => {
+      while (!failed && next < paths.length) {
+        const index = next++;
+        const result = await this.#fetchOne(manifest, active, paths[index] as string);
+        results[index] = result;
+        if (typeof result === 'string') failed = true;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(FETCH_CONCURRENCY, paths.length) }, lane));
+    const refused = results.find(result => typeof result === 'string');
+    if (refused !== undefined) return refused as 'unreachable' | 'hash-mismatch';
+    return new Map(paths.map((path, index) => [path, results[index] as Uint8Array]));
+  }
+
+  async #fetchOne(
+    manifest: ReleaseManifest,
+    active: VerifiedRelease | null,
+    path: string,
+  ): Promise<Uint8Array | 'unreachable' | 'hash-mismatch'> {
+    const reusable = active !== null && active.manifest.files[path] === manifest.files[path];
+    const cached = reusable ? await this.options.caches.get(active.cacheName, path) : null;
+    const intact = cached !== null && (await verifyReleaseFile(manifest, path, cached)) ? cached : null;
+    const bytes = intact ?? (await this.options.network.get(path));
+    if (bytes === null) return 'unreachable';
+    return (await verifyReleaseFile(manifest, path, bytes)) ? bytes : 'hash-mismatch';
   }
 
   async #prune(keep: readonly (string | undefined)[]): Promise<void> {
@@ -498,6 +580,7 @@ export class ReleaseKeeper {
 export type ReleaseRequestMessage =
   | { readonly type: 'fy-release-status' }
   | { readonly type: 'fy-release-check' }
+  | { readonly type: 'fy-release-no-wait'; readonly on: boolean }
   | { readonly type: 'fy-release-audit-worker'; readonly scriptUrl: string };
 
 /** Worker → page, as a reply or as a broadcast after a check nobody asked for. */
@@ -507,8 +590,13 @@ export type ReleaseReplyMessage =
 
 export const parseReleaseRequest = (data: unknown): ReleaseRequestMessage | null => {
   if (typeof data !== 'object' || data === null) return null;
-  const { type, scriptUrl } = data as { readonly type?: unknown; readonly scriptUrl?: unknown };
+  const { type, scriptUrl, on } = data as {
+    readonly type?: unknown;
+    readonly scriptUrl?: unknown;
+    readonly on?: unknown;
+  };
   if (type === 'fy-release-status' || type === 'fy-release-check') return { type };
+  if (type === 'fy-release-no-wait' && typeof on === 'boolean') return { type, on };
   if (type === 'fy-release-audit-worker' && typeof scriptUrl === 'string') return { type, scriptUrl };
   return null;
 };
@@ -525,6 +613,10 @@ export const answerReleaseRequest = async (
 ): Promise<ReleaseReplyMessage> => {
   if (request.type === 'fy-release-status') return { type: 'fy-release-outcome', outcome: await keeper.lastOutcome() };
   if (request.type === 'fy-release-check') return { type: 'fy-release-outcome', outcome: await keeper.update() };
+  if (request.type === 'fy-release-no-wait') {
+    await keeper.setNoWait(request.on);
+    return { type: 'fy-release-outcome', outcome: await keeper.lastOutcome() };
+  }
   const url = URL.parse(request.scriptUrl);
   if (url === null || url.origin !== origin) return { type: 'fy-release-worker-audit', signed: false };
   const path = url.pathname.slice(1);
