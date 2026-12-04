@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { type AgendaItem, type AgendaSnapshot, MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract';
 import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
 import { publishLinkMode } from '@ferretry/plugin-connections/contract';
+import { useState } from 'react';
+import { AnswerReceipts } from '../../../../app/lib/answer-receipts.ts';
 import app from '../../../../app/index.ts';
 import type { SessionAgendaSummary } from '../../../../contract/wire.ts';
 import { AgendaInboxPage } from '../../../../app/features/agenda/agenda-inbox-page.tsx';
@@ -115,7 +117,9 @@ function Probe({
   readonly timers: DeferredTimers;
   readonly onInbox: (inbox: AgendaInbox) => void;
 }) {
-  onInbox(useAgendaInboxModel(client, machines, timers));
+  // Its own receipts: the shared `answerReceipts` would carry an answer scheduled here into every later file of the process.
+  const [receipts] = useState(() => new AnswerReceipts());
+  onInbox(useAgendaInboxModel(client, machines, timers, undefined, receipts));
   return null;
 }
 
