@@ -134,24 +134,41 @@ const offlineOpens = async (phone: Phone, out: Record<string, Mutable>): Promise
         `the page painted nothing in 20 s (said: "${await screenText(page)}")`,
       );
     }
-    const readable = await page
-      // Offline the app shows its saved copy: those rows carry `data-agenda-offline-item`, never `data-agenda-row`.
-      // Only this step accepts one; every other step counts live `[data-agenda-row]` rows only.
+    // Offline the app shows its saved copy: those rows carry `data-agenda-offline-item`, never `data-agenda-row`.
+    // Only this step accepts one; every other step counts live `[data-agenda-row]` rows only. Either way the row must be
+    // VISIBLE (it has a box and is not hidden) and carry non-empty text, and the step records WHICH marker matched.
+    const marker = await page
       .waitForFunction(
-        () =>
-          document.querySelector('[data-agenda-row]') !== null ||
-          document.querySelector('[data-agenda-offline-item]') !== null,
+        () => {
+          const shown = (selector: string): boolean =>
+            [...document.querySelectorAll<HTMLElement>(selector)].some(element => {
+              const box = element.getBoundingClientRect();
+              const style = getComputedStyle(element);
+              return (
+                box.width > 0 &&
+                box.height > 0 &&
+                style.visibility !== 'hidden' &&
+                style.display !== 'none' &&
+                (element.innerText ?? '').trim().length > 0
+              );
+            });
+          if (shown('[data-agenda-row]')) return 'live row [data-agenda-row]';
+          if (shown('[data-agenda-offline-item]')) return 'saved copy [data-agenda-offline-item]';
+          return null;
+        },
         null,
         { timeout: 15_000, polling: 100 },
       )
-      .then(() => true)
-      .catch(() => false);
-    if (readable) cell(out, 'openOffline', 'ms').values.push(performance.now() - started);
-    else
+      .then(handle => handle.jsonValue() as Promise<string | null>)
+      .catch(() => null);
+    if (marker !== null) {
+      cell(out, 'openOffline', 'ms').values.push(performance.now() - started);
+      cell(out, 'openOfflineMarker', 'text').values.push(marker);
+    } else
       cell(out, 'openOffline', 'ms').failures.push(
         `no agenda to read offline (${shell ? 'the shell opened' : 'nothing opened'}; page said: "${await screenText(page, 100)}")`,
       );
-    options.log(`offline run ${run}: shell ${shell}, readable ${readable}`);
+    options.log(`offline run ${run}: shell ${shell}, readable ${marker ?? false}`);
     world.endBlackout();
     await page.close();
   }

@@ -19,7 +19,7 @@
 import { afterAll, beforeAll, describe, setDefaultTimeout, test } from 'bun:test';
 import { appendFileSync } from 'node:fs';
 import { loadavg as load } from 'node:os';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CLEAN, PROFILE_A, PROFILE_B } from '../../../../../scripts/test/shaper/index.ts';
@@ -51,7 +51,13 @@ describe.skipIf(!enabled)('the bad-network rig', () => {
     await mkdir(outDirectory, { recursive: true });
     // Before the shared Chromium is launched: the browser itself reaches nothing outside this machine (see `chromium.ts`).
     process.env.FY_BROWSER_LOOPBACK_ONLY = '1';
-    world = await startWorld({ seed: 20261203 });
+    try {
+      world = await startWorld({ seed: 20261203 });
+    } catch (error) {
+      // Nothing was measured: a temp folder this run made (no `FY_BAD_NETWORK_OUT`) holds nothing worth keeping.
+      if (process.env.FY_BAD_NETWORK_OUT === undefined) await rm(outDirectory, { recursive: true, force: true });
+      throw error;
+    }
     log(`world up: ${world.boardItems} big board items; results go to ${outDirectory}`);
   }, 600_000);
 

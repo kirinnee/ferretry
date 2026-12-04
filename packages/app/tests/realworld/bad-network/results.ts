@@ -45,6 +45,12 @@ const reasons = (failures: readonly string[]): string => {
   return [...counts].map(([reason, n]) => (n > 1 ? `${reason} ×${n}` : reason)).join('; ');
 };
 
+/** A value inside a Markdown table cell: a `|` would end the cell, so it is escaped; a line break would end the row. */
+export const escapeCell = (text: string): string => text.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+
+/** How many cells a rendered table row has (unescaped `|` split them). */
+export const cellCount = (row: string): number => row.split(/(?<!\\)\|/).length - 2;
+
 /** A cell as a table entry: "median / worst (n runs)", "failed (reason)", or both. */
 export const formatCell = (cell: Cell | undefined): string => {
   if (cell === undefined) return 'not run';
@@ -72,7 +78,8 @@ export const METRICS: readonly (readonly [key: string, label: string])[] = [
   ['openCurrent', '1a Cold open to a readable agenda (worker installed, release current)'],
   ['openDue', '1b First open after 10 min (the release check is due)'],
   ['offlineShell', '1c Offline: the app shell paints'],
-  ['openOffline', '1d Offline: an agenda is readable'],
+  ['openOffline', '1d Offline: an agenda is readable (a visible row with text)'],
+  ['openOfflineMarker', '1d′ … which marker matched (runs made before it was recorded have none)'],
   ['bytesSiteDown', '2a Bytes per cold open DELIVERED (written to the far side): site → phone'],
   ['bytesSiteUp', '2b … delivered: phone → site'],
   ['bytesDaemonDown', '2c … delivered: daemon → phone'],
@@ -86,10 +93,10 @@ export const METRICS: readonly (readonly [key: string, label: string])[] = [
   ['offeredDaemonUp', '2h … offered: phone → daemon'],
   [
     'boardReads',
-    '2i Board reads per cold open (daemon sessions that received 500 KB or more, counted a fixed time after the agenda showed)',
+    '2i Daemon sessions that received 500 KB or more per cold open, counted a fixed time after the agenda showed (sessions, not routes: a read count is not inferred)',
   ],
   ['boardSessions', '2j … every daemon session that received 50 KB or more, in KB'],
-  ['boardReadsLong', '2i′ Board reads, counted 60 s after the agenda showed (A, re-run)'],
+  ['boardReadsLong', '2i′ Daemon sessions of 500 KB or more, counted 60 s after the agenda showed (A, re-run)'],
   ['boardSessionsLong', '2j′ … every daemon session that received 50 KB or more, in KB (A, re-run)'],
   ['answerBeforeApplied', '3a Blackout 30 s before the answer lands: times the daemon applied it'],
   ['answerBeforeSettle', '3b … restore → the daemon holds the answer, with nobody touching the phone'],
@@ -113,7 +120,7 @@ export const METRICS: readonly (readonly [key: string, label: string])[] = [
 const renderProfile = (before: ProfileResults | undefined, after?: ProfileResults): string => {
   const rows = METRICS.filter(([key]) => before?.[key] !== undefined || after?.[key] !== undefined).map(
     ([key, label]) =>
-      `| ${label} | ${formatCell(before?.[key])} | ${after === undefined ? 'PR 11' : formatCell(after[key])} |`,
+      `| ${escapeCell(label)} | ${escapeCell(formatCell(before?.[key]))} | ${escapeCell(after === undefined ? 'PR 11' : formatCell(after[key]))} |`,
   );
   return ['| Measurement (M) | BEFORE (base) | AFTER |', '| --- | --- | --- |', ...rows].join('\n');
 };
