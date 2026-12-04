@@ -23,3 +23,33 @@ export const REQUEST_ID_REUSED = 'request_id_reused';
  */
 export const RequestCallSchema = z.strictObject({ id: RequestIdSchema, by: z.string().min(1).max(256) });
 export type RequestCall = z.infer<typeof RequestCallSchema>;
+
+/** The part of an authenticated credential that names WHO it is: what `AuthenticatedCredential` says, and no secret. */
+export type RequestCredential =
+  | { readonly tokenClass: 'admin' | 'warden' }
+  | { readonly tokenClass: 'connector'; readonly grant: string }
+  | { readonly tokenClass: 'ferret'; readonly ferret: string }
+  | { readonly tokenClass: 'device'; readonly principal: { readonly holder: unknown } };
+
+/**
+ * WHO sent a request, decided from the credential the connection proved and from nothing a client can move. A paired
+ * device is its holder, a connector is its grant, a ferret is the ferret its own token names, and the host's own admin
+ * token is ONE identity — the `x-ferretry-client` and session headers that tell `fy` from the app (or name a ferret
+ * behind the admin token) are attribution, not identity, so changing them never changes who an id belongs to.
+ * Every route that fingerprints a request by its caller (an answer, Send now, a machine answer) uses this one name.
+ */
+export function requestPrincipal(credential: RequestCredential | undefined): string {
+  switch (credential?.tokenClass) {
+    case undefined:
+    case 'admin':
+      return 'host';
+    case 'warden':
+      return 'warden';
+    case 'device':
+      return `device:${String(credential.principal.holder)}`;
+    case 'connector':
+      return `connector:${credential.grant}`;
+    case 'ferret':
+      return `ferret:${credential.ferret}`;
+  }
+}

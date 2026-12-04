@@ -188,9 +188,7 @@ test('R-0305 machine POST forwards all four verbs with id, note and snooze time'
     // The id rides only on the verbs that answer or close an ask: Asks applies those once per id.
     // The caller rides with the id: this one is the owner at the host.
     const once =
-      action.action === 'resolve' || action.action === 'dismiss'
-        ? { request: { id: 'req-1', by: expect.stringMatching(/\/host$/u) } }
-        : {};
+      action.action === 'resolve' || action.action === 'dismiss' ? { request: { id: 'req-1', by: 'host' } } : {};
     expect(applied.at(-1)).toEqual({ ...verb, ref: { ferret: board, id }, ...once } as never);
   }
   for (const body of [
@@ -248,6 +246,26 @@ test('machine POST carries WHO sent the id: a paired device is not the host', as
   expect(by).toHaveLength(3);
   expect(new Set(by).size).toBe(3);
   expect(by[1]).toMatch(/phone$/u);
+});
+
+test('machine POST names the host ONE identity whichever client header the host credential carried', async () => {
+  const applied: AskOwnerAction[] = [];
+  const handlers = routes({
+    snapshots: async () => [snapshot(board)],
+    ownerAction: async action => {
+      applied.push(action);
+      return snapshot(board);
+    },
+  });
+  // The same host credential, as `fy` (admin-cli) and as the app (admin-ui): the client header only attributes.
+  await call(handlers['POST /v1/machine/agenda'], { action: 'dismiss', id: 'A1' }, ownerStanding('cli'));
+  await call(handlers['POST /v1/machine/agenda'], { action: 'dismiss', id: 'A1' }, ownerStanding('ui'));
+  await call(handlers['POST /v1/machine/agenda'], { action: 'dismiss', id: 'A1' }, deviceStanding('phone'));
+  await call(handlers['POST /v1/machine/agenda'], { action: 'dismiss', id: 'A1' }, deviceStanding('tablet'));
+  const by = applied.map(action => ('request' in action ? action.request?.by : undefined));
+  expect(by).toHaveLength(4);
+  expect(by[0]).toBe(by[1]);
+  expect(new Set(by).size).toBe(3);
 });
 
 test('machine POST answers a replay with the board and replayed: true', async () => {

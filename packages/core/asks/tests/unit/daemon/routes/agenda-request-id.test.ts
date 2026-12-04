@@ -4,6 +4,7 @@
  * wins" — lifts the moment the ferret replies, so a late resend of the same answer used to be applied a second time.
  */
 import { describe, it } from 'bun:test';
+import { ownerStanding } from '@ferretry/core-gate/contract/testing';
 import should from 'should';
 import type { AgendaRepliesSubsystem } from '../../../../daemon/lib/agenda/index.ts';
 import { RequestIdReusedError } from '../../../../daemon/lib/agenda/request-receipts.ts';
@@ -141,6 +142,40 @@ describe('a human answer is applied once per request id', () => {
     should(await item()).deepEqual(kept);
   });
 
+  it('should replay, not refuse, the same host credential and request when only the client header changed', async () => {
+    // Arrange — the host answered through `fy` (admin-cli); the retry reaches the daemon as the app (admin-ui)
+    const { send, item } = await world();
+    const first = await send(choose('main'), ownerStanding('cli'), 'answer-1');
+    const kept = await item();
+
+    // Act
+    const resent = await send(choose('main'), ownerStanding('ui'), 'answer-1');
+
+    // Assert
+    should(first.status).equal(200);
+    should(resent.status).equal(200);
+    should(jsonBody(resent).replayed).equal(true);
+    should(await item()).deepEqual(kept);
+  });
+
+  it('should refuse an id a second paired device presents after the first device used it', async () => {
+    // Arrange
+    const { send, item } = await world();
+    await send(choose('main'), device('phone'), 'answer-1');
+    const kept = await item();
+
+    // Act
+    const other = await send(choose('main'), device('tablet'), 'answer-1');
+    const same = await send(choose('main'), device('phone'), 'answer-1');
+
+    // Assert
+    should(other.status).equal(409);
+    should(jsonBody(other)).have.property('code', 'request_id_reused');
+    should(same.status).equal(200);
+    should(jsonBody(same).replayed).equal(true);
+    should(await item()).deepEqual(kept);
+  });
+
   it('should apply the same request arriving twice at once ONCE, and answer both', async () => {
     // Arrange
     const { send, item } = await world();
@@ -222,7 +257,7 @@ describe('a human answer is applied once per request id', () => {
 
     // Act
     const first = await call(human, 'send-1');
-    const resent = await call(human, 'send-1');
+    const resent = await call(ownerStanding('ui'), 'send-1');
     const other = await call(device('phone'), 'send-1');
 
     // Assert

@@ -8,6 +8,7 @@ import {
   REQUEST_ID_REUSED,
   type RequestCall,
   RequestIdSchema,
+  requestPrincipal,
 } from '@ferretry/core-asks/contract';
 import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
@@ -106,8 +107,8 @@ function requestIdOf(call: CallContext): RequestCall {
     );
   const id = RequestIdSchema.safeParse(given);
   if (!id.success) throw new ApiError(400, `${REQUEST_ID_HEADER} is not a usable request id`, 'invalid_request');
-  // WHO sent it is decided from the connection (the credential), never from a header: a device by its holder, else the host.
-  return { id: id.data, by: `${call.actor ?? ''}/${callerDevice(call) ?? 'host'}` };
+  // WHO sent it is decided from the credential the connection proved, never from a header (requestPrincipal).
+  return { id: id.data, by: requestPrincipal(call.credential) };
 }
 
 function machineFailure(error: unknown): never {

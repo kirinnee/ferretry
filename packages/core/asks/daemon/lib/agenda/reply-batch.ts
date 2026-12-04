@@ -234,6 +234,12 @@ function dropPendingReplies(outbox: AgendaOutbox, keys: readonly ReplyKey[]): Ag
   return { ...outbox, pending: outbox.pending.filter(each => !keys.includes(each.id)) };
 }
 
+/** The outbox without the owner's closings held for a ferret that can no longer be answered (the SAME outbox when none). */
+function withoutClosings(outbox: AgendaOutbox): AgendaOutbox {
+  const closings = outbox.pending.filter(each => isClosingKey(each.id)).map(each => each.id);
+  return closings.length === 0 ? outbox : dropPendingReplies(outbox, closings);
+}
+
 /** Records a batch as delivered: its items are never queued again. */
 export function finishAgendaBatch(outbox: AgendaOutbox, batch: SendingBatch): AgendaOutbox {
   const delivered = [...outbox.delivered.filter(id => !batch.ids.includes(id)), ...batch.ids];
@@ -429,44 +435,42 @@ export class AgendaReplyBatcher implements AgendaReplyQueue, AgendaRepliesSubsys
   }
 
   async sendNow(sessionId: string, request?: RequestStamp): Promise<'replayed' | undefined> {
-    // A resend of a request already taken touches nothing: not the timer, not the batch, not what was queued since.
-    if (
-      request !== undefined &&
-      sendTaken((await this.outboxes.read(sessionId)) ?? emptyAgendaOutbox(sessionId), request, this.clock.now())
-    )
-      return 'replayed';
-    this.timers.cancel(sessionId);
-    await this.closeForStoppedFerret(sessionId);
-    // "Send now" skips the wait, never the composer: a draft (or a screen that cannot be read) holds the answers,
-    // still queued and in order, and the recheck delivers them once the composer is empty.
+    // What the outside world says is read BEFORE the lock (a lifecycle and a composer are other subsystems' answers); the
+    // outbox itself is read, checked and changed ONCE, under the lock, so a twin of this request cannot slip between the
+    // receipt check and the changes it guards.
+    const stopped = await this.ferretIsStopped(sessionId);
     const composer = await this.ports.composer.state(sessionId).catch(() => 'unreadable' as const);
-    if (composer !== 'empty') {
+    const outcome = await this.locked(sessionId, async outbox => {
+      const now = this.clock.now();
+      // A resend of a request already taken touches nothing: not the timer, not the hold, not what was queued since,
+      // and not the closings a stopped ferret's lifecycle would drop (the winner already did).
+      if (request !== undefined && sendTaken(outbox, request, now)) return { replayed: true as const };
+      const closed = stopped ? withoutClosings(outbox) : outbox;
+      // "Send now" skips the wait, never the composer: a draft (or a screen that cannot be read) holds the answers,
+      // still queued and in order, and the recheck delivers them once the composer is empty.
+      if (composer !== 'empty') {
+        const held = withSend(closed, request, now);
+        if (held !== outbox) await this.outboxes.write(held);
+        return { replayed: false as const, held: true as const };
+      }
+      const begun = beginAgendaBatch(closed, now);
+      if (begun === undefined && request === undefined) {
+        if (closed !== outbox) await this.outboxes.write(closed);
+        return { replayed: false as const, held: false as const };
+      }
+      await this.outboxes.write(withSend(begun?.outbox ?? closed, request, now));
+      return { replayed: false as const, held: false as const, batch: begun?.batch };
+    });
+    if (outcome.replayed) return 'replayed';
+    // Only the request that won touches the timer and the hold.
+    this.timers.cancel(sessionId);
+    if (outcome.held) {
       this.#heldForComposer.add(sessionId);
-      const taken = request === undefined ? undefined : await this.take(sessionId, request);
-      if (taken === 'replayed') return await this.replayed(sessionId);
       this.recheck(sessionId);
       return undefined;
     }
     this.#heldForComposer.delete(sessionId);
-    const batch = await this.begin(sessionId, request);
-    if (batch === 'replayed') return await this.replayed(sessionId);
-    if (batch !== undefined) void this.deliver(sessionId, batch);
-  }
-
-  /** A twin of this request took it while this one waited: the settle window this call cancelled is armed again. */
-  private async replayed(sessionId: string): Promise<'replayed'> {
-    this.schedule(sessionId, this.dueAt((await this.outboxes.read(sessionId)) ?? emptyAgendaOutbox(sessionId)));
-    return 'replayed';
-  }
-
-  /** Records a Send now that transitioned nothing (the composer holds it), unless a twin already took it. */
-  private async take(sessionId: string, request: RequestStamp): Promise<'replayed' | undefined> {
-    return await this.locked(sessionId, async outbox => {
-      const now = this.clock.now();
-      if (sendTaken(outbox, request, now)) return 'replayed' as const;
-      await this.outboxes.write(withSend(outbox, request, now));
-      return undefined;
-    });
+    if ('batch' in outcome && outcome.batch !== undefined) void this.deliver(sessionId, outcome.batch);
   }
 
   /**
@@ -586,12 +590,17 @@ export class AgendaReplyBatcher implements AgendaReplyQueue, AgendaRepliesSubsys
    * read closes nothing.
    */
   private async closeForStoppedFerret(sessionId: string): Promise<void> {
-    const state = await this.ports.lifecycle?.state(sessionId).catch((): AgendaFerretLifecycle => 'unknown');
-    if (state !== 'stopped' && state !== 'gone') return;
+    if (!(await this.ferretIsStopped(sessionId))) return;
     await this.locked(sessionId, async outbox => {
-      const closings = outbox.pending.filter(each => isClosingKey(each.id)).map(each => each.id);
-      if (closings.length > 0) await this.outboxes.write(dropPendingReplies(outbox, closings));
+      const closed = withoutClosings(outbox);
+      if (closed !== outbox) await this.outboxes.write(closed);
     });
+  }
+
+  /** Whether Ferrets' typed lifecycle says this ferret is stopped or gone; unknown or unreadable says no. */
+  private async ferretIsStopped(sessionId: string): Promise<boolean> {
+    const state = await this.ports.lifecycle?.state(sessionId).catch((): AgendaFerretLifecycle => 'unknown');
+    return state === 'stopped' || state === 'gone';
   }
 
   /**

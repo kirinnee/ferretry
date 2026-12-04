@@ -33,6 +33,7 @@ import {
   REQUEST_ID_HEADER,
   REQUEST_ID_REUSED,
   RequestIdSchema,
+  requestPrincipal,
 } from '../../../contract/request-id.ts';
 import { RequestIdReusedError, type RequestStamp, requestKey } from '../agenda/request-receipts.ts';
 import { parseBody } from './body.ts';
@@ -425,8 +426,9 @@ function requestStamp(context: Call, sessionId: string, body: unknown): RequestS
     );
   const id = RequestIdSchema.safeParse(given);
   if (!id.success) throw new ApiError(400, `${REQUEST_ID_HEADER} is not a usable request id`, 'invalid_request');
-  // The caller is part of the key, so an id another caller used is refused, never replayed to this one.
-  const key = requestKey([sessionId, context.actor ?? '', deviceOf(context), body]);
+  // The caller is part of the key, so an id another caller used is refused, never replayed to this one. It is the
+  // credential's principal, not the attributed actor: a header that tells `fy` from the app must not move it.
+  const key = requestKey([sessionId, requestPrincipal(context.credential), body]);
   if (key === undefined) throw new ApiError(400, 'the request has no usable spelling', 'invalid_request');
   return { id: id.data, key };
 }

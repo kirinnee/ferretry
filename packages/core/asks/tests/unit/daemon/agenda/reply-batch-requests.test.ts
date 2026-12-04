@@ -7,6 +7,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   type AgendaComposerState,
+  type AgendaFerretLifecycle,
   type AgendaOutbox,
   type AgendaOutboxRepository,
   AgendaReplyBatcher,
@@ -31,15 +32,20 @@ class MemoryOutboxes implements AgendaOutboxRepository {
 
 class HeldTimers implements AgendaReplyTimers {
   readonly tasks = new Map<string, { delayMs: number }>();
+  cancels = 0;
   schedule(key: string, delayMs: number): void {
     this.tasks.set(key, { delayMs });
   }
   cancel(key: string): void {
+    this.cancels += 1;
     this.tasks.delete(key);
   }
 }
 
-function world(composer: { state: AgendaComposerState } = { state: 'empty' }) {
+function world(
+  composer: { state: AgendaComposerState } = { state: 'empty' },
+  lifecycle?: { state: () => Promise<AgendaFerretLifecycle> },
+) {
   const outboxes = new MemoryOutboxes();
   const timers = new HeldTimers();
   const sent: string[] = [];
@@ -61,6 +67,7 @@ function world(composer: { state: AgendaComposerState } = { state: 'empty' }) {
   };
   const batcher = new AgendaReplyBatcher(outboxes, messenger, timers, serial, { now: () => AT }, undefined, undefined, {
     composer: { state: async () => composer.state },
+    ...(lifecycle === undefined ? {} : { lifecycle }),
     receipts: { receipt: async () => ({ state: 'pending' }) },
     undelivered: { undelivered: async () => undefined },
   });
@@ -205,5 +212,44 @@ describe('Send now with a request id, arriving twice at once', () => {
     should(both.filter(each => each === 'replayed')).have.length(1);
     should(sent).be.empty();
     should(outboxes.files.get(SESSION)?.sends).have.length(1);
+  });
+});
+
+describe('Send now with a request id, for a stopped ferret, arriving twice at once', () => {
+  it('should leave a closing queued after the winner committed alone, and let the loser touch nothing', async () => {
+    // Arrange — the ferret is stopped; closing A1 is held; the SECOND twin's lifecycle read is slow
+    let reads = 0;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    const { batcher, outboxes, timers, sent } = world(
+      { state: 'empty' },
+      {
+        state: async () => {
+          reads += 1;
+          if (reads === 2) await gate;
+          return 'stopped';
+        },
+      },
+    );
+    await batcher.add(SESSION, 'A1', '[answer to ^A1] one');
+    const cancelsBefore = timers.cancels;
+
+    // Act — twin 1 commits; a new closing is queued; only then does twin 2 get its lifecycle answer
+    const first = batcher.sendNow(SESSION, stamp('send-9'));
+    const second = batcher.sendNow(SESSION, stamp('send-9'));
+    const winner = await first;
+    await batcher.add(SESSION, 'A2', '[answer to ^A2] two');
+    const writesAfterWinner = JSON.stringify(outboxes.files.get(SESSION));
+    release();
+    const loser = await second;
+    await settled();
+
+    // Assert — one queue change: the loser reported a replay, removed nothing, cancelled no timer, wrote nothing
+    should(winner).be.undefined();
+    should(loser).equal('replayed');
+    should(outboxes.files.get(SESSION)?.pending.map(each => each.id)).deepEqual(['A2']);
+    should(JSON.stringify(outboxes.files.get(SESSION))).equal(writesAfterWinner);
+    should(timers.cancels - cancelsBefore).equal(1);
+    should(sent).be.empty();
   });
 });
