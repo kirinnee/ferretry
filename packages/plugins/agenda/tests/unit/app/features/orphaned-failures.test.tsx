@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import type { AgendaItem, AgendaSnapshot } from '@ferretry/core-asks/contract';
 import { AgendaInboxPage } from '../../../../app/features/agenda/agenda-inbox-page.tsx';
 import { type AgendaInboxMachine, useAgendaInboxModel } from '../../../../app/hooks/use-agenda-inbox.ts';
+import { MemoryAgendaOutboxBackend } from '../../../../app/features/outbox/agenda-outbox.ts';
 import { DaemonAgendaClient } from '../../../../app/lib/agenda-client.ts';
 import { inboxCardKey } from '../../../../app/lib/agenda-inbox.ts';
 import { daemonConnection, daemonSessionScope } from '../../../../app/shell.ts';
@@ -199,7 +200,8 @@ describe('an answer given with no signal, on the real model and client (the outb
         return await fetcher(input, init);
       }),
       undefined,
-      { random: () => 0.5, setTimer: () => 1, clearTimer: () => undefined },
+      // A device that keeps the answer (IndexedDB stands in as memory): the card says "Queued", not "not saved on this device".
+      { backend: new MemoryAgendaOutboxBackend(), random: () => 0.5, setTimer: () => 1, clearTimer: () => undefined },
     );
     const fake = fakeInbox();
     function Scene() {
