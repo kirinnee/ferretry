@@ -239,6 +239,12 @@ export const StreamSnapshotSchema = z.strictObject({
   turn: z.number().int().nonnegative(),
   words: WordsFragmentSchema.optional(),
   last: TurnOutcomeSchema.optional(),
+  /**
+   * How many uplink units (40 ms each, muted zeros included) the machine has received AND looked at while NO turn was open.
+   * It does not move while a turn is open (that turn's outcome in `last` is the acknowledgment), so a device that is about to
+   * leave can tell its last audio has been seen: nothing in flight, none waiting unseen in the machine's buffer.
+   */
+  scanned: z.number().int().nonnegative().optional(),
   /** Only a stream that asked for the reply voice: where it is. */
   reply: ReplyStateSchema.optional(),
   /** Only a stream that asked for the reply voice: what this unit's audio slot holds, when it holds any of a line. */

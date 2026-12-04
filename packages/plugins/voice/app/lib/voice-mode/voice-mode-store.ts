@@ -36,9 +36,22 @@ export interface VoiceModeState {
    * says the same one, so the machine's entry message is not sent again. Empty while off.
    */
   readonly session: string;
+  /**
+   * Whether the PERSON pressed Mute. It lives here, not in either panel, so a handoff between engines (the machine's panel
+   * to the phone's, in either direction) keeps it: the engine that takes over honours it before it opens a microphone.
+   */
+  readonly muted: boolean;
 }
 
-const OFF: VoiceModeState = { active: false, engine: 'machine', machine: '', banner: null, notice: null, session: '' };
+const OFF: VoiceModeState = {
+  active: false,
+  engine: 'machine',
+  machine: '',
+  banner: null,
+  notice: null,
+  session: '',
+  muted: false,
+};
 
 /** A fresh session name: URL-safe and inside the stream's limit for one. */
 const newVoiceSession = (): string => `vm-${globalThis.crypto.randomUUID()}`;
@@ -49,6 +62,8 @@ export interface VoiceModeStore {
   start(ferretId: string, machine: string, onPhone?: string, player?: ReplyPlayer): void;
   /** The machine's loop was lost: the same panel carries on, on the phone, and `why` is said in it. */
   fallBack(ferretId: string, why: string): void;
+  /** The person's Mute / Unmute. Kept across a handoff between engines; a new voice mode starts unmuted. */
+  setMuted(ferretId: string, muted: boolean): void;
   /** Ends voice mode for the ferret. `notice` is shown above the composer until it is dismissed. */
   end(ferretId: string, notice?: string): void;
   dismiss(ferretId: string): void;
@@ -80,12 +95,18 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
         banner: onPhone ?? null,
         notice: null,
         session: mint(),
+        muted: false,
         ...(player === undefined ? {} : { player }),
       }),
     fallBack: (ferretId, why) => {
       const current = states.get(ferretId);
       if (current === undefined || !current.active || current.engine === 'phone') return;
       set(ferretId, { ...current, engine: 'phone', banner: why });
+    },
+    setMuted: (ferretId, muted) => {
+      const current = states.get(ferretId);
+      if (current === undefined || !current.active || current.muted === muted) return;
+      set(ferretId, { ...current, muted });
     },
     end: (ferretId, notice) => {
       const current = states.get(ferretId);
@@ -95,7 +116,15 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
         ferretId,
         notice === undefined
           ? OFF
-          : { active: false, engine: 'machine', machine: current?.machine ?? '', banner: null, notice, session: '' },
+          : {
+              active: false,
+              engine: 'machine',
+              machine: current?.machine ?? '',
+              banner: null,
+              notice,
+              session: '',
+              muted: false,
+            },
       );
     },
     dismiss: ferretId => {

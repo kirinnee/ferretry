@@ -313,7 +313,9 @@ describe('the panel on the phone’s own engine', () => {
 
   test('Mute stops the take; while a reply is read aloud nothing is heard; both give the microphone back after', async () => {
     const p = phone();
-    mounted = await mount(phoneTree(p));
+    const store = createVoiceModeStore();
+    store.start('ferret-1', 'desk', keptOnPhoneBanner);
+    mounted = await mount(phoneTree(p, store));
     await until(() => p.provider.created === 1, 'the first take');
     await interact(() => p.provider.begin());
     await interact(() => (q('[data-voice-mode-mute]') as HTMLButtonElement).click());

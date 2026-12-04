@@ -11,6 +11,7 @@ describe('which ferrets are in voice mode', () => {
       banner: null,
       notice: null,
       session: '',
+      muted: false,
     });
     store.start('f1', 'desk');
     expect(store.get('f1')).toEqual({
@@ -20,6 +21,7 @@ describe('which ferrets are in voice mode', () => {
       banner: null,
       notice: null,
       session: expect.stringMatching(/^vm-[0-9a-f-]{36}$/u),
+      muted: false,
     });
     expect(store.get('f2').active).toBe(false);
   });
@@ -35,6 +37,7 @@ describe('which ferrets are in voice mode', () => {
       banner: null,
       notice: 'Lost desk.',
       session: '',
+      muted: false,
     });
     store.dismiss('f1');
     expect(store.get('f1').notice).toBeNull();
@@ -125,6 +128,7 @@ describe('the phone engine, the fallback', () => {
       banner: 'You chose to keep audio on this phone.',
       notice: null,
       session: expect.stringMatching(/^vm-/u),
+      muted: false,
     });
     store.end('f1');
     store.start('f1', 'desk');
@@ -146,6 +150,7 @@ describe('the phone engine, the fallback', () => {
       banner: 'Lost desk.',
       notice: null,
       session: expect.stringMatching(/^vm-/u),
+      muted: false,
     });
     store.fallBack('f1', 'Another reason.'); // already on the phone: the first reason stands
     expect(store.get('f1').banner).toBe('Lost desk.');
@@ -165,6 +170,27 @@ describe('the phone engine, the fallback', () => {
       banner: null,
       notice: 'The microphone could not be opened.',
       session: '',
+      muted: false,
     });
+  });
+
+  test("Mute is the person's and is kept across a handoff to the phone; a new voice mode starts unmuted", () => {
+    const store = createVoiceModeStore();
+    store.setMuted('f1', true);
+    expect(store.get('f1').muted).toBe(false); // not on: nothing to mute
+    store.start('f1', 'desk');
+    store.setMuted('f1', true);
+    expect(store.get('f1').muted).toBe(true);
+    store.fallBack('f1', 'why');
+    expect(store.get('f1')).toMatchObject({ engine: 'phone', muted: true });
+    let woken = 0;
+    store.subscribe(() => {
+      woken += 1;
+    });
+    store.setMuted('f1', true);
+    expect(woken).toBe(0);
+    store.end('f1');
+    store.start('f1', 'desk');
+    expect(store.get('f1').muted).toBe(false);
   });
 });

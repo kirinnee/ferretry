@@ -57,6 +57,7 @@ describe('the Voice mode button', () => {
       banner: null,
       notice: null,
       session: expect.stringMatching(/^vm-/u),
+      muted: false,
     });
     expect(button.disabled).toBe(true);
   });
@@ -86,6 +87,7 @@ describe('the Voice mode button', () => {
       banner: "Your machine cannot be reached, so voice mode runs on this phone's own speech.",
       notice: null,
       session: expect.stringMatching(/^vm-/u),
+      muted: false,
     });
   });
 
@@ -99,6 +101,7 @@ describe('the Voice mode button', () => {
       banner: 'You chose to keep audio on this phone, so voice mode runs on its own speech.',
       notice: null,
       session: expect.stringMatching(/^vm-/u),
+      muted: false,
     });
   });
 });

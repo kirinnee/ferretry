@@ -422,7 +422,10 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
 - **Down: a constant 1,024-byte unit every 200 ms** — a length and JSON, zero-padded: the machine's state (`loading`,
   `listening`, `hearing`, `working`, `muted`), a fresh nonce, the words of the turn in fragments that arrive over
   consecutive ticks (the browser rebuilds them by `(turn, rev)`; over 16 KB is refused), and how the last turn ended
-  (`sent`, `heard`, `dropped`, `cancelled`, `failed`). A refusal is one unit with a fixed sentence, then the close. A
+  (`sent`, `heard`, `dropped`, `cancelled`, `failed`), and `scanned`: how many uplink units (muted zeros included) the machine
+  has received and looked at while no turn was open. It stands still while a turn is open (that turn's outcome is the
+  acknowledgment), so a device that must leave (a slow link handing the loop to the phone) waits for no turn in flight and
+  `scanned` at or past the units it sent, then closes 1000; past its bound it leaves and says delivery was not confirmed. A refusal is one unit with a fixed sentence, then the close. A
   stream that asked for the reply voice has a **larger constant unit, 7,424 bytes**: the same 1,024-byte slot, then 200 ms
   of 16 kHz PCM16 (see [The reply voice](#the-reply-voice-kokoro-on-the-machine)).
 - **The pause and the send (owner decision O1: no countdown).** Silero VAD finds the voice; a silence of 1.5 s (styles
