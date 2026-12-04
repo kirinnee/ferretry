@@ -1,0 +1,125 @@
+/**
+ * The keepalive on a SLOW link (`app/carriers/carrier-socket.ts`, `app/lib/keepalive-timing.ts`): a socket whose pongs are
+ * late but alive is kept, and a socket that is dead is still found within the cap. A scripted socket, and a clock that
+ * runs timers in order of their absolute time (`OrderedClock`), so no test names the number of a deadline — it names a link.
+ */
+import { describe, expect, test } from 'bun:test';
+import type { CarrierSocketEvents } from '@ferretry/app';
+import type { RelayCarrierSocket } from '../../../app/adapters/browser-relay-dial.ts';
+import {
+  KEEPALIVE_DEADLINE_MS,
+  KEEPALIVE_INTERVAL_MS,
+  walkingDial,
+  type WalkObserver,
+} from '../../../app/carriers/carrier-socket.ts';
+import { KEEPALIVE_DEADLINE_CAP_MS } from '../../../app/lib/keepalive-timing.ts';
+import { OrderedClock } from '../../support/ordered-clock.ts';
+
+/** A socket whose pong for ping number n comes `pongDelays[n]` ms after it (none when that is `undefined`). */
+class Link implements RelayCarrierSocket {
+  onOpen: (() => void) | null = null;
+  onText: ((text: string) => void) | null = null;
+  onBinary: ((bytes: Uint8Array) => void) | null = null;
+  onClose: ((code: number, reason: string) => void) | null = null;
+  pings = 0;
+  closedAt: number | undefined;
+  closedWith: number | undefined;
+  constructor(
+    private readonly clock: OrderedClock,
+    private readonly pongDelays: (ping: number) => number | undefined,
+  ) {}
+  send(): void {}
+  sendText(text: string): void {
+    if (text !== 'fy-ping') return;
+    const delay = this.pongDelays(this.pings++);
+    if (delay !== undefined) this.clock.after(delay, () => this.closedAt === undefined && this.onText?.('fy-pong'));
+  }
+  close(code: number): void {
+    this.closedAt ??= this.clock.at;
+    this.closedWith ??= code;
+  }
+}
+
+async function session(pongDelays: (ping: number) => number | undefined, knownRtt?: number) {
+  const clock = new OrderedClock();
+  const link = new Link(clock, pongDelays);
+  const closes: number[] = [];
+  const observer: WalkObserver = {
+    untried: () => undefined,
+    failed: () => undefined,
+    committed: () => undefined,
+    exhausted: () => ({ code: 4400, reason: 'exhausted' }),
+    ...(knownRtt === undefined ? {} : { knownRtt: () => knownRtt }),
+  };
+  const events: CarrierSocketEvents = {
+    onText: () => undefined,
+    onBinary: () => undefined,
+    onClose: code => void closes.push(code),
+  };
+  const adapted = walkingDial(
+    clock,
+    async function* () {
+      yield {
+        kind: 'leg' as const,
+        leg: { method: { kind: 'webrtc' as const }, open: () => link, deadlineMs: 30_000 },
+      };
+    },
+    observer,
+    { stale: () => undefined, pairingEnded: () => undefined, track: () => () => undefined },
+  )(events);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  link.onText?.('fy-pong');
+  adapted.accepted?.();
+  return { clock, link, closes };
+}
+
+describe('the keepalive on a slow link', () => {
+  test('a 2 s link whose pong is 3 s late is not closed', async () => {
+    const { clock, link, closes } = await session(() => 3_000);
+    clock.runTo(120_000);
+    expect(link.closedAt).toBeUndefined();
+    expect(closes).toEqual([]);
+  });
+
+  test('a 2 s link that loses a segment (one pong 8 s after its ping) is not closed once its median is known', async () => {
+    // Three answers at 2 s make 2 s the median; the fourth pong is 8 s late, past the old 5 s deadline.
+    const { clock, link, closes } = await session(ping => (ping === 3 ? 8_000 : 2_000));
+    clock.runTo(120_000);
+    expect(link.closedAt).toBeUndefined();
+    expect(closes).toEqual([]);
+  });
+
+  test('a link nobody has measured is closed at the old 5 s deadline: 10 s after the socket went quiet', async () => {
+    const { clock, link, closes } = await session(() => undefined);
+    clock.runTo(60_000);
+    expect(link.closedAt).toBe(KEEPALIVE_INTERVAL_MS + KEEPALIVE_DEADLINE_MS);
+    expect(link.closedWith).toBe(4408);
+    expect(closes).toEqual([4408]);
+  });
+
+  test('a socket that dies on a 2 s link is found 4 x RTT + 2 s after its last unanswered ping', async () => {
+    // Pings 0-2 are answered in 2 s; from ping 3 on the socket is dead.
+    const { clock, link } = await session(ping => (ping < 3 ? 2_000 : undefined));
+    clock.runTo(120_000);
+    expect(link.closedAt).toBe(4 * KEEPALIVE_INTERVAL_MS + 4 * 2_000 + 2_000);
+    expect(link.closedWith).toBe(4408);
+  });
+
+  test('a dead socket is found within the cap, however huge the round trips it was measured at', async () => {
+    // A new session starts from the last round trip the machine had (an absurd 90 s) and never hears a pong.
+    const { clock, link } = await session(() => undefined, 90_000);
+    clock.runTo(300_000);
+    expect(link.closedAt).toBe(KEEPALIVE_INTERVAL_MS + KEEPALIVE_DEADLINE_CAP_MS);
+    expect(KEEPALIVE_DEADLINE_CAP_MS).toBe(20_000);
+  });
+
+  test('a session measured at huge round trips is still closed within the cap once the socket goes quiet', async () => {
+    // Two answers at 30 s each (a ping every 5 s, so they overlap), then silence.
+    const { clock, link } = await session(ping => (ping < 2 ? 30_000 : undefined), 30_000);
+    clock.runTo(300_000);
+    expect(link.closedAt).toBeDefined();
+    // The last ping was sent at most one interval before the close was due, and waited at most the cap.
+    const lastPing = link.pings * KEEPALIVE_INTERVAL_MS;
+    expect(link.closedAt as number).toBeLessThanOrEqual(lastPing + KEEPALIVE_DEADLINE_CAP_MS);
+  });
+});

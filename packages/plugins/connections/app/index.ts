@@ -42,6 +42,7 @@ import { IntroducerRegistry } from './lib/introducers.ts';
 import { readTunnelService, type TunnelServiceState } from './lib/tunnel-service.ts';
 import { keptTunnel, type TunnelSwitchState, TunnelSwitchStore } from './lib/tunnel-switch.ts';
 import { relayLineSaid, relayOffReason, withoutRelayBlame } from './lib/relay-off-by-choice.ts';
+import { browserMachineRtt } from './lib/machine-rtt.ts';
 import { useCarrierRtt } from './lib/use-carrier-rtt.ts';
 import { browserWebRtcDialer, type WebRtcDialer } from './lib/webrtc-carrier.ts';
 import { pairingWalk } from './pairing/walk.ts';
@@ -148,6 +149,8 @@ export function buildConnect(
     health,
     drops,
     rtt: linkMode.rtt,
+    // The last round trip to each machine: how long a direct leg is given, and what a new keepalive assumes.
+    machineRtt: browserMachineRtt(),
     openSocket: ports.openSocket,
     after: ports.after,
     now: ports.now,

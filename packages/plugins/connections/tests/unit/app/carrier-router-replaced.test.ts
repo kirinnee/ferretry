@@ -11,7 +11,7 @@ import { DAEMON_REPLACED_CLOSE_CODE, RELAY_CLOSE_CODES } from '@ferretry/app';
 import { DaemonClient } from '@ferretry/app/testing';
 import { DaemonConnectionHealth } from '../../../app/lib/connection-health.ts';
 import type { ScriptedHost } from '../../support/browser-network.ts';
-import { rig } from '../../support/router-rig.ts';
+import { promptBusyRetries, rig } from '../../support/router-rig.ts';
 
 const DIRECT = 'https://laptop.example.test';
 const RELAY = 'wss://relay.example';
@@ -52,7 +52,11 @@ const world = async (hosts: Record<string, ScriptedHost>, carriers: readonly unk
       return false;
     },
   );
-  const r = await rig(hosts, carriers, 'auto', null, undefined, { health, chosen: () => false });
+  const r = await rig(hosts, carriers, 'auto', null, undefined, (_fx, _network, timers) => ({
+    ...promptBusyRetries(timers),
+    health,
+    chosen: () => false,
+  }));
   dial = () =>
     new Promise(resolve => {
       r.router.dial(r.daemon)({

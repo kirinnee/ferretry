@@ -543,7 +543,8 @@ an idle rendezvous would stop being free. A socket with no evidence of life for
 often. Both the daemon and the browser send `fy-ping` every **5 seconds** and treat a socket that has
 delivered nothing — no pong, no frame — within **5 seconds** of a ping as dead, so a flow the path has
 reset is found in at most 10 seconds: they close it with
-`4408` and dial again. Two reasons. Mobile carriers and NAT devices can forget an idle mapping in well under
+`4408` and dial again. (The browser lengthens that wait on a link it has measured as slow — see "A slow
+link is not a dead one" below — and the daemon's wait is unchanged.) Two reasons. Mobile carriers and NAT devices can forget an idle mapping in well under
 a minute, and a mapping that is forgotten never sends a close, so an endpoint waiting for the
 rendezvous's own `× 1.5` eviction would sit on a dead socket for most of a minute. And because the
 auto-responder answers `fy-ping` without waking the Durable Object, the faster cadence costs the
@@ -552,6 +553,18 @@ every held session when the page comes back to the foreground, the device comes 
 network type changes, so a phone that wakes with a dead socket learns so in seconds. None of this
 changes the wire: a peer that pings only every thirty seconds is still conforming, and the
 rendezvous's eviction rule is unchanged.
+
+**A slow link is not a dead one.** Five seconds of silence is long on a good link and short on a phone at a
+2-second round trip, where one lost segment costs several round trips of retransmit. The browser therefore
+measures the round trip of every ping it sends (ping to pong, one measurement) and waits
+**max(5 s, 4 × the median of its last five round trips + 2 s)**, never more than **20 s**; before it has
+measured one, it assumes the last round trip it saw to that machine, and with none it waits 5 s. A dead socket
+is therefore still found within one interval plus 20 s, whatever the samples say. Its first dial to a direct
+address likewise waits for the session to be accepted for **max(4 s, 5 × that machine's last round trip)**,
+never more than **15 s**; with no history and no relay to fall back on it tries a second time at 15 s. A
+rendezvous or listener that answers a new session `4429` (the pre-credential bound of §14) is dialled again on
+the same carrier, after a jittered wait of about 0.5, 1, 2 and 4 seconds, up to four times, before the
+refusal is final. None of this changes the wire: it is how long this endpoint chooses to wait.
 
 **A deadline that fired late measured the browser, not the carrier.** A phone that hides an installed
 app freezes the page or throttles its timers to about once a minute, and on the way back every overdue

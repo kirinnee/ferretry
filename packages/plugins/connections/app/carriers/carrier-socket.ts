@@ -18,8 +18,13 @@
  * armed until the session is accepted — a carrier that only ever answers heartbeats has opened nothing.
  *
  * ONCE COMMITTED, THIS SIDE CHECKS THE CARRIER IS ALIVE: a ping every {@link KEEPALIVE_INTERVAL_MS}, and a socket that
- * then hears nothing for {@link KEEPALIVE_DEADLINE_MS} is closed as a heartbeat timeout. ANY inbound message is life.
- * A deadline that fired late measured a frozen page, not the carrier, and is forgiven once.
+ * then hears nothing for the link's keepalive deadline is closed as a heartbeat timeout. ANY inbound message is life.
+ * The deadline is {@link KEEPALIVE_DEADLINE_MS} on a link nobody has measured and grows with the median round trip this
+ * socket has measured (`keepalive-timing.ts`, capped), so a slow link is not closed for being slow and a dead one is
+ * still found. A deadline that fired late measured a frozen page, not the carrier, and is forgiven once.
+ *
+ * A LINK THAT SAYS IT IS FULL (`4429`, the pre-credential bound) IS DIALLED AGAIN on the same leg, after a jittered wait,
+ * a few times before the walk treats the leg as failed: a slot frees within seconds, and that refusal is not a verdict.
  */
 import {
   type CarrierDial,
@@ -34,13 +39,14 @@ import type { RelayCarrierSocket } from '../adapters/browser-relay-dial.ts';
 import type { CarrierSessionEnd } from '../lib/carrier-drops.ts';
 import type { ConnectionMethod } from '../lib/connection.ts';
 import { RELAY_KEEPALIVE_DEADLINE_MS, RELAY_KEEPALIVE_INTERVAL_MS } from '../../contract/index.ts';
+import { BUSY_RETRIES_MAX, busyRetryDelayMs, keepaliveDeadlineMs, RTT_WINDOW } from '../lib/keepalive-timing.ts';
 import { rendezvousRefusal } from '../lib/rendezvous-refusal.ts';
 
-/** How long a DIRECT session may take to answer before the walk moves on to a rendezvous (today's value). */
+/** How long a DIRECT session may take to answer before the walk moves on to a rendezvous, on a link nobody has measured. */
 export const DIRECT_SESSION_DEADLINE_MS = 4_000;
 /** How often this side pings a live session: inside `heartbeatSeconds`, which §8 makes a ceiling. */
 export const KEEPALIVE_INTERVAL_MS = RELAY_KEEPALIVE_INTERVAL_MS;
-/** How long a ping may go unanswered before the socket is treated as dead. */
+/** How long a ping may go unanswered before the socket is treated as dead, on a link nobody has measured. */
 export const KEEPALIVE_DEADLINE_MS = RELAY_KEEPALIVE_DEADLINE_MS;
 /** The shorter deadline a liveness check uses. */
 export const LIVENESS_CHECK_DEADLINE_MS = 4_000;
@@ -95,11 +101,15 @@ export interface WalkObserver {
    * is never answered reports nothing here — that is a drop (`dropped`), not a long round trip.
    */
   rtt?(method: ConnectionMethod, ms: number): void;
+  /** The last round trip known to this machine, in ms: what a session's keepalive assumes before it has measured one. */
+  knownRtt?(): number | undefined;
 }
 
 export interface CarrierSocketDependencies {
   readonly after: (delayMs: number, run: () => void) => void;
   readonly now: () => number;
+  /** A number in [0, 1) for the jitter of a retry; absent: `Math.random`. */
+  readonly random?: () => number;
 }
 
 /** A cancellable one-shot over a timer that cannot be cancelled. */
@@ -153,15 +163,35 @@ class Walk {
   readonly failures: LegFailure[] = [];
   #iterator: AsyncIterator<WalkStep> | undefined;
   #finished = false;
+  /** The leg a full link refused, to be dialled again (after its wait) before the walk goes on. */
+  #again: { readonly leg: WalkLeg; readonly waitMs: number } | undefined;
+  /** How many times each leg has been dialled again because its link was full. */
+  readonly #busyRetries = new Map<WalkLeg, number>();
 
   constructor(
     private readonly steps: () => AsyncIterable<WalkStep>,
     readonly observer: WalkObserver,
     readonly scope: WalkScope,
+    private readonly deps: CarrierSocketDependencies,
   ) {}
+
+  /** Asks for `leg` to be dialled again, after a jittered wait: `false` once its retries are spent (the leg has failed). */
+  retryBusy(leg: WalkLeg): boolean {
+    const done = this.#busyRetries.get(leg) ?? 0;
+    if (done >= BUSY_RETRIES_MAX || this.#finished) return false;
+    this.#busyRetries.set(leg, done + 1);
+    this.#again = { leg, waitMs: busyRetryDelayMs(done, (this.deps.random ?? Math.random)()) };
+    return true;
+  }
 
   async next(): Promise<WalkStep | undefined> {
     if (this.#finished) return undefined;
+    const again = this.#again;
+    if (again !== undefined) {
+      this.#again = undefined;
+      await new Promise<void>(resolve => this.deps.after(again.waitMs, resolve));
+      return this.#finished ? undefined : { kind: 'leg', leg: again.leg };
+    }
     this.#iterator ??= this.steps()[Symbol.asyncIterator]();
     const result = await this.#iterator.next();
     if (result.done === true) {
@@ -191,7 +221,7 @@ export function walkingDial(
   observer: WalkObserver,
   scope: WalkScope = UNSCOPED,
 ): CarrierDial {
-  const walk = new Walk(steps, observer, scope);
+  const walk = new Walk(steps, observer, scope, deps);
   return events => new WalkingSocket(deps, walk, events).adapted;
 }
 
@@ -232,6 +262,10 @@ class WalkingSocket implements ScopedSocket {
    * {@link PINGS_IN_FLIGHT_MAX}.
    */
   #pingSentAts: number[] = [];
+  /** The last {@link RTT_WINDOW} round trips this session measured: the keepalive deadline follows their median. */
+  #rtts: number[] = [];
+  /** The leg this session is dialling or bound to: the one dialled again when its link says it is full. */
+  #leg: WalkLeg | undefined;
   /** Pongs still to arrive for pings that fell off the full queue: they are read, and never measured. */
   #pongsUnmatched = 0;
   #stopKeepalive: (() => void) | undefined;
@@ -324,6 +358,11 @@ class WalkingSocket implements ScopedSocket {
    * A stream the rendezvous refused for its session ceiling is answered as it is, never walked onward (today's stream
    * walk rethrows `rendezvousBusy`): another carrier would hide the refusal behind whatever it said instead.
    */
+  /** The link said it is full (`4429`): too many sessions are awaiting a credential, a slot frees within seconds. */
+  #linkFull(code: number): boolean {
+    return code === RELAY_CLOSE_CODES.rendezvousBusy;
+  }
+
   #streamRefused(code: number): boolean {
     return this.events.stream === true && code === RELAY_CLOSE_CODES.rendezvousBusy;
   }
@@ -383,6 +422,7 @@ class WalkingSocket implements ScopedSocket {
         return;
       }
       this.#socket = socket;
+      this.#leg = leg;
       let opened = false;
       let stage: 'dialling' | 'carrying' | 'over' = 'dialling';
       /** The walk moves past this leg: nothing it carried reached the session. */
@@ -451,6 +491,13 @@ class WalkingSocket implements ScopedSocket {
       };
       /** The rendezvous refused this leg: a stream's ceiling ends the stream, anything else moves the walk on. */
       const refuseWhileDialling = (code: number, reason: string): void => {
+        // A full link is dialled again, on this same leg, before it counts as a refusal (a stream's included).
+        if (this.#linkFull(code) && stage === 'dialling' && !this.#ended && this.walk.retryBusy(leg)) {
+          stage = 'over';
+          cancelDeadline();
+          resolve(false);
+          return;
+        }
         if (this.#streamRefused(code)) {
           stage = 'over';
           cancelDeadline();
@@ -494,6 +541,9 @@ class WalkingSocket implements ScopedSocket {
     // A close may have landed while verification was awaiting crypto. Publish only after the session settles that
     // boundary: a verified or rejected handshake's raw close cannot prove replacement or stop a stream walk.
     const settled = this.#keyed || this.#lost ? { ...failure, code: 1006, reason: 'the connection was lost' } : failure;
+    // The link was full when this session opened: the same leg is dialled again, after a jittered wait, not passed over.
+    if (this.#linkFull(settled.code) && this.#leg !== undefined && this.walk.retryBusy(this.#leg))
+      return events => new WalkingSocket(this.deps, this.walk, events).adapted;
     this.#legFailed(settled);
     if (this.#streamRefused(settled.code)) return undefined;
     return events => new WalkingSocket(this.deps, this.walk, events).adapted;
@@ -547,13 +597,24 @@ class WalkingSocket implements ScopedSocket {
     let live = true;
     const tick = (): void => {
       if (!live) return;
-      this.#ping(KEEPALIVE_DEADLINE_MS);
+      this.#ping(this.#keepaliveDeadline());
       this.deps.after(KEEPALIVE_INTERVAL_MS, tick);
     };
     this.deps.after(KEEPALIVE_INTERVAL_MS, tick);
     this.#stopKeepalive = () => {
       live = false;
     };
+  }
+
+  /**
+   * How long the next ping may go unanswered: from the median of the round trips this session has measured, or — before
+   * it has measured one — from the last one known to this machine. Nothing known is the unmeasured floor, and the cap
+   * holds for any sample, so a dead socket is always found within it.
+   */
+  #keepaliveDeadline(): number {
+    if (this.#rtts.length > 0) return keepaliveDeadlineMs(this.#rtts);
+    const known = this.walk.observer.knownRtt?.();
+    return keepaliveDeadlineMs(known === undefined ? [] : [known]);
   }
 
   #ping(withinMs: number): void {
@@ -605,7 +666,10 @@ class WalkingSocket implements ScopedSocket {
     }
     const sentAt = this.#pingSentAts.shift();
     if (sentAt === undefined || this.#forgiven || this.#phase !== 'accepted') return undefined;
-    return Math.max(0, this.deps.now() - sentAt);
+    const ms = Math.max(0, this.deps.now() - sentAt);
+    this.#rtts.push(ms);
+    if (this.#rtts.length > RTT_WINDOW) this.#rtts.shift();
+    return ms;
   }
 
   /** Tells the observer one round trip; whatever it does, it never reaches this socket. */
