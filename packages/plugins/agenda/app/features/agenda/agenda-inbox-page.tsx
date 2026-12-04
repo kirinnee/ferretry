@@ -145,6 +145,7 @@ import { AgendaSwipeDeck } from './agenda-swipe-deck.tsx';
 import { ownsKeys } from './agenda-swipe-gesture.ts';
 import { AgendaUndoToast } from './agenda-undo-toast.tsx';
 import { OrphanedFailures } from './orphaned-failures.tsx';
+import { OfflineCopyList } from '../offline-copy/offline-copy-list.tsx';
 import { CardKindChip } from './card-kind-chip.tsx';
 import { CardMetaLine, hasWords, joinMeta } from './card-meta-line.tsx';
 import { ClearAgentsControl } from './clear-agents.tsx';
@@ -1682,6 +1683,12 @@ export function AgendaInboxPage({
   }, [wantedKey, openCardKey, openRecord, openSettled, inbox.reading]);
 
   // Paging away or closing the deck leaves the item the tap was for: opening one from the list starts at its top.
+  // In the high performance mode a ferret's board is read when its card is opened, not for the list (`inbox.loadBoard`).
+  const deckCard = deckOpen ? deckCards.find(card => card.key === deckPlace) : undefined;
+  const loadBoard = inbox.loadBoard;
+  useEffect(() => {
+    if (deckCard !== undefined) loadBoard?.(deckCard);
+  }, [deckCard, loadBoard]);
   const askedKey = askAt?.key;
   useEffect(() => {
     if (askedKey !== undefined && (!deckOpen || deckPlace !== askedKey)) setAskAt(null);
@@ -2085,6 +2092,7 @@ export function AgendaInboxPage({
       <AgentsBulk inbox={inbox} kind={kind} machines={machines} port={clearPort} />
       <OrphanedFailures inbox={inbox} />
       {filter === 'open' ? <UnreadableMachines inbox={inbox} /> : null}
+      {filter === 'open' ? <OfflineCopyList copies={inbox.offline ?? []} /> : null}
       {filter === 'open' ? <LockedMachines inbox={inbox} /> : null}
       {finding ? (
         <InboxFindResults

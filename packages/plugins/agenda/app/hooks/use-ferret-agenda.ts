@@ -28,7 +28,10 @@ export const useFerretAgenda = (runtime: AgendaRuntime, ferret: string | undefin
     [runtime.connection, ferret],
   );
   useEffect(() => {
-    if (scope !== undefined) runtime.agenda.hydrate(runtime.connection, scope).catch(() => undefined);
+    if (scope === undefined) return undefined;
+    runtime.agenda.hydrate(runtime.connection, scope).catch(() => undefined);
+    // The panel keeps this board fresh in the high performance mode for as long as it is mounted.
+    return runtime.agenda.retain(scope);
   }, [runtime, scope]);
   const store = runtime.agenda.store;
   // Subscribed so a board that lands re-renders; the board itself is read from the store below.

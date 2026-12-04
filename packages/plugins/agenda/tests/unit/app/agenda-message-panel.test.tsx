@@ -34,11 +34,15 @@ const board = {
 };
 
 /** A runtime that holds one store and counts the boards it was asked to read. */
-const runtimeOf = (store: DaemonAgendaStore, hydrated: string[]): AgendaRuntime =>
+const runtimeOf = (store: DaemonAgendaStore, hydrated: string[], held: string[] = []): AgendaRuntime =>
   ({
     connection,
     agenda: {
       store,
+      retain: (asked: { sessionId: string }) => {
+        held.push(asked.sessionId);
+        return () => void held.splice(held.indexOf(asked.sessionId), 1);
+      },
       hydrate: async (_daemon: unknown, asked: { sessionId: string }) => {
         hydrated.push(asked.sessionId);
         store.applySnapshot(scope, board);
@@ -56,8 +60,9 @@ afterEach(async () => {
 
 const draw = async (props: Record<string, unknown>) => {
   const hydrated: string[] = [];
+  const held: string[] = [];
   const store = new DaemonAgendaStore();
-  const Panel = createAgendaMessagePanel(runtimeOf(store, hydrated)) as unknown as ComponentType<
+  const Panel = createAgendaMessagePanel(runtimeOf(store, hydrated, held)) as unknown as ComponentType<
     Record<string, unknown>
   >;
   view = await mount(
@@ -65,7 +70,7 @@ const draw = async (props: Record<string, unknown>) => {
       <Panel {...props} />
     </ReferenceSurfaceProvider>,
   );
-  return { hydrated, store };
+  return { hydrated, held, store };
 };
 
 const fallback = <p data-fallback="">the plain words</p>;
@@ -74,7 +79,11 @@ const text = (): string => view?.container.textContent ?? '';
 describe('the agenda-message panel in conversation.row-body', () => {
   test('an agenda message is its card, titled from the board once read, and the plain words are not drawn', async () => {
     const message = agendaAnswerMessage({ id: 'A45', quote: ASK }, 'Button only');
-    const { hydrated } = await draw({ subject: 's-1', entry: { id: 'r1', kind: 'user', text: message }, fallback });
+    const { hydrated, held } = await draw({
+      subject: 's-1',
+      entry: { id: 'r1', kind: 'user', text: message },
+      fallback,
+    });
     expect(view?.container.querySelector('[data-agenda-kind="answer"]')).not.toBeNull();
     expect(view?.container.querySelector('[data-fallback]')).toBeNull();
     await settleUntil(
@@ -83,6 +92,11 @@ describe('the agenda-message panel in conversation.row-body', () => {
       interact,
     );
     expect(hydrated).toEqual(['s-1']);
+    // Its board is held open (kept fresh in the high performance mode) for as long as the card is mounted.
+    expect(held).toEqual(['s-1']);
+    await view?.unmount();
+    view = null;
+    expect(held).toEqual([]);
   });
 
   /** Mounts a recognised agenda message over a runtime whose board read is `hydrate`, on a store of its own. */
@@ -91,7 +105,7 @@ describe('the agenda-message panel in conversation.row-body', () => {
     const store = new DaemonAgendaStore();
     const Panel = createAgendaMessagePanel({
       connection,
-      agenda: { store, hydrate: () => hydrate(store) },
+      agenda: { store, hydrate: () => hydrate(store), retain: () => () => undefined },
     } as unknown as AgendaRuntime) as unknown as ComponentType<Record<string, unknown>>;
     view = await mount(
       <ReferenceSurfaceProvider surface={surface}>

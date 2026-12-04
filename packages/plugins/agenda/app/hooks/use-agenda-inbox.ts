@@ -12,7 +12,13 @@
  * the board is said to be unavailable on its machine — never "Updating", which is only a first read in flight.
  */
 
-import { type AgendaId, type AgendaItem, type AgendaListRecord, MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract';
+import {
+  type AgendaId,
+  type AgendaItem,
+  type AgendaListRecord,
+  isMachineAgendaId,
+  MACHINE_AGENDA_ID,
+} from '@ferretry/core-asks/contract';
 import type { SessionView } from '../shell.ts';
 import {
   createContext,
@@ -72,6 +78,8 @@ import { daemonId as toDaemonId } from '../lib/machine.ts';
 import { useEveryDaemon } from '@ferretry/app';
 import type { AgendaLaneEditor as LaneEditor } from '../../contract/app-hooks.ts';
 import { type BoardReadFailure, InboxBoardReads, retryDelay } from '../lib/inbox-board-reads.ts';
+import { boardWithRollup, useSaverMode } from '../lib/saver-mode.ts';
+import { type OfflineMachineCopy, useOfflineCopies } from '../features/offline-copy/use-offline-copy.ts';
 
 /** Board's lane editor for the machine a task is on: the inbox is every machine's, and each has its own Board. */
 export type InboxLaneEditor = (daemonId: DaemonId, ...ask: Parameters<LaneEditor>) => ReturnType<LaneEditor>;
@@ -144,6 +152,13 @@ export interface AgendaInbox {
   readonly settled?: boolean;
   /** Paired machines this device has not unlocked: their items are not read, and each says so with an Unlock. */
   readonly locked?: readonly LockedInboxMachine[];
+  /**
+   * The last open items this device saw on a machine the Inbox cannot read live (its roll-up is pending past a short
+   * grace, or failed), read only, drawn under "Can't reach <machine>" with "Offline copy, as of …".
+   */
+  readonly offline?: readonly OfflineMachineCopy[];
+  /** In the high performance mode: reads the board of the ferret a card is on, once, when the card is opened. */
+  readonly loadBoard?: (card: InboxCard) => void;
 }
 
 /** A machine the Inbox could not read a list from: what it counts there is unknown, not zero. */
@@ -327,13 +342,19 @@ export function useAgendaInboxModel(
       client.hydrate(connection, daemonSessionScope(connection, MACHINE_AGENDA_ID)).catch(() => undefined);
     }
   }, [client, machines]);
-  const withMachine = useMemo(
+  // THE HIGH PERFORMANCE MODE (D5b): text first. A ferret's board is read when an item is opened, not for the list: until
+  // then its items come from the roll-up, which every machine's Inbox reads anyway (`lib/saver-mode.ts`).
+  const saver = useSaverMode();
+  const boardFor = useMemo(
     () =>
-      withMachineAgendas(machines, (daemonId, sessionId) =>
-        boards.snapshots.get(daemonSessionKey({ daemonId, sessionId })),
+      boardWithRollup(
+        (daemonId, sessionId) => boards.snapshots.get(daemonSessionKey({ daemonId, sessionId })),
+        rollup,
+        saver,
       ),
-    [machines, boards],
+    [boards, saver, rollup],
   );
+  const withMachine = useMemo(() => withMachineAgendas(machines, boardFor), [machines, boardFor]);
 
   // THE INBOX, derived once (`lib/inbox-count.ts`): the Agenda nav count derives it the same way, from the same rules.
   const answered = useSyncExternalStore(
@@ -359,12 +380,12 @@ export function useAgendaInboxModel(
   );
   const derived = useMemo(
     () =>
-      deriveInbox(machines, (daemonId, sessionId) => boards.snapshots.get(daemonSessionKey({ daemonId, sessionId })), {
+      deriveInbox(machines, boardFor, {
         hidden,
         answered,
         replied: repliedState,
       }),
-    [machines, boards, hidden, answered, repliedState],
+    [machines, boardFor, hidden, answered, repliedState],
   );
   const unread = useStable(derived.unread, unreadKey(derived.unread));
   // What this Inbox has done locally is published, so the nav count (built where no page is) counts the same deck.
@@ -391,8 +412,10 @@ export function useAgendaInboxModel(
   const boardReads = useMemo(() => new InboxBoardReads(timers ?? browserDeferredTimers), [timers]);
   useEffect(() => () => boardReads.dispose(), [boardReads]);
   useEffect(() => {
-    boardReads.sync(boardWants([...unread, ...withFerretEntries], connectionFor, client));
-  }, [boardReads, client, connectionFor, unread, withFerretEntries]);
+    // In the mode only the machine's own ledger is read for the list: a ferret's board waits for a tap.
+    const listed = [...unread, ...withFerretEntries].filter(entry => !saver || isMachineAgendaId(entry.view.config.id));
+    boardReads.sync(boardWants(listed, connectionFor, client));
+  }, [boardReads, client, connectionFor, unread, withFerretEntries, saver]);
   const failedBoards = useSyncExternalStore(boardReads.subscribe, boardReads.getSnapshot, boardReads.getSnapshot);
 
   // A ferret's rule suggestion the owner already answered stays open on the ferret's agenda until it expires (C2): it
@@ -405,10 +428,10 @@ export function useAgendaInboxModel(
   useEffect(() => {
     const listed = new Set(boardTasks.map(card => card.key));
     replied.reconcile((card): BoardItemRead => {
-      const board = boards.snapshots.get(daemonSessionKey({ daemonId: card.daemonId, sessionId: card.view.config.id }));
+      const board = boardFor(card.daemonId, card.view.config.id);
       return board === undefined ? undefined : (board.items.find(item => item.id === card.item.id) ?? null);
     }, listed);
-  }, [replied, repliedState, boards, boardTasks]);
+  }, [replied, repliedState, boardFor, boardTasks]);
   // The conversations whose items the agenda lists, with the machine each belongs to.
   const sources = useMemo(
     () =>
@@ -437,19 +460,19 @@ export function useAgendaInboxModel(
     [boards],
   );
   const freshWithFerretTasks = useMemo(
-    () =>
-      withFerretTasks(withFerretEntries, (daemonId, sessionId) =>
-        boards.snapshots.get(daemonSessionKey({ daemonId, sessionId })),
-      ),
-    [withFerretEntries, boards],
+    () => withFerretTasks(withFerretEntries, boardFor),
+    [withFerretEntries, boardFor],
   );
   const withFerret = useStable(freshWithFerretTasks, cardsKey(freshWithFerretTasks));
   const boardKey = (entry: UnreadSession): string =>
     daemonSessionKey({ daemonId: entry.daemonId, sessionId: entry.view.config.id });
-  const held = (entry: UnreadSession): boolean => boards.snapshots.has(boardKey(entry));
+  const held = (entry: UnreadSession): boolean => boardFor(entry.daemonId, entry.view.config.id) !== undefined;
   const failed = (entry: UnreadSession): BoardReadFailure | undefined =>
     held(entry) ? undefined : failedBoards.get(boardKey(entry));
-  const reading = unread.some(entry => !held(entry) && failed(entry) === undefined);
+  // In the mode a ferret's items wait on the roll-up; a roll-up that failed is the machine's "Can't reach" line, not "Updating".
+  const reading = unread.some(
+    entry => !held(entry) && failed(entry) === undefined && !(saver && rollup.failed.has(entry.daemonId)),
+  );
   const total = derived.total;
   const freshUnavailable = inboxUnavailable(unread, failed);
   const unavailable = useStable(
@@ -523,6 +546,8 @@ export function useAgendaInboxModel(
   // board carries (a roll-up has the open items alone): read that one board, once, instead of showing the bare id.
   const mergedRead = useRef(new Set<string>());
   useEffect(() => {
+    // In the mode that board waits for a tap; the bare id stands until then.
+    if (saver) return;
     for (const card of [...cards, ...parked, ...withFerret]) {
       if (card.item.mergedFrom === undefined) continue;
       const key = daemonSessionKey({ daemonId: card.daemonId, sessionId: card.view.config.id });
@@ -533,14 +558,46 @@ export function useAgendaInboxModel(
         mergedRead.current.delete(key);
       });
     }
-  }, [cards, parked, withFerret, boards, client, connectionFor]);
+  }, [cards, parked, withFerret, boards, client, connectionFor, saver]);
+  // The board of a card the reader opened, in the mode: its history, versions and conversation load now, once.
+  const tapped = useRef(new Set<string>());
+  const loadBoard = useCallback(
+    (card: InboxCard): void => {
+      if (!saver) return;
+      const key = daemonSessionKey({ daemonId: card.daemonId, sessionId: card.view.config.id });
+      const connection = connectionFor(card.daemonId);
+      // A board already held (read in the normal mode) is still read once on the tap and marked opened: only an opened
+      // board is kept fresh in the mode, and the held copy may be older than the roll-up.
+      if (connection === undefined || tapped.current.has(key)) return;
+      tapped.current.add(key);
+      client.openBoard(connection, daemonSessionScope(connection, card.view.config.id)).catch(() => {
+        tapped.current.delete(key);
+      });
+    },
+    [saver, client, connectionFor],
+  );
+  // The last open items this device saw on a machine it cannot read live (`features/offline-copy`).
+  const copyMachines = useMemo(
+    () => machines.map(machine => ({ daemonId: machine.connection.daemonId, name: machine.name })),
+    [machines],
+  );
+  // A machine with a live row on screen (read from a board) never shows its copy beside it, whatever its roll-up says.
+  const liveKey = [...new Set([...cards, ...withFerret, ...parked].map(card => card.daemonId))].sort().join(',');
+  const liveRows = useMemo(
+    () => new Set<DaemonId>(liveKey === '' ? [] : (liveKey.split(',') as DaemonId[])),
+    [liveKey],
+  );
+  const offline = useOfflineCopies(copyMachines, rollup, timers ?? browserDeferredTimers, liveRows);
   const [resolvedReading, setResolvedReading] = useState(false);
   const resolvedBusy = useRef(false);
   const loadResolved = useCallback((): void => {
     if (resolvedBusy.current) return;
-    const wanted = sessionsToReadForResolved(sources, (daemonId, sessionId) =>
-      boards.snapshots.has(daemonSessionKey({ daemonId, sessionId })),
-    );
+    // In the mode only the roll-ups are read: a ferret's board waits for the tap that opens one of its tasks.
+    const wanted = saver
+      ? []
+      : sessionsToReadForResolved(sources, (daemonId, sessionId) =>
+          boards.snapshots.has(daemonSessionKey({ daemonId, sessionId })),
+        );
     const reads = [
       ...readRollups(),
       ...wanted.flatMap(({ daemonId, sessionId }) => {
@@ -557,7 +614,7 @@ export function useAgendaInboxModel(
       resolvedBusy.current = false;
       setResolvedReading(false);
     });
-  }, [client, connectionFor, sources, boards, readRollups]);
+  }, [client, connectionFor, sources, boards, readRollups, saver]);
 
   return useMemo(
     () => ({
@@ -582,6 +639,8 @@ export function useAgendaInboxModel(
       agendaClient: client,
       boardOf,
       recordsOf,
+      loadBoard,
+      ...(offline.length === 0 ? {} : { offline }),
     }),
     [
       unread,
@@ -605,6 +664,8 @@ export function useAgendaInboxModel(
       client,
       boardOf,
       recordsOf,
+      loadBoard,
+      offline,
     ],
   );
 }
