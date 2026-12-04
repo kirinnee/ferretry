@@ -1,0 +1,11 @@
+2026-12-04T03:57:20.719Z world up: 10 big board items; results go to /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/0a879f20-0f08-4be2-8c30-0dedfab7e995/scratchpad/out-clean
+2026-12-04T03:57:23.418Z == profile clean: 0 ms RTT, 0 kbps, 0% loss, cold-open cap 30 s (5-min load 6.9)
+2026-12-04T03:59:54.435Z [clean] reconnect run 1: session 3993 ms, item never; drop log [[1006,24263],[1006,24165]]
+2026-12-04T04:02:25.561Z [clean] reconnect run 2: session 4174 ms, item never; drop log [[1006,24366],[1006,24286]]
+2026-12-04T04:04:56.740Z [clean] reconnect run 3: session 3631 ms, item never; drop log [[1006,23817],[1006,23736]]
+2026-12-04T04:07:27.881Z [clean] reconnect run 4: session 4660 ms, item never; drop log [[1006,24851],[1006,24768]]
+2026-12-04T04:09:59.011Z [clean] reconnect run 5: session 2158 ms, item never; drop log [[1006,22342],[1006,22271]]
+2026-12-04T04:14:59.942Z [clean] quiet 300 s (live session seen first): 0 drops
+2026-12-04T04:14:59.948Z [clean] reconnect took 1057 s
+2026-12-04T04:15:00.049Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 6 TCP sockets owned, 0 with a non-loopback peer
+2026-12-04T04:15:00.051Z done
