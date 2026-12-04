@@ -154,6 +154,8 @@ export function buildConnect(
     openSocket: ports.openSocket,
     after: ports.after,
     now: ports.now,
+    // The heartbeat reads a clock that cannot be set back (the shell's `now` is the wall clock).
+    monotonic: () => performance.now(),
     preference: preferences.preference,
     chosen: preferences.chosen,
     hostedRelay: discovery.hostedRelay,

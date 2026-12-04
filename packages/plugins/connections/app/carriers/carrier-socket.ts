@@ -62,6 +62,11 @@ export interface WalkLeg {
   readonly method: ConnectionMethod;
   readonly open: () => RelayCarrierSocket;
   readonly deadlineMs: number;
+  /**
+   * The leg this one is a second try of (the same address with a longer deadline). Its busy-link retries are the
+   * ORIGINAL leg's budget, spent once across both deadlines, so spreading a leg never mints a fresh one.
+   */
+  readonly retryOf?: WalkLeg;
 }
 
 /** One thing the walk may do next: try a leg, or record a carrier passed over untried (and why). */
@@ -76,6 +81,12 @@ export interface LegFailure {
   readonly reason: string;
   /** The socket opened (the carrier was reachable) before it failed. */
   readonly opened: boolean;
+  /**
+   * This side ran out its own acceptance deadline for the leg. Said by this side alone — never read off a close code,
+   * which the carrier may also send and which a keyed session normalizes to 1006 — so a retry for a guessed deadline
+   * can tell a leg that ran out its time from one the daemon or its link refused.
+   */
+  readonly acceptanceDeadline?: true;
 }
 
 /** What the walk reports, so the router can decide and the health model can keep score. */
@@ -108,6 +119,11 @@ export interface WalkObserver {
 export interface CarrierSocketDependencies {
   readonly after: (delayMs: number, run: () => void) => void;
   readonly now: () => number;
+  /**
+   * A clock that only moves forward, for what the heartbeat measures (when a deadline falls due, how late its timer ran,
+   * how long a ping took): a wall clock set back while a ping is out would stretch a close past its cap. Absent: `now`.
+   */
+  readonly monotonic?: () => number;
   /** A number in [0, 1) for the jitter of a retry; absent: `Math.random`. */
   readonly random?: () => number;
 }
@@ -177,9 +193,10 @@ class Walk {
 
   /** Asks for `leg` to be dialled again, after a jittered wait: `false` once its retries are spent (the leg has failed). */
   retryBusy(leg: WalkLeg): boolean {
-    const done = this.#busyRetries.get(leg) ?? 0;
+    const budget = leg.retryOf ?? leg;
+    const done = this.#busyRetries.get(budget) ?? 0;
     if (done >= BUSY_RETRIES_MAX || this.#finished) return false;
-    this.#busyRetries.set(leg, done + 1);
+    this.#busyRetries.set(budget, done + 1);
     this.#again = { leg, waitMs: busyRetryDelayMs(done, (this.deps.random ?? Math.random)()) };
     return true;
   }
@@ -427,11 +444,18 @@ class WalkingSocket implements ScopedSocket {
       let opened = false;
       let stage: 'dialling' | 'carrying' | 'over' = 'dialling';
       /** The walk moves past this leg: nothing it carried reached the session. */
-      const passOver = (code: number, reason: string): void => {
+      const passOver = (code: number, reason: string, acceptanceDeadline?: true): void => {
         if (stage !== 'dialling') return;
         stage = 'over';
         cancelDeadline();
-        if (!this.#ended) this.#legFailed({ method: leg.method, code, reason, opened });
+        if (!this.#ended)
+          this.#legFailed({
+            method: leg.method,
+            code,
+            reason,
+            opened,
+            ...(acceptanceDeadline === undefined ? {} : { acceptanceDeadline }),
+          });
         resolve(false);
       };
       // THE ACCEPTANCE DEADLINE (today's `driveRelaySession` `deadline`): it covers getting the session ACCEPTED, not
@@ -439,12 +463,13 @@ class WalkingSocket implements ScopedSocket {
       const cancelDeadline = once(this.deps, leg.deadlineMs, () => {
         if (stage === 'dialling') {
           socket.close(RELAY_CLOSE_CODES.heartbeatTimeout, 'no session');
-          passOver(RELAY_CLOSE_CODES.heartbeatTimeout, 'the rendezvous did not open a session in time');
+          passOver(RELAY_CLOSE_CODES.heartbeatTimeout, 'the rendezvous did not open a session in time', true);
           return;
         }
         if (stage !== 'carrying' || this.#phase !== 'carrying' || !current()) return;
         this.#carrierEnded(RELAY_CLOSE_CODES.heartbeatTimeout, 'the rendezvous did not open a session in time', {
           close: 'no session',
+          acceptanceDeadline: true,
         });
       });
       /** Only the leg the session is bound to speaks to it; a leg the walk moved past is closed and ignored. */
@@ -566,8 +591,14 @@ class WalkingSocket implements ScopedSocket {
     this.#end(code, reason);
   }
 
-  #unsentFailure(code: number, reason: string): void {
-    this.#unsent = { method: this.#method, code, reason, opened: true };
+  #unsentFailure(code: number, reason: string, acceptanceDeadline?: true): void {
+    this.#unsent = {
+      method: this.#method,
+      code,
+      reason,
+      opened: true,
+      ...(acceptanceDeadline === undefined ? {} : { acceptanceDeadline }),
+    };
   }
 
   /**
@@ -576,7 +607,11 @@ class WalkingSocket implements ScopedSocket {
    * ceiling. After: a drop, kept until the shell says a request was lost with it (`requestLost`); only then is the
    * winner forgotten (today forgets it when a request on it fails, never on an idle drop).
    */
-  #carrierEnded(code: number, reason: string, options: { readonly close?: string } = {}): void {
+  #carrierEnded(
+    code: number,
+    reason: string,
+    options: { readonly close?: string; readonly acceptanceDeadline?: true } = {},
+  ): void {
     if (this.#ended) return;
     if (this.#keyed) code = 1006;
     const phase = this.#phase;
@@ -585,13 +620,18 @@ class WalkingSocket implements ScopedSocket {
     if (options.close !== undefined) {
       this.#socket?.close(code === 1006 ? 1000 : code, options.close);
     }
-    if (phase === 'carrying') this.#unsentFailure(code, reason);
+    if (phase === 'carrying') this.#unsentFailure(code, reason, options.acceptanceDeadline);
     else if (phase === 'accepted' && !this.#closedHere) {
       this.#dropped(code, reason);
       this.#droppedWith = code;
     }
     if (options.close !== undefined) this.#closedHere = true;
     this.#end(code, reason);
+  }
+
+  /** The clock the heartbeat reads: one that cannot be set back, where the page has one. */
+  #mono(): number {
+    return (this.deps.monotonic ?? this.deps.now)();
   }
 
   #keepalive(): void {
@@ -626,20 +666,20 @@ class WalkingSocket implements ScopedSocket {
       this.#pingSentAts.shift();
       this.#pongsUnmatched += 1;
     }
-    this.#pingSentAts.push(this.deps.now());
+    this.#pingSentAts.push(this.#mono());
     this.#armDeadline(withinMs);
   }
 
   #armDeadline(withinMs: number): void {
     // A deadline that falls due EARLIER replaces one armed; a later one never relaxes it. The comparison is of absolute
     // times: a longer wait begun later (a fresh ping after the link's median moved) must not push a due close back.
-    const armedAt = this.deps.now();
+    const armedAt = this.#mono();
     const due = armedAt + withinMs;
     if (this.#pongDeadline !== undefined && this.#pongDeadline.due <= due) return;
     this.#pongDeadline?.cancel();
     const cancel = once(this.deps, withinMs, () => {
       this.#pongDeadline = undefined;
-      if (!this.#forgiven && this.deps.now() - armedAt - withinMs > HEARTBEAT_LATE_TOLERANCE_MS) {
+      if (!this.#forgiven && this.#mono() - armedAt - withinMs > HEARTBEAT_LATE_TOLERANCE_MS) {
         this.#forgiven = true;
         this.#ping(LIVENESS_CHECK_DEADLINE_MS);
         return;
@@ -669,7 +709,7 @@ class WalkingSocket implements ScopedSocket {
     }
     const sentAt = this.#pingSentAts.shift();
     if (sentAt === undefined || this.#forgiven || this.#phase !== 'accepted') return undefined;
-    const ms = Math.max(0, this.deps.now() - sentAt);
+    const ms = Math.max(0, this.#mono() - sentAt);
     this.#rtts.push(ms);
     if (this.#rtts.length > RTT_WINDOW) this.#rtts.shift();
     return ms;

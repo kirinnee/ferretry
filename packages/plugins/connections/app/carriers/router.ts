@@ -692,10 +692,10 @@ export class CarrierRouter {
     // Only a leg that ran out its own deadline was a guess: a refusal (4429, 4403) is the daemon's answer, and asking
     // again with a fresh budget would multiply the dials the refusal already bounded.
     const timedOut = (leg: WalkLeg): boolean =>
-      failures.some(
-        failure => failure.code === RELAY_CLOSE_CODES.heartbeatTimeout && sameCarrier(failure.method, leg.method),
-      );
-    for (const leg of direct.filter(timedOut)) yield { kind: 'leg', leg: { ...leg, deadlineMs: DIRECT_ACCEPT_CAP_MS } };
+      failures.some(failure => failure.acceptanceDeadline === true && sameCarrier(failure.method, leg.method));
+    // `retryOf`: the busy budget the first dial spent is the same one this dial draws on.
+    for (const leg of direct.filter(timedOut))
+      yield { kind: 'leg', leg: { ...leg, deadlineMs: DIRECT_ACCEPT_CAP_MS, retryOf: leg } };
   }
 
   /** The walk: the remembered winner first, then the preference's order (today's `#candidates`). */

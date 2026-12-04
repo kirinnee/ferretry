@@ -45,7 +45,12 @@ class Link implements RelayCarrierSocket {
   }
 }
 
-async function session(pongDelays: (ping: number) => number | undefined, knownRtt?: number | (() => number)) {
+async function session(
+  pongDelays: (ping: number) => number | undefined,
+  knownRtt?: number | (() => number),
+  /** The page's wall clock, read off the clock timers run on, when a test sets it apart from it. */
+  wall?: (clock: OrderedClock) => () => number,
+) {
   const clock = new OrderedClock();
   const link = new Link(clock, pongDelays);
   const closes: number[] = [];
@@ -62,7 +67,8 @@ async function session(pongDelays: (ping: number) => number | undefined, knownRt
     onClose: code => void closes.push(code),
   };
   const adapted = walkingDial(
-    clock,
+    // `monotonic` is the clock timers run on; `now` is the wall clock, which the person's system may set back.
+    wall === undefined ? clock : { after: clock.after, now: wall(clock), monotonic: clock.now },
     async function* () {
       yield {
         kind: 'leg' as const,
@@ -141,5 +147,22 @@ describe('the keepalive on a slow link', () => {
     // The last ping was sent at most one interval before the close was due, and waited at most the cap.
     const lastPing = link.pings * KEEPALIVE_INTERVAL_MS;
     expect(link.closedAt as number).toBeLessThanOrEqual(lastPing + KEEPALIVE_DEADLINE_CAP_MS);
+  });
+
+  test('a wall clock set back 10 s while a close is due does not move it later: the heartbeat reads the monotonic clock', async () => {
+    // The machine is known at 60 s, so the first ping (t = 5 s) waits the 20 s cap: due at 25 s. The wall clock is then
+    // set back 10 s; on it, the ping at t = 10 s falls due at wall 20 s — "earlier" than the 25 s armed — and would
+    // replace the close with one at 30 s of real time.
+    let setBack = 0;
+    const { clock, link } = await session(
+      () => undefined,
+      60_000,
+      clock => () => clock.at - setBack,
+    );
+    clock.runTo(7_000);
+    setBack = 10_000;
+    clock.runTo(300_000);
+    expect(link.closedAt).toBe(KEEPALIVE_INTERVAL_MS + KEEPALIVE_DEADLINE_CAP_MS);
+    expect(link.closedWith).toBe(4408);
   });
 });
