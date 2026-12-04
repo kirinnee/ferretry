@@ -104,6 +104,13 @@ export class CacheStorageReleaseCaches implements ReleaseCaches {
   }
 }
 
+/**
+ * The longest one release request may take. The check runs behind the page load, so a long limit costs nobody a wait; it
+ * exists so a request that a dead link stalled (it neither answers nor fails) cannot pin the check for ever. Generous on
+ * purpose: a large chunk over a 64 kbps link needs minutes.
+ */
+const RELEASE_REQUEST_DEADLINE_MS = 5 * 60_000;
+
 /** The one network call the keeper needs, bound by the worker entry to its own `fetch`. */
 export type ReleaseFetch = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -120,18 +127,34 @@ export class FetchReleaseNetwork implements ReleaseNetwork {
   constructor(
     private readonly fetcher: ReleaseFetch,
     private readonly origin: string,
+    private readonly deadlineMs: number = RELEASE_REQUEST_DEADLINE_MS,
   ) {}
 
-  async get(path: string): Promise<Uint8Array | null> {
+  /**
+   * One request ends by `deadlineMs` at the latest, headers and body both, and ends at once when `signal` aborts (the
+   * check it belongs to has already failed). Either way the answer is "not fetched", the same as a dead link.
+   */
+  async get(path: string, signal?: AbortSignal): Promise<Uint8Array | null> {
+    const bounded = new AbortController();
+    const stop = (): void => bounded.abort();
+    // Not `AbortSignal.any`: an iOS before 17.4 has none, and every release request would then fail "not fetched".
+    const deadline = AbortSignal.timeout(this.deadlineMs);
+    deadline.addEventListener('abort', stop, { once: true });
+    if (signal?.aborted === true) stop();
+    signal?.addEventListener('abort', stop, { once: true });
     try {
       const response = await this.fetcher(new URL(`/${path}`, this.origin).href, {
         cache: 'no-store',
         credentials: 'same-origin',
+        signal: bounded.signal,
       });
       if (!response.ok || new URL(response.url || this.origin).origin !== this.origin) return null;
       return new Uint8Array(await response.arrayBuffer());
     } catch {
       return null;
+    } finally {
+      deadline.removeEventListener('abort', stop);
+      signal?.removeEventListener('abort', stop);
     }
   }
 }

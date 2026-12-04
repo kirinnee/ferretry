@@ -115,6 +115,8 @@ async function startWorker(
   };
   runInNewContext(await result.outputs[0]!.text(), {
     MessageChannel,
+    AbortController,
+    AbortSignal,
     setTimeout:
       options.recordTimers === true
         ? (fire: () => void, milliseconds: number) => timers.push({ fire, milliseconds })

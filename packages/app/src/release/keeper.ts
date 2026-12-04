@@ -44,8 +44,11 @@ import {
 
 /** The site's own origin, never a daemon, always bypassing every HTTP cache. */
 export interface ReleaseNetwork {
-  /** A file's bytes, or `null` when it could not be fetched at all (offline, or not a 2xx). */
-  get(path: string): Promise<Uint8Array | null>;
+  /**
+   * A file's bytes, or `null` when it could not be fetched at all (offline, not a 2xx, or `signal` aborted: the
+   * check that asked has already failed, so its other requests stop costing the link).
+   */
+  get(path: string, signal?: AbortSignal): Promise<Uint8Array | null>;
 }
 
 /** Cache Storage, reduced to what a release needs: bytes by path, and nothing else. */
@@ -256,6 +259,8 @@ const sameBytes = (left: Uint8Array, right: Uint8Array): boolean =>
 export class ReleaseKeeper {
   /** One update at a time: a second caller waits for, and is told, the first one's answer. */
   #running: Promise<ReleaseOutcome> | null = null;
+  /** The tail of the record's write queue (`#serialized`). It never rejects, so one failed write cannot jam the rest. */
+  #writes: Promise<void> = Promise.resolve();
   /**
    * Signature checks already made, so a request does not cost an Ed25519 verify. Keyed by the chain
    * and the signature text, and a hit counts only if the bytes are THE SAME bytes: a page can pair a
@@ -324,26 +329,55 @@ export class ReleaseKeeper {
     };
   }
 
-  async #save(state: VerifiedState, changes: Partial<KeeperState>): Promise<void> {
-    const next: KeeperState = {
-      active: state.active?.signed ?? null,
-      previous: state.previous?.signed ?? null,
-      endorsements: state.endorsements,
-      lastOutcome: state.lastOutcome,
-      checkedAt: state.checkedAt,
-      ...(state.triedAt === null ? {} : { triedAt: state.triedAt }),
-      // The page owns this field, and a check holds its state for a long time: read it fresh so a save never undoes it.
-      ...(noWaitOf(await this.options.state.load()) ? { noWait: true } : {}),
-      ...changes,
-    };
-    // A `triedAt` that is cleared (a check the site answered) is left out of the record, not written as null.
-    const { triedAt, ...rest } = next;
-    await this.options.state.save(triedAt === null || triedAt === undefined ? rest : next);
+  /**
+   * Runs one write of the release record after every write before it has finished. EVERY write of the record goes
+   * through here (`#save`, `setNoWait`), because the record is one value and each write is a read followed by a save:
+   * two that overlapped could put back the older one's view (a swap undone, or a release downgraded).
+   */
+  #serialized<T>(write: () => Promise<T>): Promise<T> {
+    const run = this.#writes.then(write);
+    this.#writes = run.then(noop, noop);
+    return run;
   }
 
-  /** The page's word that it is on a slow link (`KeeperState.noWait`). Touches nothing else in the record. */
+  async #save(state: VerifiedState, changes: Partial<KeeperState>): Promise<void> {
+    await this.#serialized(async () => {
+      const next: KeeperState = {
+        active: state.active?.signed ?? null,
+        previous: state.previous?.signed ?? null,
+        endorsements: state.endorsements,
+        lastOutcome: state.lastOutcome,
+        checkedAt: state.checkedAt,
+        ...(state.triedAt === null ? {} : { triedAt: state.triedAt }),
+        // The page owns this field, and a check holds its state for a long time: read it fresh so a save never undoes it.
+        ...(noWaitOf(await this.options.state.load()) ? { noWait: true } : {}),
+        ...changes,
+      };
+      // A `triedAt` that is cleared (a check the site answered) is left out of the record, not written as null.
+      const { triedAt, ...rest } = next;
+      await this.options.state.save(triedAt === null || triedAt === undefined ? rest : next);
+    });
+  }
+
+  /**
+   * The page's word that it is on a slow link (`KeeperState.noWait`). Patches ONLY that field, onto the record as it is
+   * when this write's turn comes: it never carries a release, an outcome or a stamp from an earlier read, so it cannot
+   * undo a swap that landed meanwhile.
+   */
   async setNoWait(noWait: boolean): Promise<void> {
-    await this.#save(await this.#load(), { noWait });
+    await this.#serialized(async () => {
+      const raw = await this.options.state.load();
+      const record: Record<string, unknown> = typeof raw === 'object' && raw !== null ? { ...raw } : {};
+      record.noWait = noWait;
+      await this.options.state.save({
+        active: null,
+        previous: null,
+        endorsements: [],
+        lastOutcome: null,
+        checkedAt: null,
+        ...record,
+      } as KeeperState);
+    });
   }
 
   /** The last update check's outcome, for a page that has just opened. */
@@ -389,7 +423,9 @@ export class ReleaseKeeper {
   }
 
   async #update(): Promise<ReleaseOutcome> {
-    const outcome = await this.#install(await this.#load());
+    // One controller per check: its first terminal failure aborts every request still in flight (`#fetchAll`).
+    const controller = new AbortController();
+    const outcome = await this.#install(await this.#load(), controller).finally(() => controller.abort());
     // `updated` already wrote its own record. Anything else rewrites only the outcome — and, in
     // passing, drops whatever in the record did not verify.
     if (outcome.status !== 'updated') {
@@ -403,18 +439,18 @@ export class ReleaseKeeper {
     return outcome;
   }
 
-  async #candidate(): Promise<SignedRelease | null> {
+  async #candidate(signal?: AbortSignal): Promise<SignedRelease | null> {
     const [manifestBytes, signatureBytes] = await Promise.all([
-      this.options.network.get(RELEASE_MANIFEST_FILE),
-      this.options.network.get(RELEASE_SIGNATURE_FILE),
+      this.options.network.get(RELEASE_MANIFEST_FILE, signal),
+      this.options.network.get(RELEASE_SIGNATURE_FILE, signal),
     ]);
     return manifestBytes === null || signatureBytes === null
       ? null
       : { manifestBytes, signatureText: decoder.decode(signatureBytes) };
   }
 
-  async #install(state: VerifiedState): Promise<ReleaseOutcome> {
-    const candidate = await this.#candidate();
+  async #install(state: VerifiedState, controller: AbortController): Promise<ReleaseOutcome> {
+    const candidate = await this.#candidate(controller.signal);
     if (candidate === null) return { status: 'unreachable' };
 
     const hadRelease = state.active !== null;
@@ -433,7 +469,7 @@ export class ReleaseKeeper {
 
     const { manifest } = decision;
     const cacheName = cacheNameFor(manifest);
-    const fetched = await this.#fetchAll(manifest, state.active);
+    const fetched = await this.#fetchAll(manifest, state.active, controller);
     if (fetched === 'unreachable') return { status: 'unreachable' };
     if (fetched === 'hash-mismatch') return { status: 'refused', refusal: 'hash-mismatch', hadRelease };
 
@@ -462,26 +498,39 @@ export class ReleaseKeeper {
    * tampered cache can neither poison the new release nor make a good release look like a bad deploy.
    *
    * A DEFERRED file (`isDeferredReleaseFile`) is skipped here: it is verified when something asks for it.
+   *
+   * THE CHECK ENDS AT ITS FIRST TERMINAL FAILURE. A lane that fails stops new work, and the answer does not wait for
+   * its siblings: `controller` aborts their requests and the first failure is returned at once, so a sibling stalled
+   * on a dead link cannot pin the check (and `#running`, and the `triedAt` stamp) for as long as it likes.
    */
   async #fetchAll(
     manifest: ReleaseManifest,
     active: VerifiedRelease | null,
+    controller: AbortController,
   ): Promise<Map<string, Uint8Array> | 'unreachable' | 'hash-mismatch'> {
     const paths = Object.keys(manifest.files).filter(path => !isDeferredReleaseFile(path));
     const results: (Uint8Array | 'unreachable' | 'hash-mismatch' | undefined)[] = Array.from(paths, () => undefined);
     let next = 0;
-    let failed = false;
+    let failure: 'unreachable' | 'hash-mismatch' | undefined;
+    let fail = (): void => undefined;
+    const failed = new Promise<void>(resolve => {
+      fail = resolve;
+    });
     const lane = async (): Promise<void> => {
-      while (!failed && next < paths.length) {
+      while (failure === undefined && next < paths.length) {
         const index = next++;
-        const result = await this.#fetchOne(manifest, active, paths[index] as string);
-        results[index] = result;
-        if (typeof result === 'string') failed = true;
+        const result = await this.#fetchOne(manifest, active, paths[index] as string, controller.signal);
+        if (typeof result === 'string') {
+          // The first failure is the answer; whatever the aborted siblings then report is not.
+          failure ??= result;
+          controller.abort();
+          fail();
+        } else results[index] = result;
       }
     };
-    await Promise.all(Array.from({ length: Math.min(FETCH_CONCURRENCY, paths.length) }, lane));
-    const refused = results.find(result => typeof result === 'string');
-    if (refused !== undefined) return refused as 'unreachable' | 'hash-mismatch';
+    const lanes = Promise.all(Array.from({ length: Math.min(FETCH_CONCURRENCY, paths.length) }, lane));
+    await Promise.race([lanes, failed]);
+    if (failure !== undefined) return failure;
     return new Map(paths.map((path, index) => [path, results[index] as Uint8Array]));
   }
 
@@ -489,11 +538,12 @@ export class ReleaseKeeper {
     manifest: ReleaseManifest,
     active: VerifiedRelease | null,
     path: string,
+    signal: AbortSignal,
   ): Promise<Uint8Array | 'unreachable' | 'hash-mismatch'> {
     const reusable = active !== null && active.manifest.files[path] === manifest.files[path];
     const cached = reusable ? await this.options.caches.get(active.cacheName, path) : null;
     const intact = cached !== null && (await verifyReleaseFile(manifest, path, cached)) ? cached : null;
-    const bytes = intact ?? (await this.options.network.get(path));
+    const bytes = intact ?? (await this.options.network.get(path, signal));
     if (bytes === null) return 'unreachable';
     return (await verifyReleaseFile(manifest, path, bytes)) ? bytes : 'hash-mismatch';
   }

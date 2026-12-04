@@ -271,6 +271,12 @@ export class DaemonClient {
   /** Failed reads in a row, and the pending re-read's timer; both reset by an answered read. */
   #failedReads = 0;
   #rereadTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The read in flight was started by a recovery signal (`retryNow`): a further signal is the same news. */
+  #recovering = false;
+  /** A recovery signal that arrived while another read was in flight: asked once when that read settles. */
+  #latched = false;
+  /** This backoff step has had its one immediate retry. Cleared when a read that was not a retry fails (a new step). */
+  #earlyUsed = false;
   /** Background reads refused for a step-up, answered with that refusal for a while rather than sent again. */
   readonly #backoff: StepUpBackoff;
   /** The daemon's machine-wide unlock refusal; other passive routes wait on it without sending. */
@@ -346,19 +352,46 @@ export class DaemonClient {
       this.#standings = standings(undefined, this.#surfaces);
       this.#ready = this.#pending();
     }
+    return this.#startRead(false);
+  }
+
+  /** Starts the one read in flight. Whatever signal arrived while it ran is answered the moment it settles. */
+  #startRead(recovery: boolean): Promise<void> {
+    this.#recovering = recovery;
     this.#reading = this.#read().finally(() => {
       this.#reading = undefined;
+      this.#recovering = false;
+      if (this.#latched) {
+        this.#latched = false;
+        this.retryNow();
+      }
     });
     return this.#reading;
   }
 
   /**
-   * Asks again NOW if the plugin list is unreadable (the device came back online, the feed reopened), instead of waiting
-   * out the rest of the backoff. A readable list, a read in flight and a stopped or refused client are left alone.
+   * The device came back online or the feed reopened: asks again NOW if the plugin list is unreadable, instead of waiting
+   * out the rest of the backoff. Bounded, so a burst of signals cannot become a burst of requests:
+   *
+   * - at most ONE immediate retry per backoff step (`#earlyUsed`); a retry that fails waits out the same step's
+   *   backoff again, and only a read the timer started moves to the next step;
+   * - a signal while a read is in flight is not lost: ONE is latched and answered when that read settles, if the list is
+   *   still unreadable. A signal while a retry is in flight is that retry's own news and is dropped;
+   * - a read that answers clears the pending retry (`#planReread`) and the latch (the list is no longer unreadable).
+   *
+   * A readable list and a stopped or refused client are left alone.
    */
   retryNow(): void {
-    if (this.#stopped || this.#refused || this.#reading !== undefined || this.#inventory?.kind !== 'unreadable') return;
-    void this.refresh();
+    if (this.#stopped || this.#refused) return;
+    if (this.#reading !== undefined) {
+      if (!this.#recovering) this.#latched = true;
+      return;
+    }
+    if (this.#inventory?.kind !== 'unreadable' || this.#earlyUsed) return;
+    this.#earlyUsed = true;
+    if (this.#rereadTimer !== undefined) clearTimeout(this.#rereadTimer);
+    this.#rereadTimer = undefined;
+    void this.#startRead(true);
   }
 
   get inventory(): Inventory | undefined {
@@ -562,18 +595,23 @@ export class DaemonClient {
     this.#rereadTimer = undefined;
     if (inventory.kind !== 'unreadable') {
       this.#failedReads = 0;
+      this.#earlyUsed = false;
+      this.#latched = false;
       return;
     }
     const waits = this.#rereadAfterMs;
     if (this.#stopped || this.#refused || waits.length === 0) return;
-    const wait = fullJitter(waits[Math.min(this.#failedReads, waits.length - 1)] as number, this.#random);
-    this.#failedReads += 1;
+    // An immediate retry that failed does not move to the next step: it waits this step's backoff again.
+    const step = this.#recovering ? Math.max(this.#failedReads - 1, 0) : this.#failedReads;
+    const wait = fullJitter(waits[Math.min(step, waits.length - 1)] as number, this.#random);
+    if (!this.#recovering) {
+      this.#failedReads += 1;
+      this.#earlyUsed = false;
+    }
     this.#rereadTimer = setTimeout(() => {
       this.#rereadTimer = undefined;
       if (this.#reading !== undefined || this.#stopped) return;
-      this.#reading = this.#read().finally(() => {
-        this.#reading = undefined;
-      });
+      void this.#startRead(false);
     }, wait);
   }
 

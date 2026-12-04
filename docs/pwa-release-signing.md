@@ -66,9 +66,19 @@ and what to do when something goes wrong.
     the same way. Nothing a page writes can make the worker serve an unverified release, accept an older one over a newer
     one it has confirmed (the floor), or skip a hash. A missing, wrongly typed or future-dated `triedAt` counts as "due"
     and only a real `true` counts as `noWait`.
-    **Files are fetched four at a time.** An install fetches the changed files with a concurrency of 4 instead of one by
-    one (a slow, high-latency link spends most of its time waiting on round trips). Each file is still hash-checked and
-    the install is still all-or-nothing before the swap.
+    **Every write of the record is serialized.** The record is one value and each write is a read followed by a save, so
+    two that overlapped could put back the older one's view: a page's `noWait` write that had read the record before an
+    install, saved after the swap, would have left a raw network (no active release) or an older release. The keeper
+    therefore runs EVERY write of the record (the swap, the outcome and `triedAt` stamps, and `noWait`) one after
+    another, and the `noWait` write patches only that field onto the record as it is when its turn comes; it never
+    carries a release from an earlier read. (An earlier revision of this document called the `noWait` write safe
+    without that; it was not.)
+    **Files are fetched four at a time, and a check ends at its first failure.** An install fetches the changed files
+    with a concurrency of 4 instead of one by one (a slow, high-latency link spends most of its time waiting on round
+    trips). Each file is still hash-checked and the install is still all-or-nothing before the swap. The first file that
+    fails (missing, or not matching the signed list) ends the check at once and aborts the requests still in flight, and
+    every request has its own deadline (`RELEASE_REQUEST_DEADLINE_MS`, 5 minutes), so one stalled request cannot pin the
+    check: the failure is recorded (`triedAt`) and the next open starts a fresh check.
     **Refusals are recorded, not shown.** What the check concluded (`lastOutcome`: current, updated, unverified,
     unreachable, or refused with its reason) is stored in that record and answered to a page that asks the worker
     (`fy-release-status`, `fy-release-check`). 5.0's page does not ask and has no release notice, so a refusal today
