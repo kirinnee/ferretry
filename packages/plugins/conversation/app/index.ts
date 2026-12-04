@@ -14,6 +14,8 @@ import { addToChatFor } from './composer/add-to-chat.ts';
 import { clearAttachmentCaches } from './composer/attachment-blob-cache.ts';
 import { deviceOutboxFor } from './composer/device-outbox-hook.ts';
 import { documentDraftStore, documentRestoreStore } from './composer/drafts.ts';
+import { forgetOutbox } from './composer/send-outbox-wiring.ts';
+import { offlineCopy } from './features/offline-copy/offline-copy.ts';
 import { lazyComponent } from './lazy.ts';
 import { queueCommands } from './queue/queue-commands.ts';
 import { workSearchCommandSource } from './search/work-search-commands.ts';
@@ -122,6 +124,9 @@ export default provideToShell(
       documentRestoreStore.clearDaemon(daemon);
       // ...and neither may it read the cached attachment images (object URLs) of that machine.
       clearAttachmentCaches(daemon);
+      // ...nor the offline copy of its chats, nor the messages typed for it and not yet sent (the person's own unpair only:
+      // a `4403` wipes the copy, never the outbox).
+      return Promise.all([offlineCopy().wipe(daemon), forgetOutbox(daemon)]).then(() => undefined);
     },
     // B12: each paired machine's saved messages are retried with no chat open (today's boot drain). The host's module
     // loads on first mount, so this file still holds no view code.

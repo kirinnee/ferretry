@@ -37,6 +37,9 @@ import {
   setForegroundPinScope,
 } from '../composer/seam.ts';
 import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
+import { isDeviceRefused } from '../features/offline-copy/device-refused.ts';
+import { OfflineCopyNote } from '../features/offline-copy/offline-copy-note.tsx';
+import { useOfflineCopy } from '../features/offline-copy/use-offline-copy.ts';
 import { QueueActionsContext } from '../queue/queue-actions-context.tsx';
 import { joinOutbox, joinQueue, queueActions } from '../queue/send-queue.ts';
 import { useSendView } from '../queue/use-send-view.ts';
@@ -142,6 +145,11 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   const readingPosition = useChatScrollSlot(daemonFerretKey(scope));
   const [view, setView] = useState<ChatSession | null>(null);
   const [entries, setEntries] = useState<readonly TranscriptEntry[]>([]);
+  /** Whether a live read of the transcript has landed: until it has, the offline copy (if any) is what is drawn. */
+  const [landed, setLanded] = useState(false);
+  const offline = useOfflineCopy(daemonId, ferretId, entries, landed);
+  const wipeOfflineCopy = useRef(offline.wipe);
+  wipeOfflineCopy.current = offline.wipe;
   /** The ferret's send ledger — where each message the reader (or a teammate) sent actually went. */
   const [sends, setSends] = useState<readonly LedgerSendRecord[]>([]);
   /** The ferret's durable queue — the first ticks of a message, before the ledger has it (`queue/send-queue.ts`). */
@@ -167,7 +175,10 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
       api: chatReadApi(client),
       ferretId,
       environment: browserChatRefreshEnvironment,
-      onTranscript: setEntries,
+      onTranscript: rows => {
+        setEntries(rows);
+        setLanded(true);
+      },
       onHistory: setHistoryStatus,
       onSends: rows => ledger.onSends(parseLedgerSendsResponse(rows)),
       onSendsFailed: ledger.onSendsFailed,
@@ -180,7 +191,11 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
       onError: setError,
       onTranscriptUnbound: setTranscriptUnbound,
       // A lost carrier is said once by the connection model: the last good view stays, and this says nothing.
-      quiet: isCarrierOutage,
+      // A device refusal (`4403`) wipes this machine's offline COPY and says it out loud (not quiet); the outbox stays.
+      quiet: reason => {
+        if (isDeviceRefused(reason)) wipeOfflineCopy.current();
+        return isCarrierOutage(reason);
+      },
     });
     refreshControl.current = control;
     return () => {
@@ -322,7 +337,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
    * its own route) and the composer, with the issue line naming what failed. Only the very first read is waited on.
    */
   const unread = useMemo(() => unreadChatSession(ferretId), [ferretId]);
-  const drawn = view ?? (error === null ? null : unread);
+  const drawn = view ?? (error === null && offline.entries === null ? null : unread);
   // What this chat last read of the ferret's turn, for the toolbar's turn word (`toolbar/turn-panel.tsx`): one reading,
   // the refresh's own, so the word follows every turn change the conversation does and never draws an older read.
   const drawnTurn = drawn?.state.turnState;
@@ -337,6 +352,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
       <p className="sr-only" data-session-error="" role="alert">
         {issue ?? ''}
       </p>
+      {offline.savedAt === undefined ? null : <OfflineCopyNote savedAt={offline.savedAt} />}
       {drawn !== null ? (
         <QueueActionsContext.Provider value={queueActionsValue}>
           <ChatTurnContext.Provider value={chatTurn}>
@@ -348,7 +364,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
               daemonId={daemonId}
               embedded={embedded}
               {...(ask === undefined ? {} : { ask })}
-              entries={placedEntries}
+              entries={offline.entries ?? placedEntries}
               history={history}
               liveActivity={liveActivity}
               onCancel={cancelSend}

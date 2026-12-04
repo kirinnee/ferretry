@@ -16,6 +16,7 @@
 import { RECORD_FORMAT } from '@ferretry/app';
 import type { DraftSent } from '../../contract/index.ts';
 import { attachmentErrorMessage } from './attachments.ts';
+import { fullJitterDelay } from '../features/outbox-backoff/full-jitter.ts';
 import { carrierDelivery, withReferences } from './seam.ts';
 
 /** A file chosen for a message that has not been uploaded yet; it goes up as part of the drain, before the send. */
@@ -169,8 +170,11 @@ export interface SendOutboxOptions {
   readonly resolve: OutboxResolve;
   readonly mintId: () => string;
   readonly now?: () => number;
-  /** How long to wait before trying the entries that could not leave again. */
-  readonly retryAfterMs?: number;
+  /** A number in [0, 1) for the retry's full jitter (D3c); `Math.random` by default. */
+  readonly random?: () => number;
+  /** The retry's first ceiling and its cap (1 s and 60 s by default). */
+  readonly retryBaseMs?: number;
+  readonly retryCapMs?: number;
   readonly setTimer?: (run: () => void, ms: number) => unknown;
   readonly clearTimer?: (handle: unknown) => void;
 }
@@ -193,7 +197,11 @@ export class SendOutbox {
   readonly #resolve: OutboxResolve;
   readonly #mintId: () => string;
   readonly #clock: () => number;
-  readonly #retryAfter: number;
+  readonly #random: () => number;
+  readonly #retryBase: number | undefined;
+  readonly #retryCap: number | undefined;
+  /** Failed rounds since something last left (or the person asked): the exponent of the next retry's ceiling. */
+  #rounds = 0;
   readonly #setTimer: (run: () => void, ms: number) => unknown;
   readonly #clearTimer: (handle: unknown) => void;
   readonly #entries = new Map<string, OutboxEntry>();
@@ -213,7 +221,9 @@ export class SendOutbox {
     this.#resolve = options.resolve;
     this.#mintId = options.mintId;
     this.#clock = options.now ?? Date.now;
-    this.#retryAfter = options.retryAfterMs ?? 20_000;
+    this.#random = options.random ?? Math.random;
+    this.#retryBase = options.retryBaseMs;
+    this.#retryCap = options.retryCapMs;
     this.#setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
     this.#clearTimer = options.clearTimer ?? (handle => clearTimeout(handle as ReturnType<typeof setTimeout>));
   }
@@ -340,6 +350,19 @@ export class SendOutbox {
     return 'cancelled';
   }
 
+  /**
+   * The person's own unpair: every entry is dropped, in this tab and on this device, and nothing is retried. Never called
+   * for a `4403` (the daemon's word, which a relay can forge): words the person typed are not lost on a refusal.
+   */
+  async wipe(): Promise<void> {
+    this.stop();
+    const ids = [...this.#entries.keys()];
+    this.#entries.clear();
+    this.#rounds = 0;
+    this.#publish();
+    await Promise.all(ids.map(id => this.#backend.delete(id).catch(() => undefined)));
+  }
+
   has(id: string): boolean {
     return this.#entries.has(id);
   }
@@ -427,6 +450,7 @@ export class SendOutbox {
         current.id,
       );
       this.#entries.delete(current.id);
+      this.#rounds = 0;
       this.#outcomes.set(current.id, { kind: 'sent', result });
       this.#publish();
       await this.#backend.delete(current.id).catch(() => undefined);
@@ -476,9 +500,15 @@ export class SendOutbox {
   #scheduleRetry(): void {
     if (this.#timer !== null) return;
     if (!this.#snapshot.some(entry => entry.refused !== true)) return;
+    const delay = fullJitterDelay(this.#rounds, {
+      random: this.#random,
+      ...(this.#retryBase === undefined ? {} : { baseMs: this.#retryBase }),
+      ...(this.#retryCap === undefined ? {} : { capMs: this.#retryCap }),
+    });
+    this.#rounds += 1;
     this.#timer = this.#setTimer(() => {
       this.#timer = null;
       void this.drainAll();
-    }, this.#retryAfter);
+    }, delay);
   }
 }
