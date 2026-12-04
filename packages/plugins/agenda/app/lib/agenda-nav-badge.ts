@@ -11,17 +11,25 @@
  */
 
 import type { FerretsNeedsYou } from '@ferretry/core-ferrets/contract';
-import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract';
+import { isMachineAgendaId, MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract';
 import { suggestionsKey, sweepAnsweredSuggestions } from '../hooks/use-answered-suggestion-sweep.ts';
 import { ruleClientOf } from './rule-client.ts';
 import { type AgendaRuntime, createAgendaRuntime, type RuntimeClient } from './agenda-runtime.ts';
-import { browserDeferredTimers, type DeferredTimers } from './agenda-inbox.ts';
+import { browserDeferredTimers, type DeferredTimers, type UnreadSession } from './agenda-inbox.ts';
 import { answeredSuggestions } from './answered-suggestions.ts';
 import { boardWants, deriveInbox } from './inbox-count.ts';
 import { InboxBoardReads } from './inbox-board-reads.ts';
 import { type InboxLocal, inboxLocal } from './inbox-local.ts';
 import { daemonSessionKey, daemonSessionScope } from './machine.ts';
 import { createNeedsYou } from './needs-you-hook.ts';
+import { boardWithRollup, onSaverModeChange, saverModeNow } from './saver-mode.ts';
+
+/**
+ * The conversations whose board the badge reads: all of them, except in the high performance mode, where a ferret's
+ * board waits for a tap and only the machine's own ledger is read (`saver-mode.ts`).
+ */
+const listedFor = (unread: readonly UnreadSession[]): readonly UnreadSession[] =>
+  saverModeNow() ? unread.filter(entry => isMachineAgendaId(entry.view.config.id)) : unread;
 
 /** The shape the shell takes (`NavBadge`): this machine's share, and a way to hear it change. */
 export interface InboxBadge {
@@ -61,7 +69,7 @@ export const inboxBadgeOf = (client: RuntimeClient, seams: InboxBadgeSeams = {})
     if ((machine.ferrets.getSnapshot().daemons.get(daemonId)?.sessions ?? null) === null) return false;
     if (!machine.agenda.rollup.getSnapshot().complete.has(daemonId) && !rollupSettled.has(machine)) return false;
     const failed = boardReads?.getSnapshot();
-    return boardWants(derived.unread, () => machine.connection, machine.agenda).every(
+    return boardWants(listedFor(derived.unread), () => machine.connection, machine.agenda).every(
       want => want.held() || failed?.has(want.id) === true,
     );
   };
@@ -77,7 +85,11 @@ export const inboxBadgeOf = (client: RuntimeClient, seams: InboxBadgeSeams = {})
           sessions: machine.ferrets.getSnapshot().daemons.get(connection.daemonId)?.sessions ?? null,
         },
       ],
-      (daemonId, sessionId) => boards.get(daemonSessionKey({ daemonId, sessionId })),
+      boardWithRollup(
+        (daemonId, sessionId) => boards.get(daemonSessionKey({ daemonId, sessionId })),
+        machine.agenda.rollup.getSnapshot(),
+        saverModeNow(),
+      ),
       {
         hidden: local.getSnapshot().hidden,
         replied: local.getSnapshot().replied,
@@ -102,7 +114,7 @@ export const inboxBadgeOf = (client: RuntimeClient, seams: InboxBadgeSeams = {})
     const changed = (): void => {
       const derived = derive(machine);
       if (wholeRead(machine, derived)) known = derived.total;
-      reads.sync(boardWants(derived.unread, connectionFor, machine.agenda));
+      reads.sync(boardWants(listedFor(derived.unread), connectionFor, machine.agenda));
       const key = suggestionsKey(derived.cards);
       if (key !== swept) {
         swept = key;
@@ -117,6 +129,9 @@ export const inboxBadgeOf = (client: RuntimeClient, seams: InboxBadgeSeams = {})
       local.subscribe(changed),
       reads.subscribe(changed),
       answeredSuggestions.subscribe(changed),
+      onSaverModeChange(changed),
+      // The count is derived from the roll-up in the mode, so a roll-up that lands counts at once.
+      machine.agenda.rollup.subscribe(changed),
     ];
     machine.agenda.hydrate(connection, daemonSessionScope(connection, MACHINE_AGENDA_ID)).catch(() => undefined);
     // The ferret store has already started this read; asking again joins it, and it settles whether it was read or failed.

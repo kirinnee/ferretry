@@ -3,6 +3,7 @@ import { AGENDA_CONFIG, AgendaPort, BUZZES, MODES, NUDGES, REST_NUDGES, SEEN } f
 import { AsksPort } from '@ferretry/core-asks/contract';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { AccessPort } from './contract/others.ts';
+import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import actions, { data, hooks, ui } from './manifest/generated/actions.ts';
 
@@ -41,7 +42,8 @@ export default definePlugin({
 
   needs: { asks: AsksPort, ferrets: FerretsPort },
   // Conversation (optional; lead ruling 2026-11-07): Off, nothing asks Agenda for the composer's `!` menu.
-  uses: { access: AccessPort, conversation: ConversationPort },
+  // Connections (optional): the Inbox reads the device's link mode (`linkModePort`) to read the roll-up only on a slow link.
+  uses: { access: AccessPort, conversation: ConversationPort, connections: ConnectionsPort },
   provides: { agenda: AgendaPort },
 
   actions,

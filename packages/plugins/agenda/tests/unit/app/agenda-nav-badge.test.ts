@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'bun:test';
 import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract';
 import { noteClientDaemon } from '@ferretry/app/testing';
+import { publishLinkMode } from '@ferretry/plugin-connections/contract';
 import app from '../../../app/index.ts';
 import { inboxBadgeOf, needsYouOf } from '../../../app/lib/agenda-nav-badge.ts';
 import { inboxCardKey } from '../../../app/lib/agenda-inbox.ts';
@@ -340,5 +341,22 @@ describe('the Agenda half’s shell parts', () => {
   it('shares one needs-you value per client with Ferrets’ list', () => {
     expect(needsYouOf(client)).toBe(needsYouOf(client));
     expect(needsYouOf({ call: (async () => ({ sessions: [] })) as never })).not.toBe(needsYouOf(client));
+  });
+});
+
+describe('the Inbox count on the nav entry, in the high performance mode', () => {
+  it('counts from the roll-up and reads no ferret’s board', async () => {
+    const withdraw = publishLinkMode({ linkMode: () => 'saver', subscribe: () => () => undefined });
+    try {
+      const { client, routes } = machine([ASK, NOTICE], [LEDGER], `fy_daemon_${'d'.repeat(43)}`);
+      const badge = inboxBadgeOf(client, { local: new InboxLocal() });
+      const stop = badge.subscribe(() => undefined);
+      await until(() => badge.count() === 3);
+      expect(badge.count()).toBe(3);
+      expect(routes.filter(route => route.startsWith('GET /v1/ferrets/:ferretId/agenda'))).toEqual([]);
+      stop();
+    } finally {
+      withdraw();
+    }
   });
 });
