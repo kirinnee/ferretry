@@ -37,6 +37,8 @@ import {
 } from '../../contract/index.ts';
 import { type BrowserSocket, createBrowserRelayDial } from '../adapters/browser-relay-dial.ts';
 import type { IntroducerRequest } from '../lib/introducers.ts';
+import { DIRECT_ACCEPT_CAP_MS, directAcceptDeadlineMs } from '../lib/keepalive-timing.ts';
+import type { MachineRtt } from '../lib/machine-rtt.ts';
 import { keptTunnel, type TunnelCarrier } from '../lib/tunnel-switch.ts';
 import type { WebRtcDialer } from '../lib/webrtc-carrier.ts';
 import { deferredSocket } from './deferred-socket.ts';
@@ -148,6 +150,12 @@ export interface CarrierRouterDependencies extends CarrierSocketDependencies {
   readonly drops?: Pick<CarrierDropLog, 'dropped' | 'reconnected'>;
   /** Told the round trip (ms) of every answered ping on any held session: the link-quality signal's one measurement. */
   readonly rtt?: (ms: number) => void;
+  /**
+   * The last round trip measured to each machine, kept across reloads. It sets how long a direct leg may take to be
+   * accepted (a slow link needs several round trips) and what a new session's keepalive assumes. Absent: nothing is
+   * known, and a direct leg keeps its 4 s.
+   */
+  readonly machineRtt?: MachineRtt;
   /**
    * This browser's WebRTC dialer (R677). Absent where the browser has no `RTCPeerConnection`: WebRTC is then passed
    * over untried, and the choice says so.
@@ -504,7 +512,7 @@ export class CarrierRouter {
       const entry = this.#entry(daemon);
       return walkingDial(
         this.deps,
-        () => this.#steps(daemon, plan, entry),
+        failures => this.#steps(daemon, plan, entry, failures),
         this.#observer(daemon, plan, true, entry),
         this.#scope(daemon.daemon, entry),
       )(events);
@@ -652,13 +660,46 @@ export class CarrierRouter {
     const leg: WalkLeg = {
       method,
       open: () => this.#dial(url),
-      deadlineMs: method.kind === 'relay' ? RELAY_SESSION_DEADLINE_MS : DIRECT_SESSION_DEADLINE_MS,
+      deadlineMs:
+        method.kind === 'relay'
+          ? RELAY_SESSION_DEADLINE_MS
+          : directAcceptDeadlineMs(this.deps.machineRtt?.last(daemon.daemon)),
     };
     return { kind: 'leg', leg };
   }
 
+  /**
+   * The walk, plus one more chance for a direct address on a link nobody has measured: with no relay to fall back on, a
+   * direct leg that missed its 4 s is dialled once more with the full {@link DIRECT_ACCEPT_CAP_MS}, because the 4 s was a
+   * guess and nothing else can carry the session. A relay that follows is never kept waiting for it.
+   */
+  async *#steps(
+    daemon: PairedDaemon,
+    plan: WalkPlan,
+    entry: CarrierEntry,
+    failures: readonly LegFailure[],
+  ): AsyncGenerator<WalkStep> {
+    const unmeasured = this.deps.machineRtt !== undefined && this.deps.machineRtt.last(daemon.daemon) === undefined;
+    const direct: WalkLeg[] = [];
+    let relayed = false;
+    for await (const step of this.#candidates(daemon, plan, entry)) {
+      yield step;
+      if (step.kind !== 'leg') continue;
+      if (step.leg.method.kind === 'relay') relayed = true;
+      else if (step.leg.method.kind === 'direct') direct.push(step.leg);
+    }
+    if (!unmeasured || relayed) return;
+    // Only a leg that ran out its own deadline was a guess: a refusal (4429, 4403) is the daemon's answer, and asking
+    // again with a fresh budget would multiply the dials the refusal already bounded.
+    const timedOut = (leg: WalkLeg): boolean =>
+      failures.some(failure => failure.acceptanceDeadline === true && sameCarrier(failure.method, leg.method));
+    // `retryOf`: the busy budget the first dial spent is the same one this dial draws on.
+    for (const leg of direct.filter(timedOut))
+      yield { kind: 'leg', leg: { ...leg, deadlineMs: DIRECT_ACCEPT_CAP_MS, retryOf: leg } };
+  }
+
   /** The walk: the remembered winner first, then the preference's order (today's `#candidates`). */
-  async *#steps(daemon: PairedDaemon, plan: WalkPlan, entry: CarrierEntry): AsyncGenerator<WalkStep> {
+  async *#candidates(daemon: PairedDaemon, plan: WalkPlan, entry: CarrierEntry): AsyncGenerator<WalkStep> {
     // A direct address standing in for an unreachable relay is never the remembered winner: the relay is tried first
     // again, so the walk flips back the moment it answers.
     const winner = entry.choice?.ok === true && !entry.fellBack ? entry.choice.method : undefined;
@@ -877,7 +918,11 @@ export class CarrierRouter {
         method: ConnectionMethod,
         end: Parameters<NonNullable<CarrierRouterDependencies['drops']>['dropped']>[3],
       ) => this.deps.drops?.dropped(daemonId, method.kind, 'requests', end),
-      rtt: (_method: ConnectionMethod, ms: number) => this.deps.rtt?.(ms),
+      rtt: (_method: ConnectionMethod, ms: number) => {
+        this.deps.rtt?.(ms);
+        this.deps.machineRtt?.record(daemonId, ms);
+      },
+      knownRtt: () => this.deps.machineRtt?.last(daemonId),
     };
   }
 
