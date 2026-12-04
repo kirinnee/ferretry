@@ -1,8 +1,8 @@
 /**
  * THE AGENDA OUTBOX'S BACKGROUND HOST. The shell mounts this ONCE PER PAIRED DAEMON at the frame root, outside the router,
  * so an answer saved while the machine could not be reached goes out when it can — after a reload too, with no Agenda page
- * open. It draws nothing. It offers the daemon's agenda client this machine's BACKGROUND client to send through (a call to a
- * locked machine waits for its unlock and never raises a prompt) and tries again at the moments an answer could now get
+ * open. It draws nothing. It offers the fleet this machine's BACKGROUND client to send through when no page has made the
+ * machine's own (a call to a locked machine waits for its unlock and never raises a prompt) and tries again at the moments an answer could now get
  * through: the browser comes back online, and this machine's event feed comes live (the bus reopened, the machine answers).
  *
  * Nothing can be sent twice by it: every entry travels under the request id it was saved with, so an answer the machine
@@ -17,7 +17,7 @@ import { daemonId } from '../../lib/machine.ts';
 /** Wires one daemon's outbox host: the sender it offers, and the moments that make the outbox try again. Returns the way to stop. */
 export const hostAgendaOutbox = (fleet: AgendaFleet, { daemon, client }: BackgroundViewProps): (() => void) => {
   const id = daemonId(daemon);
-  const withdraw = fleet.agenda.offerClient(id, client);
+  const withdraw = fleet.offerBackground(id, client);
   const live = client.feed?.subscribeLive(isLive => {
     if (isLive) void fleet.agenda.outbox.drainDaemon(id);
   });

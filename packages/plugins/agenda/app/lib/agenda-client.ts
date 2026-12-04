@@ -341,8 +341,6 @@ export class DaemonAgendaClient {
    * is sent, resent under the same id until the daemon has it. IndexedDB in a browser, memory where there is none.
    */
   readonly outbox: AgendaOutbox;
-  /** The clients a machine's background host offers for sending (it waits for an unlock rather than asking for one). */
-  readonly #offered = new Map<DaemonId, AgendaCall>();
 
   constructor(
     readonly store: DaemonAgendaStore = new DaemonAgendaStore(),
@@ -362,27 +360,12 @@ export class DaemonAgendaClient {
     });
   }
 
-  /** Offers a machine's client for the outbox to send through (the background host's). Returns the way to take it back. */
-  offerClient(daemonId: DaemonId, client: AgendaCall): () => void {
-    this.#offered.set(daemonId, client);
-    void this.outbox.drainDaemon(daemonId);
-    return () => {
-      if (this.#offered.get(daemonId) === client) this.#offered.delete(daemonId);
-    };
-  }
-
   #senderFor(daemonId: DaemonId): { readonly send: (entry: AgendaOutboxEntry) => Promise<unknown> } {
     return {
       send: entry => {
         const connection = daemonConnection({ daemonId });
         const scope = daemonSessionScope(connection, entry.ferretId);
-        return sendAgendaRequest(
-          connection,
-          scope,
-          entry.request,
-          entry.id,
-          this.#offered.get(daemonId) ?? this.#clientFor(connection),
-        );
+        return sendAgendaRequest(connection, scope, entry.request, entry.id, this.#clientFor(connection));
       },
     };
   }

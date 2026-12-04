@@ -6,12 +6,16 @@ import type { AgendaFleet } from '../../../app/lib/agenda-fleet.ts';
 const fakeFleet = () => {
   const log: string[] = [];
   const fleet = {
+    offerBackground: (daemon: string) => {
+      log.push(`offer ${daemon}`);
+      return () => log.push(`withdraw ${daemon}`);
+    },
     agenda: {
-      offerClient: (daemon: string) => {
-        log.push(`offer ${daemon}`);
-        return () => log.push(`withdraw ${daemon}`);
+      outbox: {
+        drainDaemon: async (daemon: string) => {
+          log.push(`drain ${daemon}`);
+        },
       },
-      outbox: { drainDaemon: async (daemon: string) => void log.push(`drain ${daemon}`) },
     },
   } as unknown as AgendaFleet;
   return { fleet, log };

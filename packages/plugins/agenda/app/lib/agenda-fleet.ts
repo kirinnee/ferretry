@@ -26,6 +26,13 @@ const UNREACHABLE: AgendaCall = {
 export class AgendaFleet {
   readonly #clients = new Map<DaemonId, AgendaCall>();
   readonly #runtimes = new WeakMap<object, AgendaRuntime>();
+  /**
+   * The BACKGROUND client of each machine, offered by the outbox host (`features/outbox`): a call through it to a locked
+   * machine waits for the unlock and never raises a prompt. It carries an answer only while no page has made the
+   * machine's ordinary client — which can ask for a passkey when the owner presses — so a reload's queued answers go out
+   * with no Agenda page open, and an answer given on a page goes through the page's own client.
+   */
+  readonly #background = new Map<DaemonId, AgendaCall>();
   /** The one agenda client every machine's runtime counts and answers through. */
   readonly agenda = new DaemonAgendaClient(new DaemonAgendaStore(), daemon => this.#clientFor(daemon));
 
@@ -52,13 +59,22 @@ export class AgendaFleet {
     return runtime;
   }
 
+  /** Offers the background client of a machine and sends what waits for it now. Returns the way to take it back. */
+  offerBackground(daemon: DaemonId, client: AgendaCall): () => void {
+    this.#background.set(daemon, client);
+    void this.agenda.outbox.drainDaemon(daemon);
+    return () => {
+      if (this.#background.get(daemon) === client) this.#background.delete(daemon);
+    };
+  }
+
   /** The client of ONE machine this device holds, or `undefined` for one it does not (never another machine's). */
   clientOf(daemon: DaemonId): AgendaCall | undefined {
     return this.#clients.get(daemon);
   }
 
   #clientFor(daemon: DaemonConnection): AgendaCall {
-    return this.#clients.get(daemon.daemonId) ?? UNREACHABLE;
+    return this.#clients.get(daemon.daemonId) ?? this.#background.get(daemon.daemonId) ?? UNREACHABLE;
   }
 }
 
