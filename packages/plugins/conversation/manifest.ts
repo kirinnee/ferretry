@@ -4,6 +4,7 @@ import { AsksPort } from '@ferretry/core-asks/contract';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { AccessPort } from '@ferretry/plugin-access/contract';
 import { ClaudeCodePort } from '@ferretry/plugin-claude-code/contract';
+import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
 import actions, { data, hooks, ui } from './manifest/generated/actions.ts';
 
 /**
@@ -38,7 +39,8 @@ export default definePlugin({
   // Code's redacted prompt route (`GET /v1/ferrets/:ferretId/prompt`). Without it the chat claims no dated turn.
   // Access: the composer's location chip reads the per-device "turn location back on" steps from Access's
   // `access.how-to-enable-location` hook; without it the chip keeps its generic steps.
-  uses: { claudeCode: ClaudeCodePort, access: AccessPort },
+  // Connections: the chat reads the device's link mode (`linkModePort`) to put heavy content behind a tap on a slow link.
+  uses: { claudeCode: ClaudeCodePort, access: AccessPort, connections: ConnectionsPort },
   provides: { conversation: ConversationPort },
 
   actions: { ...actions },

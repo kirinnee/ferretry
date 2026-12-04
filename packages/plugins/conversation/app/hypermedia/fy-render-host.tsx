@@ -10,6 +10,7 @@ import {
   type FyRenderHostData,
   readBody,
 } from './fy-render-parse.ts';
+import { TapToLoad } from '../features/tap-to-load/tap-to-load.tsx';
 import { authorTextBeside, LlmOnlyText } from './llm-text.tsx';
 import { HYPERMEDIA_SLOTS, HypermediaCode } from './slots.tsx';
 
@@ -80,7 +81,9 @@ function FyRenderPart({ block, data }: { readonly block: HostBlock; readonly dat
   const text = authorText(block, data);
   return (
     <>
-      <FyRenderBody data={data} />
+      <TapToLoad what="illustration">
+        <FyRenderBody data={data} />
+      </TapToLoad>
       {text === null ? null : <LlmOnlyText text={text} />}
     </>
   );

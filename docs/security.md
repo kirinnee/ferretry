@@ -258,6 +258,21 @@ Said plainly, because "zero trust" sounds like more than it is:
     an answer or a reply**.
   - **The tail of an ask's conversation** and the ferret's own text: the ferret wrote it, or you said it to the ferret.
     We did not add padding to a size bucket; that is a gap (see [Known gaps](#known-gaps)).
+- **The chat's offline copy on this device.** So a chat opens on a bad link, the app keeps the last 50 text messages of
+  each of the 10 most recent ferrets, per machine, in this browser (`fy-conversation-offline`) and shows them with
+  "Offline copy, as of 3:42 PM" until the live read arrives. It is **sealed with AES-GCM under a non-extractable key, but the
+  browser keeps that key next to the data**, so it is a speed bump: it stops a casual read of the raw browser files and a
+  backup taken without the page, and it does **not** stop code running on this origin or anyone holding your unlocked phone.
+  What goes in is the text of your messages and the ferret's replies as the chat shows it — only values the Vault already
+  knows are masked there, so **a ferret's reply can quote anything the ferret saw** and that is in the copy too. No tool output, images,
+  attachments, `fy-render` blocks, terminal previews, questions, permission or sign-in prompts, input requests or vault
+  material, and never the words you typed that have not been sent yet. **Accepted risk:** your own messages hold whatever you
+  typed or pasted into them, so a password you pasted into a message is in the copy (50 messages at most, 10 ferrets at most,
+  text only); **don't paste secrets into a chat.** The copy is deleted when you unpair the machine **and** when the machine
+  refuses this device (a refusal can be forged by a relay, and a copy is only a cache). **The refusal wipe happens when this
+  device next reaches the machine and is refused** — on whatever the app reads first, not only inside a chat. A device that never
+  comes back online keeps its copy until it does, or until you unpair: that is true of any offline copy. The messages you typed
+  and have not sent are a separate store, deleted only when you unpair, never on a refusal.
 - **Being cut off.** A relay or network can drop your traffic.
 - **Device health.** Nothing checks your phone's OS version, screen lock or disk encryption.
 - **Clone from a machine you don't trust.** The preview shows every command, but only you can decide
