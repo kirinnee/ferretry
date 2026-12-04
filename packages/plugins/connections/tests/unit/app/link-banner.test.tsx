@@ -7,6 +7,8 @@ import { DEVICE_SETTINGS_HREF } from '@ferretry/app';
 import { act } from 'react';
 import { type Mounted, mount } from '@ferretry/app/testing';
 import { LINK_BANNER_TEXT, linkBannerView } from '../../../app/features/link-quality/link-banner.tsx';
+import { DeviceConnectionPanel } from '../../../app/features/carrier/device-connection-panel.tsx';
+import { CarrierPreferenceStore } from '../../../app/lib/carrier-preference.ts';
 import { LinkModeToggle } from '../../../app/features/link-quality/link-mode-toggle.tsx';
 import { LinkModeStore } from '../../../app/features/link-quality/link-mode-store.ts';
 import { memoryStore } from '@ferretry/app';
@@ -74,4 +76,31 @@ test('the switch draws Auto, Always on and Off, and choosing one changes the mod
   expect(store.setting()).toBe('on');
   expect(store.linkMode()).toBe('saver');
   expect(view.container.querySelector('[data-link-mode-status]')?.textContent).toContain('you turned it on');
+});
+
+/** The paired-machine list with nothing paired; the snapshot is one stable object, as a store's is. */
+const EMPTY_LIST = { daemons: [] } as never;
+const NO_MACHINES = { snapshot: () => EMPTY_LIST, subscribe: () => () => undefined };
+
+// The banner's Change lands on /settings, which draws this panel. With the last machine unpaired the panel used to draw
+// nothing, so a device left on Always on had no switch to turn it off.
+test('the real Connection panel with no paired machine still draws the switch, and it switches the mode', async () => {
+  const store = newStore();
+  store.setSetting('on');
+  view = await mount(
+    <DeviceConnectionPanel daemons={NO_MACHINES} preferences={new CarrierPreferenceStore()} linkMode={store} webrtc />,
+  );
+  expect(view.container.querySelector('[data-device-connection]')).not.toBeNull();
+  expect(view.container.querySelector('[data-link-mode-toggle="on"]')).not.toBeNull();
+  // Nothing machine-specific is drawn.
+  expect(view.container.querySelectorAll('fieldset')).toHaveLength(1);
+  const off = view.container.querySelector<HTMLInputElement>('[data-link-mode-option="off"] input');
+  await act(async () => off?.click());
+  expect(store.setting()).toBe('off');
+  expect(view.container.querySelector('[data-link-mode-toggle="off"]')).not.toBeNull();
+});
+
+test('the Connection panel with no machine and no switch to show draws nothing', async () => {
+  view = await mount(<DeviceConnectionPanel daemons={NO_MACHINES} preferences={new CarrierPreferenceStore()} webrtc />);
+  expect(view.container.querySelector('[data-device-connection]')).toBeNull();
 });

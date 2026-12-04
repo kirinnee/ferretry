@@ -39,14 +39,19 @@ export function DeviceConnectionPanel({ daemons, preferences, drops, linkMode, w
     preferences.snapshot,
     preferences.snapshot,
   );
-  if (list.daemons.length === 0) return null;
+  // The slow-connection switch is this device's own, not a machine's: with the last machine unpaired the section still
+  // draws it, or a device left on Always on would have no way to switch it off (the banner's Change lands here).
+  const paired = list.daemons.length > 0;
+  if (!paired && linkMode === undefined) return null;
   return (
     <section className="flex flex-col gap-3" aria-labelledby="device-connection-heading" data-device-connection="">
       <h3 id="device-connection-heading" className="m-0 text-row font-semibold text-fg">
         Connection
       </h3>
       <p className="m-0 text-cell leading-base text-muted">
-        How this device reaches each machine. It is kept on this device only.
+        {paired
+          ? 'How this device reaches each machine. It is kept on this device only.'
+          : 'No machine is paired with this device. These settings are kept on this device only.'}
       </p>
       {list.daemons.map(daemon =>
         createElement(CarrierPreferenceSelector, {
