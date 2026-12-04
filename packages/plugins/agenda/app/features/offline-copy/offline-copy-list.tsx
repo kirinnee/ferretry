@@ -24,7 +24,11 @@ export function OfflineCopyList({ copies }: { readonly copies: readonly OfflineM
           ) : (
             <ul className="m-0 list-none p-0">
               {copy.items.map(item => (
-                <li data-agenda-offline-item={`${item.ferretId}/${item.id}`} key={`${item.ferretId}/${item.id}`}>
+                <li
+                  data-agenda-offline-item={`${item.ferretId}/${item.id}`}
+                  data-agenda-row={`offline:${item.ferretId}/${item.id}`}
+                  key={`${item.ferretId}/${item.id}`}
+                >
                   <strong>{item.title}</strong>
                   {item.body === '' ? null : <p className="m-0 text-muted">{item.body}</p>}
                   {item.options.length === 0 ? null : (
