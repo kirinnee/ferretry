@@ -12,8 +12,9 @@ import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-sto
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 
 /**
- * High performance mode (a slow link) and voice mode: the machine's ~34 kB/s stream is never opened on a slow link, and a
- * link that turns slow mid-call moves the loop to this phone's own speech with the normal close (1000).
+ * High performance mode (a slow link) and voice mode: the speech-engine probe and the machine's ~34 kB/s stream are never made on a
+ * slow link (the phone panel still posts its voice entry and renews it), and a link that turns slow mid-call moves the loop to
+ * this phone's own speech with the normal close (1000), once the machine's turn in flight has settled (the handoff suite).
  */
 
 let mounted: Mounted | null = null;
@@ -115,10 +116,12 @@ const slot = (
 const banner = (): string | null => mounted?.container.querySelector('[data-phone-banner]')?.textContent ?? null;
 
 describe('voice mode on a slow link (high performance mode)', () => {
-  test('pressing Voice mode: the machine is not asked and starts on this phone with the slow-link banner', async () => {
+  test('pressing Voice mode: the speech-engine probe and the voice stream are never made, and it starts on this phone with the slow-link banner', async () => {
     link('saver');
     const r = stub();
     const store = await press(r);
+    // The engine probe (GET /v1/voice/engine) and the stream are the machine reads this saves; the phone panel's own voice-entry
+    // POST and its renewal still go to the machine (see the handoff suite).
     expect(r.asked).toEqual([]);
     expect(r.streams()).toBe(0);
     expect(store.get('ferret-1')).toMatchObject({ active: true, engine: 'phone', banner: slowLinkBanner });

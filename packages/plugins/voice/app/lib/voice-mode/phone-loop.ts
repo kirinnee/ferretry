@@ -51,6 +51,29 @@ export const keptOnPhoneBanner = 'You chose to keep audio on this phone, so voic
 export const slowLinkBanner = "Slow connection: using this phone's speech";
 
 /**
+ * The most a slow-link handoff waits for the machine to settle a turn that is in flight (the person is talking, or the
+ * machine is turning their words into text and handing them to the ferret). The machine's own finish is a 5 s base plus half
+ * the turn's length, then a 1 s proof the phone is still there, then the send: a sentence settles well inside this. A turn
+ * that has not settled by then is given up on, and the phone takes over (the words in flight may be lost).
+ */
+export const HANDOFF_WAIT_MS = 30_000;
+
+/** The sentence said while a handoff waits for the machine to finish the turn in flight. */
+export const slowLinkWaitingNote = "Slow connection: finishing what you said, then using this phone's speech.";
+
+/**
+ * Whether the machine has a turn in flight, read from one of its snapshots: a turn has begun (`turn` > 0) and its outcome
+ * has not arrived yet (`last` is that turn's, once it is sent, heard, dropped, failed or cancelled). It holds through the
+ * Muted state too, which hides the machine's phase.
+ */
+export function turnInFlight(snapshot: {
+  readonly turn: number;
+  readonly last?: { readonly turn: number } | undefined;
+}): boolean {
+  return snapshot.turn > 0 && snapshot.last?.turn !== snapshot.turn;
+}
+
+/**
  * Hears the end of an utterance in a stream of microphone levels. Feed it each reading with its time; it answers `true`
  * once, at the first reading where speech was heard and {@link PAUSE_MS} of quiet has followed, then starts over. Quiet
  * before any speech is not a pause (the person has not started), and speech again cancels a pause in progress.

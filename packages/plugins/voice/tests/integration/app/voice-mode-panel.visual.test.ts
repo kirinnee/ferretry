@@ -265,7 +265,7 @@ describe('Voice mode panel', () => {
         }
       });
 
-      it(`a slow link starts voice mode on the phone with its banner, and the machine is never asked (${viewport.name}, ${theme})`, async () => {
+      it(`a slow link starts voice mode on the phone with its banner, and the speech-engine probe and the stream are never made (${viewport.name}, ${theme})`, async () => {
         const { context, tab } = await open('slow');
         try {
           await tab.locator('[data-voice-mode-start]').click();
