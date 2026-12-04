@@ -78,9 +78,10 @@ const fakeClient = (
   /** What each machine's roll-up answers: its conversations' items by session id. */
   rollups: Record<string, Record<string, readonly AgendaItem[]>> = {},
   /** How the machine's own agenda read goes: it lands empty (the daemon's answer), never answers, or fails. */
-  machineAgenda: 'empty' | 'never' | 'fail' = 'empty',
+  machineAgenda: 'empty' | 'never' | 'fail' | 'ok-then-fail' = 'empty',
 ) => {
   const rolled: string[] = [];
+  let machineReads = 0;
   // Each machine's roll-up through its own client, named by host.
   const rollup = new AgendaRollupStore(daemon =>
     callFromFetch(async input => {
@@ -105,8 +106,10 @@ const fakeClient = (
         const value = boards.get(`${daemon.daemonId}/${scope.sessionId}`);
         if (value !== undefined) store.applySnapshot(scope, value);
         else if (scope.sessionId === MACHINE_AGENDA_ID) {
-          if (machineAgenda === 'empty') store.applySnapshot(scope, board(MACHINE_AGENDA_ID, []));
-          else if (machineAgenda === 'fail') store.fail(scope);
+          machineReads += 1;
+          if (machineAgenda === 'empty' || (machineAgenda === 'ok-then-fail' && machineReads === 1))
+            store.applySnapshot(scope, board(MACHINE_AGENDA_ID, []));
+          else if (machineAgenda === 'fail' || machineAgenda === 'ok-then-fail') store.fail(scope);
         }
       }
     };
@@ -824,6 +827,21 @@ describe('useAgendaInboxModel: when it may say nothing is waiting (A1)', () => {
     await settleUntil(() => inbox().unreachable?.length === 1, 'the failed agenda read to be said', interact);
     expect(inbox().unreachable).toEqual([{ daemonId: studio.daemonId, machineName: 'Studio' }]);
     expect(inbox().pending).toBe(false);
+  });
+
+  test('says it can’t reach a machine whose own agenda RE-read failed after it once landed, with an empty cache (round 2)', async () => {
+    const calm = fakeClient(new Map(), { studio: {} }, 'ok-then-fail');
+    const inbox = await mountInbox(calm.client);
+    await settleUntil(() => inbox().pending === false, 'the first read to land', interact);
+    expect(inbox().unreachable ?? []).toEqual([]);
+
+    // A later re-read of the machine's own agenda fails: the older snapshot is shown, but "Nothing needs you" is not said.
+    await calm.client
+      .revalidate(studio, { daemonId: studio.daemonId, sessionId: MACHINE_AGENDA_ID })
+      .catch(() => undefined);
+    await settleUntil(() => inbox().unreachable?.length === 1, 'the failed re-read to be said', interact);
+    expect(inbox().unreachable).toEqual([{ daemonId: studio.daemonId, machineName: 'Studio' }]);
+    expect(inbox().cards).toEqual([]);
   });
 
   test('says it can’t reach a machine whose ferret list failed, though the roll-up is good (never "nothing")', async () => {

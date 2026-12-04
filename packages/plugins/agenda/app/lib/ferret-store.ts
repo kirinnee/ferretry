@@ -20,8 +20,8 @@ import { ListRefresh, type ListRefreshEnvironment, browserListRefreshEnvironment
 export interface FleetMachine {
   readonly sessions: readonly FerretView[] | null;
   /**
-   * The list read failed and no earlier read ever succeeded: `sessions` then holds only what the roll-up names, which is
-   * not "the machine has no ferrets". The Inbox says it cannot reach the machine instead of "Nothing needs you".
+   * The latest list read failed: `sessions` then holds the last good list (or, with none, only what the roll-up names),
+   * which is not "the machine has no ferrets". The Inbox says it cannot reach the machine instead of "Nothing needs you".
    */
   readonly listFailed?: boolean;
 }
@@ -102,11 +102,11 @@ export class AgendaFerretStore implements DaemonFleetStore {
       this.#listFailed = false;
       this.#failures = 0;
     } catch {
-      // A list that could not be read keeps the last good one; the first failure shows the ferrets the roll-up names,
-      // and says the list is missing (a failed list is never "no ferrets").
-      if (this.#rows === null) this.#listFailed = true;
+      // A list that could not be read keeps the last good one on screen (or, with none, the ferrets the roll-up names),
+      // and says the list is missing — a failed list is never "no ferrets", before or after an earlier good read.
+      this.#listFailed = true;
       this.#rows ??= [];
-      if (this.#listFailed) this.#retryList();
+      this.#retryList();
     }
     this.#publish();
   }

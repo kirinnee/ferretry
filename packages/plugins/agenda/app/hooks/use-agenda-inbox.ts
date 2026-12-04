@@ -482,8 +482,9 @@ export function useAgendaInboxModel(
   const machineAgendaStanding = useCallback(
     (daemonId: DaemonId): ReadStanding => {
       const key = daemonSessionKey({ daemonId, sessionId: MACHINE_AGENDA_ID });
-      if (boards.snapshots.has(key)) return 'ok';
-      return boards.statuses.get(key) === 'error' ? 'failed' : 'pending';
+      // The last re-read failing wins over an older snapshot: its rows stay shown, but "Nothing needs you" is not said.
+      if (boards.statuses.get(key) === 'error') return 'failed';
+      return boards.snapshots.has(key) ? 'ok' : 'pending';
     },
     [boards],
   );

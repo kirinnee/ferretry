@@ -377,8 +377,10 @@ describe('backoff', () => {
         },
       }),
       random: () => 1,
+      // A send's own deadline is not a backoff: a distinct one is told apart and left out.
+      sendTimeoutMs: 99_000,
       setTimer: (run, ms) => {
-        delays.push(ms);
+        if (ms !== 99_000) delays.push(ms);
         return run;
       },
       clearTimer: () => undefined,
@@ -581,10 +583,226 @@ describe('the cross-tab lock', () => {
       }),
     ).toBeNull();
     const asked: string[] = [];
-    const locks = browserAgendaOutboxLocks({
-      locks: { request: async (name: string, task: () => Promise<unknown>) => (asked.push(name), await task()) },
-    });
+    const held = new Set<string>();
+    const waiting: (() => void)[] = [];
+    // A Web Lock manager as the browser has it: `ifAvailable` gets `null` while the name is held; a plain request waits.
+    const request = async (name: string, ...rest: unknown[]): Promise<unknown> => {
+      asked.push(name);
+      const task = rest[rest.length - 1] as (lock: unknown) => Promise<unknown>;
+      const ifAvailable = typeof rest[0] === 'object';
+      while (held.has(name)) {
+        if (ifAvailable) return await task(null);
+        await new Promise<void>(resolve => waiting.push(resolve));
+      }
+      held.add(name);
+      try {
+        return await task({ name });
+      } finally {
+        held.delete(name);
+        for (const wake of waiting.splice(0)) wake();
+      }
+    };
+    const locks = browserAgendaOutboxLocks({ locks: { request } });
     expect(await locks?.run('fy-agenda-outbox:x', async () => 'done')).toBe('done');
     expect(asked).toEqual(['fy-agenda-outbox:x']);
+
+    // Held by another tab: it is said (`onBusy`), then waited for, and the task runs once the holder lets go.
+    let letGo!: () => void;
+    const holder = locks?.run(
+      'fy-agenda-outbox:y',
+      () => new Promise<string>(resolve => (letGo = () => resolve('first'))),
+    );
+    await settle();
+    let busy = 0;
+    const second = locks?.run(
+      'fy-agenda-outbox:y',
+      async () => 'second',
+      () => (busy += 1),
+    );
+    await settle();
+    expect(busy).toBe(1);
+    letGo();
+    expect(await holder).toBe('first');
+    expect(await second).toBe('second');
+  });
+});
+
+describe('the answer outbox, round 2 (PR 2769 recheck)', () => {
+  it('sends a row whose write lands while the drain that stopped at it is still leaving, with no outside trigger', async () => {
+    const daemon = new ScriptedDaemon();
+    const backend = new ControlledBackend();
+    backend.hold = true;
+    // A lock that gives itself back late: the drain's task has returned, the request for the lock has not settled.
+    let leave!: () => void;
+    const leaving = new Promise<void>(resolve => (leave = resolve));
+    const locks: AgendaOutboxLocks = {
+      run: async (_name, task) => {
+        const result = await task();
+        await leaving;
+        return result;
+      },
+    };
+    const { client } = clientOver(daemon, backend, undefined, { locks });
+    const answering = client.dismiss(daemonA, scopeA, 'A1');
+    await settle();
+    // A drain finds the head still being written and stops — but has not yet cleared.
+    void client.outbox.drainDaemon('daemon-a');
+    await settle();
+
+    backend.hold = false;
+    backend.release();
+    await settle();
+    // The write is durable now, while that drain is still leaving; once it clears, the answer goes by itself.
+    leave();
+    await settle();
+    expect(daemon.attempted).toEqual(['req-1']);
+    await answering;
+    expect(daemon.applied).toBe(1);
+  });
+
+  it('keeps nothing, and says so, when there is no IndexedDB: the answer is not marked kept', async () => {
+    const daemon = new ScriptedDaemon();
+    daemon.mode = 'down';
+    // The browser's fallback: a store that takes the put and keeps nothing past the page.
+    const { client } = clientOver(daemon, new MemoryAgendaOutboxBackend(false));
+    void client.dismiss(daemonA, scopeA, 'A1').catch(() => undefined);
+    await settle();
+    expect(client.outbox.snapshot().map(entry => entry.kept)).toEqual([false]);
+  });
+
+  it('falls back to a store that keeps nothing when the browser has no IndexedDB, so the card does not promise a queue', async () => {
+    expect(globalThis.indexedDB).toBeUndefined();
+    const daemon = new ScriptedDaemon();
+    daemon.mode = 'down';
+    const client = new DaemonAgendaClient(undefined, callFromFetch(daemon.fetcher), undefined, {
+      random: () => 0.5,
+      ...manualTimers(),
+    });
+    void client.dismiss(daemonA, scopeA, 'A1').catch(() => undefined);
+    await settle();
+    expect(client.outbox.snapshot().map(entry => entry.kept)).toEqual([false]);
+  });
+
+  it('ends a send that waits past its deadline, frees the lock, and tries again under the same request id', async () => {
+    const posts: { id: string; signal: AbortSignal | undefined }[] = [];
+    const call = {
+      call: async (route: string, init: { headers?: Record<string, string>; signal?: AbortSignal } = {}) => {
+        if (!route.startsWith('POST')) return board();
+        posts.push({ id: init.headers?.['x-fy-request-id'] ?? '', signal: init.signal });
+        // The first try hangs until its signal aborts, as a request on a dead link does; the second is answered.
+        if (posts.length > 1) return board('2026-07-31T01:00:00.000Z');
+        return await new Promise<never>((_, reject) =>
+          init.signal?.addEventListener('abort', () => reject(init.signal?.reason)),
+        );
+      },
+    };
+    let held = 0;
+    let acquired = 0;
+    const locks: AgendaOutboxLocks = {
+      run: async (_name, task) => {
+        held += 1;
+        acquired += 1;
+        try {
+          return await task();
+        } finally {
+          held -= 1;
+        }
+      },
+    };
+    const timers = manualTimers();
+    let sequence = 0;
+    const client = new DaemonAgendaClient(undefined, call as never, undefined, {
+      backend: new MemoryAgendaOutboxBackend(),
+      random: () => 0.5,
+      setTimer: timers.setTimer,
+      clearTimer: timers.clearTimer,
+      mintId: () => {
+        sequence += 1;
+        return `req-${sequence}`;
+      },
+      sendTimeoutMs: 5_000,
+      locks,
+    });
+
+    const answering = client.dismiss(daemonA, scopeA, 'A1');
+    await settle();
+    expect(posts).toHaveLength(1);
+    expect(held).toBe(1);
+
+    // Its deadline passes: the request is aborted, the lock is given back, the answer waits for its backoff.
+    const deadline = [...timers.pending.values()].find(timer => timer.ms === 5_000);
+    deadline?.run();
+    await settle();
+    expect(posts[0]?.signal?.aborted).toBe(true);
+    expect(held).toBe(0);
+    expect(client.outbox.snapshot().map(entry => [entry.id, entry.phase])).toEqual([['req-1', 'queued']]);
+
+    timers.fire();
+    await answering;
+    expect(posts.map(post => post.id)).toEqual(['req-1', 'req-1']);
+    expect(acquired).toBe(2);
+    expect(client.outbox.snapshot()).toEqual([]);
+  });
+
+  it('frees the lock at the deadline even when the sender never looks at its signal', async () => {
+    const timers = manualTimers();
+    let held = 0;
+    const locks: AgendaOutboxLocks = {
+      run: async (_name, task) => {
+        held += 1;
+        try {
+          return await task();
+        } finally {
+          held -= 1;
+        }
+      },
+    };
+    const outbox = new AgendaOutbox({
+      backend: new MemoryAgendaOutboxBackend(),
+      resolve: () => ({ send: () => new Promise<never>(() => undefined) }),
+      setTimer: timers.setTimer,
+      clearTimer: timers.clearTimer,
+      random: () => 0.5,
+      sendTimeoutMs: 7_000,
+      locks,
+    });
+    await outbox.submit({ daemonId: 'd', ferretId: 'f', request: { route: 'act', body: {} } });
+    await settle();
+    expect(held).toBe(1);
+    [...timers.pending.values()].find(timer => timer.ms === 7_000)?.run();
+    await settle();
+    expect(held).toBe(0);
+    expect(outbox.snapshot()).toHaveLength(1);
+  });
+
+  it('lets a board read go ahead while another instance holds the ferret’s lock', async () => {
+    const daemon = new ScriptedDaemon();
+    const reads: string[] = [];
+    const base = daemon.fetcher;
+    // Another tab holds the lock and does not let go: this one says it is busy, then waits for ever.
+    const locks: AgendaOutboxLocks = {
+      run: async (_name, _task, onBusy) => {
+        onBusy?.();
+        return await new Promise<never>(() => undefined);
+      },
+    };
+    const counting = new DaemonAgendaClient(
+      undefined,
+      callFromFetch(async (url, init) => {
+        if (init.method !== 'POST') reads.push(url);
+        return await base(url, init);
+      }),
+      undefined,
+      { backend: new MemoryAgendaOutboxBackend(), random: () => 0.5, ...manualTimers(), locks },
+    );
+
+    void counting.dismiss(daemonA, scopeA, 'A1').catch(() => undefined);
+    await settle();
+    // A second answer given while the lock is still held counts as queued too.
+    void counting.resolve(daemonA, scopeA, 'A2').catch(() => undefined);
+    await settle();
+    expect(await state(counting.revalidate(daemonA, scopeA))).toBe('resolved');
+    expect(reads).toHaveLength(1);
+    expect(daemon.attempted).toEqual([]);
   });
 });

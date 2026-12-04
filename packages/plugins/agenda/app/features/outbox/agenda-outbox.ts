@@ -44,6 +44,8 @@ export interface AgendaOutboxEntry {
 
 /** Where entries are kept: IndexedDB in a browser, a Map in a test. */
 export interface AgendaOutboxBackend {
+  /** False for a store that does not outlive the page (no IndexedDB): a put to it keeps nothing, so no card promises it. */
+  readonly durable?: boolean;
   all(): Promise<readonly AgendaOutboxEntry[]>;
   put(entry: AgendaOutboxEntry): Promise<void>;
   delete(id: string): Promise<void>;
@@ -51,6 +53,8 @@ export interface AgendaOutboxBackend {
 
 export class MemoryAgendaOutboxBackend implements AgendaOutboxBackend {
   readonly #entries = new Map<string, AgendaOutboxEntry>();
+  /** A test stands this in for a durable store; the browser's fallback (no IndexedDB) says `durable: false`. */
+  constructor(readonly durable: boolean = true) {}
   async all(): Promise<readonly AgendaOutboxEntry[]> {
     return [...this.#entries.values()];
   }
@@ -67,7 +71,8 @@ export class MemoryAgendaOutboxBackend implements AgendaOutboxBackend {
  * (`navigator.locks`), where it has them; a test hands one over to stand for two tabs.
  */
 export interface AgendaOutboxLocks {
-  run<T>(name: string, task: () => Promise<T>): Promise<T>;
+  /** `onBusy` is called once if another holder has the lock and this call must wait for it. */
+  run<T>(name: string, task: () => Promise<T>, onBusy?: () => void): Promise<T>;
 }
 
 /** The browser's cross-tab lock, or `null` where there is none (the outbox then only guards its own page). */
@@ -79,8 +84,21 @@ export const browserAgendaOutboxLocks = (
   try {
     const locks = source?.locks as { request?: unknown } | undefined;
     if (locks === undefined || typeof locks.request !== 'function') return null;
-    const request = locks.request.bind(locks) as <T>(name: string, task: () => Promise<T>) => Promise<T>;
-    return { run: (name, task) => request(name, task) };
+    const request = locks.request.bind(locks) as <T>(
+      name: string,
+      ...rest: [() => Promise<T>] | [{ readonly ifAvailable: true }, (lock: unknown) => Promise<T>]
+    ) => Promise<T>;
+    return {
+      run: async (name, task, onBusy) => {
+        // Ask without waiting first, so a lock another tab holds for a long time is SAID, not silently waited on.
+        const taken = await request<{ readonly result: unknown } | null>(name, { ifAvailable: true }, async lock =>
+          lock === null ? null : { result: await task() },
+        );
+        if (taken !== null) return taken.result as never;
+        onBusy?.();
+        return await request(name, task);
+      },
+    };
   } catch {
     return null;
   }
@@ -94,7 +112,8 @@ export const SETTLED_ELSEWHERE: unique symbol = Symbol('agenda-outbox-settled-el
 
 /** How a machine is asked: ONE entry, under its own request id. Resolves with the daemon's raw answer. */
 interface AgendaOutboxSender {
-  send(entry: AgendaOutboxEntry): Promise<unknown>;
+  /** `signal` aborts when this try has waited past its deadline: the request must end then. */
+  send(entry: AgendaOutboxEntry, signal?: AbortSignal): Promise<unknown>;
 }
 
 /** The sender for a machine, or `null` when this browser has no way to reach it right now. */
@@ -125,6 +144,16 @@ export interface AgendaOutboxRefusal {
 /** The base and the cap of the backoff between tries of a ferret whose answer could not leave. */
 const OUTBOX_BACKOFF_BASE_MS = 1_000;
 const OUTBOX_BACKOFF_CAP_MS = 60_000;
+/** How long one try may wait for the daemon's answer before it is abandoned (a retryable failure, same request id). */
+const OUTBOX_SEND_TIMEOUT_MS = 30_000;
+
+/** A try that waited past its deadline: no answer, so it says nothing about the answer and is tried again. */
+class AgendaOutboxSendTimeout extends Error {
+  constructor() {
+    super('The machine did not answer in time.');
+    this.name = 'AgendaOutboxSendTimeout';
+  }
+}
 
 /** The wait before the try after `failures` failed tries in a row (at least one): uniform in `[0, min(cap, base × 2^(n-1))]`. */
 export const backoffDelay = (
@@ -180,6 +209,8 @@ export interface AgendaOutboxOptions {
   readonly random?: () => number;
   readonly baseMs?: number;
   readonly capMs?: number;
+  /** How long one send may wait for its answer before it is aborted and tried again (default 30 s). */
+  readonly sendTimeoutMs?: number;
   readonly setTimer?: (run: () => void, ms: number) => unknown;
   readonly clearTimer?: (handle: unknown) => void;
   /**
@@ -223,6 +254,7 @@ export class AgendaOutbox {
   readonly #random: () => number;
   readonly #baseMs: number;
   readonly #capMs: number;
+  readonly #sendTimeoutMs: number;
   readonly #setTimer: (run: () => void, ms: number) => unknown;
   readonly #clearTimer: (handle: unknown) => void;
   readonly #onAcknowledged: ((entry: AgendaOutboxEntry, answer: unknown) => void) | undefined;
@@ -241,6 +273,10 @@ export class AgendaOutbox {
   /** Failed tries in a row, per ferret; a moment the signal came back resets it. */
   readonly #failures = new Map<string, number>();
   readonly #timers = new Map<string, unknown>();
+  /** Ferrets whose last drain stopped at a head still being written: its commit must drain them again. */
+  readonly #parked = new Set<string>();
+  /** Ferrets whose lock another tab holds: their answers count as queued while they wait for it. */
+  readonly #busy = new Set<string>();
   #refusals: readonly AgendaOutboxRefusal[] = [];
   #snapshot: readonly AgendaOutboxStanding[] = [];
   #seq = 0;
@@ -255,6 +291,7 @@ export class AgendaOutbox {
     this.#random = options.random ?? Math.random;
     this.#baseMs = options.baseMs ?? OUTBOX_BACKOFF_BASE_MS;
     this.#capMs = options.capMs ?? OUTBOX_BACKOFF_CAP_MS;
+    this.#sendTimeoutMs = options.sendTimeoutMs ?? OUTBOX_SEND_TIMEOUT_MS;
     this.#setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
     this.#clearTimer = options.clearTimer ?? (handle => clearTimeout(handle as ReturnType<typeof setTimeout>));
     this.#onAcknowledged = options.onAcknowledged;
@@ -332,12 +369,16 @@ export class AgendaOutbox {
     settled.catch(() => undefined);
     this.#entries.set(entry.id, entry);
     this.#commits.set(entry.id, 'saving');
+    // Another tab holds this ferret's lock: this answer waits for it too, and must not hold a board read meanwhile.
+    if (this.#busy.has(ferretKey(entry.daemonId, entry.ferretId))) queued();
     this.#publish();
     // NOTHING LEAVES BEFORE ITS ROW IS DURABLE: a send that landed before the put could be lost with the page, and a
     // delete that ran before the put would leave a finished answer in the store. The drain holds at an entry still saving.
     let commit: Commit = 'saved';
     try {
       await this.#backend.put(entry);
+      // A store that does not outlive the page (no IndexedDB) kept nothing: it goes out from this page alone.
+      if (this.#backend.durable === false) commit = 'memory-only';
     } catch {
       // Not stored (no IndexedDB, private window): it still goes out from this tab, but no card promises it survives.
       commit = 'memory-only';
@@ -349,8 +390,23 @@ export class AgendaOutbox {
       // Wiped (or finished) while the put was open: the row it wrote must not outlive the entry.
       await this.#backend.delete(entry.id).catch(() => undefined);
     }
-    void this.drain(entry.daemonId, entry.ferretId);
+    this.#drainAfterCommit(entry.daemonId, entry.ferretId);
     return { id: entry.id, settled, queued: queuedPromise };
+  }
+
+  /**
+   * A write landed. A drain that stopped at it while it was being written may still be LEAVING (its lock not yet given
+   * back): joining it would send nothing, so that drain is followed by a new one once it has cleared.
+   */
+  #drainAfterCommit(daemonId: string, ferretId: string): void {
+    const key = ferretKey(daemonId, ferretId);
+    const leaving = this.#parked.has(key) ? this.#flights.get(key) : undefined;
+    if (leaving === undefined) {
+      void this.drain(daemonId, ferretId);
+      return;
+    }
+    const again = (): void => void this.drain(daemonId, ferretId);
+    leaving.then(again, again);
   }
 
   /** The signal may be back: forget the backoff and send every waiting ferret's answers now. */
@@ -380,7 +436,9 @@ export class AgendaOutbox {
     }
     const running = this.#flights.get(key);
     if (running !== undefined) return running;
+    this.#parked.delete(key);
     const flight = this.#drainFerret(daemonId, ferretId).finally(() => {
+      this.#busy.delete(key);
       this.#flights.delete(key);
       this.#sending.delete(key);
       this.#publish();
@@ -395,7 +453,18 @@ export class AgendaOutbox {
     this.#cancelTimer(key);
     // One drain per daemon + ferret across every tab of this browser: whoever holds the lock sends, the others wait.
     if (this.#locks === null) return this.#drainLocked(daemonId, ferretId);
-    return this.#locks.run(`fy-agenda-outbox:${key}`, () => this.#drainLocked(daemonId, ferretId));
+    return this.#locks.run(
+      `fy-agenda-outbox:${key}`,
+      () => {
+        this.#busy.delete(key);
+        return this.#drainLocked(daemonId, ferretId);
+      },
+      () => {
+        // Another tab is sending this ferret's answers, maybe for a long while: ours count as queued until it lets go.
+        this.#busy.add(key);
+        this.#hold(daemonId, ferretId);
+      },
+    );
   }
 
   /** The drain proper, with this ferret's lock held (or alone in its browser). */
@@ -409,7 +478,10 @@ export class AgendaOutbox {
         .sort(order)[0];
       if (next === undefined) return;
       // The head is still being written: it goes (and what is behind it) once the write lands, which drains again.
-      if (this.#commits.get(next.id) === 'saving') return;
+      if (this.#commits.get(next.id) === 'saving') {
+        this.#parked.add(key);
+        return;
+      }
       const sender = this.#resolve(daemonId);
       if (sender === null) {
         // Nothing to dial with: hold, and look again by backoff in case no trigger comes.
@@ -421,7 +493,7 @@ export class AgendaOutbox {
       this.#publish();
       let answer: unknown;
       try {
-        answer = await sender.send(next);
+        answer = await this.#attempt(sender, next);
       } catch (failure) {
         // The entry may have been wiped (an unpair) while it was in flight: nothing more to say about it.
         if (!this.#entries.has(next.id)) return;
@@ -443,6 +515,25 @@ export class AgendaOutbox {
       this.#waiters.delete(next.id);
       if (waiter === undefined) this.#onAcknowledged?.(next, answer);
       else waiter.resolve(answer);
+    }
+  }
+
+  /** One send with a deadline: past it the request is aborted and the try fails as a timeout (waiting, same request id). */
+  async #attempt(sender: AgendaOutboxSender, entry: AgendaOutboxEntry): Promise<unknown> {
+    const controller = new AbortController();
+    let timer: unknown;
+    const expired = new Promise<never>((_, reject) => {
+      timer = this.#setTimer(() => {
+        const timeout = new AgendaOutboxSendTimeout();
+        controller.abort(timeout);
+        reject(timeout);
+      }, this.#sendTimeoutMs);
+    });
+    expired.catch(() => undefined);
+    try {
+      return await Promise.race([sender.send(entry, controller.signal), expired]);
+    } finally {
+      this.#clearTimer(timer);
     }
   }
 

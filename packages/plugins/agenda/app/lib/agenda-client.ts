@@ -139,23 +139,26 @@ const sendAgendaRequest = async (
   request: AgendaOutboxRequest,
   requestId: string,
   client: AgendaCall,
+  signal?: AbortSignal,
 ): Promise<unknown> => {
   const headers = requestIdHeaders(requestId);
+  // `signal` ends a try that waited past the outbox's deadline: the resend that follows is this same request id.
+  const aborts = signal === undefined ? {} : { signal };
   if (request.route === 'replies')
     return await callAgenda(
       daemon,
       scope,
       SESSION_AGENDA_REPLIES,
-      { params: ferretParams(scope), body: {}, headers },
+      { params: ferretParams(scope), body: {}, headers, ...aborts },
       client,
     );
   return await (isMachineAgendaId(scope.sessionId)
-    ? callAgenda(daemon, scope, MACHINE_AGENDA_ACT, { body: request.body, headers }, client)
+    ? callAgenda(daemon, scope, MACHINE_AGENDA_ACT, { body: request.body, headers, ...aborts }, client)
     : callAgenda(
         daemon,
         scope,
         SESSION_AGENDA_ACT,
-        { params: ferretParams(scope), body: request.body, headers },
+        { params: ferretParams(scope), body: request.body, headers, ...aborts },
         client,
       ));
 };
@@ -354,19 +357,22 @@ export class DaemonAgendaClient {
     this.rollup = new AgendaRollupStore(client);
     this.outbox = new AgendaOutbox({
       ...outbox,
-      backend: outbox.backend ?? browserAgendaOutboxBackend() ?? new MemoryAgendaOutboxBackend(),
+      // No IndexedDB: the answer still goes out from this page, but nothing is kept (the card says so).
+      backend: outbox.backend ?? browserAgendaOutboxBackend() ?? new MemoryAgendaOutboxBackend(false),
       resolve: daemonId => this.#senderFor(daemonId as DaemonId),
       // An answer that was queued before a reload reaches the daemon with nobody waiting: its board moved.
       onAcknowledged: entry => this.#answeredElsewhere(entry),
     });
   }
 
-  #senderFor(daemonId: DaemonId): { readonly send: (entry: AgendaOutboxEntry) => Promise<unknown> } {
+  #senderFor(daemonId: DaemonId): {
+    readonly send: (entry: AgendaOutboxEntry, signal?: AbortSignal) => Promise<unknown>;
+  } {
     return {
-      send: entry => {
+      send: (entry, signal) => {
         const connection = daemonConnection({ daemonId });
         const scope = daemonSessionScope(connection, entry.ferretId);
-        return sendAgendaRequest(connection, scope, entry.request, entry.id, this.#clientFor(connection));
+        return sendAgendaRequest(connection, scope, entry.request, entry.id, this.#clientFor(connection), signal);
       },
     };
   }
