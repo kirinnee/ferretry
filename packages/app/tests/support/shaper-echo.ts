@@ -3,7 +3,55 @@
  * `tests/perf/bad-network/` for what does): an echo upstream on loopback, a shaper in front of it, and a client that
  * records when each chunk arrived. Everything it opens is closed by `stopAll`.
  */
-import { type LinkProfile, type Shaper, startShaper } from '../../../../scripts/test/shaper/index.ts';
+import { type LinkProfile, type Shaper, type ShaperClock, startShaper } from '../../../../scripts/test/shaper/index.ts';
+
+/**
+ * A clock a test drives by hand: nothing fires until `advanceTo` or `fireNext` says so, so a timer that wakes EARLY is a
+ * line in a test, not luck.
+ */
+export const fakeClock = () => {
+  let time = 0;
+  let next = 0;
+  const timers = new Map<number, { at: number; run: () => void }>();
+  const clock: ShaperClock = {
+    now: () => time,
+    setTimeout: (run, ms) => {
+      next += 1;
+      timers.set(next, { at: time + ms, run });
+      return next;
+    },
+    clearTimeout: handle => void timers.delete(handle as number),
+  };
+  const earliest = (): [number, { at: number; run: () => void }] | undefined =>
+    [...timers.entries()].sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0];
+  return {
+    clock,
+    now: (): number => time,
+    /** Timers still waiting. */
+    pending: (): number => timers.size,
+    /** When the earliest waiting timer is due. */
+    nextDue: (): number | undefined => earliest()?.[1].at,
+    /** Moves the time to `at` WITHOUT firing anything. */
+    setTime: (at: number): void => {
+      time = at;
+    },
+    /** Fires the earliest waiting timer now, whatever time it asked for: an early wake. */
+    fireNext: (): void => {
+      const first = earliest();
+      if (first === undefined) return;
+      timers.delete(first[0]);
+      first[1].run();
+    },
+    /** Moves the time to `at` and fires, in due order, every timer due by then (and any it arms that is due too). */
+    advanceTo: (at: number): void => {
+      time = at;
+      for (let first = earliest(); first !== undefined && first[1].at <= time; first = earliest()) {
+        timers.delete(first[0]);
+        first[1].run();
+      }
+    },
+  };
+};
 
 export const total = (received: readonly { size: number }[]): number =>
   received.reduce((sum, part) => sum + part.size, 0);
@@ -45,11 +93,12 @@ export const shaperHarness = () => {
       stops.push(() => server.stop(true));
       return { port: server.port };
     },
-    shaped: (upstreamPort: number, link: LinkProfile): Shaper => {
+    shaped: (upstreamPort: number, link: LinkProfile, clock?: ShaperClock): Shaper => {
       const shaper = startShaper({
         label: 'test',
         upstream: { hostname: '127.0.0.1', port: upstreamPort },
         profile: link,
+        ...(clock === undefined ? {} : { clock }),
       });
       stops.push(() => shaper.stop());
       return shaper;

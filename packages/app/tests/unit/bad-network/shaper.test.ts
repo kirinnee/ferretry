@@ -4,8 +4,7 @@
  * through a real echo upstream on loopback.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import net from 'node:net';
-import { shaperHarness, total, waitUntil } from '../../support/shaper-echo.ts';
+import { fakeClock, shaperHarness, total, waitUntil } from '../../support/shaper-echo.ts';
 import {
   CLEAN,
   IDLE_LINK,
@@ -136,18 +135,64 @@ describe('the TCP shaper through a real echo upstream', () => {
       socket: { open: () => undefined, data: (_socket, data) => void got.push(...data) },
     });
     try {
-      const shaper = harness.shaped(sink.port, { ...CLEAN, rttMs: 600 });
+      // A clock the test drives: no native timer's jitter decides which segment is due first.
+      const time = fakeClock();
+      const shaper = harness.shaped(sink.port, { ...CLEAN, rttMs: 600 }, time.clock);
       const client = await harness.dial(shaper.port);
       client.socket.write(new Uint8Array(10).fill(1));
       // The first bytes must be IN the shaper's queue (scheduled under latency) before the profile changes.
       await waitUntil(() => shaper.counters().up === 10, 2000);
       shaper.setProfile(CLEAN);
       client.socket.write(new Uint8Array(20).fill(2));
+      await waitUntil(() => shaper.counters().up === 30, 2000);
+      // Both are held: the second was offered on a clean link but waits behind the first.
+      time.setTime(850);
+      time.fireNext();
+      expect(shaper.counters().upWritten).toBe(0);
+      time.advanceTo(1000);
       await waitUntil(() => got.length === 30, 3000);
       expect(got).toEqual([...new Array<number>(10).fill(1), ...new Array<number>(20).fill(2)]);
     } finally {
       sink.stop(true);
     }
+  });
+
+  test('a timer that wakes EARLY does not strand the queue head: it is still released by its due time, with no further write', async () => {
+    const seen: number[] = [];
+    const time = fakeClock();
+    const shaper = harness.shaped(harness.echo(seen).port, { ...CLEAN, rttMs: 600 }, time.clock);
+    const client = await harness.dial(shaper.port);
+    client.socket.write(new Uint8Array(10));
+    await waitUntil(() => shaper.counters().up === 10, 2000);
+    // Offered at 0 under 600 ms of RTT: the handshake holds it to 600, half the RTT more puts it on the wire at 900.
+    expect(time.nextDue()).toBe(900);
+    // The runtime wakes the timer 50 ms before the head is due (well past the 1 ms the release tolerates): nothing leaves.
+    time.setTime(850);
+    time.fireNext();
+    await Bun.sleep(50);
+    expect(shaper.counters().upWritten).toBe(0);
+    // No other write ever comes: whatever waits on the head must release it by its due time.
+    time.advanceTo(900);
+    await waitUntil(() => seen.length === 1, 2000);
+    expect(shaper.counters().upWritten).toBe(10);
+  });
+
+  test('one timer per direction waits on the queue head, however many segments queue behind it', async () => {
+    const time = fakeClock();
+    const shaper = harness.shaped(harness.echo().port, { ...CLEAN, kbps: 64 }, time.clock);
+    const client = await harness.dial(shaper.port);
+    client.socket.write(new Uint8Array(2920));
+    await waitUntil(() => shaper.counters().up === 2920, 2000);
+    // Two 1,460 B segments, 182.5 ms and 365 ms: one timer, on the first.
+    expect(time.pending()).toBe(1);
+    expect(time.nextDue()).toBe(182.5);
+    time.advanceTo(182.5);
+    await waitUntil(() => shaper.counters().upWritten === 1460, 2000);
+    // The second segment is the head now, and it has a timer of its own.
+    expect(time.pending()).toBe(1);
+    expect(time.nextDue()).toBe(365);
+    time.advanceTo(365);
+    await waitUntil(() => shaper.counters().upWritten === 2920, 2000);
   });
 
   test('a down-only blackout still carries the request and loses the answer', async () => {
@@ -165,19 +210,39 @@ describe('the TCP shaper through a real echo upstream', () => {
 
   test('blackout restore: an IDLE connection observes a RESET (ECONNRESET), not a graceful close', async () => {
     const shaper = harness.shaped(harness.echo().port, CLEAN);
-    const events: string[] = [];
-    // A node socket tells a reset (error ECONNRESET) from a FIN (`end`); Bun's own client reports both as `close`.
-    const peer = net.connect(shaper.port, '127.0.0.1');
-    peer.on('error', error => events.push(`error ${(error as NodeJS.ErrnoException).code}`));
-    peer.on('end', () => events.push('end'));
-    peer.resume();
-    await new Promise<void>(resolve => peer.once('connect', () => resolve()));
-    await Bun.sleep(100);
-    shaper.blackout();
-    await Bun.sleep(100);
-    shaper.endBlackout();
-    await waitUntil(() => peer.destroyed, 2000);
-    expect(events).toEqual(['error ECONNRESET']);
+    // The peer is a separate REAL Node process. A node socket tells a reset (`error ECONNRESET`) from a FIN (`end`); Bun's own
+    // client reports both as `close`, and Bun's in-process node:net peer reports `end` for an idle clean socket even when the
+    // wire carried a RST. One event per line on stdout.
+    const peerScript = [
+      "const s = require('node:net').connect(Number(process.argv[1]), '127.0.0.1');",
+      "s.on('connect', () => console.log('connect'));",
+      "s.on('error', error => console.log('error ' + error.code));",
+      "s.on('end', () => console.log('end'));",
+      "s.on('close', () => console.log('close'));",
+      's.resume();',
+    ].join('\n');
+    const peer = Bun.spawn(['node', '-e', peerScript, String(shaper.port)], {
+      stdout: 'pipe',
+      stderr: 'ignore',
+      stdin: 'ignore',
+    });
+    try {
+      let output = '';
+      const reading = (async () => {
+        const decoder = new TextDecoder();
+        for await (const chunk of peer.stdout) output += decoder.decode(chunk, { stream: true });
+      })();
+      await waitUntil(() => output.includes('connect\n'), 5000);
+      await Bun.sleep(100);
+      shaper.blackout();
+      await Bun.sleep(100);
+      shaper.endBlackout();
+      await peer.exited;
+      await reading;
+      expect(output.trim().split('\n')).toEqual(['connect', 'error ECONNRESET', 'close']);
+    } finally {
+      peer.kill();
+    }
   });
 
   test('blackout: nothing is delivered, then every open connection is reset and a new one works', async () => {

@@ -27,6 +27,19 @@ export interface ByteCounters {
   readonly connections: number;
 }
 
+/** The clock a shaper reads and sleeps on. A test injects one it can fire by hand; the default is the real one. */
+export interface ShaperClock {
+  now(): number;
+  setTimeout(run: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+const REAL_CLOCK: ShaperClock = {
+  now: () => performance.now(),
+  setTimeout: (run, ms) => setTimeout(run, ms),
+  clearTimeout: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
 export interface ShaperOptions {
   /** A name for logs and results (`site`, `daemon`). */
   readonly label: string;
@@ -34,6 +47,8 @@ export interface ShaperOptions {
   readonly profile: LinkProfile;
   /** In [0, 1); a seeded one makes a run repeatable. Default `Math.random`. */
   readonly random?: () => number;
+  /** Default: the real clock. */
+  readonly clock?: ShaperClock;
 }
 
 export interface Shaper {
@@ -108,8 +123,10 @@ class Pipe {
   private lastRelease: Record<Direction, number> = { up: 0, down: 0 };
   /** Segments the link holds, per direction, in the order they were offered (a TCP stream never reorders). */
   private readonly inFlight: Record<Direction, { releaseAt: number; bytes: Uint8Array }[]> = { up: [], down: [] };
-  private readonly timers = new Set<ReturnType<typeof setTimeout>>();
-  private readonly openedAt = performance.now();
+  private readonly timers = new Set<unknown>();
+  /** The one timer waiting on each direction's queue head. */
+  private readonly wakeups: Record<Direction, unknown> = { up: undefined, down: undefined };
+  private readonly openedAt: number;
   private upstream: Socket<unknown> | undefined;
   private upstreamSink: Sink | undefined;
   private clientSink: Sink | undefined;
@@ -120,6 +137,7 @@ class Pipe {
     private readonly shaper: ShaperState,
     private readonly client: Socket<unknown>,
   ) {
+    this.openedAt = shaper.clock.now();
     this.clientSink = new Sink(client, bytes => shaper.written('down', bytes));
   }
 
@@ -155,7 +173,7 @@ class Pipe {
     const state = this.shaper;
     state.count(direction, bytes.length);
     const profile = state.profile;
-    const now = performance.now();
+    const now = state.clock.now();
     // The handshake: the client's first bytes cannot leave before SYN → SYN-ACK → ACK has taken one RTT.
     const arrival = direction === 'up' ? Math.max(now, this.openedAt + profile.rttMs) : now;
     const { state: next, departures } = schedule(this.link[direction], profile, arrival, bytes.length, state.random);
@@ -166,15 +184,29 @@ class Pipe {
       const releaseAt = Math.max(this.lastRelease[direction], part.releaseAt);
       this.lastRelease[direction] = releaseAt;
       this.inFlight[direction].push({ releaseAt, bytes: bytes.subarray(part.offset, part.offset + part.size) });
-      // Timers of nearly equal due times can fire out of order; the queue is what keeps the stream in order.
-      this.later(releaseAt - now, () => this.release(direction));
     }
+    this.arm(direction);
+  }
+
+  /**
+   * ONE timer per direction, always on the queue head. A timer that wakes before the head is due (a runtime may wake a
+   * little early) finds nothing to release and arms again for what is left, so the head is never left without a wakeup.
+   */
+  private arm(direction: Direction): void {
+    const head = this.inFlight[direction][0];
+    if (this.wakeups[direction] !== undefined || head === undefined) return;
+    const timer = this.later(head.releaseAt - this.shaper.clock.now(), () => {
+      this.wakeups[direction] = undefined;
+      this.release(direction);
+      this.arm(direction);
+    });
+    this.wakeups[direction] = timer;
   }
 
   /** Delivers, in order, every queued segment whose time has come. */
   private release(direction: Direction): void {
     const queue = this.inFlight[direction];
-    const now = performance.now();
+    const now = this.shaper.clock.now();
     while (queue.length > 0 && (queue[0] as { releaseAt: number }).releaseAt <= now + 1) {
       const next = queue.shift() as { bytes: Uint8Array };
       this.deliver(direction, next.bytes);
@@ -192,7 +224,7 @@ class Pipe {
   /** A side closed: the other side closes once what was already in its queue has been delivered. */
   finish(from: Direction): void {
     if (this.dead) return;
-    const wait = Math.max(0, this.lastRelease[from] - performance.now());
+    const wait = Math.max(0, this.lastRelease[from] - this.shaper.clock.now());
     this.later(wait + 1, () => {
       if (this.dead || this.shaper.stops(from)) return;
       this.dead = true;
@@ -217,8 +249,9 @@ class Pipe {
     this.clientSink?.drain();
   }
 
-  private later(ms: number, run: () => void): void {
-    const timer = setTimeout(
+  private later(ms: number, run: () => void): unknown {
+    const clock = this.shaper.clock;
+    const timer = clock.setTimeout(
       () => {
         this.timers.delete(timer);
         run();
@@ -226,10 +259,11 @@ class Pipe {
       Math.max(0, ms),
     );
     this.timers.add(timer);
+    return timer;
   }
 
   private clear(): void {
-    for (const timer of this.timers) clearTimeout(timer);
+    for (const timer of this.timers) this.shaper.clock.clearTimeout(timer);
     this.timers.clear();
   }
 }
@@ -243,11 +277,13 @@ class ShaperState {
     return this.blackedOut === 'both' || (this.blackedOut === 'down' && direction === 'down');
   }
   readonly random: () => number;
+  readonly clock: ShaperClock;
   readonly pipes = new Set<Pipe>();
   private bytes = { up: 0, down: 0, upWritten: 0, downWritten: 0, connections: 0 };
   constructor(readonly options: ShaperOptions) {
     this.profile = options.profile;
     this.random = options.random ?? Math.random;
+    this.clock = options.clock ?? REAL_CLOCK;
   }
   count(direction: Direction, size: number): void {
     this.bytes[direction] += size;

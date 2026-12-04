@@ -7,13 +7,13 @@
         "no readable agenda in 142 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")",
         "no readable agenda in 142 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")",
         "no readable agenda in 142 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")",
-        "no readable agenda in 142 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")",
+        "no readable agenda in 142 s (timed out; page said: \"Agenda Open All Reading what your ferrets asked…\")",
         "no readable agenda in 142 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")"
       ]
     },
     "bytesSiteDown": {
       "kind": "bytes",
-      "values": [53157, 53157, 53157, 53157, 53157],
+      "values": [53136, 53136, 53136, 53136, 53136],
       "failures": []
     },
     "bytesSiteUp": {
@@ -23,17 +23,17 @@
     },
     "bytesDaemonDown": {
       "kind": "bytes",
-      "values": [2329769, 2291732, 2328321, 2056755, 2454398],
+      "values": [2333382, 2290671, 4559918, 2290857, 2417602],
       "failures": []
     },
     "bytesDaemonUp": {
       "kind": "bytes",
-      "values": [11690, 12562, 10987, 11128, 11257],
+      "values": [11958, 12959, 17010, 7243, 11314],
       "failures": []
     },
     "offeredSiteDown": {
       "kind": "bytes",
-      "values": [53157, 53157, 53157, 53157, 53157],
+      "values": [53136, 53136, 53136, 53136, 53136],
       "failures": []
     },
     "offeredSiteUp": {
@@ -43,12 +43,12 @@
     },
     "offeredDaemonDown": {
       "kind": "bytes",
-      "values": [2454458, 2452045, 2453436, 2453434, 2454734],
+      "values": [2455151, 2452444, 4890980, 3658650, 2454886],
       "failures": []
     },
     "offeredDaemonUp": {
       "kind": "bytes",
-      "values": [11690, 12562, 10987, 11128, 11257],
+      "values": [11958, 12959, 17010, 7243, 11314],
       "failures": []
     }
   },
@@ -66,7 +66,7 @@
     },
     "bytesSiteDown": {
       "kind": "bytes",
-      "values": [53157, 53157, 53157, 53157, 53157],
+      "values": [53136, 53136, 53136, 53136, 53136],
       "failures": []
     },
     "bytesSiteUp": {
@@ -81,12 +81,12 @@
     },
     "bytesDaemonUp": {
       "kind": "bytes",
-      "values": [34177, 35319, 35319, 34161, 34740],
+      "values": [36493, 37056, 36477, 35898, 35319],
       "failures": []
     },
     "offeredSiteDown": {
       "kind": "bytes",
-      "values": [53157, 53157, 53157, 53157, 53157],
+      "values": [53136, 53136, 53136, 53136, 53136],
       "failures": []
     },
     "offeredSiteUp": {
@@ -96,12 +96,12 @@
     },
     "offeredDaemonDown": {
       "kind": "bytes",
-      "values": [14120, 13104, 15456, 13776, 13104],
+      "values": [14784, 13776, 13440, 13104, 13776],
       "failures": []
     },
     "offeredDaemonUp": {
       "kind": "bytes",
-      "values": [34161, 35319, 35319, 34161, 34740],
+      "values": [36477, 37056, 36477, 35898, 35319],
       "failures": []
     }
   }

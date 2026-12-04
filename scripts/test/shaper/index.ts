@@ -11,4 +11,4 @@ export {
 } from './link.ts';
 export type { Departure, LinkProfile, LinkState } from './link.ts';
 export { seededRandom, startShaper } from './tcp.ts';
-export type { ByteCounters, Shaper, ShaperOptions } from './tcp.ts';
+export type { ByteCounters, Shaper, ShaperClock, ShaperOptions } from './tcp.ts';
