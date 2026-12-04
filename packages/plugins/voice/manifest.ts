@@ -20,6 +20,7 @@ import {
   CONVERSATION_ROW_ACTIONS_SLOT,
   ConversationPort,
 } from '@ferretry/plugin-conversation/contract';
+import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
 import { LoginsPort } from '@ferretry/plugin-logins/contract';
 
 /**
@@ -48,7 +49,8 @@ export default definePlugin({
   // Gate to record the messages the stream sends; Ferrets to say which ferret a name means (as a typed send does).
   needs: { vault: VaultPort, gate: GatePort, ferrets: FerretsPort },
   // Conversation is optional: Read aloud is drawn in its transcript, and with Conversation off there is no transcript.
-  uses: { logins: LoginsPort, conversation: ConversationPort },
+  // Connections is optional: voice mode reads its read-only link mode (a slow link keeps speech on the phone); without it, normal.
+  uses: { logins: LoginsPort, conversation: ConversationPort, connections: ConnectionsPort },
   provides: { voice: VoicePort },
 
   actions: {

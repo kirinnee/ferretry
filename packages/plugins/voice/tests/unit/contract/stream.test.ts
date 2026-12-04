@@ -58,6 +58,28 @@ describe('the voice stream units', () => {
     expect(decodeDownlinkUnit(busy)).toMatchObject({ state: 'hearing', words: { text: 'hello' } });
   });
 
+  test('a snapshot carries the count of uplink units the machine has looked at, and one without it still reads', () => {
+    const withCount = decodeDownlinkUnit(
+      encodeDownlinkUnit({ v: 1, state: 'listening', nonce: '0123456789abcdef', turn: 2, scanned: 137 }),
+    );
+    expect(withCount.scanned).toBe(137);
+    // An older machine's unit has no such field: it parses, and the count is simply unknown.
+    const old = new TextEncoder().encode(
+      JSON.stringify({ v: 1, state: 'listening', nonce: '0123456789abcdef', turn: 2 }),
+    );
+    const bytes = new Uint8Array(DOWNLINK_UNIT_BYTES);
+    new DataView(bytes.buffer).setUint16(0, old.length);
+    bytes.set(old, 2);
+    expect(decodeDownlinkUnit(bytes).scanned).toBeUndefined();
+    const negative = new TextEncoder().encode(
+      JSON.stringify({ v: 1, state: 'listening', nonce: '0123456789abcdef', turn: 2, scanned: -1 }),
+    );
+    const refused = new Uint8Array(DOWNLINK_UNIT_BYTES);
+    new DataView(refused.buffer).setUint16(0, negative.length);
+    refused.set(negative, 2);
+    expect(() => decodeDownlinkUnit(refused)).toThrow(StreamProtocolError);
+  });
+
   test('a downlink unit with a length past its unit, no JSON, or an unknown field is malformed', () => {
     const good = encodeDownlinkUnit({ v: 1, state: 'listening', nonce: '0123456789abcdef', turn: 0 });
     const long = good.slice();

@@ -47,6 +47,54 @@ export const unreachableBanner = (machine: string): string =>
 /** The banner when the person chose to keep audio on this phone. */
 export const keptOnPhoneBanner = 'You chose to keep audio on this phone, so voice mode runs on its own speech.';
 
+/** The banner when this device is on a slow link (high performance mode): the machine's stream is never opened. */
+export const slowLinkBanner = "Slow connection: using this phone's speech";
+
+/** The banner when the handoff ran out of time before the machine confirmed it had the person's last words. */
+export const slowLinkUnconfirmedBanner =
+  "Slow connection: switched to this phone's speech; your last words may not have been sent";
+
+/** User-safe reasons for the machine's fixed failure codes; a code not listed here gives no reason (never the raw code). */
+const NOT_SENT_REASON: Readonly<Record<string, string>> = {
+  send_refused: 'the ferret could not take them',
+  fleet_not_granted: 'this device may not talk to ferrets on the machine',
+  phone_silent: 'this device did not answer the machine in time',
+  engine_timeout: 'the machine took too long to turn them into words',
+  engine_behind: 'the machine could not keep up',
+};
+
+/**
+ * The banner when the machine's turn in flight at the handoff ended in a definite failure (failed or cancelled): the person's
+ * last words were NOT sent, said plainly, with the machine's reason when it is one a person can read.
+ */
+export function slowLinkNotSentBanner(code: string | undefined): string {
+  const reason = code !== undefined && Object.hasOwn(NOT_SENT_REASON, code) ? NOT_SENT_REASON[code] : undefined;
+  return `Slow connection: switched to this phone's speech; your last words were not sent${reason === undefined ? '' : ` (${reason})`}`;
+}
+
+/**
+ * The most a slow-link handoff waits for the machine to settle a turn that is in flight (the person is talking, or the
+ * machine is turning their words into text and handing them to the ferret) or audio already sent has not been looked at yet.
+ * The machine's own finish is a 5 s base plus half the turn's length, then a 1 s proof the phone is still there, then the send:
+ * a sentence settles well inside this. Past it the phone takes over and says the words in flight may be lost.
+ */
+export const HANDOFF_WAIT_MS = 30_000;
+
+/** The sentence said while a handoff waits for the machine to finish the turn in flight. */
+export const slowLinkWaitingNote = "Slow connection: finishing what you said, then using this phone's speech.";
+
+/**
+ * Whether the machine has a turn in flight, read from one of its snapshots: a turn has begun (`turn` > 0) and its outcome
+ * has not arrived yet (`last` is that turn's, once it is sent, heard, dropped, failed or cancelled). It holds through the
+ * Muted state too, which hides the machine's phase.
+ */
+export function turnInFlight(snapshot: {
+  readonly turn: number;
+  readonly last?: { readonly turn: number } | undefined;
+}): boolean {
+  return snapshot.turn > 0 && snapshot.last?.turn !== snapshot.turn;
+}
+
 /**
  * Hears the end of an utterance in a stream of microphone levels. Feed it each reading with its time; it answers `true`
  * once, at the first reading where speech was heard and {@link PAUSE_MS} of quiet has followed, then starts over. Quiet

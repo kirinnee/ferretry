@@ -25,7 +25,7 @@ import type { SttSettings } from '../lib/stt/stt-settings.ts';
 import { PauseWatcher } from '../lib/voice-mode/phone-loop.ts';
 import { ENTRY_RENEW_MS } from '../../contract/index.ts';
 import { enterVoice, newSessionKey, sendIdOf, sendSpoken } from '../lib/voice-mode/phone-send.ts';
-import type { VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
+import { type VoiceModeStore, useVoiceMode } from '../lib/voice-mode/voice-mode-store.ts';
 import { Button, type DaemonConnection, type VoicePluginClient } from '../shell-voice.ts';
 import { inputRms, waveformAnalyser } from './input-waveform.tsx';
 
@@ -65,7 +65,9 @@ export function PhoneSession({
   dictation: overrides,
   now = () => globalThis.performance.now(),
 }: PhoneSessionProps) {
-  const [userMuted, setUserMuted] = useState(false);
+  // The person's Mute is the shared session's, so a handoff from the machine's panel keeps it: this engine never opens a
+  // microphone the person had muted.
+  const userMuted = useVoiceMode(store, ferretId).muted;
   const [note, setNote] = useState<string | null>(null);
   const sessionKey = useRef<string | null>(null);
   sessionKey.current ??= newSessionKey();
@@ -237,7 +239,7 @@ export function PhoneSession({
         <Button
           aria-pressed={userMuted}
           data-voice-mode-mute=""
-          onClick={() => setUserMuted(value => !value)}
+          onClick={() => store.setMuted(ferretId, !userMuted)}
           type="button"
         >
           {userMuted ? <MicOff aria-hidden="true" size={16} /> : <Mic aria-hidden="true" size={16} />}
