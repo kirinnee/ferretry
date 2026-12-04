@@ -1,0 +1,358 @@
+{
+  "clean": {
+    "openCurrent": {
+      "kind": "ms",
+      "values": [929.883206999999, 911.3378589999993, 1040.8140710000007, 1039.2431490000017, 1042.4023210000014],
+      "failures": []
+    },
+    "bytesSiteDown": {
+      "kind": "bytes",
+      "values": [13393, 13393, 13393, 13393, 13393],
+      "failures": []
+    },
+    "bytesSiteUp": {
+      "kind": "bytes",
+      "values": [939, 939, 939, 939, 939],
+      "failures": []
+    },
+    "bytesDaemonDown": {
+      "kind": "bytes",
+      "values": [2440609, 2440609, 2440385, 2440385, 2440385],
+      "failures": []
+    },
+    "bytesDaemonUp": {
+      "kind": "bytes",
+      "values": [5072, 5072, 4911, 4911, 4911],
+      "failures": []
+    },
+    "openDue": {
+      "kind": "ms",
+      "values": [948.0380719999994, 1099.7281240000011, 949.0110720000011, 937.3738110000013, 1028.6091010000018],
+      "failures": []
+    },
+    "offlineShell": {
+      "kind": "ms",
+      "values": [683.2178369999965, 606.9155000000028, 671.122829999993, 626.5777579999994, 604.3910310000065],
+      "failures": []
+    },
+    "openOffline": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no agenda to read offline (the shell opened; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-\")",
+        "no agenda to read offline (the shell opened; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-\")",
+        "no agenda to read offline (the shell opened; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-\")",
+        "no agenda to read offline (the shell opened; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-\")",
+        "no agenda to read offline (the shell opened; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-\")"
+      ]
+    },
+    "answerBeforeApplied": {
+      "kind": "text",
+      "values": ["applied 0×", "applied 0×", "applied 0×", "applied 0×", "applied 0×"],
+      "failures": []
+    },
+    "answerBeforeUI": {
+      "kind": "text",
+      "values": [
+        "question gone from the list; screen said \"Not sent — Answered ^A1: Yes: The connection to this machine was lost before it answered.\"; delivery marker none; Retry never offered",
+        "question gone from the list; screen said \"Not sent — Answered ^A2: Yes: The connection to this machine was lost before it answered.\"; delivery marker none; Retry never offered",
+        "question gone from the list; screen said \"Not sent — Answered ^A3: Yes: The connection to this machine was lost before it answered.\"; delivery marker none; Retry never offered",
+        "question gone from the list; screen said \"Not sent — Answered ^A4: Yes: The connection to this machine was lost before it answered.\"; delivery marker none; Retry never offered",
+        "question gone from the list; screen said \"Not sent — Answered ^A5: Yes: The connection to this machine was lost before it answered.\"; delivery marker none; Retry never offered"
+      ],
+      "failures": []
+    },
+    "answerBeforeSettle": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "answer lost (applied 0×), not settled in 60 s; card marker none; question gone from the list; screen said \"Not sent — Answered ^A1: Yes: The connection to this machine was lost before it answered.\"",
+        "answer lost (applied 0×), not settled in 60 s; card marker none; question gone from the list; screen said \"Not sent — Answered ^A2: Yes: The connection to this machine was lost before it answered.\"",
+        "answer lost (applied 0×), not settled in 60 s; card marker none; question gone from the list; screen said \"Not sent — Answered ^A3: Yes: The connection to this machine was lost before it answered.\"",
+        "answer lost (applied 0×), not settled in 60 s; card marker none; question gone from the list; screen said \"Not sent — Answered ^A4: Yes: The connection to this machine was lost before it answered.\"",
+        "answer lost (applied 0×), not settled in 60 s; card marker none; question gone from the list; screen said \"Not sent — Answered ^A5: Yes: The connection to this machine was lost before it answered.\""
+      ]
+    },
+    "answerAfterApplied": {
+      "kind": "text",
+      "values": ["applied 1×", "applied 1×", "applied 1×", "applied 1×", "applied 1×"],
+      "failures": []
+    },
+    "answerAfterUI": {
+      "kind": "text",
+      "values": [
+        "question gone from the list; screen said \"Not sent — Answered ^A6: Yes: The connection to this machine was lost before it answered.\"; delivery marker none; Retry never offered",
+        "question gone from the list; screen said \"Not sent — Answered ^A7: Yes: The connection to this machine was lost before it answered.\"; delivery marker none; Retry never offered",
+        "question gone from the list; screen said \"Not sent — Answered ^A8: Yes: The connection to this machine was lost before it answered.\"; delivery marker none; Retry never offered",
+        "question gone from the list; screen said \"Not sent — Answered ^A9: Yes: The connection to this machine was lost before it answered.\"; delivery marker none; Retry never offered",
+        "question gone from the list; screen said \"Not sent — Answered ^A10: Yes: The connection to this machine was lost before it answered.\"; delivery marker none; Retry never offered"
+      ],
+      "failures": []
+    },
+    "reconnectToLive": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "the new item was not shown in 120 s (page said: \"Agenda 11 11 open Agenda items Open All Notifications are off for ip-172-27-76-90 on every device — \")",
+        "the new item was not shown in 120 s (page said: \"Agenda 11 11 open Agenda items Open All Notifications are off for ip-172-27-76-90 on every device — \")",
+        "the new item was not shown in 120 s (page said: \"Agenda 11 11 open Agenda items Open All Notifications are off for ip-172-27-76-90 on every device — \")",
+        "the new item was not shown in 120 s (page said: \"Agenda 11 11 open Agenda items Open All Notifications are off for ip-172-27-76-90 on every device — \")",
+        "the new item was not shown in 120 s (page said: \"Agenda 11 11 open Agenda items Open All Notifications are off for ip-172-27-76-90 on every device — \")"
+      ]
+    },
+    "reconnectSession": {
+      "kind": "ms",
+      "values": [23354, 23008, 24167, 23091, 25038],
+      "failures": []
+    },
+    "falseDrops4408": {
+      "kind": "count",
+      "values": [0],
+      "failures": []
+    },
+    "quietDrops": {
+      "kind": "text",
+      "values": ["no drops"],
+      "failures": []
+    },
+    "voicePath": {
+      "kind": "text",
+      "values": [],
+      "failures": ["not measurable on base: Voice-mode button absent for a stopped ferret in the sandbox"]
+    }
+  },
+  "A": {
+    "openCurrent": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")",
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")",
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Reading what your ferrets asked…\")",
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")",
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")"
+      ]
+    },
+    "bytesSiteDown": {
+      "kind": "bytes",
+      "values": [53157, 53157, 53157, 53157, 53157],
+      "failures": []
+    },
+    "bytesSiteUp": {
+      "kind": "bytes",
+      "values": [1416, 1416, 1416, 1416, 1416],
+      "failures": []
+    },
+    "bytesDaemonDown": {
+      "kind": "bytes",
+      "values": [2454668, 2454242, 2442335, 2456070, 2454586],
+      "failures": []
+    },
+    "bytesDaemonUp": {
+      "kind": "bytes",
+      "values": [11426, 10712, 7129, 12897, 11418],
+      "failures": []
+    },
+    "openDue": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Reading what your ferrets asked…\")",
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")",
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")",
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Reading what your ferrets asked…\")",
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")"
+      ]
+    },
+    "offlineShell": {
+      "kind": "ms",
+      "values": [608.375686999876, 578.1246210001409, 602.2658560001291, 599.4454140001908, 596.135440999642],
+      "failures": []
+    },
+    "openOffline": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no agenda to read offline (the shell opened; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-\")",
+        "no agenda to read offline (the shell opened; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-\")",
+        "no agenda to read offline (the shell opened; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-\")",
+        "no agenda to read offline (the shell opened; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-\")",
+        "no agenda to read offline (the shell opened; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-\")"
+      ]
+    },
+    "answerBeforeApplied": {
+      "kind": "text",
+      "values": ["applied 0×", "applied 0×"],
+      "failures": []
+    },
+    "answerBeforeSettle": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")",
+        "answer lost (applied 0×), not settled in 60 s; card marker none; question still open in the list; screen said \"\"",
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")",
+        "answer lost (applied 0×), not settled in 60 s; card marker none; question still open in the list; screen said \"\"",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")"
+      ]
+    },
+    "answerBeforeUI": {
+      "kind": "text",
+      "values": [
+        "question still open in the list; screen said \"\"; delivery marker none; Retry never offered",
+        "question still open in the list; screen said \"\"; delivery marker none; Retry never offered"
+      ],
+      "failures": []
+    },
+    "answerAfterApplied": {
+      "kind": "text",
+      "values": [],
+      "failures": [
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")",
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")",
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Nothing needs you When a ferret on any of your machines asks for you, it lands here.\")",
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")",
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Nothing needs you When a ferret on any of your machines asks for you, it lands here.\")"
+      ]
+    },
+    "reconnectToLive": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Nothing needs you When a ferret on any of your machines asks for you, it lands here.\")",
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")",
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Nothing needs you When a ferret on any of your machines asks for you, it lands here.\")",
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")",
+        "no readable agenda in 90 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")"
+      ]
+    },
+    "falseDrops4408": {
+      "kind": "count",
+      "values": [0],
+      "failures": []
+    },
+    "quietDrops": {
+      "kind": "text",
+      "values": ["no drops"],
+      "failures": []
+    },
+    "voicePath": {
+      "kind": "text",
+      "values": [],
+      "failures": ["not measurable on base: Voice-mode button absent for a stopped ferret in the sandbox"]
+    }
+  },
+  "B": {
+    "openCurrent": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")"
+      ]
+    },
+    "bytesSiteDown": {
+      "kind": "bytes",
+      "values": [53157, 53157, 53157, 53157, 53157],
+      "failures": []
+    },
+    "bytesSiteUp": {
+      "kind": "bytes",
+      "values": [1416, 1416, 1416, 1416, 1416],
+      "failures": []
+    },
+    "bytesDaemonDown": {
+      "kind": "bytes",
+      "values": [5724, 3696, 4704, 3360, 5040],
+      "failures": []
+    },
+    "bytesDaemonUp": {
+      "kind": "bytes",
+      "values": [10422, 10422, 10422, 9843, 10422],
+      "failures": []
+    },
+    "openDue": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")"
+      ]
+    },
+    "offlineShell": {
+      "kind": "ms",
+      "values": [603.1553890006617, 659.340489000082, 601.2184450002387, 596.0734510002658, 583.63146100007],
+      "failures": []
+    },
+    "openOffline": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no agenda to read offline (the shell opened; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-\")",
+        "no agenda to read offline (the shell opened; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-\")",
+        "no agenda to read offline (the shell opened; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-\")",
+        "no agenda to read offline (the shell opened; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-\")",
+        "no agenda to read offline (the shell opened; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-\")"
+      ]
+    },
+    "answerBeforeApplied": {
+      "kind": "text",
+      "values": [],
+      "failures": []
+    },
+    "answerBeforeSettle": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")"
+      ]
+    },
+    "answerAfterApplied": {
+      "kind": "text",
+      "values": [],
+      "failures": [
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")"
+      ]
+    },
+    "reconnectToLive": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 90 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")"
+      ]
+    },
+    "falseDrops4408": {
+      "kind": "count",
+      "values": [0],
+      "failures": []
+    },
+    "quietDrops": {
+      "kind": "text",
+      "values": ["no drops"],
+      "failures": []
+    },
+    "voicePath": {
+      "kind": "text",
+      "values": [],
+      "failures": ["not measurable on base: Voice-mode button absent for a stopped ferret in the sandbox"]
+    }
+  }
+}
