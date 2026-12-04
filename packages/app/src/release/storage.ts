@@ -131,15 +131,18 @@ export class FetchReleaseNetwork implements ReleaseNetwork {
   ) {}
 
   /**
-   * One request ends by `deadlineMs` at the latest, headers and body both, and ends at once when `signal` aborts (the
-   * check it belongs to has already failed). Either way the answer is "not fetched", the same as a dead link.
+   * A BACKGROUND CHECK's request (it passes its `signal`) ends by `deadlineMs` at the latest, headers and body both,
+   * and ends at once when `signal` aborts (the check has already failed). A request a PAGE waits on (no `signal`: a
+   * served file, a deferred voice runtime of ~22 MB) has no absolute deadline, because a slow link that keeps
+   * delivering must finish; it lives as long as the browser's own request does. Either way a failed request answers
+   * "not fetched", the same as a dead link.
    */
   async get(path: string, signal?: AbortSignal): Promise<Uint8Array | null> {
     const bounded = new AbortController();
     const stop = (): void => bounded.abort();
     // Not `AbortSignal.any`: an iOS before 17.4 has none, and every release request would then fail "not fetched".
-    const deadline = AbortSignal.timeout(this.deadlineMs);
-    deadline.addEventListener('abort', stop, { once: true });
+    const deadline = signal === undefined ? null : AbortSignal.timeout(this.deadlineMs);
+    deadline?.addEventListener('abort', stop, { once: true });
     if (signal?.aborted === true) stop();
     signal?.addEventListener('abort', stop, { once: true });
     try {
@@ -153,7 +156,7 @@ export class FetchReleaseNetwork implements ReleaseNetwork {
     } catch {
       return null;
     } finally {
-      deadline.removeEventListener('abort', stop);
+      deadline?.removeEventListener('abort', stop);
       signal?.removeEventListener('abort', stop);
     }
   }

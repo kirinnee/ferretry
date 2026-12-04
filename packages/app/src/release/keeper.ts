@@ -46,7 +46,8 @@ import {
 export interface ReleaseNetwork {
   /**
    * A file's bytes, or `null` when it could not be fetched at all (offline, not a 2xx, or `signal` aborted: the
-   * check that asked has already failed, so its other requests stop costing the link).
+   * check that asked has already failed, so its other requests stop costing the link). A `signal` marks a BACKGROUND
+   * CHECK's request, the only kind with an absolute deadline; a request a page waits on passes none.
    */
   get(path: string, signal?: AbortSignal): Promise<Uint8Array | null>;
 }
@@ -439,18 +440,34 @@ export class ReleaseKeeper {
     return outcome;
   }
 
-  async #candidate(signal?: AbortSignal): Promise<SignedRelease | null> {
-    const [manifestBytes, signatureBytes] = await Promise.all([
-      this.options.network.get(RELEASE_MANIFEST_FILE, signal),
-      this.options.network.get(RELEASE_SIGNATURE_FILE, signal),
-    ]);
+  /**
+   * The site's signed list and its signature. THE FIRST MISS IS THE ANSWER: `null` returns at once and, for a check
+   * (`controller`), aborts the sibling request, so one 503 beside one stalled request cannot pin the check. A caller
+   * with no controller (the worker audit) is not a background check: its requests carry no signal and no deadline.
+   */
+  async #candidate(controller?: AbortController): Promise<SignedRelease | null> {
+    let missed = (): void => undefined;
+    const miss = new Promise<null>(resolve => {
+      missed = () => resolve(null);
+    });
+    const read = async (path: string): Promise<Uint8Array | null> => {
+      const bytes = await this.options.network.get(path, controller?.signal);
+      if (bytes === null) {
+        controller?.abort();
+        missed();
+      }
+      return bytes;
+    };
+    const pair = await Promise.race([Promise.all([read(RELEASE_MANIFEST_FILE), read(RELEASE_SIGNATURE_FILE)]), miss]);
+    if (pair === null) return null;
+    const [manifestBytes, signatureBytes] = pair;
     return manifestBytes === null || signatureBytes === null
       ? null
       : { manifestBytes, signatureText: decoder.decode(signatureBytes) };
   }
 
   async #install(state: VerifiedState, controller: AbortController): Promise<ReleaseOutcome> {
-    const candidate = await this.#candidate(controller.signal);
+    const candidate = await this.#candidate(controller);
     if (candidate === null) return { status: 'unreachable' };
 
     const hadRelease = state.active !== null;

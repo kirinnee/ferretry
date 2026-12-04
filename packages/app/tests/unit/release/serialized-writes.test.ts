@@ -283,7 +283,10 @@ describe('FetchReleaseNetwork bounds every request', () => {
   it('gives up on a request that never answers, at its own deadline (red on base: it waits for ever)', async () => {
     const { fetcher, seen } = stalled();
     const network = new FetchReleaseNetwork(fetcher, ORIGIN, 25);
-    should(await Promise.race([network.get('assets/a.js'), later(1_000).then(() => 'pinned' as const)])).be.null();
+    const check = new AbortController(); // a request with a check's signal is a background one: only it is bounded
+    should(
+      await Promise.race([network.get('assets/a.js', check.signal), later(1_000).then(() => 'pinned' as const)]),
+    ).be.null();
     should(seen[0]?.aborted).equal(true);
   });
 
@@ -294,5 +297,81 @@ describe('FetchReleaseNetwork bounds every request', () => {
     const reading = network.get('assets/a.js', check.signal);
     check.abort();
     should(await Promise.race([reading, later(500).then(() => 'pinned' as const)])).be.null();
+  });
+});
+
+/**
+ * Round 2 of PR 2767. The signed list and its signature are read as a pair: the first miss ends the check; and the
+ * absolute request deadline belongs to a background check's requests only, never to a page's.
+ */
+describe('the list and its signature: the first miss is the answer', () => {
+  it('one 503 beside one stalled request ends the check now, stamps triedAt, and aborts the sibling (red on base: pinned)', async () => {
+    const signer = await signerOnce;
+    const release = await buildRelease(signer, { sequence: 1, files: BASE_FILES });
+    let served = servedFrom(null);
+    let broken = true;
+    const signals = new Map<string, AbortSignal | undefined>();
+    const network: ReleaseNetwork = {
+      get: async (path, signal) => {
+        signals.set(path, signal);
+        if (broken && path === RELEASE_MANIFEST_FILE) return null; // the 503
+        if (broken && path === RELEASE_SIGNATURE_FILE) return await new Promise<never>(() => undefined); // the stall
+        return served.get(path) ?? null;
+      },
+    };
+    const state = heldState();
+    const { keeper } = await keeperFor(network, state.port);
+    should(await Promise.race([keeper.update(), later(500).then(() => 'pinned' as const)])).eql({
+      status: 'unreachable',
+    });
+    should(state.current()?.triedAt).equal(NOW);
+    should(signals.get(RELEASE_SIGNATURE_FILE)?.aborted).equal(true);
+    // The link recovers: a later check starts and installs (it is not stuck behind the failed one).
+    broken = false;
+    served = servedFrom(release);
+    should(await Promise.race([keeper.update(), later(500).then(() => 'pinned' as const)])).eql({ status: 'updated' });
+  });
+
+  it('the signature missing first ends the check just the same', async () => {
+    const network: ReleaseNetwork = {
+      get: async path => (path === RELEASE_SIGNATURE_FILE ? null : await new Promise<never>(() => undefined)),
+    };
+    const state = heldState();
+    const { keeper } = await keeperFor(network, state.port);
+    should(await Promise.race([keeper.update(), later(500).then(() => 'pinned' as const)])).eql({
+      status: 'unreachable',
+    });
+    should(state.current()?.triedAt).equal(NOW);
+  });
+});
+
+describe('the absolute deadline is for background-check requests only', () => {
+  const ORIGIN = 'https://ferretry.example';
+  /** A fetch that answers after `afterMs` unless it is aborted first. */
+  const slow = (afterMs: number) => {
+    const seen: AbortSignal[] = [];
+    const fetcher = (_url: string, init: RequestInit): Promise<Response> =>
+      new Promise((resolve, reject) => {
+        const signal = init.signal as AbortSignal;
+        seen.push(signal);
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        setTimeout(() => resolve(new Response('speech engine')), afterMs);
+      });
+    return { fetcher, seen };
+  };
+
+  it('a slow page fetch that outlives the deadline still succeeds (red on base: it was aborted at the deadline)', async () => {
+    const { fetcher, seen } = slow(80);
+    const network = new FetchReleaseNetwork(fetcher, ORIGIN, 20);
+    const bytes = await network.get('assets/voice/engine.wasm');
+    should(new TextDecoder().decode(bytes ?? new Uint8Array())).equal('speech engine');
+    should(seen[0]?.aborted).equal(false);
+  });
+
+  it('a background-check fetch that outlives the deadline is aborted', async () => {
+    const { fetcher, seen } = slow(80);
+    const network = new FetchReleaseNetwork(fetcher, ORIGIN, 20);
+    should(await network.get('assets/a.js', new AbortController().signal)).be.null();
+    should(seen[0]?.aborted).equal(true);
   });
 });
