@@ -54,6 +54,24 @@ export const slowLinkBanner = "Slow connection: using this phone's speech";
 export const slowLinkUnconfirmedBanner =
   "Slow connection: switched to this phone's speech; your last words may not have been sent";
 
+/** User-safe reasons for the machine's fixed failure codes; a code not listed here gives no reason (never the raw code). */
+const NOT_SENT_REASON: Readonly<Record<string, string>> = {
+  send_refused: 'the ferret could not take them',
+  fleet_not_granted: 'this device may not talk to ferrets on the machine',
+  phone_silent: 'this device did not answer the machine in time',
+  engine_timeout: 'the machine took too long to turn them into words',
+  engine_behind: 'the machine could not keep up',
+};
+
+/**
+ * The banner when the machine's turn in flight at the handoff ended in a definite failure (failed or cancelled): the person's
+ * last words were NOT sent, said plainly, with the machine's reason when it is one a person can read.
+ */
+export function slowLinkNotSentBanner(code: string | undefined): string {
+  const reason = code === undefined ? undefined : NOT_SENT_REASON[code];
+  return `Slow connection: switched to this phone's speech; your last words were not sent${reason === undefined ? '' : ` (${reason})`}`;
+}
+
 /**
  * The most a slow-link handoff waits for the machine to settle a turn that is in flight (the person is talking, or the
  * machine is turning their words into text and handing them to the ferret) or audio already sent has not been looked at yet.

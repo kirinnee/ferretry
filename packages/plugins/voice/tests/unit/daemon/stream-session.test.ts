@@ -1284,3 +1284,45 @@ describe('the voice stream: another chat holds the one transcriber', () => {
     expect(r.sent.length).toBeGreaterThanOrEqual(1);
   });
 });
+
+describe('the voice stream: Mute does not acknowledge speech the machine has not looked at', () => {
+  test('voiced units buffered before the mute stay outstanding until a pass has looked at them; the utterance is then delivered once', async () => {
+    // The first voice check is slow: units 13-22 (a voice) arrive and the person mutes while it is still running.
+    let release!: () => void;
+    const slow = new Promise<void>(resolve => (release = resolve));
+    let calls = 0;
+    const r = await rig({
+      engine: {
+        detectSpeech: async samples => {
+          calls += 1;
+          // Call 1 is the model warm-up; call 2 is the first pass over the silence.
+          if (calls === 2) await slow;
+          return fakeSpans(samples);
+        },
+      },
+    });
+    r.start(chat);
+    await r.talk(480); // units 1-12: silence; the pass over them is the slow one
+    await r.talk(400, { loud: true }); // units 13-22
+    await r.talk(280, { control: 'muted' }); // units 23-29
+    expect(calls).toBe(2);
+    release();
+    await r.talk(40, { control: 'muted' });
+    await r.talk(4_000, { control: 'muted' });
+    // The pass that was running had looked at what it read (the silence), never the voice behind it: no snapshot without a turn claims more.
+    for (const each of r.snapshots()) if (each.turn === 0) expect(each.scanned ?? 0).toBeLessThanOrEqual(12);
+    // The next pass found the voice, the muting ended that utterance, and it was delivered once.
+    expect(r.sent).toHaveLength(1);
+    expect(r.snapshot().last).toMatchObject({ turn: 1, outcome: 'sent' });
+    expect(r.snapshot().scanned ?? 0).toBeGreaterThanOrEqual(30);
+  });
+
+  test('a mute with nothing buffered acknowledges every unit received, as before', async () => {
+    const r = await rig();
+    r.start(chat);
+    await r.talk(1_000);
+    await r.talk(1_000, { control: 'muted' });
+    expect(r.snapshot().turn).toBe(0);
+    expect(r.snapshot().scanned ?? -1).toBeGreaterThanOrEqual(Math.ceil(1_000 / 40) + Math.ceil(1_000 / 40) - 6);
+  });
+});

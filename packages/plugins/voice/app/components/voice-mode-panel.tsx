@@ -39,7 +39,7 @@ import { Mic, MicOff, Square } from 'lucide-react';
 import './voice-mode.css';
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
-import type { ReplyState, StreamSnapshot, StreamState } from '../../contract/index.ts';
+import type { ReplyState, StreamSnapshot, StreamState, TurnOutcome } from '../../contract/index.ts';
 import { useLinkMode } from '../hooks/use-link-mode.ts';
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { browserMic } from '../lib/stream/mic-source.ts';
@@ -59,6 +59,7 @@ import {
   lostBanner,
   shouldFallBack,
   slowLinkBanner,
+  slowLinkNotSentBanner,
   slowLinkUnconfirmedBanner,
   slowLinkWaitingNote,
   turnInFlight,
@@ -220,6 +221,10 @@ function VoiceModeSession({
   const [inFlight, setInFlight] = useState(false);
   /** How many of this stream's uplink units the machine says it has looked at (`scanned`), until it says. */
   const [scanned, setScanned] = useState<number | undefined>(undefined);
+  /** How the machine says the newest turn ended, kept until the next turn: a handoff that follows a failed turn must say so. */
+  const [lastTurn, setLastTurn] = useState<TurnOutcome | undefined>(undefined);
+  /** The newest turn that had already ended when the handoff was first wanted: only a turn after it is the one the handoff waited on. */
+  const endedBefore = useRef(-1);
   const [waitedOut, setWaitedOut] = useState(false);
   /** How many units had gone to the machine when the handoff was first wanted: all of them must be seen before the stream is left. */
   const owed = useRef<number | null>(null);
@@ -259,10 +264,20 @@ function VoiceModeSession({
   // stream with the normal close (1000).
   const wantsPhone = useLinkMode() === 'saver' && canFallBack;
   if (!wantsPhone) owed.current = null;
-  else owed.current ??= handle.current?.unitsSent() ?? 0;
+  else if (owed.current === null) {
+    owed.current = handle.current?.unitsSent() ?? 0;
+    endedBefore.current = lastTurn?.turn ?? -1;
+  }
   const drained = owed.current === 0 || (scanned !== undefined && scanned >= (owed.current ?? 0));
   const settled = wantsPhone && !inFlight && drained;
   const leaveForPhone = settled || (wantsPhone && waitedOut);
+  // A definite failure of the turn the handoff waited on (failed, cancelled) is not "settled": the words were not sent.
+  const notSent =
+    lastTurn !== undefined &&
+    lastTurn.turn > endedBefore.current &&
+    (lastTurn.outcome === 'failed' || lastTurn.outcome === 'cancelled')
+      ? slowLinkNotSentBanner(lastTurn.code)
+      : undefined;
   const waitingForTurn = wantsPhone && !leaveForPhone;
   useEffect(() => {
     if (!wantsPhone) setWaitedOut(false);
@@ -271,8 +286,8 @@ function VoiceModeSession({
     return () => clearTimeout(timer);
   }, [wantsPhone, handoffWaitMs]);
   useEffect(() => {
-    if (leaveForPhone) store.fallBack(ferretId, settled ? slowLinkBanner : slowLinkUnconfirmedBanner);
-  }, [leaveForPhone, settled, store, ferretId]);
+    if (leaveForPhone) store.fallBack(ferretId, notSent ?? (settled ? slowLinkBanner : slowLinkUnconfirmedBanner));
+  }, [leaveForPhone, settled, notSent, store, ferretId]);
 
   useEffect(() => {
     if (client.socket === undefined) {
@@ -336,6 +351,7 @@ function VoiceModeSession({
           setState(snapshot.state);
           setInFlight(turnInFlight(snapshot));
           setScanned(snapshot.scanned);
+          setLastTurn(snapshot.last);
           if (snapshot.turn !== turnNumber) {
             turnNumber = snapshot.turn;
             setHeard(null);

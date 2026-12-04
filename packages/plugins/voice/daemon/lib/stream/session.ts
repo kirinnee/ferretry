@@ -626,22 +626,30 @@ export class VoiceStream implements SocketHandler {
     this.stepping = true;
     try {
       if (this.muted) {
-        // Muted time is dropped on arrival, so with no turn open there is nothing the machine has not seen.
-        if (this.phase === 'idle') this.unitsScanned = this.unitsIn;
+        // Muted time is dropped on arrival, but what arrived BEFORE the mute is still in the buffer: it is looked at (and a
+        // voice in it becomes a turn) before it is acknowledged, so a handoff never leaves audio the machine never inspected.
+        if (this.phase === 'idle' && this.samples.length > this.seenLength) await this.scanIdle();
+        else if (this.phase === 'idle') this.unitsScanned = this.unitsIn;
+        // Muting ends an utterance already open: no more of it will arrive, so it is finished and delivered, not left to stall.
+        else if (this.phase === 'hearing') await this.hear(true);
         return;
       }
       if (this.phase === 'idle') {
-        // What arrived before this pass reads the buffer (it reads it before its first wait) is what the pass has seen.
-        const mark = this.unitsIn;
-        await this.listen();
-        // A pass that opened a turn leaves the count where it was: the turn's outcome is the acknowledgment from there.
-        if (this.phase === 'idle') this.unitsScanned = mark;
+        await this.scanIdle();
       } else if (this.phase === 'hearing') await this.hear();
     } catch (error) {
       this.failTurn(this.codeOf(error));
     } finally {
       this.stepping = false;
     }
+  }
+
+  /** One idle pass over the buffer, then the units it covered count as looked at (unless it opened a turn: that turn's outcome is the acknowledgment). */
+  private async scanIdle(): Promise<void> {
+    // What arrived before this pass reads the buffer (it reads it before its first wait) is what the pass has seen.
+    const mark = this.unitsIn;
+    await this.listen();
+    if (this.phase === 'idle') this.unitsScanned = mark;
   }
 
   /** No turn is open: look at what has arrived for a voice. */
@@ -667,7 +675,7 @@ export class VoiceStream implements SocketHandler {
   }
 
   /** A turn is open: find the end of the voice, and give the turn's stream the audio as it comes, so its words show while the person speaks. */
-  private async hear(): Promise<void> {
+  private async hear(muted = false): Promise<void> {
     const at = this.samples.length;
     if (at - this.seenLength > BEHIND) return this.failTurn('engine_behind');
     const from = Math.max(this.turnStart, at - (this.pauseSamples + SECOND));
@@ -677,7 +685,7 @@ export class VoiceStream implements SocketHandler {
     if (last !== undefined) this.lastSpeechEnd = Math.max(this.lastSpeechEnd, from + last.end);
     const silence = at - this.lastSpeechEnd;
     const length = at - this.turnStart;
-    if (silence >= this.pauseSamples || length >= (TURN_MAX_MS / 1000) * SECOND) {
+    if (muted || silence >= this.pauseSamples || length >= (TURN_MAX_MS / 1000) * SECOND) {
       await this.finishTurn(Math.min(at, this.lastSpeechEnd + LEAD_IN));
       return;
     }

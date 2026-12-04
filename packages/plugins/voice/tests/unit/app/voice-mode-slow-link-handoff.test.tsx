@@ -11,7 +11,7 @@ import type { MicSource } from '../../../app/lib/stream/voice-stream.ts';
 import { IDLE, type ReadAloudController } from '../../../app/lib/voice-chat/read-aloud.ts';
 import type { CaptureMonitor, MicMeter, MicMeterPort } from '../../../app/lib/stt/level-monitor.ts';
 import { DEFAULT_STT_SETTINGS } from '../../../app/lib/stt/stt-settings.ts';
-import { slowLinkBanner, turnInFlight } from '../../../app/lib/voice-mode/phone-loop.ts';
+import { slowLinkBanner, slowLinkNotSentBanner, turnInFlight } from '../../../app/lib/voice-mode/phone-loop.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { daemonConnection } from '../../../app/shell-voice.ts';
 import { fakeRecognitionProvider } from '../../support/app/browser-recognition.ts';
@@ -354,5 +354,71 @@ describe('the microphone is released when the handoff beats the permission promp
     await wait(50);
     expect(stops).toEqual(['one', 'two']);
     expect(contexts).toEqual([]);
+  }, 20_000);
+});
+
+describe('a definite failure at the handoff is not shown as success', () => {
+  test('send_refused while the handoff waits: the phone says the last words were not sent, with the reason', async () => {
+    const r = rig();
+    const mode = await begin(r);
+    await r.frame({ state: 'working', turn: 1 });
+    await mode.set('saver');
+    expect(r.closes).toEqual([]);
+    await r.frame({ state: 'listening', turn: 1, last: { turn: 1, outcome: 'failed', code: 'send_refused' } });
+    await until(() => engine(r) === 'phone', 'the phone to take over');
+    expect(r.closes).toEqual([1000]);
+    const banner = r.store.get('ferret-1').banner;
+    expect(banner).toBe(slowLinkNotSentBanner('send_refused'));
+    expect(banner).toContain('not sent');
+    expect(banner).toContain('the ferret could not take them');
+    expect(banner).not.toBe(slowLinkBanner);
+  }, 20_000);
+
+  test('a cancelled turn (the phone did not answer the proof) says so too; an unknown code gives no raw code', async () => {
+    const r = rig();
+    const mode = await begin(r);
+    await r.frame({ state: 'working', turn: 1 });
+    await mode.set('saver');
+    await r.frame({ state: 'listening', turn: 1, last: { turn: 1, outcome: 'cancelled', code: 'mystery_code' } });
+    await until(() => engine(r) === 'phone', 'the phone to take over');
+    const banner = r.store.get('ferret-1').banner;
+    expect(banner).toBe(slowLinkNotSentBanner(undefined));
+    expect(banner).not.toContain('mystery_code');
+  }, 20_000);
+
+  test('a failure from BEFORE the handoff was wanted is not carried: the ordinary line for an idle machine', async () => {
+    const r = rig();
+    const mode = await begin(r);
+    await r.frame({ state: 'listening', turn: 1, last: { turn: 1, outcome: 'failed', code: 'send_refused' } });
+    await mode.set('saver');
+    await until(() => engine(r) === 'phone', 'the phone to take over');
+    expect(r.store.get('ferret-1').banner).toBe(slowLinkBanner);
+  }, 20_000);
+
+  test('a delivered turn and an empty pass keep the ordinary line', async () => {
+    const r = rig();
+    const mode = await begin(r);
+    await r.frame({ state: 'working', turn: 1 });
+    await mode.set('saver');
+    await r.frame({ state: 'listening', turn: 1, last: { turn: 1, outcome: 'dropped', code: 'no_words' } });
+    await until(() => engine(r) === 'phone', 'the phone to take over');
+    expect(r.store.get('ferret-1').banner).toBe(slowLinkBanner);
+  }, 20_000);
+});
+
+describe('a daemon that sends no `scanned` (an older machine)', () => {
+  test('audio already sent is never confirmed: the handoff waits to the bound, then shows the unconfirmed line', async () => {
+    const r = rig(150);
+    const mode = await begin(r);
+    await r.speak(10);
+    await r.frame({ state: 'listening', turn: 0 });
+    await mode.set('saver');
+    expect(r.closes).toEqual([]);
+    expect(engine(r)).toBe('machine');
+    await r.frame({ state: 'listening', turn: 0 });
+    expect(r.closes).toEqual([]);
+    await until(() => engine(r) === 'phone', 'the bound to run out');
+    expect(r.closes).toEqual([1000]);
+    expect(r.store.get('ferret-1').banner).toBe(UNCONFIRMED);
   }, 20_000);
 });
