@@ -55,16 +55,20 @@ const page = (
   props: Partial<AgendaInboxPageProps> & {
     reading?: boolean;
     unavailable?: AgendaInbox['unavailable'];
+    pending?: boolean;
+    unreachable?: AgendaInbox['unreachable'];
   } = {},
   navigated: string[] = [],
 ) => {
-  const { reading = false, unavailable = [], ...rest } = props;
+  const { reading = false, unavailable = [], pending = false, unreachable = [], ...rest } = props;
   return (
     <InboxHarness
       cards={cards}
       fake={fake}
       reading={reading}
       unavailable={unavailable}
+      pending={pending}
+      unreachable={unreachable}
       render={inbox => (
         <AgendaInboxPage
           clock={fake.clock.now}
@@ -172,6 +176,34 @@ describe('AgendaInboxPage states', () => {
     expect(mounted.container.querySelector('h1')?.textContent).toBe('Inbox');
     expect(mounted.container.textContent).not.toContain('Attention');
     expect(mounted.container.querySelector('[data-agenda-find-open]')).not.toBeNull();
+    await mounted.unmount();
+  });
+
+  it('never says "Nothing needs you" while a machine has not answered: it is loading', async () => {
+    // A read that never answers: the roll-up (or the ferret list) is still pending, so nothing is known yet.
+    const mounted = await mount(page(fakeInbox(), [], { pending: true }));
+    expect(mounted.container.textContent).not.toContain('Nothing needs you');
+    expect(mounted.container.querySelector('[data-agenda-empty]')).toBeNull();
+    expect(mounted.container.querySelector('[data-agenda-reading]')?.getAttribute('role')).toBe('status');
+    await mounted.unmount();
+  });
+
+  it('says it can’t reach a machine whose list could not be read, never "Nothing needs you"', async () => {
+    const mounted = await mount(
+      page(fakeInbox(), [], { unreachable: [{ daemonId: daemonId('laptop'), machineName: 'Laptop' }] }),
+    );
+    expect(mounted.container.querySelector('[data-agenda-unreachable]')?.textContent).toBe(
+      'Can’t reach Laptop. Trying again.',
+    );
+    expect(mounted.container.querySelector('[data-agenda-empty]')).toBeNull();
+    expect(mounted.container.querySelector('[data-agenda-reading]')).toBeNull();
+    expect(mounted.container.textContent).not.toContain('Nothing needs you');
+    await mounted.unmount();
+  });
+
+  it('says "Nothing needs you" once every machine was read and none waits', async () => {
+    const mounted = await mount(page(fakeInbox(), [], { pending: false, unreachable: [] }));
+    expect(mounted.container.querySelector('[data-agenda-empty]')?.textContent).toContain('Nothing needs you');
     await mounted.unmount();
   });
 

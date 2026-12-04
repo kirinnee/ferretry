@@ -104,11 +104,27 @@ describe('AgendaRollupStore', () => {
     expect(store.getSnapshot()).toBe(held);
   });
 
-  it('says nothing for a machine that never read', async () => {
+  it('says a machine that never read is NOT complete, and says it could not be read (never "nothing there")', async () => {
     const store = new AgendaRollupStore(async () => reply({}, 500));
-    const before = store.getSnapshot();
+    expect(store.getSnapshot().failed.has(daemon.daemonId)).toBe(false);
     await store.read(daemon);
-    expect(store.getSnapshot()).toBe(before);
+    const held = store.getSnapshot();
+    expect(held.complete.has(daemon.daemonId)).toBe(false);
+    expect(held.boards.has(daemon.daemonId)).toBe(false);
+    expect(held.failed.has(daemon.daemonId)).toBe(true);
+    // A second failure says the same thing: the snapshot holds still.
+    await store.read(daemon);
+    expect(store.getSnapshot()).toBe(held);
+  });
+
+  it('a read that lands after a failure clears it', async () => {
+    let fail = true;
+    const store = new AgendaRollupStore(async () => (fail ? reply({}, 500) : reply(page(['s']))));
+    await store.read(daemon);
+    fail = false;
+    await store.read(daemon);
+    expect(store.getSnapshot().failed.has(daemon.daemonId)).toBe(false);
+    expect(store.getSnapshot().complete.has(daemon.daemonId)).toBe(true);
   });
 
   it('forgets a machine, and a read still in flight for it lands nowhere', async () => {

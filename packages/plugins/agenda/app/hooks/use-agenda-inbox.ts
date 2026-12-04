@@ -69,7 +69,7 @@ import { type AgendaFleet, mergedFleet } from '../lib/agenda-fleet.ts';
 import { daemonId as toDaemonId } from '../lib/machine.ts';
 import { useEveryDaemon } from '@ferretry/app';
 import type { AgendaLaneEditor as LaneEditor } from '../../contract/app-hooks.ts';
-import { type BoardReadFailure, InboxBoardReads } from '../lib/inbox-board-reads.ts';
+import { type BoardReadFailure, InboxBoardReads, retryDelay } from '../lib/inbox-board-reads.ts';
 
 /** Board's lane editor for the machine a task is on: the inbox is every machine's, and each has its own Board. */
 export type InboxLaneEditor = (daemonId: DaemonId, ...ask: Parameters<LaneEditor>) => ReturnType<LaneEditor>;
@@ -94,6 +94,13 @@ export interface AgendaInbox {
   readonly reading: boolean;
   /** Machines with an unread conversation whose board could not be read: counted in `total`, said on the page. */
   readonly unavailable: readonly InboxUnavailable[];
+  /**
+   * A machine's list of what needs the owner has not answered yet (its roll-up or its ferrets are still being read): the
+   * Inbox is loading, and never says "Nothing needs you" while this holds. Absent: nothing is pending.
+   */
+  readonly pending?: boolean;
+  /** Machines whose list could not be read at all (their last roll-up read failed): "can't reach <machine>", never "nothing". */
+  readonly unreachable?: readonly UnreachableMachine[];
   /**
    * Snoozed and replied items, newest parked first: of EVERY conversation on a machine once its roll-up is read, until
    * then of the conversations whose board is held.
@@ -134,6 +141,30 @@ export interface AgendaInbox {
   /** Paired machines this device has not unlocked: their items are not read, and each says so with an Unlock. */
   readonly locked?: readonly LockedInboxMachine[];
 }
+
+/** A machine the Inbox could not read a list from: what it counts there is unknown, not zero. */
+interface UnreachableMachine {
+  readonly daemonId: DaemonId;
+  readonly machineName: string;
+}
+
+/**
+ * Where each machine's list stands: read to the end and its ferrets named (`ok`), not answered yet (`pending`), or its last
+ * read failed (`unreachable`). A machine that failed stays unreachable through its quiet retries until one lands.
+ */
+const inboxReach = (
+  machines: readonly AgendaInboxMachine[],
+  rollup: { readonly complete: ReadonlySet<DaemonId>; readonly failed: ReadonlySet<DaemonId> },
+): { readonly pending: boolean; readonly unreachable: readonly UnreachableMachine[] } => {
+  const unreachable: UnreachableMachine[] = [];
+  let pending = false;
+  for (const machine of machines) {
+    const id = machine.connection.daemonId;
+    if (rollup.failed.has(id)) unreachable.push({ daemonId: id, machineName: machine.name });
+    else if (!rollup.complete.has(id) || machine.sessions === null) pending = true;
+  }
+  return { pending, unreachable };
+};
 
 /** A paired machine whose items this device cannot read until it unlocks it. */
 interface LockedInboxMachine {
@@ -430,6 +461,28 @@ export function useAgendaInboxModel(
     void machineKey;
     void readRollups();
   }, [machineKey, readRollups]);
+  // Whether "Nothing needs you" may be said at all: only once every machine's list was read (A1).
+  const reach = useMemo(() => inboxReach(machines, rollup), [machines, rollup]);
+  const unreachable = useStable(
+    reach.unreachable,
+    reach.unreachable.map(entry => `${entry.daemonId}\u0000${entry.machineName}`).join('\u0001'),
+  );
+  // A list that could not be read is asked again, a little later each time (the first retry waits as a board's does).
+  const unreachableKey = unreachable.map(entry => entry.daemonId).join(',');
+  useEffect(() => {
+    if (unreachableKey === '') return undefined;
+    const clock = timers ?? browserDeferredTimers;
+    let failures = 1;
+    let handle: unknown;
+    const retry = (): void => {
+      void Promise.all(readRollups()).then(() => {
+        failures += 1;
+        handle = clock.setTimeout(retry, retryDelay(failures));
+      });
+    };
+    handle = clock.setTimeout(retry, retryDelay(failures));
+    return () => clock.clearTimeout(handle);
+  }, [unreachableKey, readRollups, timers]);
   const parkedWhole = useMemo(
     () => machines.length > 0 && machines.every(({ connection }) => rollup.complete.has(connection.daemonId)),
     [machines, rollup],
@@ -482,6 +535,8 @@ export function useAgendaInboxModel(
       withFerret,
       reading,
       unavailable,
+      pending: reach.pending,
+      unreachable,
       parked,
       parkedWhole,
       resolved,
@@ -500,6 +555,8 @@ export function useAgendaInboxModel(
       unread,
       total,
       unavailable,
+      reach.pending,
+      unreachable,
       cards,
       withFerret,
       reading,
@@ -578,7 +635,12 @@ export const useRuntimeInbox = (
   // The machine this page is drawn for, when it is locked, is not in the Inbox (it is not read): nothing is settled
   // until it is unlocked and read, or the reader would be sent away from a task that was never looked for.
   const ownLocked = reach.locked.some(line => line.daemonId === runtime.connection.daemonId);
-  const settled = machines.every(machine => machine.sessions !== null) && !inbox.reading && !ownLocked;
+  const settled =
+    machines.every(machine => machine.sessions !== null) &&
+    !inbox.reading &&
+    inbox.pending !== true &&
+    (inbox.unreachable?.length ?? 0) === 0 &&
+    !ownLocked;
   return useMemo(
     () => ({
       ...inbox,

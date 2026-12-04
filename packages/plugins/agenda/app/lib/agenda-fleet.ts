@@ -13,6 +13,7 @@ import { DaemonAgendaClient } from './agenda-client.ts';
 import { type AgendaRuntime, createAgendaRuntime, type RuntimeClient } from './agenda-runtime.ts';
 import { DaemonAgendaStore } from './agenda-store.ts';
 import type { DaemonFleetStore, FleetMachine, FleetSnapshot } from './ferret-store.ts';
+import { watchOnline } from '../features/outbox/agenda-outbox-triggers.ts';
 import type { DaemonConnection, DaemonId } from './machine.ts';
 
 /** What a call to a machine this device holds no client for answers. */
@@ -27,6 +28,12 @@ export class AgendaFleet {
   readonly #runtimes = new WeakMap<object, AgendaRuntime>();
   /** The one agenda client every machine's runtime counts and answers through. */
   readonly agenda = new DaemonAgendaClient(new DaemonAgendaStore(), daemon => this.#clientFor(daemon));
+
+  constructor() {
+    // The answers a previous page left in the outbox are tried now, and again whenever the browser says it is online.
+    void this.agenda.outbox.start();
+    watchOnline(this.agenda.outbox);
+  }
 
   /**
    * The ONE runtime of a machine's client: its pages, its panels, the Inbox and the device view share it. The shell

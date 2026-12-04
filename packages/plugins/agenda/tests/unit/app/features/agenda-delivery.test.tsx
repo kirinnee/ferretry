@@ -45,6 +45,30 @@ describe('AgendaDelivery', () => {
     await view.unmount();
   });
 
+  it('says "Queued — sends when the signal is back" while the outbox holds the answer for the signal', async () => {
+    const view = await mount(
+      <AgendaDeliveryContext value={{ sending: new Set(), queued: new Set(['A5']) }}>
+        <AgendaDelivery item={agendaItem('A5')} onAct={() => undefined} />
+      </AgendaDeliveryContext>,
+    );
+    expect(pick(view, '[data-agenda-delivery="queued"]', 'queued').textContent).toBe(
+      'Queued — sends when the signal is back',
+    );
+    expect(view.container.querySelector('[data-agenda-retry]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('says "Sending…" once the queued answer is being sent (never both)', async () => {
+    const view = await mount(
+      <AgendaDeliveryContext value={{ sending: new Set(['A5']), queued: new Set(['A5']) }}>
+        <AgendaDelivery item={agendaItem('A5')} onAct={() => undefined} />
+      </AgendaDeliveryContext>,
+    );
+    expect(view.container.querySelector('[data-agenda-delivery="queued"]')).toBeNull();
+    expect(pick(view, '[data-agenda-delivery="sending"]', 'sending').textContent).toContain('Sending…');
+    await view.unmount();
+  });
+
   it('names the ferret when the answer did not arrive, and Retry sends it again', async () => {
     const acts: InboxAction[] = [];
     const view = await mount(

@@ -179,3 +179,63 @@ describe('a retried answer the machine took and refused later, on the real model
     expect(failures(view)).toBe('');
   });
 });
+
+describe('an answer given with no signal, on the real model and client (the outbox)', () => {
+  it('says "Queued — sends when the signal is back" on the Inbox, then sends it exactly once when the signal returns', async () => {
+    const script = {
+      read: board([refused('The machine is offline.', FIRST), open('A3')]),
+      accepted: board([open('A3')]),
+    };
+    let down = true;
+    const posted: string[] = [];
+    const { fetcher } = daemon(script);
+    const client = new ScriptedClient(
+      undefined,
+      callFromFetch(async (input, init) => {
+        if (init.method === 'POST') {
+          if (down) throw new TypeError('Failed to fetch');
+          posted.push(new Headers(init.headers).get('x-fy-request-id') ?? '');
+        }
+        return await fetcher(input, init);
+      }),
+      undefined,
+      { random: () => 0.5, setTimer: () => 1, clearTimer: () => undefined },
+    );
+    const fake = fakeInbox();
+    function Scene() {
+      const inbox = useAgendaInboxModel(client, machines, fake.clock);
+      return (
+        <AgendaInboxPage
+          clock={fake.clock.now}
+          initialOpen={inboxCardKey(laptop.daemonId, SESSION, 'A2')}
+          inbox={inbox}
+          now={NOW}
+          onNavigate={() => undefined}
+          phone={false}
+        />
+      );
+    }
+    await client.revalidate(laptop, daemonSessionScope(laptop, SESSION));
+    view = await mount(<Scene />);
+    await flush();
+    await interact(() =>
+      must(view?.container.querySelector<HTMLButtonElement>('[data-agenda-retry]'), 'Retry').click(),
+    );
+    await interact(() => fake.clock.advance(10_000));
+    await flush();
+
+    const queued = view.container.querySelector('[data-agenda-queued]');
+    expect(queued?.textContent).toContain('Queued — sends when the signal is back');
+    expect(queued?.textContent).toContain('A2');
+    // Not "Not sent": the answer is kept, not lost.
+    expect(failures(view)).toBe('');
+    expect(posted).toEqual([]);
+
+    down = false;
+    await interact(() => client.outbox.drainDaemon(laptop.daemonId));
+    await flush();
+    expect(posted).toHaveLength(1);
+    expect(view.container.querySelector('[data-agenda-queued]')).toBeNull();
+    expect(failures(view)).toBe('');
+  });
+});

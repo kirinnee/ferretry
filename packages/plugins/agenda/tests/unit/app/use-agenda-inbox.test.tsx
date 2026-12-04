@@ -718,3 +718,51 @@ describe('the roll-up lists every conversation’s parked items', () => {
     expect(latest().resolvedReading).toBe(false);
   });
 });
+
+describe('useAgendaInboxModel: when it may say nothing is waiting (A1)', () => {
+  const studioMachines: readonly AgendaInboxMachine[] = [{ connection: studio, name: 'Studio', sessions: [] }];
+  const mountInbox = async (client: DaemonAgendaClient, machines = studioMachines): Promise<() => AgendaInbox> => {
+    let inbox: AgendaInbox | null = null;
+    view = await mount(
+      <Probe client={client} machines={machines} onInbox={value => (inbox = value)} timers={manualTimers().timers} />,
+    );
+    await settle();
+    return () => inbox as unknown as AgendaInbox;
+  };
+
+  test('is loading, not empty, while a read never answers', async () => {
+    const quiet = fakeClient(new Map());
+    (quiet.client as unknown as { rollup: AgendaRollupStore }).rollup = new AgendaRollupStore(() =>
+      callFromFetch(() => new Promise<Response>(() => undefined)),
+    );
+    const inbox = await mountInbox(quiet.client);
+    expect(inbox().pending).toBe(true);
+    expect(inbox().unreachable ?? []).toEqual([]);
+    expect(inbox().cards).toEqual([]);
+  });
+
+  test('says it can’t reach a machine whose read failed, and is no longer loading', async () => {
+    // fakeClient answers a 404 for a machine it was given no roll-up for: the read failed.
+    const failing = fakeClient(new Map());
+    const inbox = await mountInbox(failing.client);
+    await settleUntil(() => inbox().unreachable?.length === 1, 'the failed read to be said', interact);
+    expect(inbox().unreachable).toEqual([{ daemonId: studio.daemonId, machineName: 'Studio' }]);
+    expect(inbox().pending).toBe(false);
+  });
+
+  test('is settled to "nothing" only once the roll-up was read to the end', async () => {
+    const calm = fakeClient(new Map(), { studio: {} });
+    const inbox = await mountInbox(calm.client);
+    await settleUntil(() => inbox().pending === false, 'the roll-up to be read', interact);
+    expect(inbox().unreachable ?? []).toEqual([]);
+    expect(inbox().cards).toEqual([]);
+  });
+
+  test('does not call a machine read while its ferret list has not answered', async () => {
+    const calm = fakeClient(new Map(), { studio: {} });
+    const inbox = await mountInbox(calm.client, [{ connection: studio, name: 'Studio', sessions: null }]);
+    await settleUntil(() => calm.rolled.length > 0, 'the roll-up to be asked', interact);
+    await settle();
+    expect(inbox().pending).toBe(true);
+  });
+});

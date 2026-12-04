@@ -1,0 +1,371 @@
+/**
+ * THE AGENDA ANSWER OUTBOX (F7974, PR 5), through the half's one client over a scripted daemon that behaves like the real
+ * one where it matters: it applies an answer ONCE per request id and answers a repeat of that id with the first result
+ * (`replayed: true`, PR 4). Time is injected: a manual timer list and a fixed random, so backoff is read, never waited for.
+ */
+import { describe, expect, it } from 'bun:test';
+import { DaemonAgendaClient } from '../../../app/lib/agenda-client.ts';
+import {
+  AgendaOutbox,
+  MemoryAgendaOutboxBackend,
+  backoffDelay,
+  isWaitingFailure,
+} from '../../../app/features/outbox/agenda-outbox.ts';
+import { daemonConnection, daemonSessionScope } from '../../../app/shell.ts';
+import { callFromFetch, type TestFetch } from '../../support/app/call-from-fetch.ts';
+
+const daemonA = daemonConnection({ daemonId: 'daemon-a' });
+const scopeA = daemonSessionScope(daemonA, 'ferret-1');
+
+const board = (updatedAt = '2026-07-31T00:00:00.000Z', count = 0) => ({
+  v: 1,
+  sessionId: 'ferret-1',
+  items: Array.from({ length: count }, (_, index) => ({
+    id: `A${index + 1}`,
+    source: 'question',
+    sourceRef: null,
+    subject: `Question ${index + 1}`,
+    why: 'A decision is needed.',
+    waitingSince: '2026-07-31T00:00:00.000Z',
+    howToResolve: 'Choose an option.',
+    raisedBy: 'human',
+    raisedBySession: null,
+    raisedByName: null,
+  })),
+  resolved: [],
+  count,
+  parseErrors: 0,
+  updatedAt,
+});
+
+const json = (value: unknown, status = 200): Response =>
+  new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
+
+/** The daemon: applies each request id once; a repeat gets the first result, flagged `replayed`. */
+class ScriptedDaemon {
+  /** `down`: nothing arrives. `lose-reply`: the request arrives and is applied, the reply is lost. `up`: all is well. */
+  mode: 'up' | 'down' | 'lose-reply' = 'up';
+  /** A status to answer every POST with instead (a refusal or a failure). */
+  refuse: { readonly status: number; readonly error: string } | null = null;
+  applied = 0;
+  readonly results = new Map<string, unknown>();
+  /** The request id of every POST that reached the daemon, in order. */
+  readonly arrived: string[] = [];
+  /** The request id of every POST the client made, reached or not. */
+  readonly attempted: string[] = [];
+
+  readonly fetcher: TestFetch = async (_url, init) => {
+    if (init.method !== 'POST') return json(board());
+    const id = new Headers(init.headers).get('x-fy-request-id') ?? '';
+    this.attempted.push(id);
+    if (this.mode === 'down') throw new TypeError('Failed to fetch');
+    this.arrived.push(id);
+    if (this.refuse !== null) return json({ error: this.refuse.error }, this.refuse.status);
+    const known = this.results.get(id);
+    if (known !== undefined) {
+      if (this.mode === 'lose-reply') throw new TypeError('Failed to fetch');
+      return json({ ...(known as object), replayed: true });
+    }
+    this.applied += 1;
+    const result = board('2026-07-31T01:00:00.000Z', 0);
+    this.results.set(id, result);
+    if (this.mode === 'lose-reply') throw new TypeError('Failed to fetch');
+    return json(result);
+  };
+}
+
+/** A manual clock: timers run only when the test says so. */
+const manualTimers = () => {
+  const pending = new Map<number, { run: () => void; ms: number }>();
+  let next = 0;
+  return {
+    pending,
+    setTimer: (run: () => void, ms: number): unknown => {
+      next += 1;
+      pending.set(next, { run, ms });
+      return next;
+    },
+    clearTimer: (handle: unknown): void => void pending.delete(handle as number),
+    /** Runs every timer now due (all of them), oldest first. */
+    fire: (): void => {
+      for (const [handle, timer] of [...pending]) {
+        pending.delete(handle);
+        timer.run();
+      }
+    },
+  };
+};
+
+const settle = async (): Promise<void> => {
+  for (let spin = 0; spin < 8; spin += 1) await new Promise(resolve => setTimeout(resolve, 0));
+};
+
+const clientOver = (daemon: ScriptedDaemon, backend = new MemoryAgendaOutboxBackend(), timers = manualTimers()) => {
+  let sequence = 0;
+  const mint = (): string => {
+    sequence += 1;
+    return `req-${sequence}`;
+  };
+  const client = new DaemonAgendaClient(undefined, callFromFetch(daemon.fetcher), undefined, {
+    backend,
+    random: () => 0.5,
+    setTimer: timers.setTimer,
+    clearTimer: timers.clearTimer,
+    mintId: mint,
+  });
+  return { client, timers, backend };
+};
+
+/** Whether a promise has settled yet, without waiting on it. */
+const state = async (promise: Promise<unknown>): Promise<'pending' | 'resolved' | 'rejected'> =>
+  await Promise.race([
+    promise.then(
+      () => 'resolved' as const,
+      () => 'rejected' as const,
+    ),
+    new Promise<'pending'>(resolve => setTimeout(() => resolve('pending'), 20)),
+  ]);
+
+describe('the answer outbox', () => {
+  it('keeps an answer given with no signal and sends it exactly once when the signal is back', async () => {
+    const daemon = new ScriptedDaemon();
+    daemon.mode = 'down';
+    const { client } = clientOver(daemon);
+
+    const answering = client.dismiss(daemonA, scopeA, 'A1');
+    await settle();
+    expect(await state(answering)).toBe('pending');
+    expect(daemon.applied).toBe(0);
+    expect(client.outbox.snapshot().map(entry => [entry.itemId, entry.phase])).toEqual([['A1', 'queued']]);
+
+    daemon.mode = 'up';
+    await client.outbox.drainDaemon('daemon-a');
+    await answering;
+    expect(daemon.applied).toBe(1);
+    expect(client.outbox.snapshot()).toEqual([]);
+    // Nothing is left to send again.
+    await client.outbox.drainAll();
+    expect(daemon.applied).toBe(1);
+  });
+
+  it('sends every resend under the one request id the answer was minted', async () => {
+    const daemon = new ScriptedDaemon();
+    daemon.mode = 'down';
+    const { client, timers } = clientOver(daemon);
+
+    const answering = client.dismiss(daemonA, scopeA, 'A1');
+    await settle();
+    timers.fire();
+    await settle();
+    timers.fire();
+    await settle();
+    daemon.mode = 'up';
+    await client.outbox.drainDaemon('daemon-a');
+    await answering;
+
+    expect(daemon.attempted.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(daemon.attempted)).toEqual(new Set(['req-1']));
+  });
+
+  it('shows "sent", not "not sent", when the blackout came AFTER the daemon applied the answer', async () => {
+    const daemon = new ScriptedDaemon();
+    daemon.mode = 'lose-reply';
+    const { client } = clientOver(daemon);
+
+    const answering = client.dismiss(daemonA, scopeA, 'A1');
+    await settle();
+    expect(daemon.applied).toBe(1);
+    expect(await state(answering)).toBe('pending');
+
+    daemon.mode = 'up';
+    await client.outbox.drainDaemon('daemon-a');
+    // The resend found its receipt: the answer is settled as sent, and was applied once.
+    await answering;
+    expect(daemon.applied).toBe(1);
+    expect(daemon.arrived).toEqual(['req-1', 'req-1']);
+    expect(client.outbox.snapshot()).toEqual([]);
+    expect(client.outbox.refusals()).toEqual([]);
+  });
+
+  it('stops on a refusal and says the daemon’s own words (a 409 ask_changed, a 403 grant)', async () => {
+    for (const [status, error] of [
+      [409, 'The ask changed; read it again.'],
+      [403, 'This device may not answer.'],
+    ] as const) {
+      const daemon = new ScriptedDaemon();
+      daemon.refuse = { status, error };
+      const { client, timers } = clientOver(daemon);
+
+      await expect(client.dismiss(daemonA, scopeA, 'A1')).rejects.toThrow(error);
+      expect(daemon.attempted).toEqual(['req-1']);
+      expect(client.outbox.snapshot()).toEqual([]);
+      expect(timers.pending.size).toBe(0);
+    }
+  });
+
+  it('keeps an answer queued, and tries again by backoff, on 401, 408, 425, 429, 5xx and a dropped link', async () => {
+    for (const status of [401, 408, 425, 429, 500, 503]) {
+      const daemon = new ScriptedDaemon();
+      daemon.refuse = { status, error: 'not now' };
+      const { client, timers } = clientOver(daemon);
+
+      const answering = client.dismiss(daemonA, scopeA, 'A1');
+      await settle();
+      expect(await state(answering)).toBe('pending');
+      expect(client.outbox.snapshot()).toHaveLength(1);
+      expect(timers.pending.size).toBe(1);
+
+      daemon.refuse = null;
+      timers.fire();
+      await answering;
+      expect(daemon.applied).toBe(1);
+    }
+  });
+
+  it('sends one ferret’s answers one at a time, oldest first, and holds the later ones behind a queued one', async () => {
+    const daemon = new ScriptedDaemon();
+    daemon.mode = 'down';
+    const { client } = clientOver(daemon);
+
+    const first = client.dismiss(daemonA, scopeA, 'A1');
+    const second = client.resolve(daemonA, scopeA, 'A2');
+    await settle();
+    expect(daemon.attempted).toEqual(['req-1']);
+
+    daemon.mode = 'up';
+    await client.outbox.drainDaemon('daemon-a');
+    await Promise.all([first, second]);
+    expect(daemon.arrived).toEqual(['req-1', 'req-2']);
+    expect(daemon.applied).toBe(2);
+  });
+
+  it('survives a reload: what a previous page queued is sent, once, by the next', async () => {
+    const backend = new MemoryAgendaOutboxBackend();
+    const daemon = new ScriptedDaemon();
+    daemon.mode = 'down';
+    const before = clientOver(daemon, backend);
+    void before.client.dismiss(daemonA, scopeA, 'A1').catch(() => undefined);
+    await settle();
+    expect(await backend.all()).toHaveLength(1);
+
+    // A new page: a new client over the same storage, the machine reachable now.
+    daemon.mode = 'up';
+    const after = clientOver(daemon, backend);
+    await after.client.outbox.start();
+    await settle();
+    expect(daemon.applied).toBe(1);
+    expect(await backend.all()).toEqual([]);
+  });
+
+  it('is wiped by the person’s own unpair: nothing is stored, nothing is sent, the waiting caller is told', async () => {
+    const backend = new MemoryAgendaOutboxBackend();
+    const daemon = new ScriptedDaemon();
+    daemon.mode = 'down';
+    const { client, timers } = clientOver(daemon, backend);
+    const answering = client.dismiss(daemonA, scopeA, 'A1');
+    const told = answering.then(
+      () => 'sent',
+      (failure: Error) => failure.message,
+    );
+    await settle();
+    expect(await backend.all()).toHaveLength(1);
+
+    await client.outbox.wipe('daemon-a');
+    expect(await told).toContain('no longer paired');
+    expect(await backend.all()).toEqual([]);
+    expect(client.outbox.snapshot()).toEqual([]);
+    expect(timers.pending.size).toBe(0);
+
+    daemon.mode = 'up';
+    await client.outbox.drainAll();
+    expect(daemon.arrived).toEqual([]);
+  });
+
+  it('wipes only that machine’s answers', async () => {
+    const backend = new MemoryAgendaOutboxBackend();
+    const daemon = new ScriptedDaemon();
+    daemon.mode = 'down';
+    const { client } = clientOver(daemon, backend);
+    const other = daemonConnection({ daemonId: 'daemon-b' });
+    void client.dismiss(daemonA, scopeA, 'A1').catch(() => undefined);
+    void client.dismiss(other, daemonSessionScope(other, 'ferret-9'), 'A9').catch(() => undefined);
+    await settle();
+    await client.outbox.wipe('daemon-a');
+    expect((await backend.all()).map(entry => entry.daemonId)).toEqual(['daemon-b']);
+  });
+
+  it('reads no board behind an answer that is waiting for the signal, and reads it again once it lands', async () => {
+    const daemon = new ScriptedDaemon();
+    daemon.mode = 'down';
+    const { client } = clientOver(daemon);
+    const reads: string[] = [];
+    const base = daemon.fetcher;
+    daemon.mode = 'down';
+    const counting = new DaemonAgendaClient(
+      undefined,
+      callFromFetch(async (url, init) => {
+        if (init.method !== 'POST') reads.push(url);
+        return await base(url, init);
+      }),
+      undefined,
+      { backend: new MemoryAgendaOutboxBackend(), random: () => 0.5, ...manualTimers() },
+    );
+    void client;
+
+    const answering = counting.dismiss(daemonA, scopeA, 'A1');
+    await settle();
+    // The signal is not back, yet a read is not held hostage by it.
+    await counting.revalidate(daemonA, scopeA);
+    expect(reads).toHaveLength(1);
+
+    daemon.mode = 'up';
+    await counting.outbox.drainDaemon('daemon-a');
+    await answering;
+    await settle();
+    expect(reads).toHaveLength(2);
+  });
+});
+
+describe('backoff', () => {
+  it('is a full jitter: uniform from zero up to base × 2^(n-1), never above the 60 s cap', () => {
+    expect(backoffDelay(1, () => 1)).toBe(1_000);
+    expect(backoffDelay(2, () => 1)).toBe(2_000);
+    expect(backoffDelay(3, () => 1)).toBe(4_000);
+    expect(backoffDelay(7, () => 1)).toBe(60_000);
+    expect(backoffDelay(30, () => 1)).toBe(60_000);
+    expect(backoffDelay(4, () => 0)).toBe(0);
+    expect(backoffDelay(4, () => 0.5)).toBe(4_000);
+  });
+
+  it('reads what is a signal problem and what is the daemon’s answer', () => {
+    for (const status of [0, 401, 408, 425, 429, 500, 502, 503, 504]) expect(isWaitingFailure({ status })).toBe(true);
+    for (const status of [400, 403, 404, 409, 410, 422]) expect(isWaitingFailure({ status })).toBe(false);
+    expect(isWaitingFailure(new TypeError('Failed to fetch'))).toBe(true);
+    expect(isWaitingFailure(new Error('timed out'))).toBe(true);
+  });
+
+  it('waits longer each time the same ferret’s answer fails to leave, and starts over when the signal comes back', async () => {
+    const delays: number[] = [];
+    const outbox = new AgendaOutbox({
+      backend: new MemoryAgendaOutboxBackend(),
+      resolve: () => ({
+        send: async () => {
+          throw new TypeError('Failed to fetch');
+        },
+      }),
+      random: () => 1,
+      setTimer: (run, ms) => {
+        delays.push(ms);
+        return run;
+      },
+      clearTimer: () => undefined,
+    });
+    await outbox.submit({ daemonId: 'd', ferretId: 'f', request: { route: 'act', body: {} } });
+    await settle();
+    await outbox.drain('d', 'f');
+    await outbox.drain('d', 'f');
+    expect(delays.slice(0, 3)).toEqual([1_000, 2_000, 4_000]);
+    await outbox.drainDaemon('d');
+    expect(delays[3]).toBe(1_000);
+  });
+});

@@ -63,6 +63,8 @@ import { RendererView, useOptionalRouter } from '../../shell.ts';
 import { browserClipboardWriter } from '../../shell.ts';
 import { askRendererFor, INPUT_RENDERER } from './ask-renderers.tsx';
 import { agendaReference } from './agenda-board.tsx';
+import type { AgendaOutbox } from '../outbox/agenda-outbox.ts';
+import { useOutboxCardStanding } from '../outbox/use-agenda-outbox.ts';
 import { AgendaDeliveryContext, agendaHeading, deliveringIds } from './agenda-delivery.tsx';
 import { AgendaItemView } from './agenda-item-view.tsx';
 import { AgendaDrawer, AgendaLine } from './agenda-line.tsx';
@@ -187,6 +189,8 @@ export interface UseAgendaInput {
   readonly agendaMode: boolean;
   /** The ferret's spoken name, for "2 with Johnnie". */
   readonly ferret: string;
+  /** The answer outbox of the agenda client: the cards of answers it holds say "Queued" or "Sending…". */
+  readonly outbox?: AgendaOutbox;
   /** The latest request to show one item; `null` while nothing was asked. */
   readonly focus?: AgendaFocus | null;
   /** Drawn on the line's right while the machine holds answers ("Sending in 8 s… / Send now"). */
@@ -266,6 +270,7 @@ export const useAgenda = ({
   status,
   agendaMode,
   ferret,
+  outbox,
   focus = null,
   repliesSlot,
   swipeable,
@@ -468,12 +473,19 @@ export const useAgenda = ({
   }, [focusTarget, focusSeq, focusOnEntry, location, update]);
   const missing = focusTarget !== null && location === 'unknown';
 
-  const delivering = useMemo(() => deliveringIds(snapshot), [snapshot]);
+  const outboxStanding = useOutboxCardStanding(outbox, connection.daemonId, scope.sessionId);
+  const delivering = useMemo(
+    () => new Set([...deliveringIds(snapshot), ...outboxStanding.sending]),
+    [snapshot, outboxStanding],
+  );
   const sendingHeadings = [...delivering].flatMap(id => {
     const entry = board.find(open => open.id === id) ?? snapshot?.resolved.find(done => done.id === id);
     return entry === undefined ? [] : [agendaHeading(entry)];
   });
-  const deliveryState = useMemo(() => ({ sending: delivering, ferret }), [delivering, ferret]);
+  const deliveryState = useMemo(
+    () => ({ sending: delivering, queued: outboxStanding.queued, ferret }),
+    [delivering, outboxStanding, ferret],
+  );
   const busyIds = useMemo(() => new Set([...busy].filter(([, state]) => state === null).map(([id]) => id)), [busy]);
 
   const loading = snapshot === null && (status === 'idle' || status === 'loading');

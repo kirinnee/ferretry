@@ -7,6 +7,7 @@
  * - "Sending…": the daemon holds the answer (`replies.pending`) or has handed it over and not yet seen it
  *   arrive (`delivery.sending`). It is the same words in both cases — the owner cannot act on the
  *   difference — and it goes when the daemon stops listing the item.
+ * - "Queued — sends when the signal is back": the answer is kept on this device (the outbox) and goes by itself.
  * - "Your answer didn't reach <ferret>": the item is open again (`undelivered`), with the answer it was
  *   given, so Retry sends exactly that again. It is the same action the answer was, through the same client:
  *   the card holds no transport (`onAct`), and the host decides whether an undo window comes first.
@@ -33,9 +34,14 @@ import { Button } from '../../shell.ts';
 export interface AgendaDeliveryState {
   /** Items whose answer is held or on its way to the ferret. */
   readonly sending: ReadonlySet<AgendaId>;
+  /** Items whose answer is kept on this device until the signal is back (the outbox): it goes by itself. */
+  readonly queued?: ReadonlySet<AgendaId>;
   /** The ferret's spoken name, for hosts whose card has no origin to name it. */
   readonly ferret?: string;
 }
+
+/** What a card says of an answer the outbox holds back until the signal is back. */
+export const QUEUED_WORDS = 'Queued — sends when the signal is back';
 
 const NOTHING_SENDING: AgendaDeliveryState = { sending: new Set() };
 
@@ -62,6 +68,13 @@ export interface AgendaDeliveryProps {
 export function AgendaDelivery({ item, ferret, busy = false, onAct }: AgendaDeliveryProps) {
   const state = useContext(AgendaDeliveryContext);
   const name = ferret ?? state.ferret ?? 'the ferret';
+  if (state.queued?.has(item.id) === true && !state.sending.has(item.id))
+    return (
+      <p className="fy-attn-delivery" data-agenda-delivery="queued" role="status">
+        <Spinner size={14} wait />
+        {QUEUED_WORDS}
+      </p>
+    );
   if (state.sending.has(item.id))
     return (
       <p className="fy-attn-delivery" data-agenda-delivery="sending" role="status">

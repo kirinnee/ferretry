@@ -7,6 +7,8 @@
 import { X } from 'lucide-react';
 import { useCallback, useState, useSyncExternalStore } from 'react';
 import type { AgendaInbox } from '../../hooks/use-agenda-inbox.ts';
+import { useAgendaOutboxRefusals, useAgendaOutboxStanding } from '../outbox/use-agenda-outbox.ts';
+import { QUEUED_WORDS } from './agenda-delivery.tsx';
 import { undeliveredAction } from '../../lib/agenda-answers.ts';
 import { actionSentence } from '../../lib/agenda-inbox.ts';
 import {
@@ -16,7 +18,7 @@ import {
   withoutSettledRetries,
   withRetriesOf,
 } from '../../lib/refused-again.ts';
-import type { AgendaListSnapshot } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL, type AgendaListSnapshot } from '@ferretry/core-asks/contract';
 import { daemonSessionKey } from '../../shell.ts';
 import type { DaemonAgendaSnapshot } from '../../lib/agenda-store.ts';
 
@@ -48,6 +50,9 @@ export function OrphanedFailures({
   readonly shown?: readonly string[];
 }) {
   const [retried, setRetried] = useState<RetriedAnswers>(NO_RETRIES);
+  const outbox = inbox.agendaClient?.outbox;
+  const standing = useAgendaOutboxStanding(outbox);
+  const outboxRefusals = useAgendaOutboxRefusals(outbox);
   const store = inbox.agendaClient?.store;
   const subscribe = useCallback((listener: () => void) => store?.subscribe(listener) ?? NEVER(), [store]);
   const readBoards = useCallback(() => store?.getSnapshot() ?? NO_BOARDS, [store]);
@@ -99,23 +104,51 @@ export function OrphanedFailures({
         }),
     });
   }
-  if (refusals.size === 0) return null;
+  // An answer the daemon refused after it was queued, with its card long gone (the page was reloaded meanwhile).
+  for (const refusal of outboxRefusals) {
+    const sentence =
+      refusal.itemId === undefined ? 'Your answer' : `Your answer to ${ASK_REFERENCE_SIGIL}${refusal.itemId}`;
+    refusals.set(`${refusal.id}`, {
+      id: refusal.id,
+      said: `Not sent — ${sentence}: ${refusal.message}`,
+      dismissLabel: `Dismiss: ${sentence} was not sent`,
+      dismiss: () => outbox?.dismissRefusal(refusal.id),
+    });
+  }
+  const waiting = standing.filter(entry => entry.phase === 'queued');
+  if (refusals.size === 0 && waiting.length === 0) return null;
   return (
-    <ul className="fy-attn-inbox__failures" data-agenda-failures="">
-      {[...refusals.values()].map(refusal => (
-        <li className="fy-attn-inbox__failure" key={refusal.id} role="alert">
-          <span className="min-w-0 flex-1">{refusal.said}</span>
-          <button
-            aria-label={refusal.dismissLabel}
-            className="kt-btn kt-btn--sm"
-            data-variant="ghost"
-            onClick={refusal.dismiss}
-            type="button"
-          >
-            <X aria-hidden="true" size={14} />
-          </button>
-        </li>
-      ))}
-    </ul>
+    <>
+      {waiting.length === 0 ? null : (
+        <ul className="fy-attn-inbox__failures" data-agenda-queued="">
+          {waiting.map(entry => (
+            <li className="fy-attn-inbox__failure" data-agenda-delivery="queued" key={entry.id} role="status">
+              <span className="min-w-0 flex-1">
+                {QUEUED_WORDS}
+                {entry.itemId === undefined ? '' : `: your answer to ${ASK_REFERENCE_SIGIL}${entry.itemId}`}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {refusals.size === 0 ? null : (
+        <ul className="fy-attn-inbox__failures" data-agenda-failures="">
+          {[...refusals.values()].map(refusal => (
+            <li className="fy-attn-inbox__failure" key={refusal.id} role="alert">
+              <span className="min-w-0 flex-1">{refusal.said}</span>
+              <button
+                aria-label={refusal.dismissLabel}
+                className="kt-btn kt-btn--sm"
+                data-variant="ghost"
+                onClick={refusal.dismiss}
+                type="button"
+              >
+                <X aria-hidden="true" size={14} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }

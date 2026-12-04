@@ -399,11 +399,15 @@ describe('DaemonAgendaClient', () => {
   });
 
   it('marks a current full load or mutation as errored when its daemon request fails', async () => {
-    const client = new FetchAgendaClient(undefined, async () => response({ error: 'down' }, 503));
+    // A mutation the daemon REFUSES errors the board. (One it merely could not be sent — a 503 — is queued, not errored:
+    // see agenda-outbox.test.ts.)
+    const client = new FetchAgendaClient(undefined, async (_input, init) =>
+      init?.method === 'POST' ? response({ error: 'ask changed' }, 409) : response({ error: 'down' }, 503),
+    );
 
     await should(client.hydrate(daemonA, scopeA)).be.rejectedWith('down');
     should(client.store.status(scopeA)).equal('error');
-    await should(client.dismiss(daemonA, scopeA, 'A1')).be.rejectedWith('down');
+    await should(client.dismiss(daemonA, scopeA, 'A1')).be.rejectedWith('ask changed');
     should(client.store.status(scopeA)).equal('error');
   });
 
@@ -519,7 +523,8 @@ describe('DaemonAgendaClient', () => {
     const refreshing = client.revalidate(daemonA, scopeA);
     should(refreshes).equal(0);
 
-    mutation.reject(new Error('action failed'));
+    // The daemon READ the answer and refused it (a thrown network failure would instead be queued).
+    mutation.resolve(response({ error: 'action failed' }, 409));
     await rejected;
     await refreshing;
     should(refreshes).equal(1);
@@ -531,14 +536,16 @@ describe('DaemonAgendaClient', () => {
     should(client.store.agenda(scopeA)?.updatedAt).equal('2026-07-31T03:00:00.000Z');
   });
 
-  it('waits for every outstanding mutation while preserving reverse-completion authority', async () => {
+  it('sends the answers for one ferret one at a time, in order, and reads the board only after the last has landed', async () => {
     const firstResponse = deferred<Response>();
     const secondResponse = deferred<Response>();
     const mutations = [firstResponse, secondResponse];
+    const posted: string[] = [];
     let initialized = false;
     let refreshes = 0;
     const client = new FetchAgendaClient(undefined, async (_input, init) => {
       if (init?.method === 'POST') {
+        posted.push(String(JSON.parse(String(init.body)).id));
         const next = mutations.shift();
         if (next === undefined) throw new Error('unexpected mutation');
         return next.promise;
@@ -555,21 +562,26 @@ describe('DaemonAgendaClient', () => {
     const first = client.dismiss(daemonA, scopeA, 'A1');
     const second = client.resolve(daemonA, scopeA, 'A2');
     const refreshing = client.revalidate(daemonA, scopeA);
-
-    secondResponse.resolve(response(snapshot('same/session', '2026-07-31T03:00:00.000Z')));
-    await second;
-    should(client.store.agenda(scopeA)?.updatedAt).equal('2026-07-31T03:00:00.000Z');
+    await tick();
+    // One in flight per ferret: the second answer waits for the first, and so does the read.
+    should(posted).deepEqual(['A1']);
     should(refreshes).equal(0);
 
     firstResponse.resolve(response(snapshot('same/session', '2026-07-31T02:00:00.000Z', 1)));
     await first;
+    await tick();
+    should(posted).deepEqual(['A1', 'A2']);
+    should(refreshes).equal(0);
+
+    secondResponse.resolve(response(snapshot('same/session', '2026-07-31T03:00:00.000Z')));
+    await second;
     await refreshing;
     should(refreshes).equal(1);
     should(client.store.agenda(scopeA)?.updatedAt).equal('2026-07-31T04:00:00.000Z');
     should(client.store.count(scopeA)).equal(0);
   });
 
-  it('keeps the newest mutation when mutation responses settle in reverse order', async () => {
+  it('keeps the board of the answer that landed last when two answers are given at once', async () => {
     const firstResponse = deferred<Response>();
     const secondResponse = deferred<Response>();
     let calls = 0;
@@ -580,10 +592,10 @@ describe('DaemonAgendaClient', () => {
 
     const first = client.dismiss(daemonA, scopeA, 'A1');
     const second = client.resolve(daemonA, scopeA, 'A2');
-    secondResponse.resolve(response(snapshot('same/session', '2026-07-31T03:00:00.000Z', 2)));
-    await second;
     firstResponse.resolve(response(snapshot('same/session', '2026-07-31T02:00:00.000Z', 1)));
     await first;
+    secondResponse.resolve(response(snapshot('same/session', '2026-07-31T03:00:00.000Z', 2)));
+    await second;
 
     should(client.store.agenda(scopeA)?.updatedAt).equal('2026-07-31T03:00:00.000Z');
     should(client.store.count(scopeA)).equal(2);

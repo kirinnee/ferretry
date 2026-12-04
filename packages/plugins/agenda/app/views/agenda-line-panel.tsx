@@ -68,6 +68,7 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
   const agenda = useAgenda({
     agendaMode,
     client: runtime.agenda,
+    outbox: runtime.agenda.outbox,
     connection: runtime.connection,
     ferret: ferretName,
     onOpenItem: item => navigate(agendaConversationPath(daemon, ferret, item.id)),
