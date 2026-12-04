@@ -34,13 +34,7 @@
  */
 
 import type { ReleaseHeaderRule } from '../release/headers.ts';
-import {
-  answerReleaseRequest,
-  parseReleaseRequest,
-  RELEASE_CHECK_DEADLINE_MS,
-  ReleaseKeeper,
-  settleWithin,
-} from '../release/keeper.ts';
+import { answerReleaseRequest, parseReleaseRequest, ReleaseKeeper } from '../release/keeper.ts';
 import { readPushMessage } from '@ferretry/kernel/contract/push-envelope';
 import { shouldShowPush } from '@ferretry/kernel/contract/notification-filter';
 import { isLoopbackHost } from '../release/loopback.ts';
@@ -159,21 +153,14 @@ worker.addEventListener('fetch', event => {
   // The wait is paid only when no check was answered recently (`RELEASE_RECENT_CHECK_MS`), so a slow-but-connected
   // phone pays it on the first open after a while, not on every open. `checkIsDue` is asked BEFORE this load's own
   // check starts, because that check stamps the time when the site answers.
-  const due = navigate ? keeper.checkIsDue().catch(() => true) : null;
+  // A page on a slow link says so (`noWait`), and then no load waits at all; the check below still starts.
+  const due = navigate ? keeper.checkIsDue() : null;
   const check = navigate ? keeper.update().catch(() => undefined) : null;
   if (check !== null) event.waitUntil(check);
   event.respondWith(
     (check === null || due === null
       ? Promise.resolve()
-      : due.then(isDue =>
-          isDue
-            ? settleWithin(
-                check,
-                RELEASE_CHECK_DEADLINE_MS,
-                milliseconds => new Promise(done => setTimeout(done, milliseconds)),
-              )
-            : undefined,
-        )
+      : keeper.waitForCheck(due, check, milliseconds => new Promise(done => setTimeout(done, milliseconds)))
     )
       .then(() => keeper.respond({ pathname: url.pathname, navigate }))
       .catch(() => null)

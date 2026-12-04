@@ -49,10 +49,40 @@ and what to do when something goes wrong.
   a release published within 10 minutes of the last answered check is shown by the second reload, not the first.
   Like everything else in that record the time can be written by any page on the origin, which can only shorten or
   lengthen a wait — never change what is trusted — and a missing, unreadable or future-dated time counts as "due".
-  **Refusals are recorded, not shown.** What the check concluded (`lastOutcome`: current, updated, unverified,
-  unreachable, or refused with its reason) is stored in that record and answered to a page that asks the worker
-  (`fy-release-status`, `fy-release-check`). 5.0's page does not ask and has no release notice, so a refusal today
-  is visible only in that record: the installed release keeps running and nothing is weakened.
+  **A failed check is remembered briefly, and a slow link skips the wait.** Two more fields sit in that record, in the
+  same trust class as `checkedAt`:
+  - `triedAt` — when a check found the site **unreachable**. A load inside the next **2 minutes**
+    (`RELEASE_RECENT_TRY_MS`, never longer than the 10 above) does not wait, so a phone whose checks keep failing stops
+    paying 2.5 seconds on every open. The next check the site answers clears it, so a link that came back picks up a
+    release at once.
+  - `noWait` — written by the page from the link mode (`fy-release-no-wait`, sent at start and on every change; the
+    mode is Connections' "saver", `@ferretry/plugin-connections/contract`). While it is true a load **never** waits for
+    the check. **The check still starts on every open and finishes behind the load**; only the wait is gone.
+    **The trust bound, exactly.** `noWait` and `triedAt` can only remove a wait. They touch nothing that decides what is
+    trusted: `verifyReleaseManifest`, `verifyReleaseFile`, the key chain, the re-hash of every stored byte on every read
+    and the swap are unchanged, and a stored release that does not verify is still dropped. What they allow is that a page
+    load is answered from the installed release without first waiting for the check, so `noWait` can serve an **older
+    release** only for as long as `checkedAt` already allows — any page can write `checkedAt` today, which skips the wait
+    the same way. Nothing a page writes can make the worker serve an unverified release, accept an older one over a newer
+    one it has confirmed (the floor), or skip a hash. A missing, wrongly typed or future-dated `triedAt` counts as "due"
+    and only a real `true` counts as `noWait`.
+    **Every write of the record is serialized.** The record is one value and each write is a read followed by a save, so
+    two that overlapped could put back the older one's view: a page's `noWait` write that had read the record before an
+    install, saved after the swap, would have left a raw network (no active release) or an older release. The keeper
+    therefore runs EVERY write of the record (the swap, the outcome and `triedAt` stamps, and `noWait`) one after
+    another, and the `noWait` write patches only that field onto the record as it is when its turn comes; it never
+    carries a release from an earlier read. (An earlier revision of this document called the `noWait` write safe
+    without that; it was not.)
+    **Files are fetched four at a time, and a check ends at its first failure.** An install fetches the changed files
+    with a concurrency of 4 instead of one by one (a slow, high-latency link spends most of its time waiting on round
+    trips). Each file is still hash-checked and the install is still all-or-nothing before the swap. The first file that
+    fails (missing, or not matching the signed list) ends the check at once and aborts the requests still in flight, and
+    every request has its own deadline (`RELEASE_REQUEST_DEADLINE_MS`, 5 minutes), so one stalled request cannot pin the
+    check: the failure is recorded (`triedAt`) and the next open starts a fresh check.
+    **Refusals are recorded, not shown.** What the check concluded (`lastOutcome`: current, updated, unverified,
+    unreachable, or refused with its reason) is stored in that record and answered to a page that asks the worker
+    (`fy-release-status`, `fy-release-check`). 5.0's page does not ask and has no release notice, so a refusal today
+    is visible only in that record: the installed release keeps running and nothing is weakened.
 - **Speech runtimes are listed but fetched later.** The speech runtimes (`assets/ort-wasm-simd-threaded-*.wasm`,
   12 MB, and Vosk's `assets/vosk-*.wasm`, 3 MB) are used only by people who install an on-device
   engine ([voice.md](voice.md)), so the update skips downloading them (`isDeferredReleaseFile`). It is still in the signed list: a request for it is

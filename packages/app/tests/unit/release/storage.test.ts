@@ -219,7 +219,10 @@ describe('FetchReleaseNetwork', () => {
     const actual = await subject.get('assets/a.js');
 
     // Assert
-    should(calls).eql([{ url: `${ORIGIN}/assets/a.js`, init: { cache: 'no-store', credentials: 'same-origin' } }]);
+    should(calls.map(call => ({ ...call, init: { ...call.init, signal: undefined } }))).eql([
+      { url: `${ORIGIN}/assets/a.js`, init: { cache: 'no-store', credentials: 'same-origin', signal: undefined } },
+    ]);
+    should(calls[0]?.init.signal).be.instanceOf(AbortSignal); // every request is bounded (`RELEASE_REQUEST_DEADLINE_MS`)
     should(new TextDecoder().decode(actual ?? new Uint8Array())).equal('bytes');
   });
 

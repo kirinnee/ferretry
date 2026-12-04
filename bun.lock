@@ -26,6 +26,7 @@
       "dependencies": {
         "@ferretry/core-asks": "workspace:*",
         "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-connections": "workspace:*",
         "@ferretry/plugin-conversation": "workspace:*",
         "@ferretry/plugin-layouts": "workspace:*",
         "@ferretry/std": "workspace:*",
