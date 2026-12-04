@@ -200,7 +200,7 @@ export class SendOutbox {
   readonly #random: () => number;
   readonly #retryBase: number | undefined;
   readonly #retryCap: number | undefined;
-  /** Failed rounds since something last left (or the person asked): the exponent of the next retry's ceiling. */
+  /** Retry rounds scheduled since a send last succeeded (or the outbox was wiped): the exponent of the next retry's ceiling. */
   #rounds = 0;
   readonly #setTimer: (run: () => void, ms: number) => unknown;
   readonly #clearTimer: (handle: unknown) => void;

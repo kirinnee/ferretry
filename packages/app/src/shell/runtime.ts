@@ -43,6 +43,7 @@ import {
   registeredNavBadges,
   registeredDeviceViews,
   registeredForgets,
+  registeredRefuseds,
   registeredFragments,
   registeredNotificationOpened,
 } from '../connect/provides.ts';
@@ -175,6 +176,7 @@ export class ShellRuntime {
   /** The device-level panels (`device.settings`, `nav`) the halves gave views for (S4). */
   readonly #devicePanels: Readonly<Record<DevicePanelSlot, ReadonlyMap<string, RegisteredDevicePanel>>>;
   readonly #navBadges: readonly RegisteredNavBadge[];
+  readonly #refuseds: ReturnType<typeof registeredRefuseds>;
   readonly #links: ReturnType<typeof registeredLinkProvider>;
   readonly #addressBrowser: AddressBrowser | undefined;
   readonly #listeners = new Set<() => void>();
@@ -236,6 +238,7 @@ export class ShellRuntime {
         }
       }
     });
+    this.#refuseds = registeredRefuseds(options.surfaces);
     this.daemons.registerCache({ clearDaemon: daemon => this.#drop(daemon) });
     this.daemons.subscribe(() => this.#changed());
   }
@@ -720,6 +723,14 @@ export class ShellRuntime {
     this.#places.delete(daemon);
     this.#halves.dropDaemon(daemon);
     this.#hooks.clearDaemon(daemon);
+    // Whichever read met the refusal, every plugin hears it once: a plugin's own screen may never mount on a refused machine.
+    for (const { refused } of this.#refuseds) {
+      try {
+        void Promise.resolve(refused(daemon)).catch(() => undefined);
+      } catch {
+        // a plugin whose hook throws still leaves the others to run
+      }
+    }
     this.#changed();
   }
 

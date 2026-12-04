@@ -288,8 +288,8 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   } = useSendView(joinedSends);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `settledTick` re-places the rows when one folds on its own.
   const placedEntries = useMemo(
-    () => placeLedgerRows(entries, joinedSends, Date.now(), sendViewState),
-    [entries, joinedSends, sendViewState, settledTick],
+    () => placeLedgerRows(offline.entries ?? entries, joinedSends, Date.now(), sendViewState),
+    [offline.entries, entries, joinedSends, sendViewState, settledTick],
   );
   /** A row's × — puts one undelivered send away on this device; the daemon's ledger is never told. */
   const dismissSend = useCallback<SendDismiss>(record => dismissSends([record.sendId]), [dismissSends]);
@@ -364,7 +364,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
               daemonId={daemonId}
               embedded={embedded}
               {...(ask === undefined ? {} : { ask })}
-              entries={offline.entries ?? placedEntries}
+              entries={placedEntries}
               history={history}
               liveActivity={liveActivity}
               onCancel={cancelSend}

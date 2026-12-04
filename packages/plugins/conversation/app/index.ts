@@ -128,6 +128,10 @@ export default provideToShell(
       // a `4403` wipes the copy, never the outbox).
       return Promise.all([offlineCopy().wipe(daemon), forgetOutbox(daemon)]).then(() => undefined);
     },
+    // C1 (4403): the machine no longer accepts this device. A refused machine draws the shell's stop page, so the chat
+    // never mounts to learn it: the shell tells every plugin instead. The offline COPY goes; the outbox NEVER does (words the
+    // person typed are not lost on a refusal, which a relay can forge) — it waits for the person's own unpair (`forget`).
+    refused: (daemon: string) => offlineCopy().wipe(daemon),
     // B12: each paired machine's saved messages are retried with no chat open (today's boot drain). The host's module
     // loads on first mount, so this file still holds no view code.
     background: {

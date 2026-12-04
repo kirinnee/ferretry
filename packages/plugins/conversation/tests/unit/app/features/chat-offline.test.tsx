@@ -179,3 +179,58 @@ describe('the shell’s unpair hook', () => {
     await offlineCopy().wipe('beta');
   });
 });
+
+describe('this device’s unsent words stay visible beside the copy', () => {
+  const unavailable = () => new DaemonCallError(503, 'unavailable', 'The machine is busy.');
+
+  test('with an offline copy showing, a queued message is still drawn', async () => {
+    await seed();
+    const outbox = documentOutbox('alpha').outbox;
+    await outbox.enqueue({ daemonId: 'alpha', ferretId: 'shared', message: 'QUEUED-WORDS' });
+    const view = await open(machine({ failure: unavailable, log: '' }), 'shared');
+    await waitFor(
+      () => text(view).includes('The copy remembers this.'),
+      'the copy to draw',
+      () => text(view),
+    );
+    expect(text(view)).toContain('QUEUED-WORDS');
+  });
+
+  test('with no copy and a 503 open, a queued message is drawn too', async () => {
+    const outbox = documentOutbox('alpha').outbox;
+    await outbox.enqueue({ daemonId: 'alpha', ferretId: 'shared', message: 'QUEUED-WORDS' });
+    const view = await open(machine({ failure: unavailable, log: '' }), 'shared');
+    await waitFor(
+      () => text(view).includes('QUEUED-WORDS'),
+      'the queued words to draw',
+      () => text(view),
+    );
+  });
+});
+
+describe('the shell’s refusal hook (a machine that draws the stop page, so no chat ever mounts)', () => {
+  test('wipes that machine’s offline copy and keeps the unsent messages and another machine’s copy', async () => {
+    await seed();
+    await offlineCopy().save('beta', 'shared', [{ id: 'b', role: 'user', text: 'other machine' }]);
+    const outbox = documentOutbox('alpha').outbox;
+    await outbox.enqueue({ daemonId: 'alpha', ferretId: 'shared', message: 'unsent' });
+    await conversation.shell.refused?.('alpha');
+    expect(await offlineCopy().read('alpha', 'shared')).toBeNull();
+    expect(outbox.snapshot().map(entry => entry.message)).toEqual(['unsent']);
+    expect(await offlineCopy().read('beta', 'shared')).not.toBeNull();
+    await offlineCopy().wipe('beta');
+  });
+
+  test('a later offline open of the refused machine shows no copy', async () => {
+    await seed();
+    await conversation.shell.refused?.('alpha');
+    const client = machine({
+      failure: () => new DaemonCallError(0, 'carrier_outage', 'no signal', undefined, true),
+      log: '',
+    });
+    const view = await open(client, 'shared');
+    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 100)));
+    expect(text(view)).not.toContain('The copy remembers this.');
+    expect(view.container.querySelector('[data-offline-copy]')).toBeNull();
+  });
+});
