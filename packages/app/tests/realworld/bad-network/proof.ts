@@ -1,6 +1,8 @@
 /**
- * THE NO-OUTBOUND PROOF: `ss -tnp` filtered to this test process and every process under it (Chromium and its helpers).
- * Every TCP socket they own must have a loopback peer; anything else is listed. The run log carries the verdict.
+ * THE NO-OUTBOUND CHECK: a TCP SNAPSHOT from `ss -tnp`, filtered to this test process and every process under it (Chromium and
+ * its helpers). Every TCP socket they own AT THAT MOMENT must have a loopback peer; anything else is listed. It is a snapshot
+ * taken between steps, not a capture of every connection ever made, and it says so. An `ss` that fails is a failed check, never
+ * an empty one. The run log carries the verdict.
  */
 import { spawnSync } from 'node:child_process';
 
@@ -42,7 +44,12 @@ export interface OutboundProof {
 
 export const outboundProof = (): OutboundProof => {
   const family = familyPids();
-  const rows = spawnSync('ss', ['-tnpH'], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean);
+  const snapshot = spawnSync('ss', ['-tnpH'], { encoding: 'utf8' });
+  if (snapshot.error !== undefined || snapshot.status !== 0)
+    throw new Error(
+      `the TCP snapshot failed (ss ${snapshot.error === undefined ? `exited ${String(snapshot.status)}` : snapshot.error.message}): ${snapshot.stderr.trim().slice(0, 120)}`,
+    );
+  const rows = snapshot.stdout.trim().split('\n').filter(Boolean);
   let owned = 0;
   const outbound: string[] = [];
   for (const row of rows) {

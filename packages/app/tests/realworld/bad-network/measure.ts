@@ -5,14 +5,15 @@
  *     (the keeper's clock); offline. Bytes per cold open, by upstream, ride the same runs.
  *   3 an answer delivered exactly once after a 30 s blackout: the blackout BEFORE the answer lands, and AFTER it reached the
  *     daemon but before the reply (only the daemon's replies are cut, so the request arrives and the answer is lost).
- *   4 reconnect to live after a blackout; false 4408 drops over a quiet 5 minutes.
+ *   4 reconnect to live after a blackout (restore → the page's next session actually receiving, and the item shown); false 4408
+ *     drops over a quiet 5 minutes, counted only once a live session was seen.
  *   5 the voice path the phone chooses.
  *
  * (2 is the byte counters of 1.) Every blackout ends the way a carrier's does: every open connection is reset.
  */
 import type { BrowserContext, Page } from 'playwright-core';
 import { type Cell, emptyCell, type ProfileResults } from './results.ts';
-import { agendaUrl, openAgenda, prepareKeeper, readDrops, screenText } from './phone.ts';
+import { agendaUrl, openAgenda, prepareKeeper, readDropsSince, screenText, waitFor, watchBus } from './phone.ts';
 import type { World } from './world.ts';
 import { LEAD_FERRET } from './seed.ts';
 
@@ -51,13 +52,18 @@ const freshPage = async (phone: Phone): Promise<Page> => {
   return page;
 };
 
-/** 1 + 2: cold opens, bytes. */
-const coldOpens = async (phone: Phone, out: Record<string, Mutable>): Promise<void> => {
+/** 1 + 2: cold opens, bytes. `modes` picks 1a (`current`), 1b (`due`) or both. */
+const coldOpens = async (
+  phone: Phone,
+  out: Record<string, Mutable>,
+  modes: readonly ('current' | 'due')[] = ['current', 'due'],
+): Promise<void> => {
   const { world, options } = phone;
   for (const [key, mode] of [
     ['openCurrent', 'current'],
     ['openDue', 'due'],
   ] as const) {
+    if (!modes.includes(mode)) continue;
     for (let run = 1; run <= options.runs; run += 1) {
       await prepareKeeper(world, phone.context, mode);
       world.resetCounters();
@@ -69,11 +75,17 @@ const coldOpens = async (phone: Phone, out: Record<string, Mutable>): Promise<vo
       if (opened.ok) cell(out, key, 'ms').values.push(opened.ms);
       else cell(out, key, 'ms').failures.push(opened.reason);
       if (mode === 'current') {
-        // The bytes of a cold open that did not finish are what it moved before it gave up.
-        cell(out, 'bytesSiteDown', 'bytes').values.push(bytes.site.down);
-        cell(out, 'bytesSiteUp', 'bytes').values.push(bytes.site.up);
-        cell(out, 'bytesDaemonDown', 'bytes').values.push(bytes.daemon.down);
-        cell(out, 'bytesDaemonUp', 'bytes').values.push(bytes.daemon.up);
+        // The bytes of a cold open that did not finish are what it moved before it gave up. DELIVERED = written to the far
+        // side (to the phone for `Down`, to the server for `Up`); OFFERED = handed to the link, some of it still queued, or lost
+        // in a blackout, when the run ended.
+        cell(out, 'bytesSiteDown', 'bytes').values.push(bytes.site.downWritten);
+        cell(out, 'bytesSiteUp', 'bytes').values.push(bytes.site.upWritten);
+        cell(out, 'bytesDaemonDown', 'bytes').values.push(bytes.daemon.downWritten);
+        cell(out, 'bytesDaemonUp', 'bytes').values.push(bytes.daemon.upWritten);
+        cell(out, 'offeredSiteDown', 'bytes').values.push(bytes.site.down);
+        cell(out, 'offeredSiteUp', 'bytes').values.push(bytes.site.up);
+        cell(out, 'offeredDaemonDown', 'bytes').values.push(bytes.daemon.down);
+        cell(out, 'offeredDaemonUp', 'bytes').values.push(bytes.daemon.up);
       }
     }
   }
@@ -251,57 +263,87 @@ const answerRuns = async (phone: Phone, out: Record<string, Mutable>, where: 'be
   if (previous !== undefined) await world.dismissQuestion(previous);
 };
 
+/** The agenda has a row with this subject on screen. */
+const rowShown = (page: Page, subject: string): Promise<boolean> =>
+  page
+    .evaluate(
+      text => [...document.querySelectorAll('[data-agenda-row]')].some(row => (row.textContent ?? '').includes(text)),
+      subject,
+    )
+    .catch(() => false);
+
 /** 4: reconnect to live, and false drops. */
 const reconnects = async (phone: Phone, out: Record<string, Mutable>): Promise<void> => {
   const { world, options } = phone;
+  const daemonPort = new URL(world.daemonOrigin).port;
   for (let run = 1; run <= options.runs; run += 1) {
     const page = await freshPage(phone);
+    const bus = watchBus(page, daemonPort);
     const opened = await openAgenda(world, page, options.loadCapMs);
     if (!opened.ok) {
       cell(out, 'reconnectToLive', 'ms').failures.push(opened.reason);
+      cell(out, 'reconnectSession', 'ms').failures.push(opened.reason);
       await page.close();
       continue;
     }
-    const before = (await readDrops(page)).length;
+    const startedEpoch = Date.now();
     world.blackout();
     await sleep(options.blackoutMs);
     world.endBlackout();
     const restored = performance.now();
-    // Raise a question on the daemon the moment the signal is back; "live" is the page showing it.
-    const saved = world.siteShaper.profile();
+    // Raise a question on the daemon the moment the signal is back. "Live" is BOTH: a session of the page's that is receiving
+    // (it opened after the restore) AND the new item on screen. The session time is measured from the restore, not from the drop.
     const subject = `Live after blackout ${run}`;
     const id = await world.raiseQuestion(subject);
-    void saved;
-    try {
-      await page.locator('[data-agenda-row]', { hasText: subject }).first().waitFor({ timeout: 120_000 });
-      cell(out, 'reconnectToLive', 'ms').values.push(performance.now() - restored);
-    } catch {
-      cell(out, 'reconnectToLive', 'ms').failures.push(
-        `the new item was not shown in 120 s (page said: "${await screenText(page, 100)}")`,
-      );
+    let sessionAt: number | undefined;
+    let itemAt: number | undefined;
+    const deadline = restored + 120_000;
+    while (performance.now() < deadline && (sessionAt === undefined || itemAt === undefined)) {
+      sessionAt ??= bus.openedAfter(restored);
+      if (itemAt === undefined && (await rowShown(page, subject))) itemAt = performance.now() - restored;
+      await sleep(250);
     }
-    const drops = (await readDrops(page)).slice(before);
-    const reconnect = drops.map(drop => drop.reconnectMs).filter((ms): ms is number => ms !== undefined);
-    if (reconnect.length > 0) cell(out, 'reconnectSession', 'ms').values.push(Math.max(...reconnect));
+    if (sessionAt !== undefined) cell(out, 'reconnectSession', 'ms').values.push(sessionAt);
     else
       cell(out, 'reconnectSession', 'ms').failures.push(
-        `no reconnect recorded in the drop log (${drops.length} drops)`,
+        'no session of the page received anything in 120 s after the restore',
       );
-    options.log(`reconnect run ${run}: ${JSON.stringify(drops.map(drop => [drop.code, drop.reconnectMs]))}`);
+    if (sessionAt !== undefined && itemAt !== undefined) {
+      cell(out, 'reconnectToLive', 'ms').values.push(Math.max(sessionAt, itemAt));
+    } else {
+      cell(out, 'reconnectToLive', 'ms').failures.push(
+        `not live in 120 s (session ${sessionAt === undefined ? 'never opened' : 'opened'}; item ${itemAt === undefined ? 'not shown' : 'shown'}; page said: "${await screenText(page, 100)}")`,
+      );
+    }
+    const drops = await readDropsSince(page, startedEpoch);
+    options.log(
+      `reconnect run ${run}: session ${sessionAt === undefined ? 'never' : `${Math.round(sessionAt)} ms`}, item ${itemAt === undefined ? 'never' : `${Math.round(itemAt)} ms`}; drop log ${JSON.stringify(drops.map(drop => [drop.code, drop.reconnectMs]))}`,
+    );
     await world.dismissQuestion(id);
     await page.close();
   }
-  // False drops: a quiet run, nobody touching the link.
+  // False drops: a quiet run, nobody touching the link. It counts only if a live session was SEEN first: with none, "0 drops"
+  // would mean nothing was connected, which is not the same as a keepalive that held.
   const page = await freshPage(phone);
-  await openAgenda(world, page, options.loadCapMs);
-  const before = (await readDrops(page)).length;
+  const bus = watchBus(page, daemonPort);
+  const opened = await openAgenda(world, page, options.loadCapMs);
+  const live = opened.ok && (await waitFor(() => bus.liveNow() > 0, options.loadCapMs));
+  if (!live) {
+    const reason = `unmeasurable: no live session was seen before the quiet window (${opened.ok ? 'the agenda opened but no session received anything' : opened.reason})`;
+    cell(out, 'falseDrops4408', 'count').failures.push(reason);
+    cell(out, 'quietDrops', 'text').failures.push(reason);
+    options.log(`quiet run skipped: ${reason}`);
+    await page.close();
+    return;
+  }
+  const quietStartedEpoch = Date.now();
   await sleep(options.quietMs);
-  const quiet = (await readDrops(page)).slice(before);
+  const quiet = await readDropsSince(page, quietStartedEpoch);
   cell(out, 'falseDrops4408', 'count').values.push(quiet.filter(drop => drop.code === 4408).length);
   cell(out, 'quietDrops', 'text').values.push(
     quiet.length === 0 ? 'no drops' : quiet.map(drop => `${drop.code} ${drop.purpose}`).join(', '),
   );
-  options.log(`quiet ${Math.round(options.quietMs / 1000)} s: ${quiet.length} drops`);
+  options.log(`quiet ${Math.round(options.quietMs / 1000)} s (live session seen first): ${quiet.length} drops`);
   await page.close();
 };
 
@@ -368,6 +410,7 @@ export const measureProfile = async (
   const out = cells();
   const steps: readonly [string, () => Promise<void>][] = [
     ['open', () => coldOpens(phone, out)],
+    ['openCurrent', () => coldOpens(phone, out, ['current'])],
     ['offline', () => offlineOpens(phone, out)],
     ['answerBefore', () => answerRuns(phone, out, 'before')],
     ['answerAfter', () => answerRuns(phone, out, 'after')],
@@ -375,7 +418,9 @@ export const measureProfile = async (
     ['voice', () => voice(phone, out)],
   ];
   for (const [name, step] of steps) {
-    if (only.size > 0 && !only.has(name)) continue;
+    // Nothing named runs everything but `openCurrent` (it is the `open` step's first half, asked for alone).
+    if (only.size === 0 ? name === 'openCurrent' : !only.has(name)) continue;
+    if (name === 'open' && only.has('openCurrent')) continue;
     const started = performance.now();
     try {
       await step();

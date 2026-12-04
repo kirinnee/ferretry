@@ -4,6 +4,7 @@
  * through a real echo upstream on loopback.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
+import net from 'node:net';
 import { shaperHarness, total, waitUntil } from '../../support/shaper-echo.ts';
 import {
   CLEAN,
@@ -98,9 +99,55 @@ describe('the TCP shaper through a real echo upstream', () => {
     const client = await harness.dial(shaper.port);
     client.socket.write(new Uint8Array(5000).fill(7));
     await waitUntil(() => total(client.received) === 5000, 3000);
-    expect(shaper.counters()).toEqual({ up: 5000, down: 5000, connections: 1 });
+    expect(shaper.counters()).toEqual({ up: 5000, down: 5000, upWritten: 5000, downWritten: 5000, connections: 1 });
     shaper.resetCounters();
-    expect(shaper.counters()).toEqual({ up: 0, down: 0, connections: 0 });
+    expect(shaper.counters()).toEqual({ up: 0, down: 0, upWritten: 0, downWritten: 0, connections: 0 });
+  });
+
+  test('the counters tell bytes OFFERED from bytes WRITTEN: an answer lost in a blackout was offered, never delivered', async () => {
+    const seen: number[] = [];
+    const shaper = harness.shaped(harness.echo(seen).port, CLEAN);
+    const client = await harness.dial(shaper.port);
+    shaper.blackout('down');
+    client.socket.write(new Uint8Array(10));
+    await waitUntil(() => seen.length === 1, 2000);
+    await Bun.sleep(100);
+    // The upstream's answer reached the shaper (offered 10 down) and was dropped there: 0 written to the phone.
+    expect(shaper.counters()).toEqual({ up: 10, down: 10, upWritten: 10, downWritten: 0, connections: 1 });
+  });
+
+  test('the counters count what a queued segment was written, not the moment it was offered', async () => {
+    const shaper = harness.shaped(harness.echo().port, { ...CLEAN, kbps: 64 });
+    const client = await harness.dial(shaper.port);
+    client.socket.write(new Uint8Array(2920));
+    await Bun.sleep(100);
+    // Offered at once, but the 64 kbps link has not let one 1,460 B segment through yet (182 ms each).
+    expect(shaper.counters().up).toBe(2920);
+    expect(shaper.counters().upWritten).toBe(0);
+    await waitUntil(() => shaper.counters().upWritten === 2920, 3000);
+  });
+
+  test('a profile switch never reorders a stream: bytes queued under latency leave before bytes sent after the switch', async () => {
+    // An upstream that keeps the bytes in arrival order (two writes may reach it as one chunk, so compare content).
+    const got: number[] = [];
+    const sink = Bun.listen({
+      hostname: '127.0.0.1',
+      port: 0,
+      socket: { open: () => undefined, data: (_socket, data) => void got.push(...data) },
+    });
+    try {
+      const shaper = harness.shaped(sink.port, { ...CLEAN, rttMs: 600 });
+      const client = await harness.dial(shaper.port);
+      client.socket.write(new Uint8Array(10).fill(1));
+      // The first bytes must be IN the shaper's queue (scheduled under latency) before the profile changes.
+      await waitUntil(() => shaper.counters().up === 10, 2000);
+      shaper.setProfile(CLEAN);
+      client.socket.write(new Uint8Array(20).fill(2));
+      await waitUntil(() => got.length === 30, 3000);
+      expect(got).toEqual([...new Array<number>(10).fill(1), ...new Array<number>(20).fill(2)]);
+    } finally {
+      sink.stop(true);
+    }
   });
 
   test('a down-only blackout still carries the request and loses the answer', async () => {
@@ -114,6 +161,23 @@ describe('the TCP shaper through a real echo upstream', () => {
     expect(total(client.received)).toBe(0);
     shaper.endBlackout();
     await waitUntil(() => client.closed(), 2000);
+  });
+
+  test('blackout restore: an IDLE connection observes a RESET (ECONNRESET), not a graceful close', async () => {
+    const shaper = harness.shaped(harness.echo().port, CLEAN);
+    const events: string[] = [];
+    // A node socket tells a reset (error ECONNRESET) from a FIN (`end`); Bun's own client reports both as `close`.
+    const peer = net.connect(shaper.port, '127.0.0.1');
+    peer.on('error', error => events.push(`error ${(error as NodeJS.ErrnoException).code}`));
+    peer.on('end', () => events.push('end'));
+    peer.resume();
+    await new Promise<void>(resolve => peer.once('connect', () => resolve()));
+    await Bun.sleep(100);
+    shaper.blackout();
+    await Bun.sleep(100);
+    shaper.endBlackout();
+    await waitUntil(() => peer.destroyed, 2000);
+    expect(events).toEqual(['error ECONNRESET']);
   });
 
   test('blackout: nothing is delivered, then every open connection is reset and a new one works', async () => {

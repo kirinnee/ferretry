@@ -7,7 +7,9 @@
  *   - the three-way handshake is modelled by holding the client's FIRST bytes until one RTT after the accept;
  *   - `blackout()` stops forwarding in both directions (what is in flight is lost) and `endBlackout()` resets EVERY
  *     open connection, as a carrier reset does, then lets new connections through;
- *   - the byte counters count what each side OFFERED the link, per direction, per upstream.
+ *   - the byte counters say what each side OFFERED the link (`up`, `down`: counted on arrival, before the link holds it) and what
+ *     was actually WRITTEN to the far side (`upWritten`, `downWritten`: what a blackout or a reset never lets through is not in
+ *     them), per direction, per upstream.
  *
  * Loopback only (`127.0.0.1`, an ephemeral port), no outbound connection except to the one upstream it was given.
  */
@@ -18,6 +20,9 @@ import { IDLE_LINK, type LinkProfile, type LinkState, schedule } from './link.ts
 export interface ByteCounters {
   readonly up: number;
   readonly down: number;
+  /** Bytes written to the upstream / to the client: what actually crossed the link. A reset or blackout leaves the rest out. */
+  readonly upWritten: number;
+  readonly downWritten: number;
   /** Connections accepted. */
   readonly connections: number;
 }
@@ -67,21 +72,27 @@ export const seededRandom = (seed: number): (() => number) => {
 /** A socket write that survives a partial write: the rest goes out on `drain`. */
 class Sink {
   private queue: Uint8Array[] = [];
-  constructor(private readonly socket: Socket<unknown>) {}
+  constructor(
+    private readonly socket: Socket<unknown>,
+    /** Told how many bytes the socket actually took, each time it takes some. */
+    private readonly onWritten: (bytes: number) => void,
+  ) {}
   write(bytes: Uint8Array): void {
     if (this.queue.length > 0) {
       this.queue.push(bytes);
       return;
     }
-    const written = this.socket.write(bytes);
-    if (written < bytes.length) this.queue.push(bytes.subarray(Math.max(written, 0)));
+    const written = Math.max(this.socket.write(bytes), 0);
+    this.onWritten(written);
+    if (written < bytes.length) this.queue.push(bytes.subarray(written));
   }
   drain(): void {
     while (this.queue.length > 0) {
       const next = this.queue[0] as Uint8Array;
-      const written = this.socket.write(next);
+      const written = Math.max(this.socket.write(next), 0);
+      this.onWritten(written);
       if (written < next.length) {
-        this.queue[0] = next.subarray(Math.max(written, 0));
+        this.queue[0] = next.subarray(written);
         return;
       }
       this.queue.shift();
@@ -95,6 +106,8 @@ type Direction = 'up' | 'down';
 class Pipe {
   private link: Record<Direction, LinkState> = { up: IDLE_LINK, down: IDLE_LINK };
   private lastRelease: Record<Direction, number> = { up: 0, down: 0 };
+  /** Segments the link holds, per direction, in the order they were offered (a TCP stream never reorders). */
+  private readonly inFlight: Record<Direction, { releaseAt: number; bytes: Uint8Array }[]> = { up: [], down: [] };
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly openedAt = performance.now();
   private upstream: Socket<unknown> | undefined;
@@ -107,7 +120,7 @@ class Pipe {
     private readonly shaper: ShaperState,
     private readonly client: Socket<unknown>,
   ) {
-    this.clientSink = new Sink(client);
+    this.clientSink = new Sink(client, bytes => shaper.written('down', bytes));
   }
 
   /** Dials the upstream; client bytes that arrive first wait for it. */
@@ -132,7 +145,7 @@ class Pipe {
       this.upstream.terminate();
       return;
     }
-    this.upstreamSink = new Sink(this.upstream);
+    this.upstreamSink = new Sink(this.upstream, bytes => this.shaper.written('up', bytes));
     for (const bytes of this.waiting.splice(0)) this.upstreamSink.write(bytes);
   }
 
@@ -148,10 +161,23 @@ class Pipe {
     const { state: next, departures } = schedule(this.link[direction], profile, arrival, bytes.length, state.random);
     this.link[direction] = next;
     for (const part of departures) {
-      this.lastRelease[direction] = Math.max(this.lastRelease[direction], part.releaseAt);
-      this.later(part.releaseAt - now, () =>
-        this.deliver(direction, bytes.subarray(part.offset, part.offset + part.size)),
-      );
+      // A profile switch can hand a later segment an EARLIER release (it left a slow link, then a fast one): TCP is a stream,
+      // so nothing is let out before what was already queued ahead of it.
+      const releaseAt = Math.max(this.lastRelease[direction], part.releaseAt);
+      this.lastRelease[direction] = releaseAt;
+      this.inFlight[direction].push({ releaseAt, bytes: bytes.subarray(part.offset, part.offset + part.size) });
+      // Timers of nearly equal due times can fire out of order; the queue is what keeps the stream in order.
+      this.later(releaseAt - now, () => this.release(direction));
+    }
+  }
+
+  /** Delivers, in order, every queued segment whose time has come. */
+  private release(direction: Direction): void {
+    const queue = this.inFlight[direction];
+    const now = performance.now();
+    while (queue.length > 0 && (queue[0] as { releaseAt: number }).releaseAt <= now + 1) {
+      const next = queue.shift() as { bytes: Uint8Array };
+      this.deliver(direction, next.bytes);
     }
   }
 
@@ -218,13 +244,17 @@ class ShaperState {
   }
   readonly random: () => number;
   readonly pipes = new Set<Pipe>();
-  private bytes = { up: 0, down: 0, connections: 0 };
+  private bytes = { up: 0, down: 0, upWritten: 0, downWritten: 0, connections: 0 };
   constructor(readonly options: ShaperOptions) {
     this.profile = options.profile;
     this.random = options.random ?? Math.random;
   }
   count(direction: Direction, size: number): void {
     this.bytes[direction] += size;
+  }
+  /** Bytes a socket took: `up` to the upstream, `down` to the client. */
+  written(direction: Direction, size: number): void {
+    this.bytes[direction === 'up' ? 'upWritten' : 'downWritten'] += size;
   }
   accepted(): void {
     this.bytes.connections += 1;
@@ -233,7 +263,7 @@ class ShaperState {
     return { ...this.bytes };
   }
   reset(): void {
-    this.bytes = { up: 0, down: 0, connections: 0 };
+    this.bytes = { up: 0, down: 0, upWritten: 0, downWritten: 0, connections: 0 };
   }
 }
 

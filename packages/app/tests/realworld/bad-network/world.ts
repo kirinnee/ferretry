@@ -35,6 +35,14 @@ interface PairFragment {
   readonly fingerprint: string;
 }
 
+/** One shaper's bytes: what was OFFERED to the link (`up`, `down`) and what was WRITTEN to the far side (`*Written`). */
+interface ShaperBytes {
+  readonly up: number;
+  readonly down: number;
+  readonly upWritten: number;
+  readonly downWritten: number;
+}
+
 export interface World {
   readonly daemon: StartedDaemon;
   readonly built: BuiltSite;
@@ -57,10 +65,16 @@ export interface World {
   appliedAnswers(id: string): Promise<number>;
   dismissQuestion(id: string): Promise<void>;
   /** Bytes both shapers saw since the last reset, by upstream. */
-  counters(): { readonly site: { up: number; down: number }; readonly daemon: { up: number; down: number } };
+  counters(): {
+    readonly site: ShaperBytes;
+    readonly daemon: ShaperBytes;
+  };
   resetCounters(): void;
-  /** Mints a pairing code in-process and answers the pair link on the SHAPED origins. Never log it. */
-  pairLink(): Promise<string>;
+  /**
+   * Mints a pairing code in-process: the pair page's address WITHOUT the code (`url`) and the fragment that carries it
+   * (`fragment`). Never log either; open `url` and set the fragment in the page.
+   */
+  pairTarget(): Promise<{ readonly url: string; readonly fragment: string; readonly code: string }>;
   /** A fresh phone-shaped context. */
   phone(): Promise<{ readonly context: BrowserContext; readonly page: Page }>;
   adminCall(method: string, path: string, body?: unknown): Promise<{ status: number; text: string }>;
@@ -153,14 +167,20 @@ export const startWorld = async (options: { readonly seed: number }): Promise<Wo
     counters: () => {
       const s = siteShaper.counters();
       const d = daemonShaper.counters();
-      return { site: { up: s.up, down: s.down }, daemon: { up: d.up, down: d.down } };
+      const bytes = (c: typeof s): ShaperBytes => ({
+        up: c.up,
+        down: c.down,
+        upWritten: c.upWritten,
+        downWritten: c.downWritten,
+      });
+      return { site: bytes(s), daemon: bytes(d) };
     },
     resetCounters: () => {
       siteShaper.resetCounters();
       daemonShaper.resetCounters();
     },
     adminCall,
-    pairLink: async () => {
+    pairTarget: async () => {
       const minted = await adminCall('POST', '/v1/pair/code', {});
       if (minted.status !== 200 && minted.status !== 201)
         throw new Error(`minting a pairing code answered ${minted.status}`);
@@ -174,7 +194,11 @@ export const startWorld = async (options: { readonly seed: number }): Promise<Wo
           .map(part => [part.slice(0, part.indexOf('=')), part.slice(part.indexOf('=') + 1)]),
       );
       const pair: PairFragment = { code: body.code, fingerprint: fields.get('fp') ?? '' };
-      return `${siteOrigin}/pair#v1;url=${encodeURIComponent(daemonOrigin)};code=${pair.code};fp=${pair.fingerprint}`;
+      return {
+        url: `${siteOrigin}/pair`,
+        fragment: `v1;url=${encodeURIComponent(daemonOrigin)};code=${pair.code};fp=${pair.fingerprint}`,
+        code: pair.code,
+      };
     },
     phone: async () => {
       const context = await browser.newContext({ ...PHONE, serviceWorkers: 'allow' });

@@ -5,7 +5,7 @@
  *   FY_BAD_NETWORK=1          turns it on: the rig takes about two hours, so `task test:realworld` skips it unless asked
  *   FY_BAD_NETWORK_PROFILES   comma list of `clean,A,B` (default all three)
  *   FY_BAD_NETWORK_RUNS       runs per measurement (default 5)
- *   FY_BAD_NETWORK_ONLY       comma list of open,offline,answerBefore,answerAfter,reconnect,voice (default all)
+ *   FY_BAD_NETWORK_ONLY       comma list of open (1a + 1b), openCurrent (1a alone), offline, answerBefore, answerAfter, reconnect, voice (default all but openCurrent)
  *   FY_BAD_NETWORK_QUIET_MS   the quiet run that counts false 4408 drops (default 300000)
  *   FY_BAD_NETWORK_OUT        where `results.json` and `run.log` go (default a temp folder, printed)
  *   FY_BAD_NETWORK_DIST       a built app folder to sign and serve instead of building one
@@ -23,6 +23,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CLEAN, PROFILE_A, PROFILE_B } from '../../../../../scripts/test/shaper/index.ts';
+import { loadCapMs } from './cap.ts';
 import { measureProfile } from './measure.ts';
 import { outboundProof } from './proof.ts';
 import { pairPhone } from './phone.ts';
@@ -71,7 +72,7 @@ describe.skipIf(!enabled)('the bad-network rig', () => {
       // One Chromium at a time, and only while the box is quiet.
       for (let wait = 0; (load()[1] ?? 0) > 60 && wait < 60; wait += 1) await Bun.sleep(30_000);
       log(
-        `== profile ${name}: ${profile.rttMs} ms RTT, ${profile.kbps} kbps, ${profile.loss * 100}% loss (5-min load ${(load()[1] ?? 0).toFixed(1)})`,
+        `== profile ${name}: ${profile.rttMs} ms RTT, ${profile.kbps} kbps, ${profile.loss * 100}% loss, cold-open cap ${Math.round(loadCapMs(profile) / 1000)} s (5-min load ${(load()[1] ?? 0).toFixed(1)})`,
       );
       world.setProfile(profile);
       results[name] = await measureProfile(
@@ -79,7 +80,8 @@ describe.skipIf(!enabled)('the bad-network rig', () => {
         context,
         {
           runs,
-          loadCapMs: name === 'clean' ? 30_000 : 90_000,
+          // Derived from the link and the largest response, never picked by hand (`cap.ts`).
+          loadCapMs: loadCapMs(profile),
           blackoutMs: 30_000,
           quietMs: Number(env('QUIET_MS', '300000')),
           log: line => log(`[${name}] ${line}`),
@@ -88,7 +90,7 @@ describe.skipIf(!enabled)('the bad-network rig', () => {
       );
       const proof = outboundProof();
       log(
-        `ss -tnp (this process and Chromium): ${proof.owned} TCP sockets owned, ${proof.outbound.length} with a non-loopback peer${proof.outbound.length === 0 ? '' : `: ${proof.outbound.join(' | ')}`}`,
+        `TCP snapshot, ss -tnp (this process and Chromium, at this moment): ${proof.owned} TCP sockets owned, ${proof.outbound.length} with a non-loopback peer${proof.outbound.length === 0 ? '' : `: ${proof.outbound.join(' | ')}`}`,
       );
       await writeFile(join(outDirectory, 'results.json'), `${JSON.stringify(results, null, 2)}\n`);
       await writeFile(join(outDirectory, 'tables.md'), renderTables(results));

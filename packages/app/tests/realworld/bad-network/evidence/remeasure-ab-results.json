@@ -1,0 +1,108 @@
+{
+  "A": {
+    "openCurrent": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no readable agenda in 142 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")",
+        "no readable agenda in 142 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")",
+        "no readable agenda in 142 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")",
+        "no readable agenda in 142 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")",
+        "no readable agenda in 142 s (timed out; page said: \"Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y\")"
+      ]
+    },
+    "bytesSiteDown": {
+      "kind": "bytes",
+      "values": [53157, 53157, 53157, 53157, 53157],
+      "failures": []
+    },
+    "bytesSiteUp": {
+      "kind": "bytes",
+      "values": [1416, 1416, 1416, 1416, 1416],
+      "failures": []
+    },
+    "bytesDaemonDown": {
+      "kind": "bytes",
+      "values": [2329769, 2291732, 2328321, 2056755, 2454398],
+      "failures": []
+    },
+    "bytesDaemonUp": {
+      "kind": "bytes",
+      "values": [11690, 12562, 10987, 11128, 11257],
+      "failures": []
+    },
+    "offeredSiteDown": {
+      "kind": "bytes",
+      "values": [53157, 53157, 53157, 53157, 53157],
+      "failures": []
+    },
+    "offeredSiteUp": {
+      "kind": "bytes",
+      "values": [1416, 1416, 1416, 1416, 1416],
+      "failures": []
+    },
+    "offeredDaemonDown": {
+      "kind": "bytes",
+      "values": [2454458, 2452045, 2453436, 2453434, 2454734],
+      "failures": []
+    },
+    "offeredDaemonUp": {
+      "kind": "bytes",
+      "values": [11690, 12562, 10987, 11128, 11257],
+      "failures": []
+    }
+  },
+  "B": {
+    "openCurrent": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")",
+        "no readable agenda in 709 s (timed out; page said: \"Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re\")"
+      ]
+    },
+    "bytesSiteDown": {
+      "kind": "bytes",
+      "values": [53157, 53157, 53157, 53157, 53157],
+      "failures": []
+    },
+    "bytesSiteUp": {
+      "kind": "bytes",
+      "values": [1416, 1416, 1416, 1416, 1416],
+      "failures": []
+    },
+    "bytesDaemonDown": {
+      "kind": "bytes",
+      "values": [0, 0, 0, 0, 0],
+      "failures": []
+    },
+    "bytesDaemonUp": {
+      "kind": "bytes",
+      "values": [34177, 35319, 35319, 34161, 34740],
+      "failures": []
+    },
+    "offeredSiteDown": {
+      "kind": "bytes",
+      "values": [53157, 53157, 53157, 53157, 53157],
+      "failures": []
+    },
+    "offeredSiteUp": {
+      "kind": "bytes",
+      "values": [1416, 1416, 1416, 1416, 1416],
+      "failures": []
+    },
+    "offeredDaemonDown": {
+      "kind": "bytes",
+      "values": [14120, 13104, 15456, 13776, 13104],
+      "failures": []
+    },
+    "offeredDaemonUp": {
+      "kind": "bytes",
+      "values": [34161, 35319, 35319, 34161, 34740],
+      "failures": []
+    }
+  }
+}

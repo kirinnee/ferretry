@@ -112,10 +112,12 @@ export interface LoggedDrop {
   readonly code: number;
   readonly reason: string;
   readonly purpose: string;
+  /** Epoch ms the app logged it. */
+  readonly at: number;
   readonly reconnectMs?: number;
 }
 
-export const readDrops = async (page: Page): Promise<readonly LoggedDrop[]> => {
+const readAllDrops = async (page: Page): Promise<readonly LoggedDrop[]> => {
   const raw = await page.evaluate(() => localStorage.getItem('fy-carrier-drops-v1')).catch(() => null);
   if (raw === null) return [];
   try {
@@ -125,10 +127,96 @@ export const readDrops = async (page: Page): Promise<readonly LoggedDrop[]> => {
   }
 };
 
+/**
+ * The drops the app logged at or after `sinceEpochMs`. The log is a RING (the newest 100): it is sliced by the time each drop
+ * says it happened, never by how many entries it held earlier, because the oldest entries fall off as new ones arrive.
+ */
+export const readDropsSince = async (page: Page, sinceEpochMs: number): Promise<readonly LoggedDrop[]> =>
+  (await readAllDrops(page)).filter(drop => drop.at >= sinceEpochMs);
+
+/** One WebSocket the page opened to the daemon's (shaped) address. Times are on this process's clock (`performance.now()`). */
+interface BusSocket {
+  readonly createdAt: number;
+  firstFrameAt: number | undefined;
+  closedAt: number | undefined;
+}
+
+/**
+ * WATCHES THE LIVE CONNECTIONS a page holds to the daemon: every WebSocket to `daemonPort`. A session is LIVE once it has
+ * received a frame (the sealed session answered) and has not closed. This is the proof a measurement needs that "live" means a
+ * session, not only that the agenda happens to show text.
+ */
+export interface BusWatch {
+  /** Sessions live now. */
+  liveNow(): number;
+  /** ms from `sinceMs` (a `performance.now()` reading) to the first frame of a session created at or after it; undefined if none yet. */
+  openedAfter(sinceMs: number): number | undefined;
+}
+
+export const watchBus = (page: Page, daemonPort: string): BusWatch => {
+  const sockets: BusSocket[] = [];
+  page.on('websocket', socket => {
+    if (new URL(socket.url()).port !== daemonPort) return;
+    const entry: BusSocket = { createdAt: performance.now(), firstFrameAt: undefined, closedAt: undefined };
+    sockets.push(entry);
+    socket.on('framereceived', () => {
+      entry.firstFrameAt ??= performance.now();
+    });
+    socket.on('close', () => {
+      entry.closedAt = performance.now();
+    });
+  });
+  return {
+    liveNow: () => sockets.filter(entry => entry.firstFrameAt !== undefined && entry.closedAt === undefined).length,
+    openedAfter: sinceMs => {
+      const frames = sockets
+        .filter(entry => entry.createdAt >= sinceMs && entry.firstFrameAt !== undefined)
+        .map(entry => (entry.firstFrameAt as number) - sinceMs);
+      return frames.length === 0 ? undefined : Math.min(...frames);
+    },
+  };
+};
+
+/** Waits (polling) for `until` for at most `capMs`; whether it held. */
+export const waitFor = async (until: () => boolean, capMs: number): Promise<boolean> => {
+  const deadline = performance.now() + capMs;
+  while (performance.now() < deadline) {
+    if (until()) return true;
+    await sleep(100);
+  }
+  return until();
+};
+
+/** Words of an error with every secret taken out: Playwright prints the URL it was given, and a pairing URL carries a live code. */
+export const scrubbed = (error: unknown, secrets: readonly string[]): string => {
+  let text = String(error instanceof Error ? error.message : error);
+  for (const secret of secrets) if (secret !== '') text = text.split(secret).join('[pairing link]');
+  // Whatever form the fragment took, nothing after `#v1;` survives.
+  return text.replace(/#v1;[^\s"'`)]*/g, '#[pairing link]');
+};
+
 /** Pairs a fresh phone over the CLEAN link (a real pairing link, opened in the real browser) and leaves it on a readable agenda. */
 export const pairPhone = async (world: World): Promise<{ context: BrowserContext; page: Page }> => {
+  const target = await world.pairTarget();
+  try {
+    return await pairWith(world, target);
+  } catch (error) {
+    // Nothing that reaches the log, the runner or a report may carry the one-time code: the error is REPLACED, with no cause.
+    throw new Error(`pairing the phone failed: ${scrubbed(error, [target.fragment, target.code]).split('\n')[0]}`);
+  }
+};
+
+const pairWith = async (
+  world: World,
+  target: { readonly url: string; readonly fragment: string },
+): Promise<{ context: BrowserContext; page: Page }> => {
   const { context, page } = await world.phone();
-  await page.goto(await world.pairLink());
+  // Fragment-free: Playwright prints the URL it was given in a failed navigation's call log. The code goes in AFTER, in the page
+  // (the router reads the address again on `hashchange`), where no tool echoes it.
+  await page.goto(target.url);
+  await page.evaluate(fragment => {
+    window.location.hash = fragment;
+  }, target.fragment);
   await page.getByRole('button', { name: 'Pair this device' }).click();
   await page.getByText('Connected. Paired with').waitFor({ timeout: 60_000 });
   const opened = await openAgenda(world, page, 60_000);
