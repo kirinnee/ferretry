@@ -779,9 +779,20 @@ function QueueEnd({ remaining, onReview }: { readonly remaining: number; readonl
  * but cannot list them, and the reader is told why the list is shorter than the count instead of watching a spinner.
  */
 function UnreadableMachines({ inbox }: { readonly inbox: AgendaInbox }) {
-  if (inbox.unavailable.length === 0) return null;
+  const unreachable = inbox.unreachable ?? [];
+  if (inbox.unavailable.length === 0 && unreachable.length === 0) return null;
   return (
     <ul className="fy-attn-inbox__unreadable" data-agenda-unreadable="">
+      {unreachable.map(machine => (
+        <li
+          className="fy-attn-inbox__unreadable-row"
+          data-agenda-unreachable={machine.daemonId}
+          key={`unreachable-${machine.daemonId}`}
+        >
+          <CloudOff aria-hidden="true" size={14} />
+          <span className="min-w-0 flex-1">{CANT_REACH(machine.machineName)} Trying again.</span>
+        </li>
+      ))}
       {inbox.unavailable.map(machine => (
         <li className="fy-attn-inbox__unreadable-row" data-daemon={machine.daemonId} key={machine.daemonId}>
           <CloudOff aria-hidden="true" size={14} />
@@ -816,6 +827,9 @@ function LockedMachines({ inbox }: { readonly inbox: AgendaInbox }) {
     </ul>
   );
 }
+
+/** What the Inbox says of a machine whose list it could not read: it never claims there is nothing there. */
+const CANT_REACH = (machine: string): string => `Can’t reach ${machine}.`;
 
 function InboxEmpty() {
   return (
@@ -1847,9 +1861,9 @@ export function AgendaInboxPage({
   const nothingShown = sections.stopped.length + sections.needsYou.length + sections.withFerrets.length === 0;
   const openBody =
     empty && !filtered ? (
-      inbox.reading ? (
+      inbox.reading || inbox.pending === true ? (
         <InboxReading />
-      ) : inbox.unavailable.length > 0 ? null : (
+      ) : inbox.unavailable.length > 0 || (inbox.unreachable?.length ?? 0) > 0 ? null : (
         <InboxEmpty />
       )
     ) : nothingShown ? (
@@ -1857,7 +1871,7 @@ export function AgendaInboxPage({
     ) : (
       <div className="fy-inbox-body" data-agenda-lists="">
         {phone ? quick : null}
-        {nothingForYou && !filtered ? (
+        {nothingForYou && !filtered && inbox.pending !== true && (inbox.unreachable?.length ?? 0) === 0 ? (
           <p className="fy-inbox-calm" data-agenda-empty="">
             Nothing needs you right now.
           </p>

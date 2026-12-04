@@ -173,6 +173,8 @@ export function InboxHarness({
   cards,
   reading = false,
   unavailable = [],
+  pending = false,
+  unreachable = [],
   resolved = [],
   resolvedReading = false,
   parked = [],
@@ -185,6 +187,9 @@ export function InboxHarness({
   readonly cards: readonly InboxCard[];
   readonly reading?: boolean;
   readonly unavailable?: AgendaInbox['unavailable'];
+  /** A machine's list has not answered yet / could not be read at all (A1). */
+  readonly pending?: boolean;
+  readonly unreachable?: NonNullable<AgendaInbox['unreachable']>;
   readonly resolved?: AgendaInbox['resolved'];
   readonly resolvedReading?: boolean;
   readonly parked?: AgendaInbox['parked'];
@@ -226,6 +231,8 @@ export function InboxHarness({
     cards: shown.filter(card => isOnOwner(card.item)),
     reading,
     unavailable,
+    pending,
+    unreachable,
     resolved,
     resolvedReading,
     parked: shownParked,

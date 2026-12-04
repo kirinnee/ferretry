@@ -1,0 +1,93 @@
+import { describe, expect, test } from 'bun:test';
+import type { AgendaOutboxEntry } from '../../../app/features/outbox/agenda-outbox.ts';
+import {
+  AGENDA_OUTBOX_DATABASE,
+  AGENDA_OUTBOX_STORE,
+  browserAgendaOutboxBackend,
+  IndexedDbAgendaOutboxBackend,
+} from '../../../app/features/outbox/agenda-outbox-storage.ts';
+
+const entry = (id: string): AgendaOutboxEntry => ({
+  format: 1,
+  id,
+  daemonId: 'd',
+  ferretId: 'f',
+  itemId: 'A1',
+  request: { route: 'act', body: { action: 'dismiss', id: 'A1' } },
+  createdAt: '2026-10-30T10:00:00.000Z',
+  seq: 1,
+});
+
+/** A just-enough IndexedDB: one object store, requests that answer on a microtask. */
+const fakeFactory = () => {
+  const rows = new Map<string, unknown>();
+  const stores = new Set<string>();
+  const opened: string[] = [];
+  const database = {
+    objectStoreNames: { contains: (name: string) => stores.has(name) },
+    createObjectStore: (name: string) => stores.add(name),
+    transaction: () => {
+      const transaction: Record<string, unknown> = {
+        objectStore: () => ({
+          getAll: () => {
+            const request: Record<string, unknown> = { result: [...rows.values()], error: null };
+            queueMicrotask(() => (request.onsuccess as () => void)());
+            return request;
+          },
+          put: (value: { id: string }) => rows.set(value.id, value),
+          delete: (id: string) => rows.delete(id),
+        }),
+      };
+      queueMicrotask(() => (transaction.oncomplete as (() => void) | undefined)?.());
+      return transaction;
+    },
+  };
+  const factory = {
+    open: (name: string, version: number) => {
+      opened.push(`${name}@${version}`);
+      const request: Record<string, unknown> = { result: database, error: null };
+      queueMicrotask(() => {
+        (request.onupgradeneeded as () => void)();
+        (request.onsuccess as () => void)();
+      });
+      return request;
+    },
+  };
+  return { factory: factory as unknown as IDBFactory, rows, stores, opened };
+};
+
+describe('IndexedDbAgendaOutboxBackend', () => {
+  test('keeps answers by request id in the agenda’s own outbox database and gives them back after a reload', async () => {
+    const fake = fakeFactory();
+    const backend = new IndexedDbAgendaOutboxBackend(fake.factory);
+    await backend.put(entry('a'));
+    await backend.put(entry('b'));
+    await backend.delete('a');
+    expect((await backend.all()).map(item => item.id)).toEqual(['b']);
+    expect(AGENDA_OUTBOX_DATABASE).toBe('fy-agenda-outbox');
+    expect(fake.opened).toEqual([`${AGENDA_OUTBOX_DATABASE}@1`]);
+    expect([...fake.stores]).toEqual([AGENDA_OUTBOX_STORE]);
+    expect((await new IndexedDbAgendaOutboxBackend(fake.factory).all()).map(item => item.id)).toEqual(['b']);
+  });
+
+  test('reads a row of another format as absent', async () => {
+    const fake = fakeFactory();
+    const backend = new IndexedDbAgendaOutboxBackend(fake.factory);
+    await backend.put(entry('a'));
+    fake.rows.set('old', { ...entry('old'), format: 0 });
+    fake.rows.set('junk', 'text');
+    expect((await backend.all()).map(item => item.id)).toEqual(['a']);
+  });
+
+  test('has no backend where IndexedDB is missing, or reading it throws', () => {
+    expect(browserAgendaOutboxBackend({})).toBeNull();
+    expect(
+      browserAgendaOutboxBackend({
+        get indexedDB(): unknown {
+          throw new Error('denied');
+        },
+      }),
+    ).toBeNull();
+    expect(browserAgendaOutboxBackend({ indexedDB: fakeFactory().factory })).not.toBeNull();
+  });
+});

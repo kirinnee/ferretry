@@ -17,8 +17,9 @@
  *     background read on a locked machine waits for its unlock prompt — therefore never piles up behind itself, and
  *     a confirm never releases a burst of them.
  *
- * A change of liveness re-arms the timer at the new cadence; it does not read by itself, because a feed that comes
- * back resumes and replays what it missed, and those events read.
+ * A change of liveness re-arms the timer at the new cadence; it does not read by itself. A feed that comes back does NOT
+ * replay what it missed (`/v1/bus` frames carry no sequence and nothing is buffered for a socket that was away), so a
+ * reader that must not miss a change made while the feed was down re-reads when it comes live again (`subscribeLive`).
  */
 
 /** The event feed as a poller sees it: its events and, where the host knows it, whether it is live. */

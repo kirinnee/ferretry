@@ -38,7 +38,7 @@ export interface AgendaRuntime {
   readonly dispose: () => void;
 }
 
-export type RuntimeClient = AgendaCall & Partial<Pick<PluginClient, 'subscribe'>>;
+export type RuntimeClient = AgendaCall & Partial<Pick<PluginClient, 'subscribe' | 'feed'>>;
 
 /**
  * One machine's runtime over its client. `agenda` is the agenda client it counts and answers through: the device's
@@ -58,8 +58,19 @@ export const createAgendaRuntime = (
     }),
     client.subscribe?.(FerretsChanged, () => ferrets.ferretChanged()),
   ];
+  // The bus has no memory: when the feed comes live after being away, what it said meanwhile is re-read (D4c).
+  let wasLive = client.feed?.isLive() ?? false;
+  const feed = client.feed?.subscribeLive(live => {
+    const reopened = live && !wasLive;
+    wasLive = live;
+    if (!reopened) return;
+    agenda.reconnected(connection);
+    ferrets.askChanged();
+    ferrets.ferretChanged();
+  });
   return {
     dispose: () => {
+      feed?.();
       for (const off of transport.splice(0)) off?.();
       ferrets.stop();
     },

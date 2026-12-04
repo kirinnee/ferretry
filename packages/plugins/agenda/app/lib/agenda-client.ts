@@ -27,6 +27,16 @@ import {
   DaemonResponseError,
   requestIdHeaders,
 } from './agenda-call.ts';
+import {
+  AgendaOutbox,
+  type AgendaOutboxBackend,
+  type AgendaOutboxEntry,
+  type AgendaOutboxOptions,
+  type AgendaOutboxRequest,
+  MemoryAgendaOutboxBackend,
+  SETTLED_ELSEWHERE,
+} from '../features/outbox/agenda-outbox.ts';
+import { browserAgendaOutboxBackend } from '../features/outbox/agenda-outbox-storage.ts';
 import { AgendaRollupStore } from './agenda-rollup.ts';
 import { DaemonAgendaStore } from './agenda-store.ts';
 import {
@@ -42,7 +52,7 @@ import {
   SESSION_AGENDA_VERSIONS,
 } from './agenda-wire.ts';
 import type { DaemonConnection, DaemonId } from './machine.ts';
-import { type DaemonSessionScope, daemonSessionKey } from './machine.ts';
+import { type DaemonSessionScope, daemonConnection, daemonSessionKey, daemonSessionScope } from './machine.ts';
 
 const assertScopeDaemon = (daemon: DaemonConnection, scope: DaemonSessionScope): void => {
   if (daemon.daemonId !== scope.daemonId) throw new Error('attention scope must belong to the requested daemon');
@@ -115,44 +125,65 @@ export const fetchAgendaCount = async (
   return { sessionId: snapshot.sessionId, count: snapshot.count };
 };
 
+/** The body of one board mutation, validated for the board it is for (a ferret's or the machine's own). */
+const actionBody = (scope: DaemonSessionScope, action: AgendaActionRequest): unknown =>
+  (isMachineAgendaId(scope.sessionId) ? DaemonAgendaActionSchema : AgendaActionRequestSchema).parse(action);
+
+/**
+ * ONE request of an answer, under the request id it was minted (`requestId`): the same id on every resend, so the daemon
+ * answers a repeat from its first result. Resolves with the daemon's raw answer; reading it is the caller's.
+ */
+const sendAgendaRequest = async (
+  daemon: DaemonConnection,
+  scope: DaemonSessionScope,
+  request: AgendaOutboxRequest,
+  requestId: string,
+  client: AgendaCall,
+  signal?: AbortSignal,
+): Promise<unknown> => {
+  const headers = requestIdHeaders(requestId);
+  // `signal` ends a try that waited past the outbox's deadline: the resend that follows is this same request id.
+  const aborts = signal === undefined ? {} : { signal };
+  if (request.route === 'replies')
+    return await callAgenda(
+      daemon,
+      scope,
+      SESSION_AGENDA_REPLIES,
+      { params: ferretParams(scope), body: {}, headers, ...aborts },
+      client,
+    );
+  return await (isMachineAgendaId(scope.sessionId)
+    ? callAgenda(daemon, scope, MACHINE_AGENDA_ACT, { body: request.body, headers, ...aborts }, client)
+    : callAgenda(
+        daemon,
+        scope,
+        SESSION_AGENDA_ACT,
+        { params: ferretParams(scope), body: request.body, headers, ...aborts },
+        client,
+      ));
+};
+
 /** Applies one protocol-validated board mutation and returns the daemon's authoritative snapshot. */
 export const applyAgendaAction = async (
   daemon: DaemonConnection,
   scope: DaemonSessionScope,
   action: AgendaActionRequest,
   client: AgendaCall,
-): Promise<AgendaSnapshot> => {
-  const body = (isMachineAgendaId(scope.sessionId) ? DaemonAgendaActionSchema : AgendaActionRequestSchema).parse(
-    action,
+  requestId: string = crypto.randomUUID(),
+): Promise<AgendaSnapshot> =>
+  parseSnapshot(
+    scope,
+    await sendAgendaRequest(daemon, scope, { route: 'act', body: actionBody(scope, action) }, requestId, client),
   );
-  const value = await (isMachineAgendaId(scope.sessionId)
-    ? callAgenda(daemon, scope, MACHINE_AGENDA_ACT, { body, headers: requestIdHeaders() }, client)
-    : callAgenda(
-        daemon,
-        scope,
-        SESSION_AGENDA_ACT,
-        { params: ferretParams(scope), body, headers: requestIdHeaders() },
-        client,
-      ));
-  return parseSnapshot(scope, value);
-};
 
 /** "Send now": the daemon delivers the answers it is holding at once and returns the board without `replies`. */
 export const sendAgendaReplies = async (
   daemon: DaemonConnection,
   scope: DaemonSessionScope,
   client: AgendaCall,
+  requestId: string = crypto.randomUUID(),
 ): Promise<AgendaSnapshot> =>
-  parseSnapshot(
-    scope,
-    await callAgenda(
-      daemon,
-      scope,
-      SESSION_AGENDA_REPLIES,
-      { params: ferretParams(scope), body: {}, headers: requestIdHeaders() },
-      client,
-    ),
-  );
+  parseSnapshot(scope, await sendAgendaRequest(daemon, scope, { route: 'replies', body: {} }, requestId, client));
 
 /**
  * Every version an item has been kept as, with the one this device last opened.
@@ -309,13 +340,47 @@ export class DaemonAgendaClient {
   readonly #reads = new Map<DaemonId, ConcurrencyLimit>();
   /** Every conversation's open and parked items per machine: what the Inbox lists parked items from. */
   readonly rollup: AgendaRollupStore;
+  /**
+   * THE DURABLE OUTBOX every answer goes through (`features/outbox`): kept on this device under its request id before it
+   * is sent, resent under the same id until the daemon has it. IndexedDB in a browser, memory where there is none.
+   */
+  readonly outbox: AgendaOutbox;
 
   constructor(
     readonly store: DaemonAgendaStore = new DaemonAgendaStore(),
     private readonly client: AgendaCall | ((daemon: DaemonConnection) => AgendaCall),
     private readonly refreshEnvironment: ListRefreshEnvironment = browserListRefreshEnvironment,
+    outbox: Partial<Omit<AgendaOutboxOptions, 'resolve' | 'onAcknowledged'>> & {
+      readonly backend?: AgendaOutboxBackend;
+    } = {},
   ) {
     this.rollup = new AgendaRollupStore(client);
+    this.outbox = new AgendaOutbox({
+      ...outbox,
+      // No IndexedDB: the answer still goes out from this page, but nothing is kept (the card says so).
+      backend: outbox.backend ?? browserAgendaOutboxBackend() ?? new MemoryAgendaOutboxBackend(false),
+      resolve: daemonId => this.#senderFor(daemonId as DaemonId),
+      // An answer that was queued before a reload reaches the daemon with nobody waiting: its board moved.
+      onAcknowledged: entry => this.#answeredElsewhere(entry),
+    });
+  }
+
+  #senderFor(daemonId: DaemonId): {
+    readonly send: (entry: AgendaOutboxEntry, signal?: AbortSignal) => Promise<unknown>;
+  } {
+    return {
+      send: (entry, signal) => {
+        const connection = daemonConnection({ daemonId });
+        const scope = daemonSessionScope(connection, entry.ferretId);
+        return sendAgendaRequest(connection, scope, entry.request, entry.id, this.#clientFor(connection), signal);
+      },
+    };
+  }
+
+  #answeredElsewhere(entry: AgendaOutboxEntry): void {
+    const connection = daemonConnection({ daemonId: entry.daemonId });
+    const scope = daemonSessionScope(connection, entry.ferretId);
+    if (this.store.status(scope) === 'ready') void this.revalidate(connection, scope).catch(() => undefined);
   }
 
   /** The client of the machine a call is for. */
@@ -364,6 +429,20 @@ export class DaemonAgendaClient {
         .catch(() => undefined);
     } else if (this.store.status(scope) === 'ready') {
       void this.revalidate(daemon, scope).catch(() => undefined);
+    }
+  }
+
+  /**
+   * The machine's event feed is live again after a drop. The bus is a wake-up channel with no memory (`/v1/bus` has no
+   * sequence and nothing is replayed to a socket that was away), so an `asks.changed` said while it was down is gone. Every
+   * board this device holds for the machine is therefore read again — CONDITIONALLY: a board nobody touched costs a
+   * bodyless `304` (`heldRead`), only a moved one a body.
+   */
+  reconnected(daemon: DaemonConnection): void {
+    for (const key of this.store.getSnapshot().snapshots.keys()) {
+      const [daemonId, sessionId] = JSON.parse(key) as [string, string];
+      if (daemonId !== daemon.daemonId) continue;
+      void this.revalidate(daemon, daemonSessionScope(daemon, sessionId)).catch(() => undefined);
     }
   }
 
@@ -564,41 +643,68 @@ export class DaemonAgendaClient {
 
   /** Delivers the answers the daemon is holding for this ferret now. */
   sendReplies(daemon: DaemonConnection, scope: DaemonSessionScope): Promise<void> {
-    return this.#mutate(daemon, scope, () => sendAgendaReplies(daemon, scope, this.#clientFor(daemon)));
+    return this.#mutate(daemon, scope, 'replies');
   }
 
-  #mutate(
-    daemon: DaemonConnection,
-    scope: DaemonSessionScope,
-    action: AgendaActionRequest | (() => Promise<AgendaSnapshot>),
-  ): Promise<void> {
+  #mutate(daemon: DaemonConnection, scope: DaemonSessionScope, action: AgendaActionRequest | 'replies'): Promise<void> {
     assertScopeDaemon(daemon, scope);
     const generation = this.#bind(daemon);
     const key = daemonSessionKey(scope);
     const revision = this.#advanceBoardRevision(key);
-    const promise = (
-      typeof action === 'function' ? action() : applyAgendaAction(daemon, scope, action, this.#clientFor(daemon))
-    )
+    // Kept on this device first, under the id it is sent with, however many times it is sent.
+    const submission = Promise.resolve().then(() =>
+      this.outbox.submit({
+        daemonId: daemon.daemonId,
+        ferretId: scope.sessionId,
+        ...(typeof action === 'object' && 'id' in action ? { itemId: String(action.id) } : {}),
+        request:
+          action === 'replies' ? { route: 'replies', body: {} } : { route: 'act', body: actionBody(scope, action) },
+      }),
+    );
+    // An answer that waited for the signal lands long after the boards were read again: its snapshot is older than
+    // theirs, so the board is read once more instead of being replaced by it.
+    let waited = false;
+    const promise = submission
+      .then(async sent => {
+        void sent.queued.then(() => {
+          waited = true;
+        });
+        const answer = await sent.settled;
+        // Another tab sent it: no answer to apply here, so the board is read again like one that waited.
+        if (answer === SETTLED_ELSEWHERE) {
+          waited = true;
+          return undefined;
+        }
+        return parseSnapshot(scope, answer);
+      })
       .then(snapshot => {
-        if (this.#current(daemon, generation, key, revision)) {
+        if (this.#current(daemon, generation, key, revision) && !waited && snapshot !== undefined) {
           this.#advanceBoardRevision(key);
           this.store.applySnapshot(scope, snapshot);
+        } else if (waited && this.#currentConnection(daemon, generation)) {
+          void this.revalidate(daemon, scope).catch(() => undefined);
         }
       })
       .catch(error => {
         if (this.#current(daemon, generation, key, revision)) this.store.fail(scope);
         throw error;
       });
-    this.#trackMutation(key, generation, promise);
+    // A later read waits for this write to land, but never for a signal that may take minutes to come back: once the
+    // answer is left queued the read goes ahead (the board it reads is then refreshed again when the answer lands).
+    this.#trackMutation(
+      key,
+      generation,
+      submission.then(
+        sent => Promise.race([promise.catch(() => undefined), sent.queued]),
+        () => undefined,
+      ),
+    );
     return promise;
   }
 
-  #trackMutation(key: string, generation: number, operation: Promise<void>): void {
+  /** `settled` never rejects: the caller has already turned a failure into "nothing more to wait for". */
+  #trackMutation(key: string, generation: number, settled: Promise<void>): void {
     const previous = this.#mutationTails.get(key);
-    const settled = operation.then(
-      () => undefined,
-      () => undefined,
-    );
     const tail =
       previous?.generation === generation ? Promise.all([previous.promise, settled]).then(() => undefined) : settled;
     this.#mutationTails.set(key, { generation, promise: tail });

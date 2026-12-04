@@ -3,6 +3,7 @@ import {
   AgendaDelivery,
   AgendaDeliveryContext,
   deliveringIds,
+  UNSAVED_WORDS,
 } from '../../../../app/features/agenda/agenda-delivery.tsx';
 import type { InboxAction } from '../../../../app/lib/agenda-answers.ts';
 import { agendaItem } from '../../../support/app/agenda-inbox.tsx';
@@ -42,6 +43,41 @@ describe('AgendaDelivery', () => {
     );
     expect(pick(view, '[data-agenda-delivery="sending"]', 'sending').textContent).toContain('Sending…');
     expect(view.container.querySelector('[data-agenda-retry]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('says "Queued — sends when the signal is back" while the outbox holds the answer for the signal', async () => {
+    const view = await mount(
+      <AgendaDeliveryContext value={{ sending: new Set(), queued: new Set(['A5']) }}>
+        <AgendaDelivery item={agendaItem('A5')} onAct={() => undefined} />
+      </AgendaDeliveryContext>,
+    );
+    expect(pick(view, '[data-agenda-delivery="queued"]', 'queued').textContent).toBe(
+      'Queued — sends when the signal is back',
+    );
+    expect(view.container.querySelector('[data-agenda-retry]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('does not promise a durable queue for an answer this device could not store', async () => {
+    const view = await mount(
+      <AgendaDeliveryContext value={{ sending: new Set(), queued: new Set(['A5']), unsaved: new Set(['A5']) }}>
+        <AgendaDelivery item={agendaItem('A5')} onAct={() => undefined} />
+      </AgendaDeliveryContext>,
+    );
+    expect(pick(view, '[data-agenda-delivery="queued"]', 'queued').textContent).toBe(UNSAVED_WORDS);
+    expect(UNSAVED_WORDS).toContain('not saved on this device');
+    await view.unmount();
+  });
+
+  it('says "Sending…" once the queued answer is being sent (never both)', async () => {
+    const view = await mount(
+      <AgendaDeliveryContext value={{ sending: new Set(['A5']), queued: new Set(['A5']) }}>
+        <AgendaDelivery item={agendaItem('A5')} onAct={() => undefined} />
+      </AgendaDeliveryContext>,
+    );
+    expect(view.container.querySelector('[data-agenda-delivery="queued"]')).toBeNull();
+    expect(pick(view, '[data-agenda-delivery="sending"]', 'sending').textContent).toContain('Sending…');
     await view.unmount();
   });
 

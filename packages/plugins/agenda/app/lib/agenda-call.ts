@@ -36,8 +36,12 @@ export { DaemonResponseError as FyHttpError };
 /** The headers an agenda read sends: the channel that asks for resolved records as headers. */
 export const AGENDA_READ_HEADERS: PluginCallHeaders = { [AGENDA_CHANNEL_HEADER]: AGENDA_CHANNEL_VERSION };
 
-/** A fresh idempotency id for one write: a retry of the same click is answered with the first answer. */
-export const requestIdHeaders = (): PluginCallHeaders => ({ 'x-fy-request-id': crypto.randomUUID() });
+/**
+ * The idempotency id of one write. A write that is only ever sent once (a seen mark, a clear) takes a fresh one. An ANSWER
+ * is minted its id once, when the outbox keeps it (`features/outbox`), and every resend passes that same id: the daemon
+ * answers a repeat from its first result. Minting here per call is what made a Retry a second, different request.
+ */
+export const requestIdHeaders = (id: string = crypto.randomUUID()): PluginCallHeaders => ({ 'x-fy-request-id': id });
 
 interface CallFailure {
   readonly status?: unknown;

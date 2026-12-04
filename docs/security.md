@@ -273,6 +273,13 @@ Said plainly, because "zero trust" sounds like more than it is:
   device next reaches the machine and is refused** — on whatever the app reads first, not only inside a chat. A device that never
   comes back online keeps its copy until it does, or until you unpair: that is true of any offline copy. The messages you typed
   and have not sent are a separate store, deleted only when you unpair, never on a refusal.
+- **What this device keeps of what you answered.** An agenda answer you give is kept in this browser (`fy-agenda-outbox`, IndexedDB)
+  from the moment you give it until the machine has it or refuses it, and so are the chat messages you typed and have not
+  sent (above). **They are not encrypted** — the sealing above covers only the chat's offline copy — so anyone holding your
+  unlocked phone, or code running on this origin, can read them. An answer is stored first and sent after, under one request
+  id the machine uses to apply it once. They are deleted when the machine has the answer or refuses it, and **wiped only by
+  your own unpair** — never by a refusal or a closed session, which a relay can forge. If this browser cannot store an answer
+  (a private window, a full disk), the app says it is not saved and it goes only while that page stays open.
 - **Being cut off.** A relay or network can drop your traffic.
 - **Device health.** Nothing checks your phone's OS version, screen lock or disk encryption.
 - **Clone from a machine you don't trust.** The preview shows every command, but only you can decide
