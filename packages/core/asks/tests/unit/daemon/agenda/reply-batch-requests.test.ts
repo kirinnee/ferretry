@@ -169,3 +169,41 @@ describe('Send now with a request id', () => {
     should(sent).have.length(2);
   });
 });
+
+describe('Send now with a request id, arriving twice at once', () => {
+  it('should flush once and tell the twin it was a replay, leaving the settle timer of a later reply armed', async () => {
+    // Arrange
+    const { batcher, sent, timers } = world();
+    await batcher.add(SESSION, 'A1', '[answer to ^A1] one');
+
+    // Act — both pass the first look before either has written its receipt
+    const both = await Promise.all([
+      batcher.sendNow(SESSION, stamp('send-7')),
+      batcher.sendNow(SESSION, stamp('send-7')),
+    ]);
+    await settled();
+    await batcher.add(SESSION, 'A2', '[answer to ^A2] two');
+
+    // Assert
+    should(both.filter(each => each === 'replayed')).have.length(1);
+    should(sent).have.length(1);
+    should(timers.tasks.has(SESSION)).be.true();
+  });
+
+  it('should take the composer-held request once and tell the twin it was a replay', async () => {
+    // Arrange
+    const { batcher, sent, outboxes } = world({ state: 'occupied' });
+    await batcher.add(SESSION, 'A1', '[answer to ^A1] one');
+
+    // Act
+    const both = await Promise.all([
+      batcher.sendNow(SESSION, stamp('send-8')),
+      batcher.sendNow(SESSION, stamp('send-8')),
+    ]);
+
+    // Assert
+    should(both.filter(each => each === 'replayed')).have.length(1);
+    should(sent).be.empty();
+    should(outboxes.files.get(SESSION)?.sends).have.length(1);
+  });
+});
