@@ -68,7 +68,7 @@ const NOT_SENT_REASON: Readonly<Record<string, string>> = {
  * last words were NOT sent, said plainly, with the machine's reason when it is one a person can read.
  */
 export function slowLinkNotSentBanner(code: string | undefined): string {
-  const reason = code === undefined ? undefined : NOT_SENT_REASON[code];
+  const reason = code !== undefined && Object.hasOwn(NOT_SENT_REASON, code) ? NOT_SENT_REASON[code] : undefined;
   return `Slow connection: switched to this phone's speech; your last words were not sent${reason === undefined ? '' : ` (${reason})`}`;
 }
 

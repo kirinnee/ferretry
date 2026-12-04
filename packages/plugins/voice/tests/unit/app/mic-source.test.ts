@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { UNIT_SAMPLES } from '../../../contract/index.ts';
+import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
+import { UNIT_SAMPLES, UPLINK_UNIT_BYTES, decodeUplinkUnit } from '../../../contract/index.ts';
 import { browserMic, type MicEnvironment } from '../../../app/lib/stream/mic-source.ts';
+import { openVoiceStream } from '../../../app/lib/stream/voice-stream.ts';
 
 interface Fake {
   readonly environment: MicEnvironment;
@@ -189,4 +191,63 @@ describe("the default environment is the page's own", () => {
     expect(opened).toEqual([16_000]);
     expect(wanted).toHaveLength(1);
   });
+});
+
+describe('muted audio never leaves the microphone (the real browserMic into the real stream)', () => {
+  /** What was captured while muted (0.5 and 0.25), then after (0.125): only the last may ever be in a frame. */
+  const MUTED_A = 0.5;
+  const MUTED_B = 0.25;
+  const HEARD = 0.125;
+
+  /** Every sample of every unit the stream sent. */
+  function wire(rate: number) {
+    const f = fake(rate);
+    const frames: Uint8Array[] = [];
+    const client = {
+      socket: (_route: string, _params: unknown, listeners: PluginSocketListeners) => {
+        setTimeout(() => listeners.onOpen?.(), 0);
+        return {
+          send: (frame: string | Uint8Array) => {
+            if (typeof frame !== 'string') frames.push(frame);
+          },
+          close: () => undefined,
+        } as PluginSocket;
+      },
+    };
+    const handle = openVoiceStream(client, { t: 'start', v: 1, purpose: 'test' }, browserMic(f.environment), {
+      onSnapshot: () => undefined,
+      onWords: () => undefined,
+      onEnded: () => undefined,
+      onMicFailed: () => undefined,
+    });
+    const sent = (): number[] =>
+      frames.flatMap(frame => (frame.byteLength === UPLINK_UNIT_BYTES ? [...decodeUplinkUnit(frame).pcm] : []));
+    return { f, handle, sent };
+  }
+
+  const block = (rate: number, value: number): Float32Array => new Float32Array((2048 * rate) / 16_000).fill(value);
+  const level = (value: number): number => Math.round(value * 32768);
+
+  for (const rate of [16_000, 48_000]) {
+    test(`at ${rate} Hz no sample captured while muted reaches a sent frame, on Mute or after Unmute`, async () => {
+      const r = wire(rate);
+      await new Promise(resolve => setTimeout(resolve, 5)); // the socket opens and the microphone starts
+      r.f.process(block(rate, HEARD)); // heard before the mute: fine to send
+      r.handle.setMuted(true);
+      r.f.process(block(rate, MUTED_A)); // captured while muted: 2,048 samples, 128 of them are not a whole unit
+      r.f.process(block(rate, MUTED_B));
+      r.handle.setMuted(false);
+      r.f.process(block(rate, MUTED_B)); // the block that straddles Unmute may hold muted audio too
+      r.f.process(block(rate, HEARD)); // wholly after Unmute
+      r.f.process(block(rate, HEARD));
+      const samples = r.sent();
+      expect(samples).not.toContain(level(MUTED_A));
+      expect(samples).not.toContain(level(MUTED_B));
+      // Nothing between the muted levels and the heard level (an interpolation of muted audio) either.
+      for (const sample of samples) expect([0, level(HEARD)]).toContain(sample);
+      // Audio is back after Unmute, and the fixed cadence of units went on all the while.
+      expect(samples.slice(-640)).toEqual(new Array(640).fill(level(HEARD)));
+      expect(samples.length / 640).toBeGreaterThanOrEqual(15);
+    });
+  }
 });

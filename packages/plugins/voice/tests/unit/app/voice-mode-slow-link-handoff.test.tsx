@@ -386,6 +386,12 @@ describe('a definite failure at the handoff is not shown as success', () => {
     expect(banner).not.toContain('mystery_code');
   }, 20_000);
 
+  test('a code that is only an inherited object property gives no reason', () => {
+    for (const code of ['constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf'])
+      expect(slowLinkNotSentBanner(code)).toBe(slowLinkNotSentBanner(undefined));
+    expect(slowLinkNotSentBanner('constructor')).not.toContain('native code');
+  });
+
   test('a failure from BEFORE the handoff was wanted is not carried: the ordinary line for an idle machine', async () => {
     const r = rig();
     const mode = await begin(r);

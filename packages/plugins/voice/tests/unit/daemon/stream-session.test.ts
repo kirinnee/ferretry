@@ -1317,6 +1317,41 @@ describe('the voice stream: Mute does not acknowledge speech the machine has not
     expect(r.snapshot().scanned ?? 0).toBeGreaterThanOrEqual(30);
   });
 
+  test('with the idle buffer already full, voice sent during a held pass and then muted is never trimmed away or called scanned', async () => {
+    // The idle buffer keeps 1.5 s; a pass that read the full buffer is held while 400 ms of voice arrives and the person mutes.
+    let hold = false;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    let held = false;
+    const r = await rig({
+      engine: {
+        detectSpeech: async samples => {
+          if (hold && !held) {
+            held = true;
+            await gate;
+          }
+          return fakeSpans(samples);
+        },
+      },
+    });
+    r.start(chat);
+    await r.talk(4_000); // plenty of silence: the idle buffer is full
+    hold = true;
+    await r.talk(200); // the next pass reads the full buffer and is held
+    expect(held).toBe(true);
+    await r.talk(400, { loud: true }); // the voice, behind the held pass
+    await r.talk(280, { control: 'muted' });
+    release();
+    await r.talk(40, { control: 'muted' });
+    await r.talk(4_000, { control: 'muted' });
+    // No snapshot without a turn claims the voice was scanned: the held pass only read the silence in front of it.
+    const received = Math.ceil((4_000 + 200) / 40);
+    for (const each of r.snapshots()) if (each.turn === 0) expect(each.scanned ?? 0).toBeLessThanOrEqual(received);
+    // The next pass found the voice, and it was delivered once.
+    expect(r.sent).toHaveLength(1);
+    expect(r.snapshot().last).toMatchObject({ turn: 1, outcome: 'sent' });
+  });
+
   test('a mute with nothing buffered acknowledges every unit received, as before', async () => {
     const r = await rig();
     r.start(chat);

@@ -652,12 +652,12 @@ export class VoiceStream implements SocketHandler {
     const at = this.samples.length;
     if (at < SECOND / 4) return;
     const spans = await this.call(() => this.parts.engine.detectSpeech(this.samples.slice(0, at)));
-    this.seenLength = at;
     const first = spans[0];
-    if (first === undefined) {
-      if (this.samples.length > IDLE_KEEP) this.samples.dropBefore(this.samples.length - IDLE_KEEP);
-      return;
-    }
+    // Only the scanned prefix `[0, at)` may be trimmed; what arrived during the pass is unseen, and seenLength moves down with the cut.
+    const cut = first === undefined ? Math.min(at, Math.max(0, this.samples.length - IDLE_KEEP)) : 0;
+    if (cut > 0) this.samples.dropBefore(cut);
+    this.seenLength = at - cut;
+    if (first === undefined) return;
     this.turn += 1;
     this.turnStart = Math.max(0, first.start - LEAD_IN);
     this.lastSpeechEnd = spans[spans.length - 1]?.end ?? first.end;

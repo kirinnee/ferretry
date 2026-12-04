@@ -35,6 +35,8 @@ export const VOICE_STREAM_ROUTE = 'GET /v1/voice/stream';
 export interface MicSource {
   /** Opens the microphone; each call of `onUnit` is exactly one 40 ms unit of 16 kHz PCM. Rejects if it is refused. */
   start(onUnit: (pcm: Int16Array) => void): Promise<void>;
+  /** Told at each mute edge, so a microphone can make muted time zeros where it captures (before buffering). Optional: the stream also zeroes every unit it sends. */
+  setMuted?(muted: boolean): void;
   stop(): void;
 }
 
@@ -306,6 +308,7 @@ export function openVoiceStream(
     setMuted: next => {
       muted = next;
       control = next ? 'muted' : 'unmuted';
+      mic.setMuted?.(next);
     },
   };
   return handle;

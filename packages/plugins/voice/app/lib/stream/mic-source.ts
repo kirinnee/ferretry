@@ -43,7 +43,25 @@ export function browserMic(environment: MicEnvironment = browserEnvironment()): 
   let node: ScriptProcessorNode | undefined;
   /** Bumped by every `stop`: a permission prompt answered after it belongs to a microphone nobody wants any more. */
   let generation = 0;
+  let rate = STREAM_SAMPLE_RATE;
+  let resample = resampler(rate, STREAM_SAMPLE_RATE);
+  let queue = new Float32Array(0);
+  /** Muted time is zero samples, made HERE where the audio is captured, before any of it is buffered or resampled. */
+  let muted = false;
+  /** The first block after Unmute may hold audio captured while muted (a block is up to 128 ms old), so it is sent as zeros. */
+  let straddles = false;
+  /** Pending PCM and resampler state belong to one side of a mute edge: neither crosses it. */
+  const reset = (): void => {
+    queue = new Float32Array(0);
+    resample = resampler(rate, STREAM_SAMPLE_RATE);
+  };
   return {
+    setMuted(next) {
+      if (next === muted) return;
+      muted = next;
+      straddles = !next;
+      reset();
+    },
     async start(onUnit) {
       const wanted = generation;
       const granted = await environment.getUserMedia({
@@ -58,10 +76,13 @@ export function browserMic(environment: MicEnvironment = browserEnvironment()): 
       context = environment.createContext(STREAM_SAMPLE_RATE);
       const source = context.createMediaStreamSource(stream);
       node = context.createScriptProcessor(2048, 1, 1);
-      const resample = resampler(context.sampleRate, STREAM_SAMPLE_RATE);
-      let queue = new Float32Array(0);
+      rate = context.sampleRate;
+      reset();
       node.onaudioprocess = event => {
-        const fresh = resample(event.inputBuffer.getChannelData(0));
+        // Zeros stand in for a muted block, so the unit cadence goes on and no muted sample is ever buffered or interpolated.
+        const raw = event.inputBuffer.getChannelData(0);
+        const fresh = resample(muted || straddles ? new Float32Array(raw.length) : raw);
+        straddles = false;
         const joined = new Float32Array(queue.length + fresh.length);
         joined.set(queue, 0);
         joined.set(fresh, queue.length);
