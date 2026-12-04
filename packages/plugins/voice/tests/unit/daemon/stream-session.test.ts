@@ -512,6 +512,54 @@ describe('the voice stream: when it sends, and when it must not', () => {
   });
 });
 
+describe('the voice stream: `scanned` says how much uplink audio the machine has looked at', () => {
+  const units = (ms: number): number => Math.ceil(ms / 40);
+
+  test('an empty pass counts, even over less than a quarter second of audio; it never passes the units sent', async () => {
+    const r = await rig();
+    r.start(chat);
+    await r.talk(440);
+    const seen = r.snapshots().map(each => each.scanned);
+    // The first tick looks at four units (160 ms: under the quarter second a voice check needs) and finds nothing to open.
+    expect(seen.some(count => count !== undefined && count > 0 && count < 6)).toBe(true);
+    await r.talk(1_000);
+    const last = r.snapshot().scanned ?? -1;
+    expect(last).toBeGreaterThanOrEqual(units(440));
+    expect(last).toBeLessThanOrEqual(units(440) + units(1_000));
+    for (let index = 1; index < seen.length; index += 1)
+      expect(seen[index] ?? 0).toBeGreaterThanOrEqual(seen[index - 1] ?? 0);
+  });
+
+  test('it does not move while a turn is open: the turn outcome is the acknowledgment, and the count catches up after it', async () => {
+    const r = await rig();
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    const open = r.snapshots().filter(each => each.turn === 1 && each.last?.turn !== 1);
+    expect(open.length).toBeGreaterThan(3);
+    const first = open[0]?.scanned;
+    expect(first).toBeDefined();
+    // Every snapshot while the turn is open carries the same count: it never passes a unit the open turn holds.
+    for (const each of open) expect(each.scanned).toBe(first);
+    expect(first ?? 0).toBeLessThan(units(1_500) + units(2_500));
+    await r.talk(3_000);
+    expect(r.snapshot().last).toMatchObject({ turn: 1, outcome: 'sent' });
+    const sent = units(1_500) + units(2_500) + units(3_000);
+    await r.talk(600);
+    expect(r.snapshot().scanned ?? -1).toBeGreaterThanOrEqual(sent);
+    expect(r.snapshot().scanned ?? Number.MAX_SAFE_INTEGER).toBeLessThanOrEqual(sent + units(600));
+  });
+
+  test('a muted phone has nothing the machine has not seen: it counts every unit received', async () => {
+    const r = await rig();
+    r.start(chat);
+    await r.talk(40, { control: 'muted' });
+    await r.talk(1_000, { control: 'muted' });
+    await r.talk(400, { control: 'muted' });
+    expect(r.snapshot().scanned ?? -1).toBeGreaterThanOrEqual(units(40) + units(1_000));
+  });
+});
+
 describe('the voice stream: an engine that cannot keep up fails out loud', () => {
   test('a FINAL decode that never answers fails the turn as engine_timeout, and the next turn starts clean', async () => {
     let hung = true; // every decode of the first turn (interim, early and final) hangs; only the final one can lose the turn

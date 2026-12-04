@@ -174,6 +174,9 @@ export class VoiceStream implements SocketHandler {
   private muted = false;
   private ended = false;
   private stepping = false;
+  /** Uplink units received, and how many of them an idle pass has looked at (never advanced while a turn is open). */
+  private unitsIn = 0;
+  private unitsScanned = 0;
   private fatal: { code: string; message: string } | undefined;
   private openedAt = 0;
   private lastUnitAt = 0;
@@ -566,6 +569,7 @@ export class VoiceStream implements SocketHandler {
     }
     this.lastUnitAt = now;
     const unit = decodeUplinkUnit(bytes);
+    this.unitsIn += 1;
     if (unit.echo !== undefined) {
       const seq = this.issued.get(unit.echo);
       if (seq !== undefined && seq > this.echoSeq) {
@@ -621,9 +625,18 @@ export class VoiceStream implements SocketHandler {
     if (this.stepping) return;
     this.stepping = true;
     try {
-      if (this.muted) return;
-      if (this.phase === 'idle') await this.listen();
-      else if (this.phase === 'hearing') await this.hear();
+      if (this.muted) {
+        // Muted time is dropped on arrival, so with no turn open there is nothing the machine has not seen.
+        if (this.phase === 'idle') this.unitsScanned = this.unitsIn;
+        return;
+      }
+      if (this.phase === 'idle') {
+        // What arrived before this pass reads the buffer (it reads it before its first wait) is what the pass has seen.
+        const mark = this.unitsIn;
+        await this.listen();
+        // A pass that opened a turn leaves the count where it was: the turn's outcome is the acknowledgment from there.
+        if (this.phase === 'idle') this.unitsScanned = mark;
+      } else if (this.phase === 'hearing') await this.hear();
     } catch (error) {
       this.failTurn(this.codeOf(error));
     } finally {
@@ -904,6 +917,7 @@ export class VoiceStream implements SocketHandler {
       nonce,
       turn: this.turn,
       ...(this.last === undefined ? {} : { last: this.last }),
+      scanned: this.unitsScanned,
       ...(this.fatal === undefined ? {} : { error: this.fatal }),
     };
     if (this.start?.reply !== 'machine') {

@@ -50,11 +50,15 @@ export const keptOnPhoneBanner = 'You chose to keep audio on this phone, so voic
 /** The banner when this device is on a slow link (high performance mode): the machine's stream is never opened. */
 export const slowLinkBanner = "Slow connection: using this phone's speech";
 
+/** The banner when the handoff ran out of time before the machine confirmed it had the person's last words. */
+export const slowLinkUnconfirmedBanner =
+  "Slow connection: switched to this phone's speech; your last words may not have been sent";
+
 /**
  * The most a slow-link handoff waits for the machine to settle a turn that is in flight (the person is talking, or the
- * machine is turning their words into text and handing them to the ferret). The machine's own finish is a 5 s base plus half
- * the turn's length, then a 1 s proof the phone is still there, then the send: a sentence settles well inside this. A turn
- * that has not settled by then is given up on, and the phone takes over (the words in flight may be lost).
+ * machine is turning their words into text and handing them to the ferret) or audio already sent has not been looked at yet.
+ * The machine's own finish is a 5 s base plus half the turn's length, then a 1 s proof the phone is still there, then the send:
+ * a sentence settles well inside this. Past it the phone takes over and says the words in flight may be lost.
  */
 export const HANDOFF_WAIT_MS = 30_000;
 

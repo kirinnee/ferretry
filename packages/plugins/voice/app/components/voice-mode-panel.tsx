@@ -59,6 +59,7 @@ import {
   lostBanner,
   shouldFallBack,
   slowLinkBanner,
+  slowLinkUnconfirmedBanner,
   slowLinkWaitingNote,
   turnInFlight,
 } from '../lib/voice-mode/phone-loop.ts';
@@ -217,7 +218,11 @@ function VoiceModeSession({
   const userMuted = useVoiceMode(store, ferretId).muted;
   /** Whether the machine has a turn in flight (the person talking, or their words being finished), from its last snapshot. */
   const [inFlight, setInFlight] = useState(false);
+  /** How many of this stream's uplink units the machine says it has looked at (`scanned`), until it says. */
+  const [scanned, setScanned] = useState<number | undefined>(undefined);
   const [waitedOut, setWaitedOut] = useState(false);
+  /** How many units had gone to the machine when the handoff was first wanted: all of them must be seen before the stream is left. */
+  const owed = useRef<number | null>(null);
   const handle = useRef<VoiceStreamHandle | null>(null);
   const applied = useRef(false);
 
@@ -248,20 +253,26 @@ function VoiceModeSession({
   // A slow link (high performance mode) mid-call: the machine's stream is not worth its rate, so the loop moves to this phone
   // the way a lost machine does, and nothing is routed round a person who has no phone engine to go to (`canFallBack`). But
   // not in the middle of the person's words: a handoff waits until the machine's turn in flight has settled (delivered or
-  // empty), because ending the stream cancels that turn and the phone would start fresh, losing the utterance. The wait is
-  // bounded by `handoffWaitMs`: a machine that never settles is left. Leaving stops the stream with the normal close (1000).
+  // empty) AND the machine has looked at every unit already sent (`scanned`), because ending the stream cancels a turn and
+  // drops audio the machine has not reached, and the phone would start fresh, losing the utterance. The wait is bounded by
+  // `handoffWaitMs`: past it the stream is left anyway and the banner says delivery could not be confirmed. Leaving stops the
+  // stream with the normal close (1000).
   const wantsPhone = useLinkMode() === 'saver' && canFallBack;
-  const leaveForPhone = wantsPhone && (!inFlight || waitedOut);
+  if (!wantsPhone) owed.current = null;
+  else owed.current ??= handle.current?.unitsSent() ?? 0;
+  const drained = owed.current === 0 || (scanned !== undefined && scanned >= (owed.current ?? 0));
+  const settled = wantsPhone && !inFlight && drained;
+  const leaveForPhone = settled || (wantsPhone && waitedOut);
   const waitingForTurn = wantsPhone && !leaveForPhone;
   useEffect(() => {
     if (!wantsPhone) setWaitedOut(false);
-    if (!wantsPhone || !inFlight) return undefined;
+    if (!wantsPhone) return undefined;
     const timer = setTimeout(() => setWaitedOut(true), handoffWaitMs);
     return () => clearTimeout(timer);
-  }, [wantsPhone, inFlight, handoffWaitMs]);
+  }, [wantsPhone, handoffWaitMs]);
   useEffect(() => {
-    if (leaveForPhone) store.fallBack(ferretId, slowLinkBanner);
-  }, [leaveForPhone, store, ferretId]);
+    if (leaveForPhone) store.fallBack(ferretId, settled ? slowLinkBanner : slowLinkUnconfirmedBanner);
+  }, [leaveForPhone, settled, store, ferretId]);
 
   useEffect(() => {
     if (client.socket === undefined) {
@@ -324,6 +335,7 @@ function VoiceModeSession({
           if (disposed) return;
           setState(snapshot.state);
           setInFlight(turnInFlight(snapshot));
+          setScanned(snapshot.scanned);
           if (snapshot.turn !== turnNumber) {
             turnNumber = snapshot.turn;
             setHeard(null);

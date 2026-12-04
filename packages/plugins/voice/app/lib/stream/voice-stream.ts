@@ -117,6 +117,8 @@ export interface VoiceStreamHandle {
    * so it can tell the ferret what was heard and what was not. Where nothing had played yet, that is "nothing heard".
    */
   interrupt(): void;
+  /** How many microphone units have gone to the machine so far (muted zeros included): what `scanned` in a snapshot counts against. */
+  unitsSent(): number;
   /** Leaves on purpose: tells the machine, then closes. */
   stop(): void;
   setMuted(muted: boolean): void;
@@ -156,6 +158,7 @@ export function openVoiceStream(
   let echo: string | undefined;
   let control: StreamControl = 'none';
   let muted = false;
+  let unitsSent = 0;
   let ended = false;
   let sentence: string | undefined;
 
@@ -208,6 +211,7 @@ export function openVoiceStream(
             // Muted time is zero samples by contract: the microphone's audio never leaves the device while muted.
             const sending = muted ? new Int16Array(UNIT_SAMPLES) : pcm;
             socket.send(encodeUplinkUnit({ pcm: sending, control, echo }));
+            unitsSent += 1;
             options.onMicUnit?.(sending);
             // A control rides ONE unit; the next is plain audio again.
             if (control === 'unmuted' || control === 'muted') control = 'none';
@@ -285,6 +289,7 @@ export function openVoiceStream(
         else if (opened) socket.send(encodeDropFrame(id));
       }
     },
+    unitsSent: () => unitsSent,
     hush: () => hush(false),
     interrupt: () => hush(true),
     stop: () => {

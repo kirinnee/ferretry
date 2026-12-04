@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { type LinkMode, type LinkModePort, publishLinkMode } from '@ferretry/plugin-connections/contract';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import type { ReactElement } from 'react';
-import { type StreamSnapshot, encodeDownlinkUnit } from '../../../contract/index.ts';
+import { type StreamSnapshot, UNIT_SAMPLES, encodeDownlinkUnit } from '../../../contract/index.ts';
 import { PhoneSession } from '../../../app/components/voice-mode-phone.tsx';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
@@ -23,6 +23,8 @@ import { interact, type Mounted, mount } from '../../support/app/dom.ts';
  * person talking, or the machine turning their words into text) is allowed to settle first, so the utterance is delivered
  * once by the machine and the phone then starts clean.
  */
+
+const UNCONFIRMED = "Slow connection: switched to this phone's speech; your last words may not have been sent";
 
 let mounted: Mounted | null = null;
 let withdraw: (() => void) | undefined;
@@ -91,7 +93,14 @@ const rig = (handoffWaitMs?: number, makeMic?: () => MicSource) => {
       return socket;
     },
   };
-  const mic: MicSource = { start: async () => undefined, stop: () => undefined };
+  /** The microphone's units, fed by the test: what the page counts as sent. */
+  let feed: ((pcm: Int16Array) => void) | undefined;
+  const mic: MicSource = {
+    start: async onUnit => {
+      feed = onUnit;
+    },
+    stop: () => undefined,
+  };
   const reader = {
     supported: true,
     getState: () => IDLE,
@@ -127,6 +136,11 @@ const rig = (handoffWaitMs?: number, makeMic?: () => MicSource) => {
     store,
     tree,
     streams: () => streams,
+    /** The microphone gives the machine `count` more units. */
+    speak: (count: number) =>
+      interact(() => {
+        for (let each = 0; each < count; each += 1) feed?.(new Int16Array(UNIT_SAMPLES));
+      }),
     frame: (patch: Partial<StreamSnapshot>) => interact(() => listeners.onFrame(unit(patch))),
     open: () => interact(() => listeners.onOpen?.()),
   };
@@ -243,6 +257,7 @@ describe('a handoff waits for the machine turn in flight to settle', () => {
     expect(r.closes).toEqual([]);
     await until(() => engine(r) === 'phone', 'the bound to run out');
     expect(r.closes).toEqual([1000]);
+    expect(r.store.get('ferret-1').banner).toBe(UNCONFIRMED);
   }, 20_000);
 
   test('the mode turning off again while it waits leaves the machine call alone', async () => {
@@ -263,6 +278,55 @@ describe('a handoff waits for the machine turn in flight to settle', () => {
     await mode.set('saver');
     await until(() => engine(r) === 'phone', 'the phone to take over');
     expect(r.closes).toEqual([1000]);
+  }, 20_000);
+});
+
+describe('speech already sent is acknowledged before the stream is left', () => {
+  test('audio sent while the snapshot says idle: the handoff waits until the machine has looked at it, then leaves once, as a success', async () => {
+    const r = rig();
+    const mode = await begin(r);
+    await r.speak(10);
+    await r.frame({ state: 'listening', turn: 0, scanned: 3 });
+    await mode.set('saver');
+    // Idle and no turn in flight, but ten units went up and the machine has looked at three: nothing is closed.
+    expect(r.closes).toEqual([]);
+    expect(engine(r)).toBe('machine');
+    expect(q('[data-voice-mode-status]')?.textContent).toContain('finishing what you said');
+    await r.frame({ state: 'listening', turn: 0, scanned: 9 });
+    expect(r.closes).toEqual([]);
+    // The machine opens the turn those units held: it is in flight, so the stream still stays, and its outcome settles it.
+    await r.frame({ state: 'hearing', turn: 1, scanned: 9 });
+    expect(r.closes).toEqual([]);
+    await r.frame({ state: 'listening', turn: 1, scanned: 10, last: { turn: 1, outcome: 'sent', sendId: 's:1' } });
+    await until(() => engine(r) === 'phone', 'the phone to take over');
+    expect(r.closes).toEqual([1000]);
+    expect(r.store.get('ferret-1').banner).toBe(slowLinkBanner);
+    await wait(100);
+    expect(r.phoneCalls).toEqual(['POST /v1/voice/entry']);
+  }, 20_000);
+
+  test('the machine has looked at everything and found nothing: it leaves at once, with the success line', async () => {
+    const r = rig();
+    const mode = await begin(r);
+    await r.speak(10);
+    await r.frame({ state: 'listening', turn: 0, scanned: 10 });
+    await mode.set('saver');
+    await until(() => engine(r) === 'phone', 'the phone to take over');
+    expect(r.closes).toEqual([1000]);
+    expect(r.store.get('ferret-1').banner).toBe(slowLinkBanner);
+  }, 20_000);
+
+  test('the deadline forces the handoff with audio still unacknowledged: the banner says delivery could not be confirmed', async () => {
+    const r = rig(120);
+    const mode = await begin(r);
+    await r.speak(10);
+    await r.frame({ state: 'listening', turn: 0, scanned: 3 });
+    await mode.set('saver');
+    expect(r.closes).toEqual([]);
+    await until(() => engine(r) === 'phone', 'the deadline to run out');
+    expect(r.closes).toEqual([1000]);
+    expect(r.store.get('ferret-1').banner).toBe(UNCONFIRMED);
+    expect(r.store.get('ferret-1').banner).not.toBe(slowLinkBanner);
   }, 20_000);
 });
 
