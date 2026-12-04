@@ -2,7 +2,10 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   MAX_REQUEST_RECEIPTS,
+  parseRequestReceipts,
+  receiptFor,
   REQUEST_RECEIPT_LIFETIME_MS,
+  type RequestReceipts,
   requestKey,
   stampMutation,
   withReceipt,
@@ -17,7 +20,7 @@ const stamp = (id: string) => ({ id, key: KEY });
 describe('the receipts a board keeps', () => {
   it('should keep the newest 512 and drop the oldest past that', () => {
     // Arrange — 512 receipts, a minute apart, the newest last
-    let held = {};
+    let held: RequestReceipts = [];
     for (let index = 0; index < MAX_REQUEST_RECEIPTS; index += 1) {
       held = withReceipt(held, stamp(`r-${String(index)}`), new Date(Date.parse(NOW) + index * 60_000).toISOString());
     }
@@ -26,31 +29,32 @@ describe('the receipts a board keeps', () => {
     const next = withReceipt(held, stamp('r-new'), new Date(Date.parse(NOW) + 600 * 60_000).toISOString());
 
     // Assert
-    should(Object.keys(held)).have.length(MAX_REQUEST_RECEIPTS);
-    should(Object.keys(next)).have.length(MAX_REQUEST_RECEIPTS);
-    should(next).have.property('r-new');
-    should(next).not.have.property('r-0');
-    should(next).have.property('r-1');
+    const ids = (receipts: RequestReceipts) => receipts.map(each => each.id);
+    should(held).have.length(MAX_REQUEST_RECEIPTS);
+    should(next).have.length(MAX_REQUEST_RECEIPTS);
+    should(ids(next)).containEql('r-new');
+    should(ids(next)).not.containEql('r-0');
+    should(ids(next)).containEql('r-1');
   });
 
   it('should drop a receipt older than seven days', () => {
     // Arrange
-    const old = withReceipt({}, stamp('old'), NOW);
+    const old = withReceipt([], stamp('old'), NOW);
     const later = new Date(Date.parse(NOW) + REQUEST_RECEIPT_LIFETIME_MS + 1).toISOString();
 
     // Act
     const next = withReceipt(old, stamp('new'), later);
 
     // Assert
-    should(Object.keys(next)).deepEqual(['new']);
+    should(next.map(each => each.id)).deepEqual(['new']);
   });
 
   it('should hold nothing but the id, a fingerprint and an instant', () => {
     // Act
-    const held = withReceipt({}, stamp('r-1'), NOW);
+    const held = withReceipt([], stamp('r-1'), NOW);
 
     // Assert
-    should(held).deepEqual({ 'r-1': { key: KEY, at: NOW } });
+    should(held).deepEqual([{ id: 'r-1', key: KEY, at: NOW }]);
   });
 
   it('should write the receipt into the ledger of a mutation that changed it, and into no other', () => {
@@ -69,24 +73,37 @@ describe('the receipts a board keeps', () => {
 
     // Act / Assert
     const stamped = stampMutation(changed(), stamp('r-1'), NOW);
-    should(stamped.ok && stamped.ledger.requests).deepEqual({ 'r-1': { key: KEY, at: NOW } });
+    should(stamped.ok && stamped.ledger.requests).deepEqual([{ id: 'r-1', key: KEY, at: NOW }]);
     should(stampMutation(unchanged, stamp('r-1'), NOW)).equal(unchanged);
     should(stampMutation(refused, stamp('r-1'), NOW)).equal(refused);
   });
 
-  it('should keep the FIRST receipt of an id', () => {
-    // Arrange
-    const first = stampMutation(
-      { ok: true, changed: true, change: 'answered', ledger: emptyAgendaLedger('s1', NOW), snapshot: {} as never },
-      stamp('r-1'),
-      NOW,
-    );
+  it('should hold ONE receipt per id, however the id is spelled', () => {
+    // Arrange — names a record keyed by id would lose (__proto__) or answer from its prototype (constructor, toString)
+    const names = ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'plain'];
+    let held: RequestReceipts = [];
 
     // Act
-    const second = first.ok ? stampMutation(first, { id: 'r-1', key: 'b'.repeat(64) }, NOW) : first;
+    for (const name of names) held = withReceipt(held, stamp(name), NOW);
+    held = withReceipt(held, { id: '__proto__', key: 'b'.repeat(64) }, NOW);
 
     // Assert
-    should(second.ok && second.ledger.requests?.['r-1']?.key).equal(KEY);
+    should(held.map(each => each.id).toSorted()).deepEqual([...names].toSorted());
+    for (const name of names) should(receiptFor(held, name, NOW)?.id).equal(name);
+    should(receiptFor(held, '__proto__', NOW)?.key).equal('b'.repeat(64));
+    should(receiptFor([], 'constructor', NOW)).be.undefined();
+    should(receiptFor(held, 'valueOf', NOW)).be.undefined();
+  });
+
+  it('should read a receipt only inside its age: a quiet board treats an older id as a new one', () => {
+    // Arrange
+    const held = withReceipt([], stamp('r-1'), NOW);
+    const edge = new Date(Date.parse(NOW) + REQUEST_RECEIPT_LIFETIME_MS).toISOString();
+    const past = new Date(Date.parse(NOW) + REQUEST_RECEIPT_LIFETIME_MS + 1).toISOString();
+
+    // Assert
+    should(receiptFor(held, 'r-1', edge)?.id).equal('r-1');
+    should(receiptFor(held, 'r-1', past)).be.undefined();
   });
 
   it('should read back from the ledger document, and refuse a ledger whose receipts are not receipts', () => {
@@ -94,12 +111,13 @@ describe('the receipts a board keeps', () => {
     const base = JSON.parse(JSON.stringify(emptyAgendaLedger('s1', NOW))) as Record<string, unknown>;
 
     // Act
-    const read = parseAgendaLedger({ ...base, requests: { 'r-1': { key: KEY, at: NOW } } }, 's1');
-    const bad = parseAgendaLedger({ ...base, requests: { 'r-1': { key: 'short', at: NOW } } }, 's1');
+    const read = parseAgendaLedger({ ...base, requests: [{ id: '__proto__', key: KEY, at: NOW }] }, 's1');
+    const bad = parseAgendaLedger({ ...base, requests: [{ id: 'r-1', key: 'short', at: NOW }] }, 's1');
 
     // Assert
-    should(read?.requests).deepEqual({ 'r-1': { key: KEY, at: NOW } });
+    should(read?.requests).deepEqual([{ id: '__proto__', key: KEY, at: NOW }]);
     should(bad).be.null();
+    should(parseRequestReceipts(undefined)).be.undefined();
   });
 
   it('should fingerprint a request by what it says, not by the order it says it in', () => {

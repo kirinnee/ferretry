@@ -21,6 +21,7 @@ import {
   CloseReasonSchema,
   type EntryId,
   REQUEST_ID_REUSED,
+  type RequestCall,
   type SourceKey,
 } from '../../contract/index.ts';
 import type { AgendaActor, AgendaService, RaiseAgendaRequest } from '../lib/agenda/index.ts';
@@ -428,17 +429,22 @@ export function asksPort(
       };
       const request = 'request' in action ? action.request : undefined;
       if (request === undefined || agenda.once === undefined) return await apply();
-      // The id is applied ONCE: its receipt is written with the answer, and the fingerprint is the verb itself.
-      const { request: _id, ...verb } = action as typeof action & { readonly request: string };
-      const key = requestKey(['machine-agenda', verb]);
+      // The id is applied ONCE: its receipt is written with the answer, and the fingerprint is the verb AND its caller.
+      const { request: _call, ...verb } = action as typeof action & { readonly request: RequestCall };
+      const key = requestKey(['machine-agenda', request.by, verb]);
       if (key === undefined) throw new AskOwnerActionError('invalid', 'that request has no usable spelling');
       const replay = async () => {
         const listed = await agenda.list(ferret, PORT_ACTOR);
         if (!listed.ok) throw new AskOwnerActionError(listed.error.code, listed.error.message);
-        return listed.value;
+        return { ...listed.value, replayed: true as const };
       };
       try {
-        return await agenda.once(ferret, { id: request, key }, apply, replay);
+        return await agenda.once<AgendaSnapshot & { readonly replayed?: true }>(
+          ferret,
+          { id: request.id, key },
+          apply,
+          replay,
+        );
       } catch (error) {
         if (error instanceof RequestIdReusedError) throw new AskOwnerActionError(REQUEST_ID_REUSED, error.message);
         throw error;

@@ -74,7 +74,7 @@ async function start() {
   if (!raised.ok) throw new Error('the ask must raise');
   const document = async () =>
     JSON.parse(await readFile(agendaFilePath(home, 'session-1', 'agenda.json'), 'utf8')) as {
-      requests?: Record<string, unknown>;
+      requests?: { id: string }[];
       entries: { item: { ownerAnswer?: unknown } }[];
     };
   return { home, fails, first, document };
@@ -94,7 +94,7 @@ describe('a human answer and its receipt', () => {
     // Assert
     const written = await document();
     should(written.entries[0]?.item.ownerAnswer).not.be.undefined();
-    should(Object.keys(written.requests ?? {})).deepEqual(['r-1']);
+    should((written.requests ?? []).map(each => each.id)).deepEqual(['r-1']);
   });
 
   it('should leave NEITHER the answer nor the receipt when the write dies, so the resend applies it once', async () => {
@@ -136,7 +136,7 @@ describe('a human answer and its receipt', () => {
     should(resent.ok).be.true();
     const written = await document();
     should(written.entries[0]?.item.ownerAnswer).not.be.undefined();
-    should(Object.keys(written.requests ?? {})).deepEqual(['r-1']);
+    should((written.requests ?? []).map(each => each.id)).deepEqual(['r-1']);
   });
 
   it('should be remembered across a restart: the resend is answered, never applied', async () => {
@@ -175,6 +175,46 @@ describe('a human answer and its receipt', () => {
     // Assert
     should([applied, replayed]).deepEqual([0, 1]);
     await should(reused).be.rejectedWith(RequestIdReusedError);
+  });
+
+  it('should remember an id spelled like a property of every object, across a restart', async () => {
+    for (const id of ['__proto__', 'constructor', 'toString']) {
+      // Arrange — applied under the id, then the daemon restarts
+      const { home, first } = await start();
+      await first.agenda.once(
+        'session-1',
+        stamp(id),
+        async () => await first.agenda.answer('session-1', 'A1' as never, EU, HUMAN),
+        async () => undefined,
+      );
+      const restarted = daemon(home);
+      let applied = 0;
+      let replayed = 0;
+
+      // Act
+      await restarted.agenda.once(
+        'session-1',
+        stamp(id),
+        async () => {
+          applied += 1;
+          return undefined;
+        },
+        async () => {
+          replayed += 1;
+          return undefined;
+        },
+      );
+      const reused = restarted.agenda.once(
+        'session-1',
+        stamp(id, 'b'.repeat(64)),
+        async () => undefined,
+        async () => undefined,
+      );
+
+      // Assert — the id found its receipt: replayed, and refused for another request
+      should([id, applied, replayed]).deepEqual([id, 0, 1]);
+      await should(reused).be.rejectedWith(RequestIdReusedError);
+    }
   });
 
   it('should keep a receipt for no answer that did not change the board', async () => {

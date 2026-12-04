@@ -1130,7 +1130,8 @@ the send's rule — the client mints **one `x-fy-request-id` per answer** and th
 the same atomic write as the answer; a resend of an applied id is answered `200` with the board as it is now and
 `replayed: true`, and the same id with different words or from another caller is `409` `request_id_reused`. The rule, the
 receipt's contents and its bound are [One answer, once](agenda.md#one-answer-once). Send now
-(`POST …/agenda/replies`) needs the id too but keeps no receipt: sending what is held is already idempotent.
+(`POST …/agenda/replies`) needs the id too, and its receipt is written with the outbox transition it caused, so a resend
+never flushes a reply queued since.
 
 ## Declared gaps
 

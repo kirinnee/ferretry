@@ -292,12 +292,16 @@ async function sendReplies(
   context: Call,
 ): Promise<ApiResponse> {
   const sessionId = pathSessionId(context);
-  // Sending what is held is idempotent (a second send finds nothing held), so this asks for the id without a receipt.
-  requestStamp(context, sessionId, null);
+  // The id is taken ONCE: a resend of it flushes nothing, even when a reply was queued since the first (that reply waits
+  // its own settle window and the ferret's turn). The receipt is written with the outbox transition it caused.
+  const stamp = requestStamp(context, sessionId, 'send-now');
   const before = await agenda.list(sessionId);
   if (!before.ok) return refusal(before.error);
-  await replies.sendNow(sessionId);
-  return jsonResponse(await withReplies(replies, sessionId, before.value));
+  const outcome = await replies.sendNow(sessionId, stamp).catch((error: unknown) => {
+    throw error instanceof RequestIdReusedError ? new ApiError(409, error.message, REQUEST_ID_REUSED) : error;
+  });
+  const board = await withReplies(replies, sessionId, before.value);
+  return jsonResponse(outcome === 'replayed' ? { ...board, replayed: true } : board);
 }
 
 /** The item id in the path, or a 400: the same grammar the board uses. */

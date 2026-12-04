@@ -1866,14 +1866,34 @@ first, so a client reads it the same way; `replayed: true` is the only differenc
 **The receipt.** It lives in the ferret's own agenda document (`agenda.json`, `requests`), written by the SAME atomic write
 as the answer, so there is no instant at which a crash leaves an answer applied with no receipt, or a receipt with no
 answer. It holds the id, a SHA-256 fingerprint of what was asked (the ferret, the caller and the canonical body) and the
-instant. It holds no answer text, no note, no response body and nothing of an input request. It is bounded: the newest 512
-per ferret and none older than 7 days (a person answers a few times a day, so the count is a ceiling a board does not
-reach and the age keeps the document small; a resend older than that is treated as a new answer, which "the first answer
-wins" still holds while the answer is with the ferret).
+instant. It holds no answer text, no note, no response body and nothing of an input request. It is kept as a **list**, not a
+record keyed by the id, so an id spelled like a property of every object (`__proto__`, `constructor`, `toString`) finds its
+receipt like any other. It is bounded: the newest 512 per ferret and none older than 7 days, and the age is applied when
+a receipt is **looked up** as well as when the next is written, so a quiet board treats an id older than that the same way
+a busy one does (a person answers a few times a day, so the count is a ceiling a board does not reach and the age keeps
+the document small; a resend older than that is treated as a new answer, which "the first answer wins" still holds while
+the answer is with the ferret).
+
+**Never applied on a guess.** A receipt that cannot be READ is not "no receipt": the failure is the answer (a `5xx`, nothing
+applied), so a ferret's reply in between can never turn a resend into a second apply. And the check made before the write
+is made again INSIDE the write: an arrival that read the board before a twin applied the id is refused in the write itself
+and answered as a replay.
+
+**The answers that move a task.** An answer to a task's gate (a task ask) moves the task and is then committed on the
+agenda by the daemon; that commit is written WITH the request's receipt (`answered` and `not-yet`; the daemon's other task-ask
+writes carry none), so a resend after a lost response, or after a restart, is a replay and never "moved on", and a
+"Not yet" is never recorded twice.
+
+**Send now.** The id is taken once per ferret: the receipt (`sends` in the ferret's outbox, newest 128, 7 days) is written
+in the SAME write as the outbox transition it caused — a batch begun, a composer hold, or an empty selection — so a resend
+flushes nothing, whatever was queued since: a reply queued after the first Send now keeps its own settle window and the
+ferret's turn. A resend answers `200` with `"replayed": true`; another caller's use of the id is `409`.
 
 **Who may replay.** Only the caller whose request it was: the caller (the host, or the paired device) is part of the
-fingerprint, so another caller presenting the same id gets the `409` above and learns nothing from it. The machine agenda
-keeps its receipts in the machine ledger, the same way.
+fingerprint, so another caller presenting the same id gets the `409` above and learns nothing from it. The caller is the
+authenticated credential of the connection (a paired device's holder, or the host), never a header. The machine agenda
+keeps its receipts in the machine ledger, the same way, and `POST /v1/machine/agenda` carries the same caller into the
+fingerprint and returns `"replayed": true` on a replay.
 
 ## Delivery
 

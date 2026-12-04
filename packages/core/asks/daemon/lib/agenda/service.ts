@@ -18,7 +18,15 @@ import { formatTaskRef } from '../protocol/board-refs.ts';
 import type { TaskAskOperation } from './task-asks.ts';
 import { KeyedSerialQueue } from './serial-queue.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { type RequestReceipt, RequestIdReusedError, type RequestStamp, stampMutation } from './request-receipts.ts';
+import {
+  type RequestReceipt,
+  RequestAlreadyAppliedError,
+  RequestIdReusedError,
+  type RequestStamp,
+  receiptFor,
+  refuseAppliedRequest,
+  stampMutation,
+} from './request-receipts.ts';
 import {
   isAncestorOf,
   isSubFerret,
@@ -266,12 +274,14 @@ export class AgendaService {
     private readonly seen: AgendaSeenStore = NO_AGENDA_SEEN,
   ) {}
 
-  /** The receipt this board holds for a request id, or `undefined` when it applied none under that id. */
+  /**
+   * The live receipt this board holds for a request id, or `undefined` when it applied none under that id (or none within
+   * the receipt's age). A board that cannot be READ is NOT a board without the receipt: the failure propagates, and
+   * nothing is applied on the strength of a read that failed.
+   */
   async receiptOf(sessionId: string, requestId: string): Promise<RequestReceipt | undefined> {
-    // A board that cannot be read holds no receipt we can show; the apply that follows reads the same board and states
-    // the refusal itself (`corrupt`), so nothing is applied on the strength of a read that failed.
-    const held = (await this.repository.read(sessionId).catch(() => null))?.requests;
-    return held !== undefined && Object.hasOwn(held, requestId) ? held[requestId] : undefined;
+    const ledger = await this.repository.read(sessionId);
+    return receiptFor(ledger?.requests, requestId, this.clock.now());
   }
 
   /**
@@ -294,11 +304,20 @@ export class AgendaService {
     // Registered with no await since the check above: two arrivals cannot both find the flight empty.
     let release: () => void = () => undefined;
     this.flights.set(flight, { key: stamp.key, done: new Promise<void>(resolve => (release = resolve)) });
-    try {
-      const receipt = await this.receiptOf(sessionId, stamp.id);
-      if (receipt === undefined) return await this.requests.run({ sessionId, stamp }, run);
+    const settled = async (receipt: RequestReceipt): Promise<T> => {
       if (receipt.key !== stamp.key) throw new RequestIdReusedError();
       return await replay();
+    };
+    try {
+      const receipt = await this.receiptOf(sessionId, stamp.id);
+      if (receipt !== undefined) return await settled(receipt);
+      try {
+        return await this.requests.run({ sessionId, stamp }, run);
+      } catch (error) {
+        // Another arrival applied this id between the check above and the write: the write refused, nothing applied twice.
+        if (error instanceof RequestAlreadyAppliedError) return await settled(error.receipt);
+        throw error;
+      }
     } finally {
       this.flights.delete(flight);
       release();
@@ -908,14 +927,19 @@ export class AgendaService {
    * A task ask on this agenda (docs/agenda.md § Task asks): put on it, restated, withdrawn, or the owner's answer
    * recorded (`TaskAskOperation`). Daemon-only: the task's lane is the witness.
    */
-  async cardAsk(sessionId: string, id: AgendaId, operation: TaskAskOperation): Promise<AgendaMutation> {
-    return this.apply(sessionId, {
-      action: 'card-ask',
-      actor: { kind: 'daemon', cause: 'system' },
-      id,
-      operation,
-      at: this.clock.now(),
-    });
+  async cardAsk(
+    sessionId: string,
+    id: AgendaId,
+    operation: TaskAskOperation,
+    /** True ONLY for the commit of a person's answer (answered, not yet): it is then written with the request's receipt. */
+    forRequest = false,
+  ): Promise<AgendaMutation> {
+    return this.apply(
+      sessionId,
+      { action: 'card-ask', actor: { kind: 'daemon', cause: 'system' }, id, operation, at: this.clock.now() },
+      'board',
+      forRequest,
+    );
   }
 
   /** An open thread is linked to the task made to carry it out; daemon-only (docs/board.md § Thread tasks). */
@@ -996,14 +1020,16 @@ export class AgendaService {
     sessionId: string,
     asked: Parameters<typeof applyAgendaCommandToSession>[2],
     via: AgendaVia = 'board',
+    forRequest = false,
   ): Promise<AgendaMutation> {
-    return this.mutations.run(sessionId, () => this.applyNow(sessionId, asked, via));
+    return this.mutations.run(sessionId, () => this.applyNow(sessionId, asked, via, forRequest));
   }
 
   private async applyNow(
     sessionId: string,
     asked: Parameters<typeof applyAgendaCommandToSession>[2],
     via: AgendaVia = 'board',
+    forRequest = false,
   ): Promise<AgendaMutation> {
     const command = await this.withLineage(sessionId, asked);
     const unauthorized = await this.authorize(sessionId, command.actor);
@@ -1019,17 +1045,21 @@ export class AgendaService {
         : undefined;
     if (typeof sequence === 'object') return sequence;
     // The receipt of the request this answer is for rides in the SAME transaction: one write, so a crash leaves both
-    // or neither. Only a human's answer, resolve or dismiss of THIS board is stamped.
+    // or neither. Only a human's answer, resolve or dismiss of THIS board is stamped, and the daemon's commit of a
+    // person's task-ask answer (`forRequest`); every other daemon action under the same request stays unstamped.
     const scoped = this.requests.getStore();
     const stamp =
       scoped?.sessionId === sessionId &&
-      command.actor.kind === 'human' &&
-      ['answer', 'resolve', 'dismiss'].includes(command.action)
+      ((command.actor.kind === 'human' && ['answer', 'resolve', 'dismiss'].includes(command.action)) ||
+        (forRequest && command.action === 'card-ask'))
         ? scoped.stamp
         : undefined;
     const mutation = await this.repository.transact(
       sessionId,
       current => {
+        // The check made before the write read the board earlier: made again HERE, in the write, so an id another arrival
+        // applied since is refused, never applied a second time.
+        if (stamp !== undefined) refuseAppliedRequest(current, stamp, command.at);
         const applied = applyAgendaCommandToSession(
           orderedOwnerAnswer(current, 'id' in command ? command.id : undefined, sequence),
           sessionId,

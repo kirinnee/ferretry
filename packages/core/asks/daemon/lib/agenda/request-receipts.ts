@@ -12,21 +12,28 @@ import type { AgendaLedger, AgendaMutation } from './state-machine.ts';
  * a resend could apply again. A receipt keeps the id, a fingerprint of what was asked and the instant — no answer
  * text, no note, no input-request material, no response body.
  *
+ * KEPT AS A LIST, never a record keyed by the id: an id is a client's word, and a word like `__proto__` or
+ * `constructor` must find its receipt exactly as any other id does (a record loses `__proto__` on parse and answers
+ * `constructor` from the prototype).
+ *
  * BOUND. The last {@link MAX_REQUEST_RECEIPTS} per ferret, none older than {@link REQUEST_RECEIPT_LIFETIME_MS}. A
  * human answers a few times a day, so the count is a ceiling a board does not reach, and the age keeps the document
- * (rewritten on every change) small. A resend older than the age is answered like any new answer: the first-answer
- * guard still holds it while the answer is with the ferret.
+ * (rewritten on every change) small. The age is applied when a receipt is LOOKED UP too, not only when the next one is
+ * written, so a quiet board treats an id older than the age the same way a busy one does: as a new answer. The
+ * first-answer guard still holds it while the answer is with the ferret.
  */
 export const MAX_REQUEST_RECEIPTS = 512;
 export const REQUEST_RECEIPT_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 
-const RequestReceiptsSchema = z.record(
-  RequestIdSchema,
-  z.strictObject({ key: z.string().regex(/^[0-9a-f]{64}$/u), at: z.iso.datetime() }),
-);
+export const RequestReceiptSchema = z.strictObject({
+  id: RequestIdSchema,
+  key: z.string().regex(/^[0-9a-f]{64}$/u),
+  at: z.iso.datetime(),
+});
+const RequestReceiptsSchema = z.array(RequestReceiptSchema);
 
-export type RequestReceipts = z.infer<typeof RequestReceiptsSchema>;
-export type RequestReceipt = RequestReceipts[string];
+export type RequestReceipt = z.infer<typeof RequestReceiptSchema>;
+export type RequestReceipts = readonly RequestReceipt[];
 
 /** What a call to apply under: the client's id, and the fingerprint of the request and its caller. */
 export interface RequestStamp {
@@ -34,28 +41,26 @@ export interface RequestStamp {
   readonly key: string;
 }
 
-/**
- * The receipts as the ledger now holds them, with this one added, the expired dropped and the oldest past the count
- * dropped. Pure.
- */
-export function withReceipt(held: RequestReceipts | undefined, stamp: RequestStamp, at: string): RequestReceipts {
-  const horizon = Date.parse(at) - REQUEST_RECEIPT_LIFETIME_MS;
-  const live = Object.entries({ ...held, [stamp.id]: { key: stamp.key, at } }).filter(
-    ([id, receipt]) => id === stamp.id || Date.parse(receipt.at) >= horizon,
-  );
-  // The newest first, so the cut keeps the latest; the one just written is always the newest.
-  live.sort(([, a], [, b]) => Date.parse(b.at) - Date.parse(a.at));
-  return Object.fromEntries(live.slice(0, MAX_REQUEST_RECEIPTS));
+/** The receipt `id` holds among `held` and is still within its age at `now`; `undefined` when there is none. Pure. */
+export function receiptFor(held: RequestReceipts | undefined, id: string, now: string): RequestReceipt | undefined {
+  const horizon = Date.parse(now) - REQUEST_RECEIPT_LIFETIME_MS;
+  return held?.find(receipt => receipt.id === id && Date.parse(receipt.at) >= horizon);
 }
 
 /**
- * The mutation with its receipt written into the SAME ledger it commits. A mutation that changed nothing, or was
- * refused, applied nothing and so keeps no receipt; a ledger that already holds this id keeps the first one.
+ * The receipts as the ledger now holds them, with this one added (replacing any older one of the same id), the expired
+ * dropped and the oldest past `max` dropped, newest first. Pure.
  */
-export function stampMutation(mutation: AgendaMutation, stamp: RequestStamp, at: string): AgendaMutation {
-  if (!mutation.ok || !mutation.changed || mutation.ledger.requests?.[stamp.id] !== undefined) return mutation;
-  const ledger: AgendaLedger = { ...mutation.ledger, requests: withReceipt(mutation.ledger.requests, stamp, at) };
-  return { ...mutation, ledger };
+export function withReceipt(
+  held: RequestReceipts | undefined,
+  stamp: RequestStamp,
+  at: string,
+  max = MAX_REQUEST_RECEIPTS,
+): RequestReceipt[] {
+  const horizon = Date.parse(at) - REQUEST_RECEIPT_LIFETIME_MS;
+  const live = (held ?? []).filter(receipt => receipt.id !== stamp.id && Date.parse(receipt.at) >= horizon);
+  live.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  return [{ id: stamp.id, key: stamp.key, at }, ...live].slice(0, max);
 }
 
 /** An id already used for a different request (or by a different caller): refused, and it says nothing of the first. */
@@ -64,6 +69,37 @@ export class RequestIdReusedError extends Error {
   constructor() {
     super('that request id was already used for a different request; send a new id for a new answer');
   }
+}
+
+/**
+ * Raised from INSIDE the write that would have applied a request whose receipt the board already holds: another
+ * arrival (this process or another) applied it between the check and the write, so this one must not. It carries the
+ * receipt so the caller answers it as a replay (the same key) or a reuse (another key), never as a second apply.
+ */
+export class RequestAlreadyAppliedError extends Error {
+  override readonly name = 'RequestAlreadyAppliedError';
+  constructor(readonly receipt: RequestReceipt) {
+    super('that request was already applied');
+  }
+}
+
+/**
+ * The mutation with its receipt written into the SAME ledger it commits. A mutation that changed nothing, or was
+ * refused, applied nothing and so keeps no receipt.
+ */
+export function stampMutation(mutation: AgendaMutation, stamp: RequestStamp, at: string): AgendaMutation {
+  if (!mutation.ok || !mutation.changed) return mutation;
+  const ledger: AgendaLedger = { ...mutation.ledger, requests: withReceipt(mutation.ledger.requests, stamp, at) };
+  return { ...mutation, ledger };
+}
+
+/**
+ * Run INSIDE the write, before anything is applied: refuses a request whose live receipt the board already holds (the
+ * check before the write read the board earlier, so another arrival may have applied it since).
+ */
+export function refuseAppliedRequest(current: AgendaLedger | null, stamp: RequestStamp, at: string): void {
+  const held = receiptFor(current?.requests, stamp.id, at);
+  if (held !== undefined) throw new RequestAlreadyAppliedError(held);
 }
 
 /**
@@ -76,9 +112,14 @@ export function requestKey(parts: unknown): string | undefined {
   return canonical.ok ? createHash('sha256').update(canonical.text).digest('hex') : undefined;
 }
 
-/** The receipts a ledger document holds: `undefined` when it holds none, `null` when what it holds is not receipts. */
+/**
+ * The receipts a ledger (or an outbox) document holds: `undefined` when it holds none, `null` when what it holds is not
+ * receipts. A repeated id keeps its first (newest) receipt.
+ */
 export function parseRequestReceipts(raw: unknown): RequestReceipts | undefined | null {
-  const parsed = RequestReceiptsSchema.safeParse(raw ?? {});
+  const parsed = RequestReceiptsSchema.safeParse(raw ?? []);
   if (!parsed.success) return null;
-  return Object.keys(parsed.data).length === 0 ? undefined : parsed.data;
+  const seen = new Set<string>();
+  const unique = parsed.data.filter(receipt => !seen.has(receipt.id) && seen.add(receipt.id) !== undefined);
+  return unique.length === 0 ? undefined : unique;
 }

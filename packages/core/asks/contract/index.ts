@@ -9,7 +9,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { type Brand, InstantSchema, KEBAB_NAME } from '@ferretry/std';
 import { z } from 'zod';
-import { RequestIdSchema } from './request-id.ts';
+import { RequestCallSchema } from './request-id.ts';
 import { AgendaFormFieldSchema, type AgendaSnapshot } from './snapshot/agenda.ts';
 
 /**
@@ -106,13 +106,13 @@ export const AskOwnerActionSchema = z.discriminatedUnion('action', [
     ref: AskRefSchema,
     note: z.string().max(64_000).optional(),
     /** The id the caller's request carried: with it, the verb is applied once however often it is sent. */
-    request: RequestIdSchema.optional(),
+    request: RequestCallSchema.optional(),
   }),
   z.strictObject({
     action: z.literal('resolve'),
     ref: AskRefSchema,
     note: z.string().max(64_000).optional(),
-    request: RequestIdSchema.optional(),
+    request: RequestCallSchema.optional(),
   }),
   z.strictObject({ action: z.literal('snooze'), ref: AskRefSchema, until: InstantSchema }),
   z.strictObject({ action: z.literal('unsnooze'), ref: AskRefSchema }),
@@ -379,7 +379,7 @@ export interface AsksApi {
    */
   snapshots(filter?: { readonly ferret?: string; readonly complete?: boolean }): Promise<readonly AgendaSnapshot[]>;
   /** Apply a machine-board owner verb with the owner as actor. Ferret-board answers still use Asks' own route. */
-  ownerAction(action: AskOwnerAction): Promise<AgendaSnapshot>;
+  ownerAction(action: AskOwnerAction): Promise<AgendaSnapshot & { readonly replayed?: true }>;
   /**
    * The OWNER dismisses one open ask on ANY ferret's board, as the owner and nothing else (the owner's clear of the agent
    * ferrets' backlog): the engine's own dismissal by the human actor, so the item closes as dismissed by the owner and tells

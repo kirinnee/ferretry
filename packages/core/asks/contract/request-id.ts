@@ -14,3 +14,12 @@ export const RequestIdSchema = z
 /** The two refusals this id has, as the wire spells them. */
 export const MISSING_REQUEST_ID = 'missing_request_id';
 export const REQUEST_ID_REUSED = 'request_id_reused';
+
+/**
+ * The request an owner verb is applied for, as the agenda route reached it: the client's id, and WHO sent it — the
+ * authenticated caller (a paired device's holder, or the host, with the credential's own name), decided from the
+ * connection and never from a header. The caller is part of what an id is fingerprinted with, so another caller
+ * presenting the same id is refused, never replayed to.
+ */
+export const RequestCallSchema = z.strictObject({ id: RequestIdSchema, by: z.string().min(1).max(256) });
+export type RequestCall = z.infer<typeof RequestCallSchema>;

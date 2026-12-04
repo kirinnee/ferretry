@@ -6,6 +6,7 @@ import {
   MISSING_REQUEST_ID,
   REQUEST_ID_HEADER,
   REQUEST_ID_REUSED,
+  type RequestCall,
   RequestIdSchema,
 } from '@ferretry/core-asks/contract';
 import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
@@ -28,6 +29,7 @@ import {
   AgendaOpenPageSchema,
   AgendaOpenQuerySchema,
   DaemonAgendaActionSchema,
+  DaemonAgendaAnswerSchema,
   DaemonAgendaSchema,
   PushSeenRequestSchema,
   PushSeenResponseSchema,
@@ -94,7 +96,7 @@ const queryOf = (call: CallContext) => {
 };
 
 /** The id an answer carries, or the 400 that says it must. */
-function requestIdOf(call: CallContext): string {
+function requestIdOf(call: CallContext): RequestCall {
   const given = headerValue(call.request, REQUEST_ID_HEADER)?.trim() ?? '';
   if (given === '')
     throw new ApiError(
@@ -104,7 +106,8 @@ function requestIdOf(call: CallContext): string {
     );
   const id = RequestIdSchema.safeParse(given);
   if (!id.success) throw new ApiError(400, `${REQUEST_ID_HEADER} is not a usable request id`, 'invalid_request');
-  return id.data;
+  // WHO sent it is decided from the connection (the credential), never from a header: a device by its holder, else the host.
+  return { id: id.data, by: `${call.actor ?? ''}/${callerDevice(call) ?? 'host'}` };
 }
 
 function machineFailure(error: unknown): never {
@@ -205,7 +208,9 @@ export function agendaRoutes(parts: AgendaRouteParts) {
       const action = await parseBody(call.request, DaemonAgendaActionSchema);
       // An answer to the machine agenda (a resolve or a dismiss) is applied once per request id, as a ferret's is.
       const request = action.action === 'resolve' || action.action === 'dismiss' ? requestIdOf(call) : undefined;
-      return jsonResponse(DaemonAgendaSchema.parse(await parts.machine.act(action, request).catch(machineFailure)));
+      return jsonResponse(
+        DaemonAgendaAnswerSchema.parse(await parts.machine.act(action, request).catch(machineFailure)),
+      );
     }) satisfies RouteHandler,
   } as const;
 }

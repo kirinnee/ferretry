@@ -70,6 +70,12 @@ export type AgendaClearAgentsResult = z.infer<typeof AgendaClearAgentsResultSche
 // ─── the daemon agenda ───────────────────────────────────────────────────────────────────────────────────────────
 export const DaemonAgendaSchema = AskListSnapshotSchema;
 export type DaemonAgenda = z.infer<typeof DaemonAgendaSchema>;
+/** What an owner verb on the daemon agenda answers: the board, and `replayed` when it was already applied for that request id. */
+export const DaemonAgendaAnswerSchema = z.intersection(
+  DaemonAgendaSchema,
+  z.object({ replayed: z.literal(true).optional() }),
+);
+export type DaemonAgendaAnswer = z.infer<typeof DaemonAgendaAnswerSchema>;
 /** The owner's few verbs on the daemon agenda: dismiss, snooze, unsnooze, resolve. Raising and editing are the daemon's. */
 export const DaemonAgendaActionSchema = z.discriminatedUnion('action', [
   z.strictObject({

@@ -5,6 +5,8 @@
  */
 import { describe, it } from 'bun:test';
 import should from 'should';
+import type { AgendaRepliesSubsystem } from '../../../../daemon/lib/agenda/index.ts';
+import { RequestIdReusedError } from '../../../../daemon/lib/agenda/request-receipts.ts';
 import { agendaRoutes } from '../../../../daemon/lib/routes/agenda.ts';
 import {
   agendaService,
@@ -191,6 +193,44 @@ describe('a human answer is applied once per request id', () => {
     should(without.status).equal(400);
     should(jsonBody(without)).have.property('code', 'missing_request_id');
     should(withId.status).equal(200);
+  });
+
+  it('should hand Send now its request, and tell a resend it was a replay, and another caller 409', async () => {
+    // Arrange — an outbox that takes each id once for the caller that first used it
+    const taken = new Map<string, string>();
+    const replies: AgendaRepliesSubsystem = {
+      ...NO_HELD_REPLIES,
+      sendNow: async (_session, request) => {
+        if (request === undefined) return undefined;
+        const key = taken.get(request.id);
+        if (key === undefined) {
+          taken.set(request.id, request.key);
+          return undefined;
+        }
+        if (key !== request.key) throw new RequestIdReusedError();
+        return 'replayed';
+      },
+    };
+    const dispatch = routeDispatcher(agendaRoutes(agendaService(), replies));
+    const call = async (as: RequestOverrides['headers'], id: string) =>
+      await dispatch({
+        method: 'POST',
+        path: '/v1/ferrets/s1/agenda/replies',
+        headers: { ...as, 'x-fy-request-id': id },
+        body: '{}',
+      });
+
+    // Act
+    const first = await call(human, 'send-1');
+    const resent = await call(human, 'send-1');
+    const other = await call(device('phone'), 'send-1');
+
+    // Assert
+    should(first.status).equal(200);
+    should(jsonBody(first)).not.have.property('replayed');
+    should(jsonBody(resent).replayed).equal(true);
+    should(other.status).equal(409);
+    should(jsonBody(other)).have.property('code', 'request_id_reused');
   });
 
   it('should not ask a ferret for an id: the guard is for the human’s answer', async () => {
