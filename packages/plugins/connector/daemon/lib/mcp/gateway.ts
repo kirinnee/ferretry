@@ -230,7 +230,10 @@ export class FleetGateway {
           ...(response === undefined ? {} : { response }),
           ...(note === undefined ? {} : { note }),
         });
-    await this.json({ method: 'POST', path: agendaPath(sessionId), body }, AgendaListSnapshotSchema);
+    await this.json(
+      { method: 'POST', path: agendaPath(sessionId), body, requestId: this.newRequestId() },
+      AgendaListSnapshotSchema,
+    );
   }
 
   /**

@@ -161,13 +161,14 @@ describe('fy ask', () => {
   it('should answer an ask with words as an open question, on its own ferret', async () => {
     const { world: w, io, transport } = world({ 'POST /v1/ferrets/f1/agenda': { status: 200, body: {} } });
     should(await runFy(['ask', 'answer', 'f1/A3', 'yes', 'please'], w)).equal(0);
-    should(transport.sent).deepEqual([
-      {
-        method: 'POST',
-        path: '/v1/ferrets/f1/agenda',
-        body: { action: 'resolve', id: 'A3', response: { kind: 'open-question', answer: 'yes please' } },
-      },
-    ]);
+    // A human's answer carries one fresh request id (the daemon applies it once per id).
+    should(transport.sent).have.length(1);
+    should(transport.sent[0]).containDeep({
+      method: 'POST',
+      path: '/v1/ferrets/f1/agenda',
+      body: { action: 'resolve', id: 'A3', response: { kind: 'open-question', answer: 'yes please' } },
+    });
+    should(transport.sent[0]?.headers?.['x-fy-request-id']).be.a.String();
     should(io.stdout()).equal('answered f1/A3\n');
   });
 

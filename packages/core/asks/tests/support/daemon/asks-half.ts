@@ -195,7 +195,8 @@ export async function asksHalf(
         method,
         path,
         query: new Map(),
-        headers: new Map(),
+        // A client sends a fresh request id with every call; a human's answer is refused without one.
+        headers: new Map([['x-fy-request-id', crypto.randomUUID()]]),
         arrival: testArrival(owner()),
         text: async () => (body === undefined ? '' : JSON.stringify(body)),
       };

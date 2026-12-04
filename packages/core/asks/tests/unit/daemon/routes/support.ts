@@ -86,6 +86,8 @@ export interface RequestOverrides {
   /** The daemon build the dispatcher would stamp on the request. */
   readonly build?: string;
   readonly query?: readonly (readonly [string, string])[];
+  /** Send no `x-fy-request-id`. A client always sends one (a fresh one per call), so the harness does unless this says not. */
+  readonly withoutRequestId?: true;
 }
 
 const STANDING_KEYS = new Set([
@@ -121,6 +123,8 @@ export function routeDispatcher(handlers: Readonly<Record<string, RouteHandler>>
   const table = new RouteTable(declared);
   return async (overrides: RequestOverrides = {}): Promise<ApiResponse> => {
     const { standing, headers } = callerOf(overrides.headers);
+    if (overrides.withoutRequestId !== true && !headers.has('x-fy-request-id'))
+      headers.set('x-fy-request-id', crypto.randomUUID());
     const query = new Map<string, string[]>();
     for (const [key, value] of overrides.query ?? []) query.set(key, [...(query.get(key) ?? []), value]);
     const request: ApiRequest = {

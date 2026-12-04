@@ -218,9 +218,17 @@ describe('R-0334 V-0032: an owner’s answer reaches the ferret through the real
 
     const answered = await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda`, {
       body: { action: 'resolve', id: 'A1', response: { kind: 'multiple-choice', choice: 'Yes' } },
+      headers: { 'x-fy-request-id': 'answer-1' },
     });
     expect(answered.status).toBe(200);
-    expect((await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda/replies`, { body: {} })).status).toBe(200);
+    expect(
+      (
+        await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda/replies`, {
+          body: {},
+          headers: { 'x-fy-request-id': 'send-1' },
+        })
+      ).status,
+    ).toBe(200);
     await w.h.settle();
 
     // The runner types on real I/O turns the fake clock does not drive: wait for the send, bounded.
@@ -295,12 +303,15 @@ describe('the owner closing an item whose ferret cannot take the closing message
     w.as('owner');
     const done = await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda`, {
       body: { action: 'resolve', id: 'A1', note: 'tidied' },
+      headers: { 'x-fy-request-id': 'close-1' },
     });
     expect(done.status).toBe(200);
     return { lead, done };
   };
   const sendNow = async (w: Awaited<ReturnType<typeof world>>, ferret: string) => {
-    expect((await w.h.request('POST', REPLIES_OF(ferret), { body: {} })).status).toBe(200);
+    expect(
+      (await w.h.request('POST', REPLIES_OF(ferret), { body: {}, headers: { 'x-fy-request-id': 'send-1' } })).status,
+    ).toBe(200);
     for (let look = 0; look < 20; look += 1) {
       await w.h.settle();
       await Bun.sleep(20);
