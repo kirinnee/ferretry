@@ -222,6 +222,18 @@ describe('the answer outbox', () => {
     }
   });
 
+  it('refuses an answer the protocol does not allow before anything is stored or sent', async () => {
+    const daemon = new ScriptedDaemon();
+    const { client, backend } = clientOver(daemon);
+
+    await expect(client.dismiss(daemonA, scopeA, '')).rejects.toThrow();
+    // A later read is not held behind it either.
+    await client.revalidate(daemonA, scopeA);
+    expect(daemon.attempted).toEqual([]);
+    expect(await backend.all()).toEqual([]);
+    expect(client.outbox.snapshot()).toEqual([]);
+  });
+
   it('sends one ferret’s answers one at a time, oldest first, and holds the later ones behind a queued one', async () => {
     const daemon = new ScriptedDaemon();
     daemon.mode = 'down';

@@ -689,12 +689,9 @@ export class DaemonAgendaClient {
     return promise;
   }
 
-  #trackMutation(key: string, generation: number, operation: Promise<void>): void {
+  /** `settled` never rejects: the caller has already turned a failure into "nothing more to wait for". */
+  #trackMutation(key: string, generation: number, settled: Promise<void>): void {
     const previous = this.#mutationTails.get(key);
-    const settled = operation.then(
-      () => undefined,
-      () => undefined,
-    );
     const tail =
       previous?.generation === generation ? Promise.all([previous.promise, settled]).then(() => undefined) : settled;
     this.#mutationTails.set(key, { generation, promise: tail });
