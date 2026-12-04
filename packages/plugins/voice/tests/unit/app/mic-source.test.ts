@@ -104,6 +104,36 @@ describe('the browser microphone', () => {
     expect(f.closed()).toBe(1);
   });
 
+  test('stopped while the browser is still asking: when the stale capture arrives every track is stopped and no audio graph is built', async () => {
+    const stops: string[] = [];
+    let release!: (stream: MediaStream) => void;
+    let contexts = 0;
+    const mic = browserMic({
+      getUserMedia: () => new Promise<MediaStream>(resolve => (release = resolve)),
+      createContext: () => {
+        contexts += 1;
+        throw new Error('no audio graph for a stopped microphone');
+      },
+    });
+    const starting = mic.start(() => undefined);
+    mic.stop(); // the permission prompt is still open
+    const track = (name: string) => ({ stop: () => void stops.push(name) });
+    release({ getTracks: () => [track('a'), track('b')] } as unknown as MediaStream);
+    await starting; // resolves quietly: the person left, nothing failed
+    expect(stops).toEqual(['a', 'b']);
+    expect(contexts).toBe(0);
+  });
+
+  test('a stop before the answer does not poison a microphone started afterwards', async () => {
+    const f = fake(16_000);
+    const mic = browserMic(f.environment);
+    mic.stop();
+    await mic.start(() => undefined);
+    expect(f.trackStops()).toBe(0);
+    mic.stop();
+    expect(f.trackStops()).toBe(1);
+  });
+
   test('a refused microphone rejects start', async () => {
     const mic = browserMic({
       getUserMedia: async () => {

@@ -6,6 +6,7 @@ import { type StreamSnapshot, encodeDownlinkUnit } from '../../../contract/index
 import { PhoneSession } from '../../../app/components/voice-mode-phone.tsx';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
+import { browserMic } from '../../../app/lib/stream/mic-source.ts';
 import type { MicSource } from '../../../app/lib/stream/voice-stream.ts';
 import { IDLE, type ReadAloudController } from '../../../app/lib/voice-chat/read-aloud.ts';
 import type { CaptureMonitor, MicMeter, MicMeterPort } from '../../../app/lib/stt/level-monitor.ts';
@@ -59,7 +60,7 @@ const link = (initial: LinkMode) => {
 
 const daemon = daemonConnection({ daemonId: 'daemon-a', baseUrl: 'http://127.0.0.1:1', deviceId: 'token-a' });
 
-const rig = (handoffWaitMs?: number) => {
+const rig = (handoffWaitMs?: number, makeMic?: () => MicSource) => {
   const provider = fakeRecognitionProvider({ endsOnStop: true });
   const analyser = {
     fftSize: 32,
@@ -101,7 +102,7 @@ const rig = (handoffWaitMs?: number) => {
     <ReadAloudProvider controller={reader}>
       <VoiceModeSlot
         client={streamClient}
-        createMic={() => mic}
+        createMic={makeMic ?? (() => mic)}
         fallback={<textarea data-composer="" />}
         ferretId="ferret-1"
         {...(handoffWaitMs === undefined ? {} : { handoffWaitMs })}
@@ -262,5 +263,32 @@ describe('a handoff waits for the machine turn in flight to settle', () => {
     await mode.set('saver');
     await until(() => engine(r) === 'phone', 'the phone to take over');
     expect(r.closes).toEqual([1000]);
+  }, 20_000);
+});
+
+describe('the microphone is released when the handoff beats the permission prompt', () => {
+  test('machine voice opened with permission pending, then a slow link: the late capture is stopped, never wired', async () => {
+    const stops: string[] = [];
+    const contexts: number[] = [];
+    let answer!: (stream: MediaStream) => void;
+    const r = rig(undefined, () =>
+      browserMic({
+        getUserMedia: () => new Promise<MediaStream>(resolve => (answer = resolve)),
+        createContext: () => {
+          contexts.push(1);
+          throw new Error('no audio graph after the handoff');
+        },
+      }),
+    );
+    const mode = await begin(r);
+    await mode.set('saver');
+    await until(() => engine(r) === 'phone', 'the phone to take over');
+    expect(r.closes).toEqual([1000]);
+    // The browser's prompt is finally answered: the machine's old capture arrives after the phone started.
+    const track = (name: string) => ({ stop: () => void stops.push(name) });
+    answer({ getTracks: () => [track('one'), track('two')] } as unknown as MediaStream);
+    await wait(50);
+    expect(stops).toEqual(['one', 'two']);
+    expect(contexts).toEqual([]);
   }, 20_000);
 });

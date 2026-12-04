@@ -41,11 +41,20 @@ export function browserMic(environment: MicEnvironment = browserEnvironment()): 
   let stream: MediaStream | undefined;
   let context: AudioContext | undefined;
   let node: ScriptProcessorNode | undefined;
+  /** Bumped by every `stop`: a permission prompt answered after it belongs to a microphone nobody wants any more. */
+  let generation = 0;
   return {
     async start(onUnit) {
-      stream = await environment.getUserMedia({
+      const wanted = generation;
+      const granted = await environment.getUserMedia({
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
+      if (wanted !== generation) {
+        // Stopped while the browser was still asking: the capture it now hands over is released before anything is built on it.
+        for (const track of granted.getTracks()) track.stop();
+        return;
+      }
+      stream = granted;
       context = environment.createContext(STREAM_SAMPLE_RATE);
       const source = context.createMediaStreamSource(stream);
       node = context.createScriptProcessor(2048, 1, 1);
@@ -73,6 +82,7 @@ export function browserMic(environment: MicEnvironment = browserEnvironment()): 
       silent.connect(context.destination);
     },
     stop() {
+      generation += 1;
       if (node !== undefined) node.onaudioprocess = null;
       node?.disconnect();
       for (const track of stream?.getTracks() ?? []) track.stop();
