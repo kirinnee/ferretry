@@ -177,6 +177,35 @@ export const watchBus = (page: Page, daemonPort: string): BusWatch => {
   };
 };
 
+/**
+ * COUNTS BOARD READS: the page's WebSockets to the daemon that received at least `minBytes` in all. A request is a session of
+ * its own and the board answer (1,091 KB) is the only thing on an agenda open anywhere near that size, so one big session is
+ * one board read. A read cut off before `minBytes` arrived is not counted, so this is a floor on reads STARTED.
+ */
+export const countBigSessions = (
+  page: Page,
+  daemonPort: string,
+  minBytes: number,
+): { count(): number; sizesKb(): readonly number[] } => {
+  const received: number[] = [];
+  page.on('websocket', socket => {
+    if (new URL(socket.url()).port !== daemonPort) return;
+    const at = received.push(0) - 1;
+    socket.on('framereceived', frame => {
+      received[at] = (received[at] ?? 0) + frame.payload.length;
+    });
+  });
+  return {
+    count: () => received.filter(bytes => bytes >= minBytes).length,
+    /** Every session that received 50 KB or more, in KB, largest first (a read cut short shows here, below `minBytes`). */
+    sizesKb: () =>
+      received
+        .filter(bytes => bytes >= 50 * 1024)
+        .map(bytes => Math.round(bytes / 1024))
+        .sort((a, b) => b - a),
+  };
+};
+
 /** Waits (polling) for `until` for at most `capMs`; whether it held. */
 export const waitFor = async (until: () => boolean, capMs: number): Promise<boolean> => {
   const deadline = performance.now() + capMs;

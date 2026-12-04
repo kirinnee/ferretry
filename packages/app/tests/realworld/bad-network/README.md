@@ -9,9 +9,9 @@ FY_BAD_NETWORK=1 bun test --config=bunfig.realworld.toml --timeout 14000000 \
   packages/app/tests/realworld/bad-network/bad-network.test.ts
 ```
 
-It is OFF unless `FY_BAD_NETWORK=1`, so the ordinary realworld run stays short. Run this file alone: it takes hours, and the loopback-only browser launch it needs applies only if it starts the browser. Chromium is needed (set `FONTCONFIG_FILE` to a fonts.conf that has at least DejaVu on a minimal box). Knobs: `FY_BAD_NETWORK_PROFILES` (`clean,A,B`), `FY_BAD_NETWORK_RUNS` (5), `FY_BAD_NETWORK_ONLY` (`open` = 1a + 1b, `openCurrent` = 1a alone, `offline,answerBefore,answerAfter,reconnect,voice`), `FY_BAD_NETWORK_QUIET_MS` (300000), `FY_BAD_NETWORK_OUT` (where `results.json` and `run.log` go), `FY_BAD_NETWORK_DIST` (a built app folder to sign and serve instead of building one).
+It is OFF unless `FY_BAD_NETWORK=1`, so the ordinary realworld run stays short. Run this file alone: it takes hours, and the loopback-only browser launch it needs applies only if it starts the browser. Chromium is needed (set `FONTCONFIG_FILE` to a fonts.conf that has at least DejaVu on a minimal box). Knobs: `FY_BAD_NETWORK_PROFILES` (`clean,A,B`), `FY_BAD_NETWORK_RUNS` (5), `FY_BAD_NETWORK_ONLY` (`open` = 1a + 1b, `openCurrent` = 1a alone, `offline,answerBefore,answerAfter,reconnect,voice`), `FY_BAD_NETWORK_QUIET_MS` (300000), `FY_BAD_NETWORK_WATCH_MS` (20000: how long a cold open stays up after the agenda shows, to count board reads), `FY_BAD_NETWORK_OUT` (where `results.json` and `run.log` go), `FY_BAD_NETWORK_DIST` (a built app folder to sign and serve instead of building one).
 
-A run writes `results.json` (every cell, run by run), `tables.md` (the per-profile tables of `RESULTS.md`) and `run.log` to `FY_BAD_NETWORK_OUT`.
+A run writes `results.json` (every cell, run by run), `tables.md` (the per-profile tables), `compare.md` (the same, before and after, each BEFORE cell naming its evidence file) and `run.log` to `FY_BAD_NETWORK_OUT`.
 
 ## What is in it
 
@@ -24,6 +24,7 @@ A run writes `results.json` (every cell, run by run), `tables.md` (the per-profi
 | `phone.ts`, `measure.ts` | What a person does on the phone, as capped, measured steps                                                                                                                                                          |
 | `cap.ts`                 | How long a cold open may take on a profile, derived from the link and the largest response (never picked by hand); `phone.ts` also watches the page's live WebSockets and keeps the pairing code out of every error |
 | `results.ts`             | Cells (median and worst, or the reason a run failed) and the tables                                                                                                                                                 |
+| `compare.ts`             | `bun compare.ts <after-results.json> [<re-run.json>...]`: the before/after tables of `RESULTS.md`, each BEFORE cell naming the evidence file it came from                                                           |
 | `proof.ts`               | `ss -tnp` filtered to the test process and Chromium: no non-loopback peer                                                                                                                                           |
 
 ## Sandbox rules

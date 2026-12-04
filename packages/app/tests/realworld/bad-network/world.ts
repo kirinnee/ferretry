@@ -93,125 +93,136 @@ const PHONE = {
 
 export const startWorld = async (options: { readonly seed: number }): Promise<World> => {
   const built = await buildSite();
-  const site = serveSite(built.files);
-  const generated = (await import('../../../src/generated/surfaces.ts')) as unknown as {
-    generated: { appVersion: string };
-  };
-  const registry = await realDaemonRegistry();
-  const daemon = await startDaemon({ name: 'A', daemon: registry } as never, {
-    version: generated.generated.appVersion,
-    workOn: true,
-    seed: plantFerrets,
-  });
-  const token = await daemon.adminToken();
-  const adminCall = async (method: string, path: string, body?: unknown, ferret?: string) => {
-    const response = await fetch(`${daemon.url}${path}`, {
-      method,
-      headers: {
-        authorization: `Bearer ${token}`,
-        'content-type': 'application/json',
-        'x-ferretry-client': 'cli',
-        ...(ferret === undefined ? {} : { 'x-ferretry-session-id': ferret }),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
+  // Whatever startup has made so far is released, newest first, if a later step of startup fails.
+  const release: (() => unknown)[] = [() => rm(built.work, { recursive: true, force: true })];
+  try {
+    const site = serveSite(built.files);
+    release.push(() => site.stop());
+    const generated = (await import('../../../src/generated/surfaces.ts')) as unknown as {
+      generated: { appVersion: string };
+    };
+    const registry = await realDaemonRegistry();
+    const daemon = await startDaemon({ name: 'A', daemon: registry } as never, {
+      version: generated.generated.appVersion,
+      workOn: true,
+      seed: plantFerrets,
     });
-    return { status: response.status, text: await response.text() };
-  };
-  // A CI run has no hands for a passkey: the owner at the machine turns the unlock off (what `fy daemon security set unlockOnOpen false` does).
-  const unlock = await adminCall('PATCH', '/v1/security', { unlockOnOpen: false });
-  if (unlock.status !== 200) throw new Error(`turning the unlock off answered ${unlock.status}`);
-  const boardItems = await raiseLeadBoard((method, path, body) => adminCall(method, path, body, LEAD_FERRET));
-  const daemonAddress = new URL(daemon.url);
-  const siteShaper = startShaper({
-    label: 'site',
-    upstream: { hostname: '127.0.0.1', port: site.port },
-    profile: CLEAN,
-    random: seededRandom(options.seed),
-  });
-  const daemonShaper = startShaper({
-    label: 'daemon',
-    upstream: { hostname: '127.0.0.1', port: Number(daemonAddress.port) },
-    profile: CLEAN,
-    random: seededRandom(options.seed + 1),
-  });
-  const siteOrigin = `http://127.0.0.1:${siteShaper.port}`;
-  const daemonOrigin = `http://127.0.0.1:${daemonShaper.port}`;
-  const identity = JSON.parse((await adminCall('GET', '/v1/pair/identity')).text) as { daemonId: string };
-  const browser: Browser = await sharedChromium();
-  const contexts: BrowserContext[] = [];
-  return {
-    daemon,
-    built,
-    siteShaper,
-    daemonShaper,
-    siteOrigin,
-    daemonOrigin,
-    daemonId: identity.daemonId,
-    boardItems,
-    setProfile: profile => {
-      siteShaper.setProfile(profile);
-      daemonShaper.setProfile(profile);
-    },
-    blackout: () => {
-      siteShaper.blackout();
-      daemonShaper.blackout();
-    },
-    blackoutReplies: () => daemonShaper.blackout('down'),
-    raiseQuestion: subject => raiseQuestion((m, p, b) => adminCall(m, p, b, ANSWER_FERRET), subject),
-    appliedAnswers: id => appliedAnswers((m, p, b) => adminCall(m, p, b, ANSWER_FERRET), id),
-    dismissQuestion: id => dismissQuestion((m, p, b) => adminCall(m, p, b, ANSWER_FERRET), id),
-    endBlackout: () => {
-      siteShaper.endBlackout();
-      daemonShaper.endBlackout();
-    },
-    counters: () => {
-      const s = siteShaper.counters();
-      const d = daemonShaper.counters();
-      const bytes = (c: typeof s): ShaperBytes => ({
-        up: c.up,
-        down: c.down,
-        upWritten: c.upWritten,
-        downWritten: c.downWritten,
+    release.push(() => daemon.stop());
+    const token = await daemon.adminToken();
+    const adminCall = async (method: string, path: string, body?: unknown, ferret?: string) => {
+      const response = await fetch(`${daemon.url}${path}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          'x-ferretry-client': 'cli',
+          ...(ferret === undefined ? {} : { 'x-ferretry-session-id': ferret }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
       });
-      return { site: bytes(s), daemon: bytes(d) };
-    },
-    resetCounters: () => {
-      siteShaper.resetCounters();
-      daemonShaper.resetCounters();
-    },
-    adminCall,
-    pairTarget: async () => {
-      const minted = await adminCall('POST', '/v1/pair/code', {});
-      if (minted.status !== 200 && minted.status !== 201)
-        throw new Error(`minting a pairing code answered ${minted.status}`);
-      const body = JSON.parse(minted.text) as { code: string; pairUrl?: string; refusal?: string };
-      if (body.pairUrl === undefined) throw new Error(`the daemon minted no link (${body.refusal ?? 'no reason'})`);
-      const fragment = new URL(body.pairUrl).hash.slice(1);
-      const fields = new Map(
-        fragment
-          .split(';')
-          .slice(1)
-          .map(part => [part.slice(0, part.indexOf('=')), part.slice(part.indexOf('=') + 1)]),
-      );
-      const pair: PairFragment = { code: body.code, fingerprint: fields.get('fp') ?? '' };
-      return {
-        url: `${siteOrigin}/pair`,
-        fragment: `v1;url=${encodeURIComponent(daemonOrigin)};code=${pair.code};fp=${pair.fingerprint}`,
-        code: pair.code,
-      };
-    },
-    phone: async () => {
-      const context = await browser.newContext({ ...PHONE, serviceWorkers: 'allow' });
-      contexts.push(context);
-      return { context, page: await context.newPage() };
-    },
-    stop: async () => {
-      for (const context of contexts) await context.close().catch(() => undefined);
-      siteShaper.stop();
-      daemonShaper.stop();
-      await site.stop();
-      await daemon.stop();
-      await rm(built.work, { recursive: true, force: true });
-    },
-  };
+      return { status: response.status, text: await response.text() };
+    };
+    // A CI run has no hands for a passkey: the owner at the machine turns the unlock off (what `fy daemon security set unlockOnOpen false` does).
+    const unlock = await adminCall('PATCH', '/v1/security', { unlockOnOpen: false });
+    if (unlock.status !== 200) throw new Error(`turning the unlock off answered ${unlock.status}`);
+    const boardItems = await raiseLeadBoard((method, path, body) => adminCall(method, path, body, LEAD_FERRET));
+    const daemonAddress = new URL(daemon.url);
+    const siteShaper = startShaper({
+      label: 'site',
+      upstream: { hostname: '127.0.0.1', port: site.port },
+      profile: CLEAN,
+      random: seededRandom(options.seed),
+    });
+    release.push(() => siteShaper.stop());
+    const daemonShaper = startShaper({
+      label: 'daemon',
+      upstream: { hostname: '127.0.0.1', port: Number(daemonAddress.port) },
+      profile: CLEAN,
+      random: seededRandom(options.seed + 1),
+    });
+    release.push(() => daemonShaper.stop());
+    const siteOrigin = `http://127.0.0.1:${siteShaper.port}`;
+    const daemonOrigin = `http://127.0.0.1:${daemonShaper.port}`;
+    const identity = JSON.parse((await adminCall('GET', '/v1/pair/identity')).text) as { daemonId: string };
+    const browser: Browser = await sharedChromium();
+    const contexts: BrowserContext[] = [];
+    return {
+      daemon,
+      built,
+      siteShaper,
+      daemonShaper,
+      siteOrigin,
+      daemonOrigin,
+      daemonId: identity.daemonId,
+      boardItems,
+      setProfile: profile => {
+        siteShaper.setProfile(profile);
+        daemonShaper.setProfile(profile);
+      },
+      blackout: () => {
+        siteShaper.blackout();
+        daemonShaper.blackout();
+      },
+      blackoutReplies: () => daemonShaper.blackout('down'),
+      raiseQuestion: subject => raiseQuestion((m, p, b) => adminCall(m, p, b, ANSWER_FERRET), subject),
+      appliedAnswers: id => appliedAnswers((m, p, b) => adminCall(m, p, b, ANSWER_FERRET), id),
+      dismissQuestion: id => dismissQuestion((m, p, b) => adminCall(m, p, b, ANSWER_FERRET), id),
+      endBlackout: () => {
+        siteShaper.endBlackout();
+        daemonShaper.endBlackout();
+      },
+      counters: () => {
+        const s = siteShaper.counters();
+        const d = daemonShaper.counters();
+        const bytes = (c: typeof s): ShaperBytes => ({
+          up: c.up,
+          down: c.down,
+          upWritten: c.upWritten,
+          downWritten: c.downWritten,
+        });
+        return { site: bytes(s), daemon: bytes(d) };
+      },
+      resetCounters: () => {
+        siteShaper.resetCounters();
+        daemonShaper.resetCounters();
+      },
+      adminCall,
+      pairTarget: async () => {
+        const minted = await adminCall('POST', '/v1/pair/code', {});
+        if (minted.status !== 200 && minted.status !== 201)
+          throw new Error(`minting a pairing code answered ${minted.status}`);
+        const body = JSON.parse(minted.text) as { code: string; pairUrl?: string; refusal?: string };
+        if (body.pairUrl === undefined) throw new Error(`the daemon minted no link (${body.refusal ?? 'no reason'})`);
+        const fragment = new URL(body.pairUrl).hash.slice(1);
+        const fields = new Map(
+          fragment
+            .split(';')
+            .slice(1)
+            .map(part => [part.slice(0, part.indexOf('=')), part.slice(part.indexOf('=') + 1)]),
+        );
+        const pair: PairFragment = { code: body.code, fingerprint: fields.get('fp') ?? '' };
+        return {
+          url: `${siteOrigin}/pair`,
+          fragment: `v1;url=${encodeURIComponent(daemonOrigin)};code=${pair.code};fp=${pair.fingerprint}`,
+          code: pair.code,
+        };
+      },
+      phone: async () => {
+        const context = await browser.newContext({ ...PHONE, serviceWorkers: 'allow' });
+        contexts.push(context);
+        return { context, page: await context.newPage() };
+      },
+      stop: async () => {
+        for (const context of contexts) await context.close().catch(() => undefined);
+        siteShaper.stop();
+        daemonShaper.stop();
+        await site.stop();
+        await daemon.stop();
+        await rm(built.work, { recursive: true, force: true });
+      },
+    };
+  } catch (error) {
+    for (const undo of release.reverse()) await Promise.resolve(undo()).catch(() => undefined);
+    throw error;
+  }
 };
