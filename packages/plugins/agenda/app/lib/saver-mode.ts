@@ -45,9 +45,28 @@ const boardOfRollup = (sessionId: string, items: readonly AgendaItem[]): AgendaL
 });
 
 /**
- * The board the Inbox derives a ferret's items from: the held board when this device has one (it is the newer), else, in
- * the mode, the roll-up's items. A roll-up read to the end that does not list a ferret says it has no open items. Outside
- * the mode it IS `held`.
+ * A held board's items with the roll-up's laid over them. What can be ANSWERED (the ask's version and options) comes from
+ * whichever read is newer for that item: the roll-up's item when its `askVersion` is higher than the board's (a ferret
+ * replaced the ask and the board's refresh has not landed, or failed), the board's own item otherwise. An item only the
+ * roll-up lists is new; one only the board lists stays until the board itself says otherwise. The board keeps what only
+ * it carries: its resolved records, history and versions.
+ */
+const withRolledItems = (board: AgendaListSnapshot, rolled: readonly AgendaItem[]): AgendaListSnapshot => {
+  const heldItems = new Map(board.items.map(item => [item.id, item]));
+  const rolledIds = new Set(rolled.map(item => item.id));
+  const fresher = rolled.map(item => {
+    const held = heldItems.get(item.id);
+    return held !== undefined && (held.askVersion ?? 1) >= (item.askVersion ?? 1) ? held : item;
+  });
+  const items = [...fresher, ...board.items.filter(item => !rolledIds.has(item.id))];
+  return { ...board, items, count: items.length };
+};
+
+/**
+ * The board the Inbox derives a ferret's items from. Outside the mode it IS `held`. In the mode it is the roll-up's items
+ * (a roll-up read to the end that does not list a ferret says it has no open items), and when this device also holds the
+ * ferret's board, the board's records under the freshest actionable item of the two (`withRolledItems`): a held board
+ * never hides a newer roll-up.
  */
 export const boardWithRollup =
   (
@@ -57,8 +76,9 @@ export const boardWithRollup =
   ) =>
   (daemonId: DaemonId, sessionId: string): AgendaListSnapshot | undefined => {
     const board = held(daemonId, sessionId);
-    if (board !== undefined || !saver || isMachineAgendaId(sessionId)) return board;
+    if (!saver || isMachineAgendaId(sessionId)) return board;
     const rolled = rollup.boards.get(daemonId)?.get(sessionId);
+    if (board !== undefined) return rolled === undefined ? board : withRolledItems(board, rolled);
     if (rolled !== undefined) return boardOfRollup(sessionId, rolled);
     return rollup.complete.has(daemonId) ? boardOfRollup(sessionId, []) : undefined;
   };

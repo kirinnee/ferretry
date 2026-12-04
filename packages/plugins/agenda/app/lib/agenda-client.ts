@@ -38,6 +38,7 @@ import {
 } from '../features/outbox/agenda-outbox.ts';
 import { browserAgendaOutboxBackend } from '../features/outbox/agenda-outbox-storage.ts';
 import { AgendaRollupStore } from './agenda-rollup.ts';
+import { saverModeNow } from './saver-mode.ts';
 import { DaemonAgendaStore } from './agenda-store.ts';
 import {
   MACHINE_AGENDA_ACT,
@@ -338,6 +339,11 @@ export class DaemonAgendaClient {
   readonly #boardRevisions = new Map<string, number>();
   /** Board reads in flight, bounded per daemon: see {@link AGENDA_READS_PER_DAEMON}. */
   readonly #reads = new Map<DaemonId, ConcurrencyLimit>();
+  /**
+   * The ferret boards a person opened (a tap, a detail view, an answer). In the high performance mode they are the only
+   * boards a background refresh (`asks.changed`, a reconnect) reads: a board that was only listed waits for a tap.
+   */
+  readonly #opened = new Set<string>();
   /** Every conversation's open and parked items per machine: what the Inbox lists parked items from. */
   readonly rollup: AgendaRollupStore;
   /**
@@ -395,7 +401,21 @@ export class DaemonAgendaClient {
       if (this.store.status(scope) === 'ready') return Promise.resolve();
       return read.request();
     }
+    // A ferret's board hydrated by name is one a view asked for (a detail or a panel), not one the list fans out to.
+    this.#opened.add(daemonSessionKey(scope));
     return this.#load(daemon, scope, false);
+  }
+
+  /** A person opened this ferret's board (a tapped card): it is read now and kept fresh in the high performance mode. */
+  openBoard(daemon: DaemonConnection, scope: DaemonSessionScope): Promise<void> {
+    assertScopeDaemon(daemon, scope);
+    this.#opened.add(daemonSessionKey(scope));
+    return this.revalidate(daemon, scope);
+  }
+
+  /** Whether a background refresh may read this board now: always in normal mode, only an opened one in the saver mode. */
+  #mayRefresh(scope: DaemonSessionScope): boolean {
+    return !saverModeNow() || isMachineAgendaId(scope.sessionId) || this.#opened.has(daemonSessionKey(scope));
   }
 
   /** Refreshes a complete board even when this session is already hydrated. */
@@ -427,7 +447,7 @@ export class DaemonAgendaClient {
       void this.#machineRead(daemon, scope)
         .invalidate()
         .catch(() => undefined);
-    } else if (this.store.status(scope) === 'ready') {
+    } else if (this.store.status(scope) === 'ready' && this.#mayRefresh(scope)) {
       void this.revalidate(daemon, scope).catch(() => undefined);
     }
   }
@@ -442,7 +462,8 @@ export class DaemonAgendaClient {
     for (const key of this.store.getSnapshot().snapshots.keys()) {
       const [daemonId, sessionId] = JSON.parse(key) as [string, string];
       if (daemonId !== daemon.daemonId) continue;
-      void this.revalidate(daemon, daemonSessionScope(daemon, sessionId)).catch(() => undefined);
+      const scope = daemonSessionScope(daemon, sessionId);
+      if (this.#mayRefresh(scope)) void this.revalidate(daemon, scope).catch(() => undefined);
     }
   }
 
@@ -650,6 +671,8 @@ export class DaemonAgendaClient {
     assertScopeDaemon(daemon, scope);
     const generation = this.#bind(daemon);
     const key = daemonSessionKey(scope);
+    // An answer is given on a board the person has open: it is kept fresh like any opened board.
+    if (!isMachineAgendaId(scope.sessionId)) this.#opened.add(key);
     const revision = this.#advanceBoardRevision(key);
     // Kept on this device first, under the id it is sent with, however many times it is sent.
     const submission = Promise.resolve().then(() =>

@@ -144,7 +144,7 @@ export default provideToShell(half, {
     ]).then(() => undefined),
   // C1 (4403): the machine no longer accepts this device. The offline COPY goes; the answer outbox NEVER does (an answer the
   // person gave is not lost on a refusal, which a relay can forge) — it waits for the person's own unpair (`forget`).
-  refused: daemon => offlineCopy().wipe(daemon),
+  refused: daemon => offlineCopy().refuse(daemon),
   // Ferrets' list gathers the ferrets that wait on the owner (`ferrets.needs-you`); which they are is this half's fact.
   hooks: {
     'ferrets.needs-you': ({ client }) => needsYouOf(client),

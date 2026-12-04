@@ -25,6 +25,7 @@ import { type DaemonConnection, daemonConnection, type DaemonSessionScope } from
 import { daemonSessionScope } from '../../../app/shell.ts';
 import { DaemonResponseError } from '../../../app/shell.ts';
 import { callFromFetch, type TestFetch } from '../../support/app/call-from-fetch.ts';
+import { publishLinkMode } from '@ferretry/plugin-connections/contract';
 
 // Each read below goes through the half's one client by route key; a scripted fetcher answers it (`callFromFetch`).
 const fetchAgendaSnapshot = (daemon: DaemonConnection, scope: DaemonSessionScope, fetcher: TestFetch) =>
@@ -995,4 +996,78 @@ describe('an ask of one ferret changed', () => {
     await tick();
     should(calls).equal(2);
   });
+});
+
+describe('the high performance mode: background refreshes read only the boards a person opened', () => {
+  const mode = { current: 'normal' as 'normal' | 'saver' };
+  const withMode = async (run: () => Promise<void>): Promise<void> => {
+    const withdraw = publishLinkMode({ linkMode: () => mode.current, subscribe: () => () => undefined });
+    try {
+      await run();
+    } finally {
+      mode.current = 'normal';
+      withdraw();
+    }
+  };
+  const scopeFor = (id: string) => daemonSessionScope(daemonA, id);
+
+  it('after the mode switches on, asks.changed and a reconnect re-read none of the boards that were only listed', () =>
+    withMode(async () => {
+      let calls = 0;
+      const client = new FetchAgendaClient(undefined, async () => {
+        calls += 1;
+        return response(snapshot('listed'));
+      });
+      // The normal mode lists the board: it is read, and kept fresh.
+      await client.revalidate(daemonA, scopeFor('listed'));
+      should(calls).equal(1);
+      client.noteEvent(daemonA, { ferret: 'listed' });
+      await tick();
+      should(calls).equal(2);
+
+      mode.current = 'saver';
+      client.noteEvent(daemonA, { ferret: 'listed' });
+      client.reconnected(daemonA);
+      await tick();
+      should(calls).equal(2);
+    }));
+
+  it('keeps a board fresh once a person opened it, on asks.changed and on a reconnect', () =>
+    withMode(async () => {
+      let calls = 0;
+      const client = new FetchAgendaClient(undefined, async () => {
+        calls += 1;
+        return response(snapshot('listed'));
+      });
+      await client.revalidate(daemonA, scopeFor('listed'));
+      mode.current = 'saver';
+      await client.openBoard(daemonA, scopeFor('listed'));
+      should(calls).equal(2);
+      client.noteEvent(daemonA, { ferret: 'listed' });
+      await tick();
+      should(calls).equal(3);
+      client.reconnected(daemonA);
+      await tick();
+      should(calls).equal(4);
+    }));
+
+  it('always keeps the machine ledger fresh, and reads listed boards again once the mode is off', () =>
+    withMode(async () => {
+      const urls: string[] = [];
+      const client = new FetchAgendaClient(undefined, async input => {
+        urls.push(String(input));
+        return response(snapshot(String(input).includes('machine') ? 'machine-agenda' : 'listed'));
+      });
+      await client.revalidate(daemonA, scopeFor('listed'));
+      mode.current = 'saver';
+      client.noteEvent(daemonA, { ferret: 'machine-agenda' });
+      await tick();
+      should(urls.filter(url => url.includes('/v1/machine/agenda'))).have.length(1);
+      should(urls).have.length(2);
+
+      mode.current = 'normal';
+      client.noteEvent(daemonA, { ferret: 'listed' });
+      await tick();
+      should(urls).have.length(3);
+    }));
 });

@@ -176,3 +176,36 @@ describe('the agenda offline copy: the wipe paths, through the shell’s own hoo
     }
   });
 });
+
+describe('the agenda offline copy: a refused machine', () => {
+  test('saves nothing for a refused machine until a live read lands again, and tells a listener about each wipe', async () => {
+    const copy = new OfflineCopy({ store: new MemoryCopyStore() });
+    const wiped: string[] = [];
+    const stop = copy.onWipe(id => wiped.push(id));
+    await copy.save('studio', [copied('A1')]);
+
+    await copy.refuse('studio');
+    expect(wiped).toEqual(['studio']);
+    expect(await copy.read('studio')).toBeNull();
+
+    // A save that arrives after the refusal (a roll-up completing in the same tick) leaves nothing behind.
+    await copy.save('studio', [copied('A2')]);
+    expect(await copy.read('studio')).toBeNull();
+
+    copy.live('studio');
+    await copy.save('studio', [copied('A3')]);
+    expect((await copy.read('studio'))?.items.map(entry => entry.id)).toEqual(['A3']);
+
+    stop();
+    await copy.wipe('studio');
+    expect(wiped).toEqual(['studio']);
+  });
+
+  test('the person’s own unpair forgets a refusal along with the copy', async () => {
+    const copy = new OfflineCopy({ store: new MemoryCopyStore() });
+    await copy.refuse('studio');
+    await copy.wipe('studio');
+    await copy.save('studio', [copied('A1')]);
+    expect((await copy.read('studio'))?.items.map(entry => entry.id)).toEqual(['A1']);
+  });
+});

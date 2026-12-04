@@ -34,6 +34,10 @@ export class OfflineCopy {
   readonly #crypto: Crypto;
   /** Machines being wiped: a save that began before a wipe finishes into nothing (see {@link save}). */
   readonly #wipes = new Map<string, number>();
+  /** Machines that refused this device (`4403`): nothing is saved for them until a live read lands again ({@link live}). */
+  readonly #refused = new Set<string>();
+  /** Who hears a wipe (the Inbox's hook), so a copy it already holds in memory goes with the row. */
+  readonly #listeners = new Set<(daemonId: string) => void>();
   /** Key creations in flight, so two saves at once seal under ONE key. */
   readonly #making = new Map<string, Promise<CryptoKey | undefined>>();
 
@@ -63,6 +67,7 @@ export class OfflineCopy {
 
   /** Writes `items` as this machine's copy. An empty list is a copy too (the machine said nothing needs you). Never throws. */
   async save(daemonId: string, items: readonly CopiedItem[]): Promise<void> {
+    if (this.#refused.has(daemonId)) return;
     try {
       const epoch = this.#wipes.get(daemonId) ?? 0;
       const key = await this.#keyOf(daemonId, true);
@@ -93,8 +98,30 @@ export class OfflineCopy {
     }
   }
 
-  /** Deletes a machine's copy: its row and its key. Never throws. */
-  async wipe(daemonId: string): Promise<void> {
+  /** Calls `listener` with the machine whenever a copy is wiped; the returned function stops it. */
+  onWipe(listener: (daemonId: string) => void): () => void {
+    this.#listeners.add(listener);
+    return () => void this.#listeners.delete(listener);
+  }
+
+  /**
+   * The machine refused this device (`4403`): its copy is wiped AND nothing is saved for it until {@link live}. A roll-up
+   * that completes in the same tick as the refusal would otherwise save a row straight after the wipe.
+   */
+  async refuse(daemonId: string): Promise<void> {
+    this.#refused.add(daemonId);
+    await this.wipe(daemonId, true);
+  }
+
+  /** A live read of this machine landed after a refusal: it accepts this device again, so its copy may be saved. */
+  live(daemonId: string): void {
+    this.#refused.delete(daemonId);
+  }
+
+  /** Deletes a machine's copy: its row and its key. Never throws. The person's own unpair also forgets a refusal. */
+  async wipe(daemonId: string, refused = false): Promise<void> {
+    if (!refused) this.#refused.delete(daemonId);
+    for (const listener of [...this.#listeners]) listener(daemonId);
     this.#wipes.set(daemonId, (this.#wipes.get(daemonId) ?? 0) + 1);
     this.#making.delete(daemonId);
     try {

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { type AgendaItem, type AgendaSnapshot, MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract';
 import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
 import { publishLinkMode } from '@ferretry/plugin-connections/contract';
+import app from '../../../../app/index.ts';
 import type { SessionAgendaSummary } from '../../../../contract/wire.ts';
 import { AgendaInboxPage } from '../../../../app/features/agenda/agenda-inbox-page.tsx';
 import {
@@ -41,19 +42,20 @@ const rolledItem = (id: string, extra: Record<string, unknown> = {}): AgendaItem
     ...extra,
   }) as AgendaItem;
 
-type RollupMode = 'ok' | 'fail' | 'never';
+type RollupMode = 'ok' | 'fail' | 'never' | 'gate';
 
 /** The one agenda client, faked at its seams: a real store, a real roll-up store over a scripted answer, and every board read recorded. */
 const fakeClient = (
   daemon: DaemonConnection,
   rolled: Record<string, readonly AgendaItem[]>,
-  mode: { rollup: RollupMode },
+  mode: { rollup: RollupMode; board?: 'ok' | 'fail'; gate?: Promise<void> },
 ) => {
   const reads: string[] = [];
   const store = new DaemonAgendaStore();
   const rollup = new AgendaRollupStore(() =>
     callFromFetch(async () => {
       if (mode.rollup === 'never') return await new Promise<Response>(() => undefined);
+      if (mode.rollup === 'gate') await mode.gate;
       if (mode.rollup === 'fail') return new Response('{}', { status: 503 });
       return new Response(
         JSON.stringify({ sessions: Object.entries(rolled).map(([sessionId, items]) => ({ sessionId, items })) }),
@@ -63,6 +65,7 @@ const fakeClient = (
   );
   const read = async (_daemon: DaemonConnection, scope: DaemonSessionScope): Promise<void> => {
     reads.push(scope.sessionId);
+    if (mode.board === 'fail' && scope.sessionId !== MACHINE_AGENDA_ID) throw new Error('the board read failed');
     const items = scope.sessionId === MACHINE_AGENDA_ID ? [] : [...(rolled[scope.sessionId] ?? [])];
     const board: AgendaSnapshot = {
       v: 1,
@@ -75,7 +78,13 @@ const fakeClient = (
     };
     store.applySnapshot(scope, board);
   };
-  const client = { store, rollup, hydrate: read, revalidate: read } as unknown as DaemonAgendaClient;
+  const client = {
+    store,
+    rollup,
+    hydrate: read,
+    revalidate: read,
+    openBoard: read,
+  } as unknown as DaemonAgendaClient;
   return { client, reads };
 };
 
@@ -275,5 +284,149 @@ describe('the Inbox offline copy', () => {
     expect(inbox().offline).toBeUndefined();
     expect(inbox().cards.map(card => card.item.id)).toEqual(['A2']);
     await offlineCopy().wipe('bn-landed');
+  });
+});
+
+const storedBoard = (sessionId: string, items: readonly AgendaItem[]): AgendaSnapshot => ({
+  v: 1,
+  sessionId,
+  items: [...items],
+  resolved: [],
+  count: items.length,
+  parseErrors: 0,
+  updatedAt: at(0),
+});
+
+const boardReads = (reads: readonly string[]): readonly string[] => reads.filter(id => id !== MACHINE_AGENDA_ID);
+
+describe('the Inbox in the high performance mode: round 1', () => {
+  test('Find and the non-Open filters read the roll-ups and no ferret’s board', async () => {
+    setMode('saver');
+    const studio = daemonConnection({ daemonId: 'bn-find-saver' });
+    const { client, reads } = fakeClient(studio, { a: [rolledItem('A1')] }, { rollup: 'ok' });
+    const inbox = await mountInbox(studio, client, manualTimers().timers);
+
+    await interact(() => inbox().loadResolved());
+    await settle();
+
+    expect(boardReads(reads)).toEqual([]);
+    expect(inbox().cards.map(card => card.item.id)).toEqual(['A1']);
+  });
+
+  test('a held board never hides a newer roll-up: the card is the newer ask and the answer carries its version', async () => {
+    setMode('saver');
+    const studio = daemonConnection({ daemonId: 'bn-newer-rollup' });
+    const { client } = fakeClient(
+      studio,
+      { a: [rolledItem('A1', { askVersion: 2 })] },
+      { rollup: 'ok', board: 'fail' },
+    );
+    // The board this device holds is the ask as it was (v1), and its refresh fails.
+    client.store.applySnapshot(
+      { daemonId: studio.daemonId, sessionId: 'a' },
+      storedBoard('a', [rolledItem('A1', { askVersion: 1 })]),
+    );
+    const inbox = await mountInbox(studio, client, manualTimers().timers);
+
+    const [card] = inbox().cards;
+    expect(card?.item.askVersion).toBe(2);
+    await interact(() => {
+      if (card !== undefined) {
+        inbox().loadBoard?.(card);
+        inbox().deferred.schedule(card, { kind: 'resolve', label: 'Ship' });
+      }
+    });
+    await settle();
+    const [pending] = inbox().deferredState.pending;
+    expect(pending?.action).toMatchObject({ kind: 'resolve', askVersion: 2 });
+  });
+
+  test('keeps a held board’s own item when it is the newer one', async () => {
+    setMode('saver');
+    const studio = daemonConnection({ daemonId: 'bn-newer-board' });
+    const { client } = fakeClient(studio, { a: [rolledItem('A1', { askVersion: 1 })] }, { rollup: 'ok' });
+    client.store.applySnapshot(
+      { daemonId: studio.daemonId, sessionId: 'a' },
+      storedBoard('a', [rolledItem('A1', { askVersion: 3 })]),
+    );
+    const inbox = await mountInbox(studio, client, manualTimers().timers);
+    expect(inbox().cards.map(card => card.item.askVersion)).toEqual([3]);
+  });
+});
+
+describe('the offline copy: round 1', () => {
+  const diskCopy = (id: string) =>
+    offlineCopy().save(id, [
+      { ferretId: 'a', id: 'A1', title: 'Old ask', body: '', options: [], status: 'open', updatedAt: at(0) },
+    ]);
+
+  test('a copy is not drawn beside live rows read from a board while the roll-up is still pending', async () => {
+    const studio = daemonConnection({ daemonId: 'bn-copy-beside-live' });
+    await diskCopy('bn-copy-beside-live');
+    const slow = fakeClient(studio, { a: [rolledItem('A2')] }, { rollup: 'never' });
+    const { timers, fire } = manualTimers();
+    const inbox = await mountInbox(studio, slow.client, timers);
+    await interact(() => fire());
+    await settle();
+    expect(inbox().cards.map(card => card.item.id)).toEqual(['A2']);
+    expect(inbox().offline).toBeUndefined();
+    await offlineCopy().wipe('bn-copy-beside-live');
+  });
+
+  test('stays suppressed after a complete roll-up that is empty', async () => {
+    const studio = daemonConnection({ daemonId: 'bn-copy-empty-rollup' });
+    await diskCopy('bn-copy-empty-rollup');
+    const live = fakeClient(studio, {}, { rollup: 'ok' });
+    const { timers, fire } = manualTimers();
+    const inbox = await mountInbox(studio, live.client, timers);
+    await interact(() => fire());
+    await settle();
+    expect(inbox().offline).toBeUndefined();
+    await offlineCopy().wipe('bn-copy-empty-rollup');
+  });
+
+  test('a 4403 wipe takes the copy the Inbox already decrypted, not only the row', async () => {
+    const studio = daemonConnection({ daemonId: 'bn-copy-refused' });
+    await diskCopy('bn-copy-refused');
+    const down = fakeClient(studio, {}, { rollup: 'fail' });
+    const inbox = await mountInbox(studio, down.client, manualTimers().timers);
+    expect(inbox().offline?.[0]?.items.map(entry => entry.title)).toEqual(['Old ask']);
+
+    await interact(async () => {
+      await app.shell.refused?.('bn-copy-refused');
+    });
+    await settle();
+    expect(inbox().offline).toBeUndefined();
+    expect(await offlineCopy().read('bn-copy-refused')).toBeNull();
+    await offlineCopy().wipe('bn-copy-refused');
+  });
+
+  test('a roll-up that completes right after a 4403 saves nothing, and a read made after it does', async () => {
+    const studio = daemonConnection({ daemonId: 'bn-copy-race' });
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      open = resolve;
+    });
+    const mode: { rollup: RollupMode; gate: Promise<void> } = { rollup: 'gate', gate };
+    const racing = fakeClient(studio, { a: [rolledItem('A1')] }, mode);
+    const inbox = await mountInbox(studio, racing.client, manualTimers().timers);
+
+    await interact(async () => {
+      await app.shell.refused?.('bn-copy-race');
+    });
+    await interact(() => open());
+    await settle();
+    expect(inbox().parked).toBeDefined();
+    expect(await offlineCopy().read('bn-copy-race'), 'the refused machine’s copy is not re-created').toBeNull();
+
+    // The machine is reachable again: one read fails, the next lands, and the copy is kept once more.
+    mode.rollup = 'fail';
+    await interact(() => inbox().loadResolved());
+    await settle();
+    mode.rollup = 'ok';
+    await interact(() => inbox().loadResolved());
+    await settle();
+    expect((await offlineCopy().read('bn-copy-race'))?.items.map(entry => entry.title)).toEqual(['Ask A1']);
+    await offlineCopy().wipe('bn-copy-race');
   });
 });

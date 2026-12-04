@@ -566,27 +566,38 @@ export function useAgendaInboxModel(
       if (!saver) return;
       const key = daemonSessionKey({ daemonId: card.daemonId, sessionId: card.view.config.id });
       const connection = connectionFor(card.daemonId);
-      if (connection === undefined || boards.snapshots.has(key) || tapped.current.has(key)) return;
+      // A board already held (read in the normal mode) is still read once on the tap and marked opened: only an opened
+      // board is kept fresh in the mode, and the held copy may be older than the roll-up.
+      if (connection === undefined || tapped.current.has(key)) return;
       tapped.current.add(key);
-      client.revalidate(connection, daemonSessionScope(connection, card.view.config.id)).catch(() => {
+      client.openBoard(connection, daemonSessionScope(connection, card.view.config.id)).catch(() => {
         tapped.current.delete(key);
       });
     },
-    [saver, boards, client, connectionFor],
+    [saver, client, connectionFor],
   );
   // The last open items this device saw on a machine it cannot read live (`features/offline-copy`).
   const copyMachines = useMemo(
     () => machines.map(machine => ({ daemonId: machine.connection.daemonId, name: machine.name })),
     [machines],
   );
-  const offline = useOfflineCopies(copyMachines, rollup, timers ?? browserDeferredTimers);
+  // A machine with a live row on screen (read from a board) never shows its copy beside it, whatever its roll-up says.
+  const liveKey = [...new Set([...cards, ...withFerret, ...parked].map(card => card.daemonId))].sort().join(',');
+  const liveRows = useMemo(
+    () => new Set<DaemonId>(liveKey === '' ? [] : (liveKey.split(',') as DaemonId[])),
+    [liveKey],
+  );
+  const offline = useOfflineCopies(copyMachines, rollup, timers ?? browserDeferredTimers, liveRows);
   const [resolvedReading, setResolvedReading] = useState(false);
   const resolvedBusy = useRef(false);
   const loadResolved = useCallback((): void => {
     if (resolvedBusy.current) return;
-    const wanted = sessionsToReadForResolved(sources, (daemonId, sessionId) =>
-      boards.snapshots.has(daemonSessionKey({ daemonId, sessionId })),
-    );
+    // In the mode only the roll-ups are read: a ferret's board waits for the tap that opens one of its tasks.
+    const wanted = saver
+      ? []
+      : sessionsToReadForResolved(sources, (daemonId, sessionId) =>
+          boards.snapshots.has(daemonSessionKey({ daemonId, sessionId })),
+        );
     const reads = [
       ...readRollups(),
       ...wanted.flatMap(({ daemonId, sessionId }) => {
@@ -603,7 +614,7 @@ export function useAgendaInboxModel(
       resolvedBusy.current = false;
       setResolvedReading(false);
     });
-  }, [client, connectionFor, sources, boards, readRollups]);
+  }, [client, connectionFor, sources, boards, readRollups, saver]);
 
   return useMemo(
     () => ({
