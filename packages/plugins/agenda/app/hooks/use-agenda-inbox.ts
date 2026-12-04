@@ -12,7 +12,7 @@
  * the board is said to be unavailable on its machine — never "Updating", which is only a first read in flight.
  */
 
-import { type AgendaItem, type AgendaListRecord, MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract';
+import { type AgendaId, type AgendaItem, type AgendaListRecord, MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract';
 import type { SessionView } from '../shell.ts';
 import {
   createContext,
@@ -25,6 +25,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import type { DaemonAgendaClient } from '../lib/agenda-client.ts';
+import { useAgendaOutboxStanding } from '../features/outbox/use-agenda-outbox.ts';
 import {
   type BoardItems,
   agendaSummaryKey,
@@ -36,6 +37,7 @@ import {
   type InboxCard,
   type InboxResolved,
   type InboxUnavailable,
+  inboxCardKey,
   inboxParked,
   inboxResolved,
   inboxUnavailable,
@@ -79,6 +81,8 @@ export interface AgendaInboxMachine {
   readonly connection: DaemonConnection;
   readonly name: string;
   readonly sessions: readonly SessionView[] | null;
+  /** The ferret list could not be read (and never has been): what `sessions` holds is not the whole machine. */
+  readonly listFailed?: boolean;
 }
 
 export interface AgendaInbox {
@@ -148,20 +152,28 @@ interface UnreachableMachine {
   readonly machineName: string;
 }
 
+/** Where one read stands: it landed, it has not answered yet, or its last try failed. */
+type ReadStanding = 'ok' | 'pending' | 'failed';
+
 /**
- * Where each machine's list stands: read to the end and its ferrets named (`ok`), not answered yet (`pending`), or its last
- * read failed (`unreachable`). A machine that failed stays unreachable through its quiet retries until one lands.
+ * Where each machine stands, over EVERY read "Nothing needs you" depends on: the roll-up of its ferrets' boards, the
+ * ferret list that names them, and the machine's own agenda (which the roll-up leaves out). A machine is read to the end
+ * only when all three landed (`ok`); one that has not answered is `pending`; one whose read failed is `unreachable`, and
+ * stays so through its quiet retries until every read lands.
  */
 const inboxReach = (
   machines: readonly AgendaInboxMachine[],
   rollup: { readonly complete: ReadonlySet<DaemonId>; readonly failed: ReadonlySet<DaemonId> },
+  machineAgenda: (daemonId: DaemonId) => ReadStanding,
 ): { readonly pending: boolean; readonly unreachable: readonly UnreachableMachine[] } => {
   const unreachable: UnreachableMachine[] = [];
   let pending = false;
   for (const machine of machines) {
     const id = machine.connection.daemonId;
-    if (rollup.failed.has(id)) unreachable.push({ daemonId: id, machineName: machine.name });
-    else if (!rollup.complete.has(id) || machine.sessions === null) pending = true;
+    const own = machineAgenda(id);
+    if (rollup.failed.has(id) || machine.listFailed === true || own === 'failed')
+      unreachable.push({ daemonId: id, machineName: machine.name });
+    else if (!rollup.complete.has(id) || machine.sessions === null || own === 'pending') pending = true;
   }
   return { pending, unreachable };
 };
@@ -199,6 +211,7 @@ export const useInboxMachines = (
         connection: machine.connection,
         name: machine.name,
         sessions: snapshot.daemons.get(machine.connection.daemonId)?.sessions ?? null,
+        ...(snapshot.daemons.get(machine.connection.daemonId)?.listFailed === true ? { listFailed: true } : {}),
       })),
     [machines, snapshot],
   );
@@ -328,9 +341,21 @@ export function useAgendaInboxModel(
     answeredSuggestions.getSnapshot,
     answeredSuggestions.getSnapshot,
   );
+  // An answer the outbox still holds (queued, or restored after a reload) is out of the deck like one inside its undo window:
+  // the card would otherwise be answerable again under a NEW request id. Orphaned failures says it is queued.
+  const outboxStanding = useAgendaOutboxStanding(client.outbox);
   const hidden = useMemo(
-    () => new Set([...deferredState.pending.map(entry => entry.key), ...deferredState.sending.map(entry => entry.key)]),
-    [deferredState],
+    () =>
+      new Set([
+        ...deferredState.pending.map(entry => entry.key),
+        ...deferredState.sending.map(entry => entry.key),
+        ...outboxStanding.flatMap(entry =>
+          entry.itemId === undefined
+            ? []
+            : [inboxCardKey(entry.daemonId as DaemonId, entry.ferretId, entry.itemId as AgendaId)],
+        ),
+      ]),
+    [deferredState, outboxStanding],
   );
   const derived = useMemo(
     () =>
@@ -439,16 +464,8 @@ export function useAgendaInboxModel(
     [sources, boards],
   );
   const freshParked = useMemo(
-    () =>
-      withRepliedParked(
-        inboxParked(
-          sources,
-          itemsOf,
-          new Set([...deferredState.pending.map(entry => entry.key), ...deferredState.sending.map(entry => entry.key)]),
-        ),
-        repliedState,
-      ),
-    [sources, itemsOf, deferredState, repliedState],
+    () => withRepliedParked(inboxParked(sources, itemsOf, hidden), repliedState),
+    [sources, itemsOf, hidden, repliedState],
   );
   const parked = useStable(freshParked, cardsKey(freshParked));
   // Every machine's roll-up of its conversations' items is read to the end on mount and whenever the owner opens
@@ -462,7 +479,18 @@ export function useAgendaInboxModel(
     void readRollups();
   }, [machineKey, readRollups]);
   // Whether "Nothing needs you" may be said at all: only once every machine's list was read (A1).
-  const reach = useMemo(() => inboxReach(machines, rollup), [machines, rollup]);
+  const machineAgendaStanding = useCallback(
+    (daemonId: DaemonId): ReadStanding => {
+      const key = daemonSessionKey({ daemonId, sessionId: MACHINE_AGENDA_ID });
+      if (boards.snapshots.has(key)) return 'ok';
+      return boards.statuses.get(key) === 'error' ? 'failed' : 'pending';
+    },
+    [boards],
+  );
+  const reach = useMemo(
+    () => inboxReach(machines, rollup, machineAgendaStanding),
+    [machines, rollup, machineAgendaStanding],
+  );
   const unreachable = useStable(
     reach.unreachable,
     reach.unreachable.map(entry => `${entry.daemonId}\u0000${entry.machineName}`).join('\u0001'),
@@ -475,14 +503,17 @@ export function useAgendaInboxModel(
     let failures = 1;
     let handle: unknown;
     const retry = (): void => {
-      void Promise.all(readRollups()).then(() => {
+      const again = latest.current.map(({ connection }) =>
+        client.revalidate(connection, daemonSessionScope(connection, MACHINE_AGENDA_ID)).catch(() => undefined),
+      );
+      void Promise.all([...readRollups(), ...again]).then(() => {
         failures += 1;
         handle = clock.setTimeout(retry, retryDelay(failures));
       });
     };
     handle = clock.setTimeout(retry, retryDelay(failures));
     return () => clock.clearTimeout(handle);
-  }, [unreachableKey, readRollups, timers]);
+  }, [unreachableKey, readRollups, timers, client]);
   const parkedWhole = useMemo(
     () => machines.length > 0 && machines.every(({ connection }) => rollup.complete.has(connection.daemonId)),
     [machines, rollup],

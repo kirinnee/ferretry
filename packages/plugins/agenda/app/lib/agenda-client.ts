@@ -34,6 +34,7 @@ import {
   type AgendaOutboxOptions,
   type AgendaOutboxRequest,
   MemoryAgendaOutboxBackend,
+  SETTLED_ELSEWHERE,
 } from '../features/outbox/agenda-outbox.ts';
 import { browserAgendaOutboxBackend } from '../features/outbox/agenda-outbox-storage.ts';
 import { AgendaRollupStore } from './agenda-rollup.ts';
@@ -662,10 +663,16 @@ export class DaemonAgendaClient {
         void sent.queued.then(() => {
           waited = true;
         });
-        return parseSnapshot(scope, await sent.settled);
+        const answer = await sent.settled;
+        // Another tab sent it: no answer to apply here, so the board is read again like one that waited.
+        if (answer === SETTLED_ELSEWHERE) {
+          waited = true;
+          return undefined;
+        }
+        return parseSnapshot(scope, answer);
       })
       .then(snapshot => {
-        if (this.#current(daemon, generation, key, revision) && !waited) {
+        if (this.#current(daemon, generation, key, revision) && !waited && snapshot !== undefined) {
           this.#advanceBoardRevision(key);
           this.store.applySnapshot(scope, snapshot);
         } else if (waited && this.#currentConnection(daemon, generation)) {

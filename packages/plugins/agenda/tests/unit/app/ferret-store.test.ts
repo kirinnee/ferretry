@@ -113,6 +113,34 @@ describe('AgendaFerretStore', () => {
     ).toEqual(['f1']);
   });
 
+  it('says a list that could not be read is missing, not empty, and asks for it again by itself until it lands', async () => {
+    let failing = true;
+    const { store, clock, reads } = build({
+      list: () => (failing ? json({}, 500) : json([{ id: 'f1' }])),
+      open: () => open(),
+    });
+    store.subscribe(() => undefined);
+    await clock.advance(0);
+    expect(store.getSnapshot().daemons.get(daemon.daemonId)?.listFailed).toBe(true);
+    const first = reads.list;
+
+    // Nothing changes on the machine, yet the list is asked again (the first retry waits 15 s).
+    await clock.advance(14_000);
+    expect(reads.list).toBe(first);
+    await clock.advance(2_000);
+    expect(reads.list).toBe(first + 1);
+    expect(store.getSnapshot().daemons.get(daemon.daemonId)?.listFailed).toBe(true);
+
+    failing = false;
+    await clock.advance(31_000);
+    const landed = store.getSnapshot().daemons.get(daemon.daemonId);
+    expect(landed?.listFailed).toBeUndefined();
+    expect(landed?.sessions?.map(each => each.config.id)).toEqual(['f1']);
+    const after = reads.list;
+    await clock.advance(120_000);
+    expect(reads.list).toBe(after);
+  });
+
   it('stops reading when it is stopped', async () => {
     const { store, clock, reads } = build({ list: () => json([]), open: () => open() });
     await store.refresh();

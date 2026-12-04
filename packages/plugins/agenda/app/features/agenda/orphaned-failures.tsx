@@ -8,7 +8,7 @@ import { X } from 'lucide-react';
 import { useCallback, useState, useSyncExternalStore } from 'react';
 import type { AgendaInbox } from '../../hooks/use-agenda-inbox.ts';
 import { useAgendaOutboxRefusals, useAgendaOutboxStanding } from '../outbox/use-agenda-outbox.ts';
-import { QUEUED_WORDS } from './agenda-delivery.tsx';
+import { QUEUED_WORDS, UNSAVED_WORDS } from './agenda-delivery.tsx';
 import { undeliveredAction } from '../../lib/agenda-answers.ts';
 import { actionSentence } from '../../lib/agenda-inbox.ts';
 import {
@@ -124,7 +124,7 @@ export function OrphanedFailures({
           {waiting.map(entry => (
             <li className="fy-attn-inbox__failure" data-agenda-delivery="queued" key={entry.id} role="status">
               <span className="min-w-0 flex-1">
-                {QUEUED_WORDS}
+                {entry.kept ? QUEUED_WORDS : UNSAVED_WORDS}
                 {entry.itemId === undefined ? '' : `: your answer to ${ASK_REFERENCE_SIGIL}${entry.itemId}`}
               </span>
             </li>

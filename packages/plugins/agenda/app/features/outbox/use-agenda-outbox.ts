@@ -30,6 +30,8 @@ export interface OutboxCardStanding {
   readonly queued: ReadonlySet<AgendaId>;
   /** Items whose answer is being sent this moment: "Sending…". */
   readonly sending: ReadonlySet<AgendaId>;
+  /** Queued items this device could not store: no promise they survive the page. */
+  readonly unsaved: ReadonlySet<AgendaId>;
 }
 
 /** One ferret's items, split by where their answer stands. */
@@ -40,11 +42,13 @@ const outboxCardStanding = (
 ): OutboxCardStanding => {
   const queued = new Set<AgendaId>();
   const sending = new Set<AgendaId>();
+  const unsaved = new Set<AgendaId>();
   for (const entry of standing) {
     if (entry.daemonId !== daemonId || entry.ferretId !== ferretId || entry.itemId === undefined) continue;
     (entry.phase === 'sending' ? sending : queued).add(entry.itemId as AgendaId);
+    if (!entry.kept) unsaved.add(entry.itemId as AgendaId);
   }
-  return { queued, sending };
+  return { queued, sending, unsaved };
 };
 
 /** The standing of one ferret's cards, stable while that ferret's entries hold still. */

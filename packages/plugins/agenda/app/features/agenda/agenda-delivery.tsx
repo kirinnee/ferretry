@@ -36,12 +36,17 @@ export interface AgendaDeliveryState {
   readonly sending: ReadonlySet<AgendaId>;
   /** Items whose answer is kept on this device until the signal is back (the outbox): it goes by itself. */
   readonly queued?: ReadonlySet<AgendaId>;
+  /** Items whose queued answer could NOT be stored on this device: it goes only while this page stays open. */
+  readonly unsaved?: ReadonlySet<AgendaId>;
   /** The ferret's spoken name, for hosts whose card has no origin to name it. */
   readonly ferret?: string;
 }
 
 /** What a card says of an answer the outbox holds back until the signal is back. */
 export const QUEUED_WORDS = 'Queued — sends when the signal is back';
+
+/** What a card says when this device could not store the answer: no promise of a durable queue, and why it matters. */
+export const UNSAVED_WORDS = 'Queued, but not saved on this device — it sends only while this page stays open';
 
 const NOTHING_SENDING: AgendaDeliveryState = { sending: new Set() };
 
@@ -72,7 +77,7 @@ export function AgendaDelivery({ item, ferret, busy = false, onAct }: AgendaDeli
     return (
       <p className="fy-attn-delivery" data-agenda-delivery="queued" role="status">
         <Spinner size={14} wait />
-        {QUEUED_WORDS}
+        {state.unsaved?.has(item.id) === true ? UNSAVED_WORDS : QUEUED_WORDS}
       </p>
     );
   if (state.sending.has(item.id))

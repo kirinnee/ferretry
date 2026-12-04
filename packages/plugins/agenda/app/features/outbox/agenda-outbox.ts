@@ -62,6 +62,36 @@ export class MemoryAgendaOutboxBackend implements AgendaOutboxBackend {
   }
 }
 
+/**
+ * A lock shared by every tab of this browser, by name: `run` holds it for the whole of `task`. The browser's Web Locks
+ * (`navigator.locks`), where it has them; a test hands one over to stand for two tabs.
+ */
+export interface AgendaOutboxLocks {
+  run<T>(name: string, task: () => Promise<T>): Promise<T>;
+}
+
+/** The browser's cross-tab lock, or `null` where there is none (the outbox then only guards its own page). */
+export const browserAgendaOutboxLocks = (
+  source: { readonly locks?: unknown } | undefined = (
+    globalThis as { readonly navigator?: { readonly locks?: unknown } }
+  ).navigator,
+): AgendaOutboxLocks | null => {
+  try {
+    const locks = source?.locks as { request?: unknown } | undefined;
+    if (locks === undefined || typeof locks.request !== 'function') return null;
+    const request = locks.request.bind(locks) as <T>(name: string, task: () => Promise<T>) => Promise<T>;
+    return { run: (name, task) => request(name, task) };
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * What a waiting caller is told when ANOTHER tab sent its answer first (it was in the shared store, and that tab took it):
+ * there is no daemon answer to apply, so the caller reads the board again.
+ */
+export const SETTLED_ELSEWHERE: unique symbol = Symbol('agenda-outbox-settled-elsewhere');
+
 /** How a machine is asked: ONE entry, under its own request id. Resolves with the daemon's raw answer. */
 interface AgendaOutboxSender {
   send(entry: AgendaOutboxEntry): Promise<unknown>;
@@ -75,7 +105,12 @@ type AgendaOutboxPhase = 'queued' | 'sending';
 
 export interface AgendaOutboxStanding extends AgendaOutboxEntry {
   readonly phase: AgendaOutboxPhase;
+  /** False when this device could not store the answer: it goes out only while this page stays open. */
+  readonly kept: boolean;
 }
+
+/** Where an entry stands with storage: being written, written (another tab can see it), or not storable. */
+type Commit = 'saving' | 'saved' | 'memory-only';
 
 /** An answer the daemon refused after it was queued, for a person who may no longer be looking at its card. */
 export interface AgendaOutboxRefusal {
@@ -147,6 +182,11 @@ export interface AgendaOutboxOptions {
   readonly capMs?: number;
   readonly setTimer?: (run: () => void, ms: number) => unknown;
   readonly clearTimer?: (handle: unknown) => void;
+  /**
+   * Taken per daemon + ferret around a drain, so two tabs never send the same row or one ferret's rows out of order. Default:
+   * the browser's Web Locks; `null` (or a browser without them) keeps the single-tab behaviour.
+   */
+  readonly locks?: AgendaOutboxLocks | null;
   /** An answer that reached the daemon with nobody waiting on it (it was queued before a reload): its machine's boards moved. */
   readonly onAcknowledged?: (entry: AgendaOutboxEntry, answer: unknown) => void;
 }
@@ -186,7 +226,12 @@ export class AgendaOutbox {
   readonly #setTimer: (run: () => void, ms: number) => unknown;
   readonly #clearTimer: (handle: unknown) => void;
   readonly #onAcknowledged: ((entry: AgendaOutboxEntry, answer: unknown) => void) | undefined;
+  readonly #locks: AgendaOutboxLocks | null;
   readonly #entries = new Map<string, AgendaOutboxEntry>();
+  /** Whether each entry is stored yet: nothing leaves before its row is durable (or known to be unstorable). */
+  readonly #commits = new Map<string, Commit>();
+  /** Ids this page has finished or wiped: a stale read of the shared store must never bring one back. */
+  readonly #gone = new Set<string>();
   readonly #waiters = new Map<string, Waiter>();
   readonly #listeners = new Set<() => void>();
   /** The drain running for a ferret, so a second ask joins it instead of racing it. */
@@ -213,6 +258,7 @@ export class AgendaOutbox {
     this.#setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
     this.#clearTimer = options.clearTimer ?? (handle => clearTimeout(handle as ReturnType<typeof setTimeout>));
     this.#onAcknowledged = options.onAcknowledged;
+    this.#locks = options.locks === undefined ? browserAgendaOutboxLocks() : options.locks;
   }
 
   /** Reads what a previous page left behind, and tries it at once. */
@@ -225,15 +271,21 @@ export class AgendaOutbox {
     this.#loaded ??= this.#backend.all().then(
       stored => {
         for (const entry of stored) {
-          if (this.#entries.has(entry.id)) continue;
-          this.#entries.set(entry.id, entry);
-          this.#seq = Math.max(this.#seq, entry.seq);
+          this.#adopt(entry);
         }
         this.#publish();
       },
       () => undefined,
     );
     return this.#loaded;
+  }
+
+  /** A row from the store becomes an entry of this page, already stored. */
+  #adopt(entry: AgendaOutboxEntry): void {
+    if (this.#entries.has(entry.id) || this.#gone.has(entry.id)) return;
+    this.#entries.set(entry.id, entry);
+    this.#commits.set(entry.id, 'saved');
+    this.#seq = Math.max(this.#seq, entry.seq);
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -279,11 +331,23 @@ export class AgendaOutbox {
     // A refusal nobody awaits (the caller went away) must not surface as an unhandled rejection.
     settled.catch(() => undefined);
     this.#entries.set(entry.id, entry);
+    this.#commits.set(entry.id, 'saving');
     this.#publish();
+    // NOTHING LEAVES BEFORE ITS ROW IS DURABLE: a send that landed before the put could be lost with the page, and a
+    // delete that ran before the put would leave a finished answer in the store. The drain holds at an entry still saving.
+    let commit: Commit = 'saved';
     try {
       await this.#backend.put(entry);
     } catch {
-      // Not stored (no IndexedDB, private window): it still goes out from this tab, as a send always did.
+      // Not stored (no IndexedDB, private window): it still goes out from this tab, but no card promises it survives.
+      commit = 'memory-only';
+    }
+    if (this.#entries.has(entry.id)) {
+      this.#commits.set(entry.id, commit);
+      this.#publish();
+    } else if (commit === 'saved') {
+      // Wiped (or finished) while the put was open: the row it wrote must not outlive the entry.
+      await this.#backend.delete(entry.id).catch(() => undefined);
     }
     void this.drain(entry.daemonId, entry.ferretId);
     return { id: entry.id, settled, queued: queuedPromise };
@@ -329,15 +393,27 @@ export class AgendaOutbox {
     await this.load();
     const key = ferretKey(daemonId, ferretId);
     this.#cancelTimer(key);
+    // One drain per daemon + ferret across every tab of this browser: whoever holds the lock sends, the others wait.
+    if (this.#locks === null) return this.#drainLocked(daemonId, ferretId);
+    return this.#locks.run(`fy-agenda-outbox:${key}`, () => this.#drainLocked(daemonId, ferretId));
+  }
+
+  /** The drain proper, with this ferret's lock held (or alone in its browser). */
+  async #drainLocked(daemonId: string, ferretId: string): Promise<void> {
+    const key = ferretKey(daemonId, ferretId);
     while (!this.#stopped) {
+      // The store is the truth between tabs: what another tab sent while this one waited is gone, what it queued is ours to order.
+      await this.#reconcile(daemonId, ferretId);
       const next = [...this.#entries.values()]
         .filter(entry => entry.daemonId === daemonId && entry.ferretId === ferretId)
         .sort(order)[0];
       if (next === undefined) return;
+      // The head is still being written: it goes (and what is behind it) once the write lands, which drains again.
+      if (this.#commits.get(next.id) === 'saving') return;
       const sender = this.#resolve(daemonId);
       if (sender === null) {
         // Nothing to dial with: hold, and look again by backoff in case no trigger comes.
-        this.#waiters.get(next.id)?.queued();
+        this.#hold(daemonId, ferretId);
         this.#retryLater(key, daemonId, ferretId);
         return;
       }
@@ -351,7 +427,7 @@ export class AgendaOutbox {
         if (!this.#entries.has(next.id)) return;
         this.#sending.delete(key);
         if (isWaitingFailure(failure)) {
-          this.#waiters.get(next.id)?.queued();
+          this.#hold(daemonId, ferretId);
           this.#retryLater(key, daemonId, ferretId);
           this.#publish();
           return;
@@ -368,6 +444,44 @@ export class AgendaOutbox {
       if (waiter === undefined) this.#onAcknowledged?.(next, answer);
       else waiter.resolve(answer);
     }
+  }
+
+  /**
+   * The head of a ferret's queue cannot leave, so NONE of its answers will for now: every caller waiting on one stops
+   * holding other work (a board read) behind a signal that may take minutes. Send order is kept by the drain, not by them.
+   */
+  #hold(daemonId: string, ferretId: string): void {
+    for (const entry of this.#entries.values())
+      if (entry.daemonId === daemonId && entry.ferretId === ferretId) this.#waiters.get(entry.id)?.queued();
+  }
+
+  /** Brings this page's entries for one ferret into line with the shared store (called with the ferret's lock held). */
+  async #reconcile(daemonId: string, ferretId: string): Promise<void> {
+    let stored: readonly AgendaOutboxEntry[];
+    try {
+      stored = await this.#backend.all();
+    } catch {
+      return;
+    }
+    const mine = (entry: AgendaOutboxEntry): boolean => entry.daemonId === daemonId && entry.ferretId === ferretId;
+    const present = new Set<string>();
+    for (const row of stored) {
+      if (!mine(row)) continue;
+      present.add(row.id);
+      this.#adopt(row);
+    }
+    for (const entry of [...this.#entries.values()]) {
+      if (!mine(entry) || present.has(entry.id) || this.#commits.get(entry.id) !== 'saved') continue;
+      // Stored once, gone now: another tab sent it (or its machine was unpaired there). There is no answer to apply here.
+      this.#entries.delete(entry.id);
+      this.#commits.delete(entry.id);
+      this.#gone.add(entry.id);
+      const waiter = this.#waiters.get(entry.id);
+      this.#waiters.delete(entry.id);
+      if (waiter === undefined) this.#onAcknowledged?.(entry, undefined);
+      else waiter.resolve(SETTLED_ELSEWHERE);
+    }
+    this.#publish();
   }
 
   async #refuse(entry: AgendaOutboxEntry, failure: unknown): Promise<void> {
@@ -396,6 +510,8 @@ export class AgendaOutbox {
   /** The entry is over (answered or refused): out of memory and out of storage. */
   async #finish(entry: AgendaOutboxEntry): Promise<void> {
     this.#entries.delete(entry.id);
+    this.#commits.delete(entry.id);
+    this.#gone.add(entry.id);
     this.#publish();
     try {
       await this.#backend.delete(entry.id);
@@ -437,6 +553,8 @@ export class AgendaOutbox {
     const gone = [...this.#entries.values()].filter(entry => entry.daemonId === daemonId);
     for (const entry of gone) {
       this.#entries.delete(entry.id);
+      this.#commits.delete(entry.id);
+      this.#gone.add(entry.id);
       const waiter = this.#waiters.get(entry.id);
       this.#waiters.delete(entry.id);
       waiter?.queued();
@@ -446,7 +564,11 @@ export class AgendaOutbox {
     for (const key of [...this.#failures.keys()]) if (key.startsWith(`${daemonId}\u0000`)) this.#failures.delete(key);
     this.#refusals = this.#refusals.filter(refusal => refusal.daemonId !== daemonId);
     this.#publish();
-    await Promise.all(gone.map(entry => this.#backend.delete(entry.id).catch(() => undefined)));
+    // The store is shared by every tab: a row another tab wrote for this machine goes too.
+    const stored = await this.#backend.all().catch((): readonly AgendaOutboxEntry[] => []);
+    const ids = new Set([...gone, ...stored.filter(row => row.daemonId === daemonId)].map(entry => entry.id));
+    for (const id of ids) this.#gone.add(id);
+    await Promise.all([...ids].map(id => this.#backend.delete(id).catch(() => undefined)));
   }
 
   /** Stops every timer; nothing is sent again from this outbox. */
@@ -458,9 +580,11 @@ export class AgendaOutbox {
 
   #publish(): void {
     const sending = new Set(this.#sending.values());
-    this.#snapshot = [...this.#entries.values()]
-      .sort(order)
-      .map(entry => ({ ...entry, phase: sending.has(entry.id) ? ('sending' as const) : ('queued' as const) }));
+    this.#snapshot = [...this.#entries.values()].sort(order).map(entry => ({
+      ...entry,
+      phase: sending.has(entry.id) ? ('sending' as const) : ('queued' as const),
+      kept: this.#commits.get(entry.id) !== 'memory-only',
+    }));
     this.#notify();
   }
 

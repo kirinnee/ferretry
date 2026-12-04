@@ -483,10 +483,19 @@ export const useAgenda = ({
     return entry === undefined ? [] : [agendaHeading(entry)];
   });
   const deliveryState = useMemo(
-    () => ({ sending: delivering, queued: outboxStanding.queued, ferret }),
+    () => ({ sending: delivering, queued: outboxStanding.queued, unsaved: outboxStanding.unsaved, ferret }),
     [delivering, outboxStanding, ferret],
   );
-  const busyIds = useMemo(() => new Set([...busy].filter(([, state]) => state === null).map(([id]) => id)), [busy]);
+  // An answer this device still holds (queued, or sent before a reload) keeps its card busy: answering again would mint a new id.
+  const busyIds = useMemo(
+    () =>
+      new Set([
+        ...[...busy].filter(([, state]) => state === null).map(([id]) => id),
+        ...outboxStanding.queued,
+        ...outboxStanding.sending,
+      ]),
+    [busy, outboxStanding],
+  );
 
   const loading = snapshot === null && (status === 'idle' || status === 'loading');
   const unavailable = agendaMode && snapshot === null && status === 'error';

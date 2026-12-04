@@ -7,8 +7,13 @@ import { describe, expect, it } from 'bun:test';
 import { DaemonAgendaClient } from '../../../app/lib/agenda-client.ts';
 import {
   AgendaOutbox,
+  type AgendaOutboxBackend,
+  type AgendaOutboxEntry,
+  type AgendaOutboxLocks,
+  type AgendaOutboxOptions,
   MemoryAgendaOutboxBackend,
   backoffDelay,
+  browserAgendaOutboxLocks,
   isWaitingFailure,
 } from '../../../app/features/outbox/agenda-outbox.ts';
 import { daemonConnection, daemonSessionScope } from '../../../app/shell.ts';
@@ -100,7 +105,12 @@ const settle = async (): Promise<void> => {
   for (let spin = 0; spin < 8; spin += 1) await new Promise(resolve => setTimeout(resolve, 0));
 };
 
-const clientOver = (daemon: ScriptedDaemon, backend = new MemoryAgendaOutboxBackend(), timers = manualTimers()) => {
+const clientOver = (
+  daemon: ScriptedDaemon,
+  backend: AgendaOutboxBackend = new MemoryAgendaOutboxBackend(),
+  timers = manualTimers(),
+  extra: Partial<AgendaOutboxOptions> = {},
+) => {
   let sequence = 0;
   const mint = (): string => {
     sequence += 1;
@@ -112,6 +122,7 @@ const clientOver = (daemon: ScriptedDaemon, backend = new MemoryAgendaOutboxBack
     setTimer: timers.setTimer,
     clearTimer: timers.clearTimer,
     mintId: mint,
+    ...extra,
   });
   return { client, timers, backend };
 };
@@ -379,5 +390,201 @@ describe('backoff', () => {
     expect(delays.slice(0, 3)).toEqual([1_000, 2_000, 4_000]);
     await outbox.drainDaemon('d');
     expect(delays[3]).toBe(1_000);
+  });
+});
+
+/** One lock per name across every "tab" that shares it: what the browser's Web Locks give two tabs of one origin. */
+const sharedLocks = (): AgendaOutboxLocks => {
+  const tails = new Map<string, Promise<unknown>>();
+  return {
+    run: (name, task) => {
+      const run = (tails.get(name) ?? Promise.resolve()).then(task, task);
+      tails.set(
+        name,
+        run.catch(() => undefined),
+      );
+      return run;
+    },
+  };
+};
+
+/** A store whose `put` waits to be released, or fails: what a slow or refusing IndexedDB does. */
+class ControlledBackend implements AgendaOutboxBackend {
+  readonly inner = new MemoryAgendaOutboxBackend();
+  hold = false;
+  failPut = false;
+  readonly #released: (() => void)[] = [];
+  all(): Promise<readonly AgendaOutboxEntry[]> {
+    return this.inner.all();
+  }
+  async put(entry: AgendaOutboxEntry): Promise<void> {
+    if (this.hold) await new Promise<void>(resolve => this.#released.push(resolve));
+    if (this.failPut) throw new Error('QuotaExceededError');
+    await this.inner.put(entry);
+  }
+  delete(id: string): Promise<void> {
+    return this.inner.delete(id);
+  }
+  release(): void {
+    for (const resolve of this.#released.splice(0)) resolve();
+  }
+}
+
+describe('the answer outbox, round 1 (PR 2769 review)', () => {
+  it('sends nothing until the answer is stored: a drain while the write is open posts no request', async () => {
+    const daemon = new ScriptedDaemon();
+    const backend = new ControlledBackend();
+    backend.hold = true;
+    const { client } = clientOver(daemon, backend);
+
+    const answering = client.dismiss(daemonA, scopeA, 'A1');
+    await settle();
+    await client.outbox.drainDaemon('daemon-a');
+    await client.outbox.drainAll();
+    expect(daemon.attempted).toEqual([]);
+    expect(await backend.all()).toEqual([]);
+
+    backend.hold = false;
+    backend.release();
+    await answering;
+    expect(daemon.attempted).toEqual(['req-1']);
+    expect(await backend.all()).toEqual([]);
+  });
+
+  it('keeps a finished answer out of the store when it was wiped while its write was open', async () => {
+    const daemon = new ScriptedDaemon();
+    const backend = new ControlledBackend();
+    backend.hold = true;
+    const { client } = clientOver(daemon, backend);
+    const answering = client.dismiss(daemonA, scopeA, 'A1').catch(() => undefined);
+    await settle();
+
+    await client.outbox.wipe('daemon-a');
+    backend.hold = false;
+    backend.release();
+    await answering;
+    await settle();
+    expect(await backend.all()).toEqual([]);
+    expect(daemon.attempted).toEqual([]);
+  });
+
+  it('says so when this device cannot store the answer, and still sends it while the page is open', async () => {
+    const daemon = new ScriptedDaemon();
+    daemon.mode = 'down';
+    const backend = new ControlledBackend();
+    backend.failPut = true;
+    const { client } = clientOver(daemon, backend);
+
+    const answering = client.dismiss(daemonA, scopeA, 'A1');
+    await settle();
+    expect(client.outbox.snapshot().map(entry => [entry.phase, entry.kept])).toEqual([['queued', false]]);
+
+    daemon.mode = 'up';
+    await client.outbox.drainDaemon('daemon-a');
+    await answering;
+    expect(daemon.applied).toBe(1);
+  });
+
+  it('marks a stored answer as kept', async () => {
+    const daemon = new ScriptedDaemon();
+    daemon.mode = 'down';
+    const { client } = clientOver(daemon);
+    void client.dismiss(daemonA, scopeA, 'A1').catch(() => undefined);
+    await settle();
+    expect(client.outbox.snapshot().map(entry => entry.kept)).toEqual([true]);
+  });
+
+  it('sends a row once and in order when two tabs share one store', async () => {
+    const backend = new MemoryAgendaOutboxBackend();
+    const daemon = new ScriptedDaemon();
+    daemon.mode = 'down';
+    const locks = sharedLocks();
+    const tabA = clientOver(daemon, backend, manualTimers(), { locks });
+    void tabA.client.dismiss(daemonA, scopeA, 'A1').catch(() => undefined);
+    void tabA.client.resolve(daemonA, scopeA, 'A2').catch(() => undefined);
+    await settle();
+    // A second tab opens over the same store and reads the same two rows.
+    const tabB = clientOver(daemon, backend, manualTimers(), { locks });
+    await tabB.client.outbox.load();
+
+    daemon.mode = 'up';
+    await Promise.all([tabA.client.outbox.drainDaemon('daemon-a'), tabB.client.outbox.drainDaemon('daemon-a')]);
+    await settle();
+    expect(daemon.arrived).toEqual(['req-1', 'req-2']);
+    expect(daemon.applied).toBe(2);
+    expect(await backend.all()).toEqual([]);
+    expect(tabB.client.outbox.snapshot()).toEqual([]);
+  });
+
+  it('hands the caller of an answer another tab sent a fresh read, not a hang', async () => {
+    const backend = new MemoryAgendaOutboxBackend();
+    const daemon = new ScriptedDaemon();
+    daemon.mode = 'down';
+    const locks = sharedLocks();
+    const tabB = clientOver(daemon, backend, manualTimers(), { locks });
+    const answering = tabB.client.dismiss(daemonA, scopeA, 'A1');
+    await settle();
+    expect(await state(answering)).toBe('pending');
+    // Another tab started afterwards finds the row and takes it as its own.
+    const tabA = clientOver(daemon, backend, manualTimers(), { locks });
+    await tabA.client.outbox.load();
+
+    daemon.mode = 'up';
+    await tabA.client.outbox.drainDaemon('daemon-a');
+    await tabB.client.outbox.drainDaemon('daemon-a');
+    await answering;
+    expect(daemon.arrived).toEqual(['req-1']);
+    expect(daemon.applied).toBe(1);
+  });
+
+  it('lets a read go ahead behind two answers held by an offline head, and keeps their order', async () => {
+    const daemon = new ScriptedDaemon();
+    daemon.mode = 'down';
+    const reads: string[] = [];
+    const base = daemon.fetcher;
+    const counting = new DaemonAgendaClient(
+      undefined,
+      callFromFetch(async (url, init) => {
+        if (init.method !== 'POST') reads.push(url);
+        return await base(url, init);
+      }),
+      undefined,
+      { backend: new MemoryAgendaOutboxBackend(), random: () => 0.5, ...manualTimers(), locks: null },
+    );
+
+    const first = counting.dismiss(daemonA, scopeA, 'A1');
+    const second = counting.resolve(daemonA, scopeA, 'A2');
+    await settle();
+    // The signal is not back, yet the read is not held hostage by the second answer queued behind the first.
+    expect(await state(counting.revalidate(daemonA, scopeA))).toBe('resolved');
+    expect(reads).toHaveLength(1);
+
+    daemon.mode = 'up';
+    await counting.outbox.drainDaemon('daemon-a');
+    await Promise.all([first, second]);
+    // The head went first, then the answer behind it: two ids, each applied once, the held one first.
+    expect(daemon.arrived).toHaveLength(2);
+    expect(daemon.arrived[0]).toBe(daemon.attempted[0]);
+    expect(daemon.applied).toBe(2);
+  });
+});
+
+describe('the cross-tab lock', () => {
+  it('is the browser’s Web Lock by name, and none where the browser has none', async () => {
+    expect(browserAgendaOutboxLocks({})).toBeNull();
+    expect(browserAgendaOutboxLocks(undefined)).toBeNull();
+    expect(
+      browserAgendaOutboxLocks({
+        get locks(): never {
+          throw new Error('blocked');
+        },
+      }),
+    ).toBeNull();
+    const asked: string[] = [];
+    const locks = browserAgendaOutboxLocks({
+      locks: { request: async (name: string, task: () => Promise<unknown>) => (asked.push(name), await task()) },
+    });
+    expect(await locks?.run('fy-agenda-outbox:x', async () => 'done')).toBe('done');
+    expect(asked).toEqual(['fy-agenda-outbox:x']);
   });
 });
