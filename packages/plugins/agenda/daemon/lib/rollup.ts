@@ -1,4 +1,4 @@
-import type { AskItem, AsksApi } from '@ferretry/core-asks/contract';
+import { listedItem, type AskItem, type AsksApi } from '@ferretry/core-asks/contract';
 import {
   AGENDA_OPEN_DEFAULT_LIMIT,
   DAEMON_AGENDA_ID,
@@ -35,7 +35,8 @@ export class AgendaRollup {
       last = id;
       const asks = byFerret.get(id) ?? [];
       if (asks.length === 0) continue;
-      sessions.push({ sessionId: id, items: asks });
+      // The roll-up is a compressed read: an input card carries the list's fixed words, not its target's.
+      sessions.push({ sessionId: id, items: asks.map(listedItem) });
       carried += asks.length;
     }
     return { sessions };
