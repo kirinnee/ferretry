@@ -2119,11 +2119,17 @@ The rules, each of which is a reason it can be trusted:
   the day someone adds a route and forgets it, so the default is off and the set that is on is the
   short, audited one: `GET /v1/ferrets` (the fleet list: names, states, context counters and the
   hashes of launch-instruction sections, which authorise nothing), `GET /v1/board` (the board list:
-  work-item titles, states and the people's own work text) and `GET /v1/board/ids` (the task ids alone). Every other route — passkeys, secrets, the
+  work-item titles, states and the people's own work text), `GET /v1/board/ids` (the task ids alone) and the three agenda
+  reads — `GET /v1/ferrets/:ferretId/agenda` (a ferret's board), `GET /v1/agenda/open` (every ferret's open asks, paged) and
+  `GET /v1/machine/agenda` (the daemon's own notices): ask words a ferret, the daemon or the owner wrote, and each ask's
+  status. An `input` ask's subject and reason in these three are one fixed sentence, because the ask's own words name
+  the secret a paste replaces and how long it is; the full words stay on the one-item read, which is never compressed,
+  and the input form. Opaque ids, the owner's own answer and reply words and the digest of a held configuration change
+  are in these bodies and are accepted, each with its reason, in [security.md](security.md#what-this-does-not-protect). Every other route — passkeys, secrets, the
   security settings, pairing codes and devices, fleet credentials and MCP authorisation, the tunnel,
   push subscriptions, the browser sign-in window and state, file, diff and attachment bytes, session
   transcripts, messages, logs and any input request — answers plain, and so does any route added
-  later. The route flag is `compress: true`; `tests/unit/runtime/mounts/surface.test.ts` pins the exact
+  later. The route flag is `compress: true`; `scripts/gen/tests/compress-optin.test.ts` pins the exact
   set, so enlarging it is a visible change that has to say what its body can hold. Every credential this
   daemon mints is also the answer to a `POST`, which is never compressed whatever the route says. A
   terminal or event stream is never compressed either: see below.

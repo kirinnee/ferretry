@@ -8,6 +8,7 @@ export default manifestFragment({
       minimum: 'operator',
       caller: 'person',
       noStore: true,
+      compress: true,
       audit: { skip: 'a read of the daemon agenda' },
       guard: { none: 'daemon notices are authored text; no pane, page or vault text' },
     }),
