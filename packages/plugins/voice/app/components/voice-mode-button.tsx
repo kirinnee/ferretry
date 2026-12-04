@@ -7,17 +7,19 @@
  *
  * THE PHONE'S OWN ENGINE is only ever the fallback: a machine that cannot be reached on press starts voice mode on the
  * phone with a banner that says so, and so does the person's choice to keep audio on this phone (Settings › Voice › Voice
- * mode), which is the one case the machine is not asked at all.
+ * mode), which is the one case the machine is not asked at all. A slow link (high performance mode, read from Connections)
+ * is the second: the machine is not asked and its voice stream (~34 kB/s each way) is never opened.
  *
  * The sound output is made HERE, before anything is awaited: a browser (iOS above all) lets sound start only inside a tap,
  * and the panel that plays the machine's reply voice starts later. It is handed to the panel through the store.
  */
+import { linkModePort } from '@ferretry/plugin-connections/contract';
 import { AudioLines } from 'lucide-react';
 import { useState } from 'react';
 import { readVoiceEngine } from '../features/settings/voice-engine-api.ts';
 import { createReplyPlayer } from '../lib/stream/reply-player.ts';
 import type { ReplyPlayer } from '../lib/stream/voice-stream.ts';
-import { keptOnPhoneBanner, unreachableBanner } from '../lib/voice-mode/phone-loop.ts';
+import { keptOnPhoneBanner, slowLinkBanner, unreachableBanner } from '../lib/voice-mode/phone-loop.ts';
 import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
 import { apiClientOver, Button, type VoicePluginClient } from '../shell-voice.ts';
 
@@ -51,8 +53,9 @@ export function VoiceModeButton({
   const [checking, setChecking] = useState(false);
   const press = async (): Promise<void> => {
     if (state.active || checking) return;
-    if (keepOnPhone) {
-      store.start(ferretId, '', keptOnPhoneBanner);
+    // Read now, not from a render: the mode may have turned on since the last one.
+    if (keepOnPhone || linkModePort().linkMode() === 'saver') {
+      store.start(ferretId, '', keepOnPhone ? keptOnPhoneBanner : slowLinkBanner);
       return;
     }
     setChecking(true);

@@ -265,6 +265,24 @@ describe('Voice mode panel', () => {
         }
       });
 
+      it(`a slow link starts voice mode on the phone with its banner, and the machine is never asked (${viewport.name}, ${theme})`, async () => {
+        const { context, tab } = await open('slow');
+        try {
+          await tab.locator('[data-voice-mode-start]').click();
+          await tab.locator('[data-voice-mode="on"][data-engine="phone"]').waitFor({ state: 'visible' });
+          expect(await tab.locator('[data-voice-mode-banner]').innerText()).toContain(
+            "Slow connection: using this phone's speech",
+          );
+          const fake = await fakeOf(tab);
+          expect(fake.starts).toEqual([]);
+          expect(fake.reads).toBe(0);
+          expect(await overflow(tab)).toBeLessThanOrEqual(0);
+          await shot(tab, 'phone-slow-link');
+        } finally {
+          await context.close();
+        }
+      });
+
       it(`a refusal is said in the machine's own sentence and the composer returns (${viewport.name}, ${theme})`, async () => {
         const { context, tab } = await open('refused');
         try {

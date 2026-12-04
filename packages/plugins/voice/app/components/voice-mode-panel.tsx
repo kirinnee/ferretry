@@ -40,6 +40,7 @@ import './voice-mode.css';
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
 import type { ReplyState, StreamSnapshot, StreamState } from '../../contract/index.ts';
+import { useLinkMode } from '../hooks/use-link-mode.ts';
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { browserMic } from '../lib/stream/mic-source.ts';
 import { createReplyPlayer } from '../lib/stream/reply-player.ts';
@@ -53,7 +54,7 @@ import { createBargeInDetector } from '../lib/voice-mode/barge-in.ts';
 import { createLiveLines } from '../lib/voice-mode/live-lines.ts';
 import { createMachineSpeaker } from '../lib/voice-mode/machine-speaker.ts';
 import { shareStream } from '../lib/voice-mode/shared-stream.ts';
-import { lostBanner, shouldFallBack } from '../lib/voice-mode/phone-loop.ts';
+import { lostBanner, shouldFallBack, slowLinkBanner } from '../lib/voice-mode/phone-loop.ts';
 import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
 import { Button, type VoicePluginClient } from '../shell-voice.ts';
 
@@ -227,11 +228,21 @@ function VoiceModeSession({
   useEffect(() => () => player?.close(), [player]);
   const replyState = useRef<ReplyState | undefined>(undefined);
 
+  // A slow link (high performance mode) mid-call: the machine's stream is not worth its rate, so the loop moves to this phone
+  // the way a lost machine does. Leaving this panel stops the stream with the normal close (1000), and nothing is routed
+  // round a person who has no phone engine to go to (`canFallBack`).
+  const leaveForPhone = useLinkMode() === 'saver' && canFallBack;
+  useEffect(() => {
+    if (leaveForPhone) store.fallBack(ferretId, slowLinkBanner);
+  }, [leaveForPhone, store, ferretId]);
+
   useEffect(() => {
     if (client.socket === undefined) {
       store.end(ferretId, 'This browser cannot open a voice stream to the machine.');
       return undefined;
     }
+    // Already leaving for the phone (the mode turned on before this stream began): never open it.
+    if (leaveForPhone) return undefined;
     let disposed = false;
     let turnNumber = 0;
     const detector = createBargeInDetector();
@@ -335,7 +346,7 @@ function VoiceModeSession({
       setMachineVoice(false);
       opened.stop();
     };
-  }, [canFallBack, client, createMic, ferretId, machine, player, reader, session, store]);
+  }, [canFallBack, client, createMic, ferretId, leaveForPhone, machine, player, reader, session, store]);
 
   // A new reading starts a clean slate for the "stopped" note.
   useEffect(() => {

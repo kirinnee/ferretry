@@ -47,6 +47,9 @@ export const unreachableBanner = (machine: string): string =>
 /** The banner when the person chose to keep audio on this phone. */
 export const keptOnPhoneBanner = 'You chose to keep audio on this phone, so voice mode runs on its own speech.';
 
+/** The banner when this device is on a slow link (high performance mode): the machine's stream is never opened. */
+export const slowLinkBanner = "Slow connection: using this phone's speech";
+
 /**
  * Hears the end of an utterance in a stream of microphone levels. Feed it each reading with its time; it answers `true`
  * once, at the first reading where speech was heard and {@link PAUSE_MS} of quiet has followed, then starts over. Quiet
