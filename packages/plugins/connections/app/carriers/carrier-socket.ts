@@ -27,6 +27,7 @@ import {
   type CarrierWalkSocket,
   HEARTBEAT_GRACE_SECONDS,
   HEARTBEAT_REQUEST,
+  HEARTBEAT_RESPONSE,
   RELAY_CLOSE_CODES,
 } from '@ferretry/app';
 import type { RelayCarrierSocket } from '../adapters/browser-relay-dial.ts';
@@ -87,6 +88,11 @@ export interface WalkObserver {
   lost?(method: ConnectionMethod): void;
   /** An accepted session's carrier ended under this browser (not a close this side made). */
   dropped?(method: ConnectionMethod, end: CarrierSessionEnd): void;
+  /**
+   * The round trip of one answered ping, in ms: this side sent `fy-ping` and the matching `fy-pong` came back. A ping that
+   * is never answered reports nothing here — that is a drop (`dropped`), not a long round trip.
+   */
+  rtt?(method: ConnectionMethod, ms: number): void;
 }
 
 export interface CarrierSocketDependencies {
@@ -218,6 +224,8 @@ class WalkingSocket implements ScopedSocket {
   #lastHeardAt: number;
   #pongDeadline: { readonly within: number; readonly cancel: () => void } | undefined;
   #forgiven = false;
+  /** When the oldest ping still waiting for its pong was sent; `undefined` while none waits. */
+  #pingSentAt: number | undefined;
   #stopKeepalive: (() => void) | undefined;
   /**
    * The close code of the accepted carrier that ended under this browser, until the shell says whether a request was
@@ -411,6 +419,7 @@ class WalkingSocket implements ScopedSocket {
       };
       socket.onText = text => {
         if (!inbound()) return;
+        if (text === HEARTBEAT_RESPONSE) this.#ponged();
         this.#alive();
         this.events.onText(text);
       };
@@ -538,6 +547,7 @@ class WalkingSocket implements ScopedSocket {
 
   #ping(withinMs: number): void {
     this.#socket?.sendText(HEARTBEAT_REQUEST);
+    this.#pingSentAt ??= this.deps.now();
     this.#armDeadline(withinMs);
   }
 
@@ -557,6 +567,17 @@ class WalkingSocket implements ScopedSocket {
       this.#carrierEnded(RELAY_CLOSE_CODES.heartbeatTimeout, reason, { close: 'no heartbeat' });
     });
     this.#pongDeadline = { within: withinMs, cancel };
+  }
+
+  /**
+   * A `fy-pong` arrived: the round trip of the ping it answers. Only a pong counts — other traffic proves life but not a
+   * round trip — and a ping that went late because the page was frozen (`#forgiven`) measured the page, not the link.
+   */
+  #ponged(): void {
+    const sentAt = this.#pingSentAt;
+    this.#pingSentAt = undefined;
+    if (sentAt === undefined || this.#forgiven || this.#phase !== 'accepted') return;
+    this.walk.observer.rtt?.(this.#method, Math.max(0, this.deps.now() - sentAt));
   }
 
   #alive(): void {

@@ -11,6 +11,7 @@ import type { DaemonList, PairedDaemon } from '@ferretry/app';
 import { createElement, useSyncExternalStore } from 'react';
 import type { CarrierPreferenceStore } from '../../lib/carrier-preference.ts';
 import { settingOf } from '../../lib/carrier-preference.ts';
+import { LinkModeToggle, type LinkModeToggleSource } from '../link-quality/link-mode-toggle.tsx';
 import { CarrierDropsCard, type CarrierDropsSource } from './carrier-drops-card.tsx';
 import { CarrierPreferenceSelector } from './carrier-preference-selector.tsx';
 
@@ -19,6 +20,8 @@ export interface DeviceConnectionPorts {
   readonly preferences: CarrierPreferenceStore;
   /** The sessions this browser lost; absent where nothing records them, which draws no card. */
   readonly drops?: CarrierDropsSource;
+  /** This device's slow-connection switch; absent where nothing measures the link, which draws no switch. */
+  readonly linkMode?: LinkModeToggleSource;
   /** Whether this build can dial WebRTC at all. */
   readonly webrtc: boolean;
 }
@@ -29,7 +32,7 @@ const machineName = (daemon: PairedDaemon): string => daemon.machine;
 const publishesTunnel = (daemon: PairedDaemon): boolean =>
   daemon.carriers.some(carrier => (carrier as { kind?: unknown } | null)?.kind === 'tunnel');
 
-export function DeviceConnectionPanel({ daemons, preferences, drops, webrtc }: DeviceConnectionPorts) {
+export function DeviceConnectionPanel({ daemons, preferences, drops, linkMode, webrtc }: DeviceConnectionPorts) {
   const list = useSyncExternalStore(daemons.subscribe, daemons.snapshot, daemons.snapshot);
   const chosen = useSyncExternalStore(
     listener => preferences.subscribe(() => listener()),
@@ -56,6 +59,7 @@ export function DeviceConnectionPanel({ daemons, preferences, drops, webrtc }: D
           availability: { webrtc, tunnelPublished: publishesTunnel(daemon) },
         }),
       )}
+      {linkMode === undefined ? null : <LinkModeToggle source={linkMode} />}
       {drops === undefined
         ? null
         : list.daemons.map(daemon => (

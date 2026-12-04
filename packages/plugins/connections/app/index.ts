@@ -9,7 +9,7 @@ import {
 } from '@ferretry/app';
 import { implementApp, type AppContext } from '@ferretry/kernel/manifest';
 import { createElement, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import type { PublishedCarriers } from '../contract/index.ts';
+import { type PublishedCarriers, publishLinkMode } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { memberCarriers } from './carriers/member-carriers.ts';
 import { CarrierRouter } from './carriers/router.ts';
@@ -18,6 +18,8 @@ import { ActiveCarrierCard } from './features/carrier/active-carrier-card.tsx';
 import { CarrierInUse } from './features/carrier/carrier-in-use.tsx';
 import { DeviceConnectionPanel } from './features/carrier/device-connection-panel.tsx';
 import { CarrierDropLog, browserCarrierDropEnvironment } from './lib/carrier-drops.ts';
+import { browserLinkModeStore } from './features/link-quality/browser-link-mode.ts';
+import { linkBannerView } from './features/link-quality/link-banner.tsx';
 import { carrierEscapeView } from './features/carrier/carrier-escape.tsx';
 import { pairAgainView, relayOnly } from './features/carrier/pair-again-offer.tsx';
 import { relayFallbackView } from './features/carrier/relay-fallback-notice.tsx';
@@ -127,9 +129,13 @@ export function buildConnect(
   );
   // Every held session this browser lost, kept across reloads: what the Connection panel's drops card lists.
   const drops = new CarrierDropLog(browserCarrierDropEnvironment(ports.now));
+  // The device's link mode: the round trip of every answered ping and the drops above, under the person's own switch.
+  const linkMode = browserLinkModeStore(ports.now, drops);
+  publishLinkMode(linkMode);
   const router = new CarrierRouter({
     health,
     drops,
+    rtt: linkMode.rtt,
     openSocket: ports.openSocket,
     after: ports.after,
     now: ports.now,
@@ -177,6 +183,7 @@ export function buildConnect(
   return {
     router,
     drops,
+    linkMode,
     preferences,
     discovery,
     pairing,
@@ -406,6 +413,7 @@ function DeviceConnection() {
         daemons: connect.daemons,
         preferences: connect.preferences,
         drops: connect.drops,
+        linkMode: connect.linkMode,
         webrtc: connect.webrtc !== undefined,
       });
 }
@@ -421,6 +429,10 @@ export default provideToShell(implementApp(manifest, { build: ctx => buildConnec
     ),
     // A machine whose plugin list cannot be read gets one stop page and none of this plugin's panels, so the same
     // "Pair again" offer for a long relay-only outage is also a device view (it stands down while the card is drawn).
+    // One quiet line while the link mode is on, with a link to its switch (Settings › This device).
+    'link-banner': linkBannerView(() =>
+      connect === undefined ? undefined : { mode: connect.linkMode, daemons: connect.daemons },
+    ),
     'pair-again': pairAgainView(() =>
       connect === undefined ? undefined : { health: connect.health, now: connect.now, daemons: connect.daemons },
     ),
