@@ -512,7 +512,7 @@ export class CarrierRouter {
       const entry = this.#entry(daemon);
       return walkingDial(
         this.deps,
-        () => this.#steps(daemon, plan, entry),
+        failures => this.#steps(daemon, plan, entry, failures),
         this.#observer(daemon, plan, true, entry),
         this.#scope(daemon.daemon, entry),
       )(events);
@@ -673,7 +673,12 @@ export class CarrierRouter {
    * direct leg that missed its 4 s is dialled once more with the full {@link DIRECT_ACCEPT_CAP_MS}, because the 4 s was a
    * guess and nothing else can carry the session. A relay that follows is never kept waiting for it.
    */
-  async *#steps(daemon: PairedDaemon, plan: WalkPlan, entry: CarrierEntry): AsyncGenerator<WalkStep> {
+  async *#steps(
+    daemon: PairedDaemon,
+    plan: WalkPlan,
+    entry: CarrierEntry,
+    failures: readonly LegFailure[],
+  ): AsyncGenerator<WalkStep> {
     const unmeasured = this.deps.machineRtt !== undefined && this.deps.machineRtt.last(daemon.daemon) === undefined;
     const direct: WalkLeg[] = [];
     let relayed = false;
@@ -684,7 +689,13 @@ export class CarrierRouter {
       else if (step.leg.method.kind === 'direct') direct.push(step.leg);
     }
     if (!unmeasured || relayed) return;
-    for (const leg of direct) yield { kind: 'leg', leg: { ...leg, deadlineMs: DIRECT_ACCEPT_CAP_MS } };
+    // Only a leg that ran out its own deadline was a guess: a refusal (4429, 4403) is the daemon's answer, and asking
+    // again with a fresh budget would multiply the dials the refusal already bounded.
+    const timedOut = (leg: WalkLeg): boolean =>
+      failures.some(
+        failure => failure.code === RELAY_CLOSE_CODES.heartbeatTimeout && sameCarrier(failure.method, leg.method),
+      );
+    for (const leg of direct.filter(timedOut)) yield { kind: 'leg', leg: { ...leg, deadlineMs: DIRECT_ACCEPT_CAP_MS } };
   }
 
   /** The walk: the remembered winner first, then the preference's order (today's `#candidates`). */

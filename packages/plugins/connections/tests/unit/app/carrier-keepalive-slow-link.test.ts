@@ -24,6 +24,8 @@ class Link implements RelayCarrierSocket {
   pings = 0;
   closedAt: number | undefined;
   closedWith: number | undefined;
+  /** When the last pong arrived: a reliable, ordered stream delivers a later pong no earlier than an earlier one. */
+  #lastArrival = 0;
   constructor(
     private readonly clock: OrderedClock,
     private readonly pongDelays: (ping: number) => number | undefined,
@@ -32,7 +34,10 @@ class Link implements RelayCarrierSocket {
   sendText(text: string): void {
     if (text !== 'fy-ping') return;
     const delay = this.pongDelays(this.pings++);
-    if (delay !== undefined) this.clock.after(delay, () => this.closedAt === undefined && this.onText?.('fy-pong'));
+    if (delay === undefined) return;
+    const arrival = Math.max(this.clock.at + delay, this.#lastArrival);
+    this.#lastArrival = arrival;
+    this.clock.after(arrival - this.clock.at, () => this.closedAt === undefined && this.onText?.('fy-pong'));
   }
   close(code: number): void {
     this.closedAt ??= this.clock.at;
@@ -40,7 +45,7 @@ class Link implements RelayCarrierSocket {
   }
 }
 
-async function session(pongDelays: (ping: number) => number | undefined, knownRtt?: number) {
+async function session(pongDelays: (ping: number) => number | undefined, knownRtt?: number | (() => number)) {
   const clock = new OrderedClock();
   const link = new Link(clock, pongDelays);
   const closes: number[] = [];
@@ -49,7 +54,7 @@ async function session(pongDelays: (ping: number) => number | undefined, knownRt
     failed: () => undefined,
     committed: () => undefined,
     exhausted: () => ({ code: 4400, reason: 'exhausted' }),
-    ...(knownRtt === undefined ? {} : { knownRtt: () => knownRtt }),
+    ...(knownRtt === undefined ? {} : { knownRtt: typeof knownRtt === 'number' ? () => knownRtt : knownRtt }),
   };
   const events: CarrierSocketEvents = {
     onText: () => undefined,
@@ -111,6 +116,21 @@ describe('the keepalive on a slow link', () => {
     clock.runTo(300_000);
     expect(link.closedAt).toBe(KEEPALIVE_INTERVAL_MS + KEEPALIVE_DEADLINE_CAP_MS);
     expect(KEEPALIVE_DEADLINE_CAP_MS).toBe(20_000);
+  });
+
+  test('a later, longer deadline never pushes back a close already due: a silent socket closes at its first due time', async () => {
+    // The machine is known at 60 s, so the first ping (t = 5 s) waits the 20 s cap: due at 25 s. Another lane then
+    // records 4.25 s before the ping at t = 10 s, whose own wait is 19 s (due 29 s): it must not replace the one armed.
+    let known = 60_000;
+    const { clock, link } = await session(
+      () => undefined,
+      () => known,
+    );
+    clock.runTo(7_000);
+    known = 4_250;
+    clock.runTo(300_000);
+    expect(link.closedAt).toBe(KEEPALIVE_INTERVAL_MS + KEEPALIVE_DEADLINE_CAP_MS);
+    expect(link.closedWith).toBe(4408);
   });
 
   test('a session measured at huge round trips is still closed within the cap once the socket goes quiet', async () => {

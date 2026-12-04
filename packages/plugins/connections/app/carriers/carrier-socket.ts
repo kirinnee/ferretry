@@ -169,7 +169,7 @@ class Walk {
   readonly #busyRetries = new Map<WalkLeg, number>();
 
   constructor(
-    private readonly steps: () => AsyncIterable<WalkStep>,
+    private readonly steps: (failures: readonly LegFailure[]) => AsyncIterable<WalkStep>,
     readonly observer: WalkObserver,
     readonly scope: WalkScope,
     private readonly deps: CarrierSocketDependencies,
@@ -192,7 +192,7 @@ class Walk {
       await new Promise<void>(resolve => this.deps.after(again.waitMs, resolve));
       return this.#finished ? undefined : { kind: 'leg', leg: again.leg };
     }
-    this.#iterator ??= this.steps()[Symbol.asyncIterator]();
+    this.#iterator ??= this.steps(this.failures)[Symbol.asyncIterator]();
     const result = await this.#iterator.next();
     if (result.done === true) {
       this.#finished = true;
@@ -217,7 +217,7 @@ class Walk {
  */
 export function walkingDial(
   deps: CarrierSocketDependencies,
-  steps: () => AsyncIterable<WalkStep>,
+  steps: (failures: readonly LegFailure[]) => AsyncIterable<WalkStep>,
   observer: WalkObserver,
   scope: WalkScope = UNSCOPED,
 ): CarrierDial {
@@ -254,7 +254,8 @@ class WalkingSocket implements ScopedSocket {
   #unsent: LegFailure | undefined;
   #servingSince: number | undefined;
   #lastHeardAt: number;
-  #pongDeadline: { readonly within: number; readonly cancel: () => void } | undefined;
+  /** The silence that closes this socket: when it falls due (absolute), and how to cancel it. */
+  #pongDeadline: { readonly due: number; readonly cancel: () => void } | undefined;
   #forgiven = false;
   /**
    * When each ping still waiting for its pong was sent, oldest first. Every carrier answers a ping with ONE pong, in
@@ -630,10 +631,12 @@ class WalkingSocket implements ScopedSocket {
   }
 
   #armDeadline(withinMs: number): void {
-    // A shorter wait replaces a longer one; a longer one never relaxes a shorter one already armed.
-    if (this.#pongDeadline !== undefined && this.#pongDeadline.within <= withinMs) return;
-    this.#pongDeadline?.cancel();
+    // A deadline that falls due EARLIER replaces one armed; a later one never relaxes it. The comparison is of absolute
+    // times: a longer wait begun later (a fresh ping after the link's median moved) must not push a due close back.
     const armedAt = this.deps.now();
+    const due = armedAt + withinMs;
+    if (this.#pongDeadline !== undefined && this.#pongDeadline.due <= due) return;
+    this.#pongDeadline?.cancel();
     const cancel = once(this.deps, withinMs, () => {
       this.#pongDeadline = undefined;
       if (!this.#forgiven && this.deps.now() - armedAt - withinMs > HEARTBEAT_LATE_TOLERANCE_MS) {
@@ -644,7 +647,7 @@ class WalkingSocket implements ScopedSocket {
       const reason = `the carrier showed no sign of life for ${String(withinMs / 1_000)} s after a heartbeat`;
       this.#carrierEnded(RELAY_CLOSE_CODES.heartbeatTimeout, reason, { close: 'no heartbeat' });
     });
-    this.#pongDeadline = { within: withinMs, cancel };
+    this.#pongDeadline = { due, cancel };
   }
 
   /**

@@ -556,12 +556,13 @@ rendezvous's eviction rule is unchanged.
 
 **A slow link is not a dead one.** Five seconds of silence is long on a good link and short on a phone at a
 2-second round trip, where one lost segment costs several round trips of retransmit. The browser therefore
-measures the round trip of every ping it sends (ping to pong, one measurement) and waits
+measures the round trip of every matched pong on an accepted session (ping to pong, one measurement) and waits
 **max(5 s, 4 × the median of its last five round trips + 2 s)**, never more than **20 s**; before it has
 measured one, it assumes the last round trip it saw to that machine, and with none it waits 5 s. A dead socket
 is therefore still found within one interval plus 20 s, whatever the samples say. Its first dial to a direct
 address likewise waits for the session to be accepted for **max(4 s, 5 × that machine's last round trip)**,
-never more than **15 s**; with no history and no relay to fall back on it tries a second time at 15 s. A
+never more than **15 s**; with no history and no relay to fall back on, a dial that ran out its own deadline is tried a second time at 15 s (a refusal
+is never asked again). A
 rendezvous or listener that answers a new session `4429` (the pre-credential bound of §14) is dialled again on
 the same carrier, after a jittered wait of about 0.5, 1, 2 and 4 seconds, up to four times, before the
 refusal is final. None of this changes the wire: it is how long this endpoint chooses to wait.
