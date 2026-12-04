@@ -113,7 +113,8 @@ export default definePlugin({
     ...generated,
     routes: [
       route('GET /v1/ferrets/:ferretId/agenda/:id', read),
-      route('GET /v1/ferrets/:ferretId/agenda', read),
+      // BREACH-audited (docs/relay-protocol.md §14): ask words and status only, never a secret, token, digest or pane text.
+      route('GET /v1/ferrets/:ferretId/agenda', { ...read, compress: true }),
       // No capability: the board is gated by who acts (docs/grants.md). But an answer that confirms a held
       // configuration change asks that file's grant, so the boundary hands the handler the caller's standing.
       route('POST /v1/ferrets/:ferretId/agenda', { ...read, consultsGrants: true }),

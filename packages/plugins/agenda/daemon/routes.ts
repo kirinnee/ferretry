@@ -3,6 +3,7 @@ import {
   askBuzzKind,
   type AskId,
   type AsksApi,
+  listedBoard,
   MISSING_REQUEST_ID,
   REQUEST_ID_HEADER,
   REQUEST_ID_REUSED,
@@ -194,7 +195,7 @@ export function agendaRoutes(parts: AgendaRouteParts) {
 
     'GET /v1/machine/agenda': (async call => {
       ownerOnly(call, OWNER_ONLY);
-      return jsonResponse(DaemonAgendaSchema.parse(await parts.machine.list().catch(machineFailure)));
+      return jsonResponse(DaemonAgendaSchema.parse(listedBoard(await parts.machine.list().catch(machineFailure))));
     }) satisfies RouteHandler,
 
     'GET /v1/machine/agenda/:id': (async call => {

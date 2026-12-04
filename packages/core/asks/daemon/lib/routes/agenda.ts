@@ -14,7 +14,7 @@ import {
   isMachineAgendaId,
   readsAgendaHeaders,
 } from '../protocol/agenda.ts';
-import { agendaListSnapshot } from '../protocol/agenda-list.ts';
+import { agendaListSnapshot, listedBoard } from '../protocol/agenda-list.ts';
 import { type ApiActor, ferretOf, isHumanAdminActor, parseActor } from '@ferretry/core-gate/contract';
 import { createHash } from 'node:crypto';
 import {
@@ -264,7 +264,8 @@ async function list(
       ? jsonResponse(
           servedAgendaListSnapshot(
             context,
-            await readableSnapshot(agenda, reach, context, withHeld(result.value, held)),
+            // A list is the compressed read: an input card's words about its target stay on the one-item read.
+            listedBoard(await readableSnapshot(agenda, reach, context, withHeld(result.value, held))),
           ),
         )
       : refusal(result.error);
