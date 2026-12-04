@@ -1,0 +1,116 @@
+2026-12-03T23:02:50.957Z world up: 10 big board items; results go to /tmp/claude-1000/bn-rig-f7976/before
+2026-12-03T23:02:53.725Z == profile clean: 0 ms RTT, 0 kbps, 0% loss (5-min load 9.8)
+2026-12-03T23:02:54.862Z [clean] openCurrent run 1: 930 ms
+2026-12-03T23:02:55.951Z [clean] openCurrent run 2: 911 ms
+2026-12-03T23:02:57.237Z [clean] openCurrent run 3: 1041 ms
+2026-12-03T23:02:58.454Z [clean] openCurrent run 4: 1039 ms
+2026-12-03T23:02:59.733Z [clean] openCurrent run 5: 1042 ms
+2026-12-03T23:03:00.871Z [clean] openDue run 1: 948 ms
+2026-12-03T23:03:02.145Z [clean] openDue run 2: 1100 ms
+2026-12-03T23:03:03.267Z [clean] openDue run 3: 949 ms
+2026-12-03T23:03:04.386Z [clean] openDue run 4: 937 ms
+2026-12-03T23:03:05.603Z [clean] openDue run 5: 1029 ms
+2026-12-03T23:03:05.603Z [clean] open took 12 s
+2026-12-03T23:03:21.507Z [clean] offline run 1: shell true, readable false
+2026-12-03T23:03:37.305Z [clean] offline run 2: shell true, readable false
+2026-12-03T23:03:53.166Z [clean] offline run 3: shell true, readable false
+2026-12-03T23:04:08.965Z [clean] offline run 4: shell true, readable false
+2026-12-03T23:04:24.756Z [clean] offline run 5: shell true, readable false
+2026-12-03T23:04:24.759Z [clean] offline took 79 s
+2026-12-03T23:05:56.535Z [clean] answerBefore run 1: failed answer lost (applied 0×), not settled in 60 s; card marker none; question gone from the list; screen said "Not sent — Answered ^A1: Yes: The connection to this machine was lost before it answered."
+2026-12-03T23:05:56.535Z [clean] answerBefore run 1: applied 0, settled never
+2026-12-03T23:07:28.257Z [clean] answerBefore run 2: failed answer lost (applied 0×), not settled in 60 s; card marker none; question gone from the list; screen said "Not sent — Answered ^A2: Yes: The connection to this machine was lost before it answered."
+2026-12-03T23:07:28.257Z [clean] answerBefore run 2: applied 0, settled never
+2026-12-03T23:08:59.887Z [clean] answerBefore run 3: failed answer lost (applied 0×), not settled in 60 s; card marker none; question gone from the list; screen said "Not sent — Answered ^A3: Yes: The connection to this machine was lost before it answered."
+2026-12-03T23:08:59.887Z [clean] answerBefore run 3: applied 0, settled never
+2026-12-03T23:10:31.545Z [clean] answerBefore run 4: failed answer lost (applied 0×), not settled in 60 s; card marker none; question gone from the list; screen said "Not sent — Answered ^A4: Yes: The connection to this machine was lost before it answered."
+2026-12-03T23:10:31.545Z [clean] answerBefore run 4: applied 0, settled never
+2026-12-03T23:12:03.099Z [clean] answerBefore run 5: failed answer lost (applied 0×), not settled in 60 s; card marker none; question gone from the list; screen said "Not sent — Answered ^A5: Yes: The connection to this machine was lost before it answered."
+2026-12-03T23:12:03.099Z [clean] answerBefore run 5: applied 0, settled never
+2026-12-03T23:12:03.181Z [clean] answerBefore took 458 s
+2026-12-03T23:13:09.908Z [clean] answerAfter run 1: applied 1, settled never
+2026-12-03T23:14:16.678Z [clean] answerAfter run 2: applied 1, settled never
+2026-12-03T23:15:23.603Z [clean] answerAfter run 3: applied 1, settled never
+2026-12-03T23:16:30.386Z [clean] answerAfter run 4: applied 1, settled never
+2026-12-03T23:17:37.182Z [clean] answerAfter run 5: applied 1, settled never
+2026-12-03T23:17:37.257Z [clean] answerAfter took 334 s
+2026-12-03T23:20:08.296Z [clean] reconnect run 1: [[1006,23354],[1006,23268]]
+2026-12-03T23:22:39.372Z [clean] reconnect run 2: [[1006,23008],[1006,22929]]
+2026-12-03T23:25:10.428Z [clean] reconnect run 3: [[1006,24167],[1006,24071]]
+2026-12-03T23:27:41.459Z [clean] reconnect run 4: [[1006,23091],[1006,22997]]
+2026-12-03T23:30:12.607Z [clean] reconnect run 5: [[1006,25038],[1006,24956]]
+2026-12-03T23:35:13.571Z [clean] quiet 300 s: 0 drops
+2026-12-03T23:35:13.577Z [clean] reconnect took 1056 s
+2026-12-03T23:35:33.655Z [clean] voice took 20 s
+2026-12-03T23:35:33.754Z ss -tnp (this process and Chromium): 15 TCP sockets owned, 1 with a non-loopback peer: ESTAB      0      0      172.27.76.90:51308 142.251.167.188:5228  users:(("chrome",pid=1676360,fd=43))
+2026-12-03T23:35:33.754Z == profile A: 800 ms RTT, 256 kbps, 3% loss (5-min load 4.8)
+2026-12-03T23:37:03.903Z [A] openCurrent run 1: failed no readable agenda in 90 s (timed out; page said: "Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y")
+2026-12-03T23:38:34.110Z [A] openCurrent run 2: failed no readable agenda in 90 s (timed out; page said: "Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y")
+2026-12-03T23:40:04.286Z [A] openCurrent run 3: failed no readable agenda in 90 s (timed out; page said: "Agenda Open All Reading what your ferrets asked…")
+2026-12-03T23:41:34.458Z [A] openCurrent run 4: failed no readable agenda in 90 s (timed out; page said: "Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y")
+2026-12-03T23:43:04.640Z [A] openCurrent run 5: failed no readable agenda in 90 s (timed out; page said: "Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y")
+2026-12-03T23:44:34.817Z [A] openDue run 1: failed no readable agenda in 90 s (timed out; page said: "Agenda Open All Reading what your ferrets asked…")
+2026-12-03T23:46:05.001Z [A] openDue run 2: failed no readable agenda in 90 s (timed out; page said: "Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y")
+2026-12-03T23:47:35.185Z [A] openDue run 3: failed no readable agenda in 90 s (timed out; page said: "Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y")
+2026-12-03T23:49:05.382Z [A] openDue run 4: failed no readable agenda in 90 s (timed out; page said: "Agenda Open All Reading what your ferrets asked…")
+2026-12-03T23:50:35.562Z [A] openDue run 5: failed no readable agenda in 90 s (timed out; page said: "Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y")
+2026-12-03T23:50:35.562Z [A] open took 902 s
+2026-12-03T23:50:51.344Z [A] offline run 1: shell true, readable false
+2026-12-03T23:51:08.206Z [A] offline run 2: shell true, readable false
+2026-12-03T23:51:25.109Z [A] offline run 3: shell true, readable false
+2026-12-03T23:51:41.994Z [A] offline run 4: shell true, readable false
+2026-12-03T23:51:58.881Z [A] offline run 5: shell true, readable false
+2026-12-03T23:51:58.884Z [A] offline took 83 s
+2026-12-03T23:53:29.020Z [A] answerBefore run 1: failed no readable agenda in 90 s (timed out; page said: "Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y")
+2026-12-03T23:56:27.070Z [A] answerBefore run 2: failed answer lost (applied 0×), not settled in 60 s; card marker none; question still open in the list; screen said ""
+2026-12-03T23:56:27.070Z [A] answerBefore run 2: applied 0, settled never
+2026-12-03T23:57:57.271Z [A] answerBefore run 3: failed no readable agenda in 90 s (timed out; page said: "Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y")
+2026-12-04T00:00:42.620Z [A] answerBefore run 4: failed answer lost (applied 0×), not settled in 60 s; card marker none; question still open in the list; screen said ""
+2026-12-04T00:00:42.620Z [A] answerBefore run 4: applied 0, settled never
+2026-12-04T00:02:12.829Z [A] answerBefore run 5: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:02:12.901Z [A] answerBefore took 614 s
+2026-12-04T00:03:43.042Z [A] answerAfter run 1: failed no readable agenda in 90 s (timed out; page said: "Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y")
+2026-12-04T00:05:13.250Z [A] answerAfter run 2: failed no readable agenda in 90 s (timed out; page said: "Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y")
+2026-12-04T00:06:43.445Z [A] answerAfter run 3: failed no readable agenda in 90 s (timed out; page said: "Agenda Open All Nothing needs you When a ferret on any of your machines asks for you, it lands here.")
+2026-12-04T00:08:13.665Z [A] answerAfter run 4: failed no readable agenda in 90 s (timed out; page said: "Agenda Open All Notifications are off for ip-172-27-76-90 on every device — turn them on Turn on Nothing needs you When a ferret on any of y")
+2026-12-04T00:09:43.867Z [A] answerAfter run 5: failed no readable agenda in 90 s (timed out; page said: "Agenda Open All Nothing needs you When a ferret on any of your machines asks for you, it lands here.")
+2026-12-04T00:09:43.939Z [A] answerAfter took 451 s
+2026-12-04T00:23:44.340Z [A] quiet 300 s: 0 drops
+2026-12-04T00:23:44.346Z [A] reconnect took 840 s
+2026-12-04T00:24:04.428Z [A] voice took 20 s
+2026-12-04T00:24:04.528Z ss -tnp (this process and Chromium): 14 TCP sockets owned, 1 with a non-loopback peer: ESTAB      0      0      172.27.76.90:51308 142.251.167.188:5228  users:(("chrome",pid=1676360,fd=43))
+2026-12-04T00:24:04.529Z == profile B: 2000 ms RTT, 64 kbps, 10% loss (5-min load 6.2)
+2026-12-04T00:25:34.686Z [B] openCurrent run 1: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:27:04.958Z [B] openCurrent run 2: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:28:35.129Z [B] openCurrent run 3: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:30:05.305Z [B] openCurrent run 4: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:31:35.494Z [B] openCurrent run 5: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:33:05.711Z [B] openDue run 1: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:34:35.895Z [B] openDue run 2: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:36:06.071Z [B] openDue run 3: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:37:36.256Z [B] openDue run 4: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:39:06.431Z [B] openDue run 5: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:39:06.431Z [B] open took 902 s
+2026-12-04T00:39:22.206Z [B] offline run 1: shell true, readable false
+2026-12-04T00:39:45.022Z [B] offline run 2: shell true, readable false
+2026-12-04T00:40:03.757Z [B] offline run 3: shell true, readable false
+2026-12-04T00:40:22.509Z [B] offline run 4: shell true, readable false
+2026-12-04T00:40:45.221Z [B] offline run 5: shell true, readable false
+2026-12-04T00:40:45.225Z [B] offline took 99 s
+2026-12-04T00:42:15.373Z [B] answerBefore run 1: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:43:45.583Z [B] answerBefore run 2: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:45:15.804Z [B] answerBefore run 3: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:46:46.020Z [B] answerBefore run 4: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:48:16.215Z [B] answerBefore run 5: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:48:16.273Z [B] answerBefore took 451 s
+2026-12-04T00:49:46.399Z [B] answerAfter run 1: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:51:16.637Z [B] answerAfter run 2: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:52:46.861Z [B] answerAfter run 3: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:54:17.069Z [B] answerAfter run 4: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:55:47.277Z [B] answerAfter run 5: failed no readable agenda in 90 s (timed out; page said: "Can't read what ip-172-27-76-90 offers right now The app keeps trying on its own. Check that ip-172-27-76-90 is running and reachable, or re")
+2026-12-04T00:55:47.354Z [B] answerAfter took 451 s
+2026-12-04T01:09:47.749Z [B] quiet 300 s: 0 drops
+2026-12-04T01:09:47.754Z [B] reconnect took 840 s
+2026-12-04T01:10:07.833Z [B] voice took 20 s
+2026-12-04T01:10:07.932Z ss -tnp (this process and Chromium): 8 TCP sockets owned, 1 with a non-loopback peer: ESTAB      0      0      172.27.76.90:51308 142.251.167.188:5228  users:(("chrome",pid=1676360,fd=43))
+2026-12-04T01:10:07.933Z done
