@@ -11,6 +11,7 @@ import {
   TerminalPart,
   TierListPart,
 } from 'durian-hypermedia/react/strict';
+import { heavyOnTap } from '../features/tap-to-load/tap-to-load.tsx';
 import { GuardedAnimation } from './animation-part.tsx';
 import { HypermediaHeading } from './demoted-heading.tsx';
 import { FY_RENDER_COMPONENT_BLOCK, FY_RENDER_SLOTS } from './fy-render-host.tsx';
@@ -54,7 +55,7 @@ import { HypermediaMermaid } from './mermaid-slot.tsx';
 type PartName = Exclude<Block['type'], 'markdown' | 'toc' | 'error' | 'host'>;
 
 export const HYPERMEDIA_PARTS: Required<Pick<Components, PartName>> = {
-  terminal: withLlmText(TerminalPart),
+  terminal: withLlmText(heavyOnTap('terminal output', TerminalPart)),
   filetree: withLlmText(FileTreePart),
   editor: withLlmText(EditorPart),
   tierlist: withLlmText(TierListPart),

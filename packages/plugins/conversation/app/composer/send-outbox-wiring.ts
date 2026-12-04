@@ -109,7 +109,7 @@ export interface DaemonOutboxOptions {
   readonly environment?: OutboxWatchEnvironment;
   readonly mintId?: () => string;
   readonly now?: () => number;
-  readonly retryAfterMs?: number;
+  readonly random?: () => number;
   readonly setTimer?: (run: () => void, ms: number) => unknown;
   readonly clearTimer?: (handle: unknown) => void;
 }
@@ -136,7 +136,7 @@ export const createDaemonOutbox = (options: DaemonOutboxOptions): DaemonOutbox =
     mintId: options.mintId ?? (() => crypto.randomUUID()),
     resolve: async daemonId => (daemonId === options.daemonId ? (senders.at(-1) ?? null) : null),
     ...(options.now === undefined ? {} : { now: options.now }),
-    ...(options.retryAfterMs === undefined ? {} : { retryAfterMs: options.retryAfterMs }),
+    ...(options.random === undefined ? {} : { random: options.random }),
     ...(options.setTimer === undefined ? {} : { setTimer: options.setTimer }),
     ...(options.clearTimer === undefined ? {} : { clearTimer: options.clearTimer }),
   });
@@ -171,6 +171,27 @@ export const documentOutbox = (daemonId: string): DaemonOutbox => {
     documentOutboxes.set(daemonId, existing);
   }
   return existing;
+};
+
+/**
+ * The person's own unpair of a machine: its outbox is emptied in this tab and on this device (a later pairing that mints
+ * the same daemon id must not send, or read, what was typed for the old one). Rows a previous page left are swept too.
+ */
+export const forgetOutbox = async (daemonId: string): Promise<void> => {
+  const held = documentOutboxes.get(daemonId);
+  documentOutboxes.delete(daemonId);
+  if (held !== undefined) {
+    await held.outbox.wipe();
+    held.stop();
+  }
+  const backend = browserOutboxBackend();
+  if (backend === null) return;
+  try {
+    const rows = (await backend.all()).filter(entry => entry.daemonId === daemonId);
+    await Promise.all(rows.map(row => backend.delete(row.id).catch(() => undefined)));
+  } catch {
+    // storage that cannot be read holds nothing this page can send
+  }
 };
 
 const SendOutboxContext = createContext<SendOutbox | null>(null);

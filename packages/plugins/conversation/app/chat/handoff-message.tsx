@@ -23,6 +23,7 @@ import type { StoredTranscriptAttachment } from '../composer/attachments.ts';
 import type { DaemonConnection } from '../composer/seam.ts';
 import { RowBodySlot } from './row-slots.tsx';
 import { TranscriptAttachmentGallery } from '../composer/attachment-gallery.tsx';
+import { TapToLoad } from '../features/tap-to-load/tap-to-load.tsx';
 import { Markdown } from '@ferretry/app';
 
 /** The one line that says why a message travelled as a file. */
@@ -210,7 +211,9 @@ export function HandoffBody({
     <>
       {handoff.message.trim() === '' ? null : <HandoffText text={handoff.message} />}
       {stored.length === 0 ? null : (
-        <TranscriptAttachmentGallery className="fy-handoff-files" daemon={source.daemon} images={stored} />
+        <TapToLoad what="attachment">
+          <TranscriptAttachmentGallery className="fy-handoff-files" daemon={source.daemon} images={stored} />
+        </TapToLoad>
       )}
       {named.length === 0 ? null : (
         <ul className="fy-handoff-chips">
