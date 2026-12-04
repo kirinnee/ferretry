@@ -1090,6 +1090,32 @@ describe('the high performance mode: background refreshes read only the boards a
       should(calls).equal(0);
     }));
 
+  it('keeps a board open until every view that holds it has let go (a second release changes nothing)', () =>
+    withMode(async () => {
+      let calls = 0;
+      const client = new FetchAgendaClient(undefined, async input => {
+        calls += 1;
+        return response(snapshot(decodeURIComponent(/ferrets\/([^/]+)\/agenda/u.exec(String(input))?.[1] ?? '')));
+      });
+      mode.current = 'saver';
+      const first = client.retain(scopeFor('shared'));
+      const second = client.retain(scopeFor('shared'));
+      await client.revalidate(daemonA, scopeFor('shared'));
+      for (let index = 0; index < RECENT_OPENED_BOARDS; index += 1)
+        await client.openBoard(daemonA, scopeFor(`later-${index}`));
+      first();
+      first();
+      calls = 0;
+      client.noteEvent(daemonA, { ferret: 'shared' });
+      await tick();
+      should(calls).equal(1);
+      second();
+      calls = 0;
+      client.noteEvent(daemonA, { ferret: 'shared' });
+      await tick();
+      should(calls).equal(0);
+    }));
+
   it('forgets which boards were open when the machine is cleared', () =>
     withMode(async () => {
       let calls = 0;

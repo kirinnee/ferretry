@@ -126,6 +126,23 @@ describe('the agenda offline copy: the store', () => {
     expect(store.size()).toBe(0);
   });
 
+  test('says whether it wrote: not when a wipe lands while the row is being put, nor when the store fails', async () => {
+    const store = new MemoryCopyStore();
+    const copy = new OfflineCopy({ store });
+    const put = store.put.bind(store);
+    store.put = async row => {
+      await put(row);
+      await copy.wipe('studio');
+    };
+    expect(await copy.save('studio', [copied('A1')])).toBe(false);
+    expect(store.size()).toBe(0);
+
+    store.put = async () => {
+      throw new Error('disk full');
+    };
+    expect(await copy.save('studio', [copied('A1')])).toBe(false);
+  });
+
   test('a wipe that lands while a save is sealing leaves nothing behind', async () => {
     const store = new MemoryCopyStore();
     const copy = new OfflineCopy({ store });
