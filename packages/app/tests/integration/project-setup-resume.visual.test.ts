@@ -12,7 +12,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import type { BrowserContext, Page } from 'playwright-core';
-import { sceneServer, sharedChromium } from '../support/browser/index.ts';
+import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(180_000);
 
@@ -24,7 +24,7 @@ let server: ReturnType<typeof Bun.spawn> | undefined;
 let origin = '';
 
 beforeAll(async () => {
-  server = Bun.spawn([process.execPath, sceneServer, '--entry', scene], { stderr: 'inherit', stdout: 'pipe' });
+  server = Bun.spawn(sceneServerCommand(scene), { stderr: 'inherit', stdout: 'pipe' });
   const reader = (server.stdout as ReadableStream<Uint8Array>).getReader();
   const first = await Promise.race([
     reader.read(),

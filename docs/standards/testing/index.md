@@ -742,7 +742,12 @@ by name against the host `PATH`. Three rules now hold, and each has a mechanism 
   `FY_TEST_STALL_SECONDS` (default 300), a test is wedged or the finished run is not exiting. A test
   whose main thread is stuck in a synchronous call cannot fire its own timeout, because the timer runs
   on that thread. The watchdog prints the last line, the live processes and each thread with what it
-  waits in (a `Worker` is a thread), then kills the tree and exits 124.
+  waits in (a `Worker` is a thread), then kills the tree and exits 124. A file that keeps printing but
+  runs past `FY_TEST_FILE_SECONDS` (default 1800 s, from its `<path>.test.ts:` header) is ended the
+  same way and named (`FILE TIMEOUT`).
+- **The real-app scene server runs `--smol`.** Spawn it with `sceneServerCommand(scene)`
+  (`packages/app/tests/support/browser/index.ts`); `serve-scene.ts` refuses to start without the flag.
+  It cuts the server's peak from 3.4 GB to 1.9 GB, and six integration shards share one 16 GB runner.
 - **No `Bun.gc(true)` in the test process, and no measured threads either.** `Bun.gc(true)` is
   synchronous. On 2026-10-29 it wedged the daemon integration group twice, in two different files.
   Each time it ran just after earlier files had terminated real `Worker`s, and `terminate()` returns

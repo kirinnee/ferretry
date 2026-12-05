@@ -848,8 +848,13 @@ hung inside a test and held its runner for two hours, three runs in a row, befor
 The ceiling is the last net. The unit and integration tiers stop sooner on their own:
 `scripts/test/stall-watch.ts` kills a `bun test` run that has printed nothing for
 `FY_TEST_STALL_SECONDS` (default 300, over twice the per-test budget), and first prints the last line,
-the live processes and every thread, with stacks when `gdb` is on the PATH. See
+the live processes and every thread, with stacks when `gdb` is on the PATH. It also ends a run whose ONE
+file has run for `FY_TEST_FILE_SECONDS` (default 1800) and names that file (`FILE TIMEOUT`). See
 [Testing](../testing/index.md).
+
+The integration job also writes `coverage/ci/int/memory.log` (a sample every 15 s: available memory, the cgroup's OOM
+kills, the biggest commands), and the nightly verdict reports its low point. Run 47508378700 is why: Chromium renderers
+crashed and the whole step was SIGKILLed at 33 min, all six shards at once, so no shard could say why.
 
 ## One run per commit
 

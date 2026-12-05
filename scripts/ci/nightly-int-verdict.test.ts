@@ -196,6 +196,26 @@ test('a failing test is counted once: the summary bun prints after the last file
   expect(readFileSync(join(t.parts, 'shard-1.files.tsv'), 'utf8')).toContain('x.test.ts\tfailed');
 });
 
+test('a killed job reports the memory low point and the last sample from integration.sh memory log', () => {
+  const t = setup();
+  writeFileSync(join(t.parts, 'shard-1.log'), group('a/tests/integration/x', '(pass) one').slice(0, 2).join('\n'));
+  writeFileSync(join(t.parts, 'shard-2.log'), '');
+  writeFileSync(
+    join(t.parts, 'memory.log'),
+    [
+      '10:15:58\tavail_mb=12000\toom_kill=0\ttop=bun:2000MB',
+      '10:40:13\tavail_mb=310\toom_kill=3\ttop=bun:7000MB,chrome:5000MB',
+      '10:48:28\tavail_mb=1020\toom_kill=4\ttop=bun:6000MB',
+    ].join('\n'),
+  );
+  const result = t.run(['verdict', t.parts, 'failure']);
+  expect(result.status).toBe(1);
+  const report = readFileSync(join(t.parts, 'report.md'), 'utf8');
+  expect(report).toContain('## Memory');
+  expect(report).toContain('lowest available: `10:40:13\tavail_mb=310\toom_kill=3');
+  expect(report).toContain('last sample: `10:48:28\tavail_mb=1020');
+});
+
 const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
 const gateWith = (
   t: ReturnType<typeof setup>,

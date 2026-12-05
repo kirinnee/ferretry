@@ -32,7 +32,7 @@ import {
   edgeRings,
   NEXT_SPINNER_LOG,
   type NextSpinnerRun,
-  sceneServer,
+  sceneServerCommand,
   sharedChromium,
   walkFocusRings,
 } from '../support/browser/index.ts';
@@ -58,7 +58,7 @@ let server: ReturnType<typeof Bun.spawn> | undefined;
 let origin = '';
 
 beforeAll(async () => {
-  server = Bun.spawn([process.execPath, sceneServer, '--entry', scene], { stderr: 'inherit', stdout: 'pipe' });
+  server = Bun.spawn(sceneServerCommand(scene), { stderr: 'inherit', stdout: 'pipe' });
   const reader = (server.stdout as ReadableStream<Uint8Array>).getReader();
   const first = await Promise.race([
     reader.read(),

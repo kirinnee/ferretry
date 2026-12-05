@@ -5,7 +5,11 @@
  * runner (the same reason `build-scene.ts` is one); it prints ONE JSON line, `{"origin":"http://127.0.0.1:<port>"}`, when it
  * listens, and serves until it is killed.
  *
- *   bun serve-scene.ts --entry <absolute path of the scene's module>
+ *   bun --smol serve-scene.ts --entry <absolute path of the scene's module>
+ *
+ * `--smol` IS REQUIRED, and this refuses to start without it. Measured 2026-12-05 loading three app pages: 3.4 GB peak RSS
+ * without it, 1.9 GB with it, at the same speed (15.4 s vs 14.7 s). The full integration run puts six shards on one 16 GB
+ * runner; run 47508378700 had Chromium renderers crash and then the whole job SIGKILLed (exit 137) at 33 min.
  *
  * Any path under `/d/`, `/settings`, `/pair` or `/onboarding`, and `/`, answers a page that loads the app's stylesheets and the entry, as the
  * app's own `app/index.html` does for those routes. The app's `vite.config.ts` is the config (its Tailwind, its text-scale
@@ -16,6 +20,9 @@
  */
 import { resolve } from 'node:path';
 import { createServer } from 'vite';
+
+if (!process.execArgv.includes('--smol'))
+  throw new Error('❌ start the scene server as `bun --smol serve-scene.ts` (see the header: it is a memory budget)');
 
 const entryAt = Bun.argv.indexOf('--entry');
 const entry = entryAt === -1 ? undefined : Bun.argv[entryAt + 1];

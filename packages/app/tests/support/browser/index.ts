@@ -12,8 +12,19 @@ export { type WaitForOptions, waitFor } from './wait-for.ts';
 /** The scene builder a visual test spawns as a child (`build-scene.ts` says why it is a child, never in-process). */
 export const sceneBuilder: string = new URL('./build-scene.ts', import.meta.url).pathname;
 
-/** The real-app scene server a visual test spawns as a child (`serve-scene.ts` says why it is a child and what it serves). */
-export const sceneServer: string = new URL('./serve-scene.ts', import.meta.url).pathname;
+const sceneServer: string = new URL('./serve-scene.ts', import.meta.url).pathname;
+
+/**
+ * The command that starts the real-app scene server for `entry` as a child (`serve-scene.ts` says why it is a child, what it
+ * serves and why `--smol` is a memory budget it refuses to start without): `Bun.spawn(sceneServerCommand(scene), …)`.
+ */
+export const sceneServerCommand = (entry: string): string[] => [
+  process.execPath,
+  '--smol',
+  sceneServer,
+  '--entry',
+  entry,
+];
 
 export { ALL_PALETTE_IDS, COLOUR_TOOLS, type ColourTools, type TextContrastReport, textContrast } from './colour.ts';
 
