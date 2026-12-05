@@ -9,12 +9,15 @@ name: Migration v4 to v5
 #
 # The converter is a tool beside the product (scripts/validate/migration-isolated.sh): this is the ONE workflow that
 # may name it, and it is deleted with it once every machine is on v5.
+# THE RELEASE GUARD. A path filter on a push is how this job went unrun for six days while 5.0 moved on, so the filter
+# applies to `rebuild/**` pushes ONLY (job `scope`, below) and the release path is never filtered: every pull request
+# into `main` (the merge of the 5.0 line) and every push to `main` (the release commit) runs the whole job, and
+# `workflow_dispatch` runs it by hand at any sha. The merge pull request cannot go green past a broken converter.
 on:
   push:
-    branches: ['rebuild/**']
-    paths:
-      - 'migration/v4-to-v5/**'
-      - '.github/workflows/migration-v4-to-v5.yaml'
+    branches: ['rebuild/**', main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -22,8 +25,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Decides whether a `rebuild/**` push touched the converter. Everything else (main, a pull request, a dispatch, a new
+  # branch with no earlier commit to compare) always runs.
+  scope:
+    name: converter touched?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          run=true
+          if [ "${EVENT}" = push ] && [ "${REF}" != refs/heads/main ] && [[ ${BEFORE} =~ [1-9a-f] ]]; then
+            if files="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE}...${GITHUB_SHA}" --paginate --jq '.files[].filename' 2>/dev/null)"; then
+              if ! grep -qE '^(migration/v4-to-v5/|\.github/workflows/migration-v4-to-v5\.yaml$)' <<<"${files}"; then run=false; fi
+            fi
+          fi
+          echo "run=${run}" >>"${GITHUB_OUTPUT}"
+          echo "converter job runs: ${run}"
   fixtures:
     name: v4 fixture home and converter
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
