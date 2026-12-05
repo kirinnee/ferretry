@@ -48,30 +48,78 @@ process, load average ~23 on 32 cores (other ferrets' jobs ran beside it, so rea
 Run: `FY_BENCH_TASKS=8400 FY_BENCH_RESULTS=… nice -n 10 bun test --config=bunfig.perf.toml --timeout 3600000 …/board-scale.perf.test.ts` (6.7 min at 8,400, 8 min at 10,000; not 30: the fixture builds faster since fix A).
 The 10,000-card run is the owner's stated size. The BEFORE column is the table above (run 1), which ran no timer job in its idle window, so its idle CPU was never measured.
 
-| Measure                                  | BEFORE 8,400     | AFTER 8,400  | AFTER 10,000 | Budget   | Met (8,400 / 10,000) |
-| ---------------------------------------- | ---------------- | ------------ | ------------ | -------- | -------------------- |
-| One-task GET p50 / p99 (open), ms        | 151 / 249        | 3.9 / 11.8   | 4.2 / 10.6   | p99 ≤ 50 | yes / yes            |
-| One-task GET (closed) p50 / p99, ms      | 141 / 251        | 3.4 / 6.0    | 4.1 / 7.0    | p99 ≤ 50 | yes / yes            |
-| One-task GET file reads per request      | 1,604            | 2            | 2            | -        | -                    |
-| Board page p50 / p99, ms                 | 208 / 357        | 54.4 / 74.1  | 64.3 / 91.9  | -        | -                    |
-| Loop stall max, one-task GET windows, ms | 20.5             | 1.9          | 2.1          | ≤ 50     | yes / yes            |
-| Loop stall max, worst window, ms         | 152 (board page) | 234 (timers) | 166 (timers) | ≤ 50     | NO / NO              |
-| Raise + close wall p50 / p99, ms         | 3,247 / 3,479    | 233 / 253    | 233 / 251    | -        | -                    |
-| Raise + close writes per op / archives   | 214 / 202        | 15 / 3       | 15 / 3       | -        | -                    |
-| Task move p50 / p99, ms                  | 2,188 / 4,213    | 642 / 751    | 683 / 881    | -        | -                    |
-| Task move writes per move                | 108              | 8.5          | 8.5          | -        | -                    |
-| Idle main-thread CPU (calculated)        | not measured     | 81.8 %       | 105.1 %      | < 5 %    | NO / NO              |
+| Measure                                  | BEFORE 8,400     | AFTER 8,400  | AFTER 10,000 | Budget   | Met (8,400 / 10,000)                   |
+| ---------------------------------------- | ---------------- | ------------ | ------------ | -------- | -------------------------------------- |
+| One-task GET p50 / p99 (open), ms        | 151 / 249        | 3.9 / 11.8   | 4.2 / 10.6   | p99 ≤ 50 | yes / yes                              |
+| One-task GET (closed) p50 / p99, ms      | 141 / 251        | 3.4 / 6.0    | 4.1 / 7.0    | p99 ≤ 50 | yes / yes                              |
+| One-task GET file reads per request      | 1,604            | 2            | 2            | -        | -                                      |
+| Board page p50 / p99, ms                 | 208 / 357        | 54.4 / 74.1  | 64.3 / 91.9  | -        | -                                      |
+| Loop stall max, one-task GET windows, ms | 20.5             | 1.9          | 2.1          | ≤ 50     | yes / yes                              |
+| Loop stall max, worst window, ms         | 152 (board page) | 234 (timers) | 166 (timers) | ≤ 50     | NO / NO                                |
+| Raise + close wall p50 / p99, ms         | 3,247 / 3,479    | 233 / 253    | 233 / 251    | -        | -                                      |
+| Raise + close writes per op / archives   | 214 / 202        | 15 / 3       | 15 / 3       | -        | -                                      |
+| Task move p50 / p99, ms                  | 2,188 / 4,213    | 642 / 751    | 683 / 881    | -        | -                                      |
+| Task move writes per move                | 108              | 8.5          | 8.5          | -        | -                                      |
+| Idle main-thread CPU (calculated)        | not measured     | 81.8 %       | 105.1 %      | < 5 %    | NO / NO (see bs-K: 0.6 % / 0.6 %, yes) |
 
 What the idle figure is made of: the 60 s sweep costs 315 ms of main CPU per tick (0.5 %); the GitHub watch costs 24.4 s per 30 s tick at 8,400 (31.4 s at 10,000), which is
 the whole of it. D did not reduce it in this bench (26.2 s per tick before D and J; 34.4 s at 10,000). The gate job now reports two rows: its first tick
 (boot backfill) costs 16.0 s of main CPU at 8,400 (17.2 s at 10,000; 108.9 s and 127.5 s before J) and its steady ticks 0.33 s (0.41 s), so J worked. The 234 ms / 166 ms
 timer-window stall is the gate job's first tick plus the watch.
 
+# Idle CPU, read right (bs-K, F8183)
+
+**Base:** `rebuild/5.0-after` @ `0aa3755778`. Same box, `nice -n 10`, one bun process, both sizes run in full.
+
+The 81.8 % above was the bench's arithmetic, not the watch's steady cost. The idle share divided the AVERAGE of three watch ticks by 30 s, and
+the first of those ticks is a one-time catch-up: it reconciles every task the watcher has not seen yet. In this fixture that is the 400 finished
+tasks still in a shipped lane and the 40 with a live PR, written once each. After it, nothing is left to write. Timers inside `tick()` (8,400 tasks):
+
+| Part of one watch tick                          | First tick (catch-up) | Each steady tick |
+| ----------------------------------------------- | --------------------- | ---------------- |
+| tasks watched / tasks written                   | 1,400 / 440           | 1,000 / 0        |
+| writing the tasks (`record`)                    | 129,931 ms            | 0                |
+| `wouldChange` (dry run of every update)         | 51.0 ms               | 2.8-3.7 ms       |
+| `candidates` (branches, transcripts, D's stamp) | 15.8 ms               | 3.8-4.1 ms       |
+| `updateFor` (every watched task)                | 15.0 ms               | 2.3-2.4 ms       |
+| `poll` (gh, faked)                              | 4.4 ms                | 0.1-2.7 ms       |
+| `BoardIndex` + claimed set, `snapshot`, filter  | 7.7 ms                | 5.0-5.6 ms       |
+
+Not (a): the bench runs the daemon's own wiring, whose transcript port (`ConversationMessages`) offers `stamp`, so D's cache holds after the first
+tick. The real daemon pays the same. Not (b): the whole-board passes cost about 20 ms per tick at 8,400.
+
+The bench now reports each job's first tick apart and judges the idle share on the steady ticks:
+
+| Measure                                      | 8,400 tasks                                   | 10,000 tasks                                    | Budget  | Met       |
+| -------------------------------------------- | --------------------------------------------- | ----------------------------------------------- | ------- | --------- |
+| Idle main-thread CPU (steady ticks)          | 0.6 %                                         | 0.6 %                                           | < 5 %   | yes / yes |
+| GitHub watch, steady tick: wall / main CPU   | 25.9 ms / 25 ms                               | 26.8 ms / 25 ms                                 | -       | -         |
+| GitHub watch, steady tick: fs reads / writes | 2 / 0                                         | 2 / 0                                           | -       | -         |
+| 60 s sweep, steady tick: wall / main CPU     | 596 ms / 310 ms                               | 737 ms / 310 ms                                 | -       | -         |
+| **GitHub watch, FIRST tick (catch-up)**      | **189.7 s wall, 67.4 s main CPU, 840 writes** | **249.9 s wall, 88.7 s main CPU, 1,000 writes** | -       | -         |
+| Loop stall max, timer window                 | 173 ms                                        | 195 ms                                          | ≤ 50 ms | NO / NO   |
+
+**The catch-up is the next cost, and it is real.** Each daemon task write costs ~420 ms wall (~150 ms main CPU), so a burst of N writes holds the
+board for N × 0.4 s: the first tick after boot, a release that ships many tasks, a lane edit that moves many. One write, timed at 8,400 tasks and 400
+agendas (average of the 400 watch writes):
+
+| Step of one write (`recordPullRequests`)                                      | ms per write | Where                                                        |
+| ----------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------ |
+| `GateItems.written` → `obligations.answered(task)`: reads every agenda ledger | 196.9        | `daemon/lib/board/gate-items.ts:366` → `adapters/asks.ts:54` |
+| `GateItems.written` → `obligations.open(task)`: reads every agenda ledger     | 193.1        | `daemon/lib/board/gate-items.ts:368` → `adapters/asks.ts:45` |
+| `GateItems.written` → `board.card(id)` (the task's view)                      | 9.0          | `daemon/lib/board/gate-items.ts:217`                         |
+| `KernelTaskStore.write` → `state.write` (the task file)                       | 8.3          | `daemon/adapters/store/task-store.ts:111`                    |
+| `BoardService.context()` (of it `BoardIndex` over every task, 1.9)            | 3.1          | `daemon/lib/board/service.ts:1283`                           |
+
+Everything else (`applyPrUpdate`, schema checks, the move hooks, `board.changed`) is under 0.5 ms. About 93 % of a write is the two Asks scans the
+per-write gate pass makes with no shared pass, and both grow with agendas, not with the task. Not fixed here (bs-L).
+
 ## Gates (board-scale.perf.test.ts)
 
 - **ON:** one-task GET p99 ≤ 50 ms (owner-scale runs, `FY_BENCH_TASKS` set: met at 8,400 and 10,000) and one-task GET file reads ≤ 10 per request (every size: 2 measured).
-- **OFF, idle CPU < 5 %:** missed by 76.8 points at 8,400 (81.8 %) and 100.1 at 10,000 (105.1 %). The GitHub watch tick (24.4 s of main CPU per 30 s) is the cause; not loosened.
-- **OFF, loop stall max ≤ 50 ms:** missed in two windows: the timer window (234 ms at 8,400, 166 ms at 10,000; 184 / 116 ms over) and the board page (64.6 ms at 8,400, 14.6 ms over;
+- **ON, idle CPU < 5 % (every size):** steady ticks, 0.6 % at 8,400 and at 10,000. RED on the base bench with only this gate switched on (8,400:
+  `Expected: <= 5, Received: 76.19`), because it averaged the watch's first tick into the 30 s cadence.
+- **OFF, loop stall max ≤ 50 ms:** missed in two windows: the timer window (234 ms at 8,400, 166 ms at 10,000; 184 / 116 ms over; 173 / 195 ms in the bs-K runs, the watch's catch-up writes) and the board page (64.6 ms at 8,400, 14.6 ms over;
   83.1 ms at 10,000, 33.1 over). The one-task GET windows (1.9 / 2.1 ms), the task move (36.2 / 42.8 ms) and the agenda change (40.4 / 41.8 ms) meet it. Not loosened.
 
 ## CI size

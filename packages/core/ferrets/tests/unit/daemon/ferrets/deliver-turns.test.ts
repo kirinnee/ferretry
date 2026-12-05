@@ -973,7 +973,9 @@ describe('ruling #31b: the start writes the session document, and strict ancestr
     };
     // Before the writer: the lead holds only history.jsonl, which the session store indexes.
     const before = await world([record], undefined, false);
-    await before.storage.append(leadId, 'session.stopped', { reason: 'fixture' });
+    // The journal a service ferret keeps is the bare history's (`append` makes no session), then the store indexes it.
+    await before.storage.appendHistory(leadId, 'session.stopped', { reason: 'fixture' });
+    await before.storage.syncSession(leadId);
     expect(before.storage.findSession(leadId)).toBeDefined();
     expect(await before.storage.readConfig(leadId)).toBeUndefined();
     // Today's rule, kept: with an indexed ferret holding no document, a child's stamp cannot be proved.
