@@ -64,6 +64,10 @@ const result = await Bun.build({
   splitting: true,
   throw: false,
   plugins: [viteAssetUrls, durianSource],
+  // Vite replaces `import.meta.env.DEV` at build time; Bun leaves `import.meta.env` undefined in a browser bundle, so the Trusted Types
+  // check (`isSpeechWorkerScriptUrl`, c931338349) threw on the Durian worker's URL and every message fell back to plain text.
+  // A release build is not a dev server: both are the release values.
+  define: { 'import.meta.env.DEV': 'false', 'import.meta.env.FY_DURIAN_DEV_WORKER_URL': 'undefined' },
   naming: { entry: 'scene.[ext]', chunk: 'chunk-[hash].js', asset: '[name]-[hash].[ext]' },
   metafile: true,
 } as Bun.BuildConfig);

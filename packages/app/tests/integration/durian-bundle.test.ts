@@ -28,9 +28,12 @@ const ENTRY = join(CONVERSATION, 'tests/fixtures/hypermedia-bundle-entry.ts');
 
 /** What the owner approved: durian-hypermedia v0.6.2 (signed tag object c0a189a837a59219c9a927f13e8bc2cf7445ee77), MIT. */
 const PINNED_COMMIT = '635b083de304070660d0df104df5a2055f63e944';
-/** The SHA-512 of the tarball of that commit, as Bun recorded it: the bytes, not only the name. */
+/**
+ * The SHA-512 of the tarball of that commit, as Bun recorded it: the bytes, not only the name. GitHub renamed the repo to
+ * durian-markdown (6e86d247d7): the same commit's tarball has a new top-level folder, so the integrity changed with it.
+ */
 const PINNED_INTEGRITY =
-  'sha512-JYtM6KXpO3LkrbIeR6R/nDPXwGJI4hEYK9Bt6Uvku/rwHZMxN+fOq9V19nHN8Mzf53MXhZU7TqJqaKyIFs/HLw==';
+  'sha512-NXx4jy4KMUl4IuO1E9SRA0nIWyoq9yp1B6ZlVQdILUDdibWudR4OOkyKfww7iwjVmsmpGgZaQvtz5Ein/UhhEg==';
 
 /** The versions THIS app pins: the only ones the bundle may hold. */
 const ours = (
@@ -64,7 +67,7 @@ describe('the pinned install', () => {
     const own = JSON.parse(readFileSync(join(CONVERSATION, 'package.json'), 'utf8')) as {
       dependencies: Record<string, string>;
     };
-    expect(own.dependencies['durian-hypermedia']).toBe(`github:ProtoDurian/durian-hypermedia#${PINNED_COMMIT}`);
+    expect(own.dependencies['durian-hypermedia']).toBe(`github:ProtoDurian/durian-markdown#${PINNED_COMMIT}`);
   });
 
   it('did not run `prepare`: no dist/ (installs use --ignore-scripts), and the package is never trusted to', () => {

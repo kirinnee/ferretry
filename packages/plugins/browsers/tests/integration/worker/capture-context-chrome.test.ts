@@ -147,6 +147,18 @@ it('clean native frames take one selector scan per page, no snapshots and no ren
     () => Date.now(),
   );
   await expect(capture.frame(target, 'unprimed-native-pixels', Date.now() / 1000)).rejects.toThrow();
+  // The setup above leaves page and DOM events in flight, and each one rightly voids a clean scan (a frame is only trusted
+  // between two scans nothing changed in): prime until one holds, then count the commands of a frame of its own.
+  for (let attempt = 0; attempt < 40; attempt++) {
+    if (
+      await capture.frame(target, 'primed-native-pixels', Date.now() / 1000).then(
+        () => true,
+        () => false,
+      )
+    )
+      break;
+    await Bun.sleep(25);
+  }
   await Bun.sleep(5);
   commands.length = 0;
   expect(await capture.frame(target, 'synthetic-native-pixels', Date.now() / 1000)).toBe('synthetic-native-pixels');

@@ -156,6 +156,8 @@ const open = async (
   const tab = await context.newPage();
   await tab.goto(`${origin}/?theme=studio-light&marks=1`);
   await tab.waitForSelector('.dh-doc .term');
+  // The terminal types its output only once half of it is on screen (an IntersectionObserver); on this page it sits below the fold of the chat log.
+  await tab.locator('.dh-doc .term').first().scrollIntoViewIfNeeded();
   await tab.waitForFunction(
     () => document.querySelector('.dh-doc .term-body')?.textContent?.includes('ok 12 tests') === true,
   );

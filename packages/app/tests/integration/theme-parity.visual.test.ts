@@ -114,6 +114,17 @@ const NO_GRADIENT_FIELD: ReadonlySet<string> = new Set(['mission', 'hud', 'lucid
 /** Styles whose kit (r11 T7, T11) moved the focus ring INSIDE the control: `--focus-offset` is no longer the captured outward 0 or 2px. */
 const RING_INSIDE: ReadonlySet<string> = new Set(['neo', 'lucid', 'briefing']);
 
+/**
+ * The round-safe rule (3e8802cc6b, docs/standards/theme) moved three captured tokens ON PURPOSE: a padding is never less than half
+ * its own corner radius, so the old length L is now max(L, calc(R * 0.5)); and "fully round" is the 22px cap, not 9999px.
+ * Each is still held to the capture: the old value must be the floor of the new one.
+ */
+const roundSafeEquivalent = (name: string, was: string, now: string): boolean => {
+  if (name === '--radius-pill') return was === '9999px' && now === '22px';
+  if (name !== '--pad-control-x' && name !== '--pad-panel') return false;
+  return now.startsWith('max(' + was + ', calc(') && /^max\([^,]+, calc\([0-9.]+px \* 0\.5\)\)$/u.test(now);
+};
+
 describe('every old family-mode resolves to the same tokens on the three axes', () => {
   for (const [key, was] of Object.entries(snapshot)) {
     const [width, theme] = key.split(':') as [string, string];
@@ -133,7 +144,7 @@ describe('every old family-mode resolves to the same tokens on the three axes', 
           !(RING_INSIDE.has(family) && name === '--focus-offset'),
       );
       const different = compared
-        .filter(name => now[name] !== was[name])
+        .filter(name => now[name] !== was[name] && !roundSafeEquivalent(name, was[name] ?? '', now[name] ?? ''))
         .map(name => `${name}: ${was[name]} → ${now[name]}`);
       expect(different).toEqual([]);
       if (RING_INSIDE.has(family)) expect(now['--focus-offset']).toMatch(/^calc\(-1 \* /u);

@@ -536,7 +536,8 @@ describe("the Briefing style and palette match the owner's reference (C59 O6b)",
         expect(read.bodyFamily).toMatch(/^Poppins/u);
         expect(read.bodyWeight).toBe('400');
         expect(Number(read.grain), 'no paper grain').toBe(0);
-        expect(read.radiusPanel).toBe('16px');
+        // 20px since 37862661dd, which set it apart from Lucid's 16px panels (the look-alike fix).
+        expect(read.radiusPanel).toBe('20px');
         // The reference's own colours: lavender-grey page / navy ground, a bright blue accent (the reference's #555FFF by day, held
         // at 4.5:1 as text; its #8A92FF at night) and hot-pink glows (#F91974) behind the page.
         expect(read.bg).toBe(variant.scheme === 'light' ? 'rgb(233, 235, 244)' : 'rgb(14, 18, 32)');

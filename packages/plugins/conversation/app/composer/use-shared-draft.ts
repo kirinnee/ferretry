@@ -203,6 +203,15 @@ export interface SharedDraft {
 
 const randomId: SharedDraftIdSource = () => crypto.randomUUID();
 
+/**
+ * Where each session's copy stood when its composer went, in this tab (F8188). The shell can draw a composer again when
+ * a connection drops or comes back; a new copy that started from nothing met the machine's draft as "first contact", and
+ * the machine's OLDER words won: words typed in the dark were replaced, and words already SENT came back into the box. The
+ * composer drawn again picks this copy up — its position and every edit not yet answered — and reconnects as any stream
+ * does: caught up from that position, then the unanswered edits sent again.
+ */
+const leftCopies = new Map<string, SharedDraftSyncState>();
+
 export function useSharedDraft({
   client,
   scope,
@@ -337,7 +346,12 @@ export function useSharedDraft({
   // The stream: opened per ferret, reopened whenever it ends, until this composer goes.
   useEffect(() => {
     if (!enabled) return;
-    state.current = initialSharedDraftState(textNow.current);
+    const copyKey = daemonFerretKey(scope);
+    const left = leftCopies.get(copyKey);
+    leftCopies.delete(copyKey);
+    // Only a copy of the very words in the box: anything else changed it since, and it starts again from those words.
+    state.current =
+      left !== undefined && left.text === textNow.current ? left : initialSharedDraftState(textNow.current);
     // A send pressed in the ferret before is not this ferret's: its mark goes with it, and a send
     // waiting to name its clear stops waiting now.
     marked.current = null;
@@ -432,6 +446,7 @@ export function useSharedDraft({
     return () => {
       stopped = true;
       cancelRetry?.();
+      if (state.current.position !== undefined) leftCopies.set(copyKey, applyDisconnect(state.current));
       // Frames this ferret's composer queued are this ferret's, never the next one's.
       queued.current = [];
       const leaving = link.current;

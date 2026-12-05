@@ -449,7 +449,7 @@ describe('useSharedDraft', () => {
     devices.unmount();
   });
 
-  test('a refused edit makes the composer start again from the whole draft', async () => {
+  test('a refused edit makes the composer start again from the whole draft, and the typed words stay (F8188)', async () => {
     const daemonSide = new FakeDaemon();
     const devices = mountDevices(daemonSide, { phone: '' });
     await settle();
@@ -458,7 +458,10 @@ describe('useSharedDraft', () => {
     await settle();
     run(() => devices.timers.advance(1_000));
     await settle();
-    expect(devices.hooks.phone?.conflict).toBe('refused');
+    // The words typed are the newest: never taken out of the box, and they reach the daemon on the next stream.
+    expect(devices.hooks.phone?.conflict).toBeNull();
+    expect(devices.texts.phone).toBe('refused');
+    expect(daemonSide.text).toBe('refused');
     expect(daemonSide.streams.at(-1)?.alive).toBe(true);
     devices.unmount();
   });
