@@ -77,11 +77,11 @@ const MACHINE_ID = 'fy_daemon_bench000000000000000000000000000000000000';
  *  - `getFsReadsPerOpMax` 10: the deterministic form of the same claim, judged at EVERY size. A one-task GET read EVERY agenda
  *    (164 file reads at 40 agendas, 1,604 at 400) before board A, and reads 2 now, whatever the number of agendas. RED on da16832e1b.
  *
- * OFF, and why (owner scale, AFTER fixes A, B, C):
- *  - `idleMainBusyPctMax` 5: the idle share measured 87.8 % at 8,400 tasks (115.1 % at 10,000): the GitHub watch costs 26.2 s of main
- *    CPU per 30 s tick (the share's other term, the 60 s sweep, is 0.6 %). The watcher fix (PR D) is still to land.
- *  - `idleStallMaxMs` 50: the worst stall in the timer window measured 178 ms at 8,400 tasks (167 ms at 10,000): the gate sweep
- *    (108.9 s of main CPU in one tick; PR J) and the watch.
+ * OFF, and why (owner scale, AFTER fixes A, B, C, D, J; RESULTS.md has the table):
+ *  - `idleMainBusyPctMax` 5: the idle share measured 81.8 % at 8,400 tasks (105.1 % at 10,000): the GitHub watch still costs 24.4 s of
+ *    main CPU per 30 s tick (the share's other term, the 60 s sweep, is 0.5 %).
+ *  - `idleStallMaxMs` 50: the worst stall in the timer window measured 234 ms at 8,400 tasks (166 ms at 10,000): the gate job's first
+ *    tick (16 s of main CPU) and the watch.
  */
 const GATES: {
   readonly idleMainBusyPctMax: number | undefined;
