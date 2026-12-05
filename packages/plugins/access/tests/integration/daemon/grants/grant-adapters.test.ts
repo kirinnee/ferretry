@@ -211,20 +211,30 @@ describe('the device grants file', () => {
     return state;
   };
 
-  it('G141 should fail the whole document closed on a malformed grants field, and never fill a missing one', async () => {
+  it('G141 should fail the whole document closed on a malformed or missing grants field, and read a capability the file predates as off', async () => {
     // Act
     const whole = await planted(FULL_DEVICE_GRANTS).read(DevicesFile);
     const malformed = await planted({ ...FULL_DEVICE_GRANTS, terminal: { use: 'yes', configure: false } }).read(
       DevicesFile,
     );
-    const partial = await planted({ fleet: { use: true, configure: false } }).read(DevicesFile);
+    const unknown = await planted({ ...FULL_DEVICE_GRANTS, bogus: { use: true, configure: true } }).read(DevicesFile);
     const missing = await planted(undefined).read(DevicesFile);
+    const partial = await planted({ fleet: { use: true, configure: false } }).read(DevicesFile);
 
-    // Assert — damaged state is never read as empty, and nothing is defaulted in
+    // Assert — damaged state is never read as empty and the whole grants field is never defaulted in
     should(whole.ok).be.true();
-    for (const read of [malformed, partial, missing]) {
+    for (const read of [malformed, unknown, missing]) {
       should(read.ok).be.false();
       if (!read.ok) should(read.error.reason).equal('schema');
+    }
+    // A capability the file predates reads as OFF (8e6c378edc): the grants it did name keep their value, nothing widens.
+    should(partial.ok).be.true();
+    if (partial.ok) {
+      const [stored] = partial.value?.devices ?? [];
+      should(stored).not.be.undefined();
+      should(stored?.grants.fleet).eql({ use: true, configure: false });
+      for (const [name, grant] of Object.entries(stored?.grants ?? {}))
+        if (name !== 'fleet') should(grant).eql({ use: false, configure: false });
     }
   });
 });
