@@ -146,7 +146,7 @@ async function boot(runner: RecordingRunner): Promise<TestHost> {
   const vault = new FakeVault();
   for (const name of ['LOGIN_CLAUDE_YOU', 'LOGIN_CLAUDE_TWO'])
     await vault.put(name as SecretName, 'fixture-not-a-credential');
-  return await testHost({
+  const host = await testHost({
     everyDirectory: true,
     harnessHomeFolders: await diskFolders(await mkdtemp(join(fixture, 'roots-'))),
     plugins: [
@@ -185,6 +185,9 @@ async function boot(runner: RecordingRunner): Promise<TestHost> {
         stderr: '',
       }) as never,
   });
+  // The kernel test host runs no job by itself: publish the manifest an auto launch's checks read.
+  await host.runJob('runtimes.manifest-repair');
+  return host;
 }
 
 const start = async (h: TestHost, mode: 'auto' | 'interactive') => {
