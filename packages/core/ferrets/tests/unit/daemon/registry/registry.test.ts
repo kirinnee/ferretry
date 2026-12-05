@@ -146,3 +146,39 @@ describe('the summary names how interactive the ferret is (the Agents filter and
     expect(registry.summary('a' as FerretId)?.mode).toBe('interactive');
   });
 });
+
+describe('list keeps its creation order until something moves', () => {
+  /** Counts the comparisons the sort makes, by watching `localeCompare` (the only thing the order is made with). */
+  const comparisons = <T>(run: () => T): { readonly value: T; readonly calls: number } => {
+    const original = String.prototype.localeCompare;
+    let calls = 0;
+    String.prototype.localeCompare = function (this: string, ...args: Parameters<string['localeCompare']>) {
+      calls += 1;
+      return original.apply(this, args);
+    };
+    try {
+      return { value: run(), calls };
+    } finally {
+      String.prototype.localeCompare = original;
+    }
+  };
+  const at = (id: string, createdAt: string): FerretRecord => ({ ...record(id), createdAt: createdAt as Instant });
+
+  test('a read between two changes sorts nothing, and a change is seen by the next read', () => {
+    const registry = new FerretRegistry(
+      Array.from({ length: 500 }, (_, index) => at(`f${index}`, `2026-12-0${(index % 9) + 1}T00:00:00.000Z`)),
+    );
+    const first = registry.list();
+    expect(comparisons(() => registry.list()).calls).toBe(0);
+    expect(comparisons(() => registry.list({ state: 'working' })).calls).toBe(0);
+
+    registry.put(at('early', '2026-11-01T00:00:00.000Z'));
+    expect(registry.list()[0]?.id).toBe('early' as FerretId);
+    expect(registry.list()).toHaveLength(first.length + 1);
+
+    registry.remove('early' as FerretId);
+    expect(registry.list()[0]?.id).not.toBe('early' as FerretId);
+    expect(registry.list()).toHaveLength(first.length);
+    expect(registry.list().map(summary => summary.id)).toEqual(first.map(summary => summary.id));
+  });
+});
