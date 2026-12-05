@@ -212,12 +212,12 @@ describe('The pair page: mascot and night sky', () => {
             'phone: the heading starts where the buttons start',
           ).toBeLessThanOrEqual(1);
         else {
-          // One reading width per page type: the column is capped by the step frame's `--fy-reading-w` token, not a literal.
+          // One reading width per page type: the column is capped by the step frame's `--col` token, not a literal.
           const readingWidth = await tab.evaluate(() =>
-            Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--fy-reading-w')),
+            Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--col')),
           );
-          expect(readingWidth, 'the step frame defines --fy-reading-w').toBeGreaterThan(0);
-          expect(column.width, 'desktop: a reading column').toBeLessThanOrEqual(readingWidth);
+          expect(readingWidth, 'the step frame defines --col').toBeGreaterThan(0);
+          expect(column.width, 'desktop: a reading column').toBeLessThanOrEqual(readingWidth + 32);
           // C59 O8-2: the two answers are ONE group at the column's right edge (Not now beside Pair this device), under a
           // heading and a field that start at the column's left edge: no answer on each edge of the page.
           const pairBox = must(await tab.getByRole('button', { name: 'Pair this device' }).boundingBox(), 'Pair');

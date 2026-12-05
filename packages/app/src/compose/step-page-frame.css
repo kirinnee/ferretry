@@ -1,24 +1,25 @@
 /* ============================================================================
-   StepPageFrame + StepProgress (compose/step-page-frame.tsx, step-progress.tsx): the one page of a stepper.
-   B221 PR 1: ONE centred reading column at EVERY width. --spf-col = min(600px, 100cqw - 32px): the progress bar, the heading, the
-   body, and the footer's note and Back / Later / Next are that column, centred in the frame (page and footer both
-   `margin-inline: auto` over the same width), so a page with no demo, or a demo, never moves it. A demo (`<StepDemo>`, `demo`) sits
-   in the RIGHT gutter from 1280px of the frame's own width (sticky, beside the column, never moving it); below that it sits under
-   the heading and above the body, <= 140px tall, and a PINNED demo (`<StepDemo pinned>`) keeps the heading and the demo on screen
-   over an opaque strip (see THE PIN).
-   Buttons are FIXED: the footer's Back / Later / Next are each 8.5rem (136px) wide, 44px tall, 12px apart, right
-   aligned to the column's right edge; on a phone (< 600px of the frame) the three are equal thirds of a sticky row above the safe
-   area. Any Button inside the body is the same size and 12px from its neighbour (one rule here, so no plugin page edits).
-   Theme tokens only.
-   `--fy-reading-w` (880px) is the single-column width of the onboarding pages that are not a step page (get-started, pairing).
+   StepPageFrame + StepProgress (compose/step-page-frame.tsx, step-progress.tsx): the one page of a stepper, CENTRED BOTH WAYS
+   (onboarding design s02). ONE column at every width: --spf-col = min(var(--col), 100cqw - 32px), --col 600px (a list) or
+   --col-narrow 440px (`narrow`: one question). The step bar, the heading, the body and the actions are that column, centred
+   across the frame (`margin-inline: auto`), so a page with no demo, or a demo, never moves it.
+   DOWN the frame the block sits in the STAGE: a flex column with a 2fr spacer above and a 3fr spacer below (each >= 24px), the
+   optical centre. A block taller than the stage collapses both spacers to 24px and the page scrolls from the top.
+   The ACTIONS are the block's last child: 32px under the content, sticky at the bottom edge only on overflow (`data-stuck`,
+   set by use-step-frame-marks.ts, draws the top hairline). No width is fixed on a button here: a button is as wide as its label,
+   a phone stacks them full width.
+   A demo (`<StepDemo>`, `demo`) sits in the RIGHT gutter from 1280px of the frame's own width (sticky, beside the column);
+   below that it sits under the heading, <= 140px tall, and a PINNED demo keeps the heading and demo on screen (see THE PIN).
+   Theme tokens only. `--col` and `--col-narrow` are the two column widths of every first-run page.
    ========================================================================== */
 
 :root {
-  --fy-reading-w: 880px;
+  --col: 600px;
+  --col-narrow: 440px;
 }
 .fy-spf {
-  --spf-button-w: 8.5rem;
   --spf-button-h: 44px;
+  --spf-col: min(var(--col), calc(100cqw - 32px));
   /* Named, so a page's preview can ask "is the heading stacked over me?" (the frame under 900px) from inside its own container. */
   container: fy-spf / inline-size;
   display: flex;
@@ -26,20 +27,55 @@
   min-height: 100%;
   min-width: 0;
 }
-.fy-spf__page,
-.fy-spf__footer {
-  /* ONE column for the page and the footer: 600px, or the frame less its two 16px gutters. */
-  --spf-col: min(600px, calc(100cqw - 32px));
+.fy-spf[data-narrow] {
+  --spf-col: min(var(--col-narrow), calc(100cqw - 32px));
+}
+/* The step bar is the column: its segments start and end over the block. */
+.fy-spf__bar {
+  flex: 0 0 auto;
+  margin-inline: auto;
+  max-width: calc(var(--spf-col) + 32px);
+  padding: 16px 16px 0;
+  width: 100%;
+}
+/* THE STAGE: the room under the bar. The spacers are 2 : 3 of the free space, never under 24px; the block does not stretch. */
+.fy-spf__stage {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+.fy-spf__stage::before,
+.fy-spf__stage::after {
+  content: '';
+  flex-basis: 0;
+  flex-shrink: 0;
+  min-height: 24px;
+}
+.fy-spf__stage::before {
+  flex-grow: 2;
+}
+.fy-spf__stage::after {
+  flex-grow: 3;
+}
+/* THE TOP IS HELD once the person acts (data-pinned, use-step-frame-marks.ts): the block keeps the top it had, so a page that changes height in
+   place does not slide its heading; the room above is fixed and the room below takes the rest. */
+.fy-spf__stage[data-pinned]::before {
+  flex: 0 0 var(--spf-top);
+  min-height: 0;
+}
+.fy-spf__stage[data-pinned]::after {
+  flex: 1 1 0;
 }
 .fy-spf__page {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   flex-direction: column;
   gap: 20px;
   margin-inline: auto;
   max-width: calc(var(--spf-col) + 32px);
   min-width: 0;
-  padding: 24px 16px;
+  padding-inline: 16px;
   width: 100%;
 }
 .fy-spf__head {
@@ -86,11 +122,10 @@
   flex-direction: column;
   min-height: 0;
 }
-/* A row of Buttons anywhere in the body is the same fixed size and 12px apart. */
+/* A row of Buttons anywhere in the body is the same height and 12px apart. */
 .fy-spf__body .kt-btn {
   height: auto;
   min-height: var(--spf-button-h);
-  min-inline-size: var(--spf-button-w);
 }
 /* A page that draws a TOOLBAR in its body (the project page's folder explorer: Up, Go, New folder) opts out with
    `data-compact-controls`: its buttons keep the shared control size (`--control-h`, `--control-h-sm`; the 44px touch floor
@@ -148,12 +183,20 @@
     min-block-size: 122px;
   }
   /* A KEY (Tab, Home, End, an arrow) scrolls a control into view; without a margin it came to rest UNDER the pin or the pinned footer.
-     The bottom margin is the footer (a row of 44px buttons that may wrap at Larger text, its padding, the safe area, a gap); the top
+     The bottom margin is the stuck actions (a phone stacks them: Next 48px over a row of 44px buttons, 12px between, 12px padding each side, the safe area, a gap; they may wrap at Larger text); the top
      one (below) is the pin's whole reach (padding, a heading of up to three lines, the 140px demo, gaps; it grows with the text size). */
   .fy-spf__page:has([data-step-demo-pinned-mark]:not([hidden] *))
     .fy-spf__body
     :is(input, button, a, select, textarea, summary, [tabindex], .fy-cc__card) {
-    scroll-margin-block-end: calc(104px + env(safe-area-inset-bottom, 0px));
+    scroll-margin-block-end: calc(168px + env(safe-area-inset-bottom, 0px));
+  }
+  /* A short screen (under 640px tall) keeps the actions to ONE row (below), so they are no taller than before. */
+  @media (max-height: 640px) {
+    .fy-spf__page:has([data-step-demo-pinned-mark]:not([hidden] *))
+      .fy-spf__body
+      :is(input, button, a, select, textarea, summary, [tabindex], .fy-cc__card) {
+      scroll-margin-block-end: calc(104px + env(safe-area-inset-bottom, 0px));
+    }
   }
   @media (min-height: 560px) {
     .fy-spf__page:where(:has([data-step-demo-pinned-mark]:not([hidden] *))) .fy-spf__pin {
@@ -189,18 +232,17 @@
   .fy-spf__page {
     column-gap: 0;
     display: grid;
-    grid-template-columns: var(--spf-col) 0;
-    /* The body's row takes the room left over. */
-    grid-template-rows: auto 1fr;
+    grid-template-columns: calc(var(--spf-col)) 0;
+    grid-template-rows: auto auto auto;
     row-gap: 20px;
   }
-  .fy-spf__page:has(> .fy-sp-progress) {
-    grid-template-rows: auto auto 1fr;
-  }
-  .fy-spf__page > .fy-sp-progress,
   .fy-spf__page .fy-spf__head,
-  .fy-spf__page .fy-spf__main {
+  .fy-spf__page .fy-spf__main,
+  .fy-spf__page > .fy-spf__footer {
     grid-column: 1;
+  }
+  .fy-spf__page > .fy-spf__footer {
+    grid-row: 3;
   }
   .fy-spf__pin {
     display: contents;
@@ -208,7 +250,7 @@
   .fy-spf__demo {
     align-self: start;
     grid-column: 2;
-    grid-row: -2 / -1; /* the body's row: top-aligned with the first choice, as before */
+    grid-row: 2; /* the body's row: top-aligned with the first choice, as before */
     justify-self: start;
     margin-inline-start: 40px;
     max-height: none;
@@ -233,74 +275,93 @@
   }
 }
 
+/* THE ACTIONS: the block's last child. 32px under the content (the block's 20px gap + 12px of padding), sticky at the bottom edge so a page
+   taller than the screen keeps them on screen; on a page that fits, sticky does nothing. `data-stuck` (a page that overflows) adds the
+   hairline that says more is above. The opaque ground keeps the body from showing through. */
 .fy-spf__footer {
   background: var(--bg);
-  border-top: 1px solid var(--border);
-  flex: 0 0 auto;
-  /* The note is drawn OVER the page just above the footer (below), never inside the footer's height: a note that appears or goes
-     (a failed save, a held Next) moves nothing (O11 R5, O9-15). */
-  position: relative;
+  border-top: 1px solid transparent;
+  bottom: 0;
+  /* Above any page control that is its own layer (Voice's Install is z-index 2), so a control scrolled under it is never drawn over it. */
+  padding-block: 12px calc(12px + env(safe-area-inset-bottom, 0px));
+  position: sticky;
+  z-index: 10;
 }
-/* A note above the buttons (a failed save): same column and gutters as the buttons, one or two lines, always on screen with them. */
+.fy-spf__footer[data-stuck='true'] {
+  border-top-color: var(--border);
+}
+/* One note line at the START of the row ("why this is off", a failed save); the caller draws and colours it. */
 .fy-spf__note {
-  background: var(--bg);
-  border-radius: var(--radius-control, 6px) var(--radius-control, 6px) 0 0;
-  bottom: 100%;
-  margin-inline: auto;
+  flex: 1 1 0;
+  min-width: 0;
   overflow-wrap: anywhere;
-  padding: 8px 16px;
-  position: absolute;
-  inset-inline: 0;
-  text-align: end;
-  width: calc(var(--spf-col) + 32px);
+  text-align: start;
 }
 .fy-spf__actions {
   align-items: center;
   display: flex;
   gap: 12px;
   justify-content: flex-end;
-  margin-inline: auto;
-  max-width: calc(var(--spf-col) + 32px);
-  padding: 12px 16px;
-  width: 100%;
 }
-/* C59 O8-2, the same rule as the answer row (`ui/action-row.css`): Back, Later and Next are ONE group at the right end of the
-   column (`.fy-spf__actions` is `flex-end`), not Back on one edge and the rest on the other. A phone keeps its equal thirds
-   below (full width, one size). */
-/* Fixed width, never stretched or shrunk to the label; 44px tall. */
 .fy-spf__footer .fy-spf__button {
   flex: 0 0 auto;
   height: auto;
-  inline-size: var(--spf-button-w);
   min-height: var(--spf-button-h);
   padding-block: 12px;
-  padding-inline: 8px;
 }
+/* A PHONE (< 600px of the frame): the actions stack. Next is full width (48px) on top, Back and Later share the row under it. */
 @container (max-width: 599.98px) {
-  .fy-spf__footer {
-    bottom: 0;
-    padding-bottom: env(safe-area-inset-bottom, 0px);
-    position: sticky;
-    /* Above any page control that is its own layer (Voice's Install is z-index 2), so a control scrolled under the footer is never drawn over it. */
-    z-index: 10;
-  }
-  /* Equal tracks for the buttons THERE ARE, in DOM order (Back, Later, Next): one button takes the row, two split it, three are thirds
-     (C59 audit: a lone Next or Continue was one narrow third of the row). */
   .fy-spf__actions {
-    display: grid;
-    grid-auto-columns: 1fr;
-    grid-auto-flow: column;
+    flex-wrap: wrap;
+  }
+  /* On a phone the note is drawn OVER the page just above the actions, never in their height, so a note that appears or goes (a failed
+     save, a held Next) moves nothing. */
+  .fy-spf__note {
+    background: var(--bg);
+    bottom: 100%;
+    inset-inline: 0;
+    padding: 8px 0;
+    position: absolute;
+    text-align: end;
   }
   .fy-spf__footer .fy-spf__button {
-    inline-size: auto;
-    min-inline-size: 0;
-    /* A third is narrow: a long label ("Open this machine") wraps inside its button instead of running out of it. */
+    flex: 1 1 0;
     line-height: 1.25;
+    min-inline-size: 0;
     overflow-wrap: anywhere;
-    padding-inline: 4px;
     text-align: center;
     white-space: normal;
   }
+  .fy-spf__footer .fy-spf__button[data-step-next] {
+    flex-basis: 100%;
+    min-height: 48px;
+    order: -1;
+  }
+  /* A SHORT phone screen (under 640px tall, a phone on its side, a small one at Larger text) cannot spare 128px for the actions: they stay
+     ONE row, Back and Later a share each and Next two, the height they always had. */
+  @media (max-height: 640px) {
+    .fy-spf__actions {
+      flex-wrap: nowrap;
+    }
+    .fy-spf__footer .fy-spf__button[data-step-next] {
+      flex: 2 1 0;
+      min-height: var(--spf-button-h);
+      order: 0;
+    }
+  }
+}
+/* THE PHONE KEYBOARD (data-kb, set by use-step-frame-marks.ts): the frame is exactly what is still visible, scrolls inside itself,
+   top-aligns (both spacers 16px, so nothing jumps when the keyboard opens) and the actions, sticky, sit on the keyboard. */
+.fy-spf[data-kb='open'] {
+  height: var(--vvh);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.fy-spf[data-kb='open'] .fy-spf__stage::before,
+.fy-spf[data-kb='open'] .fy-spf__stage::after {
+  flex: 0 0 16px;
+  min-height: 16px;
 }
 
 /* ---- StepProgress ---- */

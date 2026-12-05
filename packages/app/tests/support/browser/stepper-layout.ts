@@ -374,3 +374,130 @@ export async function actionsUnderColumn(tab: Page): Promise<ActionsUnderColumn>
     };
   });
 }
+
+export interface BlockCentre {
+  /** Free room above and below the block, inside the stage (the two spacers), in CSS px. */
+  readonly above: number;
+  readonly below: number;
+  /** `above / (above + below)`: 0.40 when the block sits at the optical centre. */
+  readonly share: number;
+  /** The block's centre less the frame's centre, sideways: 0 when centred. */
+  readonly offset: number;
+  /** True when the page scrolls (a block taller than the stage less its two 24px minimum spacers: it scrolls from the top). */
+  readonly overflows: boolean;
+}
+
+/** Onboarding O1 `blockCentred`: where the step page's block sits in its stage (design s02 §2.4). */
+export async function blockCentred(tab: Page): Promise<BlockCentre> {
+  return await tab.evaluate(() => {
+    const frame = (document.querySelector('[data-step-page]') as HTMLElement).getBoundingClientRect();
+    const stage = (document.querySelector('.fy-spf__stage') as HTMLElement).getBoundingClientRect();
+    const block = (document.querySelector('.fy-spf__page') as HTMLElement).getBoundingClientRect();
+    const above = block.top - stage.top;
+    const below = stage.bottom - block.bottom;
+    return {
+      above,
+      below,
+      share: above / (above + below),
+      offset: (block.left + block.right) / 2 - (frame.left + frame.right) / 2,
+      overflows: (() => {
+        const scroller = (document.querySelector('[data-scroller]') ?? document.documentElement) as HTMLElement;
+        return scroller.scrollHeight > scroller.clientHeight + 1;
+      })(),
+    };
+  });
+}
+
+export interface ActionsAttached {
+  /** The actions' top less the body's bottom: 32 on a page that fits. */
+  readonly gap: number;
+  readonly stuck: string | null;
+  readonly inViewport: boolean;
+  readonly overflows: boolean;
+}
+
+/** Onboarding O1 `actionsAttached`: the actions are the block's last child, 32px under the content, or stuck in view when the page overflows. */
+export async function actionsAttached(tab: Page): Promise<ActionsAttached> {
+  return await tab.evaluate(() => {
+    const body = (document.querySelector('.fy-spf__main') as HTMLElement).getBoundingClientRect();
+    const footer = document.querySelector('[data-step-footer]') as HTMLElement;
+    const actions = (footer.querySelector('.fy-spf__actions') as HTMLElement).getBoundingClientRect();
+    return {
+      gap: actions.top - body.bottom,
+      stuck: footer.getAttribute('data-stuck'),
+      inViewport: actions.bottom <= window.innerHeight + 0.5 && actions.top >= 0,
+      overflows: (() => {
+        const scroller = (document.querySelector('[data-scroller]') ?? document.documentElement) as HTMLElement;
+        return scroller.scrollHeight > scroller.clientHeight + 1;
+      })(),
+    };
+  });
+}
+
+export interface StepBarOverColumn {
+  readonly bar: { readonly left: number; readonly right: number };
+  readonly column: { readonly left: number; readonly right: number };
+}
+
+/** Onboarding O1 `stepBarOverColumn`: the step bar's first and last segment edges against the block's content column. */
+export async function stepBarOverColumn(tab: Page): Promise<StepBarOverColumn> {
+  return await tab.evaluate(() => {
+    const segments = [...document.querySelectorAll('.fy-sp-progress__segment')].map(s => s.getBoundingClientRect());
+    const body = (document.querySelector('.fy-spf__body') as HTMLElement).getBoundingClientRect();
+    return {
+      bar: { left: Math.min(...segments.map(s => s.left)), right: Math.max(...segments.map(s => s.right)) },
+      column: { left: body.left, right: body.right },
+    };
+  });
+}
+
+/** What a phone's keyboard does to the frame, read with the visual viewport faked at `visible` px (see {@link fakeVisualViewport}). */
+export interface KeyboardRead {
+  readonly kb: string | null;
+  readonly vvh: string;
+  readonly frameHeight: number;
+  /** The room above the block inside the stage: <= 16 when top-aligned. */
+  readonly above: number;
+  readonly field: { readonly top: number; readonly bottom: number };
+  readonly actionsBottom: number;
+}
+
+/** Init script: a `visualViewport` whose height a test sets (`window.__setVisible(508)`), firing `resize` like a keyboard. */
+export const FAKE_VISUAL_VIEWPORT = `(() => {
+  const target = new EventTarget();
+  const fake = { height: window.innerHeight, width: window.innerWidth, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1,
+    addEventListener: target.addEventListener.bind(target), removeEventListener: target.removeEventListener.bind(target), dispatchEvent: target.dispatchEvent.bind(target) };
+  Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => fake });
+  window.__setVisible = (px) => { fake.height = px; target.dispatchEvent(new Event('resize')); };
+})();`;
+
+/** Onboarding O1 `keyboardTopAligned`: focus the field, shrink the visual viewport to `visible`, wait a frame or two, read the frame. */
+export async function keyboardTopAligned(tab: Page, field: string, visible = 508): Promise<KeyboardRead> {
+  await tab.locator(field).focus();
+  await tab.evaluate(px => (window as unknown as { __setVisible: (n: number) => void }).__setVisible(px), visible);
+  await tab.waitForFunction(
+    () => document.querySelector('[data-step-page]')?.getAttribute('data-kb') === 'open',
+    null,
+    {
+      timeout: 3_000,
+    },
+  );
+  await tab.waitForTimeout(250);
+  return await tab.evaluate(selector => {
+    const frame = document.querySelector('[data-step-page]') as HTMLElement;
+    const stage = (document.querySelector('.fy-spf__stage') as HTMLElement).getBoundingClientRect();
+    const block = (document.querySelector('.fy-spf__page') as HTMLElement).getBoundingClientRect();
+    const input = (document.querySelector(selector) as HTMLElement).getBoundingClientRect();
+    const actions = (
+      document.querySelector('[data-step-footer] .fy-spf__actions') as HTMLElement
+    ).getBoundingClientRect();
+    return {
+      kb: frame.getAttribute('data-kb'),
+      vvh: frame.style.getPropertyValue('--vvh'),
+      frameHeight: frame.getBoundingClientRect().height,
+      above: block.top - stage.top,
+      field: { top: input.top, bottom: input.bottom },
+      actionsBottom: actions.bottom,
+    };
+  }, field);
+}

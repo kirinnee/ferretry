@@ -11,6 +11,9 @@
  *   ?scene=long    the ending's footer: Back + a long Next label ("Open this machine"), no Later
  *   ?scene=busy&busyMs=N  the stack page whose Next is busy (the footer's busy mark) for N ms after it is pressed (r11-1c C3)
  *   ?scene=covered a step checked behind its page loader (onboarding's cover): the loader sits in the middle of the area (O8-4c)
+ *   ?scene=narrow  a single-question page (the narrow 440px column): one text field, Back and Next, a step bar (onboarding O1)
+ *   ?scene=short   a list page (600px) with ONE short card and the step bar: it fits, so it is centred (onboarding O1)
+ *   ?style=<id>&palette=<id>&mode=<light|dark>   the three theme axes instead of ?theme (the style matrix of onboarding O1)
  *   ?scene=pending a FlowPage-shaped page: its slot is `hidden` behind a loading cover until the button is pressed
  */
 
@@ -24,7 +27,12 @@ import { Loading } from '../../../src/ui/loading.tsx';
 import { Button } from '../../../src/ui/primitives.tsx';
 
 const params = new URLSearchParams(window.location.search);
-document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
+if (params.has('style')) {
+  const root = document.documentElement;
+  root.setAttribute('data-style', params.get('style') ?? 'studio');
+  root.setAttribute('data-palette', params.get('palette') ?? 'studio');
+  root.setAttribute('data-mode', params.get('mode') === 'dark' ? 'dark' : 'light');
+} else document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const scene = params.get('scene') ?? 'stack';
 
 const OPTIONS = [
@@ -100,6 +108,53 @@ const Covered = () => (
   </div>
 );
 
+const BAR = {
+  segments: [
+    { id: 'a', label: 'Connect' },
+    { id: 'b', label: 'AI tools' },
+    { id: 'c', label: 'Sign in' },
+  ],
+  current: 'b',
+  step: 2,
+  of: 3,
+  pages: true,
+} as const;
+
+/** A single-question page: the narrow column, one field. */
+const Narrow = () => (
+  <div style={{ height: '100vh', overflow: 'auto' }} data-scroller="">
+    <StepPageFrame
+      title="Name this ferret"
+      line="You can change it later."
+      narrow
+      progress={BAR}
+      back={{ onClick: () => undefined }}
+      next={{ label: 'Continue', onClick: () => undefined }}
+    >
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <span>Name</span>
+        <input className="kt-input" data-field="" defaultValue="" placeholder="A short name" />
+      </label>
+    </StepPageFrame>
+  </div>
+);
+
+/** A list page that fits: one card. */
+const Short = () => (
+  <div style={{ height: '100vh', overflow: 'auto' }} data-scroller="">
+    <StepPageFrame
+      title="Which AI tools?"
+      line="Pick the ones you use."
+      progress={BAR}
+      back={{ onClick: () => undefined }}
+      later={{ onClick: () => undefined }}
+      next={{ label: 'Next', onClick: () => undefined }}
+    >
+      <ChoiceCards label="Tools" layout="stack" options={OPTIONS.slice(0, 1)} value="auto" onChange={() => undefined} />
+    </StepPageFrame>
+  </div>
+);
+
 const Page = () => {
   const [value, setValue] = useState<string | null>('auto');
   const [busy, setBusy] = useState(false);
@@ -161,6 +216,10 @@ if (root !== null)
       <Pending />
     ) : scene === 'covered' ? (
       <Covered />
+    ) : scene === 'narrow' ? (
+      <Narrow />
+    ) : scene === 'short' ? (
+      <Short />
     ) : (
       <Page />
     ),

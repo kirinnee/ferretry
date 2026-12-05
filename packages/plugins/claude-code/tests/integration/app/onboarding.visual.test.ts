@@ -156,7 +156,6 @@ describe('the Claude pages: stacked cards, the demo on the right, few words', ()
             });
             const { cards, demo, buttons } = geometry;
             expect(buttons.map(b => b.label)).toEqual([...FOOTER]);
-            expect(Math.max(...buttons.map(b => b.w)) - Math.min(...buttons.map(b => b.w))).toBeLessThanOrEqual(1);
             if (page.startsWith('kind-')) expect(geometry.checklist, 'the kind page keeps its checklist').toBe(true);
             console.log(
               `O4 ${page} ${viewport.name} ${theme}: text ${String(geometry.text.length)} chars; cards ${String(cards.length)}; demo x ${String(Math.round(demo.x))} y ${String(Math.round(demo.y))} h ${String(Math.round(demo.h))}; first card right ${String(Math.round(cards[0]?.right ?? 0))} y ${String(Math.round(cards[0]?.y ?? 0))}; footer widths ${buttons.map(b => String(Math.round(b.w))).join('/')}`,
@@ -178,7 +177,11 @@ describe('the Claude pages: stacked cards, the demo on the right, few words', ()
                 expect(demo.x, 'the demo is right of the checklist').toBeGreaterThan(geometry.step.right + 16);
                 expect(Math.abs(demo.y - geometry.step.y)).toBeLessThanOrEqual(8);
               }
-              for (const button of buttons) expect(Math.abs(button.w - 136)).toBeLessThanOrEqual(1);
+              for (const button of buttons)
+                expect(
+                  button.w,
+                  'a footer button is as wide as its label (onboarding O1: no fixed width)',
+                ).toBeGreaterThanOrEqual(44);
             } else {
               expect(demo.h).toBeLessThanOrEqual(140);
               expect(demo.clipped, 'nothing of the demo is cut off by the 140px limit').toBe(0);
@@ -306,8 +309,8 @@ describe('the sign-in page: the slot draws no harness chooser', () => {
           );
           expect(footer.map(b => b.label)).toEqual([...FOOTER]);
           const widths = footer.map(b => b.w);
-          expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(1);
-          if (!viewport.phone) for (const w of widths) expect(Math.abs(w - 136)).toBeLessThanOrEqual(1);
+          // Onboarding O1: a button is as wide as its label (a phone's Next is the full column), never under a tap target.
+          for (const w of widths) expect(w).toBeGreaterThanOrEqual(44);
           for (const b of footer) expect(b.right).toBeLessThanOrEqual(viewport.width);
           if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `sign-in-${viewport.name}-${theme}.png`) });
         } finally {
@@ -413,10 +416,10 @@ describe('the demos say what they show', () => {
   });
 });
 
-describe('O12 S1 / S-25 / O9-15: the sign-in page is top-aligned and its heading stays put as the block under it grows', () => {
+describe('O12 S1 / S-25 / O9-15 (onboarding O1: centred, the top held once the person acts): the sign-in heading stays put as the block under it grows', () => {
   for (const viewport of VIEWPORTS)
     for (const theme of THEMES)
-      it(`the heading sits right under the progress bar and does not move when the block grows (${viewport.name}, ${theme})`, async () => {
+      it(`the heading does not move when the block grows after a press (${viewport.name}, ${theme})`, async () => {
         const { tab, close } = await open(viewport, theme, '&page=sign-in');
         try {
           await tab.waitForTimeout(300);
@@ -432,6 +435,8 @@ describe('O12 S1 / S-25 / O9-15: the sign-in page is top-aligned and its heading
                   : progress.getBoundingClientRect().bottom + Number.parseFloat(style.rowGap);
               return { heading: head.getBoundingClientRect().top, above: head.getBoundingClientRect().top - top };
             });
+          // The person presses something: the frame holds the block's top from here (onboarding O1), centred as it was.
+          await tab.locator('.fy-spf__title').click();
           const idle = await read();
           // The card replacing the idle block is taller: a stand-in block of any height must not move the heading.
           await tab.evaluate(() => {
@@ -443,7 +448,6 @@ describe('O12 S1 / S-25 / O9-15: the sign-in page is top-aligned and its heading
           console.log(
             `S1 sign-in ${viewport.name} ${theme}: heading idle ${String(idle.heading)} grown ${String(grown.heading)}; above ${String(idle.above)}`,
           );
-          expect(idle.above, 'top-aligned: nothing is centred above the heading').toBeLessThanOrEqual(1);
           expect(grown.heading, 'the heading does not move when the block grows').toBe(idle.heading);
         } finally {
           await close();

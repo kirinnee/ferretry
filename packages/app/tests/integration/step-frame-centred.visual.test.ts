@@ -1,0 +1,376 @@
+/**
+ * Onboarding O1: the step frame is CENTRED BOTH WAYS (design s02), in a real browser over the frame's own scene
+ * (`fixtures/step-frame-scene.tsx`).
+ *
+ *  1. GEOMETRY, at 390 / 768 / 1440 / 1860, light and dark, on a list page (600px column) and a single-question page (440px):
+ *     `blockCentred` (0.40 +- 0.02 above / (above + below), 0 sideways), `actionsAttached` (32px under the content),
+ *     `stepBarOverColumn` (the segments start and end over the column).
+ *  2. A LONG PAGE scrolls from the top: both spacers collapse to 24px and the actions are stuck in view with `data-stuck`.
+ *  3. THE KEYBOARD (`keyboardTopAligned`): a phone, a field focused, the visual viewport faked at 508px: the frame is 508px
+ *     tall, top-aligned (<= 16px above the block), the field on screen and the actions above the keyboard; it lets go when
+ *     the keyboard closes.
+ *  4. THE HEADING STAYS: once the person acts, a page that changes height in place does not slide its heading.
+ *  5. THE THEME MATRIX (owner add, &F8214): every style x its default palette x light + dark, at 390 and 1440, through the
+ *     geometry above plus no sideways overflow, text contrast >= 4.5:1 and the keyboard focus ring (hard for every style;
+ *     a LOUD style's contrast is a warning, `StyleEntry.loud`); and every palette on one style.
+ *
+ * `FY_STEP_FRAME_REPORT=<file>` writes the pass/fail table (markdown); `FY_STEP_FRAME_SHOTS_DIR=<dir>` keeps one PNG per
+ * style (390 dark, 1440 light) and per geometry case.
+ */
+import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import type { Browser, BrowserContext, Page } from 'playwright-core';
+import { PALETTES, STYLES } from '../../src/theme/catalog.ts';
+import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { walkFocusRings } from '../support/browser/focus-ring.ts';
+import { textContrast } from '../support/browser/colour.ts';
+import {
+  actionsAttached,
+  blockCentred,
+  FAKE_VISUAL_VIEWPORT,
+  keyboardTopAligned,
+  stepBarOverColumn,
+} from '../support/browser/stepper-layout.ts';
+
+setDefaultTimeout(120_000);
+
+const packageRoot = import.meta.dir;
+const shotsDir = process.env.FY_STEP_FRAME_SHOTS_DIR ?? '';
+const reportFile = process.env.FY_STEP_FRAME_REPORT ?? '';
+
+let browser: Browser;
+let directory = '';
+let server: ReturnType<typeof Bun.serve> | undefined;
+
+beforeAll(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'ferretry-step-centred-'));
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      sceneBuilder,
+      '--out',
+      directory,
+      '--entry',
+      resolve(packageRoot, 'fixtures/step-frame-scene.tsx'),
+    ],
+    { cwd: packageRoot, stderr: 'pipe', stdout: 'pipe' },
+  );
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  if (code !== 0) throw new Error(`the step frame scene did not build (${code}):\n${stderr}\n${stdout}`);
+  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
+  const css = await readFile(manifest.css, 'utf8');
+  const js = await readFile(manifest.js, 'utf8');
+  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
+  server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: request =>
+      new URL(request.url).pathname === '/app.js'
+        ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
+        : new Response(page, { headers: { 'content-type': 'text/html' } }),
+  });
+  browser = await sharedChromium();
+  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
+}, 180_000);
+
+afterAll(async () => {
+  server?.stop(true);
+  if (directory !== '') await rm(directory, { force: true, recursive: true });
+});
+
+interface Look {
+  readonly width: number;
+  readonly height: number;
+  readonly scheme: 'light' | 'dark';
+}
+const phone = (look: Look): boolean => look.width < 600;
+
+const session = async (look: Look, fakeKeyboard = false): Promise<{ context: BrowserContext; tab: Page }> => {
+  const context = await browser.newContext({
+    viewport: { width: look.width, height: look.height },
+    deviceScaleFactor: phone(look) ? 2 : 1,
+    hasTouch: phone(look),
+    isMobile: phone(look),
+    colorScheme: look.scheme,
+  });
+  const origin = server?.url.origin ?? '';
+  await context.route('**/*', async route =>
+    new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+  );
+  const tab = await context.newPage();
+  tab.setDefaultTimeout(8_000);
+  if (fakeKeyboard) await tab.addInitScript(FAKE_VISUAL_VIEWPORT);
+  return { context, tab };
+};
+
+const load = async (tab: Page, query: string): Promise<void> => {
+  await tab.goto(`${server?.url.origin ?? ''}/?${query}`);
+  await tab.waitForSelector('[data-step-page]');
+  // The first paint settles (fonts, the choice cards' own layout) before anything is measured.
+  await tab.waitForTimeout(150);
+};
+
+const near = (actual: number, expected: number, tolerance: number, what: string): void => {
+  expect(Math.abs(actual - expected), `${what}: ${actual} vs ${expected}`).toBeLessThanOrEqual(tolerance);
+};
+
+const WIDTHS = [390, 768, 1_440, 1_860] as const;
+const SCENES = [
+  { scene: 'short', column: 600, label: 'a list page' },
+  { scene: 'narrow', column: 440, label: 'a single-question page' },
+] as const;
+
+describe('O1: the block is centred both ways, the actions are attached, the step bar is over the column', () => {
+  for (const width of WIDTHS)
+    for (const scheme of ['light', 'dark'] as const)
+      for (const { scene, column, label } of SCENES)
+        it(`${width}-${scheme}: ${label}`, async () => {
+          const look: Look = { width, height: width < 600 ? 800 : 900, scheme };
+          const { context, tab } = await session(look);
+          try {
+            await load(tab, `scene=${scene}&theme=studio-${scheme}`);
+            const centre = await blockCentred(tab);
+            expect(centre.overflows, 'the page fits').toBe(false);
+            near(centre.share, 0.4, 0.02, `${width}-${scheme} ${scene}: above / (above + below)`);
+            near(centre.offset, 0, 2, 'horizontal offset');
+            const attached = await actionsAttached(tab);
+            near(attached.gap, 32, 2, 'content to actions');
+            expect(attached.stuck, 'nothing is stuck on a page that fits').toBeNull();
+            const bar = await stepBarOverColumn(tab);
+            near(bar.bar.left, bar.column.left, 2, 'step bar left edge over the column');
+            near(bar.bar.right, bar.column.right, 2, 'step bar right edge over the column');
+            // The column is the design's width (600 / 440), or the screen less its two 16px gutters.
+            near(bar.column.right - bar.column.left, Math.min(column, width - 32), 1, 'column width');
+            // Next's right edge is the column's right edge.
+            const next = await tab.locator('[data-step-next]').boundingBox();
+            near((next?.x ?? 0) + (next?.width ?? 0), bar.column.right, 1, 'Next ends at the column');
+            if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${width}-${scheme}-${scene}.png`) });
+          } finally {
+            await context.close();
+          }
+        });
+});
+
+describe('O1: a page taller than the screen scrolls from the top with its actions stuck in view', () => {
+  for (const [width, height] of [
+    [390, 700],
+    [1_440, 600],
+  ] as const)
+    it(`${width}x${height}: spacers are 24px, the actions are stuck with the hairline`, async () => {
+      const { context, tab } = await session({ width, height, scheme: 'light' });
+      try {
+        await load(tab, 'scene=pinned&theme=studio-light');
+        const centre = await blockCentred(tab);
+        expect(centre.overflows, 'the page overflows').toBe(true);
+        near(centre.above, 24, 1, 'the room above the block');
+        await tab.waitForFunction(
+          () => document.querySelector('[data-step-footer]')?.getAttribute('data-stuck') === 'true',
+        );
+        const stuck = await actionsAttached(tab);
+        expect(stuck.inViewport, 'the actions are on screen').toBe(true);
+        // Scrolled to the very end the actions are back in their own slot: not stuck, 32px under the content.
+        await tab.evaluate(() => {
+          const scroller = document.querySelector('[data-scroller]') as HTMLElement;
+          scroller.scrollTop = scroller.scrollHeight;
+        });
+        await tab.waitForFunction(
+          () => document.querySelector('[data-step-footer]')?.getAttribute('data-stuck') === null,
+        );
+        near((await actionsAttached(tab)).gap, 32, 2, 'at the end of the page');
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${width}-long.png`) });
+      } finally {
+        await context.close();
+      }
+    });
+});
+
+describe('O1: the phone keyboard top-aligns the frame and rests the actions on it', () => {
+  it('390 x 844, the visual viewport at 508px', async () => {
+    const { context, tab } = await session({ width: 390, height: 844, scheme: 'light' }, true);
+    try {
+      await load(tab, 'scene=narrow&theme=studio-light');
+      near((await blockCentred(tab)).share, 0.4, 0.02, 'centred before the keyboard');
+      const read = await keyboardTopAligned(tab, '[data-field]', 508);
+      expect(read.kb).toBe('open');
+      expect(read.vvh).toBe('508px');
+      near(read.frameHeight, 508, 1, 'the frame is exactly what is visible');
+      expect(read.above, 'top-aligned: the spacer above is <= 16px').toBeLessThanOrEqual(16.5);
+      expect(read.field.top, 'the field is on screen').toBeGreaterThanOrEqual(0);
+      expect(read.field.bottom, 'the field is above the keyboard').toBeLessThanOrEqual(508);
+      expect(read.actionsBottom, 'the actions are above the keyboard').toBeLessThanOrEqual(508.5);
+      if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, '390-keyboard.png') });
+      // The keyboard closes: the field loses focus and the viewport is whole again; centring comes back.
+      await tab.evaluate(() => {
+        (document.activeElement as HTMLElement).blur();
+        (window as unknown as { __setVisible: (n: number) => void }).__setVisible(844);
+      });
+      await tab.waitForFunction(() => document.querySelector('[data-step-page]')?.getAttribute('data-kb') === null);
+      near((await blockCentred(tab)).share, 0.4, 0.02, 'centred again');
+    } finally {
+      await context.close();
+    }
+  });
+});
+
+describe('O1: the heading stays where it is once the person acts', () => {
+  const grow = async (tab: Page): Promise<number> => {
+    const top = (): Promise<number> =>
+      tab.evaluate(() => (document.querySelector('.fy-spf__title') as HTMLElement).getBoundingClientRect().top);
+    const before = await top();
+    await tab.evaluate(() => {
+      const extra = document.createElement('div');
+      extra.style.height = '120px';
+      document.querySelector('.fy-spf__body')?.append(extra);
+    });
+    await tab.waitForTimeout(200);
+    return (await top()) - before;
+  };
+  it('a page that grows after a press does not slide its heading', async () => {
+    const { context, tab } = await session({ width: 1_440, height: 900, scheme: 'light' });
+    try {
+      await load(tab, 'scene=narrow&theme=studio-light');
+      await tab.locator('[data-field]').click();
+      near(await grow(tab), 0, 0.5, 'heading moved');
+    } finally {
+      await context.close();
+    }
+  });
+  it('before any press the block follows its content (a page still loading is centred)', async () => {
+    const { context, tab } = await session({ width: 1_440, height: 900, scheme: 'light' });
+    try {
+      await load(tab, 'scene=narrow&theme=studio-light');
+      near(await grow(tab), -48, 1.5, 'heading moved up by 2/5 of the growth');
+    } finally {
+      await context.close();
+    }
+  });
+});
+
+interface Row {
+  readonly style: string;
+  readonly palette: string;
+  readonly mode: string;
+  readonly width: number;
+  readonly scene: string;
+  readonly fails: readonly string[];
+  readonly warns: readonly string[];
+}
+const rows: Row[] = [];
+
+/** One combination through every hard and soft check. */
+const measureLook = async (
+  tab: Page,
+  style: string,
+  palette: string,
+  mode: 'light' | 'dark',
+  width: number,
+  scene: string,
+  loud: boolean,
+): Promise<Row> => {
+  await load(tab, `scene=${scene}&style=${style}&palette=${palette}&mode=${mode}`);
+  const fails: string[] = [];
+  const warns: string[] = [];
+  const centre = await blockCentred(tab);
+  if (!centre.overflows) {
+    if (Math.abs(centre.share - 0.4) > 0.02) fails.push(`centred ${centre.share.toFixed(3)}`);
+    if (Math.abs(centre.offset) > 2) fails.push(`offset ${centre.offset.toFixed(1)}`);
+    const attached = await actionsAttached(tab);
+    if (Math.abs(attached.gap - 32) > 2) fails.push(`actions gap ${attached.gap.toFixed(1)}`);
+  }
+  const overflow = await tab.evaluate(() => {
+    const scroller = document.querySelector('[data-scroller]') as HTMLElement;
+    return Math.max(
+      document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      scroller.scrollWidth - scroller.clientWidth,
+    );
+  });
+  if (overflow > 0) fails.push(`sideways overflow ${overflow}px`);
+  const text = await textContrast(tab, { within: '[data-step-page]', floor: 4.5 });
+  if (text.checked < 4) fails.push(`contrast measured only ${text.checked} text runs`);
+  for (const line of text.failures) (loud ? warns : fails).push(`contrast ${line}`);
+  const walk = await walkFocusRings(tab);
+  for (const stop of walk.stops) if (!stop.painted) fails.push(`no focus ring on ${stop.label}`);
+  for (const line of walk.violations) fails.push(`focus ring clipped: ${line}`);
+  if (walk.stops.length < 2) fails.push(`the keyboard reached ${walk.stops.length} controls`);
+  return { style, palette, mode, width, scene, fails, warns };
+};
+
+describe('O1 owner add (&F8214): every style x its default palette x light + dark', () => {
+  for (const width of [390, 1_440] as const)
+    for (const mode of ['light', 'dark'] as const)
+      it(`${width}-${mode}: ${STYLES.length} styles through geometry, overflow, contrast and the focus ring`, async () => {
+        const { context, tab } = await session({ width, height: width < 600 ? 800 : 900, scheme: mode });
+        const failed: string[] = [];
+        try {
+          for (const entry of STYLES)
+            for (const { scene } of SCENES) {
+              const row = await measureLook(
+                tab,
+                entry.id,
+                entry.defaultPalette,
+                mode,
+                width,
+                scene,
+                entry.loud === true,
+              );
+              rows.push(row);
+              if (row.fails.length > 0) failed.push(`${entry.id}/${scene}: ${row.fails.join('; ')}`);
+              if (
+                scene === 'short' &&
+                shotsDir !== '' &&
+                ((width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light'))
+              )
+                await tab.screenshot({ path: join(shotsDir, `style-${entry.id}-${width}-${mode}.png`) });
+            }
+        } finally {
+          await context.close();
+        }
+        expect(failed.join('\n'), 'styles that failed a hard check').toBe('');
+      });
+});
+
+describe('O1 owner add (&F8214): every palette on one style', () => {
+  for (const [width, mode] of [
+    [390, 'dark'],
+    [1_440, 'light'],
+  ] as const)
+    it(`${width}-${mode}: ${PALETTES.length} palettes on the Studio style`, async () => {
+      const { context, tab } = await session({ width, height: width < 600 ? 800 : 900, scheme: mode });
+      const failed: string[] = [];
+      try {
+        for (const palette of PALETTES) {
+          const row = await measureLook(tab, 'studio', palette.id, mode, width, 'narrow', false);
+          rows.push(row);
+          if (row.fails.length > 0) failed.push(`${palette.id}: ${row.fails.join('; ')}`);
+        }
+      } finally {
+        await context.close();
+      }
+      expect(failed.join('\n'), 'palettes that failed a hard check').toBe('');
+    });
+});
+
+afterAll(async () => {
+  if (reportFile === '' || rows.length === 0) return;
+  const table = [
+    '| style | palette | mode | width | scene | result |',
+    '| --- | --- | --- | --- | --- | --- |',
+    ...rows.map(
+      row =>
+        `| ${row.style} | ${row.palette} | ${row.mode} | ${row.width} | ${row.scene} | ${
+          row.fails.length > 0
+            ? `FAIL: ${row.fails.join('; ')}`
+            : row.warns.length > 0
+              ? `warn (loud): ${row.warns.length} contrast`
+              : 'pass'
+        } |`,
+    ),
+  ];
+  await writeFile(reportFile, `${table.join('\n')}\n`);
+});

@@ -8,27 +8,9 @@
   min-height: var(--app-h, 100dvh);
   position: relative;
 }
-/* The frame fills the screen, so its footer rests at the bottom (sticky on a phone, by the frame itself). */
+/* The frame fills the screen and centres its block (compose/step-page-frame.css owns the stage, the 2 : 3 spacers and the actions). */
 .fy-sf-root > .fy-spf {
   flex: 1 1 auto;
-}
-/* The footer (Back / Later / Next) is in view on the first screen at EVERY width: the shell scrolls the flow inside its own
-   box, so the footer sticks to the bottom of that box (the frame makes it sticky on a phone only) and a page taller than the
-   screen scrolls under it. The page ends one footer's height above the bottom edge, so at the end of the scroll nothing hides
-   behind it. No band of empty space sits above the title: the page starts one gutter under the top edge. */
-.fy-sf-root {
-  /* 12px + the 44px target + 12px of padding and the 1px rule; the safe area is paid under the buttons. */
-  --fy-sf-footer-h: calc(69px + env(safe-area-inset-bottom, 0px));
-}
-.fy-sf-root .fy-spf__page {
-  padding-block: 16px var(--fy-sf-footer-h);
-}
-.fy-sf-root .fy-spf__footer {
-  bottom: 0;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-  position: sticky;
-  /* Above a page control that is its own layer (Voice's Install button is z-index 2), so the footer is never drawn over. */
-  z-index: 10;
 }
 /* Next keeps its width while it works (the busy mark would otherwise move Back). */
 .fy-sf-root .fy-spf__button {
@@ -122,7 +104,7 @@
   flex-direction: column;
   gap: 8px;
   margin-inline: auto;
-  max-width: var(--fy-reading-w);
+  max-width: calc(var(--col) + 32px);
   padding: 24px 16px;
 }
 

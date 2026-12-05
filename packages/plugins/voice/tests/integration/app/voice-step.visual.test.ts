@@ -345,7 +345,11 @@ describe('the Voice first-run page', () => {
             expect(g.cards.at(-1)?.bottom ?? 0).toBeLessThanOrEqual(g.height);
             expect(g.demo.x).toBeGreaterThan((g.cards[0]?.right ?? 0) + 32);
             expect(Math.abs(g.demo.y - (g.cards[0]?.y ?? 0))).toBeLessThanOrEqual(8);
-            for (const button of g.buttons) expect(Math.abs(button.w - 136)).toBeLessThanOrEqual(1);
+            for (const button of g.buttons)
+              expect(
+                button.w,
+                'a footer button is as wide as its label (onboarding O1: no fixed width)',
+              ).toBeGreaterThanOrEqual(44);
           }
           if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-voice.png`) });
         } finally {

@@ -7,22 +7,27 @@
  *     <ChoiceCards … />
  *   </StepPageFrame>
  *
- * The title, one line and the body are ONE reading column (600px, 16px gutters) centred in the frame at every width, with or
- * without a demo. A demo sits in the right gutter from 1280px of the frame (sticky, never moving the column); below that it is
- * above the body, <= 140px tall. A page fills the demo with `demo` or, from anywhere in its body,
- * with `<StepDemo>` (`step-demo.tsx`); a page with neither draws no demo.
- * The footer may carry one `note` line above the buttons. It holds Back (ghost), an optional Later (secondary) and Next (primary), in that order: each exactly 8.5rem wide
- * (136px), 44px tall, 12px apart, ending at the reading column's right edge; the note is drawn over the page just above the footer, never in its height; on a phone the three share the row in equal thirds, sticky at the bottom of the screen. `next.busy` locks Next
- * and shows the spinner. Any Button in the body is the same width and height (one rule in the CSS).
+ * CENTRED BOTH WAYS (onboarding design s02). The title, one line, the body and the actions are ONE block, `max-width` 600px
+ * (a list) or 440px (`narrow`: one question), centred across the frame. The step bar is the same column, so its segments
+ * start and end over the block. Down the frame the block sits at the optical centre: a 2 : 3 spacer above and below (each at
+ * least 24px), so a page taller than the screen scrolls from the top. A demo sits in the right gutter from 1280px of the frame
+ * (sticky, never moving the column); below that it is above the body, <= 140px tall. A page fills the demo with `demo` or,
+ * from anywhere in its body, with `<StepDemo>` (`step-demo.tsx`); a page with neither draws no demo.
+ * The actions (Back, an optional Later, Next, and one `note` line at their start) are the block's LAST child, 32px under the
+ * content: on a page that fits they sit there, on a long one they stick to the bottom edge with a hairline (`data-stuck`).
+ * A phone stacks them, Next full width on top. While a phone's keyboard is up and a field has focus the frame sizes itself to
+ * what is visible (`data-kb`, `--vvh`), top-aligns and rests the actions on the keyboard (use-step-frame-marks.ts).
+ * `next.busy` locks Next and shows the spinner.
  * Layout and motion live in `step-page-frame.css`; this file chooses no colour.
  */
 
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import { useHeldLoading } from '../ui/loading.tsx';
 import { Button } from '../ui/primitives.tsx';
 import { Spinner } from '../ui/spinner.tsx';
 import { StepDemoSlotContext } from './step-demo.tsx';
 import { StepProgress, type StepProgressProps } from './step-progress.tsx';
+import { useStepFrameMarks } from './use-step-frame-marks.ts';
 import './step-page-frame.css';
 
 export interface StepPageBack {
@@ -68,74 +73,106 @@ export interface StepPageFrameProps {
   /** One short line in the footer, above the buttons, so it stays on screen with them (a failed save, say). The caller draws and colours it. */
   readonly note?: ReactNode;
   readonly progress?: StepProgressProps;
+  /** A single-question page: the narrow column (440px) instead of the list column (600px). */
+  readonly narrow?: boolean;
 }
 
-export function StepPageFrame({ title, line, demo, children, back, next, later, note, progress }: StepPageFrameProps) {
+export function StepPageFrame({
+  title,
+  line,
+  demo,
+  children,
+  back,
+  next,
+  later,
+  note,
+  progress,
+  narrow,
+}: StepPageFrameProps) {
   const locked = next.disabled === true || next.busy === true;
   // The in-button mark keeps its minimum on screen once shown (the same hold as the page loader); it sits in the button, over nothing.
   const marked = useHeldLoading(next.busy === true);
   // The demo column always exists so a StepDemo can portal into it; `:empty` (css) hides it while nothing is drawn there.
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const frame = useRef<HTMLElement | null>(null);
+  const page = useRef<HTMLDivElement | null>(null);
+  const footer = useRef<HTMLElement | null>(null);
+  const stage = useRef<HTMLDivElement | null>(null);
+  useStepFrameMarks(frame, page, footer, stage, title);
   return (
     <StepDemoSlotContext.Provider value={slot}>
-      <section className="fy-spf" data-step-page="" aria-busy={next.busy === true || undefined}>
-        <div className="fy-spf__page">
-          {progress === undefined ? null : <StepProgress {...progress} />}
-          {/* The pin holds the heading and the demo: on a phone a pinned demo (`<StepDemo pinned>`) keeps both on screen. */}
-          <div className="fy-spf__pin">
-            <header className="fy-spf__head">
-              <h1 className="fy-spf__title">{title}</h1>
-              {line === undefined ? null : <p className="fy-spf__line">{line}</p>}
-            </header>
-            <aside className="fy-spf__demo" aria-hidden="true" data-step-demo="" ref={setSlot}>
-              {demo}
-            </aside>
+      <section
+        className="fy-spf"
+        data-step-page=""
+        data-narrow={narrow === true ? '' : undefined}
+        aria-busy={next.busy === true || undefined}
+        ref={frame}
+      >
+        {progress === undefined ? null : (
+          <div className="fy-spf__bar">
+            <StepProgress {...progress} />
           </div>
-          <div className="fy-spf__main">
-            <div className="fy-spf__body">{children}</div>
+        )}
+        {/* The stage is the centring box: a 2 : 3 spacer above and below the block (css), so the block sits at the optical centre. */}
+        <div className="fy-spf__stage" ref={stage}>
+          <div className="fy-spf__page" ref={page}>
+            {/* The pin holds the heading and the demo: on a phone a pinned demo (`<StepDemo pinned>`) keeps both on screen. */}
+            <div className="fy-spf__pin">
+              <header className="fy-spf__head">
+                <h1 className="fy-spf__title">{title}</h1>
+                {line === undefined ? null : <p className="fy-spf__line">{line}</p>}
+              </header>
+              <aside className="fy-spf__demo" aria-hidden="true" data-step-demo="" ref={setSlot}>
+                {demo}
+              </aside>
+            </div>
+            <div className="fy-spf__main">
+              <div className="fy-spf__body">{children}</div>
+            </div>
+            {/* The actions are the block's LAST child: 32px under the content, and stuck to the bottom edge only when the page overflows. */}
+            <footer className="fy-spf__footer" data-step-footer="" ref={footer}>
+              <div className="fy-spf__actions">
+                {note === undefined ? null : <div className="fy-spf__note">{note}</div>}
+                {back === undefined ? null : (
+                  <Button
+                    variant="ghost"
+                    className="fy-spf__button"
+                    disabled={back.disabled === true}
+                    onClick={back.onClick}
+                    data-step-back=""
+                  >
+                    {back.label ?? 'Back'}
+                  </Button>
+                )}
+                {later === undefined ? null : (
+                  <Button
+                    variant="outline"
+                    className="fy-spf__button"
+                    disabled={later.disabled === true}
+                    onClick={later.onClick}
+                    {...(later.title === undefined ? {} : { title: later.title })}
+                    {...later.marks}
+                    data-step-later=""
+                  >
+                    {later.label ?? 'Later'}
+                  </Button>
+                )}
+                {next.hidden === true ? null : (
+                  <Button
+                    variant="primary"
+                    className="fy-spf__button"
+                    disabled={locked}
+                    onClick={next.onClick}
+                    data-step-next=""
+                  >
+                    {marked ? <Spinner size={14} wait /> : null}
+                    {next.label}
+                  </Button>
+                )}
+              </div>
+            </footer>
           </div>
         </div>
-        <footer className="fy-spf__footer" data-step-footer="">
-          {note === undefined ? null : <div className="fy-spf__note">{note}</div>}
-          <div className="fy-spf__actions">
-            {back === undefined ? null : (
-              <Button
-                variant="ghost"
-                className="fy-spf__button"
-                disabled={back.disabled === true}
-                onClick={back.onClick}
-                data-step-back=""
-              >
-                {back.label ?? 'Back'}
-              </Button>
-            )}
-            {later === undefined ? null : (
-              <Button
-                variant="outline"
-                className="fy-spf__button"
-                disabled={later.disabled === true}
-                onClick={later.onClick}
-                {...(later.title === undefined ? {} : { title: later.title })}
-                {...later.marks}
-                data-step-later=""
-              >
-                {later.label ?? 'Later'}
-              </Button>
-            )}
-            {next.hidden === true ? null : (
-              <Button
-                variant="primary"
-                className="fy-spf__button"
-                disabled={locked}
-                onClick={next.onClick}
-                data-step-next=""
-              >
-                {marked ? <Spinner size={14} wait /> : null}
-                {next.label}
-              </Button>
-            )}
-          </div>
-        </footer>
       </section>
     </StepDemoSlotContext.Provider>
   );

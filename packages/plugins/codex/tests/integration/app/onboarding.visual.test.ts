@@ -169,8 +169,8 @@ describe('r11 O5: every Codex page, laid out as the owner asked', () => {
             expect(button.right).toBeLessThanOrEqual(m.viewport);
           }
           const widths = m.footer.map(button => button.w);
-          if (viewport.phone) expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(1);
-          else for (const width of widths) expect(Math.abs(width - 136)).toBeLessThanOrEqual(1);
+          // Onboarding O1: a button is as wide as its label (a phone's Next is the full column), never under a tap target.
+          for (const width of widths) expect(width).toBeGreaterThanOrEqual(44);
 
           // (3) Stacked cards.
           expect(m.cards).toHaveLength(cards);

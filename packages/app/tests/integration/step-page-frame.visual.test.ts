@@ -177,7 +177,7 @@ const near = (actual: number, expected: number, tolerance: number): void => {
 
 describe('r11 O2: step page layout, stacked choices left and demo right', () => {
   for (const variant of VARIANTS.filter(v => !v.phone)) {
-    it(`${variant.name}: cards stack in one column, demo on the right, footer buttons exactly 136px`, async () => {
+    it(`${variant.name}: cards stack in one column, demo on the right, footer buttons are as wide as their labels, 12px apart, 44px tall`, async () => {
       const { tab, problems, close } = await open(variant, 'stack');
       try {
         const m = await measure(tab);
@@ -203,20 +203,18 @@ describe('r11 O2: step page layout, stacked choices left and demo right', () => 
         expect(Math.abs(m.demo.y - (m.cards[0]?.y ?? 0))).toBeLessThanOrEqual(8);
         expect(m.demo.w).toBeGreaterThanOrEqual(320);
         expect(m.stickyTop).toBe('sticky');
-        // Fixed footer buttons: 136 x >= 44 (Next is the right-most).
+        // Onboarding O1: no fixed button width (a button is as wide as its label), >= 44 tall (Next is the right-most).
         for (const button of m.footer) {
-          near(button.w, 136, 1);
+          expect(button.w).toBeGreaterThanOrEqual(44);
+          expect(button.w).toBeLessThan(136);
           expect(button.h).toBeGreaterThanOrEqual(44);
         }
         // C59 O8-2, the shared answer-row rule: Back, Later and Next are ONE group, each 12 apart, at the right end of the column
         // (no Back stranded on the far edge).
         near((m.footer[2]?.x ?? 0) - (m.footer[1]?.right ?? 0), 12, 1);
         near((m.footer[1]?.x ?? 0) - (m.footer[0]?.right ?? 0), 12, 1);
-        // An in-body Button is fixed too and 12px from its neighbour.
-        for (const button of m.bodyButtons) {
-          expect(button.w).toBeGreaterThanOrEqual(135);
-          expect(button.h).toBeGreaterThanOrEqual(44);
-        }
+        // An in-body Button is 44px tall and 12px from its neighbour.
+        for (const button of m.bodyButtons) expect(button.h).toBeGreaterThanOrEqual(44);
         near((m.bodyButtons[1]?.x ?? 0) - (m.bodyButtons[0]?.right ?? 0), 12, 1);
         expect(m.overflowX).toBe(false);
         await shotOf(tab, variant, 'stack');
@@ -231,7 +229,7 @@ describe('r11 O2: step page layout, stacked choices left and demo right', () => 
   }
 
   for (const variant of VARIANTS.filter(v => v.phone)) {
-    it(`${variant.name}: demo above the first card and <= 140px, footer in equal thirds, no horizontal scroll`, async () => {
+    it(`${variant.name}: demo above the first card and <= 140px, actions stacked (Next full width, 48px, on top), no horizontal scroll`, async () => {
       const { tab, problems, close } = await open(variant, 'stack');
       try {
         const m = await measure(tab);
@@ -239,11 +237,16 @@ describe('r11 O2: step page layout, stacked choices left and demo right', () => 
         expect(m.demo.h).toBeLessThanOrEqual(140);
         for (const card of m.cards) near(card.x, m.cards[0]?.x ?? 0, 0.5);
         for (const button of m.footer) {
-          near(button.w, m.footer[0]?.w ?? 0, 1);
           expect(button.x).toBeGreaterThanOrEqual(0);
           expect(button.right).toBeLessThanOrEqual(m.viewportWidth);
           expect(button.h).toBeGreaterThanOrEqual(44);
         }
+        const [back, later, next] = m.footer;
+        // Next is the primary: the column wide and 48 tall, ABOVE Back and Later, which share the row under it.
+        near(next?.w ?? 0, 358, 1);
+        expect(next?.h ?? 0).toBeGreaterThanOrEqual(48);
+        expect(next?.bottom ?? 1e9).toBeLessThanOrEqual((back?.y ?? 0) + 12.5);
+        near(back?.w ?? 0, later?.w ?? 0, 1);
         expect(m.overflowX).toBe(false);
         // The demo is really there: a nonzero box that the page shows at its centre, not only "<= 140".
         expect(m.demoVisible).toBe(true);
@@ -282,8 +285,8 @@ describe('r11 O2: step page layout, stacked choices left and demo right', () => 
           expect(text.right, `${label} ends inside the viewport`).toBeLessThanOrEqual(m.viewportWidth);
           expect(button.right).toBeLessThanOrEqual(m.viewportWidth);
         }
-        // The three equal columns hold: Back and Next are the same width, Next in the third column.
-        near(m.labels[0]?.button.w ?? 0, m.labels[1]?.button.w ?? 0, 1);
+        // A phone stacks: Next is the full column, Back is under it.
+        expect(m.labels[1]?.button.w ?? 0).toBeGreaterThanOrEqual(width - 34);
         expect(m.scroller.scrollWidth).toBeLessThanOrEqual(m.scroller.clientWidth);
         await shotOf(tab, variant, 'long-label');
         expect(problems).toEqual([]);
@@ -483,6 +486,7 @@ describe('O11 R5 (O9-15): a footer note moves nothing', () => {
               footer: document.querySelector('[data-step-footer]')?.getBoundingClientRect().height ?? -1,
               note: document.querySelector('[data-footer-note]')?.getBoundingClientRect().bottom ?? null,
               footerTop: document.querySelector('[data-step-footer]')?.getBoundingClientRect().top ?? -1,
+              footerBottom: document.querySelector('[data-step-footer]')?.getBoundingClientRect().bottom ?? -1,
             };
           });
         const before = await read();
@@ -494,8 +498,9 @@ describe('O11 R5 (O9-15): a footer note moves nothing', () => {
         near(after.card, before.card, 0.5);
         near(after.next, before.next, 0.5);
         near(after.footer, before.footer, 0.5);
-        // It is drawn just above the footer, on screen with the buttons.
-        expect(after.note ?? 1e9).toBeLessThanOrEqual(after.footerTop + 1);
+        // On screen with the buttons: at the start of their row (desktop) or just above them (a phone).
+        expect(after.note ?? 1e9).toBeLessThanOrEqual(after.footerBottom + 1);
+        expect(after.note ?? -1).toBeGreaterThan(after.footerTop - 60);
         await shotOf(tab, variant, 'note');
       } finally {
         await close();
