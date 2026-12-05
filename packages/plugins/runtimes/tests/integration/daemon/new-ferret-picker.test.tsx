@@ -26,6 +26,7 @@ import {
 import { createElement } from 'react';
 import { createNewFerretAccountPanel } from '../../../app/views/account-picker-panels.tsx';
 import { hostAssembly, runtimesDaemon } from '../../../daemon/index.ts';
+import { settingsOwners } from '../../support/settings-owners.ts';
 import { cleanupWorlds, fleetWorld } from '../../unit/support/fleet-world.ts';
 
 afterEach(cleanupWorlds);
@@ -90,6 +91,8 @@ async function world() {
     executables: ['/usr/local/bin/claude', '/usr/local/bin/codex'],
     searchPath: '/usr/local/bin',
     plugins: [
+      // The harness plugins' kits: a daemon without Claude's plugin publishes a Claude runtime unavailable on purpose.
+      ...settingsOwners(),
       runtimesDaemon(ctx =>
         hostAssembly({ ...ctx, kernel: { ...ctx.kernel, roots: fleet.roots } } as never),
       ) as DaemonImplementation<any>,
