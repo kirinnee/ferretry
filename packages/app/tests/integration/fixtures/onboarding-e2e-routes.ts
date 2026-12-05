@@ -112,7 +112,11 @@ const matcher = (table: Readonly<Record<string, Handler>>) => {
 };
 
 /** `?projects=fresh`: the machine holds NO project until the Projects page registers one (and one account is already connected). */
-const FRESH = new URLSearchParams(globalThis.location?.search ?? '').get('projects') === 'fresh';
+// After the pairing page's document load the address has no `?projects`: the scene kept its query for this tab (`onboarding-e2e-scene.tsx`).
+const FRESH =
+  (new URLSearchParams(globalThis.location?.search ?? '').get('projects') ??
+    new URLSearchParams(globalThis.sessionStorage?.getItem('fy:scene:onboarding-e2e') ?? '').get('projects')) ===
+  'fresh';
 /** The registry of a fresh machine: what the Projects page registered, and the accounts a link put on it. */
 const registry = new WeakMap<FakeDaemon, { projects: Record<string, unknown>[] }>();
 const MADE_PROJECT = {

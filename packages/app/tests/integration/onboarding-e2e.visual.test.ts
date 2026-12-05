@@ -1071,6 +1071,7 @@ describe('the first run, end to end', () => {
           'provider-custom-gateway',
           'provider-openai-api-key',
           'provider-azure-openai',
+          'provider-mistral',
           'provider-ollama-codex',
         ]);
         const harnessChoices = async (provider: string): Promise<string[]> => {

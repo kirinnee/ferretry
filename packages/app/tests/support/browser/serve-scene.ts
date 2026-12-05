@@ -7,7 +7,7 @@
  *
  *   bun serve-scene.ts --entry <absolute path of the scene's module>
  *
- * Any path under `/d/`, `/settings` or `/pair`, and `/`, answers a page that loads the app's stylesheets and the entry, as the
+ * Any path under `/d/`, `/settings`, `/pair` or `/onboarding`, and `/`, answers a page that loads the app's stylesheets and the entry, as the
  * app's own `app/index.html` does for those routes. The app's `vite.config.ts` is the config (its Tailwind, its text-scale
  * pass, its defines), so the page is styled and built exactly as the release is.
  *
@@ -25,7 +25,7 @@ const packageRoot = resolve(import.meta.dir, '../../..');
 const workspace = resolve(packageRoot, '../..');
 
 const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"><meta name="color-scheme" content="light dark"><title>Ferretry</title></head><body><div id="root"></div><script type="module" src="/@fs${entry}"></script></body></html>`;
-const PAGE = /^\/(?:d\/|settings|pair|$)/u;
+const PAGE = /^\/(?:d\/|settings|pair|onboarding|$)/u;
 
 // Tailwind resolves its `content` globs against the working directory: the app's, whoever started this child.
 process.chdir(packageRoot);

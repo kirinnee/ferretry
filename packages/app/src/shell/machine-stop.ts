@@ -1,5 +1,5 @@
 import { daemonTitle } from '../daemons/daemon-list.ts';
-import { UPDATE_DAEMON_COMMAND } from '../client/sentences.ts';
+import { compareVersions, UPDATE_DAEMON_COMMAND } from '../client/sentences.ts';
 import type { ShellRuntime } from './runtime.ts';
 
 /**
@@ -43,6 +43,11 @@ export interface StopFacts {
   readonly detail?: string;
   /** The status the machine answered, for `turned-away`. */
   readonly status?: number;
+  /**
+   * For `needs-reload`: the version BOTH sides report when they are equal. Then the direction is unknowable (every 5.0
+   * preview build is `5.0.0`), so the page must not claim the machine is newer: an older machine would loop on Reload.
+   */
+  readonly sameVersion?: string;
 }
 
 export interface MachineStop {
@@ -58,7 +63,31 @@ export interface MachineStop {
   readonly reference: string;
 }
 
+/**
+ * The repair for a machine on the same version number but an older build. `fy update` cannot do it: with equal versions
+ * it answers "already up to date" (`updater.ts` `#refreshDefinition`). The preview installs as the nix profile entry
+ * `preview` (`nix profile install …#preview`), which a refreshed upgrade moves to the newest build; then the daemon restarts.
+ */
+const UPDATE_SAME_VERSION_COMMAND = 'nix profile upgrade --refresh preview && fy daemon restart';
+
 const the = (machine: string | undefined): string => machine ?? 'that machine';
+
+/** `a, b and c`. */
+const listed = (names: readonly string[]): string =>
+  names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+
+/**
+ * The reference line for a build mismatch, in plain words when every cause is a piece "with a different contract"
+ * (`asks, vault and mailbox were built differently on each side`); any other cause keeps its own words.
+ */
+function buildReference(detail: string | undefined): string {
+  if (detail === undefined) return 'Reference: versions differ.';
+  const parts = detail.split('; ').map(cause => /^(\S+) has a different contract$/u.exec(cause)?.[1]);
+  const names = parts.filter((name): name is string => name !== undefined);
+  return names.length === parts.length && names.length > 0
+    ? `Reference: ${listed(names)} ${names.length === 1 ? 'was' : 'were'} built differently in this app and on that machine.`
+    : `Reference: ${detail}.`;
+}
 
 /** The page's words for one end state. Total: every kind has them. */
 export function describeStop(facts: StopFacts): MachineStop {
@@ -116,15 +145,24 @@ export function describeStop(facts: StopFacts): MachineStop {
         why: `This app is newer than ${name}. Run the command below on that machine, then reload here.`,
         command: UPDATE_DAEMON_COMMAND,
         primary: { action: 'reload', label: 'Reload' },
-        reference: facts.detail === undefined ? 'Reference: versions differ.' : `Reference: ${facts.detail}.`,
+        reference: buildReference(facts.detail),
       };
     case 'needs-reload':
+      if (facts.sameVersion !== undefined)
+        return {
+          kind: 'needs-reload',
+          headline: `This app and ${name} are different builds`,
+          why: `Both say version ${facts.sameVersion}, so the app cannot tell which one is older. Reload once to get the newest app. If this page comes back, ${name} is the older one: run the command below on it, then reload here. (\`fy update\` would say it is already up to date, because the version number is the same. If \`nix profile list\` shows the Ferretry entry under another name than "preview", use that name.)`,
+          command: UPDATE_SAME_VERSION_COMMAND,
+          primary: { action: 'reload', label: 'Reload' },
+          reference: buildReference(facts.detail),
+        };
       return {
         kind: 'needs-reload',
         headline: `This app needs a reload to use ${name}`,
         why: 'That machine is newer than this app. Reloading gets the new one.',
         primary: { action: 'reload', label: 'Reload' },
-        reference: facts.detail === undefined ? 'Reference: versions differ.' : `Reference: ${facts.detail}.`,
+        reference: buildReference(facts.detail),
       };
     case 'not-paired':
       return {
@@ -169,7 +207,14 @@ export function stopOf(runtime: ShellRuntime, daemon: string): StopFacts | undef
           ...(refusal.reason === undefined ? {} : { reason: refusal.reason }),
         };
   }
-  return { kind: runtime.remedy(daemon) === 'update-daemon' ? 'needs-update' : 'needs-reload', machine, ...withDetail };
+  if (runtime.remedy(daemon) === 'update-daemon') return { kind: 'needs-update', machine, ...withDetail };
+  // Equal versions say nothing about which side is older: name that instead of claiming the machine is newer.
+  const daemonVersion = connection.client.daemonVersion;
+  const same =
+    daemonVersion !== undefined && compareVersions(runtime.appVersion, daemonVersion) === 0
+      ? { sameVersion: daemonVersion }
+      : {};
+  return { kind: 'needs-reload', machine, ...withDetail, ...same };
 }
 
 /**
