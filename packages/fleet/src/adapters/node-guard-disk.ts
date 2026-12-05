@@ -173,6 +173,11 @@ export class NodeGuardDisk implements GuardDisk, FolderDisk {
     }
   }
 
+  /** Linux's `/proc/self/mountinfo`; elsewhere (macOS) nothing, so a pinned tree is walked in full every time. */
+  async mounts(): Promise<string | undefined> {
+    return await readFile('/proc/self/mountinfo', 'utf8').catch(() => undefined);
+  }
+
   async openRead(path: string): Promise<GuardReadHandle> {
     const [handle, identity] = await opened(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     return {

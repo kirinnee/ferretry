@@ -117,6 +117,11 @@ export interface GuardDisk {
   realpath(path: string): Promise<string>;
   /** The entry itself (`lstat`), never followed; `undefined` when nothing is there. */
   identity(path: string): Promise<FileIdentity | undefined>;
+  /**
+   * This process's mount table as it stands now, or `undefined` where it cannot be read. A mount over a file changes
+   * what its name reaches without touching its folder, so a cached folder listing is only as good as this.
+   */
+  mounts?(): Promise<string | undefined>;
   /** Opens to read, without blocking on a pipe. */
   openRead(path: string): Promise<GuardReadHandle>;
   openDirectory(path: string): Promise<GuardDirectoryHandle>;
@@ -249,6 +254,11 @@ export async function resolveStateHomes(
     readonly homes: readonly string[];
     readonly openings?: readonly string[];
     readonly pinned?: readonly string[];
+    /**
+     * Pins the caller has already identified — a pinned tree's entries, each by device+inode and the real path of
+     * where it is — so a tree of thousands of entries is not stat'ed and resolved a second time here.
+     */
+    readonly identified?: readonly { readonly device: bigint; readonly inode: bigint; readonly place: string }[];
     /** A home not there yet is fenced by name instead of failing closed (see above). */
     readonly homesMayBeUnmade?: boolean;
   },
@@ -303,7 +313,7 @@ export async function resolveStateHomes(
   );
   const homes = await known(input.homes, input.homesMayBeUnmade === true);
   const openings = await known(input.openings ?? [], false);
-  const keys = pinned.flat();
+  const keys = [...pinned.flat(), ...(input.identified ?? [])];
   for (const opening of openings) {
     const opensAHome = homes.some(
       home => within(opening.real, home.real) || (opening.device === home.device && opening.inode === home.inode),
