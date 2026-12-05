@@ -154,7 +154,8 @@ describe('the Exaggerated Minimalism specimen', () => {
             expect(report.titleSize).toBeGreaterThanOrEqual(width.phone ? 40 : 48);
             expect(report.titleSize).toBeLessThanOrEqual(52);
             expect(report.displaySize).toBe(width.phone ? '2.6rem' : '3.2rem');
-            expect(report.padPanel).toBe(width.phone ? '18px' : '28px');
+            // The round-safe floor (3e8802cc6b): the wanted padding, never less than half the corner radius, which here is 0.
+            expect(report.padPanel).toBe(width.phone ? 'max(18px, calc(0px * .5))' : 'max(28px, calc(0px * .5))');
             // The keyboard: a field takes a ring of at least 2px.
             await tab.keyboard.press('Tab');
             await tab

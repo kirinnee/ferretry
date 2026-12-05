@@ -136,7 +136,11 @@ describe('the fence (§7.7, §9.3)', () => {
       await symlink(`${home}/state/gate/probe`, `${work}/swap.txt`);
     });
     const root = rootOf(home, 'work', { ferret: 'F1' as FerretId }, { fs: swapping, work });
-    expect(await attempt(root, 'swap.txt')).toBe('refused:changed');
+    // The leaf is opened by descriptor with no link followed (e71ec8f80a, b9994383b6): a link swapped in is ELOOP, which is
+    // `link_escape`. It is refused with no content: the text of the home's probe is never what comes back.
+    const swapped = await attempt(root, 'swap.txt');
+    expect(swapped).toBe('refused:link_escape');
+    expect(swapped).not.toContain(SECRET);
   });
 
   test('S41 a parent folder swapped for a link to the home AT the open boundary is refused', async () => {

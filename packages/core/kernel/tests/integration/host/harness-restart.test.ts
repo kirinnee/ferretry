@@ -172,6 +172,8 @@ async function restartedPane(
     );
   const host = await first.restart();
   expect(builds).toBe(2);
+  // The boot re-attach is a job that runs once after start (171710fb36); a host under test runs it when told to.
+  await host.runJob('ferrets.reattach-panes');
   const seam = await host.provided(FerretsPort).harness?.(id);
   if (seam === undefined) throw new Error('restart must restore the harness facade');
   return { host, seam, state };
