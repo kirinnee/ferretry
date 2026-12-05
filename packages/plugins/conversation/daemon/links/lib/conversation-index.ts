@@ -13,6 +13,7 @@ import { CONVERSATION_NAME_MAX, type LinkableConversation } from '../../../contr
 import type { TranscriptEvent, TranscriptHarness } from '../../reader/lib/transcript/types.ts';
 import { byHarnessFamily } from '../../seams/harness-family.ts';
 import { describeConversation, type DescribedConversation } from './conversation-describer.ts';
+import { openSearchTable } from './conversation-search-table.ts';
 import { isOwnerMessage } from '../../reader/lib/transcript/owner.ts';
 import { codexIndexNames, type TranscriptNames, transcriptNames } from './conversation-name.ts';
 import { spokenMessages, spokenSources, truncateText, writtenSources } from './conversation-text.ts';
@@ -425,49 +426,10 @@ export class ConversationIndex {
     db.run('CREATE INDEX IF NOT EXISTS conv_by_id ON conv (harness, id)');
     db.run('CREATE INDEX IF NOT EXISTS conv_by_last ON conv (last_at DESC)');
     db.run('CREATE INDEX IF NOT EXISTS conv_by_win ON conv (win, last_at DESC)');
-    // The search: a trigram index over `hay` finds a substring without reading every row, kept by two triggers (an UPDATE never
-    // changes `hay`; a write is a DELETE then an INSERT, so the delete one fires). A table that is new beside rows already held
-    // (the cache is kept, not dropped) is FILLED in slices by `#fillSearch`; until it has been, a search uses `instr` instead.
-    const searchHeld =
-      db.query<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE name = 'conv_fts'")[0]?.n === 1;
-    // The table, both triggers and the fill's start are ONE transaction: a stop between them cannot leave an empty table marked
-    // complete. Where the build has no trigram tokenizer (or the table cannot be made at all) the search is left out, not the
-    // index: the triggers are dropped so a write never reaches a table that is not there, and a search uses `instr`.
-    try {
-      db.transaction(() => {
-        db.run("CREATE VIRTUAL TABLE IF NOT EXISTS conv_fts USING fts5(hay, tokenize='trigram')");
-        db.run(
-          'CREATE TRIGGER IF NOT EXISTS conv_search_in AFTER INSERT ON conv BEGIN INSERT INTO conv_fts (rowid, hay) VALUES (new.rowid, new.hay); END',
-        );
-        db.run(
-          'CREATE TRIGGER IF NOT EXISTS conv_search_out AFTER DELETE ON conv BEGIN DELETE FROM conv_fts WHERE rowid = old.rowid; END',
-        );
-        if (!searchHeld) {
-          const end = db.query<{ n: number | null }>('SELECT max(rowid) AS n FROM conv')[0]?.n ?? null;
-          if (end !== null)
-            db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('fill_next', '0'), ('fill_end', ?)", [String(end)]);
-        }
-      });
-    } catch (cause) {
-      this.#searchTable = false;
-      try {
-        db.run('DROP TRIGGER IF EXISTS conv_search_in');
-        db.run('DROP TRIGGER IF EXISTS conv_search_out');
-      } catch {
-        // Nothing more can be done: the failure above is the one said.
-      }
-      this.needs.warn?.(
-        `conversation index: the search table could not be made, so a search reads every row instead (${cause instanceof Error ? cause.message : String(cause)})`,
-      );
-    }
-    const fillNext = this.#searchTable
-      ? db.query<{ v: string }>("SELECT v FROM meta WHERE k = 'fill_next'")[0]?.v
-      : undefined;
-    const fillEnd = this.#searchTable
-      ? db.query<{ v: string }>("SELECT v FROM meta WHERE k = 'fill_end'")[0]?.v
-      : undefined;
-    this.#fill =
-      fillNext === undefined || fillEnd === undefined ? undefined : { next: Number(fillNext), end: Number(fillEnd) };
+    // The search table and the fill it is owed: see `openSearchTable`; where it cannot be made the index runs without it.
+    const search = openSearchTable(db, this.needs.warn);
+    this.#searchTable = search.available;
+    this.#fill = search.fill;
     db.run(
       'CREATE TABLE IF NOT EXISTS index_names (source TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (source, id))',
     );
