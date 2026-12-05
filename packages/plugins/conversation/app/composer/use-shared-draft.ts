@@ -301,6 +301,8 @@ export function useSharedDraft({
   const settled = useRef(new Set<() => void>());
   /** Sends whose clear is still being worked out, each with what waits for it: the mark is kept until then. */
   const clearing = useRef(new Map<SharedDraftSendMark, (() => void)[]>());
+  /** The box the tap emptied while its clear was still being worked out: not an edit of the person's, so never published as one. */
+  const emptiedByTap = useRef<string | null>(null);
 
   const run = useCallback(
     (step: SharedDraftStep, local = false): void => {
@@ -447,6 +449,7 @@ export function useSharedDraft({
   const stopTyping = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
     if (!enabled || text === state.current.text) return;
+    if (text === emptiedByTap.current) return;
     carry(diffToTextOp(state.current.text, text));
     run(applyLocalText(state.current, text, ids), true);
     const now = timers.now();
@@ -574,13 +577,17 @@ export function useSharedDraft({
       const left = leave();
       if (!enabled) return left;
       if (waiting === undefined) apply();
-      else
+      else {
+        // The box shows `left` from now, but the draft's own edit is the clear's, later: the box's change is not its own edit.
+        emptiedByTap.current = left;
         waiting.push(() => {
+          emptiedByTap.current = null;
           // A send that failed meanwhile gave its words back (`abandonSend`): nothing is taken out of the draft.
           if (marked.current?.mark !== mark) return;
           marked.current = null;
           apply();
         });
+      }
       return left;
     },
     [enabled, ids, run, tell],

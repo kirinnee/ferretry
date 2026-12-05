@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { placeLedgerRows } from '../../../../app/chat/ledger-placement.ts';
 import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
-import { hideWaiting, landedIdsShown } from '../../../../app/chat/waiting-fold.ts';
+import { hideWaiting, landedIdsShown, machineShownIds } from '../../../../app/chat/waiting-fold.ts';
 import { MemoryOutboxBackend, type OutboxSender, SendOutbox } from '../../../../app/composer/send-outbox.ts';
 import { joinOutbox } from '../../../../app/queue/send-queue.ts';
 
@@ -42,7 +42,22 @@ const drawn = (
   machine: readonly LedgerSendRecord[],
   transcript: readonly TranscriptEntry[],
   nowMs: number,
-): readonly TranscriptEntry[] => hideWaiting(placeLedgerRows(transcript, joinOutbox(machine, outbox.shown()), nowMs));
+): readonly TranscriptEntry[] =>
+  hideWaiting(
+    placeLedgerRows(
+      transcript,
+      joinOutbox(machine, outbox.shown(), machineShownIds(transcript, machine, nowMs)),
+      nowMs,
+    ),
+  );
+
+/** The ids the chat lets go of: what the page confirms to the outbox. */
+const letGo = (
+  outbox: SendOutbox,
+  machine: readonly LedgerSendRecord[],
+  transcript: readonly TranscriptEntry[],
+  nowMs: number,
+): readonly string[] => landedIdsShown(machineShownIds(transcript, machine, nowMs), outbox.shown());
 
 const own = (entries: readonly TranscriptEntry[]) =>
   entries.filter(entry => entry.id === 'send:m1' || entry.send?.sendId === 'm1');
@@ -106,7 +121,7 @@ describe('a sent message stays on the conversation page until a visible row repl
     const machineRow = record({ fate: 'delivered', fateAt: new Date(T0 + 3_000).toISOString() });
     const rows = drawn(outbox, [machineRow], transcript, T0 + 10_000);
     expect(rows.filter(row => row.text === 'thank you')).toHaveLength(1);
-    expect(landedIdsShown([machineRow], outbox.shown())).toEqual(['m1']);
+    expect(letGo(outbox, [machineRow], transcript, T0 + 10_000)).toEqual(['m1']);
   });
 
   test('held in the agent’s queue: still drawn, and not handed off while the machine’s row is itself hidden', async () => {
@@ -124,9 +139,53 @@ describe('a sent message stays on the conversation page until a visible row repl
     });
     // The machine now has the row (its queue view) — a waiting row the page hides — so this device keeps it drawn.
     expect(own(drawn(outbox, [queued], [], T0 + 60_000))).toHaveLength(1);
-    expect(landedIdsShown([queued], outbox.shown())).toEqual([]);
+    expect(letGo(outbox, [queued], [], T0 + 60_000)).toEqual([]);
     // Once the agent has typed it, the machine's row is visible and this device lets go.
     const typed = record({ fate: 'delivered', fateAt: new Date(T0 + 70_000).toISOString() });
-    expect(landedIdsShown([typed], outbox.shown())).toEqual(['m1']);
+    expect(
+      letGo(outbox, [typed], [{ id: 'u1', kind: 'user', text: 'thank you', at: T0 + 65_000 }], T0 + 70_000),
+    ).toEqual(['m1']);
+  });
+
+  test('the queue event beats the POST answer: the same row stays, before and after the answer', async () => {
+    const clock = { now: T0 };
+    const machine = heldMachine();
+    const outbox = outboxOf(machine.sender, clock);
+    const started = outbox.start({ daemonId: 'd', ferretId: 's', message: 'thank you' });
+    await tick();
+    await tick();
+    // The daemon enqueued before it answered: its row (waiting in the agent's queue) is here, the POST has no answer yet.
+    const queued = record({
+      fate: 'queued',
+      queue: { state: 'queued', stateAt: new Date(T0).toISOString(), revision: 1 },
+    });
+    expect(own(drawn(outbox, [queued], [], T0 + 1_000))).toHaveLength(1);
+    expect(letGo(outbox, [queued], [], T0 + 1_000)).toEqual([]);
+    machine.requests[0]?.answer({ disposition: 'queued' });
+    await started.result;
+    expect(own(drawn(outbox, [queued], [], T0 + 2_000))).toHaveLength(1);
+    expect(letGo(outbox, [queued], [], T0 + 2_000)).toEqual([]);
+  });
+
+  test('a delivered machine record whose transcript is late: one row, long past the 30 s grace, nothing let go', async () => {
+    const clock = { now: T0 };
+    const machine = heldMachine();
+    const outbox = outboxOf(machine.sender, clock);
+    const started = outbox.start({ daemonId: 'd', ferretId: 's', message: 'thank you' });
+    await tick();
+    await tick();
+    machine.requests[0]?.answer({ disposition: 'delivered' });
+    await started.result;
+    const delivered = record({ fate: 'delivered', fateAt: new Date(T0 + 2_000).toISOString() });
+    for (const later of [5_000, 45_000, 5 * 60_000]) {
+      expect(own(drawn(outbox, [delivered], [], T0 + later))).toHaveLength(1);
+      expect(letGo(outbox, [delivered], [], T0 + later)).toEqual([]);
+    }
+    // The transcript arrives: its row wears the send, and only now does this device let go.
+    const transcript: TranscriptEntry[] = [{ id: 'u1', kind: 'user', text: 'thank you', at: T0 + 3_000 }];
+    expect(
+      drawn(outbox, [delivered], transcript, T0 + 6 * 60_000).filter(row => row.text === 'thank you'),
+    ).toHaveLength(1);
+    expect(letGo(outbox, [delivered], transcript, T0 + 6 * 60_000)).toEqual(['m1']);
   });
 });

@@ -64,6 +64,12 @@ export interface OutboxEntry {
   readonly disposition?: string;
   /** When the machine accepted a `sent` entry (ISO); in memory only. It is the row's own "confirmed" time until the machine's record shows it. */
   readonly landedAt?: string;
+  /**
+   * While the send is still working out the shared-draft clear it carries, no outbox sends the entry before this instant
+   * (epoch ms). It is STORED, so a second tab or a reload that finds the entry leaves it to the one preparing it; the words
+   * are recoverable at once, and an entry whose preparer died is sent after this passes.
+   */
+  readonly holdUntil?: number;
 }
 
 /**
@@ -77,9 +83,12 @@ export interface OutboxBackend {
   all(): Promise<readonly OutboxEntry[]>;
   put(entry: OutboxEntry): Promise<void>;
   delete(id: string): Promise<void>;
+  /** Entries live only as long as this tab: a `put` that resolves is no copy that survives it. */
+  readonly volatile?: true;
 }
 
 export class MemoryOutboxBackend implements OutboxBackend {
+  readonly volatile = true as const;
   readonly #entries = new Map<string, OutboxEntry>();
   async all(): Promise<readonly OutboxEntry[]> {
     return [...this.#entries.values()];
@@ -207,6 +216,9 @@ export interface OutboxEnqueue {
   readonly sharedDraft?: DraftSent | Promise<DraftSent | undefined>;
 }
 
+/** How long an entry still preparing its clear is the preparer's alone (the clear's own wait is one second). */
+const PREPARING_HOLD_MS = 10_000;
+
 /** A landed entry is dropped after this long, or beyond this many, even if the machine's record never showed it. */
 const LANDED_KEEP_MS = 10 * 60_000;
 const LANDED_KEEP_MAX = 50;
@@ -319,8 +331,10 @@ export class SendOutbox {
   ): {
     readonly entry: OutboxEntry;
     readonly result: Promise<{ readonly outcome: OutboxOutcome; readonly stored: boolean }>;
-    /** Settles when this device has (or could not keep) its own copy: `true` only once the commit is durable. */
-    readonly stored: Promise<boolean>;
+    /** Settles when this device has (or could not keep) its own copy: `true` only once the commit survives this tab. */
+    readonly durable: Promise<boolean>;
+    /** Settles once the entry has left the outbox: sent, refused and taken back, or cancelled. */
+    readonly gone: Promise<void>;
   } {
     const entry = this.#insert(input, browserOffline() ? 'waiting' : 'sending');
     const kept = this.#persist(entry);
@@ -343,7 +357,25 @@ export class SendOutbox {
       this.#outcomes.delete(entry.id);
       return { outcome, stored: saved };
     })();
-    return { entry, result, stored: kept };
+    return {
+      entry,
+      result,
+      durable: kept.then(saved => saved && this.#backend.volatile !== true),
+      gone: this.#gone(entry.id),
+    };
+  }
+
+  #gone(id: string): Promise<void> {
+    return new Promise(resolve => {
+      const check = (): boolean => {
+        if (this.#entries.has(id)) return false;
+        off();
+        resolve();
+        return true;
+      };
+      const off = this.subscribe(() => void check());
+      check();
+    });
   }
 
   /** Enqueues, drains the ferret and says how THIS entry ended. */
@@ -374,6 +406,7 @@ export class SendOutbox {
       createdAt: new Date(this.#clock()).toISOString(),
       seq: this.#seq,
       phase,
+      ...(input.sharedDraft instanceof Promise ? { holdUntil: this.#clock() + PREPARING_HOLD_MS } : {}),
     };
     this.#entries.set(entry.id, entry);
     this.#publish();
@@ -384,8 +417,9 @@ export class SendOutbox {
   async #carry(id: string, clear: Promise<DraftSent | undefined>): Promise<void> {
     const sharedDraft = await clear.catch(() => undefined);
     const live = this.#entries.get(id);
-    if (sharedDraft === undefined || live === undefined) return;
-    const next: OutboxEntry = { ...live, sharedDraft };
+    if (live === undefined) return;
+    const { holdUntil: _holdUntil, ...ready } = live;
+    const next: OutboxEntry = { ...ready, ...(sharedDraft === undefined ? {} : { sharedDraft }) };
     this.#entries.set(id, next);
     // Published, so every reader of the snapshot — a drain included — sees the clear, not the entry without it.
     this.#publish();
@@ -485,6 +519,8 @@ export class SendOutbox {
       const head = this.#snapshot.find(entry => entry.daemonId === daemonId && entry.ferretId === ferretId);
       if (head === undefined) return;
       if (head.refused === true) return;
+      // Another tab's entry, or one a reload found, still has its clear being worked out by the one that made it.
+      if (head.holdUntil !== undefined && head.holdUntil > this.#clock() && !this.#preparing.has(head.id)) return;
       // Whichever path started this drain, an entry still working out its clear is not sent until it has it; what
       // goes is the entry as it is AFTER the wait, not the one the loop first saw.
       const preparing = this.#preparing.get(head.id);

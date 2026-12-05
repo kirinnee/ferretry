@@ -80,7 +80,8 @@ import {
   reinsertTranscriptionText,
 } from './seam.ts';
 import type { WorkSearchPort } from '../search/work-search.ts';
-import { holdWords, type SendEnd, startSend, takeHeldWords } from './instant-send.ts';
+import { giveWordsBack, holdWords, recoverHeldWords, type SendEnd, startSend } from './instant-send.ts';
+import { useMounted } from './use-mounted.ts';
 import { useSendOutbox } from './send-outbox-wiring.ts';
 import { STILL_UNCONFIRMED_LINE, type UnconfirmedAction, unconfirmedSendOf } from './unconfirmed-send.ts';
 import { UnconfirmedSendNotice } from './unconfirmed-send-notice.tsx';
@@ -779,9 +780,8 @@ export function Composer({
 
   // Words a closed tab held while their copy on this device was not yet safe come back into the box, once.
   useEffect(() => {
-    const held = takeHeldWords(draftStore, scope);
-    const base = draftStore.load(scope);
-    if (held !== '' && !base.includes(held)) setDraft(base.trim() === '' ? held : `${held}\n${base}`);
+    const recovered = recoverHeldWords(draftStore, scope);
+    if (recovered !== null) setDraft(recovered);
   }, [draftStore, scope, setDraft]);
 
   // Turning the preference off must not leave a reader stranded in a mode whose
@@ -810,6 +810,8 @@ export function Composer({
   // Words put back from the transcription log land at the end of THIS composer's draft, when it is the visible one.
   const draftNow = useRef(draft);
   draftNow.current = draft;
+  /** False once this composer has gone: a send that ends after that has no box to update, only the saved draft. */
+  const mounted = useMounted();
   useEffect(() => {
     const onReinsert = (event: Event): void => {
       const element = elementRef.current;
@@ -891,13 +893,6 @@ export function Composer({
     if (left === '') draftStore.clear(sentScope);
   };
 
-  /** A send that did not go gives its words back: in front of whatever was typed since, in the box they came from. */
-  const giveBack = (words: string, sentScope: DaemonFerretScope): void => {
-    const join = (now: string): string => (now.trim() === '' ? words : `${words}\n${now}`);
-    if (daemonFerretKey(sentScope) === scopeKeyNow.current) setDraft(join(draftNow.current));
-    else draftStore.save(sentScope, join(draftStore.load(sentScope)));
-  };
-
   const submit = async (interrupt = false) => {
     if (!canSubmit || submitLock.current || sentFrom.current === draft) return;
     // The word a phone keyboard is still composing is part of the message: the composition ends here,
@@ -956,7 +951,12 @@ export function Composer({
       }
       shared.abandonSend(mark);
       onSendFailed?.();
-      if (instant) giveBack(typed, sentScope);
+      if (instant) {
+        // The words go back in front of whatever was typed since: into the box if it is still here, else the saved draft.
+        const here = mounted.current && daemonFerretKey(sentScope) === scopeKeyNow.current;
+        const text = giveWordsBack(draftStore, sentScope, typed, here ? draftNow.current : null);
+        if (here) setDraft(text);
+      }
       const held = occupiedDraftOf(end.cause);
       const unconfirmedId = unconfirmedSendOf(end.cause);
       // Typed but never shown: the person's text, files and location stay exactly as they were, so the
@@ -969,10 +969,10 @@ export function Composer({
       // The row is drawn and the words are in the outbox: the box empties NOW. The lock holds until it has emptied, so a
       // second press on the same words is no second message.
       sentFrom.current = draft;
-      holdWords(draftStore, sentScope, draft, started);
+      const finished = started.end.then(finish);
+      holdWords(draftStore, sentScope, draft, { ...started, finished });
       emptyBox(mark, sentScope, started.requestId);
       submitLock.current = false;
-      void started.end.then(finish);
       return;
     }
     setSending(true);

@@ -149,3 +149,52 @@ describe('landed rows are let go on time', () => {
     expect(outbox.shown()).toEqual([]);
   });
 });
+
+describe('a second outbox over the same storage leaves an entry that is still preparing its clear alone', () => {
+  test('a second tab (or a reload) does not send it before its clear is ready, and does once the preparer is gone', async () => {
+    const backend = new MemoryOutboxBackend();
+    const first = machine();
+    const one = outboxOf(first.sender, backend);
+    let release: (clear: never) => void = () => undefined;
+    const clear = new Promise<never>(resolve => {
+      release = resolve;
+    });
+    one.outbox.start({ daemonId: 'd', ferretId: 's', message: 'thank you', sharedDraft: clear });
+    await tick();
+    // Another tab opens on the same storage and drains.
+    const second = machine();
+    const two = outboxOf(second.sender, backend);
+    await two.outbox.load();
+    expect(two.outbox.snapshot().map(entry => entry.message)).toEqual(['thank you']);
+    await two.outbox.drainAll();
+    expect(second.bodies).toEqual([]);
+    // The preparer carries on: the clear arrives and the send leaves with it, once.
+    release(clearOf(3));
+    await tick();
+    await tick();
+    expect(first.bodies.map(body => body.sharedDraft)).toEqual([expect.objectContaining({ base: 3 })]);
+    // The stored copy no longer holds anything back.
+    const stored = await backend.all();
+    expect(stored.every(entry => entry.holdUntil === undefined)).toBe(true);
+  });
+
+  test('an entry whose preparer is gone is sent by the next outbox once the hold has passed', async () => {
+    const backend = new MemoryOutboxBackend();
+    const one = outboxOf(machine().sender, backend);
+    one.outbox.start({
+      daemonId: 'd',
+      ferretId: 's',
+      message: 'orphan',
+      sharedDraft: new Promise<never>(() => undefined),
+    });
+    await tick();
+    const second = machine();
+    const two = outboxOf(second.sender, backend);
+    await two.outbox.load();
+    await two.outbox.drainAll();
+    expect(second.bodies).toEqual([]);
+    two.advance(11_000);
+    await two.outbox.drainAll();
+    expect(second.bodies.map(body => body.message)).toEqual(['orphan']);
+  });
+});

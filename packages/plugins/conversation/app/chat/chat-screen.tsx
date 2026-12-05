@@ -60,7 +60,7 @@ import {
 } from './chat-refresh.ts';
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
 import { placeLedgerRows } from './ledger-placement.ts';
-import { landedIdsShown } from './waiting-fold.ts';
+import { landedIdsShown, machineShownIds } from './waiting-fold.ts';
 import { type LedgerSendRecord, ledgerFeed, parseLedgerSendsResponse } from './send-ledger.ts';
 import { type AskReply, SessionChatPage } from './session-chat-page.tsx';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
@@ -281,12 +281,19 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     [outboxAll, daemonId, ferretId],
   );
   const machineSends = useMemo(() => joinQueue(sends, queue), [sends, queue]);
-  const joinedSends = useMemo(() => joinOutbox(machineSends, outboxEntries), [machineSends, outboxEntries]);
-  // A message the machine accepted keeps its row here until the machine's own record shows it; then this device lets go.
+  // What the machine's rows alone would show: this device's row stays, under the send id, until then.
+  const machineShown = useMemo(
+    () => machineShownIds(offline.entries ?? entries, machineSends, Date.now()),
+    [offline.entries, entries, machineSends],
+  );
+  const joinedSends = useMemo(
+    () => joinOutbox(machineSends, outboxEntries, machineShown),
+    [machineSends, outboxEntries, machineShown],
+  );
   useEffect(() => {
-    const shown = landedIdsShown(machineSends, outboxEntries);
-    if (shown.length > 0) outbox?.confirm(shown);
-  }, [machineSends, outboxEntries, outbox]);
+    const landed = landedIdsShown(machineShown, outboxEntries);
+    if (landed.length > 0) outbox?.confirm(landed);
+  }, [machineShown, outboxEntries, outbox]);
   const {
     view: sendViewState,
     tick: settledTick,

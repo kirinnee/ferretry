@@ -339,20 +339,27 @@ export interface OutboxView {
 export const joinOutbox = (
   rows: readonly LedgerSendRecord[],
   entries: readonly OutboxEntry[],
+  /** The ids whose machine row is itself placed and visible in the chat (`machineShownIds`). */
+  shown: ReadonlySet<string>,
 ): readonly LedgerSendRecord[] => {
   const known = new Set(rows.map(row => row.sendId));
   const unknown = entries.filter(entry => !known.has(entry.id));
-  // A message the machine accepted that its own record shows only as WAITING (in the agent's queue) stays drawn: the
-  // chat hides a waiting row of the machine's, and the row must not vanish between "Sent" and the agent reading it.
+  // The machine's row has the id but the chat does not show it yet — it is hidden as waiting in the agent's queue, or
+  // its transcript row is late, or the queue's word beat the POST's answer — so this device's row stays, as the SAME row
+  // under the send id, until the machine's own row is on screen.
   const kept = new Map(
-    entries.filter(entry => entry.phase === 'sent' && known.has(entry.id)).map(entry => [entry.id, entry]),
+    entries.filter(entry => known.has(entry.id) && !shown.has(entry.id)).map(entry => [entry.id, entry]),
   );
   const joined =
     kept.size === 0
       ? rows
       : rows.map(row => {
           const entry = kept.get(row.sendId);
-          if (entry === undefined || row.outbox !== undefined || (row.fate !== 'accepted' && row.fate !== 'queued'))
+          if (
+            entry === undefined ||
+            row.outbox !== undefined ||
+            (row.fate !== 'accepted' && row.fate !== 'queued' && row.fate !== 'delivered')
+          )
             return row;
           return {
             ...row,

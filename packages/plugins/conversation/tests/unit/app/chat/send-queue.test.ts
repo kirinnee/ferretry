@@ -572,16 +572,16 @@ describe('joinOutbox', () => {
 
   test('nothing waiting leaves the rows as they were', () => {
     const rows = [row()];
-    expect(joinOutbox(rows, [])).toBe(rows);
+    expect(joinOutbox(rows, [], new Set())).toBe(rows);
   });
 
   test('a message the machine already knows is shown once, as the machine says it', () => {
     const rows = [row({ sendId: 'o1' })];
-    expect(joinOutbox(rows, [entry()])).toBe(rows);
+    expect(joinOutbox(rows, [entry()], new Set(['o1']))).toBe(rows);
   });
 
   test('a message only on this device becomes a queued bubble marked as the first tick, with its place', () => {
-    const joined = joinOutbox([row()], [entry(), entry({ id: 'o2', reason: 'x', refused: true })]);
+    const joined = joinOutbox([row()], [entry(), entry({ id: 'o2', reason: 'x', refused: true })], new Set());
     expect(joined.map(item => item.sendId)).toEqual(['m1', 'o1', 'o2']);
     expect(joined[1]).toMatchObject({
       fate: 'accepted',
@@ -595,7 +595,7 @@ describe('joinOutbox', () => {
 
   test('files still to upload are named on the bubble, and a message with none names nothing', () => {
     const photo = { name: 'site-photo.png', type: 'image/png', blob: new Blob([]) };
-    const joined = joinOutbox([], [entry({ files: [photo] }), entry({ id: 'o2' })]);
+    const joined = joinOutbox([], [entry({ files: [photo] }), entry({ id: 'o2' })], new Set());
     expect(joined[0]?.outbox?.files).toEqual(['site-photo.png']);
     expect(joined[1]?.outbox).not.toHaveProperty('files');
   });

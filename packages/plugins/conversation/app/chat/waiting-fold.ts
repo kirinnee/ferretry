@@ -11,6 +11,7 @@
 // replacement with the same id (`landedIdsShown`). Pure decisions: no clock, no network.
 
 import type { OutboxEntry } from '../composer/send-outbox.ts';
+import { placeLedgerRows } from './ledger-placement.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import { effectiveQueueState } from '../queue/send-queue.ts';
 import type { TranscriptEntry } from './transcript-entries.ts';
@@ -44,13 +45,23 @@ export const hideWaiting = (entries: readonly TranscriptEntry[]): readonly Trans
 };
 
 /**
- * The ids of messages this device kept drawn after the machine accepted them, whose own row the chat can now show: the
- * machine's record has the id AND is not itself waiting (a waiting one is hidden, so the kept row must stay).
+ * The ids the MACHINE's own rows would show in the chat as they stand: placed (worn by a transcript row, or a row of their
+ * own) and not hidden as waiting. A delivered row the transcript has not carried yet is only "landing" — it will be dropped
+ * after its grace — so it does not count. The device's own row is never part of this: it is what waits for it.
  */
-export const landedIdsShown = (
-  rows: readonly LedgerSendRecord[],
-  entries: readonly OutboxEntry[],
-): readonly string[] => {
-  const visible = new Set(rows.filter(row => !isWaitingSend(row)).map(row => row.sendId));
-  return entries.filter(entry => entry.phase === 'sent' && visible.has(entry.id)).map(entry => entry.id);
+export const machineShownIds = (
+  transcript: readonly TranscriptEntry[],
+  machineRows: readonly LedgerSendRecord[],
+  nowMs: number,
+): ReadonlySet<string> => {
+  const ids = new Set<string>();
+  for (const entry of hideWaiting(placeLedgerRows(transcript, machineRows, nowMs))) {
+    if (entry.send !== undefined) ids.add(entry.send.sendId);
+    else if (entry.ledger !== undefined && entry.ledger.fate !== 'delivered') ids.add(entry.ledger.sendId);
+  }
+  return ids;
 };
+
+/** The messages this device kept drawn after the machine accepted them, whose own row the chat now shows: let go. */
+export const landedIdsShown = (shown: ReadonlySet<string>, entries: readonly OutboxEntry[]): readonly string[] =>
+  entries.filter(entry => entry.phase === 'sent' && shown.has(entry.id)).map(entry => entry.id);

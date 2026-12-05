@@ -5,6 +5,7 @@ import type { ReactElement } from 'react';
 import { sendReceipt } from '../../../../app/chat/send-receipt-model.ts';
 import { Composer } from '../../../../app/composer/composer.tsx';
 import { DaemonDraftStore, type DraftStorage } from '../../../../app/composer/drafts.ts';
+import { tabClosed } from '../../../../app/composer/instant-send.ts';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
 import { MemoryOutboxBackend, type OutboxSender, SendOutbox } from '../../../../app/composer/send-outbox.ts';
 import {
@@ -158,7 +159,7 @@ describe('the rows a chat draws for them', () => {
 
   test('the labels: Sending, Queued on this phone, Sent', async () => {
     const name = async (phase: 'sending' | 'waiting' | 'sent', disposition?: string) => {
-      const [row] = joinOutbox([], [await entryOf(phase, disposition)]);
+      const [row] = joinOutbox([], [await entryOf(phase, disposition)], new Set());
       if (row === undefined) throw new Error('no row');
       return sendReceipt(row).name;
     };
@@ -170,7 +171,7 @@ describe('the rows a chat draws for them', () => {
 
   test('one row only once the machine’s record has the id, and that is the moment to let go', async () => {
     const sent = await entryOf('sent', 'queued');
-    expect(joinOutbox([], [sent])).toHaveLength(1);
+    expect(joinOutbox([], [sent], new Set())).toHaveLength(1);
     const ledger = {
       sendId: sent.id,
       acceptedAt: sent.createdAt,
@@ -179,11 +180,13 @@ describe('the rows a chat draws for them', () => {
       fate: 'queued',
       senderKind: 'human',
     } as LedgerSendRecord;
-    expect(joinOutbox([ledger], [sent])).toHaveLength(1);
-    expect(landedIdsShown([], [sent])).toEqual([]);
+    expect(joinOutbox([ledger], [sent], new Set())).toHaveLength(1);
+    expect(landedIdsShown(new Set(), [sent])).toEqual([]);
     // A row the machine holds as WAITING is hidden by the chat, so it is not yet the moment to let go.
-    expect(landedIdsShown([ledger], [sent])).toEqual([]);
-    expect(landedIdsShown([{ ...ledger, fate: 'delivered' }], [sent])).toEqual([sent.id]);
+    expect(landedIdsShown(new Set(), [sent])).toEqual([]);
+    expect(landedIdsShown(new Set([sent.id]), [sent])).toEqual([sent.id]);
+    // Once the machine's row is itself on screen, it alone is drawn.
+    expect(joinOutbox([ledger], [sent], new Set([sent.id]))).toEqual([ledger]);
   });
 });
 
@@ -322,6 +325,7 @@ describe('closing right after Send does not lose the words', () => {
     await first.press();
     expect(first.box()).toBe('');
     run(() => first.tree.unmount());
+    tabClosed();
     const again = await mount(() => new Promise(() => undefined), new MemoryOutboxBackend(), first.store);
     expect(again.box()).toBe('please keep these words');
   });
@@ -338,6 +342,7 @@ describe('closing right after Send does not lose the words', () => {
     await runAsync(async () => await tick());
     expect(first.box()).toBe('');
     run(() => first.tree.unmount());
+    tabClosed();
     const later = await mount(() => new Promise(() => undefined), new MemoryOutboxBackend(), first.store);
     expect(later.box()).toBe('only in memory');
     run(() => later.tree.unmount());
@@ -350,6 +355,47 @@ describe('closing right after Send does not lose the words', () => {
     run(() => accepted.tree.unmount());
     const fresh = await mount(() => new Promise(() => undefined), new MemoryOutboxBackend(), accepted.store);
     expect(fresh.box()).toBe('');
+  });
+
+  test('the REAL memory fallback is no copy that survives the tab: the words stay until the machine answers', async () => {
+    // `put` resolves, but a Map dies with the tab, so the hold is not let go on that.
+    const first = await mount(() => new Promise(() => undefined), new MemoryOutboxBackend());
+    first.type('only in a Map');
+    await first.press();
+    await runAsync(async () => await tick());
+    expect(first.box()).toBe('');
+    run(() => first.tree.unmount());
+    tabClosed();
+    const again = await mount(() => new Promise(() => undefined), new MemoryOutboxBackend(), first.store);
+    expect(again.box()).toBe('only in a Map');
+  });
+
+  test('a refusal that comes after the composer has gone leaves the words in the saved draft', async () => {
+    let refuse: (cause: unknown) => void = () => undefined;
+    const first = await mount(() => new Promise((_resolve, reject) => (refuse = reject)));
+    first.type('refused later');
+    await first.press();
+    run(() => first.tree.unmount());
+    refuse(new DaemonCallError(404, 'not_found', 'Session not found'));
+    await runAsync(async () => await tick());
+    tabClosed();
+    const again = await mount(() => new Promise(() => undefined), new MemoryOutboxBackend(), first.store);
+    expect(again.box()).toBe('refused later');
+  });
+
+  test('recovered words are saved as the draft before the held copy goes: a tab closed again at once keeps them', async () => {
+    const first = await mount(() => new Promise(() => undefined), held());
+    first.type('twice closed');
+    await first.press();
+    run(() => first.tree.unmount());
+    tabClosed();
+    const second = await mount(() => new Promise(() => undefined), new MemoryOutboxBackend(), first.store);
+    expect(second.box()).toBe('twice closed');
+    // Gone again before the box's own 400 ms save could run.
+    run(() => second.tree.unmount());
+    tabClosed();
+    const third = await mount(() => new Promise(() => undefined), new MemoryOutboxBackend(), first.store);
+    expect(third.box()).toBe('twice closed');
   });
 
   test('once the copy on this device is durable, nothing comes back', async () => {
