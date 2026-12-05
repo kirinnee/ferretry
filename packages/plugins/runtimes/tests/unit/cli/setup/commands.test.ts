@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { renderHarnessScan, renderScan } from '../../../../cli/lib/setup/commands.ts';
+import manifest from '../../../../manifest.ts';
 import { authorityOf, fakeWorld, machine, runVerb, scan } from '../fleet/account-fakes.ts';
 
 const bothInstalled = () =>
@@ -67,11 +68,35 @@ describe('renderHarnessScan skills line', () => {
   });
 });
 
+describe('runtime scan', () => {
+  it('should name the machine install verb of this binary beside the command for a missing tool', async () => {
+    const world = fakeWorld({ interactive: false });
+    await runVerb(world, 'runtime scan', []);
+    should(world.out.text('report')).match(/, or: fz machine install codex\b/);
+  });
+});
+
+describe('runtime add and link help', () => {
+  const helpOf = (name: string): string => {
+    const found = manifest.actions.cli.find(candidate => candidate.verb === name);
+    if (found === undefined) throw new Error(`no verb ${name}`);
+    return JSON.stringify([found.summary, found.args, found.options]);
+  };
+
+  it('should name no harness: the tools come from runtime scan, not from this text', () => {
+    for (const name of ['runtime add', 'runtime link']) {
+      should(helpOf(name)).not.match(/claude|codex/iu);
+    }
+  });
+});
+
 describe('renderScan', () => {
   it('should show each tool found, the one that is missing, and the runtime an import would make', () => {
-    const text = renderScan(scan());
+    const text = renderScan(scan(), 'fz');
     should(text).match(/^Claude Code\n {2}Your login: signed in as you@example\.com/);
-    should(text).match(/Codex is not installed; install it with: npm i -g @openai\/codex/);
+    should(text).match(
+      /Codex is not installed; install it with: npm i -g @openai\/codex, or: fz machine install codex/,
+    );
     should(text).match(/An import would create:\n {2}claude-default {2}\(Claude Code, profile default\)/);
     should(text).not.match(/not possible/);
   });
@@ -94,6 +119,7 @@ describe('renderScan', () => {
         harnesses: [],
         runtimes: [],
       }),
+      'fz',
     );
     should(text).equal('Codex is not installed; No package manager was found. Install it by hand with: npm i -g x');
   });
@@ -112,6 +138,7 @@ describe('renderScan', () => {
         harnesses: [],
         runtimes: [],
       }),
+      'fz',
     );
     should(text).equal('Codex is not installed; install npm first. Install it by hand with: codex');
   });
@@ -133,6 +160,7 @@ describe('renderScan', () => {
         harnesses: [],
         runtimes: [],
       }),
+      'fz',
     );
     should(text).equal(
       'Antigravity is not installed. Ferretry has no install step for Antigravity: install its CLI so `agy` is on PATH.',
@@ -147,6 +175,7 @@ describe('renderScan', () => {
         notes: [{ harness: 'claude-code', text: 'CLAUDE.md and AGENTS.md match.' }],
         importing: { available: false, reason: 'Account changes are switched off.' },
       }),
+      'fz',
     );
     should(text)
       .match(/mine already uses that Claude Code login and profile, so no new runtime would be added\./)
