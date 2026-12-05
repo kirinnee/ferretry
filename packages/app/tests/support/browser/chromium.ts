@@ -73,7 +73,11 @@ const launch = async (): Promise<Browser> => {
     process.env.FY_BROWSER_LOOPBACK_ONLY === '1'
       ? ['--proxy-server=socks5://127.0.0.1:9', '--proxy-bypass-list=127.0.0.1;localhost']
       : [];
-  return await chromium.launch({ executablePath, headless: true, args: loopbackOnly });
+  const browser = await chromium.launch({ executablePath, headless: true, args: loopbackOnly });
+  // ONE line per test process naming the build every visual number came from: an unpinned Chrome moves them
+  // (style-pairs: 15.67 on the box's Chrome 154, 14.855 on the CI runner's).
+  console.error(`🌐 Chromium ${browser.version()} (${executablePath})`);
+  return browser;
 };
 
 /**
