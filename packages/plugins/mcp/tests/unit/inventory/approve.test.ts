@@ -141,12 +141,13 @@ describe('McpProjectApproval', () => {
         mcpServers: {
           weird: { type: 'ws', url: 'wss://mcp.example.invalid/' },
           mismatched: { type: 'http', command: '/bin/echo' },
+          both: { type: 'http', url: 'https://mcp.example.invalid/mcp', command: '/bin/echo' },
         },
       });
       const h = harness(files);
 
       // Act / Assert
-      for (const name of ['weird', 'mismatched'])
+      for (const name of ['weird', 'mismatched', 'both'])
         should((await refusalOf(h.approval.preview('s1', await idOf(h, name)))).code).equal('mcp_approve_ambiguous');
       should(h.requests).deepEqual([]);
     });
