@@ -2,12 +2,18 @@ import { ferretOf } from '@ferretry/core-gate/contract';
 import { ApiError, headerValue, jsonResponse } from '@ferretry/kernel/contract';
 import { FerretLiveReadSchema, SubtreeViewSchema } from '../../contract/index.ts';
 import { ConditionalFleetList } from '../lib/fleet-list/conditional.ts';
+import { milliseconds } from '@ferretry/std';
 import { liveRead } from '../lib/protocol/session-subtree.ts';
 import { SessionStateSchema } from '../lib/protocol/session.ts';
 import type { SessionId } from '../lib/session-id.ts';
 import { SubtreeService } from '../lib/session/pack/subtree.ts';
 import { hiddenFromLiveList } from '../modules/archive.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
+
+/** The longest the live list waits for the records and the archive to load: well inside Bun's socket idle timeout. */
+const LIST_READY_WAIT_MS = 4_000;
+/** What the CLI and the app already treat as "starting" (code `daemon_starting`, 503): retry, never "the daemon is down". */
+const STILL_STARTING = 'the daemon is still starting; try again in a moment';
 
 function register(f: FerretsContext): FeatureContribution | undefined {
   const { kernel, registry, service, ready, storeLoaded, pathFerret, mayAct, isArchived, sessionStore } = f;
@@ -27,8 +33,19 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       // The LIVE list: a ferret the archive took out of the live set is left out (nothing is deleted: its record, its
       // documents and `GET /v1/ferrets/:id` stay, and a write brings it back); `GET /v1/archived-sessions` lists it.
       'GET /v1/ferrets': async call => {
-        await ready();
-        await storeLoaded.catch(() => undefined);
+        // Bounded: at 10,000 sessions a boot outlasts the socket's idle timeout, and a request that waits it out is dropped
+        // with no answer, which reads as "the daemon is dead". Past the bound it says it is still starting.
+        let cancel = (): void => {};
+        const late = new Promise<'late'>(resolve => {
+          cancel = kernel.clock.after(milliseconds(LIST_READY_WAIT_MS), () => resolve('late'));
+        });
+        try {
+          const loaded = ready().then(() => storeLoaded.catch(() => undefined));
+          if ((await Promise.race([loaded.then(() => 'ready' as const), late])) === 'late')
+            throw new ApiError(503, STILL_STARTING, 'daemon_starting');
+        } finally {
+          cancel();
+        }
         // Hidden only while ARCHIVED AND STOPPED: a ferret the record holds in any other state is live whatever the archive
         // flag says (an adopted live pane writes only the record, and a revival's document write may still be on its way).
         const live = (await service.list()).filter(
