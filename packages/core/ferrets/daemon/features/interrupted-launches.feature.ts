@@ -1,5 +1,7 @@
 import { StorageResumeRepository } from '../adapters/session/resume/storage-resume-repository.ts';
 import { buildInterruptedLaunches, INTERRUPTED_LAUNCH_JOB } from '../modules/interrupted-launches.ts';
+import { unsettledSessions } from '../lib/ferrets/session-document.ts';
+import type { SessionId } from '../lib/session-id.ts';
 import { buildInterruptedMoves } from '../modules/interrupted-moves.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
@@ -9,7 +11,12 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   // left `created` or `starting`, whose terminal the runner PROVES is not there, is recorded failed with the reason, so it
   // stops counting as a running sub-ferret and reads as what it is. Once the daemon serves, under each ferret's own queue,
   // at most one pass cap of them; a launch this process began since it booted is never touched.
+  // Only a session that may be unsettled is read (`unsettledSessions`): a launch in flight is a `starting` record or a document
+  // the index says is not ended, so an ended ferret's documents are never read. (The moves pass still reads every config: a crash
+  // between a move's restamp and its retarget can leave the intent beside a stopped record.)
+  const live = (): readonly SessionId[] => [...unsettledSessions(registry, sessionStore.listSessions())];
   const pass = buildInterruptedLaunches({
+    live,
     repository: new StorageResumeRepository(sessionStore),
     serial: sessionFiles.serial,
     gate: sessionFiles.launchGate,
