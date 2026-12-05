@@ -1017,3 +1017,75 @@ describe('AnalyticsIngestionService.ingest and the session archive', () => {
     should([...store.saved.keys()]).deepEqual([]);
   });
 });
+
+describe('AnalyticsIngestionService documents of a stopped session', () => {
+  it('should read the documents of only the sessions due this pass, never of the whole backlog', async () => {
+    // Arrange: 1,000 ended sessions and a cap of 200 — the 10,000-ferret backlog in miniature. Their summaries are
+    // free (the registry holds them); a session's own documents cost two disk reads each.
+    const ids = Array.from({ length: 1_000 }, (_, index) => `s${String(index)}`);
+    const documentReads: string[] = [];
+    const store = new MemoryStore();
+    const service = new AnalyticsIngestionService({
+      candidates: {
+        listCandidates: async () =>
+          ids.map(id => candidate({ id, turns: null, startedAt: null, contextEndPercent: null })),
+        evidence: async id => {
+          documentReads.push(id);
+          return {
+            selectedModel: null,
+            turns: 4,
+            startedAt: '2026-08-01T00:00:00.000Z',
+            contextWindow: null,
+            contextEndPercent: 10,
+          };
+        },
+      },
+      folds: {
+        foldFor: async (_id, aliasGroups) =>
+          foldAnalyticsTurns(readEvidence([usageEvent('claude-opus-5', 10, 10)]), aliasGroups),
+      },
+      store,
+      pricing: async () => RATES,
+      clock: { now: () => '2026-08-02T00:00:00.000Z' },
+      concurrency: 2,
+      readsPerPass: 200,
+      rebuildRequired: false,
+    });
+
+    // Act
+    const first = await service.ingest();
+    const second = await service.ingest();
+
+    // Assert: two passes read the documents of 400 sessions, not 2,000; the evidence still lands on the row.
+    should([first.ingested, second.ingested]).deepEqual([200, 200]);
+    should(documentReads).have.length(400);
+    should(store.saved.get('s0')?.raw.contextEndPercent).equal(10);
+  });
+
+  it('should read no document at all for a pass with nothing due', async () => {
+    // Arrange
+    let documentReads = 0;
+    const test = harness(
+      ['s1', 's2'].map(id => candidate({ id })),
+      async () => readEvidence([usageEvent('claude-opus-5', 10, 10)]),
+      {
+        candidates: {
+          listCandidates: async () => ['s1', 's2'].map(id => candidate({ id })),
+          evidence: async () => {
+            documentReads += 1;
+            return undefined;
+          },
+        },
+      },
+    );
+    await test.service.ingest();
+    documentReads = 0;
+
+    // Act
+    const summary = await test.service.ingest();
+
+    // Assert
+    should(summary.unchanged).equal(2);
+    should(documentReads).equal(0);
+  });
+});
