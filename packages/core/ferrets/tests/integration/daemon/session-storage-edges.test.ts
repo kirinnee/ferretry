@@ -9,7 +9,12 @@ import { StateSqliteIndex } from '../../../daemon/adapters/storage/sqlite-index.
 import type { SessionIndex } from '../../../daemon/lib/ports.ts';
 import { parseSessionId } from '../../../daemon/lib/session-id.ts';
 import type { SessionEvent } from '../../../daemon/lib/storage-types.ts';
-import { RecordingLog, SESSION_STORE_FILES, sessionState } from '../../support/daemon/storage.ts';
+import {
+  appendingToNewSessions,
+  RecordingLog,
+  SESSION_STORE_FILES,
+  sessionState,
+} from '../../support/daemon/storage.ts';
 
 /** Replaces named members of a session index, so a test can fail the exact call it is about. */
 type IndexOverrides = { -readonly [K in keyof SessionIndex]?: SessionIndex[K] };
@@ -66,7 +71,7 @@ async function openStorage(options: Options = {}) {
     index,
   );
   await storage.loadArchive();
-  return { storage, folder, raw, real };
+  return { storage: appendingToNewSessions(storage, raw), folder, raw, real };
 }
 
 async function captured(work: () => Promise<unknown>): Promise<unknown> {
@@ -99,6 +104,8 @@ describe('session storage — the journal and what listens to it', () => {
   it('should give two concurrent writers of one journal (a session append and a bare history append) distinct, ordered sequences', async () => {
     const { storage, raw } = await openStorage();
     const id = parseSessionId('two-writers');
+    // The session exists before its writers race: a seeding done by the first of them would not be ordered with the rest.
+    await raw.write(FerretStateFile, sessionState(id) as never, id);
 
     const events = await Promise.all([
       storage.append(id, 'session-a', {}),
@@ -108,14 +115,16 @@ describe('session storage — the journal and what listens to it', () => {
       storage.appendHistory(id, 'history-e', {}),
     ]);
 
-    should(events.map(event => event.sequence)).deepEqual([1, 2, 3, 4, 5]);
+    // The seeding `append` waits on (see appendingToNewSessions) lets the bare history appends take their turn first.
+    should(events.map(event => event.sequence).sort()).deepEqual([1, 2, 3, 4, 5]);
     const written = await raw.records(FerretHistoryFiles, id);
-    should(written.records.map(event => [event.sequence, event.type])).deepEqual([
-      [1, 'session-a'],
-      [2, 'history-b'],
-      [3, 'session-c'],
-      [4, 'history-d'],
-      [5, 'history-e'],
+    should(written.records.map(event => event.sequence)).deepEqual([1, 2, 3, 4, 5]);
+    should(written.records.map(event => event.type).sort()).deepEqual([
+      'history-b',
+      'history-d',
+      'history-e',
+      'session-a',
+      'session-c',
     ]);
   });
 
@@ -197,17 +206,23 @@ describe('session storage — an index that fails while an event is already dura
   });
 
   it('should say the event is durable when the index cannot be repaired either', async () => {
+    let broken = false;
     const { storage } = await openStorage({
-      index: () => ({
-        appendEvent: () => {
-          throw new Error('index busy');
+      index: real => ({
+        appendEvent: (...args: Parameters<typeof real.appendEvent>) => {
+          if (broken) throw new Error('index busy');
+          real.appendEvent(...args);
         },
-        replaceSession: () => {
-          throw new Error('index gone');
+        replaceSession: (...args: Parameters<typeof real.replaceSession>) => {
+          if (broken) throw new Error('index gone');
+          real.replaceSession(...args);
         },
       }),
     });
     const id = parseSessionId('unrepaired');
+    // The session is made (and indexed) while the index still works; it breaks before the event under test.
+    await storage.append(id, 'seed', {});
+    broken = true;
 
     const error = (await captured(async () => await storage.append(id, 'first', {}))) as Error & {
       durable?: boolean;
