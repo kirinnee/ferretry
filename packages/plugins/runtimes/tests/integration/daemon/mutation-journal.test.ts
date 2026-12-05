@@ -203,23 +203,42 @@ describe('the mutation journal', () => {
     expect(await readFile(created, 'utf8')).toBe('a file where the folder was');
   });
 
-  it('names a folder it set aside as displaced when it can neither empty it nor put it back', async () => {
+  it('refuses a created folder that is no longer empty without ever moving it, and names nothing as displaced', async () => {
     const world = await fleetWorld();
-    const created = join(world.fleet, 'made');
-    const stuck = faultingDisk(world.disk, async (call, args) => {
-      if (call === 'rename' && args[1] === created) throw new Error('the disk refused the move back');
+    // `fleet/homes` is the folder the kernel pins by identity: it can be judged only where it stands.
+    const created = join(world.fleet, 'homes');
+    const moves: string[] = [];
+    const racing = faultingDisk(world.disk, async (call, args) => {
+      if (call === 'rename') moves.push(`${String(args[0])} -> ${String(args[1])}`);
+      // Somebody's folder lands after the journal last looked and before it acts on the folder.
+      if ((call === 'rename' || call === 'remove') && args[0] === created) {
+        await mkdir(join(created, 'runtime-a'), { recursive: true });
+        await writeFile(join(created, 'runtime-a', 'theirs.txt'), 'somebody else');
+      }
     });
-    const journal = new FileMutationJournal(stuck, async () => undefined);
+    const journal = new FileMutationJournal(racing, async () => undefined);
     await journal.captureDirectory(created);
     await mkdir(created);
-    await writeFile(join(created, 'theirs.txt'), 'somebody else');
 
     const outcome = await journal.rollback();
 
+    expect(moves).toEqual([]);
     expect(outcome.unrestored[0]?.reason).toMatch(/no longer empty/u);
-    expect(outcome.displaced).toHaveLength(1);
-    expect(outcome.displaced[0]?.path).toBe(created);
-    expect(await readFile(join(outcome.displaced[0]?.movedTo as string, 'theirs.txt'), 'utf8')).toBe('somebody else');
+    expect(outcome.displaced).toEqual([]);
+    expect(await readFile(join(created, 'runtime-a', 'theirs.txt'), 'utf8')).toBe('somebody else');
+    expect((await readdir(world.fleet)).filter(isMutationReservedName)).toEqual([]);
+  });
+
+  it('removes an empty fleet/homes it created cleanly: rollback complete, nothing displaced', async () => {
+    const world = await fleetWorld();
+    const created = join(world.fleet, 'homes');
+    const journal = journalOf(world);
+    await journal.captureDirectory(created);
+    await mkdir(created);
+
+    expect(await journal.rollback()).toEqual({ unrestored: [], displaced: [] });
+    expect(await exists(created)).toBe(false);
+    expect((await readdir(world.fleet)).filter(isMutationReservedName)).toEqual([]);
   });
 
   it('raises a move that fails while the path is still there, and accepts one that failed because it just went', async () => {

@@ -1,4 +1,4 @@
-import { byRecordedHarness, type RecordedFamily } from '../../../../contract/records.ts';
+import { byRecordedHarness, type RecordedFamily } from '../../../../contract/harness-family.ts';
 import type { ClockPort } from '../../../lib/ports.ts';
 import type { ObserverFacts } from '../../../lib/session/observer/facts.ts';
 import {
