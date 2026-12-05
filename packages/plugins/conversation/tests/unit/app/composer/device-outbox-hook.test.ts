@@ -56,12 +56,21 @@ describe('conversation.device-outbox', () => {
     expect(entries[1]?.references).toEqual([]);
   });
 
-  test('an entry leaves when the outbox sends it', async () => {
+  test('a message the machine accepted stays as `sent` until the outbox lets it go', async () => {
     const { hook, enqueue, outbox } = harness(accepting);
-    await enqueue('A', 'bye');
+    const entry = await enqueue('A', 'bye');
     expect(hook.entries('A')).toHaveLength(1);
     await outbox.drain(DAEMON, 'A');
+    expect(hook.entries('A').map(e => [e.message, e.phase])).toEqual([['bye', 'sent']]);
+    outbox.confirm([entry.id]);
     expect(hook.entries('A')).toEqual([]);
+  });
+
+  test('a waiting entry says `waiting`, and one for another daemon never shows', async () => {
+    const { hook, enqueue, outbox } = harness();
+    await enqueue('A', 'later');
+    await outbox.enqueue({ daemonId: 'other', ferretId: 'A', message: 'elsewhere' });
+    expect(hook.entries('A').map(e => [e.message, e.phase])).toEqual([['later', 'waiting']]);
   });
 
   test('an entry also leaves when the owner cancels it', async () => {
@@ -126,7 +135,7 @@ describe('conversation.device-outbox', () => {
       sharedDraft: { text: 'draft' } as never,
     });
     const [entry] = hook.entries('A');
-    expect(Object.keys(entry ?? {}).sort()).toEqual(['createdAt', 'ferretId', 'id', 'message', 'references']);
+    expect(Object.keys(entry ?? {}).sort()).toEqual(['createdAt', 'ferretId', 'id', 'message', 'phase', 'references']);
   });
 
   test('the hook is declared as a provided shared action whose narrowing accepts it and nothing else', () => {

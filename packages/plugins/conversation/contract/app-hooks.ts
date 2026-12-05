@@ -48,6 +48,11 @@ export interface DeviceOutboxEntry {
   readonly reason?: string;
   /** The machine answered "no" (not "I can't be reached"): the owner must edit or cancel it in the chat. */
   readonly refused?: true;
+  /**
+   * Where the message is: a request is out (`sending`), nothing could be sent yet (`waiting`), or the machine accepted it
+   * and this device keeps the row until the machine's own record has it (`sent`). Absent where a provider does not say.
+   */
+  readonly phase?: 'sending' | 'waiting' | 'sent';
 }
 
 /**
@@ -63,7 +68,10 @@ export const CONVERSATION_DEVICE_OUTBOX_HOOK = 'conversation.device-outbox' as c
 export interface ConversationDeviceOutbox {
   /** Calls `listener` when any entry changes. Returns how to stop. */
   readonly subscribe: (listener: () => void) => () => void;
-  /** This device's messages to `ferret` that have not reached the machine, oldest first; the same array until it changes. */
+  /**
+   * This device's messages to `ferret` that have not reached the machine, plus the ones the machine accepted (`phase:
+   * 'sent'`) and this device still shows until the machine's own record has them; oldest first; the same array until it changes.
+   */
   readonly entries: (ferret: string) => readonly DeviceOutboxEntry[];
 }
 

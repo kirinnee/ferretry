@@ -22,6 +22,7 @@ const project = (entry: OutboxEntry): DeviceOutboxEntry =>
     createdAt: entry.createdAt,
     ...(entry.reason === undefined ? {} : { reason: entry.reason }),
     ...(entry.refused === true ? { refused: true as const } : {}),
+    ...(entry.phase === undefined ? {} : { phase: entry.phase }),
   });
 
 /**
@@ -41,7 +42,9 @@ export function deviceOutboxFor(
   return Object.freeze({
     subscribe: outbox.subscribe,
     entries: (ferret: string): readonly DeviceOutboxEntry[] => {
-      const source = outbox.entriesFor(daemon, ferret);
+      // `shown()`, not `entriesFor()`: it also holds the rows the machine accepted and has not shown yet (`sent`).
+      // Its array is the same object until something changes, and the filtered one is only re-made when an entry is.
+      const source = outbox.shown().filter(entry => entry.daemonId === daemon && entry.ferretId === ferret);
       const previous = kept.get(ferret);
       if (
         previous !== undefined &&
