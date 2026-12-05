@@ -2052,6 +2052,23 @@ answers every match oldest first with that same offset and a scrubbed snippet; t
 to a match's offset and scrolls to the row that holds it. A search is asked once per query and is not
 conditional.
 
+**New records are read forward from a byte, and every page says where its whole records end.** A `log-page`
+is `{ v: 2, ferret, log, start, end, file, offsets }`. `end` is the byte just after the last WHOLE record the read
+went through: a record the harness is still writing (no line feed yet) is never served and `end` stops before it,
+so `end` is always a record boundary. `GET …/log-page?from=<end>&file=<token>` with **no `before`** is the forward
+read: every whole record from `from` to the end of the file, with the same rendering, the same masking (one Vault
+read per page) and the same route guard as every other page. Reading again from the `end` it answered neither
+serves a record twice nor skips one, however the file grew in between; nothing appended is an empty `log` with
+`start = end = from`. It is bounded by `limit` (200, at most 2,000) like any page: when more records than that
+arrived, the newest `limit` are served and `start` is greater than `from`, which is how the page says "I did not
+begin at your cursor" — the chat then reads `[from, start)` with the backward pages above. `409 log_cursor_stale`
+answers a `file` that is no longer the session's transcript and a `from` past the end of the file (a cursor from
+another file's time); the chat drops what it holds and reads the tail again. A forward read is a query, so it is
+not conditional; the tail's `304` is unchanged. `v: 2` added `end` as a required field and kept no `v: 1`
+spelling: a tab from before the release fails to parse a page and takes the version-skew Reload. The record
+vocabulary of `log` is open — a client draws a line it does not know as text, never fails on it — so a later
+partial-record kind needs no change to this page.
+
 **An image of a transcript is addressed, not embedded.** `/logs` prints `[fy-image <handle> <type>]`
 where an image was, and `GET /v1/ferrets/:ferretId/transcript-images/:handle` answers one image as JSON
 (`{ image: { handle, mediaType, byteLength }, base64 }`). The handle names a record by its offset and

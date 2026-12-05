@@ -213,7 +213,6 @@ describe('G163 start is a bounded byte offset', () => {
     ['a before that is not a number', { before: 'all' }],
     ['a before of Infinity', { before: 'Infinity' }],
     ['a negative from', { before: '10', from: '-1' }],
-    ['a from with no before', { from: '0' }],
     ['a from past before', { before: '5', from: '9' }],
   ])('G163 %s is a 400 invalid_query', async (_name, query) => {
     const refused = await refusal(Promise.resolve(routes[ROUTE](call(query))));
@@ -259,7 +258,7 @@ describe('G163 file is an opaque digest, never the path', () => {
   test('G163 the digest is 22 characters of base64url, and the answer holds exactly the contract fields', async () => {
     const { routes } = readerOver(() => entriesOf(SEEDED));
     const body = JSON.parse((await routes[ROUTE](call())).body) as Record<string, unknown>;
-    expect(Object.keys(body).sort()).toEqual(['file', 'ferret', 'log', 'offsets', 'start', 'v'].sort());
+    expect(Object.keys(body).sort()).toEqual(['end', 'file', 'ferret', 'log', 'offsets', 'start', 'v'].sort());
     expect(body.file).toMatch(DIGEST);
   });
 
