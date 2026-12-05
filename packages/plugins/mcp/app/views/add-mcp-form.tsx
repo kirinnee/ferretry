@@ -17,7 +17,7 @@
  *
  * Nothing here decides what is allowed: the contract's refusal rule runs as the person types, and the daemon runs it again.
  */
-import { Button, cn, Loading } from '@ferretry/app/ui';
+import { Button, cn, Loading, useChangeAuthority } from '@ferretry/app/ui';
 import { CheckCircle2, Plus, RotateCw } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type {
@@ -119,6 +119,9 @@ export function AddMcpForm({
   const live = useRef('');
   // The preview names the runtime in words; the read waits until a login add is chosen.
   const runtimeNames = useRuntimeNames(client, draft.scope === 'login');
+  // The sign-in look below is a POST that needs fleet.configure; it runs only while that is open now, never to raise a prompt.
+  const authority = useChangeAuthority(client);
+  const mayLook = authority?.kind === 'open';
 
   // Whether a project write is possible here at all: read once.
   useEffect(() => {
@@ -170,11 +173,13 @@ export function AddMcpForm({
   }, [key, client, ferretId, previewDebounceMs]);
 
   // A project server whose address asks for a sign-in makes Claude ask and sign in itself: ask the daemon to look, so the
-  // form can say so. A refused or failed look says nothing (the project add is not blocked by it).
+  // form can say so. It is skipped unless fleet.configure is open right now (the look is a POST the person did not ask for,
+  // so it must never raise a passkey step-up). A refused or failed look says nothing (the project add is not blocked by it).
   // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is the identity of the request, scope and draft
   useEffect(() => {
     setSignsInKey(null);
-    if (result.kind !== 'ready' || draft.scope !== 'project' || result.request.server.transport !== 'url') return;
+    if (!mayLook || result.kind !== 'ready' || draft.scope !== 'project' || result.request.server.transport !== 'url')
+      return;
     const request = result.request;
     const timer = setTimeout(() => {
       previewMachineMcp(client, request).then(
@@ -185,7 +190,7 @@ export function AddMcpForm({
       );
     }, previewDebounceMs);
     return () => clearTimeout(timer);
-  }, [key, client, previewDebounceMs]);
+  }, [key, client, previewDebounceMs, mayLook]);
 
   const update = (patch: Partial<McpDraft>): void => {
     setFailure(null);
@@ -605,6 +610,8 @@ function AddedStep({
   }, []);
 
   const canReload = ferretId !== undefined;
+  // An Every ferret server that signs in reaches no ferret before the sign-in: a reload now would pick up nothing.
+  const reloadReady = canReload && !(added.scope === 'machine' && oauth && !signedIn);
   return (
     <div className="fy-action-form__body" data-add-mcp-added={added.scope}>
       <p className="fy-action-form__ok" role="status">
@@ -664,7 +671,7 @@ function AddedStep({
           </span>
         </label>
       ) : null}
-      {canReload && queued === null && !confirming ? (
+      {reloadReady && queued === null && !confirming ? (
         <fieldset className="fy-action-form__fieldset" data-add-mcp-when="">
           <legend className="fy-action-form__label">Reload</legend>
           <div className="fy-choice-cards">
@@ -733,7 +740,7 @@ function AddedStep({
             <Button disabled={busy !== null} onClick={host.close} size="sm" type="button" variant="ghost">
               {queued === null ? (canReload ? 'Later' : 'Done') : 'Close'}
             </Button>
-            {queued === null && canReload ? (
+            {queued === null && reloadReady ? (
               <Button
                 data-add-mcp-reload=""
                 disabled={busy !== null}

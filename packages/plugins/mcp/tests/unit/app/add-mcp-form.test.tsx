@@ -103,7 +103,9 @@ describe('mcp#0 Add MCP server — project scope', () => {
       [ADD_PROJECT]: projectAdded,
       [RESTART]: { restarted: [{ id: 'f1' }], queued: [], skipped: [], failed: [] },
     });
-    expect(calls[0]).toEqual({ route: LISTING, params: { ferretId: 'f1' }, body: undefined });
+    expect(calls.find(call => call.route === LISTING)).toEqual(
+      expect.objectContaining({ route: LISTING, params: { ferretId: 'f1' }, body: undefined }),
+    );
     expect(root.textContent).toContain('Writes .mcp.json in w;');
     await fillCommand(root);
     expect(text(root, '[data-add-mcp-preview="project"]')).toContain('new file');
@@ -594,6 +596,11 @@ const PREVIEW_MACHINE = 'POST /v1/mcp/servers/preview';
 const ADD_MACHINE = 'POST /v1/mcp/servers';
 const machinePreview = (over = {}) => ({ scope: 'machine', replaces: false, ferrets: 3, oauth: false, ...over });
 const machineAdded = (over = {}) => ({ scope: 'machine', name: 'mobbin', oauth: false, ...over });
+const GRANTS = 'GET /v1/grants';
+const grants = (configure: boolean, configureRefusal: string) => ({
+  capabilities: [{ capability: 'fleet', configure, configureRefusal }],
+});
+const GRANTS_OPEN = grants(true, 'granted');
 const URL_PLACEHOLDER = 'input[placeholder="https://mcp.sentry.dev/mcp"]';
 
 /** The form as the app mounts it by default: no initial scope, so it starts on Every ferret. */
@@ -668,6 +675,9 @@ describe('mcp#2 Add MCP server — Every ferret', () => {
     expect(start?.body).toEqual({ redirectUri: 'https://pwa.example.test/oauth/mcp-callback' });
     expect(document.body.querySelector('[data-mcp-sign-in="waiting"]')).not.toBeNull();
     expect(root.textContent).toContain('once you have signed in');
+    // Nothing reaches a ferret before the sign-in, so there is nothing to reload yet.
+    expect(root.querySelector('[data-add-mcp-reload]')).toBeNull();
+    expect(root.querySelector('[data-add-mcp-when]')).toBeNull();
     await click(document.body, '[data-mcp-sign-in-cancel]');
   });
 
@@ -724,7 +734,10 @@ describe('mcp#2 Add MCP server — Every ferret', () => {
   });
 
   it('warns on This project when the address asks for a sign-in, and not when it does not', async () => {
-    const asks = await openDefault({ [PREVIEW_MACHINE]: machinePreview({ oauth: true }) }, { initialScope: 'project' });
+    const asks = await openDefault(
+      { [GRANTS]: GRANTS_OPEN, [PREVIEW_MACHINE]: machinePreview({ oauth: true }) },
+      { initialScope: 'project' },
+    );
     await fillUrl(asks.root);
     expect(text(asks.root, '[data-add-mcp-project-signs-in]')).toContain(
       'A project server makes Claude ask and sign in itself',
@@ -732,16 +745,33 @@ describe('mcp#2 Add MCP server — Every ferret', () => {
     await mounted?.unmount();
     mounted = undefined;
     const quiet = await openDefault(
-      { [PREVIEW_MACHINE]: machinePreview({ oauth: false }) },
+      { [GRANTS]: GRANTS_OPEN, [PREVIEW_MACHINE]: machinePreview({ oauth: false }) },
       { initialScope: 'project' },
     );
     await fillUrl(quiet.root);
     expect(quiet.root.querySelector('[data-add-mcp-project-signs-in]')).toBeNull();
   });
 
+  it.each([
+    ['locked (the passkey is not confirmed)', grants(false, 'step-up-required')],
+    ['refused (no configure grant)', grants(false, 'device-not-granted')],
+    ['unreadable', new Error('no grants')],
+  ])('typing a URL on This project with configure %s makes no machine preview call', async (_name, answer) => {
+    const { root, calls } = await openDefault(
+      { [GRANTS]: answer, [PREVIEW_MACHINE]: machinePreview({ oauth: true }), [PREVIEW_PROJECT]: projectPreview() },
+      { initialScope: 'project' },
+    );
+    await fillUrl(root);
+    await wait(10);
+    expect(calls.some(call => call.route === PREVIEW_MACHINE)).toBe(false);
+    expect(root.querySelector('[data-add-mcp-project-signs-in]')).toBeNull();
+    // The project preview and add are untouched.
+    expect(root.querySelector<HTMLButtonElement>('[data-action-submit]')?.disabled).toBe(false);
+  });
+
   it('a failed look on This project says nothing and never blocks the project add', async () => {
     const { root } = await openDefault(
-      { [PREVIEW_MACHINE]: new Error('down'), [PREVIEW_PROJECT]: projectPreview() },
+      { [GRANTS]: GRANTS_OPEN, [PREVIEW_MACHINE]: new Error('down'), [PREVIEW_PROJECT]: projectPreview() },
       { initialScope: 'project' },
     );
     await fillUrl(root);
