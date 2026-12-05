@@ -223,11 +223,11 @@ export default definePlugin({
           { flag: '--login <id>', help: 'the login it uses' },
           {
             flag: '--harness <tool>',
-            help: 'the tool to run (see `fy runtime scan`): needed for one that signs in on this machine itself, or beyond Claude Code and Codex',
+            help: 'the tool to run (see `fy runtime scan`): needed for one that signs in on this machine itself, or one with no login of its own',
           },
           {
             flag: '--profile <name>',
-            help: 'the profile it uses (left out for a tool beyond Claude Code and Codex, a plain one is made)',
+            help: 'the profile it uses (left out for a tool with no profile of its own, a plain one is made)',
           },
           { flag: '--add-another', help: 'add it even when another runtime already uses this login and profile' },
           { flag: '--dry-run', help: 'show what would change, and change nothing' },
@@ -294,9 +294,9 @@ export default definePlugin({
       }),
       verb('runtime link', {
         summary: "link one harness's own sign-in and setup as a runtime, with no questions (for scripts)",
-        args: [{ name: 'tool', help: 'the tool to link: claude or codex' }],
+        args: [{ name: 'tool', help: 'the tool to link (see `fy runtime scan`)' }],
         options: [
-          { flag: '--name <name>', help: 'the runtime’s name; default is the suggested one (claude-default)' },
+          { flag: '--name <name>', help: 'the runtime’s name; default is the suggested one (<tool>-default)' },
           {
             flag: '--only <what>',
             help: 'import only this part again: `skills` takes the skills and adds them to each profile in use, nothing else',

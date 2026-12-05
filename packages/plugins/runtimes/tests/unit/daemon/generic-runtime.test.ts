@@ -81,9 +81,12 @@ async function fixture(
     files?: Readonly<Record<string, unknown>>;
     signIn?: 'machine';
     solo?: boolean;
+    /** Whose copy `detect` reports; the installer's own run replaces it with the pinned copy. */
+    source?: 'configured' | 'pinned' | 'path';
   } = {},
 ) {
   const key = options.key ?? 'fourth';
+  let copySource = options.source;
   let installed = true;
   let detectFailure = false;
   let modelFailure = false;
@@ -110,6 +113,7 @@ async function fixture(
             run: async () => {
               installerRuns += 1;
               installed = true;
+              if (copySource !== undefined) copySource = 'pinned';
               return { installed: true };
             },
           },
@@ -118,7 +122,12 @@ async function fixture(
     detect: async () => {
       if (detectFailure) throw new Error('private failure that must not be quoted');
       return installed
-        ? { found: true, binary: '/fixture/bin/fourth', version: '1.0.0' }
+        ? {
+            found: true,
+            binary: '/fixture/bin/fourth',
+            version: '1.0.0',
+            ...(copySource === undefined ? {} : { source: copySource }),
+          }
         : { found: false, reason: 'Install Fourth' };
     },
     models: async () => {
@@ -678,6 +687,41 @@ test('a harness with no package manager is installed by its own pinned installer
   expect(installed.json()).toMatchObject({ outcomes: [{ harness: 'fourth', outcome: 'installed' }] });
   expect(f.installerRuns()).toBe(1);
   expect(f.spawns).toEqual([]);
+});
+
+test('the scan labels a configured or PATH copy as the person’s own, and says nothing of the pinned one', async () => {
+  const notes: Record<string, string | undefined> = {};
+  for (const source of ['configured', 'path', 'pinned'] as const) {
+    const f = await fixture({ noInstall: true, installer: true, source });
+    const scan = await f.host.request('GET', '/v1/runtimes/setup/scan');
+    notes[source] = scan
+      .json<{ tools: { harness: string; installed: boolean; note?: string }[] }>()
+      .tools.find(tool => tool.harness === 'fourth')?.note;
+  }
+  expect(notes.configured).toContain("not Ferretry's pinned copy");
+  expect(notes.path).toContain("not Ferretry's pinned copy");
+  expect(notes.pinned).toBeUndefined();
+});
+
+test('a copy only on PATH does not answer already-installed: the pinned installer is offered and runs', async () => {
+  const f = await fixture({ noInstall: true, installer: true, source: 'path' });
+  const installed = await f.host.request('POST', '/v1/runtimes/machine/tools/install', {
+    body: { harnesses: ['fourth'] },
+  });
+  expect(installed.json()).toMatchObject({ outcomes: [{ harness: 'fourth', outcome: 'installed' }] });
+  expect(f.installerRuns()).toBe(1);
+  const again = await f.host.request('POST', '/v1/runtimes/machine/tools/install', { body: { harnesses: ['fourth'] } });
+  expect(again.json()).toMatchObject({ outcomes: [{ harness: 'fourth', outcome: 'already-installed' }] });
+  expect(f.installerRuns()).toBe(1);
+});
+
+test('a configured binary is the person’s explicit choice: the installer is not offered over it', async () => {
+  const f = await fixture({ noInstall: true, installer: true, source: 'configured' });
+  const installed = await f.host.request('POST', '/v1/runtimes/machine/tools/install', {
+    body: { harnesses: ['fourth'] },
+  });
+  expect(installed.json()).toMatchObject({ outcomes: [{ harness: 'fourth', outcome: 'already-installed' }] });
+  expect(f.installerRuns()).toBe(0);
 });
 
 test('a harness whose installer is opt-in is marked so in the scan, and is still installable on request', async () => {

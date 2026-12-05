@@ -60,6 +60,7 @@ import {
 } from './chat-refresh.ts';
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
 import { placeLedgerRows } from './ledger-placement.ts';
+import { landedIdsShown, machineShownIds } from './waiting-fold.ts';
 import { type LedgerSendRecord, ledgerFeed, parseLedgerSendsResponse } from './send-ledger.ts';
 import { type AskReply, SessionChatPage } from './session-chat-page.tsx';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
@@ -279,7 +280,20 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     () => outboxAll.filter(entry => entry.daemonId === daemonId && entry.ferretId === ferretId),
     [outboxAll, daemonId, ferretId],
   );
-  const joinedSends = useMemo(() => joinOutbox(joinQueue(sends, queue), outboxEntries), [sends, queue, outboxEntries]);
+  const machineSends = useMemo(() => joinQueue(sends, queue), [sends, queue]);
+  // What the machine's rows alone would show: this device's row stays, under the send id, until then.
+  const machineShown = useMemo(
+    () => machineShownIds(offline.entries ?? entries, machineSends, Date.now()),
+    [offline.entries, entries, machineSends],
+  );
+  const joinedSends = useMemo(
+    () => joinOutbox(machineSends, outboxEntries, machineShown),
+    [machineSends, outboxEntries, machineShown],
+  );
+  useEffect(() => {
+    const landed = landedIdsShown(machineShown, outboxEntries);
+    if (landed.length > 0) outbox?.confirm(landed);
+  }, [machineShown, outboxEntries, outbox]);
   const {
     view: sendViewState,
     tick: settledTick,
@@ -396,12 +410,8 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
 function useSyncOutbox(
   outbox: ReturnType<typeof useSendOutbox>,
   none: (listener: () => void) => () => void,
-): ReturnType<NonNullable<ReturnType<typeof useSendOutbox>>['snapshot']> {
-  return useSyncExternalStore(
-    outbox?.subscribe ?? none,
-    outbox?.snapshot ?? emptyOutbox,
-    outbox?.snapshot ?? emptyOutbox,
-  );
+): ReturnType<NonNullable<ReturnType<typeof useSendOutbox>>['shown']> {
+  return useSyncExternalStore(outbox?.subscribe ?? none, outbox?.shown ?? emptyOutbox, outbox?.shown ?? emptyOutbox);
 }
 
 const NO_ENTRIES: readonly never[] = [];

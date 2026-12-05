@@ -315,7 +315,8 @@ const stillLanding = (
 ): boolean => {
   if (record.fate !== 'delivered') return false;
   const confirmed = instant(record.fateAt) ?? instant(record.evidence?.observedAt);
-  if (confirmed === undefined || nowMs - confirmed > LANDING_GRACE_MS) return false;
+  // A row this device keeps (`outbox`) waits for the transcript as long as it is kept (the outbox lets go of it), not 30 s.
+  if (record.outbox === undefined && (confirmed === undefined || nowMs - confirmed > LANDING_GRACE_MS)) return false;
   const accepted = instant(record.acceptedAt) ?? Number.NEGATIVE_INFINITY;
   return !entries.some(
     (entry, index) =>

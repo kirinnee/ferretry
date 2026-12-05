@@ -9,7 +9,7 @@ import { DaemonCallError } from '@ferretry/app';
 import { heldRead, type PluginClient } from '@ferretry/kernel/manifest';
 import { FerretQueueSchema, type QueuedMessage, QueueEditRequestSchema } from '@ferretry/core-mailbox/contract';
 import type { LedgerSendRecord } from '../chat/send-ledger.ts';
-import { type OutboxEntry, type SendOutbox, WAITING_REASON } from '../composer/send-outbox.ts';
+import { type OutboxEntry, type OutboxPhase, type SendOutbox, WAITING_REASON } from '../composer/send-outbox.ts';
 
 /** The half's client, as far as the queue uses it. */
 type QueueClient = Pick<PluginClient, 'call' | 'conditional'>;
@@ -318,8 +318,14 @@ export interface OutboxView {
   /** Its place among this ferret's entries that are still on the device (1-based), and how many there are. */
   readonly position: number;
   readonly of: number;
+  /** Where it is: a request is out, nothing could be sent yet, or the machine accepted it and this row waits for its record. */
+  readonly phase?: OutboxPhase;
+  /** For `sent`: what the machine made of it (`queued`, `delivered`). */
+  readonly disposition?: string;
   /** Names of the files it carries that are not uploaded yet: they go up before the send. */
   readonly files?: readonly string[];
+  /** The row is the machine's own; this device only keeps it drawn until the chat can show it (see {@link joinOutbox}). */
+  readonly kept?: true;
 }
 
 /**
@@ -333,30 +339,61 @@ export interface OutboxView {
 export const joinOutbox = (
   rows: readonly LedgerSendRecord[],
   entries: readonly OutboxEntry[],
+  /** The ids whose machine row is itself placed and visible in the chat (`machineShownIds`). */
+  shown: ReadonlySet<string>,
 ): readonly LedgerSendRecord[] => {
   const known = new Set(rows.map(row => row.sendId));
-  const waiting = entries.filter(entry => !known.has(entry.id));
-  if (waiting.length === 0) return rows;
+  const unknown = entries.filter(entry => !known.has(entry.id));
+  // The machine's row has the id but the chat does not show it yet — it is hidden as waiting in the agent's queue, or
+  // its transcript row is late, or the queue's word beat the POST's answer — so this device's row stays, as the SAME row
+  // under the send id, until the machine's own row is on screen.
+  const kept = new Map(
+    entries.filter(entry => known.has(entry.id) && !shown.has(entry.id)).map(entry => [entry.id, entry]),
+  );
+  const joined =
+    kept.size === 0
+      ? rows
+      : rows.map(row => {
+          const entry = kept.get(row.sendId);
+          if (
+            entry === undefined ||
+            row.outbox !== undefined ||
+            (row.fate !== 'accepted' && row.fate !== 'queued' && row.fate !== 'delivered')
+          )
+            return row;
+          return {
+            ...row,
+            outbox: { reason: WAITING_REASON, phase: 'sent' as const, position: 1, of: 1, kept: true as const },
+          };
+        });
+  if (unknown.length === 0) return joined;
+  // "Nth of M" counts only what is still on this device, not what the machine already accepted.
+  const waiting = unknown.filter(entry => entry.phase !== 'sent');
   return [
-    ...rows,
-    ...waiting.map(
-      (entry, index): LedgerSendRecord => ({
+    ...joined,
+    ...unknown.map((entry): LedgerSendRecord => {
+      const delivered = entry.phase === 'sent' && entry.disposition === 'delivered';
+      return {
         sendId: entry.id,
         acceptedAt: entry.createdAt,
         message: entry.message,
         attachmentIds: [...entry.attachmentIds],
-        fate: 'accepted',
+        fate: delivered ? 'delivered' : 'accepted',
+        // The machine's own word that it has it, so the row is held as "landing" until the transcript carries it.
+        ...(delivered && entry.landedAt !== undefined ? { fateAt: entry.landedAt } : {}),
         senderKind: 'human',
-        queue: { state: 'queued', stateAt: entry.createdAt, revision: 0 },
+        ...(delivered ? {} : { queue: { state: 'queued' as const, stateAt: entry.createdAt, revision: 0 } }),
         outbox: {
           reason: entry.reason ?? WAITING_REASON,
           ...(entry.refused === true ? { refused: true as const } : {}),
-          position: index + 1,
+          phase: entry.phase ?? 'waiting',
+          ...(entry.disposition === undefined ? {} : { disposition: entry.disposition }),
+          position: waiting.indexOf(entry) + 1,
           of: waiting.length,
           ...(entry.files.length === 0 ? {} : { files: entry.files.map(file => file.name) }),
         },
-      }),
-    ),
+      };
+    }),
   ];
 };
 
