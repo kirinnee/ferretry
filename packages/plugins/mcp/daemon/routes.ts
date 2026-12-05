@@ -7,6 +7,12 @@ import {
   type RouteHandler,
 } from '@ferretry/kernel/contract';
 import {
+  McpApprovePreviewRequestSchema,
+  McpApprovePreviewSchema,
+  McpApproveRequestSchema,
+  McpApprovedSchema,
+  type McpApprovePreview,
+  type McpApproved,
   McpCheckRequestSchema,
   McpOAuthCompleteRequestSchema,
   McpOAuthCompletionSchema,
@@ -42,6 +48,9 @@ export interface McpInventorySubsystem {
   machine(): Promise<McpInventory>;
   ferret(ferretId: string): Promise<McpInventory>;
   check(id: string, ferretId?: string): Promise<McpCheckResult>;
+  /** What approving one project server would let run, and the approval itself (owner !A676). */
+  approvePreview(ferretId: string, id: string): Promise<McpApprovePreview>;
+  approve(ferretId: string, id: string, digest: string): Promise<McpApproved>;
 }
 
 /** The five sign-in acts (today's `mcp-oauth.ts`). */
@@ -94,8 +103,20 @@ export function inventoryRoutes(subsystem: McpInventorySubsystem): {
   readonly 'GET /v1/mcp': RouteHandler;
   readonly 'POST /v1/mcp/check': RouteHandler;
   readonly 'GET /v1/ferrets/:ferretId/mcp/servers': RouteHandler;
+  readonly 'POST /v1/ferrets/:ferretId/mcp/servers/approve/preview': RouteHandler;
+  readonly 'POST /v1/ferrets/:ferretId/mcp/servers/approve': RouteHandler;
 } {
   return {
+    'POST /v1/ferrets/:ferretId/mcp/servers/approve/preview': async call => {
+      const id = ferretId(call);
+      const request = await parseBody(call.request, McpApprovePreviewRequestSchema);
+      return await answer(async () => McpApprovePreviewSchema.parse(await subsystem.approvePreview(id, request.id)));
+    },
+    'POST /v1/ferrets/:ferretId/mcp/servers/approve': async call => {
+      const id = ferretId(call);
+      const request = await parseBody(call.request, McpApproveRequestSchema);
+      return await answer(async () => McpApprovedSchema.parse(await subsystem.approve(id, request.id, request.digest)));
+    },
     'GET /v1/mcp': async () => await answer(() => subsystem.machine()),
     'POST /v1/mcp/check': async call => {
       const request = await parseBody(call.request, McpCheckRequestSchema);

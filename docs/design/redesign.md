@@ -2567,7 +2567,7 @@ scoped handle:
   already is), never the kernel's: the kernel enforces only the relative set, the links and the fence, and it accepts
   ANY existing absolute folder outside the fence, `~` and the folder that holds the state home included.
   `plugin-graph` finds a manifest whose grant is outside the allow-list `PROJECT_FILES_ALLOWED` (exactly `.mcp.json`,
-  `.claude/skills/*/**`, `.agents/skills/*/**`, one constant in the kernel manifest module), extended only by a kernel
+  `.claude/settings.local.json`, `.claude/skills/*/**`, `.agents/skills/*/**`, one constant in the kernel manifest module), extended only by a kernel
   change. **What an adapter must check before it uses the handle:**
   1. The folder is, BY REAL PATH, exactly one root Projects registers or a Ferrets worktree, read again on EVERY call
      and never cached: compare `realpath(subfolder)` with `realpath(known root)` and pass the real path (a root

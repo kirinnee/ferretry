@@ -63,6 +63,133 @@ const panel = async (answers: Answers, calls: Call[] = []) => {
 const rows = (root: HTMLElement, attribute: string): string[] =>
   [...root.querySelectorAll(`[${attribute}]`)].map(row => row.getAttribute(attribute) ?? '');
 
+const APPROVE_PREVIEW = 'POST /v1/ferrets/:ferretId/mcp/servers/approve/preview';
+const APPROVE = 'POST /v1/ferrets/:ferretId/mcp/servers/approve';
+const DIGEST = 'a'.repeat(64);
+
+describe('DOM tests — approving a project server', () => {
+  const preview = {
+    name: 'lint',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['lint', '--fix'],
+    envNames: ['LINT_HOME'],
+    headerNames: [],
+    loaderEnv: [],
+    root: '/work/app',
+    digest: DIGEST,
+  };
+
+  it('shows what would run on the confirm step, then approves that one server with the preview’s digest and re-reads', async () => {
+    const calls: Call[] = [];
+    let approved = false;
+    const listing = () =>
+      approved
+        ? McpInventorySchema.parse({
+            ...MCP,
+            servers: MCP.servers.map(server =>
+              server.name === 'lint'
+                ? { ...server, runtimes: [{ runtime: 'claude-work', approval: 'pending', awaitingTrust: true }] }
+                : server,
+            ),
+          })
+        : MCP;
+    const { root } = await panel(
+      {
+        [SERVERS]: listing,
+        [APPROVE_PREVIEW]: preview,
+        [APPROVE]: () => {
+          approved = true;
+          return { name: 'lint', approval: 'pending', awaitingTrust: true, changed: true };
+        },
+      },
+      calls,
+    );
+    // Only the pending project server offers Approve; nothing is sent until it is pressed.
+    expect(
+      [...root.querySelectorAll('[data-mcp-approve]')].map(button => button.getAttribute('data-mcp-approve')),
+    ).toEqual(['lint']);
+    expect(calls.filter(call => call.route === APPROVE_PREVIEW)).toEqual([]);
+
+    await click(root, '[data-mcp-approve="lint"]');
+
+    // The confirm step shows the exact command and the variable NAMES, and nothing is approved yet.
+    expect(text(root, '[data-mcp-approve-runs]')).toBe('npx lint --fix');
+    expect(text(root, '[data-mcp-approve-names]')).toContain('LINT_HOME');
+    expect(text(root, '[data-mcp-approve-gap]')).toBe(
+      'Approval is for the name; later edits to .mcp.json are not asked again.',
+    );
+    expect(calls.filter(call => call.route === APPROVE)).toEqual([]);
+    expect(calls.find(call => call.route === APPROVE_PREVIEW)).toMatchObject({
+      params: { ferretId: 'ferret-a' },
+      body: { id: 'id-lint-project' },
+    });
+
+    await click(root, '[data-mcp-approve-go]');
+
+    // One approval, carrying the preview's digest; the row re-reads and says plainly what is left to do.
+    expect(calls.filter(call => call.route === APPROVE)).toEqual([
+      expect.objectContaining({ params: { ferretId: 'ferret-a' }, body: { id: 'id-lint-project', digest: DIGEST } }),
+    ]);
+    expect(text(root, '[data-mcp-row="lint"] [data-mcp-status]')).toBe('Approved · waiting for trust');
+    expect(text(root, '[data-mcp-row="lint"] [data-mcp-detail]')).toBe(
+      'Approved. Claude Code still asks you to trust this folder the first time a ferret opens it.',
+    );
+    expect(root.querySelector('[data-mcp-approve]')).toBeNull();
+  });
+
+  it('shows a headers command in full as a command that will run, and loader variables with their values and a warning', async () => {
+    const { root } = await panel(
+      {
+        [APPROVE_PREVIEW]: {
+          ...preview,
+          transport: 'http',
+          command: undefined,
+          args: undefined,
+          url: 'https://mcp.example.invalid/mcp',
+          headersHelper: '/usr/local/bin/make-headers --all',
+          envNames: ['LINT_HOME', 'NODE_OPTIONS'],
+          loaderEnv: [{ name: 'NODE_OPTIONS', value: '--require /tmp/x.js' }],
+        },
+      },
+      [],
+    );
+    await click(root, '[data-mcp-approve="lint"]');
+
+    expect(text(root, '[data-mcp-approve-helper]')).toContain('will also run');
+    expect(text(root, '[data-mcp-approve-helper]')).toContain('/usr/local/bin/make-headers --all');
+    expect(text(root, '[data-mcp-approve-loader]')).toContain('Warning');
+    expect(text(root, '[data-mcp-approve-loader]')).toContain('NODE_OPTIONS=--require /tmp/x.js');
+    // A loader variable is shown with its value, so it is not also listed as "values are not shown".
+    expect(text(root, '[data-mcp-approve-names]')).toBe('It also sets: LINT_HOME (values are not shown).');
+  });
+
+  it('cancel approves nothing, and a refusal is said in words', async () => {
+    const calls: Call[] = [];
+    const { root } = await panel(
+      {
+        [APPROVE_PREVIEW]: preview,
+        [APPROVE]: new DaemonCallError(
+          409,
+          'mcp_approve_changed',
+          'The “lint” entry in .mcp.json changed since you looked at it.',
+        ),
+      },
+      calls,
+    );
+    await click(root, '[data-mcp-approve="lint"]');
+    await click(root, '[data-mcp-approve-cancel]');
+    expect(root.querySelector('[data-mcp-approve-confirm]')).toBeNull();
+    expect(calls.filter(call => call.route === APPROVE)).toEqual([]);
+
+    await click(root, '[data-mcp-approve="lint"]');
+    await click(root, '[data-mcp-approve-go]');
+
+    expect(root.querySelector('[data-mcp-approve-confirm]')).toBeNull();
+    expect(root.querySelector('[data-mcp-row="lint"] [data-mcp-failure]')).not.toBeNull();
+  });
+});
+
 describe('DOM tests — the mcp-servers panel', () => {
   it('reads this ferret’s servers by route key and lists every one by scope with where it stands', async () => {
     const calls: Call[] = [];
@@ -81,7 +208,9 @@ describe('DOM tests — the mcp-servers panel', () => {
     ]);
     expect(text(root, '[data-mcp-row="ferretry"] [data-mcp-status]')).toBe('Built in');
     expect(text(root, '[data-mcp-row="lint"] [data-mcp-status]')).toBe('Not approved in this project');
-    expect(text(root, '[data-mcp-row="lint"] [data-mcp-detail]')).toContain('“New MCP server found”');
+    expect(text(root, '[data-mcp-row="lint"] [data-mcp-detail]')).toBe(
+      'This project’s .mcp.json lists this server, but Claude Code only starts project servers you approve. Not approved yet.',
+    );
     expect(text(root, '[data-mcp-row="linear"] [data-mcp-status]')).toContain('Signed in');
     expect(text(root, '[data-mcp-row="notion"] [data-mcp-status]')).toBe('Not checked yet');
     // Ferretry's own server has nothing to check.

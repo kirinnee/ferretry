@@ -28,6 +28,7 @@ import { claudeCodeDoctor } from './lib/harness/doctor.ts';
 import { claudeSettingsPut } from './features/host-import/put.ts';
 import { claudeHooksSource, claudeSettingsSource } from './lib/profile-components.ts';
 import { ClaudeProjectApprovals } from './lib/project-approvals.ts';
+import { ClaudeProjectSettings } from './lib/project-settings.ts';
 import { dialogRoute, permissionRoute, promptRoute, updateStartRoute, updateViewRoute } from './lib/routes.ts';
 import { HarnessUpdateService } from './lib/update/service.ts';
 
@@ -90,12 +91,23 @@ export default implementDaemon(manifest, {
     const pane = new FerretFormPane(needs.ferrets);
     const sleep = async (ms: number): Promise<void> => await kernel.clock.sleep(milliseconds(ms));
     // The harness's own plain-name guard (`ClaudeHarness.home`): a multi-part id would name a folder inside another home.
+    // The folders a write may land in, as Skills and MCP know them: registered projects and live managed worktrees.
+    const projectSettings = new ClaudeProjectSettings(
+      root => kernel.roots.root('project-files', { subfolder: root, within: root }),
+      async () => [
+        ...((await uses.projects.current()?.list()) ?? []).map(project => project.path),
+        ...((await needs.ferrets.managedWorktrees?.()) ?? [])
+          .filter(row => row.removedAt === undefined && row.unresolved === undefined)
+          .map(row => row.path),
+      ],
+    );
     const approvals = new ClaudeProjectApprovals(
       ferret => {
         if (!isConversationId(ferret)) throw new Error('the ferret id must be one plain name');
         return kernel.roots.root('agent-homes', { ferret, subfolder: ferret });
       },
       () => kernel.roots.root('agent-homes'),
+      projectSettings,
     );
     const permission = new PermissionAnswerService(pane, sleep);
     const dialog = new DialogAnswerService(pane, sleep);
@@ -144,6 +156,7 @@ export default implementDaemon(manifest, {
             return read.ok ? read.value : undefined;
           },
           approvedProjectServers: async query => await approvals.approvedProjectServers(query),
+          approveProjectServer: async request => await projectSettings.approve(request),
         },
       },
       hooks: {

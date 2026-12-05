@@ -63,6 +63,21 @@ export type ProjectServerApprovals =
   | { readonly state: 'unreadable'; readonly reason: string }
   | { readonly state: 'not-taken'; readonly reason: string };
 
+/** One project server to approve: the project folder and the name its `.mcp.json` gives the server. */
+export interface ProjectServerApproveRequest {
+  /** A folder the CALLER already knows is a project or worktree of this machine; this plugin vets only its spelling and the file. */
+  readonly root: string;
+  readonly name: string;
+}
+
+/**
+ * `approved`: the name is now in the project's `.claude/settings.local.json` `enabledMcpjsonServers` (`changed: false` when it
+ * already was). `refused`: nothing was written; the reason names a file or a rule, never a document's contents.
+ */
+export type ProjectServerApproveResult =
+  | { readonly state: 'approved'; readonly changed: boolean }
+  | { readonly state: 'refused'; readonly reason: string };
+
 // ─── port ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** What others (Updates, Onboarding, the app) may read about this harness. The harness itself is offered through Ferrets' `harnesses` hook. */
@@ -79,6 +94,13 @@ export interface ClaudeCodeApi {
    * to a launch; MCP has no root over the home.
    */
   approvedProjectServers?(query: ProjectServerQuery): Promise<ProjectServerApprovals>;
+  /**
+   * ADDITIVE. Approve ONE `.mcp.json` server for a project: adds its name to `enabledMcpjsonServers` in the project's own
+   * `.claude/settings.local.json` (made when missing; every other key kept) and touches nothing else, never a home's
+   * `.claude.json`. A link at any level of the path, a document that is not a JSON object, or a server the project
+   * DISABLES is refused. The caller owns the governance (who may ask) and the proof that `root` is a known project.
+   */
+  approveProjectServer?(request: ProjectServerApproveRequest): Promise<ProjectServerApproveResult>;
 }
 export const ClaudeCodePort = definePort<ClaudeCodeApi>('claude-code');
 

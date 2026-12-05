@@ -48,20 +48,25 @@ export interface McpRowStatus {
   readonly signInUnsupported?: string;
   /** Whether the row counts under "Needs attention". */
   readonly attention: boolean;
+  /** Whether a person may approve this project server from here (it is not approved and no folder trust is the only thing left). */
+  readonly approve?: true;
 }
 
 const tools = (count: number): string => (count === 1 ? '1 tool' : `${count} tools`);
 
-const approvalOf = (server: McpInventoryServer): 'approved' | 'pending' | 'disabled' | undefined => {
+const approvalOf = (server: McpInventoryServer): 'approved' | 'pending' | 'trust' | 'disabled' | undefined => {
   if (server.scope !== 'project') return undefined;
   const approvals = server.runtimes.map(use => use.approval);
   if (approvals.includes('approved')) return 'approved';
+  if (server.runtimes.some(use => use.awaitingTrust === true)) return 'trust';
   if (approvals.includes('pending') || approvals.length === 0) return 'pending';
   return 'disabled';
 };
 
 const NOT_APPROVED =
-  'The ferret asks before it starts a server from the repo. Answer its “New MCP server found” question to use it.';
+  'This project’s .mcp.json lists this server, but Claude Code only starts project servers you approve. Not approved yet.';
+/** Approved in the project's settings, but Claude Code has not been told to trust the folder yet. */
+const AWAITING_TRUST = 'Approved. Claude Code still asks you to trust this folder the first time a ferret opens it.';
 const DISABLED = 'Somebody turned this server off for this project, so the ferret never starts it.';
 
 /**
@@ -144,13 +149,22 @@ export function mcpRowStatus(
       case 'needs-sign-in':
         return { label: 'Needs sign-in', tone: 'warn', ...message, canCheck: true, ...offer(true), attention: true };
       case 'not-approved':
-        return {
-          label: approval === 'disabled' ? 'Disabled in this project' : 'Not approved in this project',
-          tone: 'warn',
-          detail: check.message ?? (approval === 'disabled' ? DISABLED : NOT_APPROVED),
-          canCheck: true,
-          attention: true,
-        };
+        return approval === 'trust'
+          ? {
+              label: 'Approved · waiting for trust',
+              tone: 'warn',
+              detail: AWAITING_TRUST,
+              canCheck: true,
+              attention: false,
+            }
+          : {
+              label: approval === 'disabled' ? 'Disabled in this project' : 'Not approved in this project',
+              tone: 'warn',
+              detail: check.message ?? (approval === 'disabled' ? DISABLED : NOT_APPROVED),
+              canCheck: true,
+              attention: true,
+              ...(approval === 'disabled' ? {} : { approve: true as const }),
+            };
       case 'error':
         return { label: 'Couldn’t connect', tone: 'err', ...message, canCheck: true, attention: true };
     }
@@ -158,6 +172,14 @@ export function mcpRowStatus(
 
   if (approval === 'disabled')
     return { label: 'Disabled in this project', tone: 'none', detail: DISABLED, canCheck: true, attention: false };
+  if (approval === 'trust')
+    return {
+      label: 'Approved · waiting for trust',
+      tone: 'warn',
+      detail: AWAITING_TRUST,
+      canCheck: true,
+      attention: false,
+    };
   if (approval === 'pending')
     return {
       label: 'Not approved in this project',
@@ -165,6 +187,7 @@ export function mcpRowStatus(
       detail: NOT_APPROVED,
       canCheck: true,
       attention: true,
+      approve: true,
     };
 
   if (server.connection !== undefined) {

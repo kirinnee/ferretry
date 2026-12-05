@@ -105,7 +105,7 @@ describe('McpCheckService', () => {
 
     // Assert
     should(pending).containEql({ outcome: 'not-approved' });
-    should(pending.message).match(/Not approved in this project/u);
+    should(pending.message).match(/only starts project servers you approve\. It is not approved yet/u);
     should(disabled.message).match(/Disabled in this project/u);
     should(probe.specs).deepEqual([]);
   });

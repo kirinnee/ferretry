@@ -113,6 +113,8 @@ export type McpApproval = z.infer<typeof McpApprovalSchema>;
 export const McpRuntimeUseSchema = z.strictObject({
   runtime: z.string().min(1),
   approval: McpApprovalSchema.optional(),
+  /** `pending` only because the folder was never trusted: the server IS approved in the project's settings. */
+  awaitingTrust: z.literal(true).optional(),
 });
 export type McpRuntimeUse = z.infer<typeof McpRuntimeUseSchema>;
 
@@ -295,6 +297,55 @@ export const SessionMcpListingSchema = z.strictObject({
   projectUnavailable: z.string().min(1).optional(),
 });
 export type SessionMcpListing = z.infer<typeof SessionMcpListingSchema>;
+
+// ─── approving one project server (owner !A676) ──────────────────────────────────────────────────────────────────
+
+/** Which server: its inventory id, as a check names it (the daemon derives the project folder, never the client). */
+export const McpApprovePreviewRequestSchema = z.strictObject({ id: z.string().min(1).max(128) });
+export type McpApprovePreviewRequest = z.infer<typeof McpApprovePreviewRequestSchema>;
+
+/**
+ * What approving would let run: the program and its arguments, or the address WITHOUT its query, and the NAMES of the
+ * variables and headers it carries (never a value, bar the loader variables). `digest` is a SHA-256 of the WHOLE `.mcp.json`
+ * entry, values included (never shown): the approval carries it back and is refused when the entry reads differently now.
+ */
+export const McpApprovePreviewSchema = z.strictObject({
+  name: z.string().min(1).max(256),
+  transport: McpTransportSchema,
+  command: z.string().max(4096).optional(),
+  args: z.array(z.string().max(4096)).max(256).readonly().optional(),
+  url: z.string().max(2048).optional(),
+  urlHasQuery: z.boolean().optional(),
+  envNames: z.array(z.string().max(256)).max(256).readonly(),
+  headerNames: z.array(z.string().max(256)).max(256).readonly(),
+  /** An http or sse entry's `headersHelper`: a shell command Claude Code runs, shown in full. */
+  headersHelper: z.string().max(4096).optional(),
+  /** The variables that change how a program loads (PATH, NODE_OPTIONS, LD_*…): their VALUES, because a value there runs code. */
+  loaderEnv: z
+    .array(z.strictObject({ name: z.string().max(256), value: z.string().max(4096) }))
+    .max(256)
+    .readonly(),
+  /** One sentence the confirm step shows when the Vault's masking changed part of what runs. */
+  warning: z.string().max(512).optional(),
+  /** The project folder the approval is for. */
+  root: z.string().min(1),
+  digest: z.string().regex(/^[0-9a-f]{64}$/u),
+});
+export type McpApprovePreview = z.infer<typeof McpApprovePreviewSchema>;
+
+export const McpApproveRequestSchema = McpApprovePreviewRequestSchema.extend({
+  digest: z.string().regex(/^[0-9a-f]{64}$/u),
+});
+export type McpApproveRequest = z.infer<typeof McpApproveRequestSchema>;
+
+/** The answer after the write: where the server stands now (`awaitingTrust`: approved, but Claude still asks to trust the folder). */
+export const McpApprovedSchema = z.strictObject({
+  name: z.string().min(1).max(256),
+  approval: McpApprovalSchema,
+  awaitingTrust: z.boolean(),
+  changed: z.boolean(),
+});
+export type McpApproved = z.infer<typeof McpApprovedSchema>;
 
 // ─── config: config/mcp/<name>.yaml (today's McpComponentSchema) ─────────────────────────────────────────────────
 

@@ -31,6 +31,7 @@ import {
   ProfileClaudeSettingsSource,
   RuntimesPort,
 } from '@ferretry/plugin-runtimes/contract';
+import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import { HARNESS_DIALOG_RULES_KEY, WardenDialogRulesClaude } from '@ferretry/plugin-warden/contract';
 
 /**
@@ -53,7 +54,8 @@ export default definePlugin({
   needs: { ferrets: FerretsPort },
   // Which settings and hooks components a runtime's profile selects (`RuntimesApi.layers`), read live and late (Runtimes
   // takes this plugin's component sources, so it cannot be a build edge): only those items reach that runtime's home.
-  uses: { runtimes: RuntimesPort },
+  // Projects answers the registered folders a person's Approve may write in (with Ferrets' live worktrees); off = none.
+  uses: { runtimes: RuntimesPort, projects: ProjectsPort },
   provides: { claudeCode: ClaudeCodePort },
 
   actions: {
@@ -286,7 +288,9 @@ export default definePlugin({
   permissions: {
     // Every ferret home links these entries to one pool of this plugin's own (`RootHandle.linkHistory`).
     historyPool: { state: CLAUDE_CODE_HISTORY_POOL.name, entries: CLAUDE_CODE_HISTORY_ENTRIES },
-    roots: ['agent-homes', 'harness-history'],
+    roots: ['agent-homes', 'harness-history', 'project-files'],
+    // A project's own local Claude settings: read for the servers it approves, and ONE key written when a person approves a `.mcp.json` server (`daemon/lib/project-settings.ts`).
+    projectFiles: ['.claude/settings.local.json'],
     network: ['registry.npmjs.org'],
     // tmux: the answers type into the ferret's pane; which, readlink, uname, printenv: the facts the kernel has no port for.
     spawn: ['claude', 'npm', 'pnpm', 'bun', 'volta', 'brew', 'nix', 'tmux', 'which', 'readlink', 'uname', 'printenv'],

@@ -60,6 +60,34 @@ describe('adding an MCP server for one ferret', () => {
     expect(nobody.status).toBe(404);
   });
 
+  test('approving a project server sits on the same gate as a project-file write: filesystem.configure, by a person, logged by name', async () => {
+    const preview = 'POST /v1/ferrets/:ferretId/mcp/servers/approve/preview';
+    const approve = 'POST /v1/ferrets/:ferretId/mcp/servers/approve';
+    expect(demand(preview)).toBe('filesystem.use');
+    expect(demand(approve)).toBe('filesystem.configure');
+    // The same capability, minimum and caller as adding a server to .mcp.json: no new gate, and a ferret never approves its own.
+    expect(route(approve)?.caller).toBe('person');
+    expect(route(approve)?.minimum).toBe(route('POST /v1/ferrets/:ferretId/mcp/project')?.minimum);
+    expect(route(approve)?.audit as unknown).toEqual({ record: 'fleet.configured:mcp-approve-project' });
+    expect('skip' in (route(preview)?.audit ?? {})).toBe(true);
+    const h = await host();
+    const body = { id: 'x', digest: 'a'.repeat(64) };
+    const post = async (path: string, ...capabilities: string[]) =>
+      (await h.request('POST', `/v1/ferrets/f1/mcp/servers/${path}`, { body, as: as(...capabilities) })).status;
+    // The wrong capability is refused at admission, whichever of the others the device holds.
+    expect(await post('approve', 'filesystem.use', 'fleet.configure')).toBe(403);
+    expect(await post('approve/preview', 'filesystem.configure', 'fleet.use')).toBe(403);
+    // A ferret's own credential is refused outright: approval is a person's act.
+    const byFerret = await h.request('POST', '/v1/ferrets/f1/mcp/servers/approve', {
+      body,
+      as: { kind: 'ferret', id: 'f1' },
+    });
+    expect(byFerret.status).toBe(403);
+    // The right capability is admitted (an unknown server is then refused in words, nothing written).
+    expect(await post('approve', 'filesystem.configure')).toBe(404);
+    expect(h.published.filter(entry => entry.event === McpServerAdded.name)).toEqual([]);
+  });
+
   test('G178 a login add is two changes through the runtime, so a ferret with no runtime is refused in words', async () => {
     expect(route('POST /v1/ferrets/:ferretId/mcp/login')?.caller).toBe('person');
     const h = await host();

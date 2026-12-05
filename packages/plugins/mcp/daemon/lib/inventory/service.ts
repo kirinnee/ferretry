@@ -17,7 +17,6 @@
 import { posix } from 'node:path';
 import {
   MCP_SCOPE_PRECEDENCE,
-  type McpApproval,
   type McpInventory,
   type McpInventoryProblem,
   type McpInventoryServer,
@@ -30,6 +29,7 @@ import {
 import { byRecordedHarnessKey, RECORDED_HARNESS_KEYS, type RecordedHarnessKey } from '@ferretry/core-ferrets/contract';
 import {
   type ClaudeApprovalKeys,
+  claudeAllowed,
   claudeApproval,
   claudeApprovalKeys,
   claudeProjectEntry,
@@ -405,7 +405,7 @@ export class McpInventoryService {
       for (const account of accounts)
         runtimes.push({
           runtime: account.runtime,
-          approval: await this.#approval(account, folder.root, declaration, projectSettings, files),
+          ...(await this.#approval(account, folder.root, declaration, projectSettings, files)),
         });
       const signIn: McpSignInTarget | undefined =
         declaration.transport === 'stdio'
@@ -438,20 +438,23 @@ export class McpInventoryService {
     declaration: McpDeclaration,
     projectSettings: readonly ClaudeApprovalKeys[],
     files: Reading,
-  ): Promise<McpApproval> {
+  ): Promise<Pick<McpRuntimeUse, 'approval' | 'awaitingTrust'>> {
     const paths = harnessPaths(account.harness, account.home);
     return await byRecordedHarnessKey(account.harness, {
       claude: async () => {
         const home = await files.read(paths.config, 'json');
         const settings = paths.settings === undefined ? {} : await files.read(paths.settings, 'json');
-        return claudeApproval(declaration.name, claudeProjectEntry(home, root), [
-          claudeApprovalKeys(settings),
-          ...projectSettings,
-        ]);
+        const entry = claudeProjectEntry(home, root);
+        const sources = [claudeApprovalKeys(settings), ...projectSettings];
+        const approval = claudeApproval(declaration.name, entry, sources);
+        // Approved in a settings document, but the folder's trust question was never answered: say so, never "not approved".
+        const waiting =
+          approval === 'pending' && claudeAllowed(declaration.name, [claudeApprovalKeys(entry), ...sources]);
+        return waiting ? { approval, awaitingTrust: true as const } : { approval };
       },
-      codex: async (): Promise<McpApproval> => {
-        if (declaration.disabled === true) return 'disabled';
-        return codexTrusted(await files.read(paths.config, 'toml'), root) ? 'approved' : 'pending';
+      codex: async (): Promise<Pick<McpRuntimeUse, 'approval' | 'awaitingTrust'>> => {
+        if (declaration.disabled === true) return { approval: 'disabled' };
+        return { approval: codexTrusted(await files.read(paths.config, 'toml'), root) ? 'approved' : 'pending' };
       },
     });
   }
