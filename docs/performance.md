@@ -156,6 +156,19 @@ can take seconds. The daemon keeps that wait off its main thread, so it stays re
   as before. Measured on a 100 MB transcript without a memory cap, the longest the main thread
   was held went from 60–130 ms to under 40 ms. The guard is `io-pressure-transcript.test.ts`, which
   also runs with memory capped and prints each path's longest block on a `TRANSCRIPT-BUDGET` line.
+- **The conversation list and the history list page.** `GET /v1/links/conversations` and
+  `GET /v1/links/history` answer 50 rows when no `limit` is named and at most 200; the answer's `next` is the
+  `cursor` of the page after it (a seek on the newest-first order, so a deep page costs what the first does), and
+  `matched` is counted on the first page only. A search (`q`) is answered by a trigram full-text table over the
+  index's own words, so it finds a substring without reading every row; a word of one or two letters is looked
+  for in the rows the other words left. On an index that predates that table it is filled 500 rows at a time with
+  the event loop handed back between slices, and a search uses the old per-row scan until the fill ends. Both
+  routes answer `ETag` / `304`. They are **not gzipped**: both are `guard: 'secrets'` (the kernel never gzips a
+  guarded answer), and a page of at most 200 rows is inside the 256 KiB response budget without it. Measured on
+  66,000 rows: the unbounded history read was 601 ms (one synchronous block); a first page is 22 ms (with the
+  count), a later page 6 ms, a two-word search 25 ms. A row rewritten while a caller pages gets a new row id, so
+  it may appear again on a later page (the app shows one row per conversation) but is never skipped. The bench
+  is `tests/perf/links/index-stall.perf.test.ts`, its numbers `INDEX-STALL-RESULTS.md`.
 - `fyd --check` lists `agenda-versions`, `session-index`, `analytics-index` and `transcript-parse` with the other workers.
   If a session-index, analytics-index or transcript-parse thread fails five times in ten minutes,
   the daemon does its work on the main thread instead and says so once in its log. Agenda archive requests

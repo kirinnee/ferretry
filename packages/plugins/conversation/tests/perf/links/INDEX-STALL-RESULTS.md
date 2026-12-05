@@ -62,6 +62,35 @@ subset); the main store used 366 MiB.
   the second showed all 101. An append to the 1 GiB transcript was shown by the last listing.
 - RSS climbs 375 → 650 MB through the idle/listing scenarios (end 375–465 MB): possible creep or GC lag; the later runs will show whether it moves.
 
+## W1-4 — the lists page (AFTER, 66,000 files)
+
+`rebuild/w1-4` on top of `4138741419`: `GET /v1/links/conversations` and `GET /v1/links/history` answer 50 rows by default (200 at most) with a cursor, a search runs on a
+trigram full-text table, both answer `ETag`/`304`. Same command as above (`FY_BENCH_FILES=66000`, `nice -n 10`, one process, 60 s windows), run 2026-12-05 on the same
+shared box **while another ferret's bench of this file was running**, so p99/max stalls can include that neighbour's noise. The scenarios below are the BEFORE scenarios, unchanged.
+
+| #   | Scenario                                                      | secs | main busy % | stall p50 / p99 / max ms | bystander route p50 / p99 ms (n) | `GET /v1/links/conversations` p50 / p99 ms (n) | process CPU % | RSS start / peak / end MB | file calls: kernel fs / history (per refresh, C) |
+| --- | ------------------------------------------------------------- | ---- | ----------- | ------------------------ | -------------------------------- | ---------------------------------------------- | ------------- | ------------------------- | ------------------------------------------------ |
+| 1   | cold build (66000 tiny files: walk + per-file overhead)       | 46.7 | 86.5        | 0.1 / 31.3 / 244         | 0.3 / 1.6 (436)                  | 45.4 / 122 (45)                                | 174.3         | 346.7 / 605.5 / 375.4     | 3,674,713 (3,674,713) / 67,426 (67,426)          |
+| 2   | idle 60 s, 5 untitled running ferrets (title sweep)           | 60   | 12.3        | 0.1 / 1.3 / 106          | 0.2 / 0.3 (589)                  | -                                              | 33.3          | 375.6 / 680.8 / 446.6     | 1,060,116 (88,343) / 7,236 (603)                 |
+| 3   | a listing every 5 s for 60 s (title sweep still running)      | 60   | 20.9        | 0.1 / 5.8 / 152          | 0.2 / 0.3 (584)                  | 305 / 318 (12)                                 | 51.2          | 446.9 / 724.6 / 486.4     | 1,695,402 (141,284) / 12,120 (1,010)             |
+| 4   | 100 hot appends + 1 old append, then listings every 5.5 s     | 21   | 27.1        | 0.1 / 9.1 / 178          | 0.2 / 0.3 (202)                  | 309 / 310 (4)                                  | 66.7          | 486.9 / 683.8 / 402.2     | 769,862 (192,466) / 5,659 (1,415)                |
+| 5   | one append to the 1 GiB transcript, then listings every 5.5 s | 10   | 21          | 0.1 / 6.5 / 155          | 0.2 / 9.1 (98)                   | 306 / 306 (2)                                  | 51.3          | 402.5 / 563 / 535.8       | 282,671 (141,336) / 2,022 (1,011)                |
+| 6   | cold build of 2000 files of 512 KiB (parse cost)              | 17.3 | 95.9        | 5.6 / 36.9 / 58.7        | 0.2 / 1.3 (162)                  | 2.5 / 5.6 (18)                                 | 128.3         | 2698 / 3046.7 / 281.5     | 205,562 (205,562) / 3,853 (3,853)                |
+
+What moved and what did not (M unless said):
+
+- **The history read.** BEFORE: one unbounded `history()` query, a single synchronous block of **601 ms** on a 66,000-row index (the plan's 391 ms was measured with a lighter row; same shape).
+  AFTER, same 66,000 rows (`conversation-index-query.test.ts`, median of 9): first page of 50 with the count **21.5 ms**, any later page by cursor **6.3 ms**, a two-word search **25.1 ms**
+  (worst of the 9: 23.6 / 7.1 / 26.5). The perf test fails if any of the four takes 50 ms or more.
+- **Listing route (scenarios 3–5).** p50 305 / 306 / 309 ms against 302 / 307 / 308 BEFORE: **unchanged**, because a listing still waits up to 250 ms for a refresh that walks
+  141,284 files. That wait and its walk are W1-2's (a request never refreshes), not this PR's. Each answer is now 50 rows instead of every row, which is what keeps the body under 256 KiB.
+- **Main busy %, scenario 2 (idle 12.3 %), scenarios 3–5 (21–27 % against 20–24 %), and the cold build (86.5 % against 86.9 %): unchanged**; they are W1-1 (title sweep), W1-2 and W1-3.
+- **Listing stall p99: 5.8 ms (scenario 3), 9.1 ms (4), 6.5 ms (5) against 6.6 / 6.9 / 5.8 BEFORE** — inside the 50 ms gate before and after, so this PR does not "earn" that gate, but it holds it and
+  the gate is now ON (`GATES.listingStallP99MsMax = 50`). The stall **max** (152 / 178 / 155 ms) is the refresh's walk and is W1-2's. The idle gate (≤ 1 %) is W1-1's and the cold-build bystander gate
+  (`/v1/ferrets` p99 ≤ 50 ms) is already met (1.6 ms) and left to W1-3.
+- Scenario 4: the first listing after 100 appends showed 0/100 hot again (the stale answer inside the 250 ms cap): W1-2's `indexedAt`/kick.
+- Not gzipped: both routes are `guard: 'secrets'`, which the kernel never compresses (`core/kernel/host/compression.ts`); a page of at most 200 rows stays inside the 256 KiB budget.
+
 ## 6,600 files (the CI perf tier size)
 
 Default settings (20 s windows, 200-file parse subset). Recorded as BEFORE only: **no ratio gate is on yet**. The three gates are `GATES` in

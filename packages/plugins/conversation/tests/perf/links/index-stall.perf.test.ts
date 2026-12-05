@@ -77,7 +77,12 @@ const GATES: {
   readonly idleMainBusyPctMax: number | undefined;
   readonly listingStallP99MsMax: number | undefined;
   readonly coldFerretsP99MsMax: number | undefined;
-} = { idleMainBusyPctMax: undefined, listingStallP99MsMax: undefined, coldFerretsP99MsMax: undefined };
+} = {
+  idleMainBusyPctMax: undefined,
+  // W1-4 (rebuild/w1-4): 5.8 ms measured after, 6.6 ms before, at 66,000 files.
+  listingStallP99MsMax: 50,
+  coldFerretsP99MsMax: undefined,
+};
 
 /** A clock on real time, so a timer waits as long as it says. Its timers are held until `arm`, so a boot does not start the 2 s warm-up early. */
 class RealClock implements DrivenClock {
