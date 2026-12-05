@@ -3,28 +3,72 @@ name: Integration (5.0-after)
 # THE INTEGRATION GROUP `all` (config/test-groups.json) RUNS ONLY ON `main` PUSHES AND `full-ci` PULL REQUESTS (ci.yaml's
 # `int` job), and `rebuild/5.0-after` gets neither: its pull requests are scoped Quick runs and `main` is not where the
 # rebuild lands. A red integration file could therefore sit unseen on the branch every rebuild PR merges into (E12 swept
-# the branch and found some). This workflow is the guard: ONE job, the same `integration.sh` as ci.yaml's `int` job (every
-# group, then the 100% ledger and the guarantee proof), on every push to `rebuild/5.0-after`.
+# the branch and found some). This workflow is the guard: the same `integration.sh` as ci.yaml's `int` job (every
+# group, then the 100% ledger and the guarantee proof), ONCE A DAY, not on every push.
+#
+# WHEN IT RUNS. `schedule` (10:00 UTC, 2am PST) and `workflow_dispatch`, and a `push` to `rebuild/5.0-after` behind the
+# `gate` job. GitHub fires `schedule` only from the DEFAULT branch, and this file is not on `main` yet: until 5.0 is the
+# default branch the push is what starts the day's run (the first push after 22 h; every later push is skipped, and a
+# skipped run reads "skipped", never "cancelled"), and the cron takes over by itself on the switch. A dispatch always
+# runs, unless it sets `gate`, which applies the 22 h rule to it exactly as to a push.
+#
+# A RED NIGHT IS RED. 199 pushes in a row ended "cancelled" at the old 40-minute cap and nobody saw a verdict. Now the
+# job ceiling is 60 minutes, and `verdict` (always) reads each shard's log: a timeout, a cancel, a failing file or a
+# file that never started is red, says "files never started: N" per shard, and opens ONE issue "Nightly full CI red"
+# (label `nightly-red`) that a green night closes. The logic is scripts/ci/nightly-int-verdict.sh.
 #
 # NOT ci.yaml: a `rebuild/5.0-after` entry in its `push` trigger would also start compile, the smokes, the darwin smoke
 # and the strict report on every merge, and its `main`-only steps (the Nix store prune) are guarded on the ref, not the
-# workflow. This file has no deploy, no release and no secret: `contents: read` and nothing else, and Release listens
-# to the CI workflow on `main` only. ci.yaml's triggers are unchanged: pull requests stay as they were.
+# workflow. This file has no deploy, no release and no secret: `contents: read`, and `issues: write` on `verdict` alone, and
+# Release listens to the CI workflow on `main` only. ci.yaml's triggers are unchanged: pull requests stay as they were.
 on:
+  schedule:
+    # Off the hour, on the default branch.
+    - cron: '7 10 * * *'
   push:
     branches: [rebuild/5.0-after]
-
-# A push waits for the run before it, and only the NEWEST waiting push is kept: a merge burst never queues a run per merge
-# on the 8x16 pool, and a run already in progress is never cancelled, so its verdict is never lost.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  workflow_dispatch:
+    inputs:
+      gate:
+        description: 'Apply the once-a-day gate (skip when a run on this branch started the full set in the last 22 h)'
+        type: boolean
+        default: false
 
 jobs:
+  # Cheap: decides whether the full set runs. The gate jobs of two pushes never overlap (their own group, never
+  # cancelled), so the second one always sees the first one's run.
+  gate:
+    name: Gate
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: ${{ github.workflow }}-gate-${{ github.ref }}
+      cancel-in-progress: false
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - id: gate
+        run: ./scripts/ci/nightly-int-verdict.sh gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FY_NIGHTLY_GATE_INPUT: ${{ inputs.gate }}
+
   int:
     name: Integration Tests
-    # 40 minutes, the same as ci.yaml's `int` job: six shards of ~1,560 s each run six at a time (see ci.yaml).
-    timeout-minutes: 40
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' }}
+    # Two runs never overlap and a waiting one is never cancelled by the next push. 60 minutes: six shards (parts of
+    # ONE job, six at a time) of ~2,530 s each plus ~6.5 min of setup; the measured set is in docs/standards/ci-cd.
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: false
+    timeout-minutes: 60
     permissions:
       contents: read
     # The runner shape of ci.yaml's `int` job.
@@ -51,4 +95,41 @@ jobs:
           path: |
             coverage/ci/int/*.log
             coverage/ci/int/*.tsv
+          if-no-files-found: warn
+
+  # A red night must reach a person: this reads the parts, turns a timeout or a cancel into red, and files the issue.
+  # `issues: write` is on THIS job only. It runs when the gate said go (or broke), whatever `int` did.
+  verdict:
+    name: Verdict
+    needs: [gate, int]
+    if: ${{ always() && (needs.gate.result != 'success' || needs.gate.outputs.run == 'true') }}
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Download integration part results
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: integration-parts
+          path: parts
+      - name: Judge the night, file or close the issue
+        run: ./scripts/ci/nightly-int-verdict.sh verdict parts "${{ needs.int.result }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+      - name: Upload the per-shard file lists
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: integration-files
+          path: |
+            parts/*.files.tsv
+            parts/report.md
           if-no-files-found: warn

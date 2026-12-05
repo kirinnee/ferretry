@@ -121,7 +121,7 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   in ONE serial bun process and was cancelled at the 20-minute cap with 31 files done (run 45041640864, 1,166 s of test
   time, the visual files in packages/app ~37 s each). By estimate the tier holds ~9,400 s: 208 visual files (~7,700 s) and 672
   others (~1,600 s). The shards (`shard-1` … `shard-6` in `config/test-groups.json`) balance by those seconds to ~1,560 s
-  each, so six parallel streams on the 8x16 need ~26 min: that is why the `int` job (and `int-after.yaml`) ceiling is 40, not 15. Fitting 15 min would need ~11 parallel streams, i.e. a bigger runner. A plugin stays whole (the ledger passes an
+  each, so six parallel streams on the 8x16 need ~26 min: that is why the `int` job ceiling is 40, not 15 (`int-after.yaml` allows 60: it runs the set once a day and a timeout there is red). Fitting 15 min would need ~11 parallel streams, i.e. a bigger runner. A plugin stays whole (the ledger passes an
   adapters file only when ONE shard covers it 100%); `packages/app` has no `adapters/` directory, so its files are split by
   the first letter of the file name. **The shards partition the tier**: `scripts/validate/test-tiers.sh` refuses an
   integration test that no shard or more than one shard claims. A new `packages/app/tests/integration/<letter>…` file whose
@@ -410,16 +410,16 @@ vars.MACOS_SMOKE=skip (owner); darwin binary released unproven`.
 
 ## Workflow split
 
-| Workflow                      | Trigger                                                                                                   | Responsibility                                                                              |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| CI                            | PR opened/pushed/reopened; `full-ci` labeled; base changed; `main`; dispatch                              | Quick every push; Full on labeled PRs and every non-PR run; exact-head Full CI status       |
-| Integration (5.0-after)       | push to `rebuild/5.0-after` (`int-after.yaml`)                                                            | integration group `all` and its ledger on the rebuild branch, which `main`'s run never sees |
-| E2E Slow                      | nightly, dispatch, relevant PRs with `full-ci`                                                            | slow journeys, existing advisory summary                                                    |
-| Realworld                     | nightly, dispatch (timing tests); `main` and relevant PRs with `full-ci` (macOS and tmux 3.8 proofs only) | machine budgets (nightly), macOS proofs and pinned harness contract; advisory               |
-| Harness Contract (latest)     | nightly, dispatch                                                                                         | upstream drift and issue reports                                                            |
-| Smoke darwin-arm64 (reusable) | called by CI and CD                                                                                       | existing advisory PR / required release policy                                              |
-| Release                       | successful CI on `main`                                                                                   | version, changelog and release tag                                                          |
-| CD                            | release tag                                                                                               | compile, required darwin smoke, publish                                                     |
+| Workflow                      | Trigger                                                                                                   | Responsibility                                                                                                                                                          |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CI                            | PR opened/pushed/reopened; `full-ci` labeled; base changed; `main`; dispatch                              | Quick every push; Full on labeled PRs and every non-PR run; exact-head Full CI status                                                                                   |
+| Integration (5.0-after)       | nightly (10:00 UTC), dispatch, and the first push a day to `rebuild/5.0-after` (`int-after.yaml`)         | the full integration set on the rebuild branch, 60 min; red includes a timeout, and a red night opens the `nightly-red` issue "Nightly full CI red" (closed when green) |
+| E2E Slow                      | nightly, dispatch, relevant PRs with `full-ci`                                                            | slow journeys, existing advisory summary                                                                                                                                |
+| Realworld                     | nightly, dispatch (timing tests); `main` and relevant PRs with `full-ci` (macOS and tmux 3.8 proofs only) | machine budgets (nightly), macOS proofs and pinned harness contract; advisory                                                                                           |
+| Harness Contract (latest)     | nightly, dispatch                                                                                         | upstream drift and issue reports                                                                                                                                        |
+| Smoke darwin-arm64 (reusable) | called by CI and CD                                                                                       | existing advisory PR / required release policy                                                                                                                          |
+| Release                       | successful CI on `main`                                                                                   | version, changelog and release tag                                                                                                                                      |
+| CD                            | release tag                                                                                               | compile, required darwin smoke, publish                                                                                                                                 |
 
 The fast E2E jobs now live in `ci.yaml`; there is no separate `e2e.yaml`.
 Realworld and Slow remain advisory and outside the Full CI verdict. Release still
