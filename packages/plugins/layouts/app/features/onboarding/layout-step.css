@@ -99,7 +99,7 @@
   background: var(--accent);
 }
 
-@container (min-width: 900px) {
+@container (min-width: 1280px) {
   .fy-lstep-demo {
     --lstep-demo-h: 340px;
   }
