@@ -82,7 +82,7 @@ Its tests (`tests/unit/migrate-sh-*.test.ts`, one file per process) run it in te
 
 The preflight, sealed mover, report and ordered step table (`src/steps/index.ts`) exist. Vault, identity, ferrets,
 terminals, harness-homes, conversation, board, asks/agenda, projects, lessons, usage, warden, catalogs and shares, skill folders, MCP, logins, website accounts, Gate, Access, settings, daemon settings and Packs have real conversions: every step converts, so a complete v4 home converts with exit 0 and gets its `home.json`.
-Fixture homes built from the real 4.296.0 release are in
+Fixture homes built from the real 4.296.1 release are in
 `fixtures/` (CI-only on shared boxes).
 
 Ferret records keep ids, parent edges, spawn provenance, transfer edges, project ids, names, runtime, work folder,

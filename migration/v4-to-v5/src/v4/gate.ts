@@ -1,5 +1,5 @@
 /**
- * v4 Gate files (4.291.5, audited again at 4.296.0: the only change is six `connector.*` audit events and the `connector` actor). A LOCAL copy on purpose: the product has no v4 reader.
+ * v4 Gate files (4.291.5, audited again at 4.296.0: the only change is six `connector.*` audit events and the `connector` actor; audited again at 4.296.1: no change). A LOCAL copy on purpose: the product has no v4 reader.
  *
  * - `api-token`, `api-warden-token` at the HOME ROOT (`packages/daemon/src/adapters/api/state-api-credentials.ts:67-68`):
  *   the admin and warden bearer tokens, raw text (32 random bytes base64url + `\n`), `0600`. SECRET: moved, never opened.
