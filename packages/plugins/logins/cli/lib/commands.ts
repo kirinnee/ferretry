@@ -6,7 +6,7 @@ import {
   harnessName,
   isSupportedHarnessKey,
 } from '../../contract/harness-words.ts';
-import type { ProviderPresetView } from '../../contract/index.ts';
+import type { ProviderPresetCatalog, ProviderPresetView } from '../../contract/index.ts';
 import { requireMayApply } from './authority.ts';
 import { type ChangeFlags, parseReason, parseUntil, runChange } from './change.ts';
 import { type LoginsCommandDeps, LoginsCommandError } from './ports.ts';
@@ -209,9 +209,49 @@ async function environmentLogin(
   };
 }
 
+/** The words a person can name a tool by, read from the daemon's registry (a tool whose own CLI signs in is left out). */
+function toolWords(catalog: ProviderPresetCatalog): string[] {
+  return (catalog.tools ?? [])
+    .filter(tool => tool.machine !== true)
+    .map(tool => (isSupportedHarnessKey(tool.key) ? harnessCommandWord(tool.key) : tool.key));
+}
+
 /**
- * `login add claude|codex [--label X] [--id X] [--no-sign-in] [--preset X] [--env NAME=VALUE] [--cloud-credential X]`,
+ * A tool the daemon's registry has, named as `login add <tool>`, becomes the provider preset that tool is signed in with:
+ * the one preset it is offered for, or a refusal that lists them. A tool whose own CLI signs in once per machine has no login to add.
+ * `undefined` when the word is no registered tool (or is a preset's own id, which wins).
+ */
+function presetOfTool(deps: LoginsCommandDeps, catalog: ProviderPresetCatalog, word: string): string | undefined {
+  const key = word.toLowerCase();
+  const tool = (catalog.tools ?? []).find(entry => entry.key === key);
+  if (tool === undefined || catalog.presets.some(preset => preset.id === word)) return undefined;
+  if (tool.machine === true) {
+    throw new LoginsCommandError(
+      `${tool.label} signs in with its own CLI, once per machine. Add a runtime: ${deps.binaryName} runtime add <name> --harness ${tool.key}`,
+    );
+  }
+  const offered = catalog.presets.filter(preset =>
+    preset.halves.some(half => half.harness === tool.key && half.offered.available),
+  );
+  const [only, ...rest] = offered;
+  if (only === undefined) {
+    throw new LoginsCommandError(
+      `${tool.label} has no provider to sign in with: see \`${deps.binaryName} login presets\``,
+    );
+  }
+  if (rest.length === 0) return only.id;
+  throw new LoginsCommandError(
+    [
+      `${tool.label} works with several providers. Pick one:`,
+      ...offered.map(preset => `  ${deps.binaryName} login add ${preset.id}  (${preset.label})`),
+    ].join('\n'),
+  );
+}
+
+/**
+ * `login add <tool> [--label X] [--id X] [--no-sign-in] [--preset X] [--env NAME=VALUE] [--cloud-credential X]`,
  * or `login add <provider>` for a provider on `login presets`: a sign-in, or an environment login from a preset.
+ * A tool whose only way in is one provider's key (Kiro, GitHub Copilot) resolves to that provider.
  *
  * A provider's secrets are asked for here (`provider-secrets.ts`): hidden at a terminal, or — with `--from-env`, which
  * also tells the provider from the shell's variables when none is named — taken from the shell, and stored in the
@@ -222,11 +262,19 @@ export const loginAdd: VerbBody = async (deps, invocation) => {
   const fromEnv = flagOn(invocation, 'from-env');
   const word = invocation.args[0]?.trim() ?? '';
   if (word === '' && !fromEnv) {
-    throw new LoginsCommandError(`Name a tool or provider: ${deps.binaryName} login add claude|codex|<provider>`);
+    const names = toolWords(await deps.gateway.presets());
+    const listed = names.length === 0 ? '' : ` (${names.join(', ')})`;
+    throw new LoginsCommandError(
+      `Name a tool${listed} or a provider: ${deps.binaryName} login add <tool-or-provider> — see \`${deps.binaryName} login presets\``,
+    );
   }
   const shell = fromEnv ? shellVariables(deps) : {};
   const tool = toolOf(word);
-  const named = textOption(invocation, 'preset') ?? (tool === undefined && word !== '' ? word : undefined);
+  const viaTool =
+    tool === undefined && word !== '' && textOption(invocation, 'preset') === undefined
+      ? presetOfTool(deps, await deps.gateway.presets(), word)
+      : undefined;
+  const named = textOption(invocation, 'preset') ?? viaTool ?? (tool === undefined && word !== '' ? word : undefined);
   const presetId = named ?? (fromEnv ? detectedPreset(deps, await deps.gateway.presets(), shell).id : undefined);
   const provider =
     tool === undefined ? (await deps.gateway.presets()).presets.find(entry => entry.id === presetId) : undefined;
