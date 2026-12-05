@@ -1599,10 +1599,36 @@ export class DaemonStorage {
     return await this.updateDocument(id, 'state', transform, () => transform(undefined));
   }
 
+  /**
+   * `append` for a writer that only ANNOTATES a session it was told about (a memory note, a warden revive
+   * record, a gave-up notice, a nudge): a session with no config document — one that is gone, never was, or is only
+   * the journal a stray write left — is a quiet no-op (`undefined`). Plain `append` is the creating primitive (a
+   * session's own first events, and fixtures); an annotator that acts on an id it may hold stale must not use it,
+   * because that is how a watcher working from a stale pane list re-created gone sessions (a journal with no config
+   * or state) and every later spawn tripped over them (2026-12-05). The check is inside the session's lane, before
+   * any revive of an archived session.
+   */
+  async appendIfPresent(id: SessionId, type: string, data: unknown): Promise<SessionEvent | undefined> {
+    return await this.appendWithin(id, type, data, true);
+  }
+
   async append(id: SessionId, type: string, data: unknown): Promise<SessionEvent> {
+    // Without the existence condition the answer is always an event.
+    return (await this.appendWithin(id, type, data, false)) as SessionEvent;
+  }
+
+  /** The one append: when `onlyExisting`, the session's config is checked INSIDE its lane, so a removal cannot slip in between the check and the write. */
+  private async appendWithin(
+    id: SessionId,
+    type: string,
+    data: unknown,
+    onlyExisting: boolean,
+  ): Promise<SessionEvent | undefined> {
     this.assertOpen();
     const validated = createSessionEvent(id, 0, this.clock.now(), type, data);
     return await this.serial.run(id, async () => {
+      // BEFORE the revive: a session with no config is not one, and a note must not promote it into the live set.
+      if (onlyExisting && (await this.readConfig(id).catch(() => undefined)) === undefined) return undefined;
       await this.reviveIfArchived(id);
       const inspection = await this.inspectSession(id);
       const event = createSessionEvent(

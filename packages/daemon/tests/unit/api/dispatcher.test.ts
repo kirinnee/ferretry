@@ -10,6 +10,8 @@ import {
   type CallerGovernance,
   type CapabilityGuard,
   CLIENT_HEADER,
+  describeError,
+  describeRouteFailure,
   type CredentialMinimum,
   finalised,
   jsonResponse,
@@ -543,6 +545,104 @@ describe('ApiDispatcher error handling', () => {
     should(response.status).equal(500);
     should(response.body).not.containEql('.ferretry');
     should(jsonBody(response).code).equal('internal_error');
+  });
+
+  it('should report an unexpected failure by route pattern, error name and message, and still answer 500', async () => {
+    // Arrange
+    const seen: string[] = [];
+    const route: ApiRoute = { ...failing(new TypeError('index row has no config')), path: '/boom/:id' };
+    const dispatcher = new ApiDispatcher(
+      new ApiRouter([route]),
+      credentials,
+      NO_GOVERNED_ROUTES_GUARD,
+      undefined,
+      undefined,
+      undefined,
+      { unexpected: failure => seen.push(describeRouteFailure(failure)) },
+    );
+
+    // Act
+    const response = await dispatcher.dispatch(request({ path: '/boom/secret-id-123' }));
+
+    // Assert
+    should(response.status).equal(500);
+    should(seen).deepEqual(['api: GET /boom/:id failed with a bare 500: TypeError: index row has no config']);
+  });
+
+  it('should bound the reported message to one line and name a non-Error only by its type', () => {
+    // Arrange
+    const long = new Error(`first\nsecond ${'x'.repeat(1000)}`);
+
+    // Act
+    const line = describeRouteFailure({ method: 'POST', route: '/r', error: long });
+    const other = describeRouteFailure({ method: 'POST', route: '/r', error: 'token=abc123' });
+
+    // Assert
+    should(line).not.containEql('\n');
+    should(
+      describeError(new Error('invalid JSON in /home/kirin/.ferretry/state/sessions/mxa-1234/config.json: boom')),
+    ).equal('Error: invalid JSON in config.json: boom');
+    should(line.length).be.below(400);
+    should(other).equal('api: POST /r failed with a bare 500: non-error value thrown (string)');
+  });
+
+  it('should answer 500 even when the failure sink itself throws, and report a failure of a last word', async () => {
+    // Arrange
+    let reports = 0;
+    const route: ApiRoute = {
+      method: 'GET',
+      path: '/late',
+      minimum: 'none',
+      caller: 'any',
+      handle: async () => ({
+        ...jsonResponse({ shown: 'first' }),
+        late: () => {
+          throw new Error('spelling failed');
+        },
+      }),
+    };
+    const dispatcher = new ApiDispatcher(
+      new ApiRouter([route]),
+      credentials,
+      NO_GOVERNED_ROUTES_GUARD,
+      undefined,
+      undefined,
+      undefined,
+      {
+        unexpected: () => {
+          reports += 1;
+          throw new Error('the log is broken');
+        },
+      },
+    );
+
+    // Act
+    const response = await dispatcher.dispatch(request({ path: '/late' }));
+
+    // Assert
+    should(response.status).equal(500);
+    should(finalised(response).status).equal(500);
+    should(reports).be.above(0);
+  });
+
+  it('should not report a failure the route named itself', async () => {
+    // Arrange
+    const seen: string[] = [];
+    const dispatcher = new ApiDispatcher(
+      new ApiRouter([failing(new ApiError(409, 'already running', 'conflict'))]),
+      credentials,
+      NO_GOVERNED_ROUTES_GUARD,
+      undefined,
+      undefined,
+      undefined,
+      { unexpected: failure => seen.push(describeRouteFailure(failure)) },
+    );
+
+    // Act
+    await dispatcher.dispatch(request({ path: '/boom' }));
+
+    // Assert
+    should(seen).deepEqual([]);
   });
 
   it('should send what a route spells again as its last word, keeping the route cache policy', async () => {

@@ -5,6 +5,7 @@ import type { AgentIdentityResolver } from '../../agent-tools/types.ts';
 import type { AnalyticsIngestionLoop } from '../../analytics/ingestion.ts';
 import type { CapabilityGuard } from '../../api/capability.ts';
 import type { ResponseCompressor } from '../../api/compression.ts';
+import type { RouteFailureSink } from '../../api/dispatcher.ts';
 import type { ApiDispatcher } from '../../api/dispatcher.ts';
 import type { ApiRoute } from '../../api/route.ts';
 import { type DaemonApiDependencies, daemonApiRoutes } from '../../api/server.ts';
@@ -147,6 +148,8 @@ export interface MountedSubsystems {
   readonly health: DaemonHealthSubsystem;
   /** Gzips a large `GET` answer for a caller that accepts it (`lib/api/compression.ts`). Absent where nothing compresses. */
   readonly compressor?: ResponseCompressor;
+  /** Where a route that threw an error it did not name is reported (`RouteFailureSink`). Absent where nothing listens. */
+  readonly failures?: RouteFailureSink;
   /** Host dependencies, diagnosed for this daemon's own machine. */
   readonly doctor: DoctorSubsystem;
   /**

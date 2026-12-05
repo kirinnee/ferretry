@@ -74,7 +74,7 @@ export class StorageSendRepository implements SendRepository {
   }
 
   async journal(id: SessionId, event: string, data: Readonly<Record<string, unknown>>): Promise<void> {
-    await this.storage.append(id, event, journalData(data));
+    await this.storage.appendIfPresent(id, event, journalData(data));
   }
 
   async transition(id: SessionId, change: SendTransition): Promise<SendTarget> {

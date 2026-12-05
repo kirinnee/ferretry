@@ -167,7 +167,8 @@ function createLimitsSubsystem(needs: CgroupsNeeds): LimitsService {
     ),
     notes: {
       note: async (sessionId, kind, data) => {
-        await storage.append(parseSessionId(sessionId), `session.${kind}`, data);
+        // A note about a session that is gone is dropped: the pane list can name one the fleet no longer has.
+        await storage.appendIfPresent(parseSessionId(sessionId), `session.${kind}`, data);
       },
       callsign: async sessionId =>
         SessionConfigSchema.safeParse(await storage.readConfig(parseSessionId(sessionId))).data?.teammate,

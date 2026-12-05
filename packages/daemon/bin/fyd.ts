@@ -403,6 +403,7 @@ import {
   RegularOutputFile,
   SigtermProcessSignal,
 } from '../src/adapters/session/processes/index.ts';
+import { ancestryOf, type AncestryRow } from '../src/lib/session/provenance/ancestry.ts';
 import { StorageSessionProvenanceStore } from '../src/adapters/session/provenance/index.ts';
 import {
   FileAnswerLedger,
@@ -512,6 +513,7 @@ import {
   WorktreeOperationQueue,
 } from '../src/adapters/worktrees/index.ts';
 import { type AgendaMutation, closestAgenda, isAgendaSessionId } from '../src/lib/agenda/index.ts';
+import { describeError, describeRouteFailure } from '../src/lib/api/dispatcher.ts';
 import { DAEMON_START, type StateHomeReach } from '../src/lib/api/state-homes.ts';
 import {
   AgendaCardLinks,
@@ -3038,6 +3040,9 @@ function resumeRefusal(error: unknown): never {
  * the service turns that into a `ResumeRefused`, which would surface as a 409 about a session the
  * caller should simply be told does not exist.
  */
+/** Sessions already named on stderr as unreadable, so a ghost is reported once, not on every start. */
+const unreadableAncestryReported = new Set<string>();
+
 /**
  * The fleet as lineage resolution may consult it: id, label, parent, stamp, and nothing else.
  *
@@ -3059,34 +3064,46 @@ async function spawnAncestry(
    * The public session list deliberately omits a session whose documents do not parse, so it cannot
    * be the source of an ancestry proof: damage to a parent would become the false fact that the
    * parent does not exist. The storage index names the authoritative set first, and the strict
-   * per-session read then either proves every member or propagates the damaged document. If an
-   * indexed session has disappeared by that strict read, `get` returns undefined and that is also a
-   * failed snapshot, never a row to filter away.
+   * per-session read then either proves each member or records that it could not be read.
    *
-   * So the failure propagates, and both callers fail SAFE without either of them deciding to:
-   * a start raises before anything is created, so no unshielded session exists; and a revive's
-   * recorder is wrapped in a catch that leaves the durable configuration exactly as it was, so an
-   * existing shield survives untouched.
+   * A row that cannot be read is NOT dropped and does NOT fail the snapshot: it is kept as unknown,
+   * and the lineage walk raises the original cause only if it actually asks for that row (see
+   * `ancestryOf`). A real parent that cannot be read therefore still fails the spawn before anything
+   * is created, and a revive's recorder is wrapped in a catch that leaves the durable configuration
+   * exactly as it was — but one folder with no documents, which is no one's ancestor, can no longer
+   * refuse every start (the 2026-12-05 outage). Each such row is named once on stderr.
    */
-  const views = await Promise.all(
-    storage.listSessions().map(async indexed => {
-      const view = await sessions.get(indexed.id);
-      if (view === undefined)
-        throw new Error(`indexed session ${indexed.id} disappeared while its spawn ancestry was being read`);
-      return { id: indexed.id, view };
+  const rows = await Promise.all(
+    storage.listSessions().map(async (indexed): Promise<AncestryRow> => {
+      try {
+        const view = await sessions.get(indexed.id);
+        if (view === undefined)
+          return {
+            id: indexed.id,
+            unreadable: new Error(`indexed session ${indexed.id} disappeared while its spawn ancestry was being read`),
+          };
+        return {
+          id: indexed.id,
+          ancestor: {
+            id: indexed.id,
+            ...(view.config.label === undefined ? {} : { label: view.config.label }),
+            ...(view.config.parent === undefined ? {} : { parent: view.config.parent }),
+            ...(view.config.provenance === undefined ? {} : { provenance: view.config.provenance }),
+          },
+        };
+      } catch (error) {
+        return { id: indexed.id, unreadable: error };
+      }
     }),
   );
-  return new Map(
-    views.map(({ id, view }) => [
-      id,
-      {
-        id,
-        ...(view.config.label === undefined ? {} : { label: view.config.label }),
-        ...(view.config.parent === undefined ? {} : { parent: view.config.parent }),
-        ...(view.config.provenance === undefined ? {} : { provenance: view.config.provenance }),
-      },
-    ]),
-  );
+  return ancestryOf(rows, (id, cause) => {
+    if (!unreadableAncestryReported.has(id)) {
+      unreadableAncestryReported.add(id);
+      process.stderr.write(
+        `spawn ancestry: session ${id} cannot be read (${describeError(cause)}); it is skipped unless a start descends from it\n`,
+      );
+    }
+  });
 }
 
 /**
@@ -6076,7 +6093,7 @@ export async function appendHandoverEventOnce(
       if (!page.hasMore || page.nextSequence === undefined) break;
       after = page.nextSequence;
     }
-    await storage.append(id, input.type, { ...input.data, operationId: input.operationId });
+    await storage.appendIfPresent(id, input.type, { ...input.data, operationId: input.operationId });
   });
 }
 
@@ -11005,7 +11022,7 @@ export function buildWorld(overrides: RunOverrides, seams: WorldSeams): DaemonWo
             });
         },
         gaveUp: async (id, reason) => {
-          await storage.append(parseSessionId(id), 'session.restart_abandoned', { reason });
+          await storage.appendIfPresent(parseSessionId(id), 'session.restart_abandoned', { reason });
         },
         queue: new FileRestartQueue(paths.state),
         now: () => new Date(clock.now()).toISOString(),
@@ -12550,7 +12567,9 @@ export function buildWorld(overrides: RunOverrides, seams: WorldSeams): DaemonWo
                 return page?.events ?? [];
               },
               emit: async (sessionId, type, data) => {
-                await storage.append(parseSessionId(sessionId), type, data as JsonValue).catch(() => undefined);
+                await storage
+                  .appendIfPresent(parseSessionId(sessionId), type, data as JsonValue)
+                  .catch(() => undefined);
               },
             },
             // The refusal word is the resume service's own failure name; anything else is just "error".
@@ -13583,6 +13602,8 @@ export async function start(world: DaemonWorld, cleanups: Array<() => void | Pro
   const subsystems: typeof createdSubsystems = {
     ...createdSubsystems,
     compressor: new NodeGzip(),
+    // A route that throws something it did not name is answered with a bare 500; this is the only trace of why.
+    failures: { unexpected: failure => void process.stderr.write(`${describeRouteFailure(failure)}\n`) },
   };
   // Registered BEFORE the address is bound, like every other acquisition: from here on the daemon can
   // be asked to put an X server, a Chrome and a VNC listener on this host, and whatever it took must
@@ -13910,20 +13931,14 @@ export async function start(world: DaemonWorld, cleanups: Array<() => void | Pro
       notices: world.notices,
     }),
   );
-  // The remote MCP connector (docs/mcp-connector.md): the tools act through THIS dispatcher, as the owner, so it is brought
-  // up now that the dispatcher exists. Its own loopback listener binds only for an operator's own publicUrl; otherwise it is
-  // served by the built-in tunnel's listener. A connector that cannot start (its port taken, a damaged connector.json) is
-  // said out loud and leaves the daemon serving — and can be retried by switching it on again.
-  {
-    await modules.connector.provides.listen({
-      api: world.api,
-      dispatch: async request => await dispatcher.dispatch(request),
-      adminToken: () => base.credentials.admin,
-      wardenToken: () => base.credentials.warden,
-      remotePeer: tunnelPeer,
-    });
-    world.notices.state(modules.connector.provides.bootNotice());
-  }
+  await modules.connector.provides.listen({
+    api: world.api,
+    dispatch: async request => await dispatcher.dispatch(request),
+    adminToken: () => base.credentials.admin,
+    wardenToken: () => base.credentials.warden,
+    remotePeer: tunnelPeer,
+  });
+  world.notices.state(modules.connector.provides.bootNotice());
   // The self-check tick, armed only once the daemon is actually serving. Its cadence IS the number
   // the wedge detector measures lateness against, so it comes from the same settings object the
   // service reasons with rather than a constant here — a timer that fired on a different period

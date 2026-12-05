@@ -600,6 +600,39 @@ function meetsMinimum(tokenClass: TokenClass, minimum: ScopedRoute['minimum']): 
   }
 }
 
+/**
+ * Where a route that threw something it did not name is reported. The caller sees only the fixed 500, so without
+ * this the cause of one is nowhere. It gets the route PATTERN (never the requested path, which can carry
+ * identifiers), the method and the error itself: the sink names the error and its message and never a body.
+ */
+export interface RouteFailureSink {
+  unexpected(failure: { readonly method: string; readonly route: string; readonly error: unknown }): void;
+}
+
+/** The longest message a failure line carries. */
+const FAILURE_MESSAGE_LIMIT = 300;
+
+/**
+ * What an error says, as ONE bounded line safe to log: whitespace collapsed, an absolute file path reduced to its
+ * last segment (a path carries the home directory and the session id it sits under, and the line must name neither),
+ * and cut at {@link FAILURE_MESSAGE_LIMIT} characters. A value that is not an Error is named by its type only, because its
+ * text could be anything — a request fragment included.
+ */
+export const describeError = (error: unknown): string =>
+  error instanceof Error
+    ? `${error.name}: ${error.message
+        .replace(/\s+/g, ' ')
+        .replace(/(?:\/[^\s/:'"]+){2,}/g, path => path.slice(path.lastIndexOf('/') + 1))
+        .slice(0, FAILURE_MESSAGE_LIMIT)}`
+    : `non-error value thrown (${typeof error})`;
+
+/** The one line a failure is reported as: route, error name and message — no request or response body. */
+export const describeRouteFailure = (failure: {
+  readonly method: string;
+  readonly route: string;
+  readonly error: unknown;
+}): string => `api: ${failure.method} ${failure.route} failed with a bare 500: ${describeError(failure.error)}`;
+
 /** Turns a request into a response, over the shared authorization boundary above. */
 export class ApiDispatcher {
   constructor(
@@ -614,6 +647,8 @@ export class ApiDispatcher {
     private readonly stepUps?: StepUpWitness,
     /** Where a large `GET` answer is gzipped. Absent where nothing compresses (tests, tables that serve no list). */
     private readonly compressor?: ResponseCompressor,
+    /** Where an unnamed failure is reported. Absent where nothing listens (tests, tables that serve no operator). */
+    private readonly failures?: RouteFailureSink,
   ) {}
 
   async dispatch(request: ApiRequest): Promise<ApiResponse> {
@@ -631,7 +666,7 @@ export class ApiDispatcher {
       await recordSessionRefusal(this.credentials, authorized.sessionRefusal);
       return authorized.response;
     }
-    const response = await run(authorized.route, authorized.context);
+    const response = await run(authorized.route, authorized.context, this.failures);
     return await compressed(request, response, this.compressor, authorized.route.compress === true);
   }
 }
@@ -642,12 +677,13 @@ export const failureResponse = (error: unknown): PlainApiResponse =>
     ? errorResponse(error.status, error.message, error.code, error.extra)
     : errorResponse(500, 'the daemon failed to handle this request', 'internal_error');
 
-async function run(route: ApiRoute, context: RouteContext): Promise<ApiResponse> {
+async function run(route: ApiRoute, context: RouteContext, failures?: RouteFailureSink): Promise<ApiResponse> {
   const policy = (response: ApiResponse): ApiResponse => (route.noStore === true ? noStore(response) : response);
   let built: ApiResponse;
   try {
     built = await route.handle(context);
   } catch (error) {
+    reportUnexpected(failures, route, error);
     return policy(failureResponse(error));
   }
   const spell = built.late;
@@ -662,9 +698,20 @@ async function run(route: ApiRoute, context: RouteContext): Promise<ApiResponse>
       if (cached?.source !== next) cached = { source: next, answer: publishResponse(policy(next)) };
       return cached.answer;
     } catch (error) {
+      reportUnexpected(failures, route, error);
       const failure = failureResponse(error);
       return route.noStore === true ? noStore(failure) : failure;
     }
   };
   return { ...last(), late: last };
+}
+
+/** Reports a failure the route did not name; the sink itself failing must never change the answer. */
+function reportUnexpected(failures: RouteFailureSink | undefined, route: ApiRoute, error: unknown): void {
+  if (failures === undefined || error instanceof ApiError) return;
+  try {
+    failures.unexpected({ method: route.method, route: route.path, error });
+  } catch {
+    // a broken log must not turn a 500 into something else
+  }
 }

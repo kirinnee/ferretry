@@ -144,7 +144,7 @@ describe('auto-resume journal', () => {
     // Arrange
     const events: { id: string; type: string; data: unknown }[] = [];
     const journal = new StorageAutoResumeJournal({
-      append: async (id, type, data) => {
+      appendIfPresent: async (id, type, data) => {
         events.push({ id, type, data });
         return {} as never;
       },
@@ -303,7 +303,7 @@ describe('a host restart, end to end', () => {
           },
         },
         journal: new StorageAutoResumeJournal({
-          append: async (id, type) => {
+          appendIfPresent: async (id, type) => {
             machine.events.push(`${id}:${type}`);
             return {} as never;
           },
