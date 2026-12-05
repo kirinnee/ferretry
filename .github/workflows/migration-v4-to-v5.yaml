@@ -115,11 +115,17 @@ jobs:
           cd migration/v4-to-v5
           # Every step converts now, so only exit 0 (complete) passes; 3 (a step pending or failed), 2 (refused),
           # 64 (usage) or a crash fails. Both runs are attempted, so both reports are uploaded either way.
+          # Exactly as migrate.sh runs it: a cutover lease proves v4 stopped by holding its daemon.lock. Without one the
+          # converter scans /proc, gets EACCES on the runner's other-user processes and refuses ("cannot tell whether a v4
+          # daemon holds daemon.lock"), which is why this job went red on 11-29.
+          lease="${FIXTURE_OUT}/lease"
+          ../../scripts/ci/in-devshell.sh bun src/cutover-lease.ts start "${FIXTURE_OUT}/home" "${lease}"
           set +e
-          ../../scripts/ci/in-devshell.sh bun src/main.ts --from "${FIXTURE_OUT}/home" --to "${FIXTURE_OUT}/v5-dry" --report "${FIXTURE_OUT}/report-dry.json" --dry-run
+          ../../scripts/ci/in-devshell.sh bun src/main.ts --from "${FIXTURE_OUT}/home" --to "${FIXTURE_OUT}/v5-dry" --cutover-lease "${lease}" --report "${FIXTURE_OUT}/report-dry.json" --dry-run
           dry=$?
-          ../../scripts/ci/in-devshell.sh bun src/main.ts --from "${FIXTURE_OUT}/home" --to "${FIXTURE_OUT}/v5" --report "${FIXTURE_OUT}/report.json"
+          ../../scripts/ci/in-devshell.sh bun src/main.ts --from "${FIXTURE_OUT}/home" --to "${FIXTURE_OUT}/v5" --cutover-lease "${lease}" --report "${FIXTURE_OUT}/report.json"
           real=$?
+          ../../scripts/ci/in-devshell.sh bun src/cutover-lease.ts release "${lease}"
           set -e
           echo "dry run exit ${dry}, real run exit ${real}"
           for code in "${dry}" "${real}"; do
