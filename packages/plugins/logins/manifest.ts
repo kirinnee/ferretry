@@ -208,11 +208,11 @@ export default definePlugin({
         options: [{ flag: '--json', help: 'print the answer as JSON' }],
       }),
       verb('login add', {
-        summary: 'add a sign-in: sign claude-code or codex in, or build one for a provider from its list',
+        summary: 'add a sign-in for a tool, or build one for a provider from its list',
         args: [
           {
             name: 'tool-or-provider',
-            help: 'claude, codex, or a provider — e.g. glm, deepseek, bedrock',
+            help: 'a tool (see `fy runtime scan`) or a provider (see `fy login presets`)',
             optional: true,
           },
         ],
@@ -229,7 +229,7 @@ export default definePlugin({
           { flag: '--cloud-credential <reference>', help: 'aws-profile:<name>, gcloud-adc[:<path>] or azure-cli' },
           {
             flag: '--for <tool>',
-            help: 'which CLI a provider that drives both is listed under first (claude or codex)',
+            help: 'which tool a provider that drives several is listed under first',
           },
           { flag: '--from-env', help: 'import from the variables already set in this shell, instead of typing one' },
           { flag: '--test', help: 'test the login once it is added, the same as `login test`' },

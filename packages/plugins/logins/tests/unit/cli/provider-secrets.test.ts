@@ -556,7 +556,7 @@ describe('login add --from-env', () => {
   });
 
   it('should still refuse to add with nothing named and no --from-env', async () => {
-    await should(loginAdd(world().deps, inv([]))).be.rejectedWith(/^Name a tool or provider/u);
+    await should(loginAdd(world().deps, inv([]))).be.rejectedWith(/^Name a tool or a provider/u);
   });
 
   it('should skip a preset that declares no clues when detecting', async () => {
