@@ -70,7 +70,7 @@ async function claudeReader() {
     // Reading a transcript never touches the launch-settings record.
     state: {} as never,
     spawn: { run: async () => ({ exitCode: 0, signal: null, stdout: '', stderr: '' }) } as never,
-    clock: { sleep: async () => {}, after: () => () => {} } as never,
+    clock: { sleep: async () => {}, after: () => () => {}, nowMs: () => Date.now() } as never,
     redaction: { read: async (fn: (scope: unknown) => unknown) => await fn({ text: (s: string) => s }) } as never,
     location: {} as never,
     probe: {} as never,

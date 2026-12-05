@@ -5,7 +5,9 @@
  *   - `gapUnderTitle`   the distance from the page title (and its one line) to the FIRST thing drawn in the body;
  *   - `underFooter`     scrolls every scroller to its end, then lists every visible thing that sits under the sticky footer;
  *   - `clippedBoxes`    every box that hides text it holds (sideways, or a clipped height) inside a root;
- *   - `footerButtons`   the footer's buttons in the order they are drawn, with their boxes.
+ *   - `footerButtons`   the footer's buttons in the order they are drawn, with their boxes;
+ *   - `columnCentre`    where the reading column sits in its frame (0 when centred);
+ *   - `actionsUnderColumn`  the footer's buttons against the column's edges.
  *
  * They run inside the page (`page.evaluate`), so they take only strings and return plain data.
  */
@@ -330,6 +332,45 @@ export async function demoScroll(tab: Page): Promise<DemoScroll> {
       topBefore,
       topAfter: demo.getBoundingClientRect().top,
       position: getComputedStyle(demo).position,
+    };
+  });
+}
+
+export interface ColumnCentre {
+  /** The frame (`.fy-spf`) and the reading column (`.fy-spf__body`), left and right edges in CSS pixels. */
+  readonly frame: { readonly left: number; readonly right: number };
+  readonly column: { readonly left: number; readonly right: number };
+  /** The column's centre less the frame's centre: 0 when the column is centred. */
+  readonly offset: number;
+}
+
+/** Where the page's reading column sits in its frame. */
+export async function columnCentre(tab: Page): Promise<ColumnCentre> {
+  return await tab.evaluate(() => {
+    const frame = (document.querySelector('[data-step-page]') as HTMLElement).getBoundingClientRect();
+    const column = (document.querySelector('[data-step-page] .fy-spf__body') as HTMLElement).getBoundingClientRect();
+    return {
+      frame: { left: frame.left, right: frame.right },
+      column: { left: column.left, right: column.right },
+      offset: (column.left + column.right) / 2 - (frame.left + frame.right) / 2,
+    };
+  });
+}
+
+export interface ActionsUnderColumn {
+  readonly column: { readonly left: number; readonly right: number };
+  /** The footer's buttons' outer edges: the leftmost left, and the rightmost right (Next's). */
+  readonly buttons: { readonly left: number; readonly right: number };
+}
+
+/** Do the footer's buttons sit inside the reading column, Next ending at its right edge? */
+export async function actionsUnderColumn(tab: Page): Promise<ActionsUnderColumn> {
+  return await tab.evaluate(() => {
+    const column = (document.querySelector('[data-step-page] .fy-spf__body') as HTMLElement).getBoundingClientRect();
+    const boxes = [...document.querySelectorAll('[data-step-footer] button')].map(b => b.getBoundingClientRect());
+    return {
+      column: { left: column.left, right: column.right },
+      buttons: { left: Math.min(...boxes.map(b => b.left)), right: Math.max(...boxes.map(b => b.right)) },
     };
   });
 }

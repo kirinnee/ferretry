@@ -9,7 +9,7 @@ import { conversation, ferret, hoursAgo as at, listing, NOW, settle, type } from
 const LIST = 'GET /v1/links/conversations';
 const PREVIEW_ROUTE = 'GET /v1/links/conversations/:harness/:conversationId/preview';
 const ALL = { source: 'synced', limit: '50' };
-const KEPT = { source: 'ferretry', limit: '1000' };
+const KEPT = { source: 'ferretry', limit: '200' };
 const DAEMON = 'studio';
 
 type Handler = CallHandler;
@@ -593,5 +593,32 @@ describe('ContinueConversation while the harness lists are not in 5.0 yet', () =
     await open({ preview: NOT_AVAILABLE });
     await click('[data-continue-row="shop-cart"]');
     expect(text(`[data-continue-preview="${SHOP}"]`)).toContain(NOT_IN_5_0);
+  });
+});
+
+describe('ContinueConversation older pages', () => {
+  const page = (from: number, count: number): LinkableConversation[] =>
+    Array.from({ length: count }, (_, n) => conversation(`older-${String(from + n)}`, { daysAgo: 1 + from + n }));
+  const MORE = '[data-continue-more] button';
+
+  it('offers the next page only while the daemon says there is one, adds it below, and shows a row both pages carry once', async () => {
+    const asked: Array<Readonly<Record<string, string>>> = [];
+    await open({
+      list: call => {
+        const query = (call as { query?: Record<string, string> }).query ?? {};
+        asked.push(query);
+        if (query['source'] === 'ferretry') return listing([]);
+        return query['cursor'] === 'page-2'
+          ? listing([...page(49, 2)], undefined, undefined)
+          : listing(page(0, 50), 120, undefined, 'page-2');
+      },
+    });
+    expect(view?.container.querySelectorAll('[data-continue-row]')).toHaveLength(50);
+    expect(text('[data-continue-count]')).toBe('50 conversations · newest 50 of 120');
+    await click(MORE);
+    expect(asked.find(query => query['cursor'] !== undefined)).toEqual({ ...ALL, cursor: 'page-2' });
+    // older-49 came on both pages: one row. older-50 is new.
+    expect(view?.container.querySelectorAll('[data-continue-row]')).toHaveLength(51);
+    expect(view?.container.querySelectorAll(MORE)).toHaveLength(0);
   });
 });

@@ -80,11 +80,12 @@ export class InputStateJournal implements InputJournal {
     await this.state.write(InputRequestFiles, InputRequestRecordSchema.parse(record), event.requestId);
   }
 
-  async history(sessionId: string): Promise<readonly InputEvent[]> {
+  async history(replay: (state: InputEvent['state'], expiresAt: string) => boolean): Promise<readonly InputEvent[]> {
     const events: InputEvent[] = [];
     for (const name of await this.state.list(InputRequestFiles)) {
       const record = await this.record(name);
-      if (record === undefined || record.ferret !== sessionId) continue;
+      if (record === undefined || !replay(record.state, record.expiresAt)) continue;
+      const sessionId = record.ferret;
       const card = await this.cardOf(record.id);
       if (card === undefined) continue;
       events.push({
@@ -123,13 +124,13 @@ export class InputStateJournal implements InputJournal {
     await this.state.append(HoldsFile, line);
   }
 
-  async quarantines(sessionId: string): Promise<readonly InputQuarantineEvent[]> {
+  async quarantines(): Promise<readonly InputQuarantineEvent[]> {
     const events: InputQuarantineEvent[] = [];
     for await (const line of this.state.lines(HoldsFile)) {
-      if (line.ferret !== sessionId || line.event === 'revealed') continue;
+      if (line.event === 'revealed') continue;
       events.push({
         type: line.event === 'began' ? INPUT_QUARANTINE_EVENT_TYPES.started : INPUT_QUARANTINE_EVENT_TYPES.ended,
-        sessionId,
+        sessionId: line.ferret,
         names: line.names,
         hold: line.hold,
         ...(line.unresolved === true ? { unresolved: true as const } : {}),

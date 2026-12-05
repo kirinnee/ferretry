@@ -129,7 +129,12 @@ export async function turnUnlockOffAtTheMachine(daemon: StartedDaemon): Promise<
 export async function openApp(
   daemon: StartedDaemon,
   app: Pick<Release, 'surfaces' | 'appVersion'>,
-  options: { readonly grants: 'full' | 'limited'; readonly production?: ProductionCarrier },
+  options: {
+    readonly grants: 'full' | 'limited';
+    readonly production?: ProductionCarrier;
+    /** The stamp this app says it was built with; omitted, this build's own (0 in a test). */
+    readonly appBuild?: number;
+  },
 ): Promise<AppSession> {
   const crypto = new WebCryptoRelayCrypto(nativeCrypto.subtle);
   // EVERY socket this device dialled, so a test can say none is left open.
@@ -285,6 +290,7 @@ export async function openApp(
   };
   const runtime = new ShellRuntime({
     appVersion: app.appVersion,
+    ...(options.appBuild === undefined ? {} : { appBuild: options.appBuild }),
     surfaces: app.surfaces,
     daemons,
     connect: async paired => {

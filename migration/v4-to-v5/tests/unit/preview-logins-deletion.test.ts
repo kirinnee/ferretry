@@ -8,6 +8,7 @@
  * Real converter AND preview (owner / non-owner) -> the real kernel config service -> the real runtimes loader.
  * Fixtures and temp homes only; every number is synthetic.
  */
+import { memoryPins } from '../../../../packages/plugins/runtimes/tests/support/starters.ts';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -136,6 +137,7 @@ async function loadFleet(target: string) {
     ),
     components: () => 'unavailable',
     within: (work: unknown) => work,
+    pins: memoryPins(),
   } as never).load();
   return { files, known, loaded };
 }

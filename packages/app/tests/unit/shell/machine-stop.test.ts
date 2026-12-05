@@ -27,6 +27,9 @@ async function runtimeOf(options: {
   readonly plugins?: (request: { path: string }) => ReturnType<typeof json> | Promise<never>;
   readonly everything?: () => never;
   readonly appVersion?: string;
+  /** The stamps of the two sides; the app's default is this build's own (0 in a test), the daemon's is none. */
+  readonly appBuild?: number;
+  readonly daemonBuild?: number;
   readonly noTransport?: boolean;
 }): Promise<ShellRuntime> {
   const transport = new FakeTransport(request => {
@@ -35,13 +38,18 @@ async function runtimeOf(options: {
       ? options.plugins(request)
       : request.path === '/v1/plugins'
         ? json(inventoryOf(CORE))
-        : json({ protocol: 1, version: '5.0.0' });
+        : json({
+            protocol: 1,
+            version: '5.0.0',
+            ...(options.daemonBuild === undefined ? {} : { build: options.daemonBuild }),
+          });
   });
   const daemons = new DaemonList({ storage: memoryStore(), now: () => 1 });
   openedLists.push(daemons);
   daemons.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
   const runtime = new ShellRuntime({
     appVersion: options.appVersion ?? '5.0.0',
+    ...(options.appBuild === undefined ? {} : { appBuild: options.appBuild }),
     surfaces: CORE,
     daemons,
     connect: async () => (options.noTransport === true ? undefined : transport),
@@ -120,13 +128,60 @@ describe('which end state a machine is in', () => {
     });
   });
 
-  test('the same piece on a machine of the SAME version is "needs-reload" that names the version (direction unknown)', async () => {
-    const runtime = await runtimeOf({ plugins: () => json(inventoryOf(CORE, { gate: { contract: 'another' } })) });
+  test('two builds with no stamp on either side (stamp 0) are "needs-reload" that names the version (direction unknown)', async () => {
+    const runtime = await runtimeOf({
+      daemonBuild: 0,
+      plugins: () => json(inventoryOf(CORE, { gate: { contract: 'another' } })),
+    });
     expect(stopOf(runtime, 'd1')).toEqual({
       kind: 'needs-reload',
       machine: 'laptop',
       detail: 'gate has a different contract',
       sameVersion: '5.0.0',
+    });
+  });
+
+  describe('one version, told apart by the build stamp', () => {
+    const another = () => json(inventoryOf(CORE, { gate: { contract: 'another' } }));
+
+    test('a machine built EARLIER than the app is "needs-update"', async () => {
+      const runtime = await runtimeOf({ appBuild: 200, daemonBuild: 100, plugins: another });
+      expect(stopOf(runtime, 'd1')).toEqual({
+        kind: 'needs-update',
+        machine: 'laptop',
+        detail: 'gate has a different contract',
+        sameVersion: '5.0.0',
+      });
+    });
+
+    test('a machine that says no stamp predates it: "needs-update"', async () => {
+      const runtime = await runtimeOf({ appBuild: 200, plugins: another });
+      expect(stopOf(runtime, 'd1')?.kind).toBe('needs-update');
+    });
+
+    test('a machine built LATER than the app is a plain "needs-reload"', async () => {
+      const runtime = await runtimeOf({ appBuild: 100, daemonBuild: 200, plugins: another });
+      expect(stopOf(runtime, 'd1')).toEqual({
+        kind: 'needs-reload',
+        machine: 'laptop',
+        detail: 'gate has a different contract',
+      });
+    });
+
+    test('an app with no stamp against a machine with one is a plain "needs-reload"', async () => {
+      const runtime = await runtimeOf({ daemonBuild: 200, plugins: another });
+      expect(stopOf(runtime, 'd1')?.kind).toBe('needs-reload');
+      expect(stopOf(runtime, 'd1')).not.toHaveProperty('sameVersion');
+    });
+
+    test('equal stamps are ONE build: "needs-reload" marked sameBuild, so the page never says reload or update', async () => {
+      const runtime = await runtimeOf({ appBuild: 100, daemonBuild: 100, plugins: another });
+      expect(stopOf(runtime, 'd1')).toEqual({
+        kind: 'needs-reload',
+        machine: 'laptop',
+        detail: 'gate has a different contract',
+        sameBuild: true,
+      });
     });
   });
 
@@ -234,6 +289,25 @@ describe('the words of each page', () => {
     );
   });
 
+  test('same build, contracts still differ: says it is a bug, offers no command, and is not the "different builds" page', () => {
+    const stop = describeStop({
+      kind: 'needs-reload',
+      machine: 'laptop',
+      sameBuild: true,
+      detail: 'gate has a different contract',
+    });
+    expect(stop.headline).toBe('This app and laptop are the same build, but disagree');
+    expect(stop.why).toContain('it is a bug to report');
+    expect(stop.command).toBeUndefined();
+  });
+
+  test('a machine older on the same version is told the nix upgrade, because `fy update` says it is up to date', () => {
+    expect(describeStop({ kind: 'needs-update', machine: 'laptop', sameVersion: '5.0.0' }).command).toBe(
+      'nix profile upgrade --refresh preview && fy daemon restart',
+    );
+    expect(describeStop({ kind: 'needs-update', machine: 'laptop' }).command).toBe('fy update');
+  });
+
   test('a reference with any other cause keeps its own words', () => {
     expect(
       describeStop({
@@ -245,5 +319,21 @@ describe('the words of each page', () => {
     expect(
       describeStop({ kind: 'needs-update', machine: 'laptop', detail: 'gate has a different contract' }).reference,
     ).toBe('Reference: gate was built differently in this app and on that machine.');
+  });
+});
+
+describe('how this app stands against a machine (what Settings › Updates reads)', () => {
+  const standingOf = async (appBuild: number | undefined, daemonBuild: number | undefined) =>
+    (await runtimeOf({ appBuild, daemonBuild })).buildStanding('d1');
+
+  test('it is the stop page’s compare: same version, a newer app stamp is "update-daemon"', async () => {
+    expect(await standingOf(200, 100)).toEqual({ remedy: 'update-daemon', unstamped: false });
+    expect(await standingOf(100, 200)).toEqual({ remedy: 'reload-app', unstamped: false });
+    expect(await standingOf(100, 100)).toEqual({ remedy: 'same-build', unstamped: false });
+  });
+  test('only two unstamped sides are marked "unstamped"', async () => {
+    expect(await standingOf(undefined, 0)).toEqual({ remedy: 'reload-app', unstamped: true });
+    expect(await standingOf(undefined, undefined)).toMatchObject({ unstamped: false });
+    expect(await standingOf(200, undefined)).toMatchObject({ remedy: 'update-daemon', unstamped: false });
   });
 });

@@ -48,6 +48,12 @@ export const LinkableConversationSchema = z.strictObject({
 });
 export type LinkableConversation = z.infer<typeof LinkableConversationSchema>;
 
+/** Rows in a page when a caller names no `limit`, and the most it may name (NB7: a list pages). */
+export const LINK_PAGE_DEFAULT = 50;
+export const LINK_PAGE_MAX = 200;
+/** Where the next page starts: opaque, and bounded so a hostile one is refused rather than parsed. */
+export const LinkCursorSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/u);
+
 export const LinkListSourceSchema = z.enum(['ferretry', 'computer', 'synced']);
 
 export const LinkQuerySchema = z.strictObject({
@@ -55,7 +61,9 @@ export const LinkQuerySchema = z.strictObject({
   harness: HarnessIdSchema.optional(),
   q: z.string().max(200).optional(),
   since: InstantSchema.optional(),
-  limit: z.coerce.number().int().positive().max(5_000).optional(),
+  limit: z.coerce.number().int().positive().max(LINK_PAGE_MAX).optional(),
+  /** The `next` of the page before: the page after it. Opaque to a caller. */
+  cursor: LinkCursorSchema.optional(),
 });
 export type LinkQuery = z.infer<typeof LinkQuerySchema>;
 
@@ -64,10 +72,13 @@ export const SkippedByHarnessSchema = z.record(HarnessIdSchema, z.number().int()
 
 export const LinkListingSchema = z.strictObject({
   conversations: z.array(LinkableConversationSchema),
-  matched: z.number().int().nonnegative(),
+  /** How many conversations match in all: counted on the FIRST page only (a page after it has a `cursor`). */
+  matched: z.number().int().nonnegative().optional(),
   skipped: z.number().int().nonnegative(),
   /** `skipped`, split by harness; absent when nothing was skipped. The sum is `skipped`. */
   skippedBy: SkippedByHarnessSchema.optional(),
+  /** The `cursor` of the page after this one; absent on the last page. */
+  next: LinkCursorSchema.optional(),
   computerListed: z.literal(false).optional(),
   /** The index is still being read (first build after a start, or catching up): this answer lists what is indexed so far. */
   indexing: z.literal(true).optional(),
@@ -146,8 +157,18 @@ export const ForeignHistoryEntrySchema = z.strictObject({
   turns: z.number().int().nonnegative(),
   turnsAtLeast: z.literal(true).optional(),
 });
+/** `GET /v1/links/history`: a harness, a search, a page. */
+export const HistoryQuerySchema = z.strictObject({
+  harness: HarnessIdSchema.optional(),
+  q: z.string().max(200).optional(),
+  limit: LinkQuerySchema.shape.limit,
+  cursor: LinkCursorSchema.optional(),
+});
+export type HistoryQuery = z.infer<typeof HistoryQuerySchema>;
 export const ForeignHistoryListSchema = z.strictObject({
   entries: z.array(ForeignHistoryEntrySchema),
+  /** The `cursor` of the page after this one; absent on the last page. */
+  next: LinkCursorSchema.optional(),
   /** The transcripts the listing could not read: said aloud, never swapped for an empty conversation. */
   skipped: z.number().int().nonnegative(),
   /** `skipped`, split by harness; absent when nothing was skipped. The sum is `skipped`. */

@@ -4,7 +4,17 @@
  * the daemon answers `202` with the sentence and the switch stays off until then.
  */
 
-import { Badge, Button, SettingGroup, SettingRow, SettingSwitch, useAppVersion, viewerTime } from '@ferretry/app';
+import {
+  Badge,
+  type BuildStanding,
+  Button,
+  SettingGroup,
+  SettingRow,
+  SettingSwitch,
+  useAppBuildStanding,
+  useAppVersion,
+  viewerTime,
+} from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
 import type { AppComponent, PluginClient, SettingsProps } from '@ferretry/kernel/manifest';
 import { useEffect, useState } from 'react';
@@ -28,6 +38,7 @@ import { pollUpdateStatus } from '../lib/poll-status.ts';
 export const createSettings = (client: PluginClient): AppComponent<SettingsProps> =>
   function UpdatesSettings() {
     const appVersion = useAppVersion();
+    const standing = useAppBuildStanding();
     const [view, setView] = useState<DaemonUpdateView | null>(null);
     const [note, setNote] = useState<string | null>(null);
     const [readError, setReadError] = useState<string | null>(null);
@@ -87,6 +98,7 @@ export const createSettings = (client: PluginClient): AppComponent<SettingsProps
       <UpdatesView
         view={view}
         appVersion={appVersion}
+        standing={standing}
         note={note}
         readError={readError}
         onStart={(target, when) => void start(target, when)}
@@ -99,6 +111,8 @@ export interface UpdatesViewProps {
   readonly view: DaemonUpdateView;
   /** The build this browser runs; `undefined` where the page cannot say. */
   readonly appVersion?: string | undefined;
+  /** How that build stands against this machine, by the stop page's own compare; `undefined` where the page cannot say. */
+  readonly standing?: BuildStanding | undefined;
   readonly note: string | null;
   readonly readError: string | null;
   readonly onStart: (target: string, when: 'now' | 'when-idle') => void;
@@ -120,11 +134,11 @@ function lastCheckedWords(check: DaemonUpdateView['check']): string {
 }
 
 /** Settings › Updates, drawn from the daemon's own view: what runs, how it was installed, what is newer, and the switch. */
-export function UpdatesView({ view, appVersion, note, readError, onStart, onAutoInstall }: UpdatesViewProps) {
+export function UpdatesView({ view, appVersion, standing, note, readError, onStart, onAutoInstall }: UpdatesViewProps) {
   const offer = updateOffer(view);
   const badge = statusBadge(view);
   const latest = knownLatestRelease(view.check);
-  const app = appStandingWords(appStanding(appVersion, view.current));
+  const app = appStandingWords(appStanding(appVersion, view.current, standing));
   return (
     <section
       aria-label="Updates"

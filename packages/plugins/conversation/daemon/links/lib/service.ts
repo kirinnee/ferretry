@@ -6,6 +6,7 @@ import type {
   KeepRequest,
   ForeignHistoryEntrySchema,
   KeepResult,
+  HistoryQuery,
   LinkableConversation,
   LinkListing,
   LinkPreview,
@@ -13,6 +14,7 @@ import type {
   LinksFile,
 } from '../../../contract/index.ts';
 import type { HarnessHistoryKind } from '@ferretry/core-ferrets/contract';
+import { LINK_PAGE_DEFAULT } from '../../../contract/index.ts';
 import type { ConversationIndex, IndexedConversation } from './conversation-index.ts';
 
 /** Makes the ferret for one linked conversation. The lead wires it once `StartRequest` carries `harnessConversation`. */
@@ -86,6 +88,7 @@ const HISTORY_MESSAGES = 200;
 type ForeignHistoryEntry = z.infer<typeof ForeignHistoryEntrySchema>;
 type ForeignHistoryList = {
   readonly entries: readonly ForeignHistoryEntry[];
+  readonly next?: string;
   readonly skipped: number;
   readonly skippedBy?: Readonly<Record<string, number>>;
 };
@@ -102,7 +105,7 @@ const historyEntryOf = (row: LinkableConversation): ForeignHistoryEntry => ({
 });
 
 /** The words a search must all find (lower-case), or none. The index applies them, as the matcher always did. */
-const wordsOfQuery = (query: LinkQuery): readonly string[] =>
+const wordsOfQuery = (query: Pick<LinkQuery, 'q'>): readonly string[] =>
   (query.q ?? '')
     .toLowerCase()
     .split(/\s+/u)
@@ -137,7 +140,8 @@ export class LinkService {
       kinds: kindsOf(query.source),
       words: wordsOfQuery(query),
       sinceMs: query.since === undefined ? undefined : Date.parse(query.since),
-      limit: query.limit,
+      limit: query.limit ?? LINK_PAGE_DEFAULT,
+      cursor: query.cursor,
     });
     const kept = await this.#kept();
     return {
@@ -145,7 +149,8 @@ export class LinkService {
         const owner = kept.get(`${row.harness}:${row.id}`) ?? row.ferret;
         return owner === undefined ? row : { ...row, keptBy: owner };
       }),
-      matched: answer.matched,
+      ...(answer.matched === undefined ? {} : { matched: answer.matched }),
+      ...(answer.next === undefined ? {} : { next: answer.next }),
       skipped: answer.skipped,
       ...(answer.skipped > 0 ? { skippedBy: answer.skippedBy } : {}),
       ...(indexing ? { indexing: true as const } : {}),
@@ -217,11 +222,17 @@ export class LinkService {
   }
 
   /** The read-only foreign history (the harness conversations that predate Ferretry): the same index, never resumable. */
-  async history(harness?: string): Promise<ForeignHistoryList> {
+  async history(query: HistoryQuery = {}): Promise<ForeignHistoryList> {
     await this.needs.index.ready();
-    const answer = this.needs.index.query({ harness });
+    const answer = this.needs.index.query({
+      harness: query.harness,
+      words: wordsOfQuery(query),
+      limit: query.limit ?? LINK_PAGE_DEFAULT,
+      cursor: query.cursor,
+    });
     return {
       entries: answer.conversations.map(({ row }) => historyEntryOf(row)),
+      ...(answer.next === undefined ? {} : { next: answer.next }),
       skipped: answer.skipped,
       ...(answer.skipped > 0 ? { skippedBy: answer.skippedBy } : {}),
     };

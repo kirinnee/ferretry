@@ -51,6 +51,7 @@ interface FerretsApiAtBase {
     readonly state?: FerretState;
     readonly parent?: FerretId;
     readonly pack?: PackId;
+    readonly live?: true;
   }): Promise<readonly FerretSummary[]>;
   rosterComplete?(): Promise<boolean>;
   mayTouch(caller: FerretId, target: FerretId): boolean;

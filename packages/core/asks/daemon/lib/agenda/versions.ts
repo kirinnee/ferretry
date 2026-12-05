@@ -72,9 +72,17 @@ export const NO_AGENDA_SEEN: AgendaSeenStore = {
 /** Who made a change, as a version names them. */
 export const versionAuthor = (actor: AgendaActor): AgendaVersionSummary['by'] => speakerOf(actor);
 
+/** JSON with every object's keys in one order: an item read from disk and the same item rebuilt in memory compare equal. */
+const stable = (value: unknown): string =>
+  JSON.stringify(value, (_key, each: unknown) =>
+    typeof each === 'object' && each !== null && !Array.isArray(each)
+      ? Object.fromEntries(Object.entries(each).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : each,
+  );
+
 /**
  * The versions a committed mutation makes: one per entry it touched — the item changed, the item a merge closed, the
- * parent and the child of a split. An entry the mutation left as it was (the same object, or the same JSON) makes none.
+ * parent and the child of a split. An entry the mutation left as it was (the same object, or the same content whatever the key order) makes none.
  * Pure and total.
  */
 export function versionDrafts(
@@ -88,11 +96,7 @@ export function versionDrafts(
   for (const entry of mutation.ledger.entries) {
     const was = earlier.get(entry.item.id);
     if (was === entry) continue;
-    if (
-      was !== undefined &&
-      was.lifecycle === entry.lifecycle &&
-      JSON.stringify(was.item) === JSON.stringify(entry.item)
-    ) {
+    if (was !== undefined && was.lifecycle === entry.lifecycle && stable(was.item) === stable(entry.item)) {
       continue;
     }
     drafts.push({

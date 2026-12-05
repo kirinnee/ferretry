@@ -36,6 +36,7 @@ import {
 import type { ConfigDef, PortToken } from '../contract/define.ts';
 import type { ApiRequest, ApiResponse } from '../contract/http.ts';
 import { ApiError, errorResponse } from '../contract/http.ts';
+import { BUILD_TIME } from '../contract/build-time.ts';
 import { bootBuild } from './build-identity.ts';
 import type { ConfigStatus } from './config/service.ts';
 import { type ConfigFileMove, configChangedPayload } from './config/state-change.ts';
@@ -322,6 +323,8 @@ export interface HostOptions {
   readonly version: string;
   /** Names this run in every conditional tag; default: a fresh id per boot ({@link bootBuild}). */
   readonly build?: string;
+  /** The stamp `GET /v1/health` says (`BUILD_TIME`, the compiled define, unless a suite stands in another build). */
+  readonly buildTime?: number;
   // biome-ignore lint/suspicious/noExplicitAny: the generated registry is `DaemonImplementation<any>[]` (each half typed by its own manifest).
   readonly implementations: readonly DaemonImplementation<any>[];
   readonly adapters: HostAdapters;
@@ -1356,6 +1359,7 @@ async function bootLocked(
   );
   const kernelSources: KernelHalfSources = {
     version: options.version,
+    buildTime: options.buildTime ?? BUILD_TIME,
     daemonName: () => identityPort.daemonName,
     inventory,
     project,

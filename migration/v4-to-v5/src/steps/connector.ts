@@ -23,6 +23,7 @@
  */
 import {
   CONNECTOR_CALLS,
+  ConnectorCallLineSchema,
   CONNECTOR_STATE,
   ConnectorConfigSchema,
   ConnectorStateFileSchema,
@@ -223,7 +224,12 @@ export const connectorStep: Step = {
               decoded = undefined;
             }
             const record = CallLine.safeParse(decoded);
-            if (!record.success) {
+            // A line v5's own schema refuses (v4 4.296.0 writes `tokenId`; a line without it, or with another key) would be
+            // counted as kept and never returned by v5's state port: it is named instead, and stays in the v4 backup.
+            if (
+              !record.success ||
+              !ConnectorCallLineSchema.safeParse({ format: CONNECTOR_CALLS.format, ...record.data }).success
+            ) {
               unreadable++;
               continue;
             }

@@ -15,7 +15,7 @@
 import { Button, cn, Loading } from '@ferretry/app/ui';
 import type { ContinuePick, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import type { LinkableConversation, LinkPreview } from '../../contract/index.ts';
+import type { LinkableConversation, LinkPreview, LinkQuery } from '../../contract/index.ts';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import {
@@ -25,19 +25,16 @@ import {
   continueEntries,
   conversationsQuery,
   keptConversationAction,
-  keptConversationsQuery,
   ferretActivityAt,
 } from './continue-model.ts';
 import { ConversationLines, FerretLines, SourceChips } from './conversation-card.tsx';
 import { conversationHeadline, DATE_FILTERS, type DateFilter } from './conversation-picker-model.ts';
-import { readConversationPreview, readLinkableConversations } from './conversations-api.ts';
+import { readConversationPreview, readKeptConversations, readLinkableConversations } from './conversations-api.ts';
 import { guarded } from './link-refusal.ts';
 import { harnessKeyOf } from './link-words.ts';
 
 /** How many matches one search shows, newest first. */
 const CONTINUE_LIMIT = 50;
-/** How many kept conversations are read to describe the stopped ferrets. */
-const KEPT_LIMIT = 1_000;
 /** How long typing pauses before the daemon is searched. */
 const SEARCH_DEBOUNCE_MS = 250;
 
@@ -72,6 +69,8 @@ type Listing =
       readonly matched: number;
       /** `false` when "Keep in sync" is off, so the computer's conversations are not in the rows. */
       readonly computerListed: boolean;
+      /** Where the page after these rows starts; absent on the last page. */
+      readonly next?: string | undefined;
     };
 
 /** The sentence saying why a row can't continue. */
@@ -105,6 +104,9 @@ function ContinueConversationBody({
   const [query, setQuery] = useState('');
   const [date, setDate] = useState<DateFilter>('any');
   const [results, setResults] = useState<Listing>({ kind: 'reading' });
+  const [loadingMore, setLoadingMore] = useState(false);
+  /** The search the list shows now: a page that arrives for an earlier one is dropped. */
+  const search = useRef<LinkQuery | null>(null);
   const [kept, setKept] = useState<Listing>({ kind: 'reading' });
   const [picking, setPicking] = useState<Picking | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -123,8 +125,10 @@ function ContinueConversationBody({
     if (source === 'ferretry') return;
     let live = true;
     setResults({ kind: 'reading' });
-    const search = conversationsQuery(source, { text: query, date }, clock.current(), CONTINUE_LIMIT);
-    void guarded(() => readLinkableConversations(client, search)).then(answer => {
+    const asked = conversationsQuery(source, { text: query, date }, clock.current(), CONTINUE_LIMIT);
+    search.current = asked;
+    setLoadingMore(false);
+    void guarded(() => readLinkableConversations(client, asked)).then(answer => {
       if (live) setResults(listingResult(answer));
     });
     return () => {
@@ -132,9 +136,33 @@ function ContinueConversationBody({
     };
   }, [client, source, query, date]);
 
+  /** The page after the rows shown, added below them (a row a later page repeats keeps its place: one list, one key each). */
+  const loadMore = (): void => {
+    const asked = search.current;
+    if (asked === null || results.kind !== 'read' || results.next === undefined || loadingMore) return;
+    setLoadingMore(true);
+    void guarded(() => readLinkableConversations(client, { ...asked, cursor: results.next })).then(answer => {
+      if (search.current !== asked) return;
+      setLoadingMore(false);
+      if (answer.kind === 'refused') return setResults({ kind: 'refused', sentence: answer.sentence });
+      const page = listingResult(answer);
+      if (page.kind !== 'read') return;
+      setResults(current => {
+        if (current.kind !== 'read') return current;
+        const seen = new Set(current.rows.map(row => conversationKey(row.harness, row.id)));
+        const fresh = page.rows.filter(row => !seen.has(conversationKey(row.harness, row.id)));
+        return {
+          ...current,
+          rows: [...current.rows, ...fresh],
+          ...(page.next === undefined ? { next: undefined } : { next: page.next }),
+        };
+      });
+    });
+  };
+
   useEffect(() => {
     let live = true;
-    void guarded(() => readLinkableConversations(client, keptConversationsQuery(KEPT_LIMIT))).then(answer => {
+    void guarded(() => readKeptConversations(client)).then(answer => {
       if (live) setKept(listingResult(answer));
     });
     return () => {
@@ -298,6 +326,7 @@ function ContinueConversationBody({
         </p>
       );
     const more = searched !== undefined && source !== 'computer' && searched.matched > searched.rows.length;
+    const olderLeft = searched?.next !== undefined;
     return (
       <>
         <p className="m-0 text-meta text-muted" data-continue-count="">
@@ -305,6 +334,7 @@ function ContinueConversationBody({
           {more ? ` · newest ${searched.rows.length} of ${searched.matched}` : ''}
         </p>
         <ul className="kt-panel fy-session-group__list fy-convo-list">{entries.map(entryRow)}</ul>
+        {olderLeft ? <LoadMore loading={loadingMore} onMore={loadMore} /> : null}
       </>
     );
   })();
@@ -360,7 +390,8 @@ const listingResult = (
         readonly kind: 'done';
         readonly value: {
           readonly conversations: readonly LinkableConversation[];
-          readonly matched: number;
+          readonly matched?: number;
+          readonly next?: string;
           readonly computerListed?: false;
         };
       }
@@ -370,10 +401,32 @@ const listingResult = (
     ? {
         kind: 'read',
         rows: answer.value.conversations,
-        matched: answer.value.matched,
+        matched: answer.value.matched ?? answer.value.conversations.length,
+        ...(answer.value.next === undefined ? {} : { next: answer.value.next }),
         computerListed: answer.value.computerListed !== false,
       }
     : { kind: 'refused', sentence: answer.sentence };
+
+/** The end of the list: it reads the next page when it scrolls into view, and a tap does the same where nothing watches the scroll. */
+function LoadMore({ loading, onMore }: { readonly loading: boolean; readonly onMore: () => void }) {
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = end.current;
+    if (node === null || loading || typeof IntersectionObserver === 'undefined') return;
+    const watch = new IntersectionObserver(seen => {
+      if (seen.some(entry => entry.isIntersecting)) onMore();
+    });
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, [loading, onMore]);
+  return (
+    <div ref={end} className="flex justify-center" data-continue-more="">
+      <Button type="button" size="sm" disabled={loading} onClick={onMore}>
+        {loading ? 'Loading…' : 'Show older conversations'}
+      </Button>
+    </div>
+  );
+}
 
 function ListingState({ listing }: { readonly listing: Exclude<Listing, { readonly kind: 'read' }> }) {
   return listing.kind === 'reading' ? (

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Builds a realistic Ferretry 4.291.5 home, in a throwaway folder, with the RELEASED v4 binaries.
+ * Builds a realistic Ferretry 4.296.1 home, in a throwaway folder, with the RELEASED v4 binaries.
  *
  *   bun fixtures/build-v4-home.ts --out <empty folder under the OS temp dir> --v4-dir <folder holding fy and fyd>
  *                                 [--keep-panes]
@@ -29,7 +29,7 @@ import { deviceSession, newTestDevice, pairOverSession, type TestDevice } from '
 /** The one secret the fixture stores. It is a constant on purpose: a fixture value, not a credential. */
 const FIXTURE_SECRET_NAME = 'FIXTURE_NOT_A_SECRET';
 const FIXTURE_SECRET_VALUE = 'fixture-not-a-secret';
-const V4_VERSION = '4.291.5';
+const V4_VERSION = '4.296.1';
 const SUPPORT = join(import.meta.dir, 'support');
 
 // ─── what the run has made, and what it could not ────────────────────────────────────────────────────────────────

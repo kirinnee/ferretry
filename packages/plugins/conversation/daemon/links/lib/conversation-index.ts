@@ -13,6 +13,7 @@ import { CONVERSATION_NAME_MAX, type LinkableConversation } from '../../../contr
 import type { TranscriptEvent, TranscriptHarness } from '../../reader/lib/transcript/types.ts';
 import { byHarnessFamily } from '../../seams/harness-family.ts';
 import { describeConversation, type DescribedConversation } from './conversation-describer.ts';
+import { openSearchTable } from './conversation-search-table.ts';
 import { isOwnerMessage } from '../../reader/lib/transcript/owner.ts';
 import { codexIndexNames, type TranscriptNames, transcriptNames } from './conversation-name.ts';
 import { spokenMessages, spokenSources, truncateText, writtenSources } from './conversation-text.ts';
@@ -228,8 +229,31 @@ export interface IndexQuery {
   readonly kinds?: readonly HarnessHistoryKind[] | undefined;
   readonly words?: readonly string[] | undefined;
   readonly sinceMs?: number | undefined;
+  /** The page's size; absent: every match. */
   readonly limit?: number | undefined;
+  /** A `next` this index gave: the rows after it. Absent: the first page, which also counts what matches. */
+  readonly cursor?: string | undefined;
 }
+
+/** A cursor this index did not give: the caller named it, so it is refused, never guessed at. */
+export class BadCursor extends Error {
+  constructor() {
+    super('that cursor is not one this list gave');
+  }
+}
+
+/** Where a page stops: the last row's activity and row id, the keyset the next page starts after. */
+const cursorOf = (row: { readonly last_at: number; readonly rid: number }): string =>
+  Buffer.from(`${String(row.last_at)}.${String(row.rid)}`).toString('base64url');
+const readCursor = (cursor: string): { readonly lastAt: number; readonly rid: number } => {
+  const [lastAt, rid, ...rest] = Buffer.from(cursor, 'base64url').toString().split('.');
+  if (rest.length > 0 || !/^-?\d{1,16}$/u.test(lastAt ?? '') || !/^\d{1,16}$/u.test(rid ?? '')) throw new BadCursor();
+  return { lastAt: Number(lastAt), rid: Number(rid) };
+};
+/** Rows one slice of filling the search table writes. */
+const SEARCH_FILL_ROWS = 500;
+/** What a trigram index can find: a word of three characters or more; shorter ones are looked for in the rows already narrowed. */
+const TRIGRAM_MIN = 3;
 
 /** A conversation as the index answers it: the wire fields, and where its file is. */
 export interface IndexedConversation {
@@ -244,7 +268,10 @@ export interface IndexedConversation {
 
 export interface IndexAnswer {
   readonly conversations: readonly IndexedConversation[];
-  readonly matched: number;
+  /** What matches in all; counted for a first page only. */
+  readonly matched: number | undefined;
+  /** The cursor of the page after this one; absent on the last. */
+  readonly next: string | undefined;
   readonly skipped: number;
   /** `skipped` split by harness; empty when nothing was skipped. */
   readonly skippedBy: Readonly<Record<string, number>>;
@@ -288,7 +315,7 @@ function lastRecordEnd(bytes: Uint8Array): number {
  * parses was fully written; the newline that follows is a blank line). Counting such a record and then starting the next read
  * before it would read it again and count it twice. A half-written record stays out until the rest of it arrives.
  */
-function completeRecordsEnd(bytes: Uint8Array): number {
+export function completeRecordsEnd(bytes: Uint8Array): number {
   const terminated = lastRecordEnd(bytes);
   const rest = decode(bytes.subarray(terminated)).trim();
   if (!rest.startsWith('{')) return terminated;
@@ -366,6 +393,10 @@ export class ConversationIndex {
   #changed = false;
   #lastDoneMs: number | undefined;
   #sources: ReadonlyMap<string, IndexSource> = new Map();
+  /** Rows of the search table not yet filled: the rowids after `next` up to `end`. Absent once it holds every row. */
+  #fill: { next: number; end: number } | undefined;
+  /** Whether the search table exists here: false where it could not be made, and then a search compares every row. */
+  #searchTable = true;
 
   constructor(private readonly needs: ConversationIndexNeeds) {}
 
@@ -377,6 +408,7 @@ export class ConversationIndex {
     db.run('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)');
     const layout = db.query<{ v: string }>("SELECT v FROM meta WHERE k = 'layout'")[0]?.v;
     if (layout !== LAYOUT) {
+      db.run('DROP TABLE IF EXISTS conv_fts');
       db.run('DROP TABLE IF EXISTS conv');
       db.run('DROP TABLE IF EXISTS index_names');
       db.run('DELETE FROM meta');
@@ -394,6 +426,10 @@ export class ConversationIndex {
     db.run('CREATE INDEX IF NOT EXISTS conv_by_id ON conv (harness, id)');
     db.run('CREATE INDEX IF NOT EXISTS conv_by_last ON conv (last_at DESC)');
     db.run('CREATE INDEX IF NOT EXISTS conv_by_win ON conv (win, last_at DESC)');
+    // The search table and the fill it is owed: see `openSearchTable`; where it cannot be made the index runs without it.
+    const search = openSearchTable(db, this.needs.warn);
+    this.#searchTable = search.available;
+    this.#fill = search.fill;
     db.run(
       'CREATE TABLE IF NOT EXISTS index_names (source TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (source, id))',
     );
@@ -439,8 +475,14 @@ export class ConversationIndex {
             latest: input.latest,
             project: input.project,
           });
+        db.run('DELETE FROM conv WHERE harness = ? AND kind = ? AND label = ? AND path = ?', [
+          input.harness,
+          input.kind,
+          input.label,
+          input.path,
+        ]);
         db.run(
-          `INSERT OR REPLACE INTO conv (harness, kind, label, path, id, size, mtime_ms, scanned, head_sha, ok, project, file_title,
+          `INSERT INTO conv (harness, kind, label, path, id, size, mtime_ms, scanned, head_sha, ok, project, file_title,
              index_title, title, ferret_id, ferret_name, ferret_title, ferret_title_owner, preview, latest, first_at, last_at, turns,
              turns_at_least, model, hay, written)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -480,14 +522,10 @@ export class ConversationIndex {
 
   // ─── refresh ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** The scoped update in flight (the title sweep's): a listing never joins it, it is not a listing's update. */
-  #scoped: Promise<void> | undefined;
-
-  /** Starts an update unless one is running; resolves when it ends (never rejects). It waits for a scoped update in flight, never joins it. */
+  /** Starts an update unless one is running; resolves when it ends (never rejects). */
   refresh(): Promise<void> {
     if (this.#running !== undefined) return this.#running;
-    const run = (this.#scoped ?? Promise.resolve())
-      .then(async () => await this.#refreshNow())
+    const run = this.#refreshNow()
       .catch((error: unknown) => {
         this.needs.warn?.(
           `The conversation index could not be updated: ${error instanceof Error ? error.message : String(error)}`,
@@ -498,29 +536,6 @@ export class ConversationIndex {
         this.#lastDoneMs = this.needs.nowMs();
       });
     this.#running = run;
-    return run;
-  }
-
-  /**
-   * Looks again at ONLY the given conversations (`"<harness>:<conversation id>"`), for the title sweep: only the trees of those
-   * harnesses are listed, only the files named after those conversations are read, nothing else is added, dropped or judged,
-   * and the index is not marked fresh or built (a listing still does its own full update). It never joins or reuses an update
-   * in flight (a full listing's included): it waits for it to end, then does its own scoped look, so its answer is about the
-   * conversations it was asked about and nothing else. Never rejects.
-   */
-  refreshConversations(only: ReadonlySet<string>): Promise<void> {
-    const after = Promise.all([this.#running, this.#scoped]);
-    const run: Promise<void> = after
-      .then(async () => await this.#refreshNow(only))
-      .catch((error: unknown) => {
-        this.needs.warn?.(
-          `The conversation index could not be updated: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      })
-      .finally(() => {
-        if (this.#scoped === run) this.#scoped = undefined;
-      });
-    this.#scoped = run;
     return run;
   }
 
@@ -541,24 +556,18 @@ export class ConversationIndex {
     return { indexing: this.#running !== undefined };
   }
 
-  /** @param only when given, a SCOPED update (see {@link refreshConversations}); absent, the whole index. */
-  async #refreshNow(only?: ReadonlySet<string>): Promise<void> {
+  async #refreshNow(): Promise<void> {
     const db = this.#open();
-    const everySource = await this.needs.sources();
-    const wanted = only === undefined ? undefined : new Set([...only].map(key => key.slice(0, key.indexOf(':'))));
-    const sources = wanted === undefined ? everySource : everySource.filter(source => wanted.has(source.harness));
-    this.#sources = new Map([
-      ...(only === undefined ? [] : this.#sources),
-      ...sources.map(source => [sourceKeyOf(source), source] as const),
-    ]);
+    const sources = await this.needs.sources();
+    this.#sources = new Map(sources.map(source => [sourceKeyOf(source), source] as const));
     const present = new Set(this.#sources.keys());
     const harnesses = new Set(sources.map(source => source.harness));
 
     // A source that is no longer there (a ferret deleted, a home that became a link) takes its rows with it. Only a harness
     // that answered at all is judged: one that is off hides its history, it does not empty it.
-    for (const stale of only !== undefined
-      ? []
-      : db.query<{ harness: string; kind: string; label: string }>('SELECT DISTINCT harness, kind, label FROM conv')) {
+    for (const stale of db.query<{ harness: string; kind: string; label: string }>(
+      'SELECT DISTINCT harness, kind, label FROM conv',
+    )) {
       if (harnesses.has(stale.harness) && !present.has(sourceKeyOf(stale))) {
         this.#markChanged();
         db.run('DELETE FROM conv WHERE harness = ? AND kind = ? AND label = ?', [
@@ -571,7 +580,7 @@ export class ConversationIndex {
 
     // Codex's thread names first, so a row described below already carries its name — and so the row a delta is folded into
     // (`Work.old`, read next) already holds today's name instead of reverting it.
-    for (const source of sources) await this.#codexNames(source, only);
+    for (const source of sources) await this.#codexNames(source);
 
     const work: Work[] = [];
     // Every tree is walked at once: the walk waits on the disk, and each tree is a different part of it.
@@ -586,8 +595,6 @@ export class ConversationIndex {
       const seen = new Set<string>();
       for (const found of listed) {
         seen.add(found.path);
-        // A scoped update reads only the files of the conversations it was asked about.
-        if (only !== undefined && !only.has(`${source.harness}:${found.nameId}`)) continue;
         const old = existing.get(found.path);
         if (old !== undefined && old.size === found.size && old.mtime_ms === found.mtimeMs) continue;
         work.push({
@@ -605,7 +612,7 @@ export class ConversationIndex {
         });
       }
       for (const [path] of existing)
-        if (only === undefined && !seen.has(path)) {
+        if (!seen.has(path)) {
           this.#markChanged();
           db.run('DELETE FROM conv WHERE harness = ? AND kind = ? AND label = ? AND path = ?', [
             source.harness,
@@ -618,9 +625,39 @@ export class ConversationIndex {
     // Newest first, so a listing during a cold build shows the conversations people are most likely to want.
     work.sort((a, b) => b.found.mtimeMs - a.found.mtimeMs);
     await this.#run(work);
-    await this.#applyFerretNames(only);
+    await this.#applyFerretNames();
     this.#settleWinners();
-    if (only === undefined) db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('built', '1')");
+    db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('built', '1')");
+    await this.#fillSearch();
+  }
+
+  /**
+   * Fills the search table from the rows held, {@link SEARCH_FILL_ROWS} at a time with the loop given back between slices, so
+   * the one-time build on an index that predates it is never one block. A slice and its progress are one transaction. A row
+   * written after the fill began is already in by the trigger; `OR REPLACE` covers a rowid reused inside the range.
+   */
+  async #fillSearch(): Promise<void> {
+    const db = this.#open();
+    if (!this.#searchTable) return;
+    for (let fill = this.#fill; fill !== undefined; fill = this.#fill) {
+      const upto = db.query<{ n: number | null }>(
+        'SELECT max(rowid) AS n FROM (SELECT rowid FROM conv WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?)',
+        [fill.next, fill.end, SEARCH_FILL_ROWS],
+      )[0]?.n;
+      db.transaction(() => {
+        if (upto === null || upto === undefined) {
+          db.run("DELETE FROM meta WHERE k IN ('fill_next', 'fill_end')");
+          return;
+        }
+        db.run(
+          'INSERT OR REPLACE INTO conv_fts (rowid, hay) SELECT rowid, hay FROM conv WHERE rowid > ? AND rowid <= ?',
+          [fill.next, upto],
+        );
+        db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('fill_next', ?)", [String(upto)]);
+      });
+      this.#fill = upto === null || upto === undefined ? undefined : { next: upto, end: fill.end };
+      await this.needs.yieldToLoop?.();
+    }
   }
 
   /** Every transcript file of one tree, from directory listings alone: no file is opened. */
@@ -1035,24 +1072,13 @@ export class ConversationIndex {
   }
 
   /** Codex's own name for each thread (its `session_index.jsonl`), which wins over the one a rollout recorded. */
-  async #codexNames(source: IndexSource, only?: ReadonlySet<string>): Promise<void> {
+  async #codexNames(source: IndexSource): Promise<void> {
     if (!byHarnessFamily(source.parser, { claude: () => false, codex: () => true, unknown: () => false })) return;
     const db = this.#open();
     const key = sourceKeyOf(source);
     const stat = await source.files.stat(CODEX_INDEX);
     const stamp = stat === undefined ? 'none' : `${stat.size}:${stat.modifiedMs}`;
     const marker = `names:${key}`;
-    // A scoped update touches only the threads it was asked about: the names of every other thread are neither read into the
-    // index, nor cleared from it, and the file is not marked as read (a full update still has to).
-    const scoped =
-      only === undefined
-        ? undefined
-        : new Set(
-            [...only]
-              .filter(item => item.startsWith(`${source.harness}:`))
-              .map(item => item.slice(source.harness.length + 1)),
-          );
-    const inScope = (id: string): boolean => scoped === undefined || scoped.has(id);
     if (db.query<{ v: string }>('SELECT v FROM meta WHERE k = ?', [marker])[0]?.v === stamp) return;
     let names: ReadonlyMap<string, string> = new Map();
     if (stat !== undefined) {
@@ -1068,7 +1094,6 @@ export class ConversationIndex {
       names = new Map(
         await this.#scrub(scrub =>
           [...named].flatMap(([id, name]) => {
-            if (!inScope(id)) return [];
             // A Codex manual name and its automatic title are the same record, so neither is known to be the owner's:
             // the credential cue applies (`transcriptNames` reads them as `generated` too).
             const title = cleanTitle(name, scrub, 'generated');
@@ -1080,18 +1105,16 @@ export class ConversationIndex {
     const before = new Map(
       db
         .query<{ id: string; name: string }>('SELECT id, name FROM index_names WHERE source = ?', [key])
-        .filter(row => inScope(row.id))
         .map(row => [row.id, row.name]),
     );
     const changed = new Set<string>();
     for (const [id, name] of names) if (before.get(id) !== name) changed.add(id);
     for (const id of before.keys()) if (!names.has(id)) changed.add(id);
     db.transaction(() => {
-      if (scoped === undefined) db.run('DELETE FROM index_names WHERE source = ?', [key]);
-      else for (const id of scoped) db.run('DELETE FROM index_names WHERE source = ? AND id = ?', [key, id]);
+      db.run('DELETE FROM index_names WHERE source = ?', [key]);
       for (const [id, name] of names)
         db.run('INSERT INTO index_names (source, id, name) VALUES (?, ?, ?)', [key, id, name]);
-      if (scoped === undefined) db.run('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)', [marker, stamp]);
+      db.run('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)', [marker, stamp]);
     });
     const rows: RowInput[] = [];
     for (const id of changed) {
@@ -1116,23 +1139,20 @@ export class ConversationIndex {
    * scrubbed here too (it may have been typed with a secret in it). A ferret whose title is not the owner's is then OFFERED the
    * conversation's own title, once per change (`adoptTitle`), so the drawer, the header and this list say the same words.
    *
-   * A SCOPED update (`only`) looks at its own conversations alone: a conversation outside it is neither read from the snapshot,
-   * cleared of its ferret, nor offered a title, whatever the snapshot says about it. A FULL update treats the snapshot (Ferrets'
-   * registry, read in one go) as the truth: a conversation whose ferret is not in it has lost its ferret, and only then does its
+   * The update treats the snapshot (Ferrets' registry, read in one go) as the truth: a conversation whose ferret is not in it has lost its ferret, and only then does its
    * row drop the ferret's name and title (an owner's title included: it belonged to a ferret that is no longer there). A snapshot
    * that could not be read changes nothing. That clearing runs ONLY from a snapshot known to be complete
    * ({@link ConversationIndexNeeds.rosterComplete}: Ferrets has loaded its records AND read every one): an empty registry that is
    * merely still loading, a load that failed, or one record left unread would otherwise look like "no such ferret" and clear a
    * name or an owner title that a ferret still owns. An incomplete snapshot still updates the ferrets it does list and still
-   * offers titles; it just clears nothing. A scoped update selects only its own rows in SQL.
+   * offers titles; it just clears nothing.
    */
-  async #applyFerretNames(only?: ReadonlySet<string>): Promise<void> {
+  async #applyFerretNames(): Promise<void> {
     const db = this.#open();
     const complete = await (this.needs.rosterComplete?.() ?? Promise.resolve(true)).catch(() => false);
     const all = await this.needs.ferretNames().catch((): FerretConversationNames | undefined => undefined);
     if (all === undefined) return;
-    const names: FerretConversationNames =
-      only === undefined ? all : new Map([...all].filter(([key]) => only.has(key)));
+    const names = all;
     const titles = await this.#scrub(
       scrub =>
         new Map(
@@ -1184,19 +1204,8 @@ export class ConversationIndex {
         if (!ownerTitled && own !== null && own !== title && !offers.has(ferret.ferret)) offers.set(ferret.ferret, own);
       }
     }
-    // A scoped update selects only its own rows in SQL, so a conversation outside it is never read at all. An incomplete snapshot
-    // clears nothing, so it selects nothing either.
-    const linked = !complete
-      ? []
-      : only === undefined
-        ? db.query<Row>('SELECT * FROM conv WHERE ferret_id IS NOT NULL')
-        : [...only].flatMap(key => {
-            const split = key.indexOf(':');
-            return db.query<Row>('SELECT * FROM conv WHERE ferret_id IS NOT NULL AND harness = ? AND id = ?', [
-              key.slice(0, split),
-              key.slice(split + 1),
-            ]);
-          });
+    // An incomplete snapshot clears nothing, so it selects nothing.
+    const linked = complete ? db.query<Row>('SELECT * FROM conv WHERE ferret_id IS NOT NULL') : [];
     for (const row of linked)
       if (!wanted.has(`${row.harness}\u0000${row.kind}\u0000${row.label}\u0000${row.path}`))
         rows.push({
@@ -1252,7 +1261,14 @@ export class ConversationIndex {
       where.push('c.last_at >= ?');
       params.push(query.sinceMs);
     }
-    for (const word of query.words ?? []) {
+    const words = query.words ?? [];
+    const indexed =
+      this.#searchTable && this.#fill === undefined ? words.filter(word => [...word].length >= TRIGRAM_MIN) : [];
+    if (indexed.length > 0) {
+      where.push('c.rowid IN (SELECT rowid FROM conv_fts WHERE conv_fts MATCH ?)');
+      params.push(indexed.map(word => `"${word.replaceAll('"', '""')}"`).join(' AND '));
+    }
+    for (const word of words.filter(word => !indexed.includes(word))) {
       where.push('instr(c.hay, ?) > 0');
       params.push(word);
     }
@@ -1267,13 +1283,23 @@ export class ConversationIndex {
     // like among some kinds only.
     const filter = `FROM conv c WHERE ${where.join(' AND ')} AND ${kinds.length === 0 && !this.#changed ? 'c.win = 1' : winner}`;
     const filterParams = [...params, ...kinds];
-    const matched = db.query<{ n: number }>(`SELECT count(*) AS n ${filter}`, filterParams)[0]?.n ?? 0;
-    const limit = query.limit === undefined ? -1 : query.limit;
-    const rows = db.query<Row & { also: number }>(
-      `SELECT c.*, EXISTS (SELECT 1 FROM conv e WHERE e.harness = c.harness AND e.id = c.id AND e.kind = 'computer' AND e.ok = 1
-         AND e.rowid <> c.rowid) AS also ${filter} ORDER BY c.last_at DESC, c.rowid LIMIT ?`,
-      [...filterParams, limit],
+    // The count is for the first page: a page after it is a seek, not another scan of every match.
+    const matched =
+      query.cursor === undefined
+        ? (db.query<{ n: number }>(`SELECT count(*) AS n ${filter}`, filterParams)[0]?.n ?? 0)
+        : undefined;
+    const after = query.cursor === undefined ? undefined : readCursor(query.cursor);
+    // One row more than the page tells whether another page follows.
+    const limit = query.limit === undefined ? -1 : query.limit + 1;
+    const found = db.query<Row & { also: number; rid: number }>(
+      `SELECT c.*, c.rowid AS rid, EXISTS (SELECT 1 FROM conv e WHERE e.harness = c.harness AND e.id = c.id AND e.kind = 'computer' AND e.ok = 1
+         AND e.rowid <> c.rowid) AS also ${filter}${after === undefined ? '' : ' AND (c.last_at < ? OR (c.last_at = ? AND c.rowid > ?))'}
+         ORDER BY c.last_at DESC, c.rowid LIMIT ?`,
+      [...filterParams, ...(after === undefined ? [] : [after.lastAt, after.lastAt, after.rid]), limit],
     );
+    const rows = query.limit === undefined ? found : found.slice(0, query.limit);
+    const last = rows.at(-1);
+    const next = last !== undefined && found.length > rows.length ? cursorOf(last) : undefined;
     const skippedBy: Record<string, number> = {};
     for (const { harness: skippedHarness, n } of db.query<{ harness: string; n: number }>(
       `SELECT c.harness AS harness, count(*) AS n FROM conv c WHERE c.ok = 0${query.harness === undefined ? '' : ' AND c.harness = ?'}${kinds.length === 0 ? '' : ` AND c.kind IN (${kinds.map(() => '?').join(', ')})`} GROUP BY c.harness ORDER BY c.harness`,
@@ -1281,7 +1307,7 @@ export class ConversationIndex {
     ))
       skippedBy[skippedHarness] = n;
     const skipped = Object.values(skippedBy).reduce((sum, n) => sum + n, 0);
-    return { conversations: rows.map(row => this.#wire(row)), matched, skipped, skippedBy };
+    return { conversations: rows.map(row => this.#wire(row)), matched, next, skipped, skippedBy };
   }
 
   /** One conversation, as listed (the newest copy), or `undefined`. */

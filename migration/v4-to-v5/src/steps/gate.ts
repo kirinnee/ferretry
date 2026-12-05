@@ -23,6 +23,7 @@ import {
   AuditRecordSchema,
   WardenTokenFile,
 } from '@ferretry/core-gate/contract';
+import { CONNECTOR_AUDIT } from '@ferretry/plugin-connector/contract';
 import { chmod, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { KeptItem, StepReport } from '../report.ts';
@@ -82,7 +83,8 @@ export const gateStep: Step = {
     const home = ctx.v4.home;
     try {
       const notes: string[] = ctx.dryRun ? ['dry run: nothing written'] : [];
-      const kinds = new Set<string>(AUDIT_KIND_NAMES);
+      // The Connector plugin's own kinds (`connector.*`, v4 4.296.0) are v5 audit kinds too, declared by that plugin.
+      const kinds = new Set<string>([...AUDIT_KIND_NAMES, ...Object.values(CONNECTOR_AUDIT)]);
       const records: { record: AuditRecord; order: number }[] = [];
       let unreadable = 0;
       let refused = 0;

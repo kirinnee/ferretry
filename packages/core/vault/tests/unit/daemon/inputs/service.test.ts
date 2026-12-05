@@ -86,8 +86,6 @@ interface World {
   durableSessionsThrow: boolean;
   /** Fails every quarantine append once this many have been taken. */
   quarantineBudget: number | undefined;
-  /** Holds the read of one session's quarantine journal. */
-  quarantinesGate: { session: string; gate: Promise<void> } | undefined;
   /** Holds the read of the request history. */
   historyGate: Promise<void> | undefined;
   /** The request history cannot be read. */
@@ -141,7 +139,6 @@ function build(overrides: Partial<World> = {}) {
     quarantineGate: undefined,
     quarantinesThrow: false,
     durableSessionsThrow: false,
-    quarantinesGate: undefined,
     quarantineBudget: undefined,
     historyGate: undefined,
     historyThrows: false,
@@ -229,8 +226,7 @@ function build(overrides: Partial<World> = {}) {
         if (w.durableSessionsThrow) throw new Error('the journal cannot be listed');
         return [];
       },
-      quarantines: async session => {
-        if (w.quarantinesGate?.session === session) await w.quarantinesGate.gate;
+      quarantines: async () => {
         if (w.quarantinesThrow) throw new Error('the journal cannot be read');
         return w.quarantineHistory;
       },

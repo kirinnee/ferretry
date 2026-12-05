@@ -17,6 +17,7 @@ import {
 } from '../client/sentences.ts';
 import type { DaemonTransport } from '../client/transport.ts';
 import { type DaemonList, daemonTitle, type PairedDaemon } from '../daemons/daemon-list.ts';
+import { BUILD_TIME } from '@ferretry/kernel/contract';
 import type { RouteDecl } from '@ferretry/kernel/manifest';
 import { DaemonReachCache } from './every-daemon.ts';
 import { GrantsCache } from './grants-cache.ts';
@@ -70,8 +71,17 @@ export type TransportFactory = (daemon: PairedDaemon) => Promise<DaemonTransport
 /** How long after a navigation the new page's reads are its own, never the click's (the activation lasts ~5 s). */
 const NAVIGATION_GRACE_MS = 5_000;
 
+/** How this app's build stands against one machine's: the compare's answer, and whether either side has a stamp. */
+export interface BuildStanding {
+  readonly remedy: Remedy;
+  /** Neither side carries a build stamp, so `remedy` cannot say which is older on equal versions. */
+  readonly unstamped: boolean;
+}
+
 export interface ShellRuntimeOptions {
   readonly appVersion: string;
+  /** The commit time this app was built from: this build's own `BUILD_TIME` unless a suite stands in another. */
+  readonly appBuild?: number;
   readonly surfaces: readonly SurfaceEntry[];
   readonly daemons: DaemonList;
   readonly connect: TransportFactory;
@@ -139,6 +149,7 @@ function standingsKey(surfaces: readonly SurfaceEntry[], standing: (id: string) 
 
 export class ShellRuntime {
   readonly appVersion: string;
+  readonly appBuild: number;
   readonly surfaces: readonly SurfaceEntry[];
   readonly byId: ReadonlyMap<string, SurfaceEntry>;
   readonly daemons: DaemonList;
@@ -199,6 +210,7 @@ export class ShellRuntime {
     startNoWaitSync(globalThis.navigator?.serviceWorker);
     globalThis.addEventListener?.('online', () => this.retryReads());
     this.appVersion = options.appVersion;
+    this.appBuild = options.appBuild ?? BUILD_TIME;
     this.surfaces = options.surfaces;
     this.byId = indexSurfaces(options.surfaces);
     this.daemons = options.daemons;
@@ -339,7 +351,22 @@ export class ShellRuntime {
 
   remedy(daemon: string): Remedy {
     const connection = this.#connections.get(daemon);
-    return remedyFor(this.appVersion, connection?.kind === 'connected' ? connection.client.daemonVersion : undefined);
+    const client = connection?.kind === 'connected' ? connection.client : undefined;
+    return remedyFor(
+      { version: this.appVersion, build: this.appBuild },
+      client?.daemonVersion === undefined ? undefined : { version: client.daemonVersion, build: client.daemonBuild },
+    );
+  }
+
+  /**
+   * How this app's build stands against `daemon`'s: `remedy` is the one compare (`remedyFor`), `unstamped` says that
+   * neither side carries a build stamp (two source runs), where `remedy` cannot tell which is older.
+   */
+  buildStanding(daemon: string): BuildStanding {
+    const connection = this.#connections.get(daemon);
+    const unstamped =
+      this.appBuild === 0 && (connection?.kind === 'connected' ? connection.client.daemonBuild : undefined) === 0;
+    return { remedy: this.remedy(daemon), unstamped };
   }
 
   /** The full-screen sentence when nothing may run on this daemon, else `undefined`. */

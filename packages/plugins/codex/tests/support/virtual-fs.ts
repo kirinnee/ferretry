@@ -86,6 +86,12 @@ export class VirtualFs {
     };
   }
 
+  /** A file written by the host: stored, then answered with its identity, as the real host does. */
+  #written(path: string, text: string): Identity {
+    this.file(path, text);
+    return this.#identity(path) as Identity;
+  }
+
   get host(): HostFs {
     const unused = async (): Promise<never> => {
       throw new Error('not used by a read');
@@ -122,8 +128,8 @@ export class VirtualFs {
           entryPath: () => undefined,
           openChild: unused,
           openFile: unused,
-          chmod: unused,
-          sync: unused,
+          chmod: async () => undefined,
+          sync: async () => undefined,
           close: async () => undefined,
         };
       },
@@ -143,15 +149,27 @@ export class VirtualFs {
         throw new Error('roots read through a checked descriptor, never by name');
       },
       readBytes: unused,
-      writeNew: unused,
+      // The kernel keeps a fence ledger under `state/kernel` and writes a dirty marker before it trusts a read: these let it.
+      writeNew: async (path, data) => {
+        if (this.#identity(path) !== undefined) throw Object.assign(new Error(`EEXIST: ${path}`), { code: 'EEXIST' });
+        return this.#written(path, typeof data === 'string' ? data : new TextDecoder().decode(data));
+      },
       link: unused,
       mkdir: unused,
       symlink: unused,
-      unlink: unused,
+      unlink: async path => {
+        const real = this.#resolve(path, false);
+        if (!this.#nodes.has(real)) throw missing(path);
+        this.#nodes.delete(real);
+      },
       rmdir: unused,
-      writeAtomic: unused,
+      writeAtomic: async (path, data) => {
+        this.#written(path, typeof data === 'string' ? data : new TextDecoder().decode(data));
+      },
       remove: unused,
-      mkdirp: unused,
+      mkdirp: async path => {
+        this.directory(path);
+      },
       chmod: unused,
       rename: unused,
       groups: async () => [1000],

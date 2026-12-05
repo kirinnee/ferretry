@@ -40,6 +40,7 @@ import type { FerretTranscriptTail } from '../board/transcript-events.ts';
 import {
   taskCategory,
   isLinkable,
+  isSettled,
   isWatched,
   jittered,
   MAX_COMPARES_PER_TICK,
@@ -118,6 +119,14 @@ export const ghSignedOutWarning = (detail: string): string =>
 
 const NO_CANDIDATES: TaskCandidates = { branches: [], createdUrls: [] };
 
+/** What a task's ferret's folder and transcript showed: the branch checked out, the `gh pr create` URLs. */
+interface FerretWork {
+  readonly branch: { readonly repo: string; readonly branch: string } | null;
+  readonly urls: readonly string[];
+}
+
+const NO_WORK: FerretWork = { branch: null, urls: [] };
+
 const detail = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export class GitHubWatcher {
@@ -129,6 +138,11 @@ export class GitHubWatcher {
   private readonly notIn = new Map<string, Set<string>>();
   /** The keys warned about, so each problem is reported once until it clears. */
   private readonly warned = new Set<string>();
+  /** Per task: what its ferret's work showed at the transcript stamp it was read at. Bounded by the linkable tasks. */
+  private readonly worked = new Map<
+    Task['id'],
+    { readonly session: string; readonly stamp: string; readonly work: FerretWork }
+  >();
   private remotes: { readonly at: number; readonly projects: readonly ProjectRemote[] } | undefined;
   /** The signal of the run in flight: the job's, aborted when the daemon stops. */
   private aborting: AbortSignal | undefined;
@@ -179,7 +193,7 @@ export class GitHubWatcher {
   async tick(): Promise<WatchReport> {
     const { cards: tasks, laneSets } = await this.ports.board.snapshot();
     const nowMs = Date.parse(this.ports.clock.now());
-    const watched = tasks.filter(task => isWatched(task, laneSets));
+    const watched = tasks.filter(task => isWatched(task, laneSets) && !isSettled(task, laneSets));
     const projects = await this.projectRemotes(nowMs);
     const candidates = await this.candidates(watched, laneSets, projects);
     const polls = this.polls(watched, candidates);
@@ -228,6 +242,7 @@ export class GitHubWatcher {
       assigned.set(session, (assigned.get(session) ?? 0) + 1);
     }
     const found = new Map<string, TaskCandidates>();
+    const looked = new Set<Task['id']>();
     for (const task of linkable) {
       const session = effectiveAssignee(task);
       const projectRepo = projects.find(project => project.id === task.projectId)?.repo ?? null;
@@ -241,20 +256,39 @@ export class GitHubWatcher {
               branch: task.links.branch as string,
               because: `its head branch ${task.links.branch as string} is the task's branch`,
             }));
-      const own = assigned.get(session) === 1;
-      const ferretBranch = own ? await this.ferretBranch(session) : null;
-      if (ferretBranch !== null) {
+      // A task that already has its PR needs no guess at one: its ferret's folder and transcript are not looked at.
+      const own = assigned.get(session) === 1 && task.links.prs.length === 0;
+      if (own) looked.add(task.id);
+      const work = own ? await this.ferretWork(task.id, session) : NO_WORK;
+      if (work.branch !== null) {
         branches.push({
-          ...ferretBranch,
-          because: `its head branch ${ferretBranch.branch} is checked out where ${session} works`,
+          ...work.branch,
+          because: `its head branch ${work.branch.branch} is checked out where ${session} works`,
         });
       }
-      const createdUrls = own
-        ? (await this.createdBy(session)).map(url => ({ url, because: `${session} opened it with gh pr create` }))
-        : [];
+      const createdUrls = work.urls.map(url => ({ url, because: `${session} opened it with gh pr create` }));
       if (branches.length > 0 || createdUrls.length > 0) found.set(task.id, { branches, createdUrls });
     }
+    // Forget a task this tick did not look at, so what is remembered is bounded by the live tasks.
+    for (const id of this.worked.keys()) if (!looked.has(id)) this.worked.delete(id);
     return found;
+  }
+
+  /**
+   * What a task's ferret did: the branch its folder has checked out and the PRs its transcript says it opened. Read again
+   * (the transcript tail and two `git` spawns) only when the transcript's stamp moved since the last tick; a transcript
+   * from a port that offers no stamp is read every tick, as before.
+   */
+  private async ferretWork(task: Task['id'], session: string): Promise<FerretWork> {
+    const offered = this.ports.transcripts.stamp !== undefined;
+    // No proved transcript is a stamp of its own (''): it changes the moment one is proved.
+    const stamp = offered ? ((await this.ports.transcripts.stamp?.(session).catch(() => undefined)) ?? '') : undefined;
+    const known = this.worked.get(task);
+    if (stamp !== undefined && known?.session === session && known.stamp === stamp) return known.work;
+    const work: FerretWork = { branch: await this.ferretBranch(session), urls: await this.createdBy(session) };
+    if (stamp === undefined) this.worked.delete(task);
+    else this.worked.set(task, { session, stamp, work });
+    return work;
   }
 
   /** The repository and branch a session's folder has checked out, when it is a branch of its own. */

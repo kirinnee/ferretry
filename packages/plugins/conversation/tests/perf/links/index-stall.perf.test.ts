@@ -5,9 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeAsks } from '@ferretry/core-asks/contract/testing';
 import {
+  type FerretHarness,
   type FerretId,
   type FerretSummary,
+  type HarnessHistoryFiles,
   type HarnessHistorySource,
+  type HarnessTranscriptBytes,
   historyFilesOver,
 } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
@@ -69,15 +72,27 @@ const OLD_APPEND = 5_900_000;
 const BIG_APPEND = 5_999_999;
 
 /**
- * THE GATES the fixes after this PR switch on, as numbers (`undefined` is off). Each is judged on the numbers measured below, so a fix turns a
+ * THE GATES the fixes switch on, as numbers (`undefined` is off). Each is judged on the numbers measured below, so a fix turns a
  * gate on by naming its budget here and nowhere else. The targets come from the plan (§6): idle main-thread busy ≤ 1 %, listing stall p99 ≤ 50 ms,
  * `/v1/ferrets` p99 ≤ 50 ms during the cold build.
+ *
+ * W1-1 (title sweep) turned on `idleFolderListingsMax` = 0 (an idle tick lists no folder: deterministic) and `idleMainBusyPctMax` = 3: the
+ * sweep went from 12.3 % to ~2 % at 66k (M, INDEX-STALL-RESULTS.md), and what is left is NOT the sweep: it is the question watch's transcript
+ * tail poll of the five working ferrets (`reader/index.ts` `tail`), another unit's. The plan's 1 % target stays the target; 3 only keeps
+ * the sweep from coming back.
  */
 const GATES: {
+  readonly idleFolderListingsMax: number | undefined;
   readonly idleMainBusyPctMax: number | undefined;
   readonly listingStallP99MsMax: number | undefined;
   readonly coldFerretsP99MsMax: number | undefined;
-} = { idleMainBusyPctMax: undefined, listingStallP99MsMax: undefined, coldFerretsP99MsMax: undefined };
+} = {
+  idleFolderListingsMax: 0,
+  idleMainBusyPctMax: 3,
+  // W1-4 (rebuild/w1-4): 5.8 ms measured after, 6.6 ms before, at 66,000 files.
+  listingStallP99MsMax: 50,
+  coldFerretsP99MsMax: undefined,
+};
 
 /** A clock on real time, so a timer waits as long as it says. Its timers are held until `arm`, so a boot does not start the 2 s warm-up early. */
 class RealClock implements DrivenClock {
@@ -148,6 +163,32 @@ class BenchFerrets extends FakeFerrets {
   }
   async historySources() {
     return this.groups;
+  }
+  readonly #own = new Map<string, { readonly files: HarnessHistoryFiles; readonly path: string }>();
+  /** A running ferret's own transcript, as the proved byte handle its harness hands over (what the title sweep follows). */
+  serve(ferret: FerretId, files: HarnessHistoryFiles, path: string): void {
+    this.#own.set(ferret, { files, path });
+  }
+  async harness(ferret: FerretId): Promise<FerretHarness | undefined> {
+    const own = this.#own.get(ferret);
+    if (own === undefined) return undefined;
+    const transcriptBytes = async (): Promise<HarnessTranscriptBytes | undefined> => {
+      const stat = await own.files.stat(own.path);
+      if (stat === undefined) return undefined;
+      return {
+        format: 'claude',
+        file: own.path,
+        size: stat.size,
+        mtimeMs: stat.modifiedMs,
+        read: async (offset, length) => (await own.files.read(own.path, offset, length)) ?? new Uint8Array(),
+        stat: async () => {
+          const now = await own.files.stat(own.path);
+          return now === undefined ? undefined : { size: now.size, mtimeMs: now.modifiedMs };
+        },
+        close: async () => undefined,
+      };
+    };
+    return { transcriptBytes } as unknown as FerretHarness;
   }
   async rosterComplete(): Promise<boolean> {
     return true;
@@ -233,10 +274,11 @@ async function bootIn(parent: string, options: BootOptions): Promise<World> {
   const claude = historyFilesOver(root, 'claude');
   const codex = historyFilesOver(root, 'codex');
   // Running ferrets whose own transcripts sit in the owner's history, still untitled: what the title sweep waits on.
+  const countedClaude = adapterCalls.wrap(claude, 'claude.');
   const ferrets = new BenchFerrets([
     {
       harness: 'claude-code',
-      sources: [{ kind: 'computer', label: 'owner', files: adapterCalls.wrap(claude, 'claude.') }],
+      sources: [{ kind: 'computer', label: 'owner', files: countedClaude }],
     },
     { harness: 'codex', sources: [{ kind: 'computer', label: 'owner', files: adapterCalls.wrap(codex, 'codex.') }] },
   ]);
@@ -247,6 +289,7 @@ async function bootIn(parent: string, options: BootOptions): Promise<World> {
     const conversation = idOf(8_000_000 + i);
     ferrets.add({ id, state: 'working', harness: 'claude-code', harnessConversation: conversation });
     ferretIds.push(id);
+    ferrets.serve(id, countedClaude, `projects/-work-a/${conversation}.jsonl`);
     await writeFile(
       join(store.claudeHome, `projects/-work-a/${conversation}.jsonl`),
       claudeExchange(8_000_000 + i, '/work/a', nowMs),
@@ -528,12 +571,19 @@ describe(`the conversation index on a ${String(FILES)}-file synthetic store`, ()
   });
 });
 
-/** Judges the measured windows against the gates that are on; with none on (this PR), nothing is asserted. */
+/** Judges the measured windows against the gates that are on; a gate that is off asserts nothing. */
 function expectGates(measured: {
   readonly cold?: Measured;
   readonly idle?: Measured;
   readonly listing?: Measured;
 }): void {
+  if (GATES.idleFolderListingsMax !== undefined && measured.idle !== undefined) {
+    const listings = Object.entries(measured.idle.fsCalls).reduce(
+      (sum, [name, count]) => sum + (name.endsWith('.entries') ? count : 0),
+      0,
+    );
+    expect(listings).toBeLessThanOrEqual(GATES.idleFolderListingsMax);
+  }
   if (GATES.idleMainBusyPctMax !== undefined && measured.idle?.mainBusyPct !== undefined)
     expect(measured.idle.mainBusyPct).toBeLessThanOrEqual(GATES.idleMainBusyPctMax);
   if (GATES.listingStallP99MsMax !== undefined && measured.listing !== undefined)

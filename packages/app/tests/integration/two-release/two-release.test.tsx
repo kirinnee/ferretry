@@ -98,8 +98,8 @@ interface Scenario {
  * A device paired with `grants` on an ALREADY-RUNNING `daemon`, the app of release A over it, its inventory read.
  * Stopping it closes the device only; whoever booted the daemon stops it.
  */
-async function pairDevice(daemon: StartedDaemon, grants: 'full' | 'limited'): Promise<Scenario> {
-  const session = await openApp(daemon, A, { grants });
+async function pairDevice(daemon: StartedDaemon, grants: 'full' | 'limited', appBuild?: number): Promise<Scenario> {
+  const session = await openApp(daemon, A, { grants, ...(appBuild === undefined ? {} : { appBuild }) });
   try {
     await session.ready();
   } catch (error) {
@@ -117,12 +117,17 @@ async function open(
     readonly grants: 'full' | 'limited';
     /** The owner turns the confirmation on opening off before pairing (the bus is not `unlockExempt`). */
     readonly unlockOff?: true;
+    /** The two builds' stamps: the app's and the one the daemon says (omitted, this build's own). */
+    readonly builds?: { readonly app: number; readonly daemon: number };
   },
 ): Promise<Scenario> {
-  const daemon = await startDaemon(daemonRelease, { version: options.version });
+  const daemon = await startDaemon(daemonRelease, {
+    version: options.version,
+    ...(options.builds === undefined ? {} : { buildTime: options.builds.daemon }),
+  });
   try {
     if (options.unlockOff === true) await turnUnlockOffAtTheMachine(daemon);
-    const device = await pairDevice(daemon, options.grants);
+    const device = await pairDevice(daemon, options.grants, options.builds?.app);
     return {
       ...device,
       stop: async () => {
@@ -479,6 +484,46 @@ describe('(d) a core contract changed: daemon B_d', () => {
           expect(hitTotal(id)).toBe(0);
           expect(builds[id].app).toBe(0);
         }
+      });
+    });
+  }
+});
+
+// ─── (d2) a core contract changed, ONE version number: the build stamp says which side is older ─────────────────────────
+
+describe('(d2) a core contract changed on one version (every preview is 5.0.0): daemon B_d, told apart by the build stamp', () => {
+  for (const [what, builds, sentence] of [
+    [
+      'built earlier than the app',
+      { app: 200, daemon: 100 },
+      `This daemon needs an update: run ${UPDATE} on that machine.`,
+    ],
+    ['built later than the app', { app: 100, daemon: 200 }, 'Reload to get the new app.'],
+    [
+      'the SAME build as the app',
+      { app: 100, daemon: 100 },
+      'This app and the daemon are the same build but disagree on a contract. That is a bug, and neither a reload nor an update fixes it.',
+    ],
+  ] as const) {
+    describe(`the daemon is ${what}`, () => {
+      let scenario: Scenario;
+      beforeAll(async () => {
+        resetCounters();
+        scenario = await open(Bd, { version: A.appVersion, grants: 'full', builds });
+      });
+      afterAll(async () => {
+        await scenario.stop();
+      });
+
+      test('the whole daemon says the sentence for that side, and every compiled package is blocked as core', () => {
+        expect(scenario.session.runtime.wholeDaemonLine(scenario.session.daemonId)).toBe(sentence);
+        for (const id of [...CORE_IDS, ...FIXTURE_IDS])
+          expect(standing(scenario, id)).toEqual({ state: 'blocked', reason: 'core' });
+      });
+
+      test('nothing but the inventory and the version was read', () => {
+        const sent = scenario.session.recording().requests();
+        expect(sent.filter(line => line !== 'GET /v1/plugins' && line !== 'GET /v1/health')).toEqual([]);
       });
     });
   }

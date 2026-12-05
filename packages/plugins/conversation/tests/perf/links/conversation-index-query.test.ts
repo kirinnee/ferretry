@@ -5,8 +5,11 @@ import { memorySqlite, PARSERS } from '../../support/history-tree.ts';
 const ROWS = 10_000;
 const WORDS = ['login', 'billing', 'refactor', 'invoice', 'deploy', 'cache', 'search', 'render', 'schema', 'upgrade'];
 
-/** An index whose table holds `ROWS` synthetic rows, written by SQL (the updater's own reading is measured elsewhere). */
-const synthetic = async () => {
+/** The size of the owner's store (never-block §1.2): the bound a page must hold at. */
+const OWNER_ROWS = 66_000;
+
+/** An index whose table holds `rows` synthetic rows, written by SQL (the updater's own reading is measured elsewhere). */
+const synthetic = async (rows = ROWS) => {
   const sqlite = memorySqlite();
   const index = new ConversationIndex({
     sqlite: () => sqlite,
@@ -18,7 +21,7 @@ const synthetic = async () => {
   await index.refresh();
   const kinds = ['computer', 'ferret-home', 'pool'] as const;
   sqlite.transaction(() => {
-    for (let i = 0; i < ROWS; i += 1) {
+    for (let i = 0; i < rows; i += 1) {
       const preview = `${WORDS[i % 10]} the ${WORDS[(i * 7) % 10]} module number ${i}`;
       const project = `/work/project-${i % 40}`;
       sqlite.run(
@@ -80,5 +83,34 @@ describe('querying a big index', () => {
     expect(newest.conversations).toHaveLength(50);
     expect(found?.row.id).toBe('id-1');
     expect(ms).toBeLessThan(50);
+  });
+
+  test(`on ${OWNER_ROWS} rows no page, cursor page or search takes over 50 ms: a request never reads them all (never-block §1.2)`, async () => {
+    const index = await synthetic(OWNER_ROWS);
+    const slowest = (read: () => unknown): number => {
+      read(); // warm the statement cache
+      return Math.max(
+        ...Array.from({ length: 9 }, () => {
+          const start = performance.now();
+          read();
+          return performance.now() - start;
+        }),
+      );
+    };
+    const first = index.query({ limit: 50 });
+    expect(first.conversations).toHaveLength(50);
+    expect(first.matched).toBe(OWNER_ROWS);
+    const cursor = first.next ?? '';
+    expect(cursor).not.toBe('');
+    const words = ['login', 'module'];
+    const searchCursor = index.query({ words, limit: 50 }).next;
+    const timings = {
+      first: slowest(() => index.query({ limit: 50 })),
+      afterCursor: slowest(() => index.query({ limit: 50, cursor })),
+      search: slowest(() => index.query({ words, limit: 50 })),
+      searchAfterCursor: slowest(() => index.query({ words, limit: 50, cursor: searchCursor })),
+    };
+    // Named with their milliseconds, so a failure says which page was slow and by how much.
+    expect(Object.entries(timings).filter(([, ms]) => ms >= 50)).toEqual([]);
   });
 });

@@ -22,7 +22,7 @@ const olderCli = {
 
 /** This daemon's own `GET /v1/health` answer: the handler needs nothing but the version. */
 async function health(): Promise<unknown> {
-  const routes = kernelRoutes({ version: '5.0.0', config: {} } as unknown as KernelHalfSources);
+  const routes = kernelRoutes({ version: '5.0.0', buildTime: 1796446496, config: {} } as unknown as KernelHalfSources);
   const response = await routes['GET /v1/health']({} as never);
   expect(response.status).toBe(200);
   return JSON.parse(response.body);
@@ -32,12 +32,24 @@ describe('a fy from before 5.0 never opens the admin token against this daemon',
   test('R-0097 health lists session.credential.1, and still parses as this release’s health', async () => {
     const answer = await health();
     expect(SESSION_CREDENTIAL_FEATURE).toBe('session.credential.1');
-    expect(answer).toEqual({ protocol: expect.any(Number), version: '5.0.0', features: [SESSION_CREDENTIAL_FEATURE] });
+    expect(answer).toEqual({
+      protocol: expect.any(Number),
+      version: '5.0.0',
+      build: 1796446496,
+      features: [SESSION_CREDENTIAL_FEATURE],
+    });
     expect(HealthSchema.safeParse(answer).success).toBe(true);
     // A daemon or a test double that leaves the list out is still a daemon to this release's own readers.
     expect(HealthSchema.safeParse({ protocol: (answer as { protocol: number }).protocol, version: 'x' }).success).toBe(
       true,
     );
+  });
+
+  test('health carries the build stamp as a whole number of seconds, never negative or fractional', () => {
+    const base = { protocol: 1, version: '5.0.0' };
+    expect(HealthSchema.safeParse({ ...base, build: 0 }).success).toBe(true);
+    expect(HealthSchema.safeParse({ ...base, build: -1 }).success).toBe(false);
+    expect(HealthSchema.safeParse({ ...base, build: 1.5 }).success).toBe(false);
   });
 
   test('R-0097 a current daemon’s 401: the older CLI presents the ferret credential and does NOT fall back', async () => {

@@ -1,7 +1,7 @@
 /* ============================================================================
    The onboarding Appearance step (appearance-page.tsx): THREE groups (Style; Colour = palette + light/dark; Size and motion =
    text size + motion), each a GRID OF SMALL ChoiceCards (a Style or Palette card holds a tiny picture drawn in what it names),
-   and ONE mini-window demo in the frame's demo column (beside the cards on a wide page, above them on a phone).
+   and ONE mini-window demo in the frame's demo column (in the right gutter on a wide page, above the cards below that).
    Theme tokens only. The window pops once per pick (it is re-mounted with `data-moves`); the motion strip sweeps while the
    screen may move (`[data-moving='true']`, the one answer `useMotionAllowed` gives) and stands still otherwise.
    ========================================================================== */
@@ -310,7 +310,7 @@
 /* ON A PHONE the frame gives the demo at most 140px, so the window is a compact strip that shows every part of the look at once
    (display type, a button and an input with words, the motion strip) and the tall parts (card, list rows, toggle, the body line)
    are left out: nothing is cropped, at any text size. Beside the choices
-   (a frame of 900px or more) the full window is drawn. */
+   (in the gutter, a frame of 1280px or more) the full window is drawn. */
 .fy-ad__card,
 .fy-ad__row,
 .fy-ad__toggle,
@@ -348,7 +348,7 @@
 .fy-ad__motion {
   grid-column: 2 / -1;
 }
-@container (min-width: 900px) {
+@container (min-width: 1280px) {
   .fy-ad__card,
   .fy-ad__row,
   .fy-ad__toggle {

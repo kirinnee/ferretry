@@ -1,9 +1,20 @@
 # v4 home formats — what the v4 → v5 converter reads
 
-Every file Ferretry **4.291.x** writes under `FY_HOME` (default `~/.ferretry`), who writes it, how it is parsed, and
+Every file Ferretry **4.291.x** and **4.296.x** write under `FY_HOME` (default `~/.ferretry`), who writes it, how it is parsed, and
 which v5 file (§9.2 of [`docs/design/redesign.md`](../design/redesign.md)) it becomes. It is the input contract of the
 one-time converter at `migration/v4-to-v5/` and of the runbook [`v4-to-v5-prompt.md`](v4-to-v5-prompt.md).
 
+- **4.296.1 audit (2026-12-05)**: `git diff v4.296.0 v4.296.1` changes no stored format (a board PR-cache read/skipped-write fix, a fleet credential folder-listing cache, no home file's shape): **no converter change**.
+- **4.296.0 audit (2026-12-05)**: the format delta 4.291.5 → 4.296.0 was read from the v4 tags (`git diff v4.291.5 v4.296.0`).
+  The only change to a stored file the converter reads is in the **audit log**: six new events (`connector.client-registered`,
+  `connector.grant-approved`, `connector.grant-denied`, `connector.grant-revoked`, `connector.refresh-reused`, `connector.tool`) and the
+  actor kind `connector`. All six are **converted** (Connector plugin audit kinds, same record shape; before this audit they were
+  skipped as unreadable). Unchanged or not stored, so **no converter change**: step-up (new act `approve-connector`, live proofs
+  only), input requests (new journal event `surface.input_settled`, `after` and `place`/`maxlength` fields: session journals carry any
+  event type, and open requests are never carried), the fleet catalog (`contentUnavailable` is a view field), MCP inventory (a
+  token-request wire route), the session config (`launchModelSource`, an optional key v5 declares) and transfer plans
+  (`modelSource`, optional). The connector, its calls log and its state file were already carried since 4.295.1. 4.295.1 → 4.296.0 is
+  one model-list commit (`packages/fleet/models/minimax.yaml`, shipped with the program, not in a home).
 - **Source**: today's code at `bb89d054d` (4.291.5), read from the `rebuild-ref` worktree. **No real home was
   opened** to write this page. Writers and schemas are cited as `file:line` in that tree (`D` = `packages/daemon/src`,
   `F` = `packages/fleet/src`, `C` = `packages/cli/src`, `P` = `packages/protocol/src`).
