@@ -331,7 +331,8 @@ export class SendOutbox {
       this.#preparing.set(entry.id, preparing);
     }
     const result = (async () => {
-      await this.#preparing.get(entry.id);
+      const preparing = this.#preparing.get(entry.id);
+      if (preparing !== undefined) await preparing;
       const saved = await kept;
       await this.drain(
         entry.daemonId,
@@ -486,7 +487,8 @@ export class SendOutbox {
       if (head.refused === true) return;
       // Whichever path started this drain, an entry still working out its clear is not sent until it has it; what
       // goes is the entry as it is AFTER the wait, not the one the loop first saw.
-      await this.#preparing.get(head.id);
+      const preparing = this.#preparing.get(head.id);
+      if (preparing !== undefined) await preparing;
       const next = this.#entries.get(head.id);
       if (next === undefined) continue;
       if (next.refused === true) return;
