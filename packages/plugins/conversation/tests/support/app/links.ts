@@ -43,12 +43,14 @@ export const listing = (
   conversations: readonly LinkableConversation[],
   matched = conversations.length,
   computerListed?: false,
+  next?: string,
 ): LinkListing =>
   LinkListingSchema.parse({
     conversations,
     matched,
     skipped: 0,
     ...(computerListed === undefined ? {} : { computerListed }),
+    ...(next === undefined ? {} : { next }),
   });
 
 /** A ferret's summary, as Ferrets' `GET /v1/ferrets` answers it. */

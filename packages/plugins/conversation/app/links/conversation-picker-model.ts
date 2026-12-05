@@ -104,4 +104,5 @@ export const listingQueryParams = (query: LinkQuery): Record<string, string> => 
   ...(query.q === undefined ? {} : { q: query.q }),
   ...(query.since === undefined ? {} : { since: query.since }),
   ...(query.limit === undefined ? {} : { limit: String(query.limit) }),
+  ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
 });

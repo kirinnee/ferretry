@@ -228,8 +228,31 @@ export interface IndexQuery {
   readonly kinds?: readonly HarnessHistoryKind[] | undefined;
   readonly words?: readonly string[] | undefined;
   readonly sinceMs?: number | undefined;
+  /** The page's size; absent: every match. */
   readonly limit?: number | undefined;
+  /** A `next` this index gave: the rows after it. Absent: the first page, which also counts what matches. */
+  readonly cursor?: string | undefined;
 }
+
+/** A cursor this index did not give: the caller named it, so it is refused, never guessed at. */
+export class BadCursor extends Error {
+  constructor() {
+    super('that cursor is not one this list gave');
+  }
+}
+
+/** Where a page stops: the last row's activity and row id, the keyset the next page starts after. */
+const cursorOf = (row: { readonly last_at: number; readonly rid: number }): string =>
+  Buffer.from(`${String(row.last_at)}.${String(row.rid)}`).toString('base64url');
+const readCursor = (cursor: string): { readonly lastAt: number; readonly rid: number } => {
+  const [lastAt, rid, ...rest] = Buffer.from(cursor, 'base64url').toString().split('.');
+  if (rest.length > 0 || !/^-?\d{1,16}$/u.test(lastAt ?? '') || !/^\d{1,16}$/u.test(rid ?? '')) throw new BadCursor();
+  return { lastAt: Number(lastAt), rid: Number(rid) };
+};
+/** Rows one slice of filling the search table writes. */
+const SEARCH_FILL_ROWS = 500;
+/** What a trigram index can find: a word of three characters or more; shorter ones are looked for in the rows already narrowed. */
+const TRIGRAM_MIN = 3;
 
 /** A conversation as the index answers it: the wire fields, and where its file is. */
 export interface IndexedConversation {
@@ -244,7 +267,10 @@ export interface IndexedConversation {
 
 export interface IndexAnswer {
   readonly conversations: readonly IndexedConversation[];
-  readonly matched: number;
+  /** What matches in all; counted for a first page only. */
+  readonly matched: number | undefined;
+  /** The cursor of the page after this one; absent on the last. */
+  readonly next: string | undefined;
   readonly skipped: number;
   /** `skipped` split by harness; empty when nothing was skipped. */
   readonly skippedBy: Readonly<Record<string, number>>;
@@ -366,6 +392,8 @@ export class ConversationIndex {
   #changed = false;
   #lastDoneMs: number | undefined;
   #sources: ReadonlyMap<string, IndexSource> = new Map();
+  /** Rows of the search table not yet filled: the rowids after `next` up to `end`. Absent once it holds every row. */
+  #fill: { next: number; end: number } | undefined;
 
   constructor(private readonly needs: ConversationIndexNeeds) {}
 
@@ -377,6 +405,7 @@ export class ConversationIndex {
     db.run('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)');
     const layout = db.query<{ v: string }>("SELECT v FROM meta WHERE k = 'layout'")[0]?.v;
     if (layout !== LAYOUT) {
+      db.run('DROP TABLE IF EXISTS conv_fts');
       db.run('DROP TABLE IF EXISTS conv');
       db.run('DROP TABLE IF EXISTS index_names');
       db.run('DELETE FROM meta');
@@ -394,6 +423,27 @@ export class ConversationIndex {
     db.run('CREATE INDEX IF NOT EXISTS conv_by_id ON conv (harness, id)');
     db.run('CREATE INDEX IF NOT EXISTS conv_by_last ON conv (last_at DESC)');
     db.run('CREATE INDEX IF NOT EXISTS conv_by_win ON conv (win, last_at DESC)');
+    // The search: a trigram index over `hay` finds a substring without reading every row, kept by two triggers (an UPDATE never
+    // changes `hay`; a write is a DELETE then an INSERT, so the delete one fires). A table that is new beside rows already held
+    // (the cache is kept, not dropped) is FILLED in slices by `#fillSearch`; until it has been, a search uses `instr` instead.
+    const searchHeld =
+      db.query<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE name = 'conv_fts'")[0]?.n === 1;
+    db.run("CREATE VIRTUAL TABLE IF NOT EXISTS conv_fts USING fts5(hay, tokenize='trigram')");
+    db.run(
+      'CREATE TRIGGER IF NOT EXISTS conv_search_in AFTER INSERT ON conv BEGIN INSERT INTO conv_fts (rowid, hay) VALUES (new.rowid, new.hay); END',
+    );
+    db.run(
+      'CREATE TRIGGER IF NOT EXISTS conv_search_out AFTER DELETE ON conv BEGIN DELETE FROM conv_fts WHERE rowid = old.rowid; END',
+    );
+    if (!searchHeld) {
+      const end = db.query<{ n: number | null }>('SELECT max(rowid) AS n FROM conv')[0]?.n ?? null;
+      if (end !== null)
+        db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('fill_next', '0'), ('fill_end', ?)", [String(end)]);
+    }
+    const fillNext = db.query<{ v: string }>("SELECT v FROM meta WHERE k = 'fill_next'")[0]?.v;
+    const fillEnd = db.query<{ v: string }>("SELECT v FROM meta WHERE k = 'fill_end'")[0]?.v;
+    this.#fill =
+      fillNext === undefined || fillEnd === undefined ? undefined : { next: Number(fillNext), end: Number(fillEnd) };
     db.run(
       'CREATE TABLE IF NOT EXISTS index_names (source TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (source, id))',
     );
@@ -439,8 +489,14 @@ export class ConversationIndex {
             latest: input.latest,
             project: input.project,
           });
+        db.run('DELETE FROM conv WHERE harness = ? AND kind = ? AND label = ? AND path = ?', [
+          input.harness,
+          input.kind,
+          input.label,
+          input.path,
+        ]);
         db.run(
-          `INSERT OR REPLACE INTO conv (harness, kind, label, path, id, size, mtime_ms, scanned, head_sha, ok, project, file_title,
+          `INSERT INTO conv (harness, kind, label, path, id, size, mtime_ms, scanned, head_sha, ok, project, file_title,
              index_title, title, ferret_id, ferret_name, ferret_title, ferret_title_owner, preview, latest, first_at, last_at, turns,
              turns_at_least, model, hay, written)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -621,6 +677,35 @@ export class ConversationIndex {
     await this.#applyFerretNames(only);
     this.#settleWinners();
     if (only === undefined) db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('built', '1')");
+    await this.#fillSearch();
+  }
+
+  /**
+   * Fills the search table from the rows held, {@link SEARCH_FILL_ROWS} at a time with the loop given back between slices, so
+   * the one-time build on an index that predates it is never one block. A slice and its progress are one transaction. A row
+   * written after the fill began is already in by the trigger; `OR REPLACE` covers a rowid reused inside the range.
+   */
+  async #fillSearch(): Promise<void> {
+    const db = this.#open();
+    for (let fill = this.#fill; fill !== undefined; fill = this.#fill) {
+      const upto = db.query<{ n: number | null }>(
+        'SELECT max(rowid) AS n FROM (SELECT rowid FROM conv WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?)',
+        [fill.next, fill.end, SEARCH_FILL_ROWS],
+      )[0]?.n;
+      db.transaction(() => {
+        if (upto === null || upto === undefined) {
+          db.run("DELETE FROM meta WHERE k IN ('fill_next', 'fill_end')");
+          return;
+        }
+        db.run(
+          'INSERT OR REPLACE INTO conv_fts (rowid, hay) SELECT rowid, hay FROM conv WHERE rowid > ? AND rowid <= ?',
+          [fill.next, upto],
+        );
+        db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('fill_next', ?)", [String(upto)]);
+      });
+      this.#fill = upto === null || upto === undefined ? undefined : { next: upto, end: fill.end };
+      await this.needs.yieldToLoop?.();
+    }
   }
 
   /** Every transcript file of one tree, from directory listings alone: no file is opened. */
@@ -1252,7 +1337,13 @@ export class ConversationIndex {
       where.push('c.last_at >= ?');
       params.push(query.sinceMs);
     }
-    for (const word of query.words ?? []) {
+    const words = query.words ?? [];
+    const indexed = this.#fill === undefined ? words.filter(word => [...word].length >= TRIGRAM_MIN) : [];
+    if (indexed.length > 0) {
+      where.push('c.rowid IN (SELECT rowid FROM conv_fts WHERE conv_fts MATCH ?)');
+      params.push(indexed.map(word => `"${word.replaceAll('"', '""')}"`).join(' AND '));
+    }
+    for (const word of words.filter(word => !indexed.includes(word))) {
       where.push('instr(c.hay, ?) > 0');
       params.push(word);
     }
@@ -1267,13 +1358,23 @@ export class ConversationIndex {
     // like among some kinds only.
     const filter = `FROM conv c WHERE ${where.join(' AND ')} AND ${kinds.length === 0 && !this.#changed ? 'c.win = 1' : winner}`;
     const filterParams = [...params, ...kinds];
-    const matched = db.query<{ n: number }>(`SELECT count(*) AS n ${filter}`, filterParams)[0]?.n ?? 0;
-    const limit = query.limit === undefined ? -1 : query.limit;
-    const rows = db.query<Row & { also: number }>(
-      `SELECT c.*, EXISTS (SELECT 1 FROM conv e WHERE e.harness = c.harness AND e.id = c.id AND e.kind = 'computer' AND e.ok = 1
-         AND e.rowid <> c.rowid) AS also ${filter} ORDER BY c.last_at DESC, c.rowid LIMIT ?`,
-      [...filterParams, limit],
+    // The count is for the first page: a page after it is a seek, not another scan of every match.
+    const matched =
+      query.cursor === undefined
+        ? (db.query<{ n: number }>(`SELECT count(*) AS n ${filter}`, filterParams)[0]?.n ?? 0)
+        : undefined;
+    const after = query.cursor === undefined ? undefined : readCursor(query.cursor);
+    // One row more than the page tells whether another page follows.
+    const limit = query.limit === undefined ? -1 : query.limit + 1;
+    const found = db.query<Row & { also: number; rid: number }>(
+      `SELECT c.*, c.rowid AS rid, EXISTS (SELECT 1 FROM conv e WHERE e.harness = c.harness AND e.id = c.id AND e.kind = 'computer' AND e.ok = 1
+         AND e.rowid <> c.rowid) AS also ${filter}${after === undefined ? '' : ' AND (c.last_at < ? OR (c.last_at = ? AND c.rowid > ?))'}
+         ORDER BY c.last_at DESC, c.rowid LIMIT ?`,
+      [...filterParams, ...(after === undefined ? [] : [after.lastAt, after.lastAt, after.rid]), limit],
     );
+    const rows = query.limit === undefined ? found : found.slice(0, query.limit);
+    const last = rows.at(-1);
+    const next = last !== undefined && found.length > rows.length ? cursorOf(last) : undefined;
     const skippedBy: Record<string, number> = {};
     for (const { harness: skippedHarness, n } of db.query<{ harness: string; n: number }>(
       `SELECT c.harness AS harness, count(*) AS n FROM conv c WHERE c.ok = 0${query.harness === undefined ? '' : ' AND c.harness = ?'}${kinds.length === 0 ? '' : ` AND c.kind IN (${kinds.map(() => '?').join(', ')})`} GROUP BY c.harness ORDER BY c.harness`,
@@ -1281,7 +1382,7 @@ export class ConversationIndex {
     ))
       skippedBy[skippedHarness] = n;
     const skipped = Object.values(skippedBy).reduce((sum, n) => sum + n, 0);
-    return { conversations: rows.map(row => this.#wire(row)), matched, skipped, skippedBy };
+    return { conversations: rows.map(row => this.#wire(row)), matched, next, skipped, skippedBy };
   }
 
   /** One conversation, as listed (the newest copy), or `undefined`. */

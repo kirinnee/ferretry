@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import { readConversationPreview, readLinkableConversations } from '../../../../app/links/conversations-api.ts';
+import {
+  readConversationPreview,
+  readKeptConversations,
+  readLinkableConversations,
+} from '../../../../app/links/conversations-api.ts';
 import { fakeClient } from '../../../support/app/fake-client.ts';
 import { conversation, listing } from '../../../support/app/links.ts';
 
@@ -26,5 +30,23 @@ describe('conversations api', () => {
     const client = fakeClient({ [PREVIEW]: () => preview });
     expect(await readConversationPreview(client, 'codex', 'a-1')).toEqual(preview);
     expect(client.calls[0]?.params).toEqual({ harness: 'codex', conversationId: 'a-1' });
+  });
+});
+
+describe('kept conversations', () => {
+  it('reads every page of the kept listing, 200 at a time, and one conversation seen on two pages once', async () => {
+    const client = fakeClient({
+      [LISTING]: call => {
+        const cursor = (call as { query?: Record<string, string> }).query?.['cursor'];
+        if (cursor === undefined) return listing([conversation('a'), conversation('b')], 3, undefined, 'two');
+        return listing([conversation('b'), conversation('c')]);
+      },
+    });
+    const read = await readKeptConversations(client);
+    expect(read.conversations.map(row => row.id)).toEqual(['a', 'b', 'c']);
+    expect(client.calls.map(call => call.query)).toEqual([
+      { source: 'ferretry', limit: '200' },
+      { source: 'ferretry', limit: '200', cursor: 'two' },
+    ]);
   });
 });

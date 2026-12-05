@@ -1,0 +1,199 @@
+import { describe, expect, test } from 'bun:test';
+import type { ApiRequest } from '@ferretry/kernel/contract';
+import type { Instant } from '@ferretry/std';
+import { ConversationIndex, type IndexSource } from '../../../daemon/links/lib/conversation-index.ts';
+import { LinkService } from '../../../daemon/links/lib/service.ts';
+import { linkRoutes } from '../../../daemon/links/routes.ts';
+import { claudeRecord, MemoryHistory, memorySqlite, PARSERS } from '../../support/history-tree.ts';
+
+const idOf = (n: number) => `3b1a4a52-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const pathOf = (n: number) => `projects/-work-app/${idOf(n)}.jsonl`;
+/** Four conversations share each minute, so the order below the time is the row's own. */
+const at = (n: number) => new Date(Date.UTC(2026, 1, 1, 9, 0) + Math.floor(n / 4) * 60_000).toISOString();
+const talk = (n: number, word = 'task') =>
+  `${claudeRecord('user', `${word} k${String(n).padStart(4, '0')}x for the login page`, at(n))}\n${claudeRecord('assistant', 'done', at(n))}\n`;
+
+const store = (count: number) => {
+  const owner = new MemoryHistory();
+  for (let n = 0; n < count; n++) owner.set(pathOf(n), talk(n));
+  const sources: IndexSource[] = [
+    { harness: 'claude-code', parser: 'claude', kind: 'computer', label: 'owner', files: owner },
+  ];
+  return { owner, sources };
+};
+
+const indexOver = (sources: IndexSource[], sqlite = memorySqlite(), yieldToLoop?: () => Promise<void>) => ({
+  sqlite,
+  index: new ConversationIndex({
+    sqlite: () => sqlite,
+    sources: async () => sources,
+    ferretNames: async () => new Map(),
+    parsers: PARSERS,
+    nowMs: () => 0,
+    ...(yieldToLoop === undefined ? {} : { yieldToLoop }),
+  }),
+});
+
+const serviceOver = (index: ConversationIndex) =>
+  new LinkService({
+    index,
+    owners: async () => new Map(),
+    previewer: { preview: async () => undefined },
+    ledger: { read: async () => ({ format: 1 as const, links: [] }), add: async () => undefined },
+    keeper: { keep: async () => Promise.reject(new Error('not used')) },
+    copier: { copy: async () => Promise.reject(new Error('not used')) },
+    now: () => '2026-02-02T00:00:00.000Z' as Instant,
+  });
+
+describe('a listing and a history page', () => {
+  test('a listing without a limit is one page of 50, and says there is more', async () => {
+    const { sources } = store(120);
+    const { index } = indexOver(sources);
+    await index.refresh();
+    const listing = await serviceOver(index).list({});
+    expect(listing.conversations).toHaveLength(50);
+    expect(listing.matched).toBe(120);
+    expect(listing.next).toBeDefined();
+    const history = await serviceOver(index).history({});
+    expect(history.entries).toHaveLength(50);
+    expect(history.next).toBeDefined();
+  });
+
+  test('the cursor walks every row exactly once, newest first, and only the first page counts', async () => {
+    const { sources } = store(120);
+    const { index } = indexOver(sources);
+    await index.refresh();
+    const service = serviceOver(index);
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let pages = 0; pages < 10; pages++) {
+      const page = await service.list({ limit: 25, ...(cursor === undefined ? {} : { cursor }) });
+      if (cursor !== undefined) expect(page.matched).toBeUndefined();
+      seen.push(...page.conversations.map(row => row.id));
+      cursor = page.next;
+      if (cursor === undefined) break;
+    }
+    expect(seen).toHaveLength(120);
+    expect(new Set(seen).size).toBe(120);
+    const times = (await service.list({ limit: 120 })).conversations.map(row => row.lastActivityAt);
+    expect(times).toEqual([...times].sort().reverse());
+    expect((await service.list({ limit: 120 })).next).toBeUndefined();
+  });
+
+  test('a row rewritten while a caller is paging is never lost (it may be seen twice)', async () => {
+    const { sources, owner } = store(120);
+    const { index } = indexOver(sources);
+    await index.refresh();
+    const service = serviceOver(index);
+    const first = await service.list({ limit: 50 });
+    // Ten rows the caller has not reached are written again (the same words, a new modification time): each gets a new row id.
+    for (let n = 0; n < 10; n++) owner.set(pathOf(n), talk(n));
+    await index.refresh();
+    const seen = new Set(first.conversations.map(row => row.id));
+    for (let cursor = first.next; cursor !== undefined; ) {
+      const page = await service.list({ limit: 50, cursor });
+      for (const row of page.conversations) seen.add(row.id);
+      cursor = page.next;
+    }
+    expect(seen.size).toBe(120);
+  });
+
+  test('a search is answered by the full-text table, finds a substring, and a word under three letters still works', async () => {
+    const { sources } = store(120);
+    const { index, sqlite } = indexOver(sources);
+    await index.refresh();
+    expect(sqlite.query<{ n: number }>('SELECT count(*) AS n FROM conv_fts')[0]?.n).toBe(120);
+    const service = serviceOver(index);
+    // Row 7 alone says "k0007x". A substring in the middle of a word matches, as the old matcher did, and every word must.
+    expect((await service.list({ q: 'ogin pag' })).matched).toBe(120);
+    expect((await service.list({ q: 'k0007x' })).conversations.map(row => row.id)).toEqual([idOf(7)]);
+    expect((await service.list({ q: '0007 LOGIN' })).conversations.map(row => row.id)).toEqual([idOf(7)]);
+    // A word under three letters cannot be asked of a trigram table: it is looked for in the rows the others left.
+    expect((await service.list({ q: 'k0007x ta' })).conversations.map(row => row.id)).toEqual([idOf(7)]);
+    expect((await service.list({ q: 'k0007x qq' })).conversations).toEqual([]);
+    expect((await service.list({ q: 'zzzz' })).conversations).toEqual([]);
+    expect((await service.history({ q: 'k0019x' })).entries.map(entry => entry.id)).toEqual([idOf(19)]);
+    // A deleted file leaves the table with its row.
+    sources[0] && (sources[0].files as MemoryHistory).files.delete(pathOf(7));
+    await index.refresh();
+    expect((await service.list({ q: 'k0007x' })).conversations).toEqual([]);
+    expect(sqlite.query<{ n: number }>('SELECT count(*) AS n FROM conv_fts')[0]?.n).toBe(119);
+  });
+
+  test('an index that predates the search table fills it in slices, and searches by instr until it has', async () => {
+    const { sources } = store(1_100);
+    const { index: before, sqlite } = indexOver(sources);
+    await before.refresh();
+    // What an index built before this table looks like: no table, no triggers, no fill marker.
+    for (const drop of ['TRIGGER conv_search_in', 'TRIGGER conv_search_out', 'TABLE conv_fts'])
+      sqlite.run(`DROP ${drop}`);
+    let slices = 0;
+    const { index } = indexOver(sources, sqlite, async () => {
+      slices += 1;
+    });
+    // Not yet filled: the search still answers, by instr.
+    expect(index.query({ words: ['k0077x'] }).conversations).toHaveLength(1);
+    expect(slices).toBe(0);
+    await index.refresh();
+    expect(slices).toBeGreaterThan(2);
+    expect(sqlite.query<{ n: number }>('SELECT count(*) AS n FROM conv_fts')[0]?.n).toBe(1_100);
+    expect(sqlite.query<{ n: number }>("SELECT count(*) AS n FROM meta WHERE k LIKE 'fill_%'")[0]?.n).toBe(0);
+    expect(index.query({ words: ['k0077x'] }).conversations).toHaveLength(1);
+  });
+});
+
+describe('the list routes', () => {
+  const call = (query: Record<string, string>, headers: Record<string, string> = {}) =>
+    ({
+      request: {
+        query: new Map(Object.entries(query).map(([key, value]) => [key, [value]])),
+        headers: new Map(Object.entries(headers)),
+        text: async () => '',
+      } as unknown as ApiRequest,
+      params: new Map(),
+    }) as never;
+  const failure = async (promise: Promise<unknown>) =>
+    await promise.then(
+      () => undefined,
+      (error: unknown) => error as { status: number; code?: string },
+    );
+
+  test('an answer carries a tag, the same tag answers 304 with no body, and a change answers 200 again', async () => {
+    const { sources, owner } = store(60);
+    const { index } = indexOver(sources);
+    await index.refresh();
+    const routes = linkRoutes(serviceOver(index));
+    for (const route of ['GET /v1/links/conversations', 'GET /v1/links/history'] as const) {
+      const first = await routes[route](call({}));
+      const tag = first.headers.get('etag');
+      expect(first.status).toBe(200);
+      expect(tag).toBeDefined();
+      const held = await routes[route](call({}, { 'if-none-match': tag ?? '' }));
+      expect(held).toMatchObject({ status: 304, body: '' });
+    }
+    const tag = (await routes['GET /v1/links/conversations'](call({}))).headers.get('etag') ?? '';
+    owner.set(pathOf(59), talk(59, 'changed'));
+    await index.refresh();
+    expect((await routes['GET /v1/links/conversations'](call({}, { 'if-none-match': tag }))).status).toBe(200);
+  });
+
+  test('a limit over 200, a stranger’s cursor and a history query it does not know are 400', async () => {
+    const { sources } = store(5);
+    const { index } = indexOver(sources);
+    await index.refresh();
+    const routes = linkRoutes(serviceOver(index));
+    expect(await failure(routes['GET /v1/links/conversations'](call({ limit: '201' })))).toMatchObject({
+      status: 400,
+      code: 'invalid_query',
+    });
+    expect(await failure(routes['GET /v1/links/conversations'](call({ cursor: 'not-ours' })))).toMatchObject({
+      status: 400,
+      code: 'invalid_cursor',
+    });
+    expect(await failure(routes['GET /v1/links/history'](call({ cursor: 'AAAA' })))).toMatchObject({ status: 400 });
+    expect(await failure(routes['GET /v1/links/history'](call({ limit: '0' })))).toMatchObject({
+      status: 400,
+      code: 'invalid_query',
+    });
+  });
+});
