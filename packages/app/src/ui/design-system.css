@@ -1333,8 +1333,7 @@ body {
   box-shadow: var(--shadow-active);
 }
 /* THE VARIANTS (Onboarding §3.1). `secondary` is the bare `.kt-btn` above. The old names `ghost` / `danger` are listed beside the
-   new ones ONLY until the O9 sweep has moved every call site (decision 9): ghost = quiet, danger = destructive-quiet (today's danger is an
-   outline with error ink), outline = the bare `.kt-btn`. The last O9 PR deletes them. */
+   new ones ONLY until the O9 sweep has moved every call site (decision 9): ghost = quiet, danger keeps its OLD look (an --err outline, below), outline = the bare `.kt-btn`. The last O9 PR deletes them. */
 .kt-btn[data-variant='primary'] {
   border-color: var(--accent);
   background: var(--accent);
@@ -1358,15 +1357,26 @@ body {
   color: var(--surface);
 }
 /* DESTRUCTIVE QUIET: the button that STARTS a destructive act (it opens the confirm): --err text, no fill, no edge. */
-.kt-btn:is([data-variant='destructive-quiet'], [data-variant='danger']) {
+.kt-btn[data-variant='destructive-quiet'] {
   border-color: transparent;
   background: transparent;
   box-shadow: none;
   color: var(--err);
 }
-.kt-btn:is([data-variant='destructive-quiet'], [data-variant='danger']):hover {
+.kt-btn[data-variant='destructive-quiet']:hover {
   background: var(--err-bg);
   border-color: transparent;
+  color: var(--err);
+}
+/* DANGER (old name, until O9): drawn EXACTLY as before O2 — the bare `.kt-btn` with an --err outline and --err ink — so the app
+   looks the same until O9 moves every call site to `destructive` / `destructive-quiet` and deletes this. */
+.kt-btn[data-variant='danger'] {
+  border-color: var(--err);
+  color: var(--err);
+}
+.kt-btn[data-variant='danger']:hover {
+  background: var(--err-bg);
+  border-color: var(--err);
   color: var(--err);
 }
 /* QUIET keeps NO resting border or shadow — but High Contrast overrides that below, because an invisible control is
@@ -1392,18 +1402,12 @@ body {
   box-shadow: none;
   color: var(--muted);
 }
-.kt-btn:is(
-  [data-variant='quiet'],
-  [data-variant='ghost'],
-  [data-variant='destructive-quiet'],
-  [data-variant='danger']
-):disabled:not([aria-busy='true']),
-.kt-btn:is(
-  [data-variant='quiet'],
-  [data-variant='ghost'],
-  [data-variant='destructive-quiet'],
-  [data-variant='danger']
-):disabled:not([aria-busy='true']):hover {
+.kt-btn:is([data-variant='quiet'], [data-variant='ghost'], [data-variant='destructive-quiet']):disabled:not(
+  [aria-busy='true']
+),
+.kt-btn:is([data-variant='quiet'], [data-variant='ghost'], [data-variant='destructive-quiet']):disabled:not(
+  [aria-busy='true']
+):hover {
   background: transparent;
 }
 /* BUSY (rule 3): the colour is kept, softened to 85% — busy means "working", not "unavailable". The Button disables it so it

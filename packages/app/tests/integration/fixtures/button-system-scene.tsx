@@ -58,6 +58,9 @@ const Matrix = () => (
         <Button variant="danger" data-alias="danger">
           danger
         </Button>
+        <button type="button" disabled data-plain="disabled">
+          plain
+        </button>
       </div>
     </section>
   </div>

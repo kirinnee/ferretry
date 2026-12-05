@@ -5,7 +5,8 @@
  *   - a busy button keeps its variant's colour, softened to 85%, and is not drawn as disabled;
  *   - `lg` is 48 px tall, 15 px / 600, no narrower than 120 px;
  *   - the destructive confirm is the one filled `--err`; destructive-quiet is `--err` ink on no fill;
- *   - the old names render exactly as the new ones;
+ *   - the old names: `ghost` / `outline` render as the new ones; `danger` keeps its OLD look (the bare .kt-btn with an --err outline and
+ *     --err ink, shadow included) until O9, and a raw non-.kt-btn disabled button keeps the old 55% fade;
  *   - `onePrimary` counts one in a step row, and a disabled primary's reason is visible and wired by aria-describedby.
  *
  * OWNER ADD (F8214: "good on desktop and mobile and fit all our themes"): the second block runs ALL 17 styles x their default
@@ -106,6 +107,7 @@ interface Look {
   readonly bg: string;
   readonly color: string;
   readonly border: string;
+  readonly shadow: string;
   readonly height: number;
   readonly width: number;
   readonly fontSize: string;
@@ -124,6 +126,7 @@ const look = async (tab: Page, selector: string): Promise<Look> =>
       bg: s.backgroundColor,
       color: s.color,
       border: s.borderTopColor,
+      shadow: s.boxShadow,
       height: r.height,
       width: r.width,
       fontSize: s.fontSize,
@@ -215,9 +218,6 @@ describe('Onboarding O2: the button system', () => {
         const aliases: Array<[string, string, keyof Look]> = [
           ['ghost', 'quiet', 'bg'],
           ['ghost', 'quiet', 'color'],
-          ['danger', 'destructive-quiet', 'bg'],
-          ['danger', 'destructive-quiet', 'color'],
-          ['danger', 'destructive-quiet', 'border'],
           ['outline', 'secondary', 'color'],
         ];
         for (const [old, next, key] of aliases) {
@@ -225,6 +225,24 @@ describe('Onboarding O2: the button system', () => {
           const b = await look(tab, cell(next, 'md', 'rest'));
           expect(a[key], `${old} = ${next} (${key})`).toBe(b[key]);
         }
+
+        // DANGER is NOT its new twin: until O9 it is drawn as on the base (226f2636af) — the bare .kt-btn (--surface fill, the
+        // control shadow) with a 1px --err outline and --err ink. It is compared with the base's values, not with destructive-quiet.
+        const danger = await look(tab, '[data-alias="danger"]');
+        const bare = await look(tab, cell('secondary', 'md', 'rest'));
+        expect(danger.border, 'danger keeps its --err outline').toBe(err);
+        expect(danger.color, 'danger keeps its --err ink').toBe(err);
+        expect(danger.bg, 'danger keeps the --surface fill').toBe(await token(tab, '--surface'));
+        expect(danger.shadow, 'danger keeps the control shadow').toBe(bare.shadow);
+        const dangerNext = await look(tab, cell('destructive-quiet', 'md', 'rest'));
+        expect(danger.border, 'danger is not destructive-quiet').not.toBe(dangerNext.border);
+
+        // A RAW button that is not a .kt-btn keeps the old fade (O9 removes it per call site); a .kt-btn stays flat.
+        const plain = await look(tab, '[data-plain="disabled"]');
+        expect(plain.opacity, 'a plain disabled button is faded to 55%').toBe('0.55');
+        expect(plain.cursor).toBe('not-allowed');
+        const flat = await look(tab, cell('secondary', 'md', 'disabled'));
+        expect(flat.opacity, 'a .kt-btn disabled stays flat').toBe('1');
 
         if (shotsDir !== '') {
           await mkdir(shotsDir, { recursive: true });
