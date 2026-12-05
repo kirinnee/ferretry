@@ -35,8 +35,9 @@ describe('mcp contract', () => {
     expect(route('POST /v1/ferrets/:ferretId/mcp/login')?.caller).toBe('person');
   });
 
-  test('the machine add routes: a preview reads fleet.use, the add is fleet.configure for a person, audited', () => {
-    expect(demand('POST /v1/mcp/servers/preview')).toBe('fleet.use');
+  test('the machine add routes: the preview (it probes the address) and the add are both fleet.configure for a person, the add audited', () => {
+    expect(demand('POST /v1/mcp/servers/preview')).toBe('fleet.configure');
+    expect(route('POST /v1/mcp/servers/preview')?.caller).toBe('person');
     expect(demand('POST /v1/mcp/servers')).toBe('fleet.configure');
     expect(route('POST /v1/mcp/servers')?.caller).toBe('person');
     expect(route('POST /v1/mcp/servers')?.audit as unknown).toEqual({

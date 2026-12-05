@@ -197,10 +197,12 @@ export default definePlugin({
         guard: { none: 'the added name, runtime and profile' },
       }),
       // ── adding a server for EVERY ferret: no ferret in the path; the item is machine-level (`everywhere: true`) ────
+      // The preview LOOKS OUTWARD (one unauthenticated probe of the typed address), so it has the add's own gate: a person's
+      // fleet.configure. A limited device or a ferret credential must not be able to aim this daemon at a host and port.
       route('POST /v1/mcp/servers/preview', {
         minimum: 'operator',
-        caller: 'any',
-        capability: cap('fleet', 'use'),
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
         noStore: true,
         audit: { skip: 'previews write nothing and are not logged (G179)' },
         guard: { none: 'whether it replaces a server, a ferret count and whether the address asks for a sign-in' },
