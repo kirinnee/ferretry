@@ -10,6 +10,7 @@ import {
   type GateBoard,
   type GateTask,
   GateItems,
+  PASS_CHUNK,
   type OpenTaskAskEntry,
   stageGateLanes,
 } from '../../../daemon/lib/board/index.ts';
@@ -164,6 +165,7 @@ const fixture = (
     readonly toldFails?: boolean;
     readonly carryFails?: boolean;
     readonly actFails?: (request: TaskActionRequest) => boolean;
+    readonly yieldToLoop?: () => Promise<void>;
   } = {},
 ) => {
   const store = new MemoryBoardStore(tasks);
@@ -217,6 +219,7 @@ const fixture = (
       },
     },
     homes: { of: async ferret => ferret },
+    ...(options.yieldToLoop === undefined ? {} : { yieldToLoop: options.yieldToLoop }),
     ...(options.noCarrier === true
       ? {}
       : {
@@ -550,6 +553,39 @@ describe('the boot backfill and the sweep', () => {
     should(first).equal(1);
     should(second).equal(0);
     should(w.obligations.raised).have.length(1);
+  });
+
+  it('should give the event loop a turn every PASS_CHUNK tasks while a pass puts nothing (bs-M: a settled-promise loop starves timers)', async () => {
+    const count = 120;
+    const tasks = Array.from({ length: count }, (_, i) => external({ id: `F${i + 1}`, laneId: 'tested' }));
+    let turns = 0;
+    const w = fixture(tasks, {
+      yieldToLoop: async () => {
+        turns += 1;
+      },
+    });
+    await w.gates.backfill();
+    turns = 0;
+
+    const raised = await w.gates.sweep();
+
+    should(raised).equal(0);
+    should(turns).be.aboveOrEqual(Math.ceil(count / PASS_CHUNK));
+  });
+
+  it('should give the event loop a turn after every ask a backfill raises', async () => {
+    const tasks = Array.from({ length: 7 }, (_, i) => external({ id: `F${i + 1}`, laneId: 'tested' }));
+    let turns = 0;
+    const w = fixture(tasks, {
+      yieldToLoop: async () => {
+        turns += 1;
+      },
+    });
+
+    const raised = await w.gates.backfill();
+
+    should(raised).equal(7);
+    should(turns).be.aboveOrEqual(7);
   });
 
   it('should say each raise of a pass is checked, so Asks is not scanned again per raise (917k reads at 8,400 tasks)', async () => {

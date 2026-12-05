@@ -13,6 +13,19 @@ import { boardTask, PROJECT } from './support.ts';
  */
 
 const TASKS = 3000;
+
+/**
+ * Runs a job on the test host's driven clock. A pass gives the event loop a turn between asks (`clock.sleep(0)`, bs-M), and
+ * a driven clock only moves when it is wound: it is wound here until the job settles.
+ */
+const driven = async (host: { readonly clock: { advance(by: number): Promise<void> } }, job: Promise<unknown>) => {
+  let settled = false;
+  const result = job.finally(() => {
+    settled = true;
+  });
+  while (!settled) await host.clock.advance(0);
+  return await result;
+};
 const FERRETS = 20;
 
 /**
@@ -86,7 +99,7 @@ describe('the board gate list through the real wiring (G1)', () => {
     should(tasks).have.length(TASKS);
 
     // Act: the gate reconcile, whose task list is `gateBoard.cards()`
-    await job.run(new AbortController().signal);
+    await driven(world.host, job.run(new AbortController().signal));
 
     // Assert: one sweep reads the open task asks once (not once per ferret's ledger), plus the reconcile's own single
     // read of every open task ask (`openAll`) and one of the answered ones. A raise the pass has already checked reads
@@ -127,7 +140,7 @@ describe('the board sweep reads the board afresh on every pass (G3)', () => {
         body: { action: 'move', to, reason: 'for the test' },
         headers: as('owner'),
       });
-    await job.run(new AbortController().signal);
+    await driven(world.host, job.run(new AbortController().signal));
     should(await target.open({})).have.length(0);
 
     // Act: the task moves to the gate while Asks refuses, then pass two runs with Asks back
@@ -137,7 +150,7 @@ describe('the board sweep reads the board afresh on every pass (G3)', () => {
     await world.host.settle();
     refusing = false;
     should(await target.open({})).have.length(0);
-    await job.run(new AbortController().signal);
+    await driven(world.host, job.run(new AbortController().signal));
 
     // Assert: pass two read the task where it is now, so its ask is raised (a task list kept from pass one would
     // judge it by Todo and raise nothing)

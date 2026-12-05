@@ -81,23 +81,33 @@ export class SqliteAgendaVersionStore implements AgendaVersionStore {
   }
 
   private open(sessionId: string, id: AgendaId): SqliteHandle {
-    const db = this.state.sqlite(AskVersionsFiles, this.name(sessionId, id));
+    const db = this.connect(sessionId, id);
     try {
-      if (tablesIn(db) > 0) return db;
-      db.transaction(() => {
-        if (tablesIn(db) > 0) return;
-        db.run('CREATE TABLE mutations (id TEXT PRIMARY KEY) WITHOUT ROWID');
-        db.run('CREATE TABLE versions (version INTEGER PRIMARY KEY, snapshot TEXT NOT NULL, summary TEXT NOT NULL)');
-        db.run('CREATE TABLE words (hash TEXT PRIMARY KEY, entry TEXT NOT NULL) WITHOUT ROWID');
-        db.run(
-          'CREATE TABLE version_words (version INTEGER NOT NULL, position INTEGER NOT NULL, hash TEXT NOT NULL, PRIMARY KEY (version, position)) WITHOUT ROWID',
-        );
-      });
+      this.ensureTables(db);
       return db;
     } catch (error) {
       db.close();
       throw error;
     }
+  }
+
+  /** Opens the archive file (a new one is created, switched to WAL and checked at format 1): no table is made here. */
+  private connect(sessionId: string, id: AgendaId): SqliteHandle {
+    return this.state.sqlite(AskVersionsFiles, this.name(sessionId, id));
+  }
+
+  /** The tables are built only in a file that holds none. */
+  private ensureTables(db: SqliteHandle): void {
+    if (tablesIn(db) > 0) return;
+    db.transaction(() => {
+      if (tablesIn(db) > 0) return;
+      db.run('CREATE TABLE mutations (id TEXT PRIMARY KEY) WITHOUT ROWID');
+      db.run('CREATE TABLE versions (version INTEGER PRIMARY KEY, snapshot TEXT NOT NULL, summary TEXT NOT NULL)');
+      db.run('CREATE TABLE words (hash TEXT PRIMARY KEY, entry TEXT NOT NULL) WITHOUT ROWID');
+      db.run(
+        'CREATE TABLE version_words (version INTEGER NOT NULL, position INTEGER NOT NULL, hash TEXT NOT NULL, PRIMARY KEY (version, position)) WITHOUT ROWID',
+      );
+    });
   }
 
   private save(db: SqliteHandle, snapshot: AgendaVersion, conversation?: readonly AgendaConversationEntry[]): void {
@@ -128,8 +138,13 @@ export class SqliteAgendaVersionStore implements AgendaVersionStore {
   async record(sessionId: string, drafts: readonly AgendaVersionDraft[]): Promise<void> {
     for (const [index, draft] of drafts.entries()) {
       if (index > 0) await this.yieldToLoop();
-      const db = this.open(sessionId, draft.entry.item.id);
+      // A NEW archive is three synchronous stretches (create the file, build its tables, insert and close: ~30 ms for the
+      // first of them alone), each given its own turn of the loop so none holds it past the budget (bs-M, F8190).
+      const db = this.connect(sessionId, draft.entry.item.id);
       try {
+        await this.yieldToLoop();
+        this.ensureTables(db);
+        await this.yieldToLoop();
         db.transaction(() => {
           if (
             draft.mutationId !== undefined &&

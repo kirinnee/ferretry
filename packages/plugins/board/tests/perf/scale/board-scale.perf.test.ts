@@ -84,6 +84,9 @@ const MACHINE_ID = 'fy_daemon_bench000000000000000000000000000000000000';
  *  - `idleStallMaxMs` 50: the worst stall in the timer window measured 234 ms at 8,400 tasks (166 ms at 10,000): the gate job's first
  *    tick (16 s of main CPU) and the watch. After bs-L (a task write reads only the ledgers that changed) the timer window still
  *    measured 158 ms at 8,400 and 223 ms at 10,000: the gate job's first tick (16.8 s of main CPU, the boot backfill) is what is left.
+ *    After bs-M (the backfill yields, and a new ask archive is made in three turns of the loop) the stalls over 40 ms in the first tick
+ *    fell from ~460 to 4-5 per run, but the timer window still measured 179 ms at 8,400 and 191 ms at 10,000: ONE major garbage
+ *    collection (heap 338 -> 201 MB, 172 ms in the stall probe) per first tick. A GC pause is not a slice of code the Board can split.
  */
 const GATES: {
   readonly idleMainBusyPctMax: number | undefined;
