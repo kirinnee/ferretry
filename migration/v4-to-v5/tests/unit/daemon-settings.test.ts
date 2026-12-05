@@ -199,11 +199,13 @@ test('harness paths and the agenda deadline are added to the files the Settings 
     binary: '~/bin/claude',
     searchPaths: ['~/.local/bin'],
     dangerousRmWaiver: false,
+    hostHistory: true,
   });
   expect(await read('harness-codex.yaml', CodexHarnessSchema)).toEqual({
     permissionMode: 'skip',
     binary: '/opt/codex/bin/codex',
     searchPaths: ['~/.local/bin'],
+    hostHistory: true,
   });
   // agenda wins key by key over attention, as v4 read it.
   expect(await read('agenda.yaml', AgendaConfigSchema)).toMatchObject({ agendaMode: false, deadlineWarnHours: 6 });

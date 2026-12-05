@@ -42,9 +42,9 @@ import { FAKE_CODE, MACHINE_A, MACHINE_B, pairLinkOf } from './fixtures/onboardi
 setDefaultTimeout(280_000);
 
 const scene = new URL('./fixtures/onboarding-e2e-scene.tsx', import.meta.url).pathname;
-/** What the gap under the title is measured into: beside the choices (a wide page) the body; on a phone the demo too, which is drawn between the heading and the body. */
+/** What the gap under the title is measured into: with the demo in the gutter (a frame of 1280px or more) the body; below that the demo too, which is drawn between the heading and the body. */
 const gapRoot = async (tab: Page): Promise<string> =>
-  (await tab.evaluate(() => (document.querySelector('.fy-spf__page') as HTMLElement).clientWidth)) >= 900
+  (await tab.evaluate(() => (document.querySelector('.fy-spf') as HTMLElement).clientWidth)) >= 1_280
     ? '.fy-spf__main'
     : '.fy-spf__demo:not(:empty), .fy-spf__main';
 
@@ -321,10 +321,10 @@ const shot = async (tab: Page, variant: Variant, name: string): Promise<void> =>
 };
 
 /**
- * C59 Q7 (O8-2): ONE desktop reading column per page type. The page's words are measured inside its gutters and compared with the
- * two tokens the step frame owns (`--fy-reading-w`, `--fy-reading-w-wide`): a single-column page (get-started, pairing, a setup
- * page with no preview) is the first, a page with a pinned preview beside it the second. Only a desktop is measured.
+ * C59 Q7 (O8-2), B221: ONE desktop reading column per page type. The page's words are measured inside its gutters: a page outside the
+ * step frame (get-started, pairing) is the step frame's `--fy-reading-w` token wide, a step page is its one 600px column. Only a desktop is measured.
  */
+const STEP_COLUMN = 600;
 const readingWidths: { key: string; kind: 'single' | 'wide'; w: number }[] = [];
 const assertReadingWidth = async (tab: Page, variant: Variant, key: string): Promise<void> => {
   if (variant.width < 1100) return;
@@ -338,9 +338,8 @@ const assertReadingWidth = async (tab: Page, variant: Variant, key: string): Pro
       Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
     return {
       content: column.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight),
-      wide: column.classList.contains('fy-spf__page') && style.display === 'grid',
+      wide: column.classList.contains('fy-spf__page'),
       single: token('--fy-reading-w'),
-      two: token('--fy-reading-w-wide'),
     };
   });
   expect(read, `${key}: a reading column`).not.toBeNull();
@@ -349,7 +348,7 @@ const assertReadingWidth = async (tab: Page, variant: Variant, key: string): Pro
   readingWidths.push({ key, kind, w: read.content });
   const gutter = 32;
   expect(read.content, `${key}: the ${kind} reading column is the step frame's token minus its gutters`).toBeCloseTo(
-    (read.wide ? read.two : read.single) - gutter,
+    read.wide ? STEP_COLUMN : read.single - gutter,
     0,
   );
 };

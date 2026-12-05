@@ -88,6 +88,8 @@ interface Rig {
   readonly nudges: { ferret: string; reason: string; message: string }[];
   readonly clock: { ms: number };
   readonly stored: (id?: string) => Task;
+  /** What the ferrets' transcripts and worker folder (`/w`) were asked: tail reads and `git` spawns. */
+  readonly asked: { tails: number; git: number };
 }
 
 interface RigOptions {
@@ -100,6 +102,8 @@ interface RigOptions {
     readonly { readonly id: string; readonly name: string; readonly path: string }[]
   >;
   readonly transcripts?: Readonly<Record<string, TranscriptTailResult>>;
+  /** Each ferret's transcript stamp, changed by the test; absent: the transcripts offer no stamp. */
+  readonly stamps?: Record<string, string>;
   readonly version?: string;
   readonly failingNudges?: boolean;
   readonly board?: (service: BoardService) => GitHubWatcherPorts['board'];
@@ -131,9 +135,10 @@ const rig = (options: RigOptions): Rig => {
   const clock = { ms: Date.parse(NOW) };
   const folders = options.folders ?? { '/p': { repo: REPO, branch: 'main' } };
   const board = options.board?.(service) ?? service;
+  const asked = { tails: 0, git: 0 };
   const copies = {
-    repositoryOf: async (path: string) => folders[path]?.repo ?? null,
-    branchOf: async (path: string) => folders[path]?.branch ?? null,
+    repositoryOf: async (path: string) => (path === '/w' && asked.git++, folders[path]?.repo ?? null),
+    branchOf: async (path: string) => (path === '/w' && asked.git++, folders[path]?.branch ?? null),
   };
   const projects = {
     projects: options.listProjects ?? (async () => options.projects ?? [{ id: PROJECT, name: 'Ferretry', path: '/p' }]),
@@ -152,7 +157,9 @@ const rig = (options: RigOptions): Rig => {
     },
     projects,
     transcripts: {
+      ...(options.stamps === undefined ? {} : { stamp: async (ferret: string) => options.stamps?.[ferret] }),
       tail: async ferret => {
+        asked.tails++;
         if (ferret === 'broken') throw new Error('unreadable');
         return options.transcripts?.[ferret] ?? { kind: 'unresolved' };
       },
@@ -183,6 +190,7 @@ const rig = (options: RigOptions): Rig => {
     warnings,
     nudges,
     clock,
+    asked,
     stored: (id = 'F1') => store.cards.get(id) as Task,
   };
 };
@@ -415,6 +423,78 @@ describe('GitHubWatcher: auto-link', () => {
       transcripts: { gone: { kind: 'unreadable' } },
     });
     should((await subject.watcher.tick()).written).be.empty();
+  });
+});
+
+describe('GitHubWatcher: a transcript is read only when it moved', () => {
+  const rigWith = (
+    stamps: Record<string, string>,
+    cards: readonly Task[] = [withLinks([], { assignee: 'worker' })],
+    said = events(['gh pr create --fill', prUrl(970)]),
+  ) =>
+    rig({
+      cards,
+      cwds: { worker: '/w' },
+      folders: { '/p': { repo: REPO, branch: 'main' }, '/w': { repo: REPO, branch: 'feat/w' } },
+      transcripts: { worker: said },
+      stamps,
+    });
+
+  it('should read the tail and spawn git once while the stamp stands, and again when it moves', async () => {
+    const stamps = { worker: 'a:1:1' };
+    const subject = rigWith(
+      stamps,
+      [withLinks([], { assignee: 'worker' }), withLinks([], { id: 'F2', assignee: 'idle' })],
+      events(['ls', 'a b']),
+    );
+    await subject.watcher.tick();
+    should(subject.asked).deepEqual({ tails: 2, git: 2 });
+    for (let tick = 0; tick < 3; tick++) await subject.watcher.tick();
+    should(subject.asked).deepEqual({ tails: 2, git: 2 });
+    stamps.worker = 'a:2:2';
+    await subject.watcher.tick();
+    should(subject.asked).deepEqual({ tails: 3, git: 4 });
+  });
+
+  it('should still link from what it remembered while the transcript stands still', async () => {
+    const subject = rigWith({ worker: 'a:1:1' });
+    await subject.watcher.tick();
+    subject.store.cards.delete('F1');
+    subject.store.cards.set('F1', withLinks([], { assignee: 'worker' }));
+    await subject.watcher.tick();
+    should(subject.stored().links.prs.map(pr => pr.number)).deepEqual([970]);
+    should(subject.asked.tails).equal(1);
+  });
+
+  it('should not look at a ferret for a task that already has its PR', async () => {
+    const subject = rigWith({ worker: 'a:1:1' }, [withLinks([link(970)], { assignee: 'worker' })]);
+    await subject.watcher.tick();
+    should(subject.asked).deepEqual({ tails: 0, git: 0 });
+  });
+
+  it('should read nothing on a tick after the first when 1,000 open tasks stand still', async () => {
+    const ids = Array.from({ length: 1000 }, (_, index) => `w${String(index)}`);
+    const subject = rig({
+      cards: ids.map((id, index) => withLinks([], { id: `T${String(index)}`, assignee: id })),
+      cwds: Object.fromEntries(ids.map(id => [id, '/w'])),
+      folders: { '/p': { repo: REPO, branch: 'main' }, '/w': { repo: REPO, branch: 'feat/w' } },
+      stamps: Object.fromEntries(ids.map(id => [id, '1'])),
+    });
+    await subject.watcher.tick();
+    should(subject.asked).deepEqual({ tails: 1000, git: 2000 });
+    await subject.watcher.tick();
+    should(subject.asked).deepEqual({ tails: 1000, git: 2000 });
+  });
+
+  it('should read every tick when the transcript offers no stamp', async () => {
+    const subject = rig({
+      cards: [withLinks([], { assignee: 'worker' })],
+      cwds: { worker: '/w' },
+      folders: { '/p': { repo: REPO, branch: 'main' }, '/w': { repo: REPO, branch: 'feat/w' } },
+    });
+    await subject.watcher.tick();
+    await subject.watcher.tick();
+    should(subject.asked).deepEqual({ tails: 2, git: 4 });
   });
 });
 

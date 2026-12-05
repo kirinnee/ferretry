@@ -211,6 +211,8 @@ export default implementDaemon(manifest, {
         },
       },
       subscribers: {
+        // Any ask raised, closed or changed: the tasks' asks are read once more, then kept until the next one.
+        'asks.changed': () => world.asksChanged(),
         'asks.answered': async wake => {
           // A task answer was applied by the source's own `apply` before Asks recorded it; now that it is recorded (and
           // Asks' turn is over), the task's asks follow the task.

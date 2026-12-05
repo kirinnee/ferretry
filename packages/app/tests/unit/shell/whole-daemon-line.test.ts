@@ -23,7 +23,7 @@ afterEach(() => {
 
 async function opened(plugins: (request: { path: string }) => ReturnType<typeof json> | Promise<never>) {
   const transport = new FakeTransport(request =>
-    request.path === '/v1/plugins' ? plugins(request) : json({ protocol: 1, version: '5.0.0' }),
+    request.path === '/v1/plugins' ? plugins(request) : json({ protocol: 1, version: '5.0.0', build: 0 }),
   );
   const daemons = new DaemonList({ storage: memoryStore(), now: () => 1 });
   openedLists.push(daemons);

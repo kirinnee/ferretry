@@ -1,6 +1,6 @@
 # v4 → v5 home converter (one-time tool)
 
-Carries a stopped Ferretry **4.291.x** home into a **new** Ferretry 5 home with all data and every ferret kept. It is
+Carries a stopped Ferretry **4.291.x** (10 or later) or **4.296.x** home into a **new** Ferretry 5 home with all data and every ferret kept. It is
 run by the agent following [`docs/migration/v4-to-v5-prompt.md`](../../docs/migration/v4-to-v5-prompt.md), once per
 machine. What it reads is [`docs/migration/v4-formats.md`](../../docs/migration/v4-formats.md).
 
@@ -32,12 +32,12 @@ daemon holding `daemon.lock`, gets EACCES on another user's file descriptors and
 holds daemon.lock"). The converter's options are `--from`, `--to`, `--report`, `--dry-run` and `--cutover-lease`; a sandbox on a
 fake home may call it directly.
 
-| Exit | Meaning                                                                                              |
-| ---- | ---------------------------------------------------------------------------------------------------- |
-| 0    | complete: every step converted and `home.json` written last                                          |
-| 3    | ran, but a step is pending or failed: no `home.json`, so v5 refuses the folder (by design)           |
-| 2    | refused before writing: not a stopped 4.291.x home, v4 daemon still holds its lock, target not empty |
-| 64   | usage                                                                                                |
+| Exit | Meaning                                                                                                        |
+| ---- | -------------------------------------------------------------------------------------------------------------- |
+| 0    | complete: every step converted and `home.json` written last                                                    |
+| 3    | ran, but a step is pending or failed: no `home.json`, so v5 refuses the folder (by design)                     |
+| 2    | refused before writing: not a stopped 4.291.x / 4.296.x home, v4 daemon still holds its lock, target not empty |
+| 64   | usage                                                                                                          |
 
 The report (`<to>.conversion-report.json`, beside the new home, never inside it) holds counts, ids and names only.
 
@@ -82,7 +82,7 @@ Its tests (`tests/unit/migrate-sh-*.test.ts`, one file per process) run it in te
 
 The preflight, sealed mover, report and ordered step table (`src/steps/index.ts`) exist. Vault, identity, ferrets,
 terminals, harness-homes, conversation, board, asks/agenda, projects, lessons, usage, warden, catalogs and shares, skill folders, MCP, logins, website accounts, Gate, Access, settings, daemon settings and Packs have real conversions: every step converts, so a complete v4 home converts with exit 0 and gets its `home.json`.
-Fixture homes built from the real 4.291.5 release are in
+Fixture homes built from the real 4.296.1 release are in
 `fixtures/` (CI-only on shared boxes).
 
 Ferret records keep ids, parent edges, spawn provenance, transfer edges, project ids, names, runtime, work folder,

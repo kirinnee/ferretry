@@ -71,6 +71,8 @@ export function registerReader(needs: ReaderNeeds) {
     images,
     /** The raw parsed tail of a ferret's transcript (unmasked, for the question watch's projection only). */
     tail: async (ferret: string, limit: number) => await files.tail(ferret, limit),
+    /** One stat of a ferret's proved transcript as an opaque stamp (no read), for a poller that reads only on change. */
+    stamp: async (ferret: string) => await files.stamp(ferret),
     /** Closes the transcript handle held for one ferret that stopped or was removed. */
     release: (ferret: string) => files.release(ferret),
     /** Closes every harness transcript handle the reader holds. */

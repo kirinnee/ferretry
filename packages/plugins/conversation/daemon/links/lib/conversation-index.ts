@@ -315,7 +315,7 @@ function lastRecordEnd(bytes: Uint8Array): number {
  * parses was fully written; the newline that follows is a blank line). Counting such a record and then starting the next read
  * before it would read it again and count it twice. A half-written record stays out until the rest of it arrives.
  */
-function completeRecordsEnd(bytes: Uint8Array): number {
+export function completeRecordsEnd(bytes: Uint8Array): number {
   const terminated = lastRecordEnd(bytes);
   const rest = decode(bytes.subarray(terminated)).trim();
   if (!rest.startsWith('{')) return terminated;
@@ -522,14 +522,10 @@ export class ConversationIndex {
 
   // ─── refresh ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** The scoped update in flight (the title sweep's): a listing never joins it, it is not a listing's update. */
-  #scoped: Promise<void> | undefined;
-
-  /** Starts an update unless one is running; resolves when it ends (never rejects). It waits for a scoped update in flight, never joins it. */
+  /** Starts an update unless one is running; resolves when it ends (never rejects). */
   refresh(): Promise<void> {
     if (this.#running !== undefined) return this.#running;
-    const run = (this.#scoped ?? Promise.resolve())
-      .then(async () => await this.#refreshNow())
+    const run = this.#refreshNow()
       .catch((error: unknown) => {
         this.needs.warn?.(
           `The conversation index could not be updated: ${error instanceof Error ? error.message : String(error)}`,
@@ -540,29 +536,6 @@ export class ConversationIndex {
         this.#lastDoneMs = this.needs.nowMs();
       });
     this.#running = run;
-    return run;
-  }
-
-  /**
-   * Looks again at ONLY the given conversations (`"<harness>:<conversation id>"`), for the title sweep: only the trees of those
-   * harnesses are listed, only the files named after those conversations are read, nothing else is added, dropped or judged,
-   * and the index is not marked fresh or built (a listing still does its own full update). It never joins or reuses an update
-   * in flight (a full listing's included): it waits for it to end, then does its own scoped look, so its answer is about the
-   * conversations it was asked about and nothing else. Never rejects.
-   */
-  refreshConversations(only: ReadonlySet<string>): Promise<void> {
-    const after = Promise.all([this.#running, this.#scoped]);
-    const run: Promise<void> = after
-      .then(async () => await this.#refreshNow(only))
-      .catch((error: unknown) => {
-        this.needs.warn?.(
-          `The conversation index could not be updated: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      })
-      .finally(() => {
-        if (this.#scoped === run) this.#scoped = undefined;
-      });
-    this.#scoped = run;
     return run;
   }
 
@@ -583,24 +556,18 @@ export class ConversationIndex {
     return { indexing: this.#running !== undefined };
   }
 
-  /** @param only when given, a SCOPED update (see {@link refreshConversations}); absent, the whole index. */
-  async #refreshNow(only?: ReadonlySet<string>): Promise<void> {
+  async #refreshNow(): Promise<void> {
     const db = this.#open();
-    const everySource = await this.needs.sources();
-    const wanted = only === undefined ? undefined : new Set([...only].map(key => key.slice(0, key.indexOf(':'))));
-    const sources = wanted === undefined ? everySource : everySource.filter(source => wanted.has(source.harness));
-    this.#sources = new Map([
-      ...(only === undefined ? [] : this.#sources),
-      ...sources.map(source => [sourceKeyOf(source), source] as const),
-    ]);
+    const sources = await this.needs.sources();
+    this.#sources = new Map(sources.map(source => [sourceKeyOf(source), source] as const));
     const present = new Set(this.#sources.keys());
     const harnesses = new Set(sources.map(source => source.harness));
 
     // A source that is no longer there (a ferret deleted, a home that became a link) takes its rows with it. Only a harness
     // that answered at all is judged: one that is off hides its history, it does not empty it.
-    for (const stale of only !== undefined
-      ? []
-      : db.query<{ harness: string; kind: string; label: string }>('SELECT DISTINCT harness, kind, label FROM conv')) {
+    for (const stale of db.query<{ harness: string; kind: string; label: string }>(
+      'SELECT DISTINCT harness, kind, label FROM conv',
+    )) {
       if (harnesses.has(stale.harness) && !present.has(sourceKeyOf(stale))) {
         this.#markChanged();
         db.run('DELETE FROM conv WHERE harness = ? AND kind = ? AND label = ?', [
@@ -613,7 +580,7 @@ export class ConversationIndex {
 
     // Codex's thread names first, so a row described below already carries its name — and so the row a delta is folded into
     // (`Work.old`, read next) already holds today's name instead of reverting it.
-    for (const source of sources) await this.#codexNames(source, only);
+    for (const source of sources) await this.#codexNames(source);
 
     const work: Work[] = [];
     // Every tree is walked at once: the walk waits on the disk, and each tree is a different part of it.
@@ -628,8 +595,6 @@ export class ConversationIndex {
       const seen = new Set<string>();
       for (const found of listed) {
         seen.add(found.path);
-        // A scoped update reads only the files of the conversations it was asked about.
-        if (only !== undefined && !only.has(`${source.harness}:${found.nameId}`)) continue;
         const old = existing.get(found.path);
         if (old !== undefined && old.size === found.size && old.mtime_ms === found.mtimeMs) continue;
         work.push({
@@ -647,7 +612,7 @@ export class ConversationIndex {
         });
       }
       for (const [path] of existing)
-        if (only === undefined && !seen.has(path)) {
+        if (!seen.has(path)) {
           this.#markChanged();
           db.run('DELETE FROM conv WHERE harness = ? AND kind = ? AND label = ? AND path = ?', [
             source.harness,
@@ -660,9 +625,9 @@ export class ConversationIndex {
     // Newest first, so a listing during a cold build shows the conversations people are most likely to want.
     work.sort((a, b) => b.found.mtimeMs - a.found.mtimeMs);
     await this.#run(work);
-    await this.#applyFerretNames(only);
+    await this.#applyFerretNames();
     this.#settleWinners();
-    if (only === undefined) db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('built', '1')");
+    db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('built', '1')");
     await this.#fillSearch();
   }
 
@@ -1107,24 +1072,13 @@ export class ConversationIndex {
   }
 
   /** Codex's own name for each thread (its `session_index.jsonl`), which wins over the one a rollout recorded. */
-  async #codexNames(source: IndexSource, only?: ReadonlySet<string>): Promise<void> {
+  async #codexNames(source: IndexSource): Promise<void> {
     if (!byHarnessFamily(source.parser, { claude: () => false, codex: () => true, unknown: () => false })) return;
     const db = this.#open();
     const key = sourceKeyOf(source);
     const stat = await source.files.stat(CODEX_INDEX);
     const stamp = stat === undefined ? 'none' : `${stat.size}:${stat.modifiedMs}`;
     const marker = `names:${key}`;
-    // A scoped update touches only the threads it was asked about: the names of every other thread are neither read into the
-    // index, nor cleared from it, and the file is not marked as read (a full update still has to).
-    const scoped =
-      only === undefined
-        ? undefined
-        : new Set(
-            [...only]
-              .filter(item => item.startsWith(`${source.harness}:`))
-              .map(item => item.slice(source.harness.length + 1)),
-          );
-    const inScope = (id: string): boolean => scoped === undefined || scoped.has(id);
     if (db.query<{ v: string }>('SELECT v FROM meta WHERE k = ?', [marker])[0]?.v === stamp) return;
     let names: ReadonlyMap<string, string> = new Map();
     if (stat !== undefined) {
@@ -1140,7 +1094,6 @@ export class ConversationIndex {
       names = new Map(
         await this.#scrub(scrub =>
           [...named].flatMap(([id, name]) => {
-            if (!inScope(id)) return [];
             // A Codex manual name and its automatic title are the same record, so neither is known to be the owner's:
             // the credential cue applies (`transcriptNames` reads them as `generated` too).
             const title = cleanTitle(name, scrub, 'generated');
@@ -1152,18 +1105,16 @@ export class ConversationIndex {
     const before = new Map(
       db
         .query<{ id: string; name: string }>('SELECT id, name FROM index_names WHERE source = ?', [key])
-        .filter(row => inScope(row.id))
         .map(row => [row.id, row.name]),
     );
     const changed = new Set<string>();
     for (const [id, name] of names) if (before.get(id) !== name) changed.add(id);
     for (const id of before.keys()) if (!names.has(id)) changed.add(id);
     db.transaction(() => {
-      if (scoped === undefined) db.run('DELETE FROM index_names WHERE source = ?', [key]);
-      else for (const id of scoped) db.run('DELETE FROM index_names WHERE source = ? AND id = ?', [key, id]);
+      db.run('DELETE FROM index_names WHERE source = ?', [key]);
       for (const [id, name] of names)
         db.run('INSERT INTO index_names (source, id, name) VALUES (?, ?, ?)', [key, id, name]);
-      if (scoped === undefined) db.run('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)', [marker, stamp]);
+      db.run('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)', [marker, stamp]);
     });
     const rows: RowInput[] = [];
     for (const id of changed) {
@@ -1188,23 +1139,20 @@ export class ConversationIndex {
    * scrubbed here too (it may have been typed with a secret in it). A ferret whose title is not the owner's is then OFFERED the
    * conversation's own title, once per change (`adoptTitle`), so the drawer, the header and this list say the same words.
    *
-   * A SCOPED update (`only`) looks at its own conversations alone: a conversation outside it is neither read from the snapshot,
-   * cleared of its ferret, nor offered a title, whatever the snapshot says about it. A FULL update treats the snapshot (Ferrets'
-   * registry, read in one go) as the truth: a conversation whose ferret is not in it has lost its ferret, and only then does its
+   * The update treats the snapshot (Ferrets' registry, read in one go) as the truth: a conversation whose ferret is not in it has lost its ferret, and only then does its
    * row drop the ferret's name and title (an owner's title included: it belonged to a ferret that is no longer there). A snapshot
    * that could not be read changes nothing. That clearing runs ONLY from a snapshot known to be complete
    * ({@link ConversationIndexNeeds.rosterComplete}: Ferrets has loaded its records AND read every one): an empty registry that is
    * merely still loading, a load that failed, or one record left unread would otherwise look like "no such ferret" and clear a
    * name or an owner title that a ferret still owns. An incomplete snapshot still updates the ferrets it does list and still
-   * offers titles; it just clears nothing. A scoped update selects only its own rows in SQL.
+   * offers titles; it just clears nothing.
    */
-  async #applyFerretNames(only?: ReadonlySet<string>): Promise<void> {
+  async #applyFerretNames(): Promise<void> {
     const db = this.#open();
     const complete = await (this.needs.rosterComplete?.() ?? Promise.resolve(true)).catch(() => false);
     const all = await this.needs.ferretNames().catch((): FerretConversationNames | undefined => undefined);
     if (all === undefined) return;
-    const names: FerretConversationNames =
-      only === undefined ? all : new Map([...all].filter(([key]) => only.has(key)));
+    const names = all;
     const titles = await this.#scrub(
       scrub =>
         new Map(
@@ -1256,19 +1204,8 @@ export class ConversationIndex {
         if (!ownerTitled && own !== null && own !== title && !offers.has(ferret.ferret)) offers.set(ferret.ferret, own);
       }
     }
-    // A scoped update selects only its own rows in SQL, so a conversation outside it is never read at all. An incomplete snapshot
-    // clears nothing, so it selects nothing either.
-    const linked = !complete
-      ? []
-      : only === undefined
-        ? db.query<Row>('SELECT * FROM conv WHERE ferret_id IS NOT NULL')
-        : [...only].flatMap(key => {
-            const split = key.indexOf(':');
-            return db.query<Row>('SELECT * FROM conv WHERE ferret_id IS NOT NULL AND harness = ? AND id = ?', [
-              key.slice(0, split),
-              key.slice(split + 1),
-            ]);
-          });
+    // An incomplete snapshot clears nothing, so it selects nothing.
+    const linked = complete ? db.query<Row>('SELECT * FROM conv WHERE ferret_id IS NOT NULL') : [];
     for (const row of linked)
       if (!wanted.has(`${row.harness}\u0000${row.kind}\u0000${row.label}\u0000${row.path}`))
         rows.push({

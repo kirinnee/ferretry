@@ -91,11 +91,35 @@ What moved and what did not (M unless said):
 - Scenario 4: the first listing after 100 appends showed 0/100 hot again (the stale answer inside the 250 ms cap): W1-2's `indexedAt`/kick.
 - Not gzipped: both routes are `guard: 'secrets'`, which the kernel never compresses (`core/kernel/host/compression.ts`); a page of at most 200 rows stays inside the 256 KiB budget.
 
+## W1-1 (title sweep reads only the running ferrets' own transcripts): BEFORE → AFTER, 66,000 files
+
+Same bench, same box (shared, load average ~13), `nice -n 10`, one process, 60 s windows, run 2026-12-05. **BEFORE** = `origin/rebuild/5.0-after`
+@ `e7cdc7d2bf` with this PR's bench file (the bench's fake Ferrets now also hands each running ferret's transcript out as a proved byte handle
+(`Harness.transcriptBytes`), as the real one does, so the question watch reads them too; this is why BEFORE below is not the 12.3 % above). **AFTER** =
+this PR. Every cell is **(M)**.
+
+| Scenario                                                    | main busy % BEFORE → AFTER | stall p99 / max ms BEFORE → AFTER | kernel fs calls BEFORE → AFTER (per tick or listing, C) | history calls BEFORE → AFTER (per tick or listing, C) |
+| ----------------------------------------------------------- | -------------------------- | --------------------------------- | ------------------------------------------------------- | ----------------------------------------------------- |
+| 2 idle 60 s, 5 untitled running ferrets (title sweep)       | **13.6 → 2.0**             | 1.7 / 112 → 1.1 / 8.5             | 1,109,706 (92,476) → **53,010** (4,418)                 | 8,106 (676) → **930** (78)                            |
+| 3 a listing every 5 s for 60 s                              | 21.4 → 10.4                | 5.7 / 132 → 1.6 / 139             | 1,746,702 (145,559) → 690,006 (57,501)                  | 13,020 (1,085) → 5,844 (487)                          |
+| 4 100 hot appends + 1 old append, then listings every 5.5 s | 25 → 11.6                  | 5.9 / 166 → 4.8 / 171             | 788,672 (197,168) → 242,501 (60,625)                    | 5,989 (1,497) → 2,185 (546)                           |
+| 5 one append to the 1 GiB transcript, then listings         | 22.7 → 11.4                | 7.2 / 147 → 2.1 / 148             | 292,931 (146,466) → 116,815 (58,408)                    | 2,202 (1,101) → 1,006 (503)                           |
+
+- **Folder listings (`entries`) in the idle window: 7,236 → 0.** The title sweep no longer lists any folder; a tick opens each watched ferret's own
+  transcript (one `stat`) and reads only the bytes appended since its cursor (none, when nothing was written).
+- **Idle main thread: 13.6 % → 2.0 %** at 66k (12.3 % → 2.0 % against the older BEFORE above). The 2.0 % that is left is **not the sweep**: the
+  same 20 s window with the sweep's own opens counted showed 20 of 70 transcript opens were the follower's; the rest are the question watch's tail
+  polls of the five working ferrets (`reader/index.ts` `tail`, ~90 fenced kernel calls per stat). That is another unit's. The plan's idle target
+  (≤ 1 %) is therefore **not met by this PR alone**; the gate switched on is `idleFolderListingsMax: 0` (deterministic) and `idleMainBusyPctMax: 3`
+  (keeps the sweep from coming back; the target stays 1 %).
+- Scenarios 3–5 improve only because the title sweep no longer runs beside the listing (the listing itself is untouched: W1-2).
+- Scenario 6 (parse cost) and scenario 1 (cold build) are unchanged by this PR, as expected (cold build 89 % main, 40 s; 8.5 ms per 512 KiB file).
+
 ## 6,600 files (the CI perf tier size)
 
-Default settings (20 s windows, 200-file parse subset). Recorded as BEFORE only: **no ratio gate is on yet**. The three gates are `GATES` in
-the test (idle main busy ≤ 1%, listing stall p99 ≤ 50 ms, bystander-route p99 ≤ 50 ms during the cold build, from the plan §6); each is `undefined`
-(off) until a fix names its budget there.
+Default settings (20 s windows, 200-file parse subset). Recorded as BEFORE (PR 0). The gates are `GATES` in the test (idle main busy,
+listing stall p99 ≤ 50 ms, bystander-route p99 ≤ 50 ms during the cold build, from the plan §6); each is `undefined` (off) until a fix names its
+budget there. W1-1 switched on the two idle ones (no folder listed on an idle tick; idle main busy ≤ 3 %, see the W1-1 section).
 
 | #   | Scenario                                                      | secs | main busy % | stall p50 / p99 / max ms | bystander route p50 / p99 ms (n) | `GET /v1/links/conversations` p50 / p99 ms (n) | process CPU % | RSS start / peak / end MB | file calls: kernel fs / history (per refresh, C) |
 | --- | ------------------------------------------------------------- | ---- | ----------- | ------------------------ | -------------------------------- | ---------------------------------------------- | ------------- | ------------------------- | ------------------------------------------------ |

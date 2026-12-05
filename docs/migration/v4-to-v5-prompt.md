@@ -13,7 +13,7 @@ reads is listed in [v4-formats.md](v4-formats.md).
 
 ---
 
-You are moving this machine's Ferretry from **v4 (4.291.10 or later)** to **a released v5**, keeping all data and every
+You are moving this machine's Ferretry from **v4 (4.291.10 or later, or 4.296.x)** to **a released v5**, keeping all data and every
 ferret. Every mechanical step is one tested script, `migrate.sh <phase>`. Your job is to ask the owner the questions
 below, run the phases in order, **read each phase's output**, and show it to the owner. **A phase that exits non-zero is
 a stop: tell the owner what it printed, and never improvise around it.** The exit codes mean: `1` refused or failed,
@@ -108,7 +108,7 @@ the v4 daemon (or to whatever it finds), not to v5. Call the v5 `fy` by its full
 run the check again.
 
 `rollback` needs no `fy` check: it runs no `fy` itself and chooses v4 or v5 from the notes. After a rollback, `fy --version`
-must print 4.291.x (v4 is back), and any `fy` after that is the v4 one.
+must print 4.291.x or 4.296.x (v4 is back), and any `fy` after that is the v4 one.
 
 The cutover lock stays held between `backup` and `convert`. The lock-owning process stages beside the original home
 (even if the notes are on another filesystem) and atomically exchanges it with a regular file saying where the backup is,
@@ -314,7 +314,7 @@ touch is never touched. If it exits non-zero, read what it printed and tell the 
 a daemon is running, and it decides what a live `fyd` is from the notes, not from the `fy` now on the PATH: if that
 `fyd` is the v5 one and no v5 `fy` is left to stop it, it refuses and moves nothing. For an install kind `manual` it
 restores the homes, then stops and asks the owner to put the v4 programs back by hand; **run `rollback` again after
-that** and it checks that `fy` and `fyd` print 4.291.x and finishes (starts v4, puts back the ferrets v5 relaunched or resumed).
+that** and it checks that `fy` and `fyd` print 4.291.x or 4.296.x and finishes (starts v4, puts back the ferrets v5 relaunched or resumed).
 
 ## Afterwards
 

@@ -604,9 +604,23 @@ describe('Settings forms: one save model, said out loud', () => {
         await page.locator('[data-setup-note="browser-proxy-save-refusal"]').innerText(),
         'the page says it was not saved',
       ).toContain('Not saved');
+      // A failed try leaves nothing behind (E-265): the secret it filed is taken back, so the store holds what it held before.
+      await page.waitForFunction(
+        () => localStorage.getItem('fyFake.secrets') === '["PROXY_USER","PROXY_PASSWORD"]',
+        null,
+        {
+          timeout: 5_000,
+        },
+      );
+      expect(
+        await writes(page, 'DELETE /v1/secrets/PROXY_PASSWORD_2'),
+        'the secret the failed try filed is removed',
+      ).toBe(1);
       await shot(page, '1280-proxy-failed');
 
+      // The typed password went with it, so the person types it again; the try that works files it under the free name again.
       await page.evaluate(() => localStorage.setItem('fyFake.proxyTest', 'ok'));
+      await page.locator('[data-browser-proxy-credential-value="password"]').fill('a-brand-new-password');
       await submit.click();
       await page.waitForFunction(
         () => document.querySelector('[data-browser-proxy-current]')?.textContent?.includes('new-proxy') === true,

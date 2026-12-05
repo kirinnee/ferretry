@@ -1,5 +1,5 @@
 import { PromptAskRefSchema } from '../../contract/index.ts';
-import { PromptAsks } from '../prompts/adapters/prompt-asks.ts';
+import { PromptAsks, type PromptRoster } from '../prompts/adapters/prompt-asks.ts';
 import { StatePromptRecords } from '../prompts/adapters/state-prompt-records.ts';
 import type { PromptRead } from '../prompts/lib/prompt-wait.ts';
 import { parseSessionId } from '../seams/ferret-id.ts';
@@ -27,10 +27,21 @@ export default {
       changed: ferret => promptAsks.changed(ferret),
       // A pane is read only for a ferret Ferrets reported changed, one owed a card, or once after boot: never every tick.
       sweep: async () => {
-        await ferrets.list().then(
+        // The live ferrets, plus the stopped ones that still owe a task (so a stop still closes it); never every ended one.
+        const sweepRoster = async (): Promise<readonly PromptRoster[]> => {
+          const live = (await ferrets.list({ live: true })).map(ferret => ({ id: ferret.id, state: ferret.state }));
+          const known = new Set<string>(live.map(ferret => ferret.id));
+          const owed = (await promptAsks.owed()).filter(id => !known.has(id));
+          const ended = await Promise.all(owed.map(async id => await ferrets.get(parseSessionId(id))));
+          return [
+            ...live,
+            ...ended.flatMap(ferret => (ferret === undefined ? [] : [{ id: ferret.id, state: ferret.state }])),
+          ];
+        };
+        await sweepRoster().then(
           async roster => {
             promptRosterFailing = false;
-            await promptAsks.sweep(roster.map(ferret => ({ id: ferret.id, state: ferret.state })));
+            await promptAsks.sweep(roster);
           },
           error => {
             if (!promptRosterFailing)

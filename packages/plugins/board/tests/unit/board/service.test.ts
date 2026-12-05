@@ -1828,7 +1828,7 @@ describe('reading the board', () => {
     should(around.map(each => each.id).sort()).eql(['F1', 'F2']);
   });
 
-  it('should hand the sweep every card, closed and dropped included, with every lane set, in one roster read', async () => {
+  it('should hand the sweep the open cards only, with every lane set, in one roster read', async () => {
     // Arrange
     const sessions = new FakeSessions();
     const activity = new LivenessActivityDeriver({ sessions, clock: { now: () => NOW } });
@@ -1838,11 +1838,64 @@ describe('reading the board', () => {
     const unidentified = await serviceWith(board(), { machineId: () => undefined }).service.sweepBoard();
 
     // Assert
-    should(swept.views.map(view => view.id)).eql(['F1', 'F2', 'F3', 'F4', 'F5']);
+    should(swept.views.map(view => view.id)).eql(['F1', 'F3', 'F4']);
     should([...swept.laneSets.keys()].sort()).eql([PROJECT, OTHER_PROJECT].sort());
     should(swept.views[0]).match({ activity: 'idle', lastTouchedAt: NOW, touchedBy: 'lead' });
     should(sessions.reads).equal(1);
-    should(unidentified.views).have.length(5);
+    should(unidentified.views).have.length(3);
+  });
+
+  it('should derive a closed card for the sweep only when one ferret is asked for or an open card waits on it', async () => {
+    // Arrange
+    const tasks = [
+      boardTask({ id: 'F1', laneId: 'implement', dependsOn: [{ task: { id: 'F2' }, until: 'shipped' }] }),
+      boardTask({ id: 'F2', laneId: 'closed' }),
+      boardTask({ id: 'F3', laneId: 'closed', owner: 'stranger' }),
+    ];
+
+    // Act
+    const open = await serviceWith(tasks).service.sweepBoard();
+    const strangers = await serviceWith(tasks).service.sweepBoard(undefined, { ferret: 'stranger' });
+
+    // Assert
+    should(open.views.map(view => view.id)).eql(['F1', 'F2']);
+    should(strangers.views.map(view => view.id)).eql(['F3']);
+  });
+
+  /**
+   * The board-scale finding (8,400 tasks, 1,000 open): every 60 s sweep derived a view, read the asks and walked the
+   * activity of ALL of them. At 8,400 / 1,000 open the base spent ~8.4x the work of this one on the same sweep.
+   */
+  it('should read the asks and the activity of the open cards, not of every card the machine ever had', async () => {
+    // Arrange
+    const closed = Array.from({ length: 3000 }, (_, each) =>
+      boardTask({ id: `F${String(each + 100)}`, laneId: 'closed' }),
+    );
+    const open = Array.from({ length: 20 }, (_, each) =>
+      boardTask({ id: `F${String(each + 1)}`, laneId: 'implement' }),
+    );
+    const asked: number[] = [];
+    const asks = {
+      asksFor: async (cards: readonly Task[]) => {
+        asked.push(cards.length);
+        return new Map();
+      },
+    };
+    const derived: number[] = [];
+    const activity = {
+      derive: async (inputs: Parameters<LivenessActivityDeriver['derive']>[0]) => {
+        derived.push(inputs.cards.length);
+        return new Map();
+      },
+    };
+
+    // Act
+    const swept = await serviceWith([...closed, ...open], { asks, activity }).service.sweepBoard();
+
+    // Assert
+    should(swept.views).have.length(20);
+    should(asked).eql([20]);
+    should(derived).eql([20]);
   });
 
   describe('the orphaned cards, one snapshot', () => {

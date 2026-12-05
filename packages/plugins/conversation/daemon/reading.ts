@@ -10,6 +10,7 @@ import { buildLinks, keepInSyncFrom } from './links/index.ts';
 import type { FerretConversationNames, IndexSource } from './links/index.ts';
 import { ferretConversationNames, startTitleSweep, titleOffer, titleWatch } from './links/lib/ferret-names.ts';
 import { indexSourcesOf } from './links/lib/history-groups.ts';
+import { readFromHandle } from './links/lib/title-follower.ts';
 import type { LinkKeeper } from './links/lib/service.ts';
 import type { TranscriptOpener } from './reader/adapters/file-reads.ts';
 import type { HarnessTranscripts } from './reader/adapters/entries-source.ts';
@@ -84,6 +85,7 @@ type ReadingApi = Pick<
   ConversationApi,
   | 'transcript'
   | 'transcriptEvents'
+  | 'transcriptStamp'
   | 'transcriptLog'
   | 'logPage'
   | 'logSearch'
@@ -245,6 +247,10 @@ export function buildReading(deps: {
     kept: deps.onKept,
     // The version of conversation.yaml in effect, asked on every listing: an edit is live for the next one.
     keepInSync: keepInSyncFrom(kernel.config),
+    readFrom: readFromHandle(async ferret => {
+      const id = tryParseSessionId(ferret);
+      return id === undefined ? undefined : await bytes(id);
+    }),
   });
 
   const attachments = buildAttachments({
@@ -266,11 +272,11 @@ export function buildReading(deps: {
   // The conversation index is read a little after start, in the background, so the first link listing finds most of it done.
   const cancelIndexWarm = kernel.clock.after(milliseconds(INDEX_WARM_DELAY_MS), () => void links.index.refresh());
   // A title the CLI writes later (Claude Code's `ai-title` comes after the first exchange) reaches the drawer without anyone opening the
-  // Conversations list: while a ferret can still take one, the index is kept at its own freshness bound.
+  // Conversations list: while a ferret can still take one, its own transcript is followed forward (no tree is walked).
   const cancelTitleSweep = startTitleSweep({
     every: (intervalMs, tick) => kernel.clock.every(milliseconds(intervalMs), tick),
     watching: async () => titleWatch(await ferrets.list()),
-    refresh: async only => await links.index.refreshConversations(only),
+    follow: async watching => await links.follower.follow(watching),
     warn: message => kernel.log.warn(message),
   });
 
@@ -295,6 +301,7 @@ export function buildReading(deps: {
         await knownFerret(ferret);
         return await reader.reads.transcriptEvents(ferret, options?.limit);
       }),
+    transcriptStamp: async ferret => await reader.stamp(ferret).catch(() => undefined),
     // Today's `operatorReads.logs`: every event kind, rendered and masked as the log is.
     transcriptLog: async (ferret, options) =>
       await guarded(async () => {

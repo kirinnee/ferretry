@@ -1,5 +1,7 @@
 import { milliseconds } from '@ferretry/std';
 import { QUESTION_OPEN_KEY, QuestionOpen } from '../../contract/index.ts';
+import { unsettledSessions } from '../lib/ferrets/session-document.ts';
+import { tryParseSessionId } from '../lib/session-id.ts';
 import { sharedBootPass } from '../lib/session/auto-resume/boot-gate.ts';
 import { buildTurnWatch } from '../modules/turn-watch.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
@@ -59,7 +61,12 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       // between the registry's write and the status lane's (or written before U4) would otherwise never be given a
       // turn, and no registry change would come to repair it. The same lane and rule as every later edge.
       // A registry read at arm may be stale, so it is no proof of a new run: it never revives an ended document.
-      for (const record of registry.list()) followStatus(record.id, record.state, 'reconcile');
+      // Only a ferret that may be unsettled (`unsettledSessions`): an ended ferret's document is not read here (10,000 ended ferrets were 10,000 reads).
+      const unsettled = unsettledSessions(registry, sessionStore.listSessions());
+      for (const record of registry.list()) {
+        const id = tryParseSessionId(record.id);
+        if (id !== undefined && unsettled.has(id)) followStatus(record.id, record.state, 'reconcile');
+      }
       // The boot sweep: an ended ferret's environment file a crash (or an older daemon) left behind goes now.
       for (const record of registry.list()) if (record.state === 'stopped') removeEnvironment(record.id);
       turnWatch.host.arm();

@@ -146,7 +146,9 @@ export default {
       await answering.answer(...args);
 
     const questionWatch = new QuestionWatch({
-      roster: async () => (await ferrets.list()).map(({ id, harness, state }) => ({ id, harness, state })),
+      // Live ferrets only: the watch looks at a ferret that is working or idle, never at an ended one.
+      roster: async () =>
+        (await ferrets.list({ live: true })).map(({ id, harness, state }) => ({ id, harness, state })),
       harness: async ferret => {
         const id = tryParseSessionId(ferret);
         return id === undefined ? undefined : await ferrets.harness?.(id);

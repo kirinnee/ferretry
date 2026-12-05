@@ -92,8 +92,8 @@
     transform: translateY(4px);
   }
 }
-/* Below 900px the frame shows the demo above the page, at most 140px tall: the rows sit two by two, the heading goes. */
-@container (max-width: 899.98px) {
+/* Below 1280px the frame shows the demo above the page, at most 140px tall: the rows sit two by two, the heading goes. */
+@container (max-width: 1279.98px) {
   .cc-demo {
     column-gap: 24px;
     display: grid;

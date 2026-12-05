@@ -11,7 +11,14 @@ import {
   tool,
   verb,
 } from '@ferretry/kernel/manifest';
-import { AgendaContext, AskAnswered, AsksPort, askReference, AskSources } from '@ferretry/core-asks/contract';
+import {
+  AgendaContext,
+  AskAnswered,
+  AsksChanged,
+  AsksPort,
+  askReference,
+  AskSources,
+} from '@ferretry/core-asks/contract';
 import {
   ArchiveKeeps,
   FerretStarted,
@@ -774,7 +781,7 @@ export default definePlugin({
     config: [BOARD_CONFIG],
     readModels: ['cards', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],
-    subscribes: [AskAnswered],
+    subscribes: [AskAnswered, AsksChanged],
   },
 
   hooks: {
