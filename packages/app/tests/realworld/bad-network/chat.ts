@@ -202,6 +202,7 @@ const SEND_KEYS = [
   ['sendShown', 'ms'],
   ['sendGone', 'ms'],
   ['sendSettle', 'ms'],
+  ['sendDelivered', 'ms'],
   ['sendLabels', 'text'],
   ['sendDaemon', 'text'],
   ['sendBoxEmpty', 'ms'],
@@ -234,7 +235,7 @@ const sendRuns = async (chat: Chat, out: Out): Promise<void> => {
         continue;
       }
       const token = `SEND-${profileName}-${run}-${shortId()}`;
-      await watchPage(page, token, cap);
+      await watchPage(page, token, cap, true);
       await typeAndTap(page, `Please ship ${token} when ready`);
       await page
         .waitForFunction(() => (window as unknown as { __fyRig: { done(): boolean } }).__fyRig.done(), null, {
@@ -259,6 +260,11 @@ const sendRuns = async (chat: Chat, out: Out): Promise<void> => {
         cell(out, 'sendGone', 'ms').failures.push(why);
         cell(out, 'sendSettle', 'ms').failures.push(why);
       }
+      if (report.deliveredAt !== undefined) cell(out, 'sendDelivered', 'ms').values.push(report.deliveredAt);
+      else
+        cell(out, 'sendDelivered', 'ms').failures.push(
+          `the receipt never said Delivered in ${Math.round(cap / 1000)} s`,
+        );
       cell(out, 'sendLabels', 'text').values.push(labelSequence(report.labels));
       const held = await heldTimes(world, token);
       cell(out, 'sendDaemon', 'text').values.push(held < 0 ? 'ledger unreadable' : `daemon held it ${held}×`);
@@ -290,9 +296,45 @@ const BLACKOUT_KEYS = [
   ['blackoutFirstLabel', 'ms'],
   ['blackoutLabels', 'text'],
   ['blackoutSettle', 'ms'],
+  ['blackoutDelivered', 'ms'],
   ['blackoutDaemon', 'text'],
   ['blackoutScreen', 'text'],
 ] as const;
+
+/**
+ * Why a blackout run's words never showed, from what can still be read: whether the probe is still in the page (a reload
+ * wipes it), whether the page's own text holds the words, and whether the daemon holds the message. Said in the failure.
+ */
+const vanishedWhy = async (world: World, page: Page, token: string, blackoutMs: number): Promise<string> => {
+  const seen = await page
+    .evaluate(
+      (words: string) => ({
+        probe: typeof (window as unknown as { __fyRig?: unknown }).__fyRig !== 'undefined',
+        inPageText: (document.body?.innerText ?? '').includes(words),
+        // Where the words are drawn outside the composer: in the viewport or not (a message out of view is not seen).
+        places: [...document.querySelectorAll('body *')]
+          .filter(
+            node =>
+              node.children.length === 0 &&
+              (node.textContent ?? '').includes(words) &&
+              node.closest('form, textarea, input, [contenteditable], [data-live-editor]') === null,
+          )
+          .slice(0, 3)
+          .map(node => {
+            const box = node.getBoundingClientRect();
+            return `${box.bottom <= 0 || box.top >= window.innerHeight ? 'OUT of view' : 'in view'} (top ${Math.round(box.top)}, viewport ${window.innerHeight})`;
+          }),
+      }),
+      token,
+    )
+    .catch(() => undefined);
+  const held = await heldTimes(world, token);
+  const page_ =
+    seen === undefined
+      ? 'page unreadable'
+      : `probe ${seen.probe ? 'still in the page' : 'GONE (the page was reloaded)'}, words ${seen.inPageText ? `in the page text (${seen.places.join('; ') || 'only in the composer'})` : 'not in the page text'}`;
+  return `the sent words never reached the screen (blackout ${blackoutMs / 1000} s; ${page_}; daemon held it ${held < 0 ? 'unreadable' : `${held}×`})`;
+};
 
 /** 6c′: the signal goes BEFORE the tap, for `blackoutMs`; then it returns. */
 const blackoutSendRuns = async (chat: Chat, out: Out): Promise<void> => {
@@ -313,7 +355,7 @@ const blackoutSendRuns = async (chat: Chat, out: Out): Promise<void> => {
         continue;
       }
       const token = `DARK-${profileName}-${run}-${shortId()}`;
-      await watchPage(page, token, options.blackoutMs + settleCap + 5000);
+      await watchPage(page, token, options.blackoutMs + settleCap + 5000, true);
       const dark = performance.now();
       world.blackout();
       const tapped = await typeAndTap(page, `Sent in a tunnel ${token}`);
@@ -331,11 +373,9 @@ const blackoutSendRuns = async (chat: Chat, out: Out): Promise<void> => {
         .catch(() => undefined);
       const report = await reportOf(page);
       if (report.shownAt === undefined) {
-        failAll(
-          out,
-          BLACKOUT_KEYS,
-          `the sent words never reached the screen (blackout ${options.blackoutMs / 1000} s)`,
-        );
+        const why = await vanishedWhy(world, page, token, options.blackoutMs);
+        failAll(out, BLACKOUT_KEYS, why);
+        options.log(`chat blackout run ${run}: failed ${why}`);
         continue;
       }
       cell(out, 'blackoutShown', 'ms').values.push(report.shownAt);
@@ -348,6 +388,12 @@ const blackoutSendRuns = async (chat: Chat, out: Out): Promise<void> => {
       else
         cell(out, 'blackoutSettle', 'ms').failures.push(
           `no ledger tick in ${Math.round(settleCap / 1000)} s after the signal came back`,
+        );
+      if (report.deliveredAt !== undefined)
+        cell(out, 'blackoutDelivered', 'ms').values.push(tapped + report.deliveredAt - restored);
+      else
+        cell(out, 'blackoutDelivered', 'ms').failures.push(
+          `the receipt never said Delivered in ${Math.round(settleCap / 1000)} s after the signal came back`,
         );
       const held = await heldTimes(world, token);
       cell(out, 'blackoutDaemon', 'text').values.push(held < 0 ? 'ledger unreadable' : `daemon held it ${held}×`);
@@ -368,6 +414,9 @@ const blackoutSendRuns = async (chat: Chat, out: Out): Promise<void> => {
     }
   }
 };
+
+/** 6c′ alone: the dark-tap send (signal gone before the tap) — what `FY_BAD_NETWORK_ONLY=chatDark` runs, `FY_BAD_NETWORK_RUNS` times. */
+export const chatDarkSends = blackoutSendRuns;
 
 /** 6: everything about a send. */
 export const chatSends = async (chat: Chat, out: Out): Promise<void> => {

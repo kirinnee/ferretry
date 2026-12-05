@@ -22,7 +22,7 @@ export const emptyCell = (kind: CellKind): { kind: CellKind; values: (number | s
 /** One profile's cells by metric key. */
 export type ProfileResults = Record<string, Cell>;
 
-const median = (values: readonly number[]): number => {
+export const median = (values: readonly number[]): number => {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 1
@@ -123,6 +123,10 @@ export const METRICS: readonly (readonly [key: string, label: string])[] = [
   ['sendShown', '6a Tap → the sent words are on screen as a message'],
   ['sendGone', '6b Time the sent words were NOT on screen after first showing, tap → ledger tick (0 = never gone)'],
   ['sendSettle', "6b (ledger) Tap → the daemon's record of the send shows"],
+  [
+    'sendDelivered',
+    "6b (delivered) Tap → the receipt says Delivered (the machine's own record; the ledger row above can be the phone's own copy)",
+  ],
   ['sendLabels', '6c Receipt words seen, in order'],
   ['sendDaemon', '6c (daemon) Times the daemon held the message'],
   ['sendBoxEmpty', '6d Tap → the box is empty'],
@@ -133,6 +137,10 @@ export const METRICS: readonly (readonly [key: string, label: string])[] = [
     '6c (blackout) Receipt words seen, in order, until the signal is back and the daemon has the message',
   ],
   ['blackoutSettle', "6b (blackout) Signal back → the daemon's record of the send shows"],
+  [
+    'blackoutDelivered',
+    "6c (blackout) Signal back → the receipt says Delivered (the machine's own record; the ledger row above can be the phone's own copy)",
+  ],
   ['blackoutDaemon', '6c (blackout, daemon) Times the daemon held the message'],
   ['blackoutScreen', '6c (blackout) What the screen showed one second after the tap'],
   ['reply200', '7a Ferret writes a 200 B line → shown on the phone'],

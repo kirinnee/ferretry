@@ -27,6 +27,8 @@ export interface SendSamples {
   readonly boxEmptyAt: number | undefined;
   /** First time the bubble's foot carried the daemon's record. */
   readonly settledAt: number | undefined;
+  /** First time the bubble's receipt said the machine's own record has it as delivered (data-send-fate="delivered"); undefined = never. */
+  readonly deliveredAt: number | undefined;
   /** Each change of the bubble's receipt words, in order. */
   readonly labels: readonly { readonly at: number; readonly label: string }[];
   /** How long the page watched after the tap. */
@@ -62,7 +64,15 @@ export const goneTime = (
 };
 
 /** The probe the page runs. Plain JavaScript on purpose: it is serialised into the page (no imports, no types at runtime). */
-const installProbe = ({ sendToken, capMs }: { sendToken: string | null; capMs: number }): void => {
+const installProbe = ({
+  sendToken,
+  capMs,
+  waitDelivered,
+}: {
+  sendToken: string | null;
+  capMs: number;
+  waitDelivered: boolean;
+}): void => {
   interface Frame {
     at: number;
     shown: boolean;
@@ -74,6 +84,7 @@ const installProbe = ({ sendToken, capMs }: { sendToken: string | null; capMs: n
     shownAt: undefined as number | undefined,
     boxEmptyAt: undefined as number | undefined,
     settledAt: undefined as number | undefined,
+    deliveredAt: undefined as number | undefined,
     labels: [] as { at: number; label: string }[],
     frames: [] as Frame[],
     watch: [] as string[],
@@ -146,10 +157,18 @@ const installProbe = ({ sendToken, capMs }: { sendToken: string | null; capMs: n
       const last = state.labels[state.labels.length - 1];
       if (label !== '' && last?.label !== label) state.labels.push({ at, label });
       if (state.settledAt === undefined && row.querySelector('[data-send-fate]') !== null) state.settledAt = at;
+      if (state.deliveredAt === undefined && row.querySelector('[data-send-fate="delivered"]') !== null)
+        state.deliveredAt = at;
     }
     const box = field();
     if (state.boxEmptyAt === undefined && box !== null && emptyField(box)) state.boxEmptyAt = at;
-    if (at > capMs || (state.settledAt !== undefined && state.boxEmptyAt !== undefined && at > state.settledAt + 300)) {
+    if (
+      at > capMs ||
+      (state.settledAt !== undefined &&
+        state.boxEmptyAt !== undefined &&
+        at > state.settledAt + 300 &&
+        (!waitDelivered || state.deliveredAt !== undefined))
+    ) {
       state.done = true;
       state.endAt = at;
     }
@@ -191,6 +210,7 @@ const installProbe = ({ sendToken, capMs }: { sendToken: string | null; capMs: n
       shownAt: state.shownAt,
       boxEmptyAt: state.boxEmptyAt,
       settledAt: state.settledAt,
+      deliveredAt: state.deliveredAt,
       labels: state.labels,
       frames: state.frames,
       endAt: state.endAt,
@@ -199,5 +219,5 @@ const installProbe = ({ sendToken, capMs }: { sendToken: string | null; capMs: n
 };
 
 /** Installs the probe into a page. */
-export const watchPage = (page: Page, sendToken: string | null, capMs: number): Promise<void> =>
-  page.evaluate(installProbe, { sendToken, capMs }) as Promise<void>;
+export const watchPage = (page: Page, sendToken: string | null, capMs: number, waitDelivered = false): Promise<void> =>
+  page.evaluate(installProbe, { sendToken, capMs, waitDelivered }) as Promise<void>;

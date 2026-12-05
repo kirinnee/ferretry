@@ -1,0 +1,130 @@
+{
+  "A": {
+    "tailBytes": {
+      "kind": "bytes",
+      "values": [52216, 52285, 52285, 52285, 52285],
+      "failures": []
+    },
+    "chatOpen": {
+      "kind": "ms",
+      "values": [
+        14552.404123, 23801.94426199999, 21773.018611999985, 16239.177263999998, 14812.154164000007, 14778.576121999999,
+        42396.27238700003, 18038.18204299995, 14582.976550000021, 11412.70486399997
+      ],
+      "failures": []
+    },
+    "sendShown": {
+      "kind": "ms",
+      "values": [23.40000009536743, 17.600000381469727, 26.40000009536743, 20.09999990463257, 18.800000190734863],
+      "failures": []
+    },
+    "sendGone": {
+      "kind": "ms",
+      "values": [0, 0, 0, 0, 0],
+      "failures": []
+    },
+    "sendSettle": {
+      "kind": "ms",
+      "values": [23.40000009536743, 17.600000381469727, 26.40000009536743, 20.09999990463257, 18.800000190734863],
+      "failures": []
+    },
+    "sendDelivered": {
+      "kind": "ms",
+      "values": [61802.59999990463, 27771.300000190735, 33362.09999990463, 58743.09999990463, 62054.40000009537],
+      "failures": []
+    },
+    "sendLabels": {
+      "kind": "text",
+      "values": [
+        "Sending → Sent → Delivered",
+        "Sending → Sent → Delivered",
+        "Sending → Sent → Read",
+        "Sending → Sent → Delivered",
+        "Sending → Sent → Read"
+      ],
+      "failures": []
+    },
+    "sendDaemon": {
+      "kind": "text",
+      "values": [
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×",
+        "daemon held it 1×"
+      ],
+      "failures": []
+    },
+    "sendBoxEmpty": {
+      "kind": "ms",
+      "values": [23.40000009536743, 17.600000381469727, 26.40000009536743, 20.09999990463257, 18.800000190734863],
+      "failures": []
+    },
+    "blackoutScreen": {
+      "kind": "text",
+      "values": [
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change | Reading the queues…",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change | Reading the queues…",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change | Reading the queues…",
+        "button \"Send\"; box empty; status lines: Slow connection: saving data. Text first, voice on this phone.Change | Reading the queues…"
+      ],
+      "failures": [
+        "the sent words never reached the screen (blackout 30 s; probe still in the page, words not in the page text; daemon held it 0×)",
+        "the sent words never reached the screen (blackout 30 s; probe still in the page, words not in the page text; daemon held it 0×)"
+      ]
+    },
+    "blackoutShown": {
+      "kind": "ms",
+      "values": [23.899999618530273, 21.800000190734863, 23],
+      "failures": [
+        "the sent words never reached the screen (blackout 30 s; probe still in the page, words not in the page text; daemon held it 0×)",
+        "the sent words never reached the screen (blackout 30 s; probe still in the page, words not in the page text; daemon held it 0×)"
+      ]
+    },
+    "blackoutFirstLabel": {
+      "kind": "ms",
+      "values": [23.899999618530273, 21.800000190734863, 23],
+      "failures": [
+        "the sent words never reached the screen (blackout 30 s; probe still in the page, words not in the page text; daemon held it 0×)",
+        "the sent words never reached the screen (blackout 30 s; probe still in the page, words not in the page text; daemon held it 0×)"
+      ]
+    },
+    "blackoutLabels": {
+      "kind": "text",
+      "values": [
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Sent → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Delivered",
+        "Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → waiting for connection · Queued on this phone → Sending → Sent → Delivered"
+      ],
+      "failures": [
+        "the sent words never reached the screen (blackout 30 s; probe still in the page, words not in the page text; daemon held it 0×)",
+        "the sent words never reached the screen (blackout 30 s; probe still in the page, words not in the page text; daemon held it 0×)"
+      ]
+    },
+    "blackoutSettle": {
+      "kind": "ms",
+      "values": [-29738.55324538151, -29733.951844809286, -29725.215810999973],
+      "failures": [
+        "the sent words never reached the screen (blackout 30 s; probe still in the page, words not in the page text; daemon held it 0×)",
+        "the sent words never reached the screen (blackout 30 s; probe still in the page, words not in the page text; daemon held it 0×)"
+      ]
+    },
+    "blackoutDelivered": {
+      "kind": "ms",
+      "values": [18290.146754904592, 17523.24815499998, 44024.98418928613],
+      "failures": [
+        "the sent words never reached the screen (blackout 30 s; probe still in the page, words not in the page text; daemon held it 0×)",
+        "the sent words never reached the screen (blackout 30 s; probe still in the page, words not in the page text; daemon held it 0×)"
+      ]
+    },
+    "blackoutDaemon": {
+      "kind": "text",
+      "values": ["daemon held it 1×", "daemon held it 1×", "daemon held it 1×"],
+      "failures": [
+        "the sent words never reached the screen (blackout 30 s; probe still in the page, words not in the page text; daemon held it 0×)",
+        "the sent words never reached the screen (blackout 30 s; probe still in the page, words not in the page text; daemon held it 0×)"
+      ]
+    }
+  }
+}
