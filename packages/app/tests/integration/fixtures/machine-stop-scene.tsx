@@ -10,7 +10,7 @@
  *   ?state=no-key        the pairing is here but this browser can open no session for it
  *   ?state=unreadable    the plugin list could not be read through the carrier
  *   ?state=needs-update  the app is newer than the machine
- *   ?state=needs-reload  the machine is newer than the app
+ *   ?state=needs-reload  both report 5.0.0 with no build stamp, so the page cannot say which is newer ("different builds")
  *   ?state=not-paired    the address names a machine this browser holds no pairing for
  *   ?state=no-key-other / not-paired-other   the same stops with a SECOND, healthy machine (kirin-laptop) paired and selected
  */

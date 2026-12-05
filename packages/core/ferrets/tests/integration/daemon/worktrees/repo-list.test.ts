@@ -226,7 +226,8 @@ describe('the repository worktree list over real Git', () => {
     });
     const hand = rowOf(listing, await real(handMade));
     should(hand).match({ tracked: 'none', live: { branch: 'hand/made', status: { untracked: true } } });
-    should(hand?.ferrets).eql([{ id: 'F-hand', active: true }]);
+    // A session that says nothing of its turn has `activity: 'unknown'` (1dd9844245), never a guess.
+    should(hand?.ferrets).eql([{ id: 'F-hand', active: true, activity: 'unknown' }]);
     should(rowOf(listing, await real(detached))?.live).match({ detached: true });
     should(rowOf(listing, await real(locked))?.live).match({ locked: 'review in progress' });
     const missing = listing.worktrees.find(row => row.path.endsWith('/gone'));
