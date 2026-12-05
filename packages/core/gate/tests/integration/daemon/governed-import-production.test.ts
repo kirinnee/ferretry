@@ -218,7 +218,8 @@ async function machine(mode: Mode, settings: object = JSON.parse(OWNER_SETTINGS)
     },
   };
   const host = await testHost({
-    plugins: [overRealRoots, half('claude-code')],
+    // Codex's half too: a host scan reads both harnesses' kits and refuses when either plugin is absent.
+    plugins: [overRealRoots, half('claude-code'), half('codex')],
     fakes: {
       ferrets: new FakeFerrets(),
       logins,
