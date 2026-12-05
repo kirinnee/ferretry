@@ -4,6 +4,7 @@ import {
   installPinnedProgram,
   LaunchRefusal,
   type Harness,
+  type HarnessInstallSource,
   type LaunchSpec,
   type Runner,
   type RunSpec,
@@ -20,6 +21,10 @@ import { opencodeScreen } from './lib/screen.ts';
 /** What a launch on an Anthropic subscription credential is refused with; Ferrets answers it as written. */
 const OPENCODE_SUBSCRIPTION_REFUSAL =
   'OpenCode refuses Anthropic subscription credentials; choose an API key or endpoint login';
+
+/** The whole version token: `2.minor.patch`, then any `-prerelease` and `+build` (semver), so a build suffix is compared, never dropped. */
+const VERSION =
+  /^(?:opencode\s+)?v?(2\.\d+\.\d+(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?)\s*$/u;
 
 export function opencodeHarness(
   kernel: KernelPorts,
@@ -44,18 +49,28 @@ export function opencodeHarness(
       })
       .catch(() => undefined);
     if (version === undefined) return undefined;
-    const match = /^(?:opencode\s+)?v?(2\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)\s*$/u.exec(version.stdout.trim());
+    const match = VERSION.exec(version.stdout.trim());
     return version.exitCode === 0 && match?.[1] !== undefined ? { binary, version: match[1] } : undefined;
   };
-  const probe = async () => {
+  /**
+   * The program a launch would use, and whose copy it is: the configured `binary` (named, so nothing else is searched), else the
+   * one Ferretry installed (which must report EXACTLY the pinned version, or it is passed over), else the one on PATH.
+   */
+  const probe = async (): Promise<
+    (NonNullable<Awaited<ReturnType<typeof versionOf>>> & { source: HarnessInstallSource }) | undefined
+  > => {
     const configured = HarnessConfigSchema.parse(config());
-    let binary = configured.binary ?? (await installedPinnedProgram(kernel, OPENCODE_PROGRAM));
-    if (binary === undefined) {
-      const found = await kernel.spawn.run('which', ['opencode'], { sealed: true, timeout: seconds(5) });
-      if (found.exitCode !== 0 || !found.stdout.trim().startsWith('/')) return undefined;
-      binary = found.stdout.trim();
+    if (configured.binary !== undefined) {
+      const found = await versionOf(configured.binary);
+      return found === undefined ? undefined : { ...found, source: 'configured' };
     }
-    return await versionOf(binary);
+    const pinned = await installedPinnedProgram(kernel, OPENCODE_PROGRAM);
+    const managed = pinned === undefined ? undefined : await versionOf(pinned);
+    if (managed?.version === OPENCODE_VERSION) return { ...managed, source: 'pinned' };
+    const found = await kernel.spawn.run('which', ['opencode'], { sealed: true, timeout: seconds(5) });
+    if (found.exitCode !== 0 || !found.stdout.trim().startsWith('/')) return undefined;
+    const onPath = await versionOf(found.stdout.trim());
+    return onPath === undefined ? undefined : { ...onPath, source: 'path' };
   };
   let discovered: Awaited<ReturnType<typeof probe>>;
   const locate = async () => {
@@ -120,13 +135,13 @@ export function opencodeHarness(
       installer: {
         command: `download OpenCode ${OPENCODE_VERSION} from registry.npmjs.org (size and SHA-256 are checked first; npm and Node never run)`,
         run: async () => {
-          const done = await install(kernel, OPENCODE_PROGRAM);
-          if (!done.installed) return done;
-          // A binary that does not report exactly the pinned version (a musl host, a wrong CPU) is not an install.
-          const found = await versionOf(done.binary);
-          return found?.version === OPENCODE_VERSION
-            ? { installed: true }
-            : { installed: false, sentence: `The pinned OpenCode ${OPENCODE_VERSION} does not run on this machine.` };
+          // A program that does not report exactly the pinned version (a musl host, a wrong CPU) is checked as a CANDIDATE
+          // and never promoted to the path discovery reads, so an earlier install survives and nothing wrong is found later.
+          const done = await install(kernel, OPENCODE_PROGRAM, {
+            accept: async candidate => (await versionOf(candidate))?.version === OPENCODE_VERSION,
+            refusal: `The pinned OpenCode ${OPENCODE_VERSION} does not run on this machine.`,
+          });
+          return done.installed ? { installed: true } : done;
         },
       },
       models,
