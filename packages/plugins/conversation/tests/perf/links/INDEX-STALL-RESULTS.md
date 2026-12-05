@@ -1,0 +1,93 @@
+# Index stall bench — BEFORE (card B214, PR 0)
+
+What the conversation index costs the daemon's **main thread**, measured on the unchanged base (`rebuild/5.0-after` @ `396f77674f`,
+no product code changed by this PR). Every cell is **(M)** measured here, except where a cell says **(C)** computed from (M).
+The fixes after this PR (title sweep, incremental listing, parse worker) re-run the same bench and are judged against these numbers.
+
+- **Test:** `index-stall.perf.test.ts` (generator: `tests/support/synthetic-history.ts`; meters: `tests/perf/support/loop-measure.ts`).
+- **Run:** `FY_BENCH_FILES=66000 FY_BENCH_RESULTS=<file> nice -n 10 bun test --config=bunfig.perf.toml --timeout 3600000 packages/plugins/conversation/tests/perf/links/index-stall.perf.test.ts`
+  (no `FY_BENCH_FILES`: the CI size, 6,600 files and 20 s windows).
+- **Store:** synthetic, under `mkdtemp(os.tmpdir())`, removed afterwards. 66,000 transcripts = 600 Claude project folders × 100 + 6,000 Codex
+  rollouts (`sessions/YYYY/MM/DD`, 30 a day), ~1.2 KiB each, modification times spread evenly over 180 days (about 1% under 48 h old), plus one
+  100 MiB transcript (real bytes) and one 1 GiB transcript (**sparse**: first and last 320 KiB are records, the middle is a hole, so it costs
+  ~0.6 MiB of disk; the index reads a file's two ends only), plus the 5 running ferrets' own transcripts.
+  The parse subset is 2,000 Claude transcripts of 512 KiB (1 GiB on disk).
+- **Wiring:** the real Mailbox and Conversation halves on the kernel test host, over a fake Ferrets that holds the 5 running ferrets and hands
+  over the history trees (the real Ferrets half cannot be loaded from a Conversation test), in process (no port, no daemon, no network), on a **real
+  clock** (so the 5 s title sweep and the 5 s listing freshness are the production ones). History sources are `historyFilesOver(diskRoot(...))`:
+  the kernel's own fenced root over the real disk, so the per-entry lstat and folder checks are inside the numbers. The fake Ferrets only hands
+  over the history trees.
+- **Scenarios** run in one process, in this order, on one booted daemon: 1 cold build, 2 idle with the title sweep, 3 a listing every 5 s,
+  4 appends, 5 one append to the biggest transcript; then 6 a separate boot for the parse cost.
+- **Probes:** a bystander route, `GET /v1/ferrets/:id/queue` (Mailbox), every 100 ms for the whole window (standing in for `GET /v1/ferrets`, which
+  the real Ferrets half serves: any route is served by the same main-thread loop, so its latency is the queueing a request sees); `GET /v1/links/conversations` as the scenario says (cold build: every 1 s).
+- **Main busy %:** the main thread's `utime+stime` from `/proc/thread-self/stat` ÷ wall time. Linux only (macOS prints "not measured"); the
+  kernel counts in 10 ms ticks, so windows under a second are rough. **Stall:** how late a 10 ms timer ran. **Process CPU:** every thread, in % of one core.
+- **File calls:** "kernel fs" counts every call the kernel's fs adapter made (lstat, readdir, open, realpath …); "history" counts the
+  `entries` / `stat` / `read` calls the index made on the history files. The per-refresh figure is **(C)** = total ÷ refreshes in the window.
+
+## 66,000 files (the owner's size)
+
+Run 2026-12-05, `nice -n 10`, one process, 60 s windows, **on a shared box (load average ~12 on 32 cores from other ferrets)**, so absolute
+CPU numbers are slightly pessimistic and the p99/max stalls can include neighbour noise. Peak disk used by a store: **1,008 MiB** (the parse
+subset); the main store used 366 MiB.
+
+| #   | Scenario                                                      | secs | main busy % | stall p50 / p99 / max ms | bystander route p50 / p99 ms (n) | `GET /v1/links/conversations` p50 / p99 ms (n) | process CPU % | RSS start / peak / end MB | file calls: kernel fs / history (per refresh, C) |
+| --- | ------------------------------------------------------------- | ---- | ----------- | ------------------------ | -------------------------------- | ---------------------------------------------- | ------------- | ------------------------- | ------------------------------------------------ |
+| 1   | cold build (66000 tiny files: walk + per-file overhead)       | 40.1 | 86.9        | 0.1 / 18.1 / 245         | 0.2 / 1.6 (378)                  | 43.1 / 114 (39)                                | 186.5         | 262.5 / 572.7 / 374.8     | 3,763,056 (3,763,056) / 68,029 (68,029)          |
+| 2   | idle 60 s, 5 untitled running ferrets (title sweep)           | 60   | 12.3        | 0.1 / 1.6 / 134          | 0.2 / 0.3 (590)                  | -                                              | 32            | 375.1 / 609.3 / 375.3     | 1,060,116 (88,343) / 7,236 (603)                 |
+| 3   | a listing every 5 s for 60 s (title sweep still running)      | 60   | 19.9        | 0.1 / 6.6 / 135          | 0.2 / 0.3 (585)                  | 302 / 306 (12)                                 | 50.4          | 375.5 / 650.5 / 400.6     | 1,695,402 (141,284) / 12,120 (1,010)             |
+| 4   | 100 hot appends + 1 old append, then listings every 5.5 s     | 21   | 23.8        | 0.1 / 6.9 / 147          | 0.2 / 0.3 (203)                  | 308 / 316 (4)                                  | 59.3          | 400.6 / 640.9 / 442.4     | 769,862 (192,466) / 5,659 (1,415)                |
+| 5   | one append to the 1 GiB transcript, then listings every 5.5 s | 10   | 22.1        | 0.1 / 5.8 / 165          | 0.2 / 56.6 (97)                  | 307 / 307 (2)                                  | 53.3          | 442.4 / 583.3 / 464.7     | 282,671 (141,336) / 2,022 (1,011)                |
+| 6   | cold build of 2000 files of 512 KiB (parse cost)              | 16.2 | 98          | 5.2 / 32.8 / 51.3        | 0.2 / 1.2 (151)                  | 2.4 / 4.1 (17)                                 | 131.7         | 2783.7 / 3114.9 / 416.7   | 205,562 (205,562) / 3,853 (3,853)                |
+
+- **cold build (66000 tiny files: walk + per-file overhead)**: 66007 of 66007 rows indexed
+- **100 hot appends + 1 old append, then listings every 5.5 s**: visible after each listing: 0/100 hot, old not seen; 100/100 hot, old seen; 100/100 hot, old seen; 100/100 hot, old seen
+- **one append to the 1 GiB transcript, then listings every 5.5 s**: the append is shown by the last listing
+- **cold build of 2000 files of 512 KiB (parse cost)**: 2001 rows indexed; main-thread CPU 7.9 ms per file (M), so 66,000 files of this size would take 524 s of main-thread CPU (C)
+- Store: 66000 transcripts + 2 big (100 MiB, 1024 MiB; the 1 GiB one is sparse (head, hole, tail)) + 5 running ferrets' own transcripts; disk used 366 MiB for 140 MiB of written content.
+
+### What it says (66k)
+
+- **The title sweep alone costs 12.3% of the main thread, for ever, while any ferret is untitled** (scenario 2), and 88,343 kernel fs calls
+  on every 5 s tick (plan estimate: ≥9% (C); measured is a little worse).
+- **A listing every 5 s adds up to 19.9% busy** (scenario 3); each listing answers in ~305 ms because it waits the 250 ms cap on a refresh that needs
+  more (141,284 kernel fs calls per listing).
+- **Cold build of 66k tiny files:** 40 s at 87% of the main thread, max stall 245 ms; 3.76 M kernel fs calls (≈57 per file).
+- **Parse cost:** 7.9 ms of main-thread CPU per 512 KiB file (M) → **524 s of main-thread CPU for 66,000 such files (C)** (plan guess: ~210 s).
+  That subset's cold build held the main thread at 98%, peak RSS 3.1 GB.
+- **Stalls stay short** (max 134–245 ms in every scenario, p99 ≤ 33 ms): the damage is busy % and queueing, as the plan said. The bystander route
+  saw a p99 of 56.6 ms in scenario 5 (the 1 GiB append), and it showed in both 66k runs.
+- **Appends:** the first listing after 100 hot appends + 1 old append showed **0 of 100** (it returned the stale answer inside the 250 ms cap);
+  the second showed all 101. An append to the 1 GiB transcript was shown by the last listing.
+- RSS climbs 375 → 650 MB through the idle/listing scenarios (end 375–465 MB): possible creep or GC lag; the later runs will show whether it moves.
+
+## 6,600 files (the CI perf tier size)
+
+Default settings (20 s windows, 200-file parse subset). Recorded as BEFORE only: **no ratio gate is on yet**. The three gates are `GATES` in
+the test (idle main busy ≤ 1%, listing stall p99 ≤ 50 ms, bystander-route p99 ≤ 50 ms during the cold build, from the plan §6); each is `undefined`
+(off) until a fix names its budget there.
+
+| #   | Scenario                                                      | secs | main busy % | stall p50 / p99 / max ms | bystander route p50 / p99 ms (n) | `GET /v1/links/conversations` p50 / p99 ms (n) | process CPU % | RSS start / peak / end MB | file calls: kernel fs / history (per refresh, C) |
+| --- | ------------------------------------------------------------- | ---- | ----------- | ------------------------ | -------------------------------- | ---------------------------------------------- | ------------- | ------------------------- | ------------------------------------------------ |
+| 1   | cold build (6600 tiny files: walk + per-file overhead)        | 4    | 81          | 0.1 / 13.0 / 18.0        | 0.3 / 9.4 (40)                   | 6.6 / 8.3 (5)                                  | 194.1         | 177.9 / 269 / 184.1       | 364,941 (364,941) / 6,747 (6,747)                |
+| 2   | idle 20 s, 5 untitled running ferrets (title sweep)           | 20   | 1.9         | 0.1 / 0.5 / 20.2         | 0.3 / 0.5 (200)                  | -                                              | 4.7           | 184.4 / 279.2 / 279.2     | 39,258 (9,815) / 265 (66)                        |
+| 3   | a listing every 5 s for 20 s (title sweep still running)      | 20   | 3.4         | 0.1 / 0.9 / 13.4         | 0.3 / 0.4 (200)                  | 77.0 / 82.9 (4)                                | 8.8           | 279.2 / 279.2 / 204.4     | 79,432 (19,858) / 604 (151)                      |
+| 4   | 100 hot appends + 1 old append, then listings every 5.5 s     | 21   | 3.5         | 0.1 / 0.9 / 16.1         | 0.3 / 0.4 (210)                  | 79.9 / 167 (4)                                 | 8.8           | 204.7 / 284.8 / 284.3     | 89,936 (22,484) / 806 (202)                      |
+| 5   | one append to the 1 GiB transcript, then listings every 5.5 s | 10   | 3.5         | 0.1 / 0.9 / 15.0         | 0.2 / 1.4 (100)                  | 96.1 / 96.1 (2)                                | 8.4           | 284.5 / 284.5 / 283.3     | 39,820 (19,910) / 304 (152)                      |
+| 6   | cold build of 200 files of 512 KiB (parse cost)               | 2    | 78          | 3.9 / 25.4 / 29.5        | 0.3 / 2.3 (19)                   | 1.9 / 2.0 (3)                                  | 111.7         | 426.7 / 676.9 / 457.4     | 21,761 (21,761) / 413 (413)                      |
+
+- **cold build (6600 tiny files: walk + per-file overhead)**: 6607 of 6607 rows indexed
+- **100 hot appends + 1 old append, then listings every 5.5 s**: visible after each listing: 100/100 hot, old seen; 100/100 hot, old seen; 100/100 hot, old seen; 100/100 hot, old seen
+- **one append to the 1 GiB transcript, then listings every 5.5 s**: the append is shown by the last listing
+- **cold build of 200 files of 512 KiB (parse cost)**: 201 rows indexed; main-thread CPU 7.8 ms per file (M), so 66,000 files of this size would take 515 s of main-thread CPU (C)
+- Store: 6600 transcripts + 2 big (100 MiB, 1024 MiB; the 1 GiB one is sparse (head, hole, tail)) + 5 running ferrets' own transcripts; disk used 127 MiB for 104 MiB of written content.
+
+## Declared gaps
+
+- Synthetic data: Claude/Codex record shapes are the minimum the parsers read; a real store has bigger, messier records (the 2,000 × 512 KiB subset is
+  the stand-in for parse cost) and no file in this store is older than 180 days.
+- The 1 GiB transcript is sparse; page-cache and disk effects of really reading two ends of a dense 1 GiB file are not in the number.
+- Only the owner source of each harness is listed (a real daemon also lists the pool and one source per ferret home, which multiplies the per-refresh cost).
+- Linux only for main busy %. 10 ms accounting ticks.
+- Page cache is warm after the store is written; a cold disk would be slower.
