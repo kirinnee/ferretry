@@ -1,6 +1,7 @@
 import type { VerbInvocation } from '@ferretry/kernel/manifest';
+import { harnessWords, type SetupTool } from '@ferretry/plugin-runtimes/contract';
 import { optionOn } from '../argv.ts';
-import { MachineCommandError, type MachineHarness, type MachineWriteOptions } from './ports.ts';
+import { MachineCommandError, type MachineWriteOptions } from './ports.ts';
 
 /** The write flags as the verb carries them: `--dry-run`, `-y`/`--yes`, `--json`. */
 export function writeFlags(invocation: VerbInvocation): MachineWriteOptions {
@@ -22,25 +23,70 @@ export function optionList(invocation: VerbInvocation, name: string): readonly s
   return typeof value === 'string' ? [value] : [...value];
 }
 
-/**
- * The words a person may type for each tool the machine setup can install (`claude` for Claude Code, `codex`, `kiro` or `dsh`), and the
- * harness each names. Only a word in this table is a tool: any other is refused in words, never read as a default.
- */
-const TOOL_WORDS: Readonly<Record<string, MachineHarness>> = {
-  claude: 'claude-code',
-  'claude-code': 'claude-code',
-  codex: 'codex',
-  kiro: 'kiro',
-  dsh: 'dsh',
-};
+/** The word a person types for a tool: the CLI's own name for it when Runtimes has one (`claude`), else its key. */
+const toolWord = (tool: { readonly harness: string }): string =>
+  harnessWords(tool.harness)?.commandWord ?? tool.harness;
 
-/** A harness as a person typed it. */
-export function parseHarness(value: string): MachineHarness {
-  const word = value.trim().toLowerCase();
-  const harness = Object.hasOwn(TOOL_WORDS, word) ? TOOL_WORDS[word] : undefined;
-  if (harness === undefined)
-    throw new MachineCommandError(`"${value}" is not a tool this machine knows: use claude, codex, kiro or dsh.`);
-  return harness;
+/** The word that names every missing tool except an opt-in one. */
+const ALL_TOOLS = 'all';
+
+/** The short ways a person may name a tool besides its key: its label and the CLI's own command word. */
+const aliasesOf = (tool: SetupTool): readonly string[] => [tool.label.toLowerCase(), toolWord(tool)];
+
+/** A tool as the list names it in a refusal: its key (the word that always selects it) and its label. */
+const candidateOf = (tool: SetupTool): string => `${tool.harness} (${tool.label})`;
+
+/** One tool a person asked for, and whether they named it (`all` alone asks for it without naming it). */
+export interface PickedTool {
+  readonly tool: SetupTool;
+  /** True when a word named this tool; false when only `all` reached it, so an install it cannot do is skipped, not failed. */
+  readonly named: boolean;
+}
+
+/**
+ * The tools a person named, read against the daemon's own list (the scan), and `all` is every missing tool that is not
+ * opt-in. A word is read in two steps, so the result never depends on the order the scan listed the tools in: first a
+ * tool's own key (`claude-code`, always unique, always selects that tool whatever else is called by the same word), then
+ * its label or command word (`claude`). An alias that two or more tools answer to is refused BEFORE anything is sent,
+ * naming each candidate by its key. A key that is also another tool's alias selects the tool with that key; `onShadow`
+ * says so, naming the other tool and the key that selects it. A word that names none is refused in words listing the
+ * ones that do, never read as a default.
+ */
+export function resolveTools(
+  words: readonly string[],
+  tools: readonly SetupTool[],
+  onShadow: (note: string) => void = () => undefined,
+): readonly PickedTool[] {
+  const picked = new Map<SetupTool, boolean>();
+  const pick = (tool: SetupTool, named: boolean): void => void picked.set(tool, (picked.get(tool) ?? false) || named);
+  for (const typed of words) {
+    const word = typed.trim().toLowerCase();
+    if (word === ALL_TOOLS) {
+      for (const tool of tools) if (!tool.installed && tool.optIn !== true) pick(tool, false);
+      continue;
+    }
+    const byKey = tools.filter(candidate => candidate.harness.toLowerCase() === word);
+    const byAlias = tools.filter(candidate => aliasesOf(candidate).includes(word));
+    const hits = byKey.length > 0 ? byKey : byAlias;
+    if (hits.length > 1)
+      throw new MachineCommandError(
+        `"${typed}" names more than one tool: ${hits.map(candidateOf).join(', ')}. Nothing was installed. ` +
+          `Type the key of the one you mean (${hits.map(tool => tool.harness).join(' or ')}).`,
+      );
+    const [tool] = hits;
+    if (tool === undefined)
+      throw new MachineCommandError(
+        `"${typed}" is not a tool this machine knows: use ${[...tools.map(toolWord), ALL_TOOLS].join(', ')}.`,
+      );
+    if (byKey.length > 0)
+      for (const other of byAlias)
+        if (other !== tool)
+          onShadow(
+            `"${typed}" is the key of ${candidateOf(tool)}, not ${other.label}: type ${other.harness} for ${other.label}.`,
+          );
+    pick(tool, true);
+  }
+  return [...picked].map(([tool, named]) => ({ tool, named }));
 }
 
 /** A local file a person named, refused in words when it cannot be read. */
