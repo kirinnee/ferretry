@@ -1,3 +1,12 @@
+## [4.296.2](https://github.com/kirinnee/ferretry/compare/v4.296.1...v4.296.2) (2026-12-05)
+
+### Fixes
+
+* **daemon:** check the session inside its lane, guard the other stale-id writers, bound the failure log ([4e9a5e7](https://github.com/kirinnee/ferretry/commit/4e9a5e72fe902d4e81cb1499a6e7a1fdc1d7dcaa))
+* **daemon:** no revive for a configless session, guard the agenda nudge, scrub paths from the failure log ([c25b59e](https://github.com/kirinnee/ferretry/commit/c25b59e143cfede6c760ed7332f6ad4cfcbe448a))
+* **daemon:** stop the memory watcher re-creating gone sessions; one ghost can no longer fail every start ([acaa71d](https://github.com/kirinnee/ferretry/commit/acaa71d7316aa7d43eb92d4a6207254fc3b0f25b))
+* **daemon:** the timer-driven send tracker's journal never creates a session ([eda29db](https://github.com/kirinnee/ferretry/commit/eda29db49cfa34a4d96d6e2075fa0bc48fe904d4))
+
 ## [4.296.1](https://github.com/kirinnee/ferretry/compare/v4.296.0...v4.296.1) (2026-12-05)
 
 ### Fixes

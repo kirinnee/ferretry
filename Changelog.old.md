@@ -1,3 +1,18 @@
+## [4.296.1](https://github.com/kirinnee/ferretry/compare/v4.296.0...v4.296.1) (2026-12-05)
+
+### Fixes
+
+* **board:** seed a new PR link from the look that knows the release ([2c34f3a](https://github.com/kirinnee/ferretry/commit/2c34f3aa9991a90a792c4736ce8828d6aa45b1f7))
+* **board:** stop rewriting merged and closed PR cards to refresh polledAt ([c037d81](https://github.com/kirinnee/ferretry/commit/c037d816565c2e159ad9d4a712bcd5f6280a7ee1))
+* **fleet:** keep the credential walk asynchronous, as the daemon's IO rule requires ([178bea6](https://github.com/kirinnee/ferretry/commit/178bea6bd151bdf15c057ed051d13132f3571c01))
+* **fleet:** read a reused credential listing again in full every minute ([ab45a9a](https://github.com/kirinnee/ferretry/commit/ab45a9af00ca8acaac87eb00e256076cb8152f78))
+* **fleet:** reuse credential folder listings only under an unchanged mount table ([21bebcd](https://github.com/kirinnee/ferretry/commit/21bebcd902b9d7519e24fe93649da4c096b27b34))
+* **fleet:** reuse unchanged credential folder listings in the source fence ([4308f08](https://github.com/kirinnee/ferretry/commit/4308f08c3ae40a72bf94b1109ab08c4de9991bb3))
+
+### Performance
+
+* **fleet:** stat a pinned credential tree synchronously ([189e5ae](https://github.com/kirinnee/ferretry/commit/189e5ae807014f8eb0a49365a8f2f7cf40e9ce4e))
+
 ## [4.296.0](https://github.com/kirinnee/ferretry/compare/v4.295.1...v4.296.0) (2026-12-05)
 
 ### Features
