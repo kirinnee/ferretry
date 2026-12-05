@@ -452,7 +452,14 @@ export default definePlugin({
     // model sets live with their own plugins now, so the third tab is the model sets.
     settings: [
       settingsTab('runtimes', { icon: 'cpu', group: 'agents', label: 'Runtimes', order: 10 }),
-      settingsTab('profiles', { icon: 'id-card', group: 'agents', label: 'Profiles', order: 11 }),
+      settingsTab('profiles', {
+        icon: 'id-card',
+        group: 'agents',
+        label: 'Profiles',
+        order: 11,
+        // The library lists every component a profile is built from (MCP servers, skills, instructions).
+        keywords: ['components', 'component', 'built from', 'mcp', 'skills', 'instructions'],
+      }),
       settingsTab('model-sets', { icon: 'boxes', group: 'agents', label: 'Model sets', order: 12 }),
       // v4's Agents tab: permissions, what agents may control, auto-resume, agenda mode, conversations.
       settingsTab('agents', {
