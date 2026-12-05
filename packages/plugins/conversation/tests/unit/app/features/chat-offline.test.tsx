@@ -30,7 +30,14 @@ const machine = (state: { failure?: () => Error; log: string }): FakeClient => {
   return fakeClient(
     {
       [ROUTES.view]: answer(ferretId => ferretSummary(ferretId)),
-      [ROUTES.log]: answer(ferretId => ({ v: 1, ferret: ferretId, log: state.log, start: 0, file: 'f1' })),
+      [ROUTES.log]: answer(ferretId => ({
+        v: 2,
+        ferret: ferretId,
+        log: state.log,
+        start: 0,
+        end: state.log.length,
+        file: 'f1',
+      })),
       [ROUTES.sends]: answer(() => ({ sends: [] })),
       [ROUTES.queue]: answer(() => ({ messages: [] })),
       [ROUTES.question]: answer(() => ({ question: null })),

@@ -44,7 +44,14 @@ const daemon = (log: () => string) =>
     {
       // What Ferrets' route serves: its summary, built through Ferrets' own schema.
       [VIEW]: call => ferretSummary(call.params['ferretId'] ?? ''),
-      [LOG_PAGE]: call => ({ v: 1, ferret: call.params['ferretId'], log: log(), start: 0, file: 'f1' }),
+      [LOG_PAGE]: call => ({
+        v: 2,
+        ferret: call.params['ferretId'],
+        log: log(),
+        start: 0,
+        end: log().length,
+        file: 'f1',
+      }),
       [SENDS]: () => ({ sends: [] }),
       [QUEUE]: () => ({ messages: [] }),
       [QUESTION]: () => ({ question: null }),

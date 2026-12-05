@@ -12,7 +12,14 @@ import type {
 import { ConversationDigestError } from '../lib/session/digest.ts';
 import { ConversationIndex } from '../lib/session/conversation-index.ts';
 import type { TranscriptImageLocator, TranscriptImageTarget } from '../lib/session/image-reader.ts';
-import { readTranscriptPage, tailPage } from '../lib/session/log-page.ts';
+import {
+  lastBoundary,
+  pageEnd,
+  readTranscriptForward,
+  readTranscriptPage,
+  tailEnd,
+  tailPage,
+} from '../lib/session/log-page.ts';
 import { searchTranscriptRecords } from '../lib/session/log-search.ts';
 import { tailTranscriptEvents } from '../lib/session/reader.ts';
 import { TranscriptTailCache } from '../lib/session/tail-cache.ts';
@@ -278,17 +285,42 @@ export class FileTranscriptReads
     const where = await this.#located(ferret);
     if (where.kind === 'unsupported') return await (this.fallback as EntriesFallback).page(ferret, query);
     if (where.kind !== 'found') return where;
+    const bytes = (offset: number, length: number) => where.handle.read(offset, length);
+    if (query.before === undefined && query.from !== undefined) {
+      // FORWARD: a cursor past the end of this file names a place in another one.
+      if (query.from > where.size) return { kind: 'stale' };
+      const forward = await readTranscriptForward(where.source, where.token, ferret, query.from, query.limit).catch(
+        () => undefined,
+      );
+      // A file replaced or truncated under the read is a different file than the cursor came from.
+      if (forward === undefined) return { kind: 'stale' };
+      return { kind: 'read', ...forward, file: where.token };
+    }
     if (query.before === undefined) {
+      // `size` was taken before the tail is read, so every whole record below its last line feed is in what follows.
       const tail = await this.#tail(ferret, where, query.limit);
       if (tail.kind !== 'read') return tail;
       const page = tailPage(tail.events, query.limit, where.size);
-      if (page !== undefined) return { kind: 'read', ...page, file: where.token };
+      if (page !== undefined) {
+        // `end` comes from what the tail SERVED, not from `where.size`: the tail read came after that size was taken.
+        const end = await tailEnd(bytes, page.events, where.size).catch(() => undefined);
+        // An `end` that cannot be found is never replaced by a guess: the page start would serve the tail again.
+        if (end === undefined) return { kind: 'unreadable' };
+        return { kind: 'read', ...page, end, file: where.token };
+      }
     }
     const before = Math.min(query.before ?? where.size, where.size);
     const range = { from: query.from ?? 0, before, limit: query.limit };
     const page = await readTranscriptPage(where.source, where.token, ferret, range).catch(() => undefined);
     if (page === undefined) return { kind: 'unreadable' };
-    return { kind: 'read', ...page, file: where.token };
+    const ended = async (): Promise<number> => {
+      const floor = query.before === undefined ? await lastBoundary(bytes, page.start, where.size) : page.start;
+      return await pageEnd(bytes, page.events, floor, where.size);
+    };
+    // A read that fails with events in hand is unreadable: falling back to the page start would serve them again.
+    const end = await ended().catch(() => undefined);
+    if (end === undefined) return { kind: 'unreadable' };
+    return { kind: 'read', ...page, end, file: where.token };
   }
 
   // read-scoped: none — returns raw events to the reads service, which masks every snippet through the read-scoped redactor

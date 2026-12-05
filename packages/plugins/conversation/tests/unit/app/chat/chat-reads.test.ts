@@ -12,7 +12,7 @@ import { ferretSummary } from '../../../support/app/ferret-view.ts';
 
 const LOG_PAGE = 'GET /v1/ferrets/:ferretId/log-page';
 
-const page = (ferret: string, log: string) => ({ v: 1, ferret, log, start: 0, file: 'f1' });
+const page = (ferret: string, log: string) => ({ v: 2, ferret, log, start: 0, end: log.length, file: 'f1' });
 
 type Conditional = NonNullable<PluginClient['conditional']>;
 
