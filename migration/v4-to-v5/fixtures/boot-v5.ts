@@ -27,7 +27,8 @@
  *   bun boot-v5.ts --fixture <FIXTURE_OUT>     (reads made.json, report.json, v5/; writes boot/)
  */
 import { FerretSummarySchema } from '@ferretry/core-ferrets/contract';
-import { DAEMON_RUN_FILE, DaemonRunSchema } from '@ferretry/kernel/contract';
+import { acceptedName, DAEMON_RUN_FILE, DaemonRunSchema } from '@ferretry/kernel/contract';
+import { createHash } from 'node:crypto';
 import { readTask } from '@ferretry/plugin-board/contract';
 import { ProjectListSchema } from '@ferretry/plugin-projects/contract';
 import { spawn, type Subprocess } from 'bun';
@@ -155,14 +156,23 @@ for (const folder of missingFolders)
   );
 
 // Board and Agenda are off in 5.0 until `work: on` is in config/plugins.yaml: the cards and agenda items are carried, and
-// the owner's own step after the switch (docs/migration/v5-switch-checklist.md) turns them on. The fixture takes that
-// step, so the cards and agenda items made.json records can be read back through v5's own routes.
+// the owner's own step after the switch (docs/migration/v5-switch-checklist.md) turns them on. Turning work on loosens
+// (it is a held edit until the owner confirms it), so the fixture takes both halves of that step: it writes the file and
+// records it as accepted, exactly what `fy config confirm` leaves. Then the cards and agenda items made.json records can be
+// read back through v5's own routes.
 {
   const path = join(home, 'config/plugins.yaml');
   const existing = existsSync(path)
     ? ((parseYaml(await readFile(path, 'utf8')) as Record<string, unknown> | null) ?? {})
     : {};
-  await writeFile(path, stringifyYaml({ ...existing, work: 'on' }), { mode: 0o600 });
+  const text = stringifyYaml({ ...existing, work: 'on' });
+  await writeFile(path, text, { mode: 0o600 });
+  const accepted = join(home, 'state/kernel/accepted-config');
+  await mkdir(accepted, { recursive: true, mode: 0o700 });
+  const record = { format: 1, etag: createHash('sha256').update(text, 'utf8').digest('hex'), text, plugin: 'kernel' };
+  await writeFile(join(accepted, `${acceptedName('plugins.yaml')}.json`), `${JSON.stringify(record, null, 2)}\n`, {
+    mode: 0o600,
+  });
 }
 
 // ─── boot: an empty home first, as the baseline, then the converted one ──────────────────────────────────────────
