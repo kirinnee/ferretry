@@ -113,6 +113,21 @@ describe('login add <tool> for a tool the daemon registers', () => {
     should(world.gateway.called('stage')).be.empty();
   });
 
+  it('should say a registered tool no provider can sign in has none, and stage nothing', async () => {
+    const world = fakeWorld({
+      gateway: {
+        logins: () => loginList(),
+        presets: () => ({ ...catalog(), tools: [{ key: 'tinker', label: 'Tinker' }] }) as never,
+        stage: view,
+      },
+    });
+
+    await should(loginAdd(world.deps, inv(['tinker']))).be.rejectedWith(
+      'Tinker has no provider to sign in with: see `fz login presets`',
+    );
+    should(world.gateway.called('stage')).be.empty();
+  });
+
   it('should keep a provider’s own id as the provider, and claude as Claude Code', async () => {
     const world = home();
 
