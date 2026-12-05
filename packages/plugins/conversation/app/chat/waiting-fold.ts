@@ -1,12 +1,17 @@
-// WAITING MESSAGES, HIDDEN FROM THE CHAT.
+// WAITING MESSAGES, HIDDEN FROM THE CHAT — EXCEPT THE ONES THIS DEVICE JUST SENT.
 //
-// A message that has not gone into the ferret yet — the owner's send saved on this device, a send in the
-// machine's queue, a ferret's note held to be combined with others — is not part of the conversation, so
-// the chat does not draw it at all (the owner's call, 2026-11-04: "hide fully"). It lives on the Queue
-// page, where each can be read, edited or taken back, and appears in the chat once it is delivered. A
-// message that needs the person (failed, refused, unconfirmed, typed but not sent) is NOT waiting and stays.
-// Pure decisions: no clock, no network.
+// A message that has not gone into the ferret yet — a send in the machine's queue, a ferret's note held to be
+// combined with others — is not part of the conversation, so the chat does not draw it at all (the owner's call,
+// 2026-11-04: "hide fully"). It lives on the Queue page, where each can be read, edited or taken back, and appears in
+// the chat once it is delivered. A message that needs the person (failed, refused, unconfirmed, typed but not sent) is
+// NOT waiting and stays.
+//
+// The owner's own send is the exception (2026-12-04, "it should immediately show on the conversation itself"): while
+// this device still holds it (sending, queued on this phone, sent) it is drawn, and it is handed off ONLY to a visible
+// replacement with the same id (`landedIdsShown`). Pure decisions: no clock, no network.
 
+import type { OutboxEntry } from '../composer/send-outbox.ts';
+import { placeLedgerRows } from './ledger-placement.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import { effectiveQueueState } from '../queue/send-queue.ts';
 import type { TranscriptEntry } from './transcript-entries.ts';
@@ -18,8 +23,8 @@ import type { TranscriptEntry } from './transcript-entries.ts';
 export const isWaitingSend = (record: LedgerSendRecord): boolean => {
   if (record.fate !== 'accepted' && record.fate !== 'queued') return false;
   if (record.unread !== undefined || record.typedNotSent === true || record.withdrawn === true) return false;
-  // Saved on this device: waiting for a connection, unless the machine refused it (then the person must act).
-  if (record.outbox !== undefined) return record.outbox.refused !== true;
+  // Held by this device: the person's own send, drawn from the tap (sending, queued on this phone, sent, refused).
+  if (record.outbox !== undefined) return false;
   const state = effectiveQueueState(record);
   if (state !== undefined) return state === 'queued';
   // No queue view (a daemon from before the queue): the ledger's own word — held for a revive, or in the
@@ -38,3 +43,25 @@ export const hideWaiting = (entries: readonly TranscriptEntry[]): readonly Trans
   );
   return kept.length === entries.length ? entries : kept;
 };
+
+/**
+ * The ids the MACHINE's own rows would show in the chat as they stand: placed (worn by a transcript row, or a row of their
+ * own) and not hidden as waiting. A delivered row the transcript has not carried yet is only "landing" — it will be dropped
+ * after its grace — so it does not count. The device's own row is never part of this: it is what waits for it.
+ */
+export const machineShownIds = (
+  transcript: readonly TranscriptEntry[],
+  machineRows: readonly LedgerSendRecord[],
+  nowMs: number,
+): ReadonlySet<string> => {
+  const ids = new Set<string>();
+  for (const entry of hideWaiting(placeLedgerRows(transcript, machineRows, nowMs))) {
+    if (entry.send !== undefined) ids.add(entry.send.sendId);
+    else if (entry.ledger !== undefined && entry.ledger.fate !== 'delivered') ids.add(entry.ledger.sendId);
+  }
+  return ids;
+};
+
+/** The messages this device kept drawn after the machine accepted them, whose own row the chat now shows: let go. */
+export const landedIdsShown = (shown: ReadonlySet<string>, entries: readonly OutboxEntry[]): readonly string[] =>
+  entries.filter(entry => entry.phase === 'sent' && shown.has(entry.id)).map(entry => entry.id);

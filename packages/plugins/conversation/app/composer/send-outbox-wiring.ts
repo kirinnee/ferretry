@@ -76,6 +76,7 @@ export const watchOutbox = (outbox: SendOutbox, environment: OutboxWatchEnvironm
 
 /** The entries of one daemon in a store every daemon's outbox shares: another daemon's rows are never read or written. */
 export const daemonOutboxBackend = (backend: OutboxBackend, daemonId: string): OutboxBackend => ({
+  ...(backend.volatile === true ? { volatile: true as const } : {}),
   all: async () => (await backend.all()).filter(entry => entry.daemonId === daemonId),
   put: async (entry: OutboxEntry) => {
     if (entry.daemonId !== daemonId) throw new Error('an outbox writes only its own daemon’s entries');
