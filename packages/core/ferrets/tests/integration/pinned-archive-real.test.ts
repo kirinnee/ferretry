@@ -113,6 +113,41 @@ describe('the pinned-archive install against real tar and the production downloa
     expect(await readFile(absent.path, 'utf8')).toBe('the existing install');
   });
 
+  test('a candidate is run from its own path first: an accepted one is promoted, a refused one never touches the install and is removed', async () => {
+    const archive = await archiveOf(async root => void (await writeFile(join(root, MEMBER), 'real program')));
+    const w = await world(archive);
+    const roots = w.kernel.roots.root('downloads');
+    const place = roots.resolve('tool/1.0/candidate/bin/tool');
+    if (!place.ok) throw new Error('unplaceable');
+    const candidatePath = place.value;
+    const seen: { path: string; text: string; mode: number; installNow: string }[] = [];
+    const gate = (answer: boolean) => ({
+      path: candidatePath,
+      refusal: 'The candidate was refused.',
+      accept: async (path: string) => {
+        seen.push({
+          path,
+          text: await readFile(path, 'utf8'),
+          mode: (await stat(path)).mode & 0o777,
+          installNow: await readFile(w.path, 'utf8'),
+        });
+        return answer;
+      },
+    });
+    const refused = await installPinnedArchive(w.kernel, { ...(await w.options()), candidate: gate(false) });
+    expect(refused).toEqual({ installed: false, sentence: 'The candidate was refused.' });
+    expect(await readFile(w.path, 'utf8')).toBe('the existing install');
+    expect(await stat(candidatePath).catch(() => undefined)).toBeUndefined();
+    const accepted = await installPinnedArchive(w.kernel, { ...(await w.options()), candidate: gate(true) });
+    expect(accepted).toEqual({ installed: true });
+    expect(await readFile(w.path, 'utf8')).toBe('real program');
+    expect(await stat(candidatePath).catch(() => undefined)).toBeUndefined();
+    expect(seen).toEqual([
+      { path: candidatePath, text: 'real program', mode: 0o700, installNow: 'the existing install' },
+      { path: candidatePath, text: 'real program', mode: 0o700, installNow: 'the existing install' },
+    ]);
+  });
+
   test('a directory sync that fails AFTER the rename reports the install that happened, not a failure over a replaced file', async () => {
     const archive = await archiveOf(async root => void (await writeFile(join(root, MEMBER), 'real program')));
     let target = '';
