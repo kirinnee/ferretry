@@ -14,6 +14,10 @@ import {
 const REQUEST = 'a'.repeat(32);
 const AT = '2026-11-07T12:00:00.000Z';
 const UNTIL = '2026-11-07T12:02:00.000Z';
+/** Replays every request, as a restart that is far inside every window would. */
+const ALL = () => true;
+const heldBy = async (journal: InputStateJournal, session: string) =>
+  (await journal.quarantines()).filter(held => held.sessionId === session);
 function fixture() {
   const folder = new MemoryStateFolder();
   const journal = new InputStateJournal(
@@ -43,8 +47,8 @@ test('I78 I84 durable evidence preserves separate attempts, grouped aliases and 
   await journal.quarantine('f1', first);
   await journal.quarantine('f1', second);
   await journal.quarantine('f1', ended);
-  expect(await journal.quarantines('f1')).toEqual([first, { ...second, until: AT }, ended]);
-  expect(await journal.quarantines('f2')).toEqual([]);
+  expect(await heldBy(journal, 'f1')).toEqual([first, { ...second, until: AT }, ended]);
+  expect(await heldBy(journal, 'f2')).toEqual([]);
   const lines = (folder.raw(HoldsFile) ?? '')
     .trim()
     .split('\n')
@@ -65,8 +69,8 @@ test('I82 hold discovery and replay never read mutable request records; damaged 
   folder.plant(InputRequestFiles, '{damaged', REQUEST);
   await journal.quarantine('f1', event(1));
   expect(await journal.quarantineSessions()).toEqual(['f1']);
-  expect(await journal.quarantines('f1')).toEqual([event(1)]);
-  await expect(journal.history('f1')).rejects.toThrow('input request record cannot be read');
+  expect(await heldBy(journal, 'f1')).toEqual([event(1)]);
+  await expect(journal.history(ALL)).rejects.toThrow('input request record cannot be read');
   await expect(journal.promptOf(REQUEST)).rejects.toThrow('input request record cannot be read');
 });
 
@@ -139,7 +143,7 @@ describe('the request records', () => {
     });
     expect(stored).toMatchObject({ format: 1, id: REQUEST, ferret: 'f1', state: 'pending', raisedAt: RAISED });
     expect(await journal.promptOf(REQUEST)).toBe('Password:');
-    expect(await journal.history('f1')).toEqual([
+    expect(await journal.history(ALL)).toEqual([
       {
         type: INPUT_JOURNAL_EVENT_TYPES.requested,
         requestId: REQUEST,
@@ -167,7 +171,7 @@ describe('the request records', () => {
       'f1',
       published('expired', INPUT_JOURNAL_EVENT_TYPES.expired, { reason: 'expired' as InputEvent['reason'] }),
     );
-    const [event] = await journal.history('f1');
+    const [event] = await journal.history(ALL);
     expect(event).toMatchObject({
       type: INPUT_JOURNAL_EVENT_TYPES.expired,
       state: 'expired',
@@ -182,7 +186,7 @@ describe('the request records', () => {
     const { folder, journal } = withCards({});
     await journal.publish('f1', published('cancelled', INPUT_JOURNAL_EVENT_TYPES.cancelled));
     expect(folder.raw(InputRequestFiles, REQUEST)).toBeUndefined();
-    expect(await journal.history('f1')).toEqual([]);
+    expect(await journal.history(ALL)).toEqual([]);
     expect(await journal.promptOf(REQUEST)).toBeUndefined();
   });
 
@@ -201,23 +205,26 @@ describe('the request records', () => {
       }),
       REQUEST,
     );
-    const [event] = await journal.history('f1');
+    const [event] = await journal.history(ALL);
     // A record that never named fields is as careful as the one sensitivity it did name.
     expect(event).toMatchObject({ sensitivity: 'private', submit: 'agent', type: INPUT_JOURNAL_EVENT_TYPES.delivered });
   });
 
-  test('history is the asking ferret’s own, and a request whose card is gone is not replayed', async () => {
+  test('history spans every ferret, and a request the replay refuses is not looked up', async () => {
     const other = 'b'.repeat(32);
-    const { journal } = withCards({ [REQUEST]: 'A7' });
+    const { journal } = withCards({ [REQUEST]: 'A7', [other]: 'A8' });
     await journal.publish('f1', published('pending', INPUT_JOURNAL_EVENT_TYPES.requested), request());
     await journal.publish(
       'f2',
       published('pending', INPUT_JOURNAL_EVENT_TYPES.requested, { requestId: other, sessionId: 'f2' }),
       request({ id: other, sessionId: 'f2' } as Partial<InputRequest>),
     );
-    expect((await journal.history('f1')).map(event => event.requestId)).toEqual([REQUEST]);
-    expect(await journal.history('f2')).toEqual([]);
-    expect(await journal.history('nobody')).toEqual([]);
+    expect((await journal.history(ALL)).map(event => [event.sessionId, event.requestId])).toEqual([
+      ['f1', REQUEST],
+      ['f2', other],
+    ]);
+    // A request the replay refuses is not replayed, and its card is not even looked up.
+    expect(await journal.history(() => false)).toEqual([]);
   });
 });
 
@@ -254,7 +261,7 @@ describe('the hold evidence', () => {
         event: 'revealed',
       })}\n`,
     );
-    expect((await journal.quarantines('f1')).map(held => held.hold)).toEqual([`${REQUEST}/1`]);
+    expect((await heldBy(journal, 'f1')).map(held => held.hold)).toEqual([`${REQUEST}/1`]);
     expect([...(await journal.quarantineSessions())].sort()).toEqual(['f1', 'f2']);
   });
 });

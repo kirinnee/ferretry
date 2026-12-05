@@ -235,14 +235,19 @@ export interface InputAgentNotifier {
   tell(sessionId: string, agendaId: AgendaId, message: string): Promise<void>;
 }
 
-/** The session journal: ids and states only (`InputEvent`). `history` is replayed on start. */
+/** The session journal: ids and states only (`InputEvent`). `history` and `quarantines` are replayed on start. */
 export interface InputJournal {
   /** `request`: the request as it stands, so a store that keeps the request itself (not only events) can. */
   publish(sessionId: string, event: InputEvent, request?: InputRequest): Promise<void>;
-  history(sessionId: string): Promise<readonly InputEvent[]>;
+  /**
+   * Every session's requests, read in ONE pass (each event carries its `sessionId`). `replay` says whether a request
+   * in that state, expiring then, can still come back: one that cannot is not looked up on its card.
+   */
+  history(replay: (state: InputEvent['state'], expiresAt: string) => boolean): Promise<readonly InputEvent[]>;
   /** A quarantine starting or ending: names and an end time, so a restart keeps it. */
   quarantine(sessionId: string, event: InputQuarantineEvent): Promise<void>;
-  quarantines(sessionId: string): Promise<readonly InputQuarantineEvent[]>;
+  /** Every session's holds, read in ONE pass (each event carries its `sessionId`). */
+  quarantines(): Promise<readonly InputQuarantineEvent[]>;
   /** A separate durable hold log can discover sessions even when their request records are gone. */
   quarantineSessions?(): Promise<readonly string[]>;
 }
