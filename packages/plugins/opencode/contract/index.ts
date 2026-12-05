@@ -2,6 +2,9 @@ import { defineConfig, defineState, type Loosens } from '@ferretry/kernel/contra
 import { z } from 'zod';
 
 export const OPENCODE = 'opencode';
+
+/** The one host OpenCode's pinned release is downloaded from (its npm platform package); the only network this plugin may touch. */
+export const OPENCODE_RELEASE_HOST = 'registry.npmjs.org';
 export const HarnessConfigSchema = z.strictObject({
   binary: z.string().min(1).optional(),
   permissionMode: z.enum(['auto', 'skip']).default('skip'),

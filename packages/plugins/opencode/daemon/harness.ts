@@ -1,5 +1,7 @@
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import {
+  installedPinnedProgram,
+  installPinnedProgram,
   LaunchRefusal,
   type Harness,
   type LaunchSpec,
@@ -12,6 +14,7 @@ import { HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
 import { isolatedCommand, isolatedEnvironment, OPENCODE_HOME_ENV } from './lib/environment.ts';
 import { OPENCODE_FACTS, opencodeHomes } from './lib/home.ts';
 import { sessionStore } from './adapters/session-store.ts';
+import { OPENCODE_PROGRAM, OPENCODE_VERSION } from './lib/release.ts';
 import { opencodeScreen } from './lib/screen.ts';
 
 /** What a launch on an Anthropic subscription credential is refused with; Ferrets answers it as written. */
@@ -22,28 +25,37 @@ export function opencodeHarness(
   kernel: KernelPorts,
   config: () => HarnessConfig,
   models: HarnessRuntimeDescriptor['models'],
+  install: typeof installPinnedProgram = installPinnedProgram,
 ): Harness {
   const homes = opencodeHomes(kernel);
+  /** The version `binary --version` prints, or `undefined` when it is not a working OpenCode V2. */
+  const versionOf = async (binary: string) => {
+    const root = kernel.roots.root('agent-homes');
+    const at = root.resolve('probe');
+    if (!at.ok) return undefined;
+    await root.ensurePrivateDirectory(at.value);
+    // A program that cannot start (a missing path, the wrong CPU or libc) is "not installed", not a failure.
+    const version = await kernel.spawn
+      .run(binary, ['--version'], {
+        env: isolatedEnvironment(at.value),
+        cwd: at.value,
+        sealed: true,
+        timeout: seconds(5),
+      })
+      .catch(() => undefined);
+    if (version === undefined) return undefined;
+    const match = /^(?:opencode\s+)?v?(2\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)\s*$/u.exec(version.stdout.trim());
+    return version.exitCode === 0 && match?.[1] !== undefined ? { binary, version: match[1] } : undefined;
+  };
   const probe = async () => {
     const configured = HarnessConfigSchema.parse(config());
-    let binary = configured.binary;
+    let binary = configured.binary ?? (await installedPinnedProgram(kernel, OPENCODE_PROGRAM));
     if (binary === undefined) {
       const found = await kernel.spawn.run('which', ['opencode'], { sealed: true, timeout: seconds(5) });
       if (found.exitCode !== 0 || !found.stdout.trim().startsWith('/')) return undefined;
       binary = found.stdout.trim();
     }
-    const root = kernel.roots.root('agent-homes');
-    const at = root.resolve('probe');
-    if (!at.ok) return undefined;
-    await root.ensurePrivateDirectory(at.value);
-    const version = await kernel.spawn.run(binary, ['--version'], {
-      env: isolatedEnvironment(at.value),
-      cwd: at.value,
-      sealed: true,
-      timeout: seconds(5),
-    });
-    const match = /^(?:opencode\s+)?v?(2\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)\s*$/u.exec(version.stdout.trim());
-    return version.exitCode === 0 && match?.[1] !== undefined ? { binary, version: match[1] } : undefined;
+    return await versionOf(binary);
   };
   let discovered: Awaited<ReturnType<typeof probe>>;
   const locate = async () => {
@@ -104,7 +116,19 @@ export function opencodeHarness(
       },
       homeEnv: OPENCODE_HOME_ENV,
       detect: discover,
-      install: { npm: ['install', '-g', '@opencode/cli@^2'] },
+      // No package manager here, on purpose: setup downloads the pinned release's program and runs nothing from the package.
+      installer: {
+        command: `download OpenCode ${OPENCODE_VERSION} from registry.npmjs.org (size and SHA-256 are checked first; npm and Node never run)`,
+        run: async () => {
+          const done = await install(kernel, OPENCODE_PROGRAM);
+          if (!done.installed) return done;
+          // A binary that does not report exactly the pinned version (a musl host, a wrong CPU) is not an install.
+          const found = await versionOf(done.binary);
+          return found?.version === OPENCODE_VERSION
+            ? { installed: true }
+            : { installed: false, sentence: `The pinned OpenCode ${OPENCODE_VERSION} does not run on this machine.` };
+        },
+      },
       models,
     },
     discover,

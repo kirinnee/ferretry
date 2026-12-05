@@ -40,6 +40,19 @@ const HARNESSES: Readonly<Record<string, Harness>> = {
       'darwin-arm64': '@github/copilot-darwin-arm64',
     },
   },
+  opencode: {
+    plugin: 'opencode',
+    prefix: 'OPENCODE',
+    label: 'OpenCode',
+    member: 'package/bin/opencode',
+    // x64 pins the `-baseline` build: it runs on every x64 CPU, so no AVX2 detection is needed.
+    packages: {
+      'linux-x64': '@opencode/cli-linux-x64-baseline',
+      'linux-arm64': '@opencode/cli-linux-arm64',
+      'darwin-x64': '@opencode/cli-darwin-x64-baseline',
+      'darwin-arm64': '@opencode/cli-darwin-arm64',
+    },
+  },
 };
 
 interface Row {
