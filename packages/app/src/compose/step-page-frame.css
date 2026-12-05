@@ -407,13 +407,3 @@
   color: var(--muted);
   font-size: calc(var(--font-size-base) - 1.5px);
 }
-
-/* A ghost Back locked while the page is working must read as locked next to the busy Next (the global fade is too faint on a ghost). */
-.fy-spf__button[data-variant='ghost']:disabled {
-  opacity: 0.4;
-}
-
-/* The footer's three buttons read as equal: a ghost Back keeps a hairline edge so its fixed width is visible. */
-.fy-spf__footer .fy-spf__button[data-variant='ghost'] {
-  border-color: var(--border);
-}
