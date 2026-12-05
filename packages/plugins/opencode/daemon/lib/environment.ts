@@ -40,6 +40,8 @@ export function isolatedCommand(home: string, binary: string, args: readonly str
     'env',
     ...UNSET.flatMap(name => ['-u', name]),
     ...Object.entries(isolatedEnvironment(home)).map(([name, value]) => `${name}=${value}`),
+    // The pinned program must not replace itself with a newer release (measured: the 2.4.5 binary reads this name).
+    'OPENCODE_DISABLE_AUTOUPDATE=1',
     binary,
     ...args,
     '--standalone',
