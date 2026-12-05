@@ -4,6 +4,7 @@ import {
   constants,
   createReadStream,
   existsSync,
+  lstatSync,
   openSync,
   rmdirSync,
   unlinkSync,
@@ -167,6 +168,15 @@ export class NodeGuardDisk implements GuardDisk, FolderDisk {
   async identity(path: string): Promise<FileIdentity | undefined> {
     try {
       return fileIdentityOf(await lstat(path, { bigint: true }));
+    } catch (error) {
+      if (isMissing(error)) return undefined;
+      throw error;
+    }
+  }
+
+  identitySync(path: string): FileIdentity | undefined {
+    try {
+      return fileIdentityOf(lstatSync(path, { bigint: true }));
     } catch (error) {
       if (isMissing(error)) return undefined;
       throw error;

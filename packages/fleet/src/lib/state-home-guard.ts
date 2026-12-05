@@ -117,6 +117,11 @@ export interface GuardDisk {
   realpath(path: string): Promise<string>;
   /** The entry itself (`lstat`), never followed; `undefined` when nothing is there. */
   identity(path: string): Promise<FileIdentity | undefined>;
+  /**
+   * {@link identity} answered synchronously, where the disk can. A pinned tree's walk stats thousands of folders
+   * per resolve; done one awaited call at a time, each is a thread-pool hop and a loop wakeup, ten times the cost.
+   */
+  identitySync?(path: string): FileIdentity | undefined;
   /** Opens to read, without blocking on a pipe. */
   openRead(path: string): Promise<GuardReadHandle>;
   openDirectory(path: string): Promise<GuardDirectoryHandle>;

@@ -139,7 +139,10 @@ async function walkPinnedTree(
   listed: Map<string, ListedFolder>,
   pins: Pin[],
 ): Promise<void> {
-  const top = await disk.identity(root);
+  // Synchronous where the disk allows: thousands of awaited stats are a thread-pool hop and a loop wakeup each.
+  const statOf = async (path: string): Promise<FileIdentity | undefined> =>
+    disk.identitySync === undefined ? await disk.identity(path) : disk.identitySync(path);
+  const top = await statOf(root);
   if (top?.kind !== 'directory') return;
   // Nothing below the root is a link the walk follows, so each entry's real place is the root's real path below.
   const real = await disk.realpath(root).catch(() => {
@@ -154,7 +157,7 @@ async function walkPinnedTree(
     else {
       const fresh: { name: string; identity: FileIdentity }[] = [];
       for (const name of await disk.list(path)) {
-        const entry = await disk.identity(join(path, name));
+        const entry = await statOf(join(path, name));
         if (entry !== undefined) fresh.push({ name, identity: entry });
       }
       entries = fresh;
@@ -163,7 +166,7 @@ async function walkPinnedTree(
     for (const { name, identity: listedAs } of entries) {
       const child = join(path, name);
       // A folder is stat'ed now even from a reused listing: its own names may have changed since.
-      const entry = reused && listedAs.kind === 'directory' ? await disk.identity(child) : listedAs;
+      const entry = reused && listedAs.kind === 'directory' ? await statOf(child) : listedAs;
       if (entry === undefined) continue;
       pins.push({ device: entry.device, inode: entry.inode, place: join(place, name) });
       if (entry.kind === 'directory') await folder(child, join(place, name), entry);
