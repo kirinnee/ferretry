@@ -120,7 +120,8 @@ describe('the access.passkey step, in a real browser', () => {
         for (const height of sizes) expect(height).toBeGreaterThanOrEqual(44);
         const next = await box(tab, '[data-step-next]');
         expect(next.height).toBeGreaterThanOrEqual(44);
-        expect(next.width).toBeLessThan(variant.width * 0.6);
+        // Onboarding O1: a phone's Next is the full column; a desktop's is as wide as its label.
+        if (!variant.phone) expect(next.width).toBeLessThan(variant.width * 0.6);
         expect(
           await tab.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
         ).toBe(true);

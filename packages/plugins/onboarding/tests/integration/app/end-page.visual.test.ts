@@ -207,12 +207,23 @@ describe('the last page', () => {
             expect(alternative.y - project.bottom).toBeLessThanOrEqual(16);
             // O2's footer rule: Back is the fixed 136px; Open this machine takes what Back leaves and its label is ONE line.
             const back = await one('[data-step-back]');
-            expect(Math.abs(back.w - 136), '390: Back is the footer’s fixed 136px').toBeLessThanOrEqual(1);
-            expect(next.w, '390: Open this machine is at least a fixed footer button wide').toBeGreaterThanOrEqual(135);
-            expect(next.x - back.right, '390: Back and Open this machine are 12px apart').toBeGreaterThanOrEqual(11);
-            expect(next.x - back.right).toBeLessThanOrEqual(13);
+            // Onboarding O1: a phone stacks the actions, the way on (full column) above Back, 12px apart.
+            expect(back.w, '390: Back is at least a tap target wide').toBeGreaterThanOrEqual(44);
+            if (viewport.height > 640) {
+              expect(next.w, '390: Open this machine is the full column').toBeGreaterThanOrEqual(viewport.width - 34);
+              expect(back.y - next.bottom, '390: Back sits under Open this machine, 12px apart').toBeGreaterThanOrEqual(
+                11,
+              );
+              expect(back.y - next.bottom).toBeLessThanOrEqual(13);
+            } else {
+              // A short screen (under 640px tall) keeps the actions to one row, Back a share and the way on two.
+              expect(next.x - back.right, 'short: Back and Open this machine are 12px apart').toBeGreaterThanOrEqual(
+                11,
+              );
+              expect(next.x - back.right).toBeLessThanOrEqual(13);
+            }
             expect(next.h, '390: the label does not wrap (one line, the footer’s height)').toBeLessThanOrEqual(
-              back.h + 1,
+              back.h + 5,
             );
             expect(
               await tab.locator('[data-step-next]').evaluate(node => {

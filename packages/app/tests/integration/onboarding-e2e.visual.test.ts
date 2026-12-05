@@ -322,7 +322,7 @@ const shot = async (tab: Page, variant: Variant, name: string): Promise<void> =>
 
 /**
  * C59 Q7 (O8-2), B221: ONE desktop reading column per page type. The page's words are measured inside its gutters: a page outside the
- * step frame (get-started, pairing) is the step frame's `--fy-reading-w` token wide, a step page is its one 600px column. Only a desktop is measured.
+ * step frame (get-started, pairing) is the step frame's `--col` token wide, a step page is its one 600px column. Only a desktop is measured.
  */
 const STEP_COLUMN = 600;
 const readingWidths: { key: string; kind: 'single' | 'wide'; w: number }[] = [];
@@ -339,16 +339,15 @@ const assertReadingWidth = async (tab: Page, variant: Variant, key: string): Pro
     return {
       content: column.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight),
       wide: column.classList.contains('fy-spf__page'),
-      single: token('--fy-reading-w'),
+      single: token('--col'),
     };
   });
   expect(read, `${key}: a reading column`).not.toBeNull();
   if (read === null) return;
   const kind = read.wide ? 'wide' : 'single';
   readingWidths.push({ key, kind, w: read.content });
-  const gutter = 32;
-  expect(read.content, `${key}: the ${kind} reading column is the step frame's token minus its gutters`).toBeCloseTo(
-    read.wide ? STEP_COLUMN : read.single - gutter,
+  expect(read.content, `${key}: the ${kind} reading column is the step frame's --col`).toBeCloseTo(
+    read.wide ? STEP_COLUMN : read.single,
     0,
   );
 };
@@ -453,9 +452,11 @@ const inspect = async (
   // Collected, not asserted here: the gate found pages whose Back/Next footer sits below the first screen (see the gaps below).
   if (read.footerBottom > variant.height + 1) seen.footerOffScreen.push(`${variant.name}:${key}`);
   for (const button of read.footer) {
-    expect(button.w, `${key}: ${button.label} is not full width`).toBeLessThan(
-      (variant.width < 600 ? 0.7 : 0.5) * variant.width,
-    );
+    // Onboarding O1 (design s02 §2.2): a desktop button is as wide as its label (under half the page); a phone's Next is the full column
+    // (width - 32), so no button is wider than the column.
+    if (variant.width < 600)
+      expect(button.w, `${key}: ${button.label} fits the column`).toBeLessThanOrEqual(variant.width - 32 + 0.5);
+    else expect(button.w, `${key}: ${button.label} is not full width`).toBeLessThan(0.5 * variant.width);
     expect(button.h, `${key}: ${button.label} is a 44px target`).toBeGreaterThanOrEqual(43.5);
   }
   // Item 3: the title sits right over the page (no dead band between them), and Later is a real button in the footer row
@@ -467,23 +468,35 @@ const inspect = async (
     40,
   );
   const row = await footerButtons(tab);
-  expect(
-    row.map(button => button.label),
-    `${key}: the footer row is Back · Later · Next`,
-  ).toEqual([
+  const wanted = [
     ...(opts.first === true ? [] : ['Back']),
     opts.later ?? 'Later',
     ...(opts.noNext === true ? [] : ['Next']),
-  ]);
-  expect(
-    Math.max(...row.map(button => button.y)) - Math.min(...row.map(button => button.y)),
-    `${key}: one row`,
-  ).toBeLessThan(2);
+  ];
+  const labels = row.map(button => button.label);
+  if (variant.width >= 600) {
+    expect(labels, `${key}: the footer row is Back · Later · Next`).toEqual(wanted);
+    expect(
+      Math.max(...row.map(button => button.y)) - Math.min(...row.map(button => button.y)),
+      `${key}: one row`,
+    ).toBeLessThan(2);
+  } else {
+    // A phone stacks (design s02 §2.2): Next on top, full width; Back and Later share the row under it.
+    expect([...labels].sort(), `${key}: the footer holds Back · Later · Next`).toEqual([...wanted].sort());
+    const under = row.filter(button => button.label !== 'Next');
+    const next = row.find(button => button.label === 'Next');
+    expect(
+      Math.max(...under.map(button => button.y)) - Math.min(...under.map(button => button.y)),
+      `${key}: Back and Later share a row`,
+    ).toBeLessThan(2);
+    if (next !== undefined && under.length > 0)
+      expect(next.y + next.h, `${key}: Next is above them`).toBeLessThanOrEqual((under[0]?.y ?? 0) + 0.5);
+  }
   expect(
     row.find(button => button.label === (opts.later ?? 'Later'))?.mark,
     `${key}: Later is the frame's own button`,
   ).toContain('data-step-later');
-  expect(await tab.locator('.fy-spf__page [data-flow-later]').count(), `${key}: no Later link inside the page`).toBe(0);
+  expect(await tab.locator('.fy-spf__body [data-flow-later]').count(), `${key}: no Later link inside the page`).toBe(0);
   // Item 5: at the end of the scroll nothing the page draws sits under the sticky footer (every element measured, not one marker).
   expect(
     await underFooter(tab, '[data-step-footer]'),

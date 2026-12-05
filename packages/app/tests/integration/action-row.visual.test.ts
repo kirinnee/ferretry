@@ -349,7 +349,7 @@ describe('C59 the shared answer row', () => {
       ['footer2', 2],
       ['footer3', 3],
     ] as const)
-      it(`${variant.name}: the step footer with ${count} button(s) ${variant.phone ? 'splits the row in equal tracks' : 'groups Back with the buttons that move on, at the right end'}`, async () => {
+      it(`${variant.name}: the step footer with ${count} button(s) ${variant.phone ? 'puts Next on top, full width, and Back and Later in equal shares under it' : 'groups Back with the buttons that move on, at the right end'}`, async () => {
         const { tab, close } = await open(variant, scene);
         try {
           const buttons = await boxes(tab, '.fy-spf__footer .fy-spf__button');
@@ -357,12 +357,15 @@ describe('C59 the shared answer row', () => {
           const [row] = await boxes(tab, '.fy-spf__actions');
           if (row === undefined) throw new Error('actions');
           if (variant.phone) {
-            const inner = row.w - 32;
-            const gaps = (count - 1) * 12;
-            for (const button of buttons)
+            // Onboarding O1: Next is the full row on top; Back and Later share the row under it in equal halves.
+            const next = buttons.at(-1);
+            if (next === undefined) throw new Error('next');
+            expect(Math.abs(next.w - row.w), 'Next is the full row').toBeLessThanOrEqual(1.5);
+            const under = buttons.slice(0, -1);
+            for (const button of under)
               expect(
-                Math.abs(button.w - (inner - gaps) / count),
-                `one of ${count}: an equal track`,
+                Math.abs(button.w - (row.w - (under.length - 1) * 12) / under.length),
+                `one of ${under.length}: an equal share of the row under Next`,
               ).toBeLessThanOrEqual(1.5);
           } else if (count > 1) {
             const first = buttons[0];
