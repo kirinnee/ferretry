@@ -498,6 +498,49 @@ describe('the machine agent browser, in a real Chrome', () => {
     await call({ tool: 'browser.close', name: 'life' });
   }, 90_000);
 
+  it('should still list the tabs while a dialog freezes one, and still refuse to read an app tab while a code is live', async () => {
+    // Arrange — an app tab, and a tab frozen by a prompt nobody answered: its fields can no longer be inspected.
+    await tools.call(agent('s1'), { tool: 'browser.open', name: 'app-tab', url: `${base}/form` });
+    await tools.call(agent('s1'), { tool: 'browser.open', name: 'frozen', url: `${base}/lifecycle` });
+    const opened = await tools.call(agent('s1'), { tool: 'browser.click', name: 'frozen', selector: '#ask' });
+    // The same browser, seen while a pairing code is live and this site is the app's.
+    const live = new AgentToolService({
+      browser,
+      control,
+      kernel: browserKernel().kernel,
+      policy: { allows: async () => true },
+      files: rootFiles(
+        workRoots(join(root, 'work'), join(root, 'work', '.fy')),
+        nodeStagedFiles(join(root, 'upload'), wallClock()),
+      ),
+      binaryName: 'fy',
+      protection: { now: () => Date.now(), appOrigins: () => new Set([new URL(base).origin]), liveSince: () => true },
+    });
+    const refusal = async (name: string) =>
+      await live.call(agent('s1'), { tool: 'browser.read', name, selector: '#o' }).then(
+        () => undefined,
+        (error: unknown) => error as AgentToolError,
+      );
+
+    // Act
+    const tabs = await live.call(agent('s1'), { tool: 'browser.tabs', action: 'list' });
+    const app = await refusal('app-tab');
+    const frozen = await refusal('frozen');
+
+    // Assert — only the list stops failing: a tab it lists as withheld is no safer to read.
+    should(opened.summary).containEql('prompt dialog is waiting');
+    should(tabs.summary).containEql('%browser:frozen');
+    should(app).be.instanceOf(AgentToolError);
+    should(app?.code).equal('forbidden');
+    should(app?.message).containEql('pairing code');
+    should(frozen).be.instanceOf(AgentToolError);
+    should(frozen?.code).equal('forbidden');
+    // The worker dismisses a dialog nobody answers after its hold (30 s); this run may have outlasted it.
+    await tools.call(agent('s1'), { tool: 'browser.dialog', name: 'frozen', action: 'dismiss' }).catch(() => undefined);
+    await tools.call(agent('s1'), { tool: 'browser.close', name: 'frozen' });
+    await tools.call(agent('s1'), { tool: 'browser.close', name: 'app-tab' });
+  }, 90_000);
+
   it('should hand a page files through an input, a file dialog and a dropzone, and refuse a path outside the folder or in the state home', async () => {
     // Arrange
     const work = join(root, 'work');

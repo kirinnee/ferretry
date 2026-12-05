@@ -142,7 +142,8 @@ it('clean native frames take one selector scan per page, no snapshots and no ren
     async () => {
       throw new Error('clean frames need no compositor');
     },
-    work => work,
+    // Bounded like the worker's own: an unbounded capture outlives this test's timeout and Bun waits on it for good.
+    work => Promise.race([work, Bun.sleep(5_000).then(() => Promise.reject(new Error('capture did not answer')))]),
     () => Date.now(),
   );
   await expect(capture.frame(target, 'unprimed-native-pixels', Date.now() / 1000)).rejects.toThrow();
