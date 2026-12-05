@@ -8,15 +8,26 @@ title: Never block — the daemon's main thread never does work that grows with 
 **Status: design. Nothing here is built unless a row says so.** 5.0 only (`rebuild/5.0-after`).
 Owner ask, 2026-12-05: _"keeping daemon fast (all this bullshit about managing files, can we fix ALL instances of
 these, and NEVER block the server or daemon?"_
-Companion document: [Harness link](harness-link.md) (how a ferret's harness is watched and driven; it obeys this
-document's rule and owns the transcript Records by offset that §6.3 feeds on; it lands in its own PR, #2779, so the
-link resolves once both are merged). Built on
+
+**Revision 2, 2026-12-05, after the owner's review.** The owner **adopted the speed budgets as automatic gates** (Q5)
+and **accepted four settings** (Q7): background work may use 20 % of the main thread, the last 48 h is the hot set,
+answers are capped at 256 KiB with pages of 50, and gzip stays opt-in per audited route (§11). He also asked: _"the
+daemon stuff should always have limit, or use search etc -- make sure its all fast, and have cache if needed. and
+always fan out many request so its scalable and nothing is blocking. let me know if these makes sense, or are all of
+these accounted for already"_. **It makes sense, and most of it was here; the gaps are now rules:** limits and paging
+were already NB2 and NB7; search is now a route rule (§6.6); every cache now has a bound (NB10, §6.8); fan-out is new
+(NB9, §6.9). The answers to all of his comments are in [Component map](component-map.md) §9.
+
+Companion documents, both in PR [#2779](https://github.com/kirinnee/ferretry/pull/2779) (the links resolve once both
+PRs are merged): [Ferret-tail](harness-link.md) (one per running ferret, in the Tail host process: it turns harness
+output into Records and publishes the `records-appended` event §6.3 feeds on) and [Component map](component-map.md)
+(every component's process, cgroup slice, caches and interfaces). Built on
 [The event-driven daemon](event-driven-daemon.md) and [Housekeeping worker](housekeeping-worker.md) (both written for
 4.x; this document is their 5.0 successor), [Kernel fence](kernel-fence.md) and
 [One fact, one owner](one-fact-one-owner.md).
 
-**Verified against `origin/rebuild/5.0-after` at `396f77674f` (2026-12-05).** Every `file:line` was read at that
-commit. Number labels: **M** measured · **D** stated by the code or a document (cited) · **C** computed from an M or D
+**Verified against `origin/rebuild/5.0-after` at `396f77674f` (2026-12-05); revision 2's new claims at `63fe5e96f9`.**
+Every `file:line` was read at that commit. Number labels: **M** measured · **D** stated by the code or a document (cited) · **C** computed from an M or D
 figure (the sum is shown) · **G** a guess or a target not yet measured.
 
 ---
@@ -25,10 +36,12 @@ figure (the sum is shown) · **G** a guess or a target not yet measured.
 
 1. **One rule** (§1): the daemon's main thread, and every request path, never does work that grows with the data.
    A request costs a page. A timer costs what changed. Anything that must touch everything is a paced background
-   sweep or a worker. Eight sub-rules (NB1–NB8), each enforced by a gate, not by review.
+   sweep or a worker. Ten sub-rules (NB1–NB10), each enforced by a gate, not by review. NB9 (fan out, never wait in
+   line) and NB10 (every cache is bounded) are new in revision 2.
 2. **Budgets with numbers** (§1.2): no main-thread slice over 50 ms, loop delay p99 ≤ 20 ms, an idle daemon ≤ 2 % of
-   one core, every GET the app uses p99 ≤ 50 ms, on a 66,000-file / 50 GB store. Targets (G), set against the
-   BEFORE bench.
+   one core, every GET the app uses p99 ≤ 50 ms, on a 66,000-file / 50 GB store. **Adopted by the owner as automatic
+   gates (Q5, 2026-12-05):** the standing bench fails a change that misses one, and a budget is never raised to let a
+   change pass.
 3. **5.0 breaks it today, measured** (§3): **12.3 %** of the main thread busy for ever from one title sweep, **88,343**
    kernel fs calls every 5 s, the conversation list at **302 ms**, a cold build holding **87 %** of main for 40 s, and
    ~**524 s** of main CPU for the owner's first boot (C).
@@ -38,18 +51,20 @@ figure (the sum is shown) · **G** a guess or a target not yet measured.
    (a **407 ms** model hash), unbounded synchronous SQLite, and a child process per item. 5.0 already kept nearly all
    `*Sync` calls off serving paths; it lost on everything else. Two correctness slips fell out too (§4.2).
 5. **The architecture** (§5–§6, DDD): each bounded context owns its facts and its derived index; the index learns of
-   change by **event** (own writes, `records-appended` cursors from the [Harness link](harness-link.md)), never by
+   change by **event** (own writes, and `records-appended` from each [ferret-tail](harness-link.md)), never by
    rescanning; growing files are read through **held handles by offset**; parsing and bulk SQLite run on **context
-   workers**; walks exist only as **paced backstop sweeps** under a kernel **Pacer**; every answer is paged, `304`-able
-   and gzip-audited; every queue is bounded.
-6. **First workstream** (§7): the conversation index (card B214) — six PRs, the first of which removes the for-ever
+   workers in the Work host process**, and each ferret's live state in the **Tail host process**, each in its own
+   cgroup slice ([Component map](component-map.md) §3); walks exist only as **paced backstop sweeps** under a kernel
+   **Pacer**; every answer is paged, `304`-able and gzip-audited; every list can be searched through an index; every
+   queue and every cache is bounded; a request fans out and never waits on the slowest part.
+6. **First workstream** (§7): the conversation index (task B214) — six PRs, the first of which removes the for-ever
    cost in ~250 lines.
 7. **It cannot come back** (§8): the `no-sync-io` ledger loses its `gap` class; a new `no-unbounded-io` ledger counts
    every walk, whole read and unbounded SQL in daemon code; the loop meter logs at 100 ms with who ran it; a standing
    synthetic 66k-file bench gates `main`.
-8. **PR plan** (§9): ~48 PRs ordered by win per line, seven with a full security review; three small kernel
-   additions (held handles for workers, state reads from an offset, a read-only SQLite handle). **Owner decisions**
-   D1–D11 in §11, each with a recommendation.
+8. **PR plan** (§9): ~49 PRs ordered by win per line, six with a full security review; small kernel additions
+   (state reads from an offset, a read-only SQLite handle, a bounded cache, a fan-out helper). **Owner decisions** in
+   §11: D1, D2, D5, D7 and D8 are decided; the rest are open, each with a recommendation.
 
 ---
 
@@ -67,18 +82,20 @@ tasks, agenda items, mailbox and audit ledgers, projects and worktrees, skills, 
 model files. A set fixed by a person's configuration (their runtimes, their paired devices) is **bounded**, and a loop
 over it is fine.
 
-It breaks down into eight rules. Each one is enforced by something in §8, never by review alone.
+It breaks down into ten rules. Each one is enforced by something in §8, never by review alone.
 
-| #   | Rule                                                                                                                                                                                                                                                                                                                         | Enforced by (§8)                       |
-| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| NB1 | **No synchronous I/O on the main thread after the daemon serves.** No `*Sync` file call, no `spawnSync`, no `appendFileSync` log line, no synchronous hash of a big file.                                                                                                                                                    | `no-sync-io` ledger with no `gap` rows |
-| NB2 | **A request reads O(page), not O(store).** It answers from an index (SQLite or memory) and reads at most a bounded window of disk (a byte budget), never a folder walk.                                                                                                                                                      | `no-unbounded-io` ledger + bench       |
-| NB3 | **A growing file is read by offset.** A transcript, journal or log is read from a saved cursor `(file token, byte offset)` forward, or by a bounded tail. Never whole.                                                                                                                                                       | `no-unbounded-io` ledger               |
-| NB4 | **Timers never rescan.** A timer reacts to a change event, or runs a **backstop sweep** that is paced under a CPU budget and that no request waits on.                                                                                                                                                                       | kernel Pacer + bench idle budget       |
-| NB5 | **Heavy CPU is off the main thread.** Parsing, folding, hashing or compressing anything that grows with data runs on a worker thread or the runtime's thread pool.                                                                                                                                                           | bench main-thread busy budget          |
-| NB6 | **SQLite on the main thread is a point or range query with a `LIMIT`.** A scan, a bulk write or a rebuild runs on the context's worker with its own connection (WAL).                                                                                                                                                        | `no-unbounded-io` ledger (SQL class)   |
-| NB7 | **A response is bounded.** At most 256 KiB of plain JSON (G); a list pages; a polled view answers `304` or a delta; an audited list route is gzipped.                                                                                                                                                                        | kernel route-bytes warning + bench     |
-| NB8 | **Every queue is bounded, and a derived view is computed once per change.** Events coalesce per subscriber, a job never queues twice, a worker queue has a depth cap and sheds with `503 Retry-After`; a value every item needs (the secret redaction set, a parsed catalog) is built once per version, never once per item. | unit tests of each queue; bench        |
+| #    | Rule                                                                                                                                                                                                                                                                                                                                                               | Enforced by (§8)                       |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------- |
+| NB1  | **No synchronous I/O on the main thread after the daemon serves.** No `*Sync` file call, no `spawnSync`, no `appendFileSync` log line, no synchronous hash of a big file.                                                                                                                                                                                          | `no-sync-io` ledger with no `gap` rows |
+| NB2  | **A request reads O(page), not O(store).** It answers from an index (SQLite or memory) and reads at most a bounded window of disk (a byte budget), never a folder walk.                                                                                                                                                                                            | `no-unbounded-io` ledger + bench       |
+| NB3  | **A growing file is read by offset.** A transcript, journal or log is read from a saved cursor `(file token, byte offset)` forward, or by a bounded tail. Never whole.                                                                                                                                                                                             | `no-unbounded-io` ledger               |
+| NB4  | **Timers never rescan.** A timer reacts to a change event, or runs a **backstop sweep** that is paced under a CPU budget and that no request waits on.                                                                                                                                                                                                             | kernel Pacer + bench idle budget       |
+| NB5  | **Heavy CPU is off the main thread.** Parsing, folding, hashing or compressing anything that grows with data runs on a worker thread or the runtime's thread pool.                                                                                                                                                                                                 | bench main-thread busy budget          |
+| NB6  | **SQLite on the main thread is a point or range query with a `LIMIT`.** A scan, a bulk write or a rebuild runs on the context's worker with its own connection (WAL).                                                                                                                                                                                              | `no-unbounded-io` ledger (SQL class)   |
+| NB7  | **A response is bounded.** At most 256 KiB of plain JSON and pages of 50 (owner, Q7); a list pages; a list a person filters is searched through an index, never filtered by reading every row; a polled view answers `304` or a delta; an audited list route is gzipped.                                                                                           | kernel route-bytes warning + bench     |
+| NB8  | **Every queue is bounded, and a derived view is computed once per change.** Events coalesce per subscriber, a job never queues twice, a worker queue has a depth cap and sheds with `503 Retry-After`; a value every item needs (the secret fingerprint set, a parsed catalog) is built once per version, never once per item.                                     | unit tests of each queue; bench        |
+| NB9  | **Fan out; never wait in line.** A request that needs several independent reads starts them together (at most 8 at once, G), each with a deadline, and answers with what arrived, marking a late part `stale`. A slow subscriber, ferret-tail, host or harness delays only itself. No lock is held across an await, except one writer's queue per source of truth. | kernel `fanOut` helper (K-14) + bench  |
+| NB10 | **Every cache is owned and bounded.** It names its owner, its key, the event that invalidates it and its size bound (entries or bytes), and what it drops first. A cache whose size grows with stored data moves to disk or gets a bound.                                                                                                                          | kernel `BoundedCache` (K-13) + ledger  |
 
 ### 1.2 The budgets
 
@@ -102,8 +119,9 @@ The numbers are targets (G) chosen against what was measured (M). They are judge
 | Resident memory at owner scale                            | **≤ 1 GiB**, not growing with the store's bytes                                                | 573–651 MB peak for the index alone; 3.1 GB peak on the parse subset; 8–10 GB on v4                          |
 
 A budget that a change misses fails the perf tier on `main` (§8.4); it is never raised to make a change pass, the
-same rule the [testing standard](../standards/testing/index.md#performance-tests-the-perf-tier) already keeps. The
-owner confirms or moves each target once the standing bench has run (decision D1, §11).
+same rule the [testing standard](../standards/testing/index.md#performance-tests-the-perf-tier) already keeps.
+**Decided (owner, Q5, 2026-12-05): these budgets are automatic gates, as written** (D1, §11). The two numbers the
+owner fixed in Q7 are in the table too: background work ≤ 20 % of the main thread, one response ≤ 256 KiB.
 
 ---
 
@@ -111,28 +129,35 @@ owner confirms or moves each target once the standing bench has run (decision D1
 
 These words mean one thing in this document, in the code that implements it, and in review.
 
-| Term                       | Meaning                                                                                                                                                                                                                                                                         |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Main thread**            | The daemon's one JavaScript thread: every route, every event, every timer and every fence check run on it.                                                                                                                                                                      |
-| **Slice**                  | The work the main thread does between two awaits. Nothing else runs during a slice.                                                                                                                                                                                             |
-| **Stall**                  | A loop tick that fires late. The kernel meter (`host/loop-health.ts`) ticks every 250 ms and today records a stall at ≥ 250 ms late.                                                                                                                                            |
-| **Busy share**             | Main-thread CPU time over wall time (Linux `/proc/thread-self/stat`). Short slices can still add up to a busy thread: that is how 5.0 hurts today (§3).                                                                                                                         |
-| **Data-proportional work** | Work whose size grows with stored data (files, bytes, ferrets, rows) rather than with the request. The thing NB forbids on the main thread.                                                                                                                                     |
-| **Store**                  | The harness history a machine holds: every harness home's `projects/` and `sessions/` trees and the history pools behind them.                                                                                                                                                  |
-| **Source of truth**        | The one place a fact is written (a transcript file, a session record, a card). Its **owner** is the only writer.                                                                                                                                                                |
-| **Derived index**          | A cache built from a source of truth so a request can answer from it (the conversation index, the session index). Owned by one context, rebuildable, never written by anyone else.                                                                                              |
-| **Cursor**                 | `(file token, byte offset)`: how far a reader has read a growing file. A new token (the file was replaced) restarts at 0. The same idea as the Harness link's log Version.                                                                                                      |
-| **Held handle**            | A file opened and fenced ONCE (`RootHandle.openBytes`, `contract/ports/roots.ts:183-277`) and then read with `pread` by offset, `fstat`ed, and re-proved with `stillNames()`: a cursor read with no new walk.                                                                   |
-| **Change event**           | A wake-up that says "this source moved": the daemon's own write, a kernel event, a Record appended by the Link manager. It carries ids and cursors, never the data.                                                                                                             |
-| **Hot set**                | The sources that change now: running ferrets' transcripts, files touched in the last 48 h. Kept current by change events.                                                                                                                                                       |
-| **Resting set**            | Everything else. Seen only by the backstop.                                                                                                                                                                                                                                     |
-| **Backstop sweep**         | A slow, paced pass over the resting set that catches what no event announced. Runs under a CPU budget; no request waits on it.                                                                                                                                                  |
-| **Pacer**                  | The kernel's CPU-budget gate: a background job asks it before each slice and sleeps once it has used its share of the window.                                                                                                                                                   |
-| **Page** / **Delta**       | A bounded part of a list, with a cursor for the next; the changes since a Version the caller already holds (the Harness link's **Diff**).                                                                                                                                       |
-| **Fence**                  | The kernel's per-path checks ([Kernel fence](kernel-fence.md), `host/roots.ts`): `realpath`, open, an `lstat` of every listed entry, the private-place index. It runs on the main thread for every root read, a worker's reads included (D, `contract/ports/workers.ts:43-44`). |
-| **Background lane**        | Today's `JobSpec.lane: 'worker'` (`contract/ports/jobs.ts`): a serial queue **on the main thread**, not a thread. This document calls it the background lane and K-2 (§9) renames it.                                                                                           |
-| **Context worker**         | A worker thread one bounded context owns, with its own SQLite connection and no roots, that parses and writes that context's derived index.                                                                                                                                     |
-| **Redaction lease**        | A use of the Vault's set of secret values to mask text (`core/vault`). Today each lease re-reads and decrypts every secret (§4); NB8 makes it one decrypted set per Vault version.                                                                                              |
+| Term                       | Meaning                                                                                                                                                                                                                                                                                                               |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Main thread**            | The daemon's one JavaScript thread: every route, every event, every timer and every fence check run on it.                                                                                                                                                                                                            |
+| **Slice**                  | The work the main thread does between two awaits. Nothing else runs during a slice.                                                                                                                                                                                                                                   |
+| **Stall**                  | A loop tick that fires late. The kernel meter (`host/loop-health.ts`) ticks every 250 ms and today records a stall at ≥ 250 ms late.                                                                                                                                                                                  |
+| **Busy share**             | Main-thread CPU time over wall time (Linux `/proc/thread-self/stat`). Short slices can still add up to a busy thread: that is how 5.0 hurts today (§3).                                                                                                                                                               |
+| **Data-proportional work** | Work whose size grows with stored data (files, bytes, ferrets, rows) rather than with the request. The thing NB forbids on the main thread.                                                                                                                                                                           |
+| **Store**                  | The harness history a machine holds: every harness home's `projects/` and `sessions/` trees and the history pools behind them.                                                                                                                                                                                        |
+| **Source of truth**        | The one place a fact is written (a transcript file, a session record, a board task). Its **owner** is the only writer.                                                                                                                                                                                                |
+| **Derived index**          | A cache built from a source of truth so a request can answer from it (the conversation index, the session index). Owned by one context, rebuildable, never written by anyone else.                                                                                                                                    |
+| **Cursor**                 | `(file token, byte offset)`: how far a reader has read a growing file. A new token (the file was replaced) restarts at 0. The same idea as a ferret-tail's Record sequence number.                                                                                                                                    |
+| **Held handle**            | A file opened and fenced ONCE (`RootHandle.openBytes`, `contract/ports/roots.ts:183-277`) and then read with `pread` by offset, `fstat`ed, and re-proved with `stillNames()`: a cursor read with no new walk.                                                                                                         |
+| **Change event**           | A wake-up that says "this source moved": the daemon's own write, a kernel event, Records appended by a ferret-tail. It carries ids and cursors, never the data.                                                                                                                                                       |
+| **Hot set**                | The sources that change now: running ferrets' transcripts, files touched in the last 48 h. Kept current by change events.                                                                                                                                                                                             |
+| **Resting set**            | Everything else. Seen only by the backstop.                                                                                                                                                                                                                                                                           |
+| **Backstop sweep**         | A slow, paced pass over the resting set that catches what no event announced. Runs under a CPU budget; no request waits on it.                                                                                                                                                                                        |
+| **Pacer**                  | The kernel's CPU-budget gate: a background job asks it before each slice and sleeps once it has used its share of the window.                                                                                                                                                                                         |
+| **Page** / **Delta**       | A bounded part of a list, with a cursor for the next; the changes since a Version the caller already holds (the ferret-tail's **Diff**).                                                                                                                                                                              |
+| **Fence**                  | The kernel's per-path checks ([Kernel fence](kernel-fence.md), `host/roots.ts`): `realpath`, open, an `lstat` of every listed entry, the private-place index. It runs on the main thread for every root read, a worker's reads included (D, `contract/ports/workers.ts:43-44`).                                       |
+| **Background lane**        | Today's `JobSpec.lane: 'worker'` (`contract/ports/jobs.ts`): a serial queue **on the main thread**, not a thread. This document calls it the background lane and K-2 (§9) renames it.                                                                                                                                 |
+| **Context worker**         | A worker one bounded context owns, with its own SQLite connection and no roots, that parses and writes that context's derived index. It runs in the **Work host**.                                                                                                                                                    |
+| **Work host**              | A process of its own (`fyd work`, the daemon's binary in another role) in its own cgroup slice, holding every context worker ([Component map](component-map.md) §5.8). Only a process can have its own memory cap.                                                                                                    |
+| **Tail host**              | The process (`fyd tails`) holding every running ferret's **ferret-tail** ([Ferret-tail](harness-link.md)), in its own slice.                                                                                                                                                                                          |
+| **Records feed**           | The `records-appended` event a ferret-tail publishes after Records reach its Tail log: a sequence range and small digests (title, last time, turns ended, usage), never the text.                                                                                                                                     |
+| **Fan-out**                | Starting a request's independent reads at the same time, each with a deadline, instead of one after another (NB9).                                                                                                                                                                                                    |
+| **Bounded cache**          | A cache with an owner, a key, an invalidation event and a size bound (NB10).                                                                                                                                                                                                                                          |
+| **Search index**           | An index (SQLite FTS) a list route queries for a person's filter, instead of reading every row and keeping the matches.                                                                                                                                                                                               |
+| **File watcher**           | Asking the operating system "wake me when this file changes" (Linux `inotify`, macOS FSEvents) instead of re-reading it on a timer to find out. Used only to wake a reader early, never as the only signal: watchers drop events when their queue fills, have per-user limits, and differ on macOS and network disks. |
+| **Redaction lease**        | A use of the Vault's set of secret values to mask text (`core/vault`). Today each lease re-reads and decrypts every secret (§4). Revision 2 replaces it with a **fingerprint set** built once per change, holding no plaintext ([Component map](component-map.md) §7.3).                                              |
 
 ---
 
@@ -263,31 +288,30 @@ Every context is one plugin or core folder, so a fix to one is one folder ([Arch
 What this section adds to those rules: **a derived index has exactly one owner too, and it learns of change from the
 source's owner by event, never by rescanning the source.**
 
-| Context (folder)                                                                                         | Source of truth it writes (only writer)                                                                                         | Derived view it owns, and how it learns of change                                                                                                                                         | Its heavy work runs on                                       |
-| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| **Kernel** (`core/kernel`)                                                                               | config files' accepted state, the daemon log, the event bus, jobs                                                               | the private-place index (`host/fence-index.ts`), by folder stamps; the **Pacer** (new) and the loop and route meters                                                                      | main, bounded; the I/O pool                                  |
-| **Ferrets** (`core/ferrets`)                                                                             | session records and journals (`history.jsonl`); the Link's LinkState ([Harness link](harness-link.md))                          | the session index (`index.sqlite`, a cache), from its own appends: it keeps each journal's last sequence and byte offset instead of re-reading it (W2)                                    | main writes; index rebuilds on a context worker              |
-| **Harness plugins** (`claude-code`, `codex`, `copilot`, `opencode`, `kiro`, `antigravity`, `acp`, `dsh`) | nothing durable: the harness writes the transcript; the plugin owns how to FIND it (the proof) and how to READ it (the dialect) | one proof per ferret, kept as a held handle until `stillNames()` says it moved (W3); never a walk per read                                                                                | the session worker (Link manager)                            |
-| **Conversation** (`plugins/conversation`)                                                                | the send ledger (`sends.jsonl`), the queue, attachments                                                                         | the conversation index, `search.sqlite`, the message-row index, from `records-appended` cursors and its own writes; a paced backstop (W1)                                                 | the `conversation-index` worker                              |
-| **Mailbox** (`core/mailbox`)                                                                             | the Attempt ledger                                                                                                              | reads the send ledger by send id and by version, never whole (W2)                                                                                                                         | main                                                         |
-| **Usage** (`plugins/usage`)                                                                              | —                                                                                                                               | `analytics.sqlite` and each ferret's spend, from `records-appended` and `turn.ended`, with a cursor per ferret (W3)                                                                       | the `usage-fold` worker                                      |
-| **Asks** (`core/asks`)                                                                                   | agenda ledgers, ask versions (SQLite)                                                                                           | one agenda snapshot per version, which Board, Agenda and Warden share (W4)                                                                                                                | main, once per version                                       |
-| **Vault** (`core/vault`)                                                                                 | the sealed secrets document                                                                                                     | one redaction set per version of every mask source (its own document and each contributed source, e.g. Accounts' login secrets), rebuilt when any of them changes (W4-1, security review) | main (decrypt is small)                                      |
-| **Board**, **Agenda**, **Warden**, **Pulls**, **Tidy**, **Lessons**                                      | their own records                                                                                                               | their views, from Asks' and Ferrets' events; their sweeps are backstops under the Pacer                                                                                                   | main, paced                                                  |
-| **Skills**, **MCP**, **Runtimes**, **Catalogs**, **Logins**                                              | configuration components (the YAML files are the truth, [config-files](../config-files.md))                                     | inventories and catalogues, rebuilt once per config change (the kernel config watcher's event) and per folder stamp (W4)                                                                  | main once per change; Logins' `housekeeping` worker (exists) |
-| **Voice** (`plugins/voice`)                                                                              | installed model files                                                                                                           | "this file was verified", memoized by file identity across restarts (W5)                                                                                                                  | the voice workers (exist)                                    |
+| Context (folder)                                                                                         | Source of truth it writes (only writer)                                                                                                              | Derived view it owns, and how it learns of change                                                                                                                                                                                                          | Its heavy work runs on                                                                                       |
+| -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| **Kernel** (`core/kernel`)                                                                               | config files' accepted state, the daemon log, the event bus, jobs                                                                                    | the private-place index (`host/fence-index.ts`), by folder stamps; the **Pacer** (new) and the loop and route meters                                                                                                                                       | main, bounded; the I/O pool                                                                                  |
+| **Ferrets** (`core/ferrets`)                                                                             | session records and journals (`history.jsonl`); each running ferret's Unified Conversation, through its ferret-tail ([Ferret-tail](harness-link.md)) | the session index (`index.sqlite`, a cache), from its own appends: it keeps each journal's last sequence and byte offset instead of re-reading it (W2)                                                                                                     | main writes; ferret-tails in the Tail host; index rebuilds in the Work host                                  |
+| **Harness plugins** (`claude-code`, `codex`, `copilot`, `opencode`, `kiro`, `antigravity`, `acp`, `dsh`) | nothing durable: the harness writes the transcript; the plugin owns how to FIND it (the proof) and how to READ it (its Translator)                   | one proof per ferret, kept as a held handle until `stillNames()` says it moved (W3); never a walk per read                                                                                                                                                 | the Tail host (Translator); the Tap on main reads by offset                                                  |
+| **Conversation** (`plugins/conversation`)                                                                | the send ledger (`sends.jsonl`), the queue, attachments                                                                                              | the conversation index, `search.sqlite`, the message-row index, from `records-appended` (Records already parsed, read by offset from the Tail log) and its own writes; a paced backstop for the resting set (W1)                                           | the `conversation-index` worker, in the Work host                                                            |
+| **Mailbox** (`core/mailbox`)                                                                             | the Attempt ledger                                                                                                                                   | reads the send ledger by send id and by version, never whole (W2)                                                                                                                                                                                          | main                                                                                                         |
+| **Usage** (`plugins/usage`)                                                                              | —                                                                                                                                                    | `analytics.sqlite` and each ferret's spend, from `records-appended` and `turn.ended`, with a cursor per ferret (W3)                                                                                                                                        | the `usage-fold` worker, in the Work host                                                                    |
+| **Asks** (`core/asks`)                                                                                   | agenda ledgers, ask versions (SQLite)                                                                                                                | one agenda snapshot per version, which Board, Agenda and Warden share (W4)                                                                                                                                                                                 | main, once per version                                                                                       |
+| **Vault** (`core/vault`)                                                                                 | the sealed secrets document                                                                                                                          | one **fingerprint set** per version of every mask source (its own document and each contributed source, e.g. Accounts' login secrets), rebuilt when any of them changes; no plaintext kept (W4-1, security review; [Component map](component-map.md) §7.3) | main, once per change                                                                                        |
+| **Board**, **Agenda**, **Warden**, **Pulls**, **Tidy**, **Lessons**                                      | their own records                                                                                                                                    | their views, from Asks' and Ferrets' events; their sweeps are backstops under the Pacer                                                                                                                                                                    | main, paced                                                                                                  |
+| **Skills**, **MCP**, **Runtimes**, **Catalogs**, **Logins**                                              | configuration components (the YAML files are the truth, [config-files](../config-files.md))                                                          | inventories and catalogues, rebuilt once per config change (the kernel config watcher's event) and per folder stamp (W4)                                                                                                                                   | main once per change; Logins' `housekeeping` thread (exists; stays in the daemon: it handles sign-in tokens) |
+| **Voice** (`plugins/voice`)                                                                              | installed model files                                                                                                                                | "this file was verified", memoized by file identity across restarts (W5)                                                                                                                                                                                   | the Voice host process ([Component map](component-map.md) §5.12)                                             |
 
 ```mermaid
-flowchart LR
-  H["Harness writes transcript"] --> LM["Ferrets: Link manager<br/>(held handle, cursor)"]
-  LM -- "records-appended {ferret, token, from, to}" --> CV["Conversation index"]
-  LM -- "records-appended" --> US["Usage spend + analytics"]
-  FS["Ferrets: own journal appends"] -- "session-changed {ferret, seq}" --> IDX["Session index"]
-  CV -- "send-ledger-changed {ferret, version}" --> MB["Mailbox"]
-  AS["Asks: own writes"] -- "agenda-changed {version}" --> BD["Board · Agenda · Warden"]
-  VT["Vault: own writes"] -- "vault-changed {version}" --> RD["Redaction set"]
-  CFG["Kernel config watcher"] -- "config-changed" --> INV["Skills · MCP · Runtimes inventories"]
-  BS["Backstop sweeps (Pacer)"] -. "what no event said" .-> CV
+flowchart TB
+  FT["Ferret-tail<br/>(Tail host)"] -- "records-appended" --> CV["Conversation<br/>index"]
+  FT -- "records-appended" --> US["Usage"]
+  FS["Ferrets: own<br/>journal writes"] -- "session-changed" --> IDX["Session index"]
+  CV -- "send-ledger-changed" --> MB["Mailbox"]
+  AS["Asks: own writes"] -- "agenda-changed" --> BD["Board, Agenda,<br/>Warden"]
+  VT["Vault: own writes"] -- "vault-changed" --> RD["Fingerprint set"]
+  CFG["Config watcher"] -- "config-changed" --> INV["Skills, MCP,<br/>Runtimes"]
+  BS["Backstop sweep<br/>(Pacer)"] -. "what no event said" .-> CV
 ```
 
 Each arrow is an event that carries ids and versions, never the data. **No consumer reads its source to find out
@@ -297,43 +321,50 @@ whether it changed.**
 
 ## 6. The architecture
 
-### 6.1 Three places work can run
+### 6.1 Four places work can run
 
 ```mermaid
-flowchart LR
-  subgraph Main["Main thread — communicates"]
-    R["Routes: auth, grants, routing"] --> Q["Index queries<br/>(point/range, LIMIT)"]
-    E["Event fan-in<br/>(coalesced)"] --> Q
-    F["Fence checks<br/>(per path, bounded)"]
-    P["Pacer<br/>(CPU budget)"]
+flowchart TB
+  subgraph MAIN["fyd: main thread (communicates)"]
+    R["Routes, grants"] --> Q["Index queries<br/>(LIMIT)"]
+    F["Fence, Taps<br/>(bounded reads)"]
+    P["Pacer"]
   end
-  subgraph IO["Runtime I/O pool"]
-    A["async fs: open, pread by offset, stat"]
-    Z["gzip of audited answers"]
-    H["hash of big files (streamed)"]
+  subgraph IO["fyd: I/O pool"]
+    A["async disk,<br/>gzip, hashing"]
   end
-  subgraph W["Context workers — compute"]
-    CW["conversation-index:<br/>parse heads/tails, write index DB"]
-    UW["usage-fold:<br/>fold Records into usage"]
-    HW["logins housekeeping (exists)"]
+  subgraph WH["Work host process"]
+    CW["context workers:<br/>parse, fold, index"]
   end
-  R --> F --> A
-  A -- "bytes (transferred)" --> CW
-  CW -- "small diffs" --> E
-  UW -- "small diffs" --> E
-  P -. "may I run a slice?" .- CW
+  subgraph TH["Tail host process"]
+    FT["ferret-tails:<br/>translate, remember"]
+  end
+  F --> A
+  A -- "bytes" --> CW
+  A -- "Tap bytes" --> FT
+  CW -- "small diffs" --> R
+  FT -- "records-appended" --> R
+  P -.-> F
 ```
 
-- **Main thread** does what only it can: carriers, authentication, grants, routing, the fence, reading the derived
-  indexes with bounded queries, and applying the small diffs workers post. That is all.
+- **Main thread** does what only it can: carriers, authentication, grants, routing, the fence, the Taps (one `pread`
+  per new range of a running ferret's transcript), reading the derived indexes with bounded queries, and applying the
+  small diffs the hosts post. That is all.
 - **The runtime's I/O pool** does every disk call (all async: NB1), the gzip of audited answers (already true,
   `host/adapters/node-gzip.ts`) and any hash of a big file (streamed, never one synchronous `update` of the whole).
-- **Context workers** do the parsing, folding and bulk SQLite writes. A worker gets bytes the main thread read
-  through the fence (transferred, not copied) and posts back small diffs. It holds no root, no network, `env: {}`
-  unless its design says otherwise.
+- **The Work host** (`fyd work`, its own process and cgroup slice) runs the **context workers**: parsing, folding and
+  bulk SQLite writes. It gets bytes the main thread read through the fence and posts back small diffs. It holds no
+  root, no network, `env: {}`.
+- **The Tail host** (`fyd tails`, its own process and slice) runs one **ferret-tail** per running ferret: it turns
+  harness output into Records, keeps them in memory and in its Tail log, and publishes `records-appended`
+  ([Ferret-tail](harness-link.md)). It holds no root either.
+- **Why processes, not threads.** The owner asked for cgroups "so they wont kill each other". A cgroup limits memory
+  per process, never per thread (cgroup v2's memory controller is not threaded, D), so a thread-worker's leak or a cold
+  build's 3.1 GB peak (M, §3.2) would grow the daemon itself. Each host costs ~47 MB PSS (M, a minimal Bun process).
+  The slices, caps and the macOS equivalent are [Component map](component-map.md) §3.
 
 **Why the reads stay on main in 5.0.** A worker's `rootPort` reads are served by the main thread through the
-plugin's own fenced handle (D, `contract/ports/workers.ts:43-44`), so a walk moved into a worker is still a walk on
+plugin's own fenced handle (D, `contract/ports/workers.ts:43-44`), so a walk moved into a worker (or a host) is still a walk on
 main. The fence is security code: moving it to another thread is a kernel change this design does not need. The
 fix is to make every read **bounded** (one file, one window, by offset), not to move it. A read through a held handle
 is one `pread` (D, `contract/ports/roots.ts:191`); a walk of 66k files costs 181 ms (M). The difference is the whole
@@ -352,12 +383,12 @@ design.
 | A walk of a tree                                 | **never**                                | only a backstop sweep walks, paced                                                                                                                  |
 
 On the main thread the kernel already has what most allowed rows need: held handles, windowed `readBytes`,
-`readTail`, `state.tail`, `state.lines` and `state.version` (an etag from one `lstat`). Three small additions are
-missing, and §9.2 schedules each:
+`readTail`, `state.tail`, `state.lines` and `state.version` (an etag from one `lstat`). Two small additions are
+missing, and §9.2 schedules each. (Revision 1's third, **K-10 — a held handle for a worker, is dropped:** no worker
+follows a file any more. A running ferret's transcript is followed by its **Tap** on the main thread, through a held
+handle the main thread already has, and the bytes go to the ferret-tail in the Tail host; the session worker it was
+for is not mounted in 5.0, D `core/ferrets/daemon/modules/turn-watch.ts:1-7`.)
 
-- **K-10 — a held handle for a worker.** A worker's root handle offers `readText`, `readBytes`, `readTail`, `list`
-  and `entries`, but no `openBytes` (D, `packages/core/kernel/worker.ts:90-94`, `:184-188`). A session worker that
-  follows a transcript by cursor needs one over the grant channel (still served on main, still fenced once).
 - **K-11 — a state read from a byte offset.** `state.lines()` starts at byte 0 and `state.tail()` reads only from
   the end, at most 64 MiB (D, `contract/ports/state.ts:43`). A journal read from a kept cursor (`history.jsonl`,
   `sends.jsonl`) needs `state.linesFrom(def, {offset})`, answering the records and the next offset.
@@ -369,36 +400,43 @@ missing, and §9.2 schedules each:
 
 A derived index is kept current by three inputs, in this order of preference:
 
-1. **The owner's own events.** The daemon wrote it, so the daemon knows: a session record written, a card moved, a
+1. **The owner's own events.** The daemon wrote it, so the daemon knows: a session record written, a task moved, a
    ferret started or stopped, a secret added. The kernel event bus (`host/events.ts`) carries these today.
-2. **Records appended, by cursor.** For files a harness writes (transcripts), the running ferret's **Link manager**
-   ([Harness link](harness-link.md) §7) tails the transcript by offset on its session worker, through a held handle
-   (K-10). It publishes
-   `records-appended {ferret, file token, from, to}`; the conversation index and Usage read only `[from, to)`.
-   A stopped ferret writes nothing, so it needs no watcher.
+2. **Records appended, by sequence number.** Each running ferret has a **ferret-tail** in the Tail host
+   ([Ferret-tail](harness-link.md)). Its Translator turns the harness's output into Records (a Tap on main reads the
+   transcript by offset, through a held handle; protocol events arrive directly). Once a batch is in its Tail log it
+   publishes `records-appended {ferret, tailId, fromSeq, toSeq, segment, fromOffset, toOffset, title?, lastAt,
+turnsEnded, usage?}`. Most consumers need only the digests in the event and read nothing; the conversation index
+   reads the Records' text for search from `[fromOffset, toOffset)` of that Tail log segment, already parsed and
+   masked. **No index parses a running ferret's transcript again.** A stopped ferret writes nothing, so it needs no
+   reader.
 3. **The backstop sweep** (§6.4), for what nobody announced: an old conversation resumed from a terminal outside
-   Ferretry, a file copied in by hand.
+   Ferretry, a file copied in by hand. This is the **resting set**: only it is still parsed from raw transcripts, on
+   the Work host, under the Pacer.
 
 ```mermaid
 sequenceDiagram
-  participant H as Harness (writes transcript)
-  participant SW as Session worker (Link manager)
-  participant M as Main thread
-  participant CW as conversation-index worker
-  H->>H: append records
-  SW->>SW: pread from cursor (held handle)
-  SW-->>M: records-appended {ferret, token, from, to}
+  participant M as Main (Tap)
+  participant T as Ferret-tail
+  participant W as Work host
+  M->>M: pread new bytes (held handle)
+  M->>T: bytes [from, to)
+  T->>T: translate, append to Tail log
+  T-->>M: records-appended (seq range, digests)
   M->>M: coalesce per subscriber
-  M->>CW: bytes [from, to) (transferred)
-  CW->>CW: parse, update index DB
-  CW-->>M: diff {conversation, title, latest, turns}
-  M-->>M: apply diff, publish view change (Sync stream)
+  M->>W: Work port: index seq range
+  W->>W: pread segment, update index DB
+  W-->>M: diff (title, latest, turns)
 ```
 
-**Why not a recursive file watch of the store.** 5.0 gives plugins no file-watch subscription at all (D,
-`contract/ports/file-events.ts`: read-only `polled()`), a recursive watch of 21k+ files hits inotify limits and
-macOS differences, and the fence cannot vouch for a path a watcher names. The Link manager's offset tail covers every
-file that changes while Ferretry runs it; the backstop covers the rest. Both B214 planners reached the same verdict.
+**What a file watcher is, and why it is not the design.** A file watcher is asking the operating system "wake me when
+this file changes" (Linux `inotify`, macOS FSEvents) instead of re-reading it on a timer. A **recursive** watch of
+the store is rejected: 5.0 gives plugins no file-watch subscription at all (D, `contract/ports/file-events.ts`:
+read-only `polled()`), a recursive watch of 21k+ files hits the per-user watch limits and behaves differently on
+macOS, a watcher drops events when its queue fills, and the fence cannot vouch for a path a watcher names. A Tap may
+still use a watcher on the **one** file it follows, to wake early; it never trusts it alone and still reads by offset.
+The ferret-tail covers every file that changes while Ferretry runs it; the backstop covers the rest. Both B214
+planners reached the same verdict.
 
 ### 6.4 Backstop sweeps under a CPU budget
 
@@ -416,53 +454,150 @@ A backstop sweep is the only code allowed to walk a tree, and it obeys four rule
    **kick** a sweep (coalesced), never wait for one.
 4. **Slow by default.** A full pass at most every 15 min (G); the hot set is the events' job.
 
-### 6.5 Context workers (extending the housekeeping worker)
+### 6.5 Context workers in the Work host (extending the housekeeping worker)
 
 [Housekeeping worker](housekeeping-worker.md) (4.x) set the rules this keeps: **worker computes, main writes the
-shared state; diffs, not documents; facts, never secrets; a crash loses nothing and falls back visibly.** 5.0 adds one
-change: a context worker may own its context's **derived** SQLite index outright (the kernel's `state` grant opens a
-connection on the worker thread, D `contract/ports/workers.ts:33-38`). The main thread keeps a read-only connection
-(K-12) for page queries (SQLite WAL allows one writer and many readers). A source of truth stays written on main.
+shared state; diffs, not documents; facts, never secrets; a crash loses nothing and falls back visibly.** Revision 2
+changes where the workers live: they run in the **Work host**, a process of its own in `ferretry_work.slice` (CPU
+weight 20, a memory cap; [Component map](component-map.md) §3), so a cold build that balloons is slowed or restarted
+there and never grows the daemon. A context worker may own its context's **derived** SQLite index outright. The main
+thread keeps a read-only connection (K-12) for page queries (SQLite WAL allows one writer and many readers, across
+processes too). A source of truth stays written on main.
 
-| Worker (G)              | Context      | Does                                                                    | Grants                                   |
-| ----------------------- | ------------ | ----------------------------------------------------------------------- | ---------------------------------------- |
-| `conversation-index`    | Conversation | parses heads/tails/appended ranges it is handed; writes the index DB    | `state: [index db]`, no roots, `env: {}` |
-| `usage-fold`            | Usage        | folds appended Records into usage rows; writes the usage DB             | `state: [usage db]`, no roots, `env: {}` |
-| `housekeeping` (exists) | Logins       | credential and provider reads (built, `plugins/logins/manifest.ts:380`) | as built                                 |
+**The Work port (interface).** Main sends a job; the worker answers with a small diff. Every job is bounded and every
+queue has a depth cap.
 
-Voice already runs its engines on workers (`plugins/voice/manifest.ts:45`); W5 moves its model verification there
-too (A22, A23, A74), streamed and memoized by file identity, so a 652 MB SHA-256 never runs on main again.
+```mermaid
+flowchart TB
+  EV["records-appended<br/>or a paced read"] --> M["Main: coalesce"]
+  M -- "job (bytes or<br/>seq range)" --> Q["Worker queue<br/>(depth 64)"]
+  Q --> WK["Context worker"]
+  WK --> DB[("its index DB")]
+  WK -- "diff" --> M
+  Q -- "full" --> X["request: 503<br/>sweep: waits"]
+```
 
-### 6.6 Response budgets
+| Worker                  | Where                 | Context      | Does                                                                                                                                       | Grants                                                       |
+| ----------------------- | --------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
+| `conversation-index`    | Work host             | Conversation | indexes Records named by `records-appended`; parses resting heads and tails it is handed; writes the index and search DBs                  | `state: [index db]`, read-only Tail log, no roots, `env: {}` |
+| `usage-fold`            | Work host             | Usage        | folds each ended Turn's usage into usage rows; writes the usage DB                                                                         | `state: [usage db]`, no roots, `env: {}`                     |
+| `housekeeping` (exists) | daemon thread (stays) | Logins       | credential and provider reads (built, `plugins/logins/manifest.ts:380`); it handles sign-in tokens, so it does not move to another process | as built                                                     |
 
-- **Page every list.** `limit` (default 50, max 200) and an opaque `cursor`. A route that lists without a limit is a
-  `big-response` row in §4 until it pages.
+Voice runs its engines on threads inside the daemon today (`plugins/voice/manifest.ts:45`) and a native child; revision
+2 moves both into one **Voice host** process in the voice slice ([Component map](component-map.md) §5.12). W5 moves
+model verification there (A22, A23, A74), streamed and memoized by file identity, so a 652 MB SHA-256 never runs on
+main again.
+
+### 6.6 Every route: a limit, a page or a search
+
+**The owner asked** that the daemon "always have limit, or use search". **Already covered:** NB2 and NB7 (a request
+reads a page; an answer is bounded). **New:** every route is one of five shapes below, and a route that fits none does
+not merge. The numbers are the owner's (Q7, 2026-12-05): **pages of 50 (max 200), answers ≤ 256 KiB, gzip opt-in per
+audited route.**
+
+| Route shape    | What it may do                                                                                                                                                                                     | Example                                |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| **Point read** | one row by id from an index or one bounded document                                                                                                                                                | `GET /v1/ferrets/:id`                  |
+| **Page**       | `limit` (default 50, max 200) and an opaque `cursor`; an etag from the index's version → `304`                                                                                                     | `GET /v1/links/conversations?limit=50` |
+| **Search**     | a person's filter runs as a query on a **search index** (SQLite FTS, or an indexed column) with the same `limit`; never "read every row and keep the matches" (today's `instr` per row, A16, goes) | `GET /v1/links/history?q=…&limit=50`   |
+| **Live**       | a Device Sync subscription: changes by Version, never a poll ([Ferret-tail](harness-link.md) §11)                                                                                                  | an open chat, the fleet list           |
+| **Window**     | a byte range of one file, ≤ the request's byte budget (≤ 4 MiB per call, ≤ 256 KiB answered)                                                                                                       | a transcript page by `?from=` (#2778)  |
+
+```mermaid
+flowchart TB
+  RQ["A list request"] --> F{"Has a filter?"}
+  F -- yes --> S["Search index<br/>query + LIMIT"]
+  F -- no --> P["Page query<br/>LIMIT + cursor"]
+  S --> E{"Etag matches?"}
+  P --> E
+  E -- yes --> N["304, no body"]
+  E -- no --> A["≤ 50 rows,<br/>≤ 256 KiB"]
+```
+
 - **Etag every polled read.** `If-None-Match` → `304` with no body. The route computes the etag from the index's
   Version, not by building the body first.
-- **Deltas for live views.** The Harness link's Sync stream ([Harness link](harness-link.md) §10) carries `patch`
-  and `append` ops by Version and cursor; a view the app keeps open subscribes instead of polling.
-- **Gzip every audited list route.** The kernel rule stays (opt in per route, `GET` 200 JSON ≥ 8 KiB, never a
-  secret, `host/compression.ts:9-12`); this design asks each list route's owner to audit and opt in.
+- **Gzip every audited list route, opt-in (owner, Q7).** The kernel rule stays (opt in per route, `GET` 200 JSON
+  ≥ 8 KiB, never a secret, `host/compression.ts:9-12`); each paging PR audits its list routes and opts them in.
 - **The kernel measures.** The dispatcher already reports each route's wall time and bytes to work observers
   (`contract/ports/loop.ts` `WorkObserver.route`). K-3 (§9) logs one warning per route per hour over 256 KiB or
   50 ms, so a route that grew is named before a person feels it.
 
 ### 6.7 Backpressure and once-per-change views
 
-| Queue or view              | Today (D)                                                                                        | Bound (G)                                                                                                   |
-| -------------------------- | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| Kernel event bus           | each publish fans out to every subscriber in a microtask; no coalescing (`host/events.ts:51-76`) | per subscriber, per event name: one pending delivery; later payloads of a `coalesce: true` event replace it |
-| Background lane            | one job at a time, a fire while waiting queues no second copy (`host/jobs.ts:190-215`)           | kept; plus the Pacer budget per slice                                                                       |
-| Context worker requests    | —                                                                                                | depth cap 64 per worker; over it a request path answers `503` with `Retry-After`, a sweep waits             |
-| Index refresh on a request | `ready()` waits ≤ 250 ms for a full refresh (`links/lib/service.ts`)                             | gone: a request never waits on a refresh                                                                    |
-| Log writes                 | one synchronous append per line (`host/fyd.ts:80`)                                               | a buffered async writer; past 1 MiB unwritten it drops `debug`/`info` and counts the drops                  |
-| Redaction set (Vault)      | rebuilt per lease, per item (§4)                                                                 | one decrypted set per version of every mask source, kept on main, rebuilt when any source's version moves   |
+| Queue or view              | Today (D)                                                                                        | Bound (G)                                                                                                            |
+| -------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| Kernel event bus           | each publish fans out to every subscriber in a microtask; no coalescing (`host/events.ts:51-76`) | per subscriber, per event name: one pending delivery; later payloads of a `coalesce: true` event replace it          |
+| Background lane            | one job at a time, a fire while waiting queues no second copy (`host/jobs.ts:190-215`)           | kept; plus the Pacer budget per slice                                                                                |
+| Context worker requests    | —                                                                                                | depth cap 64 per worker; over it a request path answers `503` with `Retry-After`, a sweep waits                      |
+| Index refresh on a request | `ready()` waits ≤ 250 ms for a full refresh (`links/lib/service.ts`)                             | gone: a request never waits on a refresh                                                                             |
+| Log writes                 | one synchronous append per line (`host/fyd.ts:80`)                                               | a buffered async writer; past 1 MiB unwritten it drops `debug`/`info` and counts the drops                           |
+| Redaction set (Vault)      | rebuilt per lease, per item (§4)                                                                 | one **fingerprint set** per version of every mask source, no plaintext kept ([Component map](component-map.md) §7.3) |
+| Process bus to the hosts   | —                                                                                                | per stream credits; the file is the buffer (a Tap sends a range only when the ferret-tail has credit)                |
+
+### 6.8 Every cache is owned and bounded (NB10)
+
+**The owner asked** to "have cache if needed". **Partly covered before** (NB8: a value every item needs is built once
+per version). **New:** every cache states four things, in code, through one kernel helper, `kernel.cache({ name,
+key, maxEntries | maxBytes, invalidatedBy })` (K-13), which also reports its size and hit rate to `/healthz`:
+
+| It states        | Why                                                                                    |
+| ---------------- | -------------------------------------------------------------------------------------- |
+| **owner**        | one fact, one owner: only the owner fills or drops it                                  |
+| **key**          | what one entry is (a session, a file identity, a version)                              |
+| **invalidation** | the event that drops an entry (an own write, `records-appended`, a file identity move) |
+| **bound**        | entries or bytes, and what goes first when full (least recently used, oldest)          |
+
+```mermaid
+flowchart TB
+  RQ["Read"] --> C{"In cache,<br/>same version?"}
+  C -- yes --> A["Answer"]
+  C -- no --> I["Index or one<br/>bounded read"]
+  I --> PUT["Put (evict LRU<br/>past the bound)"]
+  PUT --> A
+  EV["Owner's change<br/>event"] --> DROP["Drop entry"]
+```
+
+Three caches have **no bound today** (D): the listed session index (one row per session on record,
+`core/ferrets/daemon/adapters/storage/listed-session-index.ts:36`), the conversation describer
+(`plugins/conversation/daemon/links/lib/conversation-describer.ts:264`) and the agenda ledger cache, whose limit is raised
+to the number of ledgers (`core/asks/daemon/adapters/agenda/file-agenda-ledger-repository.ts:96`). Each gets one in its
+workstream PR. K-7's ledger counts a module-level `Map` that only grows as class `cache`. Every cache, per component,
+with its key, invalidation and bound, is [Component map](component-map.md) §6.
+
+### 6.9 Fan out; never wait in line (NB9)
+
+**The owner asked** to "always fan out many request so its scalable and nothing is blocking". **New** as a rule; the
+pieces were partly here (coalesced events, bounded worker queues).
+
+- **Inside a request:** independent reads start together through `kernel.fanOut(parts, { limit: 8, deadlineMs })`
+  (K-14), each with a deadline (default 250 ms for a cross-process call, G). The answer carries what arrived; a late
+  part is marked `stale` with the last known value, or left out with a reason. A request never waits on the slowest
+  part.
+- **Between requests:** routes never share a lock across an await. The only serial queues are one writer per source of
+  truth (a ferret's journal, a ledger), and they hold no reader.
+- **Between processes:** the Tail host, the Work host and each ferret-tail have their own bounded queue; a slow one
+  delays only itself. Process bus calls have deadlines ([Component map](component-map.md) §4.1).
+- **Between subscribers:** an event reaches each subscriber through its own coalescing slot (K-4), so a slow subscriber
+  never delays the others.
+- **The app** opens one request session for many concurrent requests and one Device Sync session for every live view,
+  so a cold open costs two sessions, not one per screen ([Ferret-tail](harness-link.md) rig row H10).
+
+```mermaid
+flowchart TB
+  R["GET ferret page"] --> A["ferret record<br/>(index)"]
+  R --> B["queue page<br/>(Mailbox)"]
+  R --> C["tail status<br/>(Tail host)"]
+  A --> J["join, deadline<br/>250 ms"]
+  B --> J
+  C --> J
+  J --> ANS["answer;<br/>late part: stale"]
+```
 
 ---
 
 ## 7. Workstream 1: the conversation index (B214, folded in)
 
-The first workstream, because it is the biggest proven cost and the plan exists (card B214, two independent
+The first workstream, because it is the biggest proven cost and the plan exists (task B214, two independent
 planners, both at `396f77674f`; its bench has already run, §3.2). Paths below are under
 `packages/plugins/conversation/daemon/`. Audit rows A14–A17 and A19.
 
@@ -488,14 +623,14 @@ owner's first boot at real file sizes (C), and an append to an old file **invisi
 
 ### 7.3 The fix, as six PRs (all in `plugins/conversation` unless named)
 
-| #    | PR                                                                                       | What changes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Size (G)              | Security review                                                      |
-| ---- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------- | -------------------------------------------------------------------- |
-| W1-0 | `test(conversation): 66k transcript index bench (BEFORE)`                                | The synthetic store generator and the six scenarios of §3.2, under `tests/perf/links/`; BEFORE numbers in `INDEX-STALL-RESULTS.md`. **Merged, #2781** (§3.2). Its `GATES` (idle main busy ≤ 1 %, listing stall p99 ≤ 50 ms, bystander p99 ≤ 50 ms during a cold build) are off until W1-1…W1-4 switch each on; it seeds the kernel-level bench (K-6).                                                                                                                                                                                                                                                  | ~350 test             | no                                                                   |
-| W1-1 | `fix(conversation): title sweep reads only running ferrets' own transcripts`             | A `TitleFollower` reads each watched ferret's own transcript through the proved `transcriptBytes` handle (`reading.ts:149-175`), from a per-ferret cursor, ≤ 4 MiB of complete records per tick; names from `custom-title`/`ai-title`/`summary` (Claude) and `thread_name_updated` (Codex). **Deletes** `refreshConversations`, the scoped promise and every `only` branch. Input behind one function (`readFrom(ferret, cursor)`) so the Link manager's `records-appended` feed replaces it in one file (W1-5). Outside file: `core/kernel/tests/integration/host/conversation-titles-sweep.test.ts`. | ~250 prod + ~200 test | light: every title still scrubbed before `adoptTitle`                |
-| W1-2 | `perf(conversation): incremental index with a paced backstop; a request never refreshes` | Table `walked_dirs` (a stamp per folder). A **quick refresh** = one fenced `stat` per project folder for its stamp (~600 on the bench; `stat` of the 600 folders measured 4 ms, B214 plan, M) + re-list only folders whose stamp moved + `stat` only the hot set (48 h + running ferrets). It is **kicked** (coalesced) by events and by a listing whose index is older than 5 s, and **never awaited**: the answer carries `indexedAt` and an etag. The full walk becomes the backstop, every 15 min, under the Pacer. Deletions are judged only where a folder was re-listed.                        | ~350 prod + ~250 test | no (read-only, same fence)                                           |
-| W1-3 | `perf(conversation): the index parses and writes on a context worker`                    | Worker `conversation-index` (declared in `manifest.ts` `workers`, like `pdf-decrypt` at `:66`): main reads heads/tails/appended ranges through the fence and **transfers** the buffers; the worker parses, describes, and writes the index DB on its own connection. Main keeps a read-only connection for pages. A crash falls back to in-process parsing for that batch under the Pacer, logged once.                                                                                                                                                                                                | ~350 prod + ~250 test | **yes**: transcript bytes cross to a thread; grants empty; diet test |
-| W1-4 | `perf(conversation): page the conversation list and history`                             | `limit` (50 default, 200 max) + cursor on `GET /v1/links/conversations` and `GET /v1/links/history`; search through an FTS table instead of `instr` per row; `compress: true` after the audit; etag → `304`. Removes the 391 ms `history()` block (A16).                                                                                                                                                                                                                                                                                                                                               | ~250 prod + ~150 test | light: compression audit (no secret in the answer)                   |
-| W1-5 | `refactor(conversation): index hot set fed by the Link manager's records-appended event` | After [Harness link](harness-link.md) lands its Link manager: the follower's `readFrom` and the hot-set refresh take `records-appended {ferret, file token, from, to}` instead of reading on a timer. The 5 s tick is deleted.                                                                                                                                                                                                                                                                                                                                                                         | ~100 prod + ~100 test | no                                                                   |
+| #    | PR                                                                                       | What changes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Size (G)              | Security review                                                      |
+| ---- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | -------------------------------------------------------------------- |
+| W1-0 | `test(conversation): 66k transcript index bench (BEFORE)`                                | The synthetic store generator and the six scenarios of §3.2, under `tests/perf/links/`; BEFORE numbers in `INDEX-STALL-RESULTS.md`. **Merged, #2781** (§3.2). Its `GATES` (idle main busy ≤ 1 %, listing stall p99 ≤ 50 ms, bystander p99 ≤ 50 ms during a cold build) are off until W1-1…W1-4 switch each on; it seeds the kernel-level bench (K-6).                                                                                                                                                                                                                                                 | ~350 test             | no                                                                   |
+| W1-1 | `fix(conversation): title sweep reads only running ferrets' own transcripts`             | A `TitleFollower` reads each watched ferret's own transcript through the proved `transcriptBytes` handle (`reading.ts:149-175`), from a per-ferret cursor, ≤ 4 MiB of complete records per tick; names from `custom-title`/`ai-title`/`summary` (Claude) and `thread_name_updated` (Codex). **Deletes** `refreshConversations`, the scoped promise and every `only` branch. Input behind one function (`readFrom(ferret, cursor)`) so the ferret-tail's `records-appended` feed replaces it in one file (W1-5). Outside file: `core/kernel/tests/integration/host/conversation-titles-sweep.test.ts`. | ~250 prod + ~200 test | light: every title still scrubbed before `adoptTitle`                |
+| W1-2 | `perf(conversation): incremental index with a paced backstop; a request never refreshes` | Table `walked_dirs` (a stamp per folder). A **quick refresh** = one fenced `stat` per project folder for its stamp (~600 on the bench; `stat` of the 600 folders measured 4 ms, B214 plan, M) + re-list only folders whose stamp moved + `stat` only the hot set (48 h + running ferrets). It is **kicked** (coalesced) by events and by a listing whose index is older than 5 s, and **never awaited**: the answer carries `indexedAt` and an etag. The full walk becomes the backstop, every 15 min, under the Pacer. Deletions are judged only where a folder was re-listed.                       | ~350 prod + ~250 test | no (read-only, same fence)                                           |
+| W1-3 | `perf(conversation): the index parses and writes on a context worker`                    | Worker `conversation-index` (declared in `manifest.ts` `workers`, like `pdf-decrypt` at `:66`): main reads heads/tails/appended ranges through the fence and **transfers** the buffers; the worker parses, describes, and writes the index DB on its own connection. Main keeps a read-only connection for pages. A crash falls back to in-process parsing for that batch under the Pacer, logged once.                                                                                                                                                                                               | ~350 prod + ~250 test | **yes**: transcript bytes cross to a thread; grants empty; diet test |
+| W1-4 | `perf(conversation): page the conversation list and history`                             | `limit` (50 default, 200 max) + cursor on `GET /v1/links/conversations` and `GET /v1/links/history`; search through an FTS table instead of `instr` per row; `compress: true` after the audit; etag → `304`. Removes the 391 ms `history()` block (A16).                                                                                                                                                                                                                                                                                                                                              | ~250 prod + ~150 test | light: compression audit (no secret in the answer)                   |
+| W1-5 | `refactor(conversation): index hot set fed by the ferret-tail's records-appended event`  | After the [ferret-tail](harness-link.md) lands (its PR 4): titles come from the event's digest, and the hot-set refresh indexes the named Tail log range instead of reading transcripts on a timer. The title follower and the 5 s tick are deleted.                                                                                                                                                                                                                                                                                                                                                  | ~100 prod + ~100 test | no                                                                   |
 
 Order: **W1-0 (merged, #2781) → W1-1 → (W1-2 ∥ W1-3 ∥ W1-4) → W1-5.** W1-1 alone removes the for-ever cost. In flight and
 consistent with this: PR #2778 (`rebuild/is-fwd`, open) makes the transcript **view** read forward from a byte cursor
@@ -533,6 +668,7 @@ A new parser-based contract, `scripts/validate/no-unbounded-io.ts`, built on `no
 | `whole` | `state.records(`, `.readText(` and `.readBytes(` **without** a window argument on a roots port; `createHash(…).update(` of a whole read   |
 | `sql`   | a `.query(` / `.run(` on a `SqliteHandle` whose SQL string literal has no `LIMIT` and no `WHERE <col> =`, or that is not a literal at all |
 | `timer` | a `jobs.add` / `clock.every` whose `run` reaches a `walk` or `whole` use in the same file                                                 |
+| `cache` | a module-level or service-field `Map`/`Set` that is only ever added to, outside `kernel.cache` (NB10)                                     |
 
 Its ledger, `scripts/validate/unbounded-io-allowlist.txt`, is EXACT both ways like the sync ledger, and every line
 names its class and its reason: `sweep` (paced by the Pacer), `bounded` (the data has a declared size bound, which
@@ -601,28 +737,30 @@ worker grant channel, the Vault, masking or an integrity check.
 | ---: | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 |    1 | **W1-1**, **K-3**, **K-1**             | W1-1 removes the 12.3 % for-ever cost in ~250 lines; K-3 makes every later PR's before/after a number from a live daemon; K-1 is NB1's biggest gap |
 |    2 | **K-11**, **W2-1**, **W2-3**, **W2-4** | every working ferret's turn change re-reads its journal (A2), every open chat re-reads the send ledger every few seconds (A6)                      |
-|    3 | **W4-1**, **K-10**, **W3-1**, **W3-2** | the Vault re-decrypt sits on almost every hot path (A99); the Codex proof walk and the Claude 8 MiB parse run on every transcript look             |
+|    3 | **W4-1**, **W3-1**, **W3-2**           | the Vault re-decrypt sits on almost every hot path (A99); the Codex proof walk and the Claude 8 MiB parse run on every transcript look             |
 |    4 | **K-12**, **W3-4**, **W5-1**, **W5-2** | the budget meter's minute-long rescans (A21); the 407 ms model hash (A22); an O(n²) assembler (A41)                                                |
 |    5 | **K-2**, **W1-2…W1-4**                 | the Pacer exists before the first backstop sweep; the index becomes incremental, worker-parsed and paged                                           |
-|    6 | **K-6**, **K-7**                       | the standing bench gates `main`; the unbounded-IO ledger is seeded from Appendix B, so nothing new lands                                           |
+|    6 | **K-6**, **K-7**, **K-13**, **K-14**   | the standing bench gates `main`; the unbounded-IO ledger is seeded from Appendix B, so nothing new lands                                           |
 |    7 | the rest of §9.3, then **K-8**         | each lowers a ledger count; K-8 closes the `gap` class once the last one is gone                                                                   |
 
 ### 9.2 Kernel and enforcement (`packages/core/kernel`, `scripts/validate`)
 
-| #    | PR                                                                           | What                                                                                                                                                                                                   | Rows                     | Size (G)      | Security review                                                  |
-| ---- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------ | ------------- | ---------------------------------------------------------------- |
-| K-1  | `fix(kernel): the daemon log is written asynchronously and rotated`          | A buffered async writer for `logs/fyd.log` (`0600` kept), size rotation (2 × 16 MiB, G), drop-and-count past 1 MiB unwritten. Ledger: `fyd.ts` `gap` −1.                                               | A32                      | ~150 + 150    | no (same content, same mode)                                     |
-| K-2  | `feat(kernel): a Pacer gives background work a CPU budget`                   | `kernel.pacer.slice(signal)`: budget per window, a floor, adaptive back-off on loop p99; `lane: 'worker'` renamed `lane: 'background'` and paced; main CPU counted per job. All three lane users move. | A95                      | ~250 + 200    | no                                                               |
-| K-3  | `feat(kernel): loop delay histogram, busy share and route/job meters`        | §8.3: stall log at 100 ms, a 10 ms histogram, `/proc/thread-self/stat` busy share, `/healthz` and doctor fields, one warning per route per hour over 50 ms / 256 KiB.                                  | A96                      | ~300 + 200    | light: `/healthz` is public, so numbers and route templates only |
-| K-4  | `feat(kernel): events can coalesce per subscriber`                           | `coalesce: true` on an event definition keeps one pending delivery per subscriber.                                                                                                                     | A93                      | ~120 + 100    | no                                                               |
-| K-5  | `perf(kernel): worker reads are capped and transferred`                      | A worker's `readText`/`readBytes`/`readTail` answer is ≤ 4 MiB and transferred, not cloned.                                                                                                            | A97                      | ~80 + 80      | **yes**: the worker grant channel                                |
-| K-6  | `test(kernel): owner-scale synthetic store bench (perf 6.6k, realworld 66k)` | §8.4, grown from W1-0's generator into `packages/core/kernel/testing/`; sparse 50 GB; scenarios 1–8; perf tier blocking on `main`, realworld nightly.                                                  | proves all               | ~600 test     | no                                                               |
-| K-7  | `ci(validate): no-unbounded-io ledger`                                       | §8.2: the parser-based counter and its EXACT ledger, seeded from Appendix B.                                                                                                                           | holds all                | ~400 + ledger | no                                                               |
-| K-8  | `ci(validate): no-sync-io and no-unbounded-io refuse the gap class`          | After the last `gap` row is fixed (K-1, K-9, W6-5), both checkers fail a `gap` line.                                                                                                                   | holds NB1–NB3            | ~40           | no                                                               |
-| K-9  | `fix(kernel): async watch arming and update log`                             | `file-events.ts:86` and `update-host.ts:34` to async calls. Ledger `gap` −2 rows.                                                                                                                      | A158, A159               | ~60 + 60      | light: watch arming is in the fence's reach                      |
-| K-10 | `feat(kernel): a worker can hold a file open and read it by offset`          | `openBytes` over the worker grant channel: fenced once on main, then `read(offset, length)` ≤ 4 MiB, `stat`, `stillNames` (§6.2).                                                                      | enables W1-5, W3-1, W6-2 | ~120 + 120    | **yes**: the worker grant channel                                |
-| K-11 | `feat(kernel): state reads a JSONL file from a byte offset`                  | `state.linesFrom(def, {offset, maxBytes})`: whole records from `offset`, and the next offset; a replaced file answers "stale" (§6.2).                                                                  | A34; enables W2-2, W2-3  | ~150 + 150    | no (own state)                                                   |
-| K-12 | `feat(kernel): a read-only SQLite handle`                                    | `state.sqlite(def, {readonly: true})`: opens without writing `user_version` or the journal mode, for a main-thread reader of an index a worker writes (§6.5).                                          | A33; enables W1-3, W3-4  | ~80 + 80      | no                                                               |
+| #    | PR                                                                             | What                                                                                                                                                                                                   | Rows                    | Size (G)      | Security review                                                  |
+| ---- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------- | ------------- | ---------------------------------------------------------------- |
+| K-1  | `fix(kernel): the daemon log is written asynchronously and rotated`            | A buffered async writer for `logs/fyd.log` (`0600` kept), size rotation (2 × 16 MiB, G), drop-and-count past 1 MiB unwritten. Ledger: `fyd.ts` `gap` −1.                                               | A32                     | ~150 + 150    | no (same content, same mode)                                     |
+| K-2  | `feat(kernel): a Pacer gives background work a CPU budget`                     | `kernel.pacer.slice(signal)`: budget per window, a floor, adaptive back-off on loop p99; `lane: 'worker'` renamed `lane: 'background'` and paced; main CPU counted per job. All three lane users move. | A95                     | ~250 + 200    | no                                                               |
+| K-3  | `feat(kernel): loop delay histogram, busy share and route/job meters`          | §8.3: stall log at 100 ms, a 10 ms histogram, `/proc/thread-self/stat` busy share, `/healthz` and doctor fields, one warning per route per hour over 50 ms / 256 KiB.                                  | A96                     | ~300 + 200    | light: `/healthz` is public, so numbers and route templates only |
+| K-4  | `feat(kernel): events can coalesce per subscriber`                             | `coalesce: true` on an event definition keeps one pending delivery per subscriber.                                                                                                                     | A93                     | ~120 + 100    | no                                                               |
+| K-5  | `perf(kernel): worker reads are capped and transferred`                        | A worker's `readText`/`readBytes`/`readTail` answer is ≤ 4 MiB and transferred, not cloned.                                                                                                            | A97                     | ~80 + 80      | **yes**: the worker grant channel                                |
+| K-6  | `test(kernel): owner-scale synthetic store bench (perf 6.6k, realworld 66k)`   | §8.4, grown from W1-0's generator into `packages/core/kernel/testing/`; sparse 50 GB; scenarios 1–8; perf tier blocking on `main`, realworld nightly.                                                  | proves all              | ~600 test     | no                                                               |
+| K-7  | `ci(validate): no-unbounded-io ledger`                                         | §8.2: the parser-based counter and its EXACT ledger, seeded from Appendix B.                                                                                                                           | holds all               | ~400 + ledger | no                                                               |
+| K-8  | `ci(validate): no-sync-io and no-unbounded-io refuse the gap class`            | After the last `gap` row is fixed (K-1, K-9, W6-5), both checkers fail a `gap` line.                                                                                                                   | holds NB1–NB3           | ~40           | no                                                               |
+| K-9  | `fix(kernel): async watch arming and update log`                               | `file-events.ts:86` and `update-host.ts:34` to async calls. Ledger `gap` −2 rows.                                                                                                                      | A158, A159              | ~60 + 60      | light: watch arming is in the fence's reach                      |
+| K-10 | **dropped in revision 2**: no worker follows a file; a Tap on main does (§6.2) | —                                                                                                                                                                                                      | —                       | —             | —                                                                |
+| K-13 | `feat(kernel): a bounded cache helper and the cache ledger class`              | `kernel.cache({name, key, maxEntries \| maxBytes, invalidatedBy})`, size and hit rate in `/healthz`; K-7 counts a module-level `Map` that only grows as class `cache` (§6.8).                          | holds NB10              | ~200 + 150    | no                                                               |
+| K-14 | `feat(kernel): fan-out with deadlines`                                         | `kernel.fanOut(parts, {limit, deadlineMs})`: parts start together, each with a deadline; a late part answers `stale` (§6.9).                                                                           | holds NB9               | ~150 + 150    | no                                                               |
+| K-11 | `feat(kernel): state reads a JSONL file from a byte offset`                    | `state.linesFrom(def, {offset, maxBytes})`: whole records from `offset`, and the next offset; a replaced file answers "stale" (§6.2).                                                                  | A34; enables W2-2, W2-3 | ~150 + 150    | no (own state)                                                   |
+| K-12 | `feat(kernel): a read-only SQLite handle`                                      | `state.sqlite(def, {readonly: true})`: opens without writing `user_version` or the journal mode, for a main-thread reader of an index a worker writes (§6.5).                                          | A33; enables W1-3, W3-4 | ~80 + 80      | no                                                               |
 
 The kernel's own fence (A4) is **not** changed: walks stop being made (W1, W3, W6), which removes its cost without
 touching security code. The fence index's 250 ms look (A94) stays; K-2 sizes its resting slice from the Pacer.
@@ -633,47 +771,47 @@ somewhere to go, and K-7 makes every remaining use a ledger line.
 
 ### 9.3 Workstreams 2–6, by pattern
 
-| #    | PR                                                                                        | Folder                                                                                                  | Rows                                                                 | Size (G)        | Security review                                               |
-| ---- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | --------------- | ------------------------------------------------------------- |
-|      | **W2 — journals by cursor** (pattern 2)                                                   |                                                                                                         |                                                                      |                 |                                                               |
-| W2-1 | `fix(ferrets): append to the session journal from its kept tail`                          | `core/ferrets`                                                                                          | A2, A1                                                               | ~200 + 200      | no                                                            |
-| W2-2 | `fix(ferrets): events replay seeks by a sparse offset index`                              | `core/ferrets`                                                                                          | A3, A30, A26                                                         | ~250 + 200      | no                                                            |
-| W2-3 | `fix(conversation): the send ledger is an indexed log, read by id and version`            | `plugins/conversation`                                                                                  | A13                                                                  | ~350 + 250      | light: masking is unchanged, now per record once              |
-| W2-4 | `fix(mailbox): sends answer 304 before reading; tracker and waiters read by cursor`       | `core/mailbox`                                                                                          | A5, A6, A7, A35, A36, A24, A54                                       | ~300 + 250      | light: the 304 etag must come from the ledger's version       |
-|      | **W3 — transcripts by held handle and cursor** (pattern 3)                                |                                                                                                         |                                                                      |                 |                                                               |
-| W3-1 | `fix(codex): keep the rollout proof; read rollouts by offset`                             | `plugins/codex`                                                                                         | A11, A12, A44                                                        | ~300 + 250      | **yes**: a kept proof decides which file is the ferret's      |
-| W3-2 | `fix(claude-code): transcript windows by cursor; usage counts the whole file`             | `plugins/claude-code`                                                                                   | A10, A9 (bug), A43                                                   | ~250 + 200      | light: masking per entry unchanged                            |
-| W3-3 | `fix(copilot,opencode): cache transcripts by version`                                     | `plugins/copilot`, `plugins/opencode` (two PRs)                                                         | A52, A62                                                             | ~150 + 150 each | no                                                            |
-| W3-4 | `perf(usage): spend and analytics fold appended turns only, on a worker`                  | `plugins/usage`                                                                                         | A21, A72, A73, A146                                                  | ~400 + 300      | light: a new worker with a `state` grant only                 |
-| W3-5 | `perf(conversation): reader keeps its proof; pages by a sparse offset index; byte search` | `plugins/conversation`                                                                                  | A47, A49, A50, A48, A46, A19 (slip)                                  | ~400 + 300      | light: the held proof replaces a 2 s re-proof                 |
-| W3-6 | `perf(conversation): question watch on events, not a 2 s rescan`                          | `plugins/conversation`                                                                                  | A18                                                                  | ~250 + 200      | no                                                            |
-|      | **W4 — once per change** (pattern 5)                                                      |                                                                                                         |                                                                      |                 |                                                               |
-| W4-1 | `perf(vault): one redaction set per version of every mask source`                         | `core/vault`, then `plugins/accounts` (two PRs: the cache, then Accounts' source publishes its version) | A99, A8, A37, A45, A63                                               | ~300 + 300      | **yes**: decrypted values live until any source changes (D10) |
-| W4-2 | `perf(asks): one agenda snapshot per version for Board, Agenda and Warden`                | `core/asks`, then each reader                                                                           | A38, A39, A40, A75, A76                                              | ~300 + 250      | no                                                            |
-| W4-3 | `perf(skills): inventory by folder stamp, built once per hydrate`                         | `plugins/skills`                                                                                        | A68, A69, A70                                                        | ~250 + 200      | no                                                            |
-| W4-4 | `perf(mcp): inventory and sign-in list by config change`                                  | `plugins/mcp`                                                                                           | A58, A59, A60, A61                                                   | ~300 + 250      | no                                                            |
-| W4-5 | `perf(logins,runtimes,catalogs): parse each catalogue once per version` (three PRs)       | each folder                                                                                             | A57, A67, A42                                                        | ~100–200 each   | no                                                            |
-|      | **W5 — no big slice** (pattern 6)                                                         |                                                                                                         |                                                                      |                 |                                                               |
-| W5-1 | `perf(voice): verify models streamed on a voice worker, memoized by file identity`        | `plugins/voice`                                                                                         | A22, A23, A74                                                        | ~150 + 150      | **yes**: an integrity check must not be skipped wrongly       |
-| W5-2 | `fix(browsers): the worker line assembler is linear`                                      | `plugins/browsers`                                                                                      | A41                                                                  | ~60 + 80        | no                                                            |
-| W5-3 | `perf(conversation): an attachment download is masked once, not re-parsed`                | `plugins/conversation`                                                                                  | A51                                                                  | ~100 + 100      | **yes**: the masking path of a `guard: 'secrets'` route       |
-|      | **W6 — timers to events, children per item** (patterns 4 and 8)                           |                                                                                                         |                                                                      |                 |                                                               |
-| W6-1 | `fix(tidy): judge eligibility before measuring; a bounded, paced scratch sweep`           | `plugins/tidy`                                                                                          | A20, A71                                                             | ~200 + 150      | no                                                            |
-| W6-2 | `perf(logins): Codex usage from the held rollout cursor, not a walk every 30 s`           | `plugins/logins`                                                                                        | A55, A56                                                             | ~200 + 150      | no                                                            |
-| W6-3 | `perf(ferrets): the turn tick's roster is the running set; worktrees cached by HEAD`      | `core/ferrets`                                                                                          | A25, A29, A27, A28                                                   | ~300 + 250      | no                                                            |
-| W6-4 | `perf(pulls,dsh): keep parsed cache entries; follow by cursor` (two PRs)                  | each folder                                                                                             | A65, A53                                                             | ~100 each       | no                                                            |
-| W6-5 | `fix(browsers): find Chrome with async looks`                                             | `plugins/browsers`                                                                                      | the ledger's two `gap` rows (`login-runtime.ts`, `adapters/host.ts`) | ~60 + 60        | no                                                            |
-| W6-6 | `perf(projects): the file finder judges each folder once per stamp, paced`                | `plugins/projects`                                                                                      | A64                                                                  | ~250 + 200      | no                                                            |
-| W6-7 | `perf(runtimes): the setup scan hashes by stamp, paced`                                   | `plugins/runtimes`                                                                                      | A66                                                                  | ~200 + 150      | no                                                            |
+| #    | PR                                                                                                            | Folder                                                                                                | Rows                                                                 | Size (G)        | Security review                                          |
+| ---- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | --------------- | -------------------------------------------------------- |
+|      | **W2 — journals by cursor** (pattern 2)                                                                       |                                                                                                       |                                                                      |                 |                                                          |
+| W2-1 | `fix(ferrets): append to the session journal from its kept tail`                                              | `core/ferrets`                                                                                        | A2, A1                                                               | ~200 + 200      | no                                                       |
+| W2-2 | `fix(ferrets): events replay seeks by a sparse offset index`                                                  | `core/ferrets`                                                                                        | A3, A30, A26                                                         | ~250 + 200      | no                                                       |
+| W2-3 | `fix(conversation): the send ledger is an indexed log, read by id and version`                                | `plugins/conversation`                                                                                | A13                                                                  | ~350 + 250      | light: masking is unchanged, now per record once         |
+| W2-4 | `fix(mailbox): sends answer 304 before reading; tracker and waiters read by cursor`                           | `core/mailbox`                                                                                        | A5, A6, A7, A35, A36, A24, A54                                       | ~300 + 250      | light: the 304 etag must come from the ledger's version  |
+|      | **W3 — transcripts by held handle and cursor** (pattern 3)                                                    |                                                                                                       |                                                                      |                 |                                                          |
+| W3-1 | `fix(codex): keep the rollout proof; read rollouts by offset`                                                 | `plugins/codex`                                                                                       | A11, A12, A44                                                        | ~300 + 250      | **yes**: a kept proof decides which file is the ferret's |
+| W3-2 | `fix(claude-code): transcript windows by cursor; usage counts the whole file`                                 | `plugins/claude-code`                                                                                 | A10, A9 (bug), A43                                                   | ~250 + 200      | light: masking per entry unchanged                       |
+| W3-3 | `fix(copilot,opencode): cache transcripts by version`                                                         | `plugins/copilot`, `plugins/opencode` (two PRs)                                                       | A52, A62                                                             | ~150 + 150 each | no                                                       |
+| W3-4 | `perf(usage): spend and analytics fold appended turns only, on a worker`                                      | `plugins/usage`                                                                                       | A21, A72, A73, A146                                                  | ~400 + 300      | light: a new worker with a `state` grant only            |
+| W3-5 | `perf(conversation): reader keeps its proof; pages by a sparse offset index; byte search`                     | `plugins/conversation`                                                                                | A47, A49, A50, A48, A46, A19 (slip)                                  | ~400 + 300      | light: the held proof replaces a 2 s re-proof            |
+| W3-6 | `perf(conversation): question watch on events, not a 2 s rescan`                                              | `plugins/conversation`                                                                                | A18                                                                  | ~250 + 200      | no                                                       |
+|      | **W4 — once per change** (pattern 5)                                                                          |                                                                                                       |                                                                      |                 |                                                          |
+| W4-1 | `perf(vault): one fingerprint set per version of every mask source` (= [Component map](component-map.md) P-4) | `core/vault`, then `plugins/accounts` (two PRs: the set, then Accounts' source publishes its version) | A99, A8, A37, A45, A63                                               | ~400 + 300      | **yes**: masking must match today's scrub exactly (D10)  |
+| W4-2 | `perf(asks): one agenda snapshot per version for Board, Agenda and Warden`                                    | `core/asks`, then each reader                                                                         | A38, A39, A40, A75, A76                                              | ~300 + 250      | no                                                       |
+| W4-3 | `perf(skills): inventory by folder stamp, built once per hydrate`                                             | `plugins/skills`                                                                                      | A68, A69, A70                                                        | ~250 + 200      | no                                                       |
+| W4-4 | `perf(mcp): inventory and sign-in list by config change`                                                      | `plugins/mcp`                                                                                         | A58, A59, A60, A61                                                   | ~300 + 250      | no                                                       |
+| W4-5 | `perf(logins,runtimes,catalogs): parse each catalogue once per version` (three PRs)                           | each folder                                                                                           | A57, A67, A42                                                        | ~100–200 each   | no                                                       |
+|      | **W5 — no big slice** (pattern 6)                                                                             |                                                                                                       |                                                                      |                 |                                                          |
+| W5-1 | `perf(voice): verify models streamed on a voice worker, memoized by file identity`                            | `plugins/voice`                                                                                       | A22, A23, A74                                                        | ~150 + 150      | **yes**: an integrity check must not be skipped wrongly  |
+| W5-2 | `fix(browsers): the worker line assembler is linear`                                                          | `plugins/browsers`                                                                                    | A41                                                                  | ~60 + 80        | no                                                       |
+| W5-3 | `perf(conversation): an attachment download is masked once, not re-parsed`                                    | `plugins/conversation`                                                                                | A51                                                                  | ~100 + 100      | **yes**: the masking path of a `guard: 'secrets'` route  |
+|      | **W6 — timers to events, children per item** (patterns 4 and 8)                                               |                                                                                                       |                                                                      |                 |                                                          |
+| W6-1 | `fix(tidy): judge eligibility before measuring; a bounded, paced scratch sweep`                               | `plugins/tidy`                                                                                        | A20, A71                                                             | ~200 + 150      | no                                                       |
+| W6-2 | `perf(logins): Codex usage from the held rollout cursor, not a walk every 30 s`                               | `plugins/logins`                                                                                      | A55, A56                                                             | ~200 + 150      | no                                                       |
+| W6-3 | `perf(ferrets): the turn tick's roster is the running set; worktrees cached by HEAD`                          | `core/ferrets`                                                                                        | A25, A29, A27, A28                                                   | ~300 + 250      | no                                                       |
+| W6-4 | `perf(pulls,dsh): keep parsed cache entries; follow by cursor` (two PRs)                                      | each folder                                                                                           | A65, A53                                                             | ~100 each       | no                                                       |
+| W6-5 | `fix(browsers): find Chrome with async looks`                                                                 | `plugins/browsers`                                                                                    | the ledger's two `gap` rows (`login-runtime.ts`, `adapters/host.ts`) | ~60 + 60        | no                                                       |
+| W6-6 | `perf(projects): the file finder judges each folder once per stamp, paced`                                    | `plugins/projects`                                                                                    | A64                                                                  | ~250 + 200      | no                                                       |
+| W6-7 | `perf(runtimes): the setup scan hashes by stamp, paced`                                                       | `plugins/runtimes`                                                                                    | A66                                                                  | ~200 + 150      | no                                                       |
 
-**Kernel prerequisites.** W2-2 and W2-3 need K-11; W1-3 and W3-4 need K-12; W1-5, W3-1 and W6-2 need K-10 wherever
-their reads move onto the session worker.
+**Kernel prerequisites.** W2-2 and W2-3 need K-11; W1-3 and W3-4 need K-12 and the Work host ([Component map](component-map.md)
+P-1); W1-5 and W3-4 need the ferret-tail's `records-appended` ([Ferret-tail](harness-link.md) PR 4).
 
 **P2 and P3 rows** (108 of them) are not scheduled one by one. Each is a `gap` line in K-7's ledger naming its row,
 and the owning context lowers it when it next touches that file; K-8 refuses new `gap` lines from the day it lands.
 
-**Total** (G): ~48 PRs, ~9,300 production and ~8,400 test lines. **Seven need a full security review** (W1-3, W3-1,
-W4-1, W5-1, W5-3, K-5, K-10) and nine a light one (W1-1, W1-4, W2-3, W2-4, W3-2, W3-4, W3-5, K-3, K-9).
+**Total** (G): ~49 PRs, ~9,500 production and ~8,600 test lines (K-10 dropped, K-13 and K-14 added). **Six need a full
+security review** (W1-3, W3-1, W4-1, W5-1, W5-3, K-5) and nine a light one (W1-1, W1-4, W2-3, W2-4, W3-2, W3-4, W3-5, K-3, K-9).
 
 ---
 
@@ -692,8 +830,9 @@ W4-1, W5-1, W5-3, K-5, K-10) and nine a light one (W1-1, W1-4, W2-3, W2-4, W3-2,
 - **A kept proof can go stale.** W3-1 and W3-5 keep a transcript's proof instead of re-proving every 2 s. The held
   handle's `stillNames()` (one `lstat`) is asked before each read, so a replaced or moved file is re-proved at once;
   what is lost is only the cost.
-- **A cached redaction set holds plaintext longer, and must not go stale.** W4-1 keeps the decrypted values in memory
-  between changes instead of for one call. The Vault's own comment rejects a cache for its **invalidation** risk
+- **A kept redaction set must not go stale.** W4-1 keeps a **fingerprint set** (no plaintext,
+  [Component map](component-map.md) §7.3) between changes instead of decrypting for every call. The Vault's own comment
+  rejects a cache for its **invalidation** risk
   (`core/vault/daemon/lib/secrets/vault.ts:249-251`), and that risk is real: the masking set is not the Vault document
   alone but `combinedValues(vault, contributedMasks)` (`core/vault/daemon/index.ts:128`,
   `lib/secrets/redaction.ts:39-48`), which includes Accounts' sealed login secrets. A cache keyed only on the Vault's
@@ -719,25 +858,33 @@ W4-1, W5-1, W5-3, K-5, K-10) and nine a light one (W1-1, W1-4, W2-3, W2-4, W3-2,
 
 ---
 
-## 11. Owner decisions (recommendation first)
+## 11. Owner decisions
 
-| #   | Decision                                                                                         | Recommendation                                                        | Why                                                                                                                                                                                         |
-| --- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1  | Adopt §1.2's budgets as the gates (slice ≤ 50 ms, loop p99 ≤ 20 ms, idle ≤ 2 %, GET p99 ≤ 50 ms) | **Yes**                                                               | Each sits under what was measured (12.3 % idle, 302 ms listing, max stalls 134–245 ms in five of six scenarios; the 512 KiB cold build is already at p99 32.8 ms); none needs new hardware. |
-| D2  | Background work's share of the main thread                                                       | **20 %** (vs 10 %)                                                    | With W1-3 the cold build's main share is reads and the fence only; 10 % would double its wall time for no visible gain.                                                                     |
-| D3  | Backstop sweep interval                                                                          | **15 min** (vs 5 min)                                                 | Only resting files edited outside Ferretry wait on it; 5 min triples its background cost.                                                                                                   |
-| D4  | Kill watchdog limit                                                                              | **Keep 300 s** (vs 60 s)                                              | It is the last resort for a wedged process; a 60 s kill during a 61.9 s swap storm would restart a daemon that was slow, not dead.                                                          |
-| D5  | Hot window for "files that change now"                                                           | **48 h** (vs 24 h)                                                    | Covers a weekend's paused ferrets; the cost is one `stat` per hot file per quick refresh.                                                                                                   |
-| D6  | Order of work                                                                                    | **§9.1 as written**: W1-1, K-3 and K-1 first                          | W1-1 removes the for-ever cost in ~250 lines; the meters make every later PR's before/after a number from a live daemon.                                                                    |
-| D7  | Response cap and default page                                                                    | **256 KiB, page 50 (max 200)**                                        | The largest lists the app shows fit one phone screen many times over at 50.                                                                                                                 |
-| D8  | Gzip: opt-in per audited route (today) vs on by default for `GET` lists                          | **Keep opt-in**, and audit every list route in its paging PR          | Default-on would compress an answer that echoes a secret next to attacker-chosen text (BREACH); the audit is cheap per route.                                                               |
-| D9  | Accept the macOS GAP (busy share not measured; pool walk sync per entry under the Pacer)         | **Accept**                                                            | Fixing it needs `/proc`-free CPU accounting and a fence change; the Pacer already bounds it.                                                                                                |
-| D10 | Let the Vault keep one decrypted redaction set in memory per version of every mask source (W4-1) | **Yes, keyed on every source's settled etag**, dropped when any moves | Today every pane look, 10 Hz terminal redraw and ledger mask re-reads and decrypts every secret (A99); the values are already in memory during each call.                                   |
-| D11 | Fix the two correctness slips of §4.2 inside their workstream PRs (W3-2, W3-5) rather than first | **Inside**                                                            | Each fix is the same code the workstream rewrites; a separate hotfix would be rewritten a week later. If budgets matter now, W3-2 goes first.                                               |
+### 11.1 Decided (owner, 2026-12-05)
 
----
+| #   | Decision                                                                                         | Owner's answer                                                                                                        | Design question |
+| --- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- | --------------- |
+| D1  | Adopt §1.2's budgets as the gates (slice ≤ 50 ms, loop p99 ≤ 20 ms, idle ≤ 2 %, GET p99 ≤ 50 ms) | **Yes, as written**: the standing bench fails a change that misses one; a budget is never raised to let a change pass | Q5              |
+| D2  | Background work's share of the main thread                                                       | **20 %**                                                                                                              | Q7-A            |
+| D5  | Hot window for "files that change now"                                                           | **48 h**                                                                                                              | Q7-D            |
+| D7  | Response cap and default page                                                                    | **256 KiB, pages of 50 (max 200)**                                                                                    | Q7-E            |
+| D8  | Gzip: opt-in per audited route, or on by default for `GET` lists                                 | **Opt-in per audited route**                                                                                          | Q7-F            |
+
+### 11.2 Still open (recommendation first)
+
+| #   | Decision                                                                                 | Recommendation                                                                                                                                                        | Why                                                                                                                                                                                                                                             |
+| --- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D3  | Backstop sweep interval (Q7-B, not ticked)                                               | **15 min** (vs 5 min)                                                                                                                                                 | Only resting files edited outside Ferretry wait on it; 5 min triples its background cost.                                                                                                                                                       |
+| D4  | Kill watchdog limit (Q7-C, not ticked)                                                   | **Keep 300 s** (vs 60 s)                                                                                                                                              | It is the last resort for a wedged process; a 60 s kill during a 61.9 s swap storm would restart a daemon that was slow, not dead.                                                                                                              |
+| D6  | Order of work                                                                            | **§9.1 as written**: W1-1, K-3 and K-1 first                                                                                                                          | W1-1 removes the for-ever cost in ~250 lines; the meters make every later PR's before/after a number from a live daemon.                                                                                                                        |
+| D9  | Accept the macOS GAP (busy share not measured; pool walk sync per entry under the Pacer) | **Accept**                                                                                                                                                            | Fixing it needs `/proc`-free CPU accounting and a fence change; the Pacer already bounds it.                                                                                                                                                    |
+| D10 | How the Vault stops decrypting every secret per lease (Q7-G, not ticked)                 | **Revised: a fingerprint set per version, holding no plaintext** ([Component map](component-map.md) §7.3), instead of revision 1's "keep one decrypted set in memory" | The owner asked why secrets need to be fast at all: because masking runs on every terminal redraw. The fingerprint set gives the same speed without keeping plaintext between changes, and only it, never a value, is shipped to the Tail host. |
+| D11 | Fix the two correctness slips of §4.2 inside their workstream PRs (Q7-H, not ticked)     | **Inside**                                                                                                                                                            | Each fix is the same code the workstream rewrites; a separate hotfix would be rewritten a week later. A9 is also fixed by construction once Usage counts each Turn's end Record (W3-4).                                                         |
+| D12 | Context workers in a separate Work host process (new)                                    | **Yes** ([Component map](component-map.md) M1)                                                                                                                        | Only a process can have its own memory cap; ~47 MB PSS (M) buys a daemon that a cold build can no longer grow.                                                                                                                                  |
 
 ## 12. Rules this design keeps
+
+Every owner comment from the 2026-12-05 review and where it is answered: [Component map](component-map.md) §9.
 
 - **5.0 only.** Nothing here is ported back to v4.
 - **One feature, one folder.** Each fix lives in the plugin that owns the fact; a kernel change is its own PR and
