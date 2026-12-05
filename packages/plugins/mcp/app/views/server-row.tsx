@@ -257,7 +257,8 @@ function ApproveConfirm({
     preview.command === undefined
       ? `${preview.url ?? ''}${preview.urlHasQuery === true ? ' (its query is not shown)' : ''}`
       : [preview.command, ...(preview.args ?? [])].join(' ');
-  const names = [...preview.envNames, ...preview.headerNames];
+  const loaded = new Set(preview.loaderEnv.map(pair => pair.name));
+  const names = [...preview.envNames.filter(name => !loaded.has(name)), ...preview.headerNames];
   return (
     <div className="flex min-w-0 flex-col gap-1 rounded-md border border-line p-sm" data-mcp-approve-confirm="">
       <p className="m-0 text-meta text-muted">
@@ -266,11 +267,30 @@ function ApproveConfirm({
       <code className="block break-all font-mono text-2xs text-fg" data-mcp-approve-runs="">
         {runs}
       </code>
+      {preview.headersHelper === undefined ? null : (
+        <div data-mcp-approve-helper="">
+          <p className="m-0 text-meta text-muted">This command will also run, to build its headers:</p>
+          <code className="block break-all font-mono text-2xs text-fg">{preview.headersHelper}</code>
+        </div>
+      )}
+      {preview.loaderEnv.length === 0 ? null : (
+        <div data-mcp-approve-loader="">
+          <p className="m-0 text-meta text-muted">
+            Warning: these variables change how the program loads, so their values are shown:
+          </p>
+          <code className="block break-all font-mono text-2xs text-fg">
+            {preview.loaderEnv.map(pair => `${pair.name}=${pair.value}`).join('\n')}
+          </code>
+        </div>
+      )}
       {names.length === 0 ? null : (
         <p className="m-0 break-words text-meta text-faint" data-mcp-approve-names="">
           It also sets: {names.join(', ')} (values are not shown).
         </p>
       )}
+      <p className="m-0 text-meta text-faint" data-mcp-approve-gap="">
+        Approval is for the name; later edits to .mcp.json are not asked again.
+      </p>
       <div className="flex flex-wrap gap-xs">
         <Button type="button" size="sm" variant="primary" disabled={writing} onClick={onApprove} data-mcp-approve-go="">
           {writing ? 'Approving…' : `Approve ${preview.name}`}

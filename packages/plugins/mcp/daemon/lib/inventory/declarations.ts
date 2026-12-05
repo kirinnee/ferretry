@@ -16,27 +16,37 @@ interface ClaudeOAuthClient {
   readonly callbackPort?: number;
 }
 
+/** What a Claude entry carries beyond its transport: the entry as read, and why Approve must refuse it. */
+interface ClaudeEntryFacts {
+  /** The WHOLE `mcpServers[<name>]` object as read (values included): the approval digest is taken over it. Never displayed or returned. */
+  readonly raw?: unknown;
+  /** Why this entry is not approved from a list: its shape is ambiguous, or its type is one Ferretry does not model. */
+  readonly unapprovable?: string;
+}
+
 /** One server as one document declares it. */
 export type McpDeclaration =
-  | {
+  | ({
       readonly name: string;
       readonly transport: 'stdio';
       readonly command: string;
       readonly args: readonly string[];
       readonly env: Readonly<Record<string, string>>;
       readonly disabled?: true;
-    }
-  | {
+    } & ClaudeEntryFacts)
+  | ({
       readonly name: string;
       readonly transport: 'http' | 'sse';
       readonly url: string;
       readonly headers: Readonly<Record<string, string>>;
+      /** Claude's `headersHelper`: a shell command Claude runs to produce headers. */
+      readonly headersHelper?: string;
       /** Codex's `bearer_token_env_var`: a variable the harness reads the token from. */
       readonly bearerVariable?: string;
       /** Claude's `oauth` block: a client registered by hand with the provider (`.mcp.json` only). */
       readonly oauth?: ClaudeOAuthClient;
       readonly disabled?: true;
-    };
+    } & ClaudeEntryFacts);
 
 export interface DeclarationsRead {
   readonly servers: readonly McpDeclaration[];
@@ -88,25 +98,59 @@ function claudeOAuthClient(value: unknown): ClaudeOAuthClient | undefined {
 function claudeServer(name: string, value: unknown): McpDeclaration | string {
   if (!isRecord(value)) return `“${name}” is not an object`;
   const type = typeof value.type === 'string' ? value.type : undefined;
-  if (typeof value.url === 'string' && type !== 'stdio') {
-    const transport: Exclude<McpTransport, 'stdio'> =
-      type === 'sse' ? 'sse' : type === 'http' ? 'http' : isSseAddress(value.url) ? 'sse' : 'http';
-    const oauth = claudeOAuthClient(value.oauth);
-    return {
-      name,
-      transport,
-      url: value.url,
-      headers: stringRecord(value.headers),
-      ...(oauth === undefined ? {} : { oauth }),
-    };
-  }
-  if (typeof value.command === 'string' && value.command.trim() !== '')
+  const hasCommand = typeof value.command === 'string' && value.command.trim() !== '';
+  const hasUrl = typeof value.url === 'string';
+  const facts = (unapprovable: string | undefined): ClaudeEntryFacts => ({
+    raw: value,
+    ...(unapprovable === undefined ? {} : { unapprovable }),
+  });
+  // Claude Code reads stdio FIRST, with `type` optional: a command and no type (or "stdio") is a program it runs,
+  // whatever else the entry says.
+  if (hasCommand && (type === undefined || type === 'stdio')) {
     return {
       name,
       transport: 'stdio',
-      command: value.command,
+      command: value.command as string,
       args: strings(value.args),
       env: stringRecord(value.env),
+      ...facts(
+        hasUrl
+          ? `“${name}” has both a command and a url, so what Claude Code would start is ambiguous. Nothing was approved: fix the entry in .mcp.json first.`
+          : undefined,
+      ),
+    };
+  }
+  if (hasUrl && type !== 'stdio') {
+    const transport: Exclude<McpTransport, 'stdio'> =
+      type === 'sse' ? 'sse' : type === 'http' ? 'http' : isSseAddress(value.url as string) ? 'sse' : 'http';
+    const oauth = claudeOAuthClient(value.oauth);
+    const modelled = type === undefined || type === 'sse' || type === 'http' || type === 'streamable-http';
+    const reason = hasCommand
+      ? `“${name}” has both a command and a url, so what Claude Code would start is ambiguous. Nothing was approved: fix the entry in .mcp.json first.`
+      : modelled
+        ? undefined
+        : `“${name}” has a type (“${type}”) that Ferretry does not know how to show, so it cannot show what would run. Nothing was approved.`;
+    return {
+      name,
+      transport,
+      url: value.url as string,
+      headers: stringRecord(value.headers),
+      ...(typeof value.headersHelper === 'string' ? { headersHelper: value.headersHelper } : {}),
+      ...(oauth === undefined ? {} : { oauth }),
+      ...facts(reason),
+    };
+  }
+  if (hasCommand)
+    // A command under a type that does not run programs: still listed as the program it names, never approved.
+    return {
+      name,
+      transport: 'stdio',
+      command: value.command as string,
+      args: strings(value.args),
+      env: stringRecord(value.env),
+      ...facts(
+        `“${name}” has a type (“${type ?? ''}”) that does not match its command, so what Claude Code would start is unclear. Nothing was approved.`,
+      ),
     };
   return `“${name}” has neither a command nor a url`;
 }

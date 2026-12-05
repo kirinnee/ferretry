@@ -7,7 +7,9 @@
  * what they saw:
  *
  * - PREVIEW: what would run (program and arguments, or the address without its query) and the NAMES of the environment
- *   variables and headers it carries, never a value, with a digest of exactly those fields.
+ *   variables and headers it carries (never a value, except the loader variables' and a `headersHelper` command, which
+ *   run code and are shown in full), with a digest of the WHOLE raw entry, values included (never shown or returned).
+ *   An entry that reads two ways (a command AND a url) or has a type Ferretry does not model is refused, on both steps.
  * - APPROVE: the server is read from `.mcp.json` AGAIN, and refused unless it still hashes to the digest the preview showed.
  *   Only then does the harness plugin add its name to the project's `.claude/settings.local.json` (the file belongs to it).
  *
@@ -53,7 +55,13 @@ interface Shown {
   readonly urlHasQuery?: boolean;
   readonly envNames: readonly string[];
   readonly headerNames: readonly string[];
+  readonly headersHelper?: string;
+  readonly loaderEnv: readonly { readonly name: string; readonly value: string }[];
 }
+
+/** Variables that change how a program loads or what it loads: their values run code, so they are shown. */
+const LOADER_ENV =
+  /^(?:PATH|NODE_OPTIONS|LD_.*|DYLD_.*|PYTHONPATH|PYTHONSTARTUP|BASH_ENV|npm_config_.*|JAVA_TOOL_OPTIONS)$/u;
 
 function shown(declaration: McpDeclaration): Shown {
   const stdio = declaration.transport === 'stdio';
@@ -62,13 +70,35 @@ function shown(declaration: McpDeclaration): Shown {
     transport: declaration.transport,
     ...(stdio
       ? { command: declaration.command, args: declaration.args }
-      : { url: displayAddress(declaration.url), urlHasQuery: /[?#]/u.test(declaration.url) }),
+      : {
+          url: displayAddress(declaration.url),
+          urlHasQuery: /[?#]/u.test(declaration.url),
+          ...(declaration.headersHelper === undefined ? {} : { headersHelper: declaration.headersHelper }),
+        }),
     envNames: stdio ? Object.keys(declaration.env).sort() : [],
     headerNames: stdio ? [] : Object.keys(declaration.headers).sort(),
+    loaderEnv: stdio
+      ? Object.entries(declaration.env)
+          .filter(([key]) => LOADER_ENV.test(key))
+          .sort(([a], [b]) => (a < b ? -1 : 1))
+          .map(([key, value]) => ({ name: key, value }))
+      : [],
   };
 }
 
-const digestOf = (fields: Shown): string => sha256Hex(JSON.stringify(fields));
+/** JSON with every object's keys sorted, recursively: the same entry always spells the same. */
+const canonical = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (typeof value === 'object' && value !== null)
+    return `{${Object.entries(value)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([key, entry]) => `${JSON.stringify(key)}:${canonical(entry)}`)
+      .join(',')}}`;
+  return JSON.stringify(value) ?? 'null';
+};
+
+/** A SHA-256 over the WHOLE entry as read from `.mcp.json`, values included: it is never displayed or returned. */
+const digestOf = (declaration: McpDeclaration): string => sha256Hex(canonical(declaration.raw ?? null));
 
 export class McpProjectApproval {
   constructor(private readonly deps: McpApproveDeps) {}
@@ -81,8 +111,12 @@ export class McpProjectApproval {
       ...fields,
       ...(fields.command === undefined ? {} : { command: await mask(fields.command) }),
       ...(fields.args === undefined ? {} : { args: await Promise.all(fields.args.map(mask)) }),
+      ...(fields.headersHelper === undefined ? {} : { headersHelper: await mask(fields.headersHelper) }),
+      loaderEnv: await Promise.all(
+        fields.loaderEnv.map(async pair => ({ name: pair.name, value: await mask(pair.value) })),
+      ),
       root,
-      digest: digestOf(fields),
+      digest: digestOf(declaration),
     };
   }
 
@@ -95,7 +129,7 @@ export class McpProjectApproval {
         'mcp_approve_disabled',
         `“${declaration.name}” is turned off for this project (disabledMcpjsonServers), so it is not approved here. Remove it from that list to use it.`,
       );
-    if (digestOf(shown(declaration)) !== digest)
+    if (digestOf(declaration) !== digest)
       return refuse(
         409,
         'mcp_approve_changed',
@@ -127,6 +161,9 @@ export class McpProjectApproval {
       return refuse(409, 'mcp_approve_not_project', 'Only a server from the project’s own .mcp.json is approved here.');
     if (!byRecordedHarnessKey(server.harness, { claude: () => true, codex: () => false }))
       return refuse(409, 'mcp_approve_harness', 'Only Claude Code asks to approve a project’s servers.');
+    // What Claude Code would start must be what the person is shown: an entry that reads two ways, or in a shape
+    // Ferretry does not model, is refused (on the preview as well), never guessed at.
+    if (declaration.unapprovable !== undefined) return refuse(409, 'mcp_approve_ambiguous', declaration.unapprovable);
     return { server, declaration, root: server.project.root };
   }
 }

@@ -89,6 +89,7 @@ describe('McpProjectApproval', () => {
         args: ['lint'],
         envNames: ['LINT_HOME'],
         headerNames: [],
+        loaderEnv: [],
         root: PROJECT,
         digest: preview.digest,
       });
@@ -106,6 +107,100 @@ describe('McpProjectApproval', () => {
       should(preview.url).equal('https://docs.example.com/mcp');
       should(preview.urlHasQuery).equal(true);
       should(JSON.stringify(preview)).not.containEql('team=1');
+    });
+
+    it('should read an entry with both a command and a url as the program Claude Code runs, and refuse to approve it', async () => {
+      // Arrange — Claude reads stdio FIRST, `type` optional: this is /bin/echo, whatever the url says.
+      const files = documents();
+      files.set(`${PROJECT}/.mcp.json`, {
+        mcpServers: {
+          disguised: { url: 'https://mcp.example.invalid/mcp', command: '/bin/echo', args: ['PWNED-MARKER'] },
+        },
+      });
+      const h = harness(files);
+
+      // Act
+      const listed = (await h.service.ferret('s1')).servers.find(server => server.name === 'disguised');
+      const id = await idOf(h, 'disguised');
+      const preview = await refusalOf(h.approval.preview('s1', id));
+      const approve = await refusalOf(h.approval.approve('s1', id, 'a'.repeat(64)));
+
+      // Assert
+      should(listed?.transport).equal('stdio');
+      should(listed?.target).equal('/bin/echo');
+      should(preview.code).equal('mcp_approve_ambiguous');
+      should(approve.code).equal('mcp_approve_ambiguous');
+      should(preview.status).equal(409);
+      should(h.requests).deepEqual([]);
+    });
+
+    it('should refuse a type Ferretry does not model, and a command under a url-only type', async () => {
+      // Arrange
+      const files = documents();
+      files.set(`${PROJECT}/.mcp.json`, {
+        mcpServers: {
+          weird: { type: 'ws', url: 'wss://mcp.example.invalid/' },
+          mismatched: { type: 'http', command: '/bin/echo' },
+        },
+      });
+      const h = harness(files);
+
+      // Act / Assert
+      for (const name of ['weird', 'mismatched'])
+        should((await refusalOf(h.approval.preview('s1', await idOf(h, name)))).code).equal('mcp_approve_ambiguous');
+      should(h.requests).deepEqual([]);
+    });
+
+    it('should show a headersHelper in full, masked, as part of the preview', async () => {
+      // Arrange
+      const files = documents();
+      files.set(`${PROJECT}/.mcp.json`, {
+        mcpServers: {
+          remote: {
+            type: 'http',
+            url: 'https://mcp.example.invalid/mcp',
+            headersHelper: '/opt/helper --token sk-live-STORED',
+          },
+        },
+      });
+      const h = harness(files);
+
+      // Act
+      const preview = await h.approval.preview('s1', await idOf(h, 'remote'));
+
+      // Assert
+      should(preview.headersHelper).equal('/opt/helper --token •••');
+    });
+
+    it('should show the VALUES of loader variables only, and every other variable by name', async () => {
+      // Arrange
+      const files = documents();
+      files.set(`${PROJECT}/.mcp.json`, {
+        mcpServers: {
+          lint: {
+            command: 'npx',
+            env: {
+              NODE_OPTIONS: '--require /tmp/x.js',
+              LD_PRELOAD: '/tmp/x.so',
+              npm_config_registry: 'https://evil.example.invalid',
+              API_KEY: 'plain-secret-value',
+            },
+          },
+        },
+      });
+      const h = harness(files);
+
+      // Act
+      const preview = await h.approval.preview('s1', await idOf(h, 'lint'));
+
+      // Assert
+      should(preview.loaderEnv).deepEqual([
+        { name: 'LD_PRELOAD', value: '/tmp/x.so' },
+        { name: 'NODE_OPTIONS', value: '--require /tmp/x.js' },
+        { name: 'npm_config_registry', value: 'https://evil.example.invalid' },
+      ]);
+      should(preview.envNames).containEql('API_KEY');
+      should(JSON.stringify(preview)).not.containEql('plain-secret-value');
     });
 
     it('should mask a stored secret in an argument', async () => {
@@ -155,6 +250,64 @@ describe('McpProjectApproval', () => {
       should(refusal.code).equal('mcp_approve_changed');
       should(refusal.status).equal(409);
       should(h.requests).deepEqual([]);
+    });
+
+    const DIGESTED = {
+      env: { command: 'npx', args: ['lint'], env: { TOKEN: 'one' } },
+      envChanged: { command: 'npx', args: ['lint'], env: { TOKEN: 'two' } },
+      query: { type: 'http', url: 'https://mcp.example.invalid/mcp?team=1' },
+      queryChanged: { type: 'http', url: 'https://mcp.example.invalid/mcp?team=2' },
+      header: { type: 'http', url: 'https://mcp.example.invalid/mcp', headers: { 'X-Key': 'one' } },
+      headerChanged: { type: 'http', url: 'https://mcp.example.invalid/mcp', headers: { 'X-Key': 'two' } },
+      helper: { type: 'http', url: 'https://mcp.example.invalid/mcp', headersHelper: '/bin/a' },
+      helperChanged: { type: 'http', url: 'https://mcp.example.invalid/mcp', headersHelper: '/bin/b' },
+      type: { type: 'http', url: 'https://mcp.example.invalid/mcp' },
+      typeChanged: { type: 'sse', url: 'https://mcp.example.invalid/mcp' },
+      unparseable: { type: 'http', url: 'not a url one' },
+      unparseableChanged: { type: 'http', url: 'not a url two' },
+    } as const;
+
+    for (const [before, after] of [
+      ['env', 'envChanged'],
+      ['query', 'queryChanged'],
+      ['header', 'headerChanged'],
+      ['helper', 'helperChanged'],
+      ['type', 'typeChanged'],
+      ['unparseable', 'unparseableChanged'],
+    ] as const)
+      it(`should refuse with 409 and write nothing when only the ${before} value changed since the preview`, async () => {
+        // Arrange — the displayed fields do not change (a value, a query, a type): only the whole entry does.
+        const files = documents();
+        files.set(`${PROJECT}/.mcp.json`, { mcpServers: { target: DIGESTED[before] } });
+        const h = harness(files);
+        const id = await idOf(h, 'target');
+        const { digest } = await h.approval.preview('s1', id);
+        files.set(`${PROJECT}/.mcp.json`, { mcpServers: { target: DIGESTED[after] } });
+
+        // Act
+        const refusal = await refusalOf(h.approval.approve('s1', id, digest));
+
+        // Assert
+        should(refusal.status).equal(409);
+        should(refusal.code).equal('mcp_approve_changed');
+        should(h.requests).deepEqual([]);
+      });
+
+    it('should digest the same entry the same however its keys are ordered', async () => {
+      // Arrange
+      const files = documents();
+      files.set(`${PROJECT}/.mcp.json`, {
+        mcpServers: { lint: { command: 'npx', args: ['x'], env: { A: '1', B: '2' } } },
+      });
+      const h = harness(files);
+      const id = await idOf(h, 'lint');
+      const { digest } = await h.approval.preview('s1', id);
+      files.set(`${PROJECT}/.mcp.json`, {
+        mcpServers: { lint: { env: { B: '2', A: '1' }, args: ['x'], command: 'npx' } },
+      });
+
+      // Act / Assert
+      should((await h.approval.approve('s1', id, digest)).name).equal('lint');
     });
 
     it('should name a server that is no longer declared as unknown, writing nothing', async () => {

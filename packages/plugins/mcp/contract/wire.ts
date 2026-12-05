@@ -306,8 +306,8 @@ export type McpApprovePreviewRequest = z.infer<typeof McpApprovePreviewRequestSc
 
 /**
  * What approving would let run: the program and its arguments, or the address WITHOUT its query, and the NAMES of the
- * variables and headers it carries (never a value). `digest` is a SHA-256 of exactly these fields: the approval carries it back
- * and is refused when the file reads differently now.
+ * variables and headers it carries (never a value, bar the loader variables). `digest` is a SHA-256 of the WHOLE `.mcp.json`
+ * entry, values included (never shown): the approval carries it back and is refused when the entry reads differently now.
  */
 export const McpApprovePreviewSchema = z.strictObject({
   name: z.string().min(1).max(256),
@@ -318,6 +318,13 @@ export const McpApprovePreviewSchema = z.strictObject({
   urlHasQuery: z.boolean().optional(),
   envNames: z.array(z.string().max(256)).max(256).readonly(),
   headerNames: z.array(z.string().max(256)).max(256).readonly(),
+  /** An http or sse entry's `headersHelper`: a shell command Claude Code runs, shown in full. */
+  headersHelper: z.string().max(4096).optional(),
+  /** The variables that change how a program loads (PATH, NODE_OPTIONS, LD_*…): their VALUES, because a value there runs code. */
+  loaderEnv: z
+    .array(z.strictObject({ name: z.string().max(256), value: z.string().max(4096) }))
+    .max(256)
+    .readonly(),
   /** The project folder the approval is for. */
   root: z.string().min(1),
   digest: z.string().regex(/^[0-9a-f]{64}$/u),

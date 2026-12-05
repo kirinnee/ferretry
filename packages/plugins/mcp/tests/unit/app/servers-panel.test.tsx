@@ -75,6 +75,7 @@ describe('DOM tests — approving a project server', () => {
     args: ['lint', '--fix'],
     envNames: ['LINT_HOME'],
     headerNames: [],
+    loaderEnv: [],
     root: '/work/app',
     digest: DIGEST,
   };
@@ -115,6 +116,9 @@ describe('DOM tests — approving a project server', () => {
     // The confirm step shows the exact command and the variable NAMES, and nothing is approved yet.
     expect(text(root, '[data-mcp-approve-runs]')).toBe('npx lint --fix');
     expect(text(root, '[data-mcp-approve-names]')).toContain('LINT_HOME');
+    expect(text(root, '[data-mcp-approve-gap]')).toBe(
+      'Approval is for the name; later edits to .mcp.json are not asked again.',
+    );
     expect(calls.filter(call => call.route === APPROVE)).toEqual([]);
     expect(calls.find(call => call.route === APPROVE_PREVIEW)).toMatchObject({
       params: { ferretId: 'ferret-a' },
@@ -132,6 +136,32 @@ describe('DOM tests — approving a project server', () => {
       'Approved. Claude Code still asks you to trust this folder the first time a ferret opens it.',
     );
     expect(root.querySelector('[data-mcp-approve]')).toBeNull();
+  });
+
+  it('shows a headers command in full as a command that will run, and loader variables with their values and a warning', async () => {
+    const { root } = await panel(
+      {
+        [APPROVE_PREVIEW]: {
+          ...preview,
+          transport: 'http',
+          command: undefined,
+          args: undefined,
+          url: 'https://mcp.example.invalid/mcp',
+          headersHelper: '/usr/local/bin/make-headers --all',
+          envNames: ['LINT_HOME', 'NODE_OPTIONS'],
+          loaderEnv: [{ name: 'NODE_OPTIONS', value: '--require /tmp/x.js' }],
+        },
+      },
+      [],
+    );
+    await click(root, '[data-mcp-approve="lint"]');
+
+    expect(text(root, '[data-mcp-approve-helper]')).toContain('will also run');
+    expect(text(root, '[data-mcp-approve-helper]')).toContain('/usr/local/bin/make-headers --all');
+    expect(text(root, '[data-mcp-approve-loader]')).toContain('Warning');
+    expect(text(root, '[data-mcp-approve-loader]')).toContain('NODE_OPTIONS=--require /tmp/x.js');
+    // A loader variable is shown with its value, so it is not also listed as "values are not shown".
+    expect(text(root, '[data-mcp-approve-names]')).toBe('It also sets: LINT_HOME (values are not shown).');
   });
 
   it('cancel approves nothing, and a refusal is said in words', async () => {
