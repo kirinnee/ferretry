@@ -92,6 +92,31 @@ export default definePlugin({
         guard: { none: 'addresses without their query, programs without arguments; no pane text, no secret' },
       }),
 
+      // ── approving ONE project server of Claude Code (owner !A676): the same gate as a project-file write ───────────
+      route('POST /v1/ferrets/:ferretId/mcp/servers/approve/preview', {
+        minimum: 'operator',
+        caller: 'any',
+        // A read with a body: it reads the project's .mcp.json and writes nothing.
+        capability: cap('filesystem', 'use'),
+        noStore: true,
+        audit: { skip: 'a read; nothing is written' },
+        guard: {
+          none: 'the program and its arguments (masked) or an address without its query, and variable NAMES; no value',
+        },
+      }),
+      route('POST /v1/ferrets/:ferretId/mcp/servers/approve', {
+        minimum: 'operator',
+        caller: 'person',
+        // Writes one key of the project's .claude/settings.local.json: a write into a person's files, so the same
+        // capability (and passkey step-up from a remote device) as adding a server to .mcp.json.
+        capability: cap('filesystem', 'configure'),
+        noStore: true,
+        audit: audit(MCP_AUDIT.approveProject),
+        guard: {
+          none: 'the server name, whether it is approved now, and whether Claude Code still asks to trust the folder',
+        },
+      }),
+
       // ── sign-in (docs/mcp-oauth.md): fleet.configure for every act, fleet.use for the read ───────────────────────
       route('GET /v1/mcp/auth', {
         minimum: 'operator',

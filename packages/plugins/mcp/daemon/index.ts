@@ -23,6 +23,7 @@ import { sealedMcpOAuthSecrets } from './adapters/oauth-sealed-secrets.ts';
 import { StateMcpOAuthStateStore } from './adapters/oauth-state-store.ts';
 import { TransportMcpProbe } from './adapters/probe.ts';
 import { type FerretRoot, RootMcpProjectFiles } from './adapters/project-files.ts';
+import { McpProjectApproval } from './lib/inventory/approve.ts';
 import { PROJECT_MCP_FILE, projectRootMcpFile } from './adapters/project-root-files.ts';
 import { McpCheckService, mcpCheckBaseEnvironment } from './lib/inventory/check.ts';
 import {
@@ -321,6 +322,13 @@ export default implementDaemon(manifest, {
       now: () => kernel.clock.nowMs(),
     });
 
+    // ── approving one project server (the write is Claude Code's own: its settings file) ──────────────────────────────
+    const approval = new McpProjectApproval({
+      inventory,
+      claude: () => claudeCode.current(),
+      redact: async text => await kernel.redaction.read(scope => scope.text(text)),
+    });
+
     // ── adding a server for one ferret ─────────────────────────────────────────────────────────────────────────────
     const session = new SessionMcpService({
       ferrets: {
@@ -464,6 +472,8 @@ export default implementDaemon(manifest, {
           machine: () => inventory.machine(),
           ferret: id => inventory.ferret(id),
           check: (id, ferret) => check.check(id, ferret),
+          approvePreview: (ferret, id) => approval.preview(ferret, id),
+          approve: (ferret, id, digest) => approval.approve(ferret, id, digest),
         }),
         ...oauthRoutes({
           connections: () => oauth.connections(),

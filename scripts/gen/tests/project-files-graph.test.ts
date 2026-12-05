@@ -70,7 +70,13 @@ describe('plugin-graph: project-files', () => {
       expect(found[index]).toContain(`evil: permissions.projectFiles ${JSON.stringify(pattern)}`);
       expect(found[index]).toContain('outside the project-files allow-list');
     }
-    expect(PROJECT_FILES_ALLOWED).toEqual(['.mcp.json', '.claude/skills/*/**', '.agents/skills/*/**']);
+    expect(PROJECT_FILES_ALLOWED).toEqual([
+      '.mcp.json',
+      '.claude/settings.json',
+      '.claude/settings.local.json',
+      '.claude/skills/*/**',
+      '.agents/skills/*/**',
+    ]);
   });
 
   test('S179 a pattern with .., an absolute path, a bare ** or a leading * is refused with the reason', () => {

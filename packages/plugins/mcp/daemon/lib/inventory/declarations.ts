@@ -213,9 +213,12 @@ export function claudeApproval(
   const sources = [claudeApprovalKeys(projectEntry), ...settings];
   if (sources.some(keys => keys.disabled.includes(name))) return 'disabled';
   const trusted = isRecord(projectEntry) && projectEntry.hasTrustDialogAccepted === true;
-  const allowed = sources.some(keys => keys.enableAll === true || keys.enabled.includes(name));
-  return allowed && trusted ? 'approved' : 'pending';
+  return claudeAllowed(name, sources) && trusted ? 'approved' : 'pending';
 }
+
+/** Whether any document allows the server (the trust question aside): what a `pending` that is only waiting for trust is. */
+export const claudeAllowed = (name: string, sources: readonly ClaudeApprovalKeys[]): boolean =>
+  sources.some(keys => keys.enableAll === true || keys.enabled.includes(name));
 
 /**
  * Whether Codex in one home reads a project's `.codex/config.toml` at all: only for a project its

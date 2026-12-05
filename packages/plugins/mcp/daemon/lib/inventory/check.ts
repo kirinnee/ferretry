@@ -123,9 +123,11 @@ export interface McpCheckDeps {
   now(): number;
 }
 
-const NOT_RUN: Readonly<Record<'pending' | 'disabled', string>> = {
+const NOT_RUN: Readonly<Record<'pending' | 'trust' | 'disabled', string>> = {
   pending:
-    'Not approved in this project yet, so the ferret never starts it and neither does Ferretry. Approve it when the ferret asks (“New MCP server found”), then check again.',
+    'This project’s .mcp.json lists this server, but Claude Code only starts project servers you approve. It is not approved yet, so neither the ferret nor Ferretry starts it. Approve it, then check again.',
+  trust:
+    'Approved. Claude Code still asks you to trust this folder the first time a ferret opens it, so it does not start this server yet.',
   disabled:
     'Disabled in this project for this ferret, so it never starts. Remove it from disabledMcpjsonServers (or set enabled = true) to use it.',
 };
@@ -365,10 +367,11 @@ function placementOf(value: string, variable: string): { readonly scheme?: strin
 }
 
 /** For a project server: the approval that keeps the checking runtime from running it, if any. */
-function blockedBy(server: ResolvedMcpServer): 'pending' | 'disabled' | undefined {
+function blockedBy(server: ResolvedMcpServer): 'pending' | 'trust' | 'disabled' | undefined {
   if (server.scope !== 'project') return undefined;
   const approvals = server.runtimes.map(use => use.approval);
   if (approvals.includes('approved')) return undefined;
+  if (server.runtimes.some(use => use.awaitingTrust === true)) return 'trust';
   if (approvals.includes('pending')) return 'pending';
   return approvals.length === 0 ? 'pending' : 'disabled';
 }

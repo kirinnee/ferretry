@@ -119,4 +119,6 @@ export const MCP_AUDIT = {
   addProject: 'fleet.configured:mcp-add-project',
   /** `scope: 'login'`: a component appended to the runtime's profile. */
   addLogin: 'fleet.configured:mcp-add-login',
+  /** One project server approved in the project's `.claude/settings.local.json`: the server's name and the project, never its command. */
+  approveProject: 'fleet.configured:mcp-approve-project',
 } as const;

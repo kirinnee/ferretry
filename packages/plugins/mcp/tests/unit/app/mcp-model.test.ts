@@ -141,6 +141,34 @@ describe('mcpRowStatus', () => {
     );
   });
 
+  it('says plainly what Not approved means and offers Approve, but not for a disabled or approved server', () => {
+    const pending = mcpRowStatus(project('pending'), undefined, NOW);
+    expect(pending.detail).toBe(
+      'This project’s .mcp.json lists this server, but Claude Code only starts project servers you approve. Not approved yet.',
+    );
+    expect(pending.approve).toBe(true);
+    expect(mcpRowStatus(project('pending'), result({ outcome: 'not-approved' }), NOW).approve).toBe(true);
+    expect(mcpRowStatus(project('disabled'), undefined, NOW).approve).toBeUndefined();
+    expect(mcpRowStatus(project('approved'), undefined, NOW).approve).toBeUndefined();
+  });
+
+  it('says an approved server is waiting for the folder’s trust, with no Approve that would do nothing', () => {
+    const waiting = project('pending', {
+      runtimes: [{ runtime: 'claude-work', approval: 'pending', awaitingTrust: true }],
+    });
+    const trust = 'Approved. Claude Code still asks you to trust this folder the first time a ferret opens it.';
+    expect(mcpRowStatus(waiting, undefined, NOW)).toMatchObject({
+      label: 'Approved · waiting for trust',
+      detail: trust,
+      attention: false,
+    });
+    expect(mcpRowStatus(waiting, undefined, NOW).approve).toBeUndefined();
+    expect(mcpRowStatus(waiting, result({ outcome: 'not-approved' }), NOW)).toMatchObject({
+      label: 'Approved · waiting for trust',
+      detail: trust,
+    });
+  });
+
   it('reads a sign-in: signed in, expired, needed, or one this harness cannot use', () => {
     const signedIn = mcpServer({
       name: 'linear',

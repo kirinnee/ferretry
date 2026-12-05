@@ -20,6 +20,12 @@ import type { ReadPress } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 import {
+  type McpApprovePreview,
+  McpApprovePreviewRequestSchema,
+  McpApprovePreviewSchema,
+  McpApproveRequestSchema,
+  type McpApproved,
+  McpApprovedSchema,
   McpCheckRequestSchema,
   type McpCheckResult,
   McpCheckResultSchema,
@@ -84,6 +90,29 @@ export const checkMcpServer = async (client: McpClient, id: string, ferretId?: s
     await client.call(CHECK_ROUTE, {
       // The contract keeps today's field name; it holds a ferret id.
       body: McpCheckRequestSchema.parse({ id, ...(ferretId === undefined ? {} : { sessionId: ferretId }) }),
+    }),
+  );
+
+/** What approving one project server would let run (nothing is written), with the digest the approval must carry back. */
+export const previewMcpApproval = async (client: McpClient, ferretId: string, id: string): Promise<McpApprovePreview> =>
+  McpApprovePreviewSchema.parse(
+    await client.call('POST /v1/ferrets/:ferretId/mcp/servers/approve/preview', {
+      params: { ferretId },
+      body: McpApprovePreviewRequestSchema.parse({ id }),
+    }),
+  );
+
+/** Approves that ONE server, only while it still reads as the preview showed. */
+export const approveMcpServer = async (
+  client: McpClient,
+  ferretId: string,
+  id: string,
+  digest: string,
+): Promise<McpApproved> =>
+  McpApprovedSchema.parse(
+    await client.call('POST /v1/ferrets/:ferretId/mcp/servers/approve', {
+      params: { ferretId },
+      body: McpApproveRequestSchema.parse({ id, digest }),
     }),
   );
 
