@@ -20,7 +20,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { chromium } from 'playwright-core';
-import { ALL_PALETTE_IDS, COLOUR_TOOLS, sceneServer, sharedChromium } from '../support/browser/index.ts';
+import { ALL_PALETTE_IDS, COLOUR_TOOLS, sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
 import { STYLE_IDS } from '../../src/theme/catalog.ts';
 import { readStyleFile, readThemeCss } from '../../src/testing/theme-css.ts';
 
@@ -34,7 +34,7 @@ let server: ReturnType<typeof Bun.spawn> | undefined;
 let origin = '';
 /** A scene server over one entry; resolves to its origin. */
 const serve = async (entry: string): Promise<{ child: ReturnType<typeof Bun.spawn>; origin: string }> => {
-  const child = Bun.spawn([process.execPath, sceneServer, '--entry', entry], { stderr: 'inherit', stdout: 'pipe' });
+  const child = Bun.spawn(sceneServerCommand(entry), { stderr: 'inherit', stdout: 'pipe' });
   const reader = (child.stdout as ReadableStream<Uint8Array>).getReader();
   const first = await Promise.race([
     reader.read(),

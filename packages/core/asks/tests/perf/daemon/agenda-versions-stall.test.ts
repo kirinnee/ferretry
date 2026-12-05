@@ -140,4 +140,34 @@ describe('Agenda version archives never stall the event loop', () => {
     },
     TEST_TIMEOUT_MS,
   );
+
+  test(
+    'should give the loop a turn between creating a new archive, building its tables and writing the draft (bs-M: ~30 ms for the first)',
+    async () => {
+      // Arrange: a turn is counted, and the archive file is only there once the first turn has been given
+      let turns = 0;
+      const store = new SqliteAgendaVersionStore(asksStateAt(home), async () => {
+        turns += 1;
+        await nextTurn();
+      });
+      const entry = entryAt(ITEMS + 2);
+      const draft: AgendaVersionDraft = {
+        entry,
+        before: entry,
+        beforeConversation: thread(2, 'before'),
+        conversation: thread(2, 'after'),
+        at: AT,
+        by: 'daemon',
+        change: 'archived',
+      };
+
+      // Act
+      await store.record(SESSION, [draft]);
+
+      // Assert: after the connect, and after the tables: two turns for ONE new archive (it was none before)
+      should(turns).equal(2);
+      should((await store.list(SESSION, entry.item.id)).length).equal(2);
+    },
+    TEST_TIMEOUT_MS,
+  );
 });

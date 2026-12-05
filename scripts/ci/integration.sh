@@ -17,9 +17,31 @@ fi
 export FY_CI_CHROME_WARM=1
 rm -rf coverage/int/groups
 status=0
+# THE MEMORY LOG. Run 47508378700 had Chromium renderers crash ("Target crashed") and then the whole step SIGKILLed (exit
+# 137) at 33 min, all six shards at once: nothing below could say why, because the shells that would have said it died too.
+# Every 15 s: available memory, the job cgroup's OOM-kill count, and the six biggest commands by summed RSS, appended line by
+# line to coverage/ci/int/memory.log (uploaded with the shard logs; nightly-int-verdict.sh reports its low point).
+mkdir -p coverage/ci/int
+sample_memory() {
+  set +eo pipefail # a sample that cannot read something writes '?' or less; it never ends the loop
+  local events cgroup
+  cgroup="$(sed -n 's|^0::||p' /proc/self/cgroup 2>/dev/null || true)"
+  events="/sys/fs/cgroup${cgroup}/memory.events"
+  while :; do
+    printf '%s\tavail_mb=%s\toom_kill=%s\ttop=%s\n' "$(date -u +%H:%M:%S)" \
+      "$(awk '$1 == "MemAvailable:" { print int($2 / 1024) }' /proc/meminfo)" \
+      "$(awk '$1 == "oom_kill" { print $2 }' "${events}" 2>/dev/null || echo '?')" \
+      "$(ps -eo rss=,comm= | awk '{ s[$2] += $1 } END { for (k in s) print int(s[k] / 1024), k }' | sort -rn | head -6 |
+        awk '{ printf "%s%s:%sMB", (NR > 1 ? "," : ""), $2, $1 }')"
+    sleep 15
+  done
+}
+sample_memory >>coverage/ci/int/memory.log 2>/dev/null &
+sampler=$!
 # test.sh writes each group's own LCOV/config. Its swept.sh makes a unique /tmp/fyt.* root,
 # sealed HOME, Chrome profiles and tmux sockets; ports are OS-assigned (test-tiers contract).
 ./scripts/ci/parallel.sh coverage/ci/int 6 ./scripts/ci/test.sh int -- "${groups[@]}" || status=1
+kill "${sampler}" 2>/dev/null || true
 ./scripts/ci/coverage-ledger.sh int --groups coverage/int/groups || status=1
 # THE GUARANTEE PROOF (redesign §10.5), integration half: the rows with a test in tests/integration/ passed in the
 # JUnit reports this job just wrote (the unit rows are proven by quick.sh from the unit reports). Only the `guarantees` check

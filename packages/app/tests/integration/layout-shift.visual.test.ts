@@ -19,7 +19,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
-import { sceneServer, sharedChromium } from '../support/browser/index.ts';
+import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
 import { FAKE_CODE, MACHINE_A, pairLinkOf } from './fixtures/onboarding-e2e-daemon.ts';
 
 setDefaultTimeout(240_000);
@@ -46,7 +46,7 @@ const servers: { kill: () => void }[] = [];
 const origins = { app: '', onboarding: '' };
 
 const serve = async (entry: string): Promise<string> => {
-  const child = Bun.spawn([process.execPath, sceneServer, '--entry', entry], { stderr: 'inherit', stdout: 'pipe' });
+  const child = Bun.spawn(sceneServerCommand(entry), { stderr: 'inherit', stdout: 'pipe' });
   servers.push(child);
   const reader = (child.stdout as ReadableStream<Uint8Array>).getReader();
   const first = await Promise.race([

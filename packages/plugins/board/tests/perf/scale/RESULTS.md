@@ -144,3 +144,34 @@ board write of the run (the watch's PR writes, the gate backfill's writes, the b
 
 The p99 that is left is the writes that RAISE an ask (Asks' own cost of a new ask, 4 writes each), not the look at a task's asks.
 The timer-window stall is NOT fixed: it is the gate job's first tick (the boot backfill, 16.8 s of main CPU, unchanged by this PR), so the loop-stall gate (≤ 50 ms) stays OFF.
+
+# Board scale bench — AFTER bs-M (the boot backfill gives the loop a turn)
+
+Same box, `nice -n 10`, one bun process, one run at a time, 8,400 and 10,000 tasks, 400 agendas. BEFORE = `rebuild/5.0-after` @ `16bc69b7e7` (bs-L merged); AFTER = this branch.
+The stalls were found with a temporary 5 ms loop-lag probe plus marks (not in the tree), over the gate job's first tick at 8,400 tasks.
+
+**Where the stall was.** Not in the Board's own loop: `board.cards()`, the Asks reads and the per-task loop never passed 40 ms. Every stall over 40 ms (458 of
+them per run) sat inside ONE ask raise, in Asks' version archive: `SqliteAgendaVersionStore.record` made a NEW archive file per ask and did
+`open()` in one synchronous stretch (create + WAL + 4 CREATE TABLE commit): 30 ms p50, 59 ms max; then the insert transaction 3.9 ms and the close 3.9 ms.
+The ledger's digest (0.2 ms) and `JSON.stringify` (0.7 ms) of its 180-230 KB document are not the cost, and the awaited `writeAtomic` is 9 ms of real I/O.
+
+| Measure (gate job, first tick, 8,400 tasks) | BEFORE          | AFTER                                               |
+| ------------------------------------------- | --------------- | --------------------------------------------------- |
+| stalls over 40 ms (5 ms probe)              | 458             | 4-5                                                 |
+| one new-archive `open()`, p50 / max, ms     | 30 / 59         | split: connect / tables / insert, each its own turn |
+| first tick wall / main CPU                  | 65.9 s / 15.9 s | 68.5 s / 17.8 s                                     |
+| steady tick wall / main CPU                 | 687 ms / 230 ms | 855 ms / 270 ms                                     |
+| timer window loop-stall max (full bench)    | 158 ms (bs-L)   | 179 ms                                              |
+
+| Measure (full bench)                          | 8,400                   | 10,000                  |
+| --------------------------------------------- | ----------------------- | ----------------------- |
+| gate job first tick wall / main CPU / writes  | 68.5 s / 17.8 s / 4,080 | 77.9 s / 19.8 s / 4,854 |
+| gate job steady tick wall / main CPU          | 855 ms / 270 ms         | 629 ms / 370 ms         |
+| timer window loop-stall max (before: bs-L)    | 179 ms (158)            | 191 ms (223)            |
+| task move stall max / agenda change stall max | 24.8 ms / 20.7 ms       | 29.0 ms / 22.3 ms       |
+
+**What is left, and why the loop-stall gate stays OFF.** The one stall over 50 ms in the first tick is a **major garbage collection** (the probe saw the heap go
+338 -> 201 MB across a 172 ms stall); it comes once per first tick and moves with the heap, not with any slice of Board code. The raises themselves now stay at
+40-47 ms at worst (they were 45-59 ms with a 154-165 ms tail). Not loosened. What would remove the rest: **one archive per ledger, opened once** (a NEW SQLite
+file per ask is itself the waste: create + WAL + 4 CREATE TABLE per ask, `sqlite-agenda-versions.ts` `record` / `ensureTables`), and far less garbage per raise
+(a 231 KB ledger is parsed and written per ask); closed asks are cleaned by board E/F, which waits on the owner.

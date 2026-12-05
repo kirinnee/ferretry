@@ -169,7 +169,7 @@ say_how_it_died() {
   if ((status > 128 && status < 160)); then
     how="exit ${status} = signal SIG$(kill -l $((status - 128)) 2>/dev/null || echo "$((status - 128))")"
   fi
-  [[ ${status} -eq 124 ]] && how="exit 124 = stalled: stall-watch.ts killed it (see STALLED above)"
+  [[ ${status} -eq 124 ]] && how="exit 124 = stall-watch.ts killed it (see STALLED or FILE TIMEOUT above)"
   {
     echo "❌ ${mode} test process died before writing its JUnit report: ${how}"
     echo "   last file it started: $(grep -a -E '\.test\.tsx?:$' "${log}" | tail -1)"
