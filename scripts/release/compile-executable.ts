@@ -162,6 +162,17 @@ function parse(argv: readonly string[]): Options {
 }
 
 const options = parse(Bun.argv.slice(2));
+// The build's stamp, from the one script every channel asks (`scripts/ci/build-time.sh`): this is the single compile point,
+// so no caller passes it. The script FAILS with no `FY_BUILD_TIME` and no git, and so does this compile.
+const stamp = Bun.spawnSync([join(import.meta.dir, '../ci/build-time.sh'), '--defines']);
+if (stamp.exitCode !== 0) {
+  console.error(stamp.stderr.toString().trim());
+  process.exit(1);
+}
+for (const line of stamp.stdout.toString().split('\n')) {
+  const split = line.indexOf('=');
+  if (split > 0) options.define[line.slice(0, split)] = line.slice(split + 1);
+}
 /**
  * The entry spelled the way `join` spells the workers beside it. Bun 1.4 lays a compiled binary's
  * entrypoints out by their spelling: `./packages/daemon/bin/fyd.ts` (compile.sh's) beside

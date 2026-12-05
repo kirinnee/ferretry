@@ -82,6 +82,8 @@ async function until<T>(read: () => Promise<T | undefined>, ms: number, what: st
 
 export interface StartDaemonOptions {
   readonly version: string;
+  /** The build stamp this daemon says on `GET /v1/health`; omitted, this build's own (0 in a test). */
+  readonly buildTime?: number;
   /**
    * Writes STATE into the home, as a daemon of this release left it (for example a ferret's record, written through
    * its owner's contract schema). The home is first made by a real boot of this release, which is then stopped, so
@@ -120,6 +122,7 @@ export async function startDaemon(release: Release, options: StartDaemonOptions)
     await bootHost({
       home,
       version: options.version,
+      ...(options.buildTime === undefined ? {} : { buildTime: options.buildTime }),
       implementations: release.daemon.daemonImplementations,
       // No network: the same adapters as `fyd`, with `fetch` refusing.
       adapters: {

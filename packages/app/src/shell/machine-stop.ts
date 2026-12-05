@@ -44,10 +44,13 @@ export interface StopFacts {
   /** The status the machine answered, for `turned-away`. */
   readonly status?: number;
   /**
-   * For `needs-reload`: the version BOTH sides report when they are equal. Then the direction is unknowable (every 5.0
+   * For `needs-reload` (and the command of `needs-update`): the version BOTH sides report when they are equal. Then the direction is unknowable (every 5.0
    * preview build is `5.0.0`), so the page must not claim the machine is newer: an older machine would loop on Reload.
+   * It is set only when neither side has a build stamp to compare (two source runs).
    */
   readonly sameVersion?: string;
+  /** For `needs-reload`: both sides are ONE build (equal stamps) yet disagree on a contract: a bug, not fixed by reload or update. */
+  readonly sameBuild?: true;
 }
 
 export interface MachineStop {
@@ -143,11 +146,20 @@ export function describeStop(facts: StopFacts): MachineStop {
         kind: 'needs-update',
         headline: `Update ${name} to keep using it`,
         why: `This app is newer than ${name}. Run the command below on that machine, then reload here.`,
-        command: UPDATE_DAEMON_COMMAND,
+        // On one version number `fy update` says "already up to date": the build stamp is what showed it is older.
+        command: facts.sameVersion === undefined ? UPDATE_DAEMON_COMMAND : UPDATE_SAME_VERSION_COMMAND,
         primary: { action: 'reload', label: 'Reload' },
         reference: buildReference(facts.detail),
       };
     case 'needs-reload':
+      if (facts.sameBuild === true)
+        return {
+          kind: 'needs-reload',
+          headline: `This app and ${name} are the same build, but disagree`,
+          why: `Both were built from the same commit, yet they do not agree on a contract. Reloading or updating will not change that: it is a bug to report, not something to repair here.`,
+          primary: { action: 'reload', label: 'Reload' },
+          reference: buildReference(facts.detail),
+        };
       if (facts.sameVersion !== undefined)
         return {
           kind: 'needs-reload',
@@ -207,14 +219,19 @@ export function stopOf(runtime: ShellRuntime, daemon: string): StopFacts | undef
           ...(refusal.reason === undefined ? {} : { reason: refusal.reason }),
         };
   }
-  if (runtime.remedy(daemon) === 'update-daemon') return { kind: 'needs-update', machine, ...withDetail };
-  // Equal versions say nothing about which side is older: name that instead of claiming the machine is newer.
+  const remedy = runtime.remedy(daemon);
+  // Equal versions are told apart by the build stamp; with no stamp on either side nothing says which is older, so the
+  // page names that instead of claiming the machine is newer.
   const daemonVersion = connection.client.daemonVersion;
-  const same =
+  const sameVersion =
     daemonVersion !== undefined && compareVersions(runtime.appVersion, daemonVersion) === 0
       ? { sameVersion: daemonVersion }
       : {};
-  return { kind: 'needs-reload', machine, ...withDetail, ...same };
+  if (remedy === 'update-daemon') return { kind: 'needs-update', machine, ...withDetail, ...sameVersion };
+  if (remedy === 'same-build') return { kind: 'needs-reload', machine, ...withDetail, sameBuild: true };
+  // Both stamps 0 (two source runs): the one case where nothing says which side is older.
+  const unstamped = runtime.appBuild === 0 && connection.client.daemonBuild === 0;
+  return { kind: 'needs-reload', machine, ...withDetail, ...(unstamped ? sameVersion : {}) };
 }
 
 /**

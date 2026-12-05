@@ -265,6 +265,8 @@ let
         # The hosts import the git-ignored generated registries; the source tree has none, so generate them
         # (scripts/local/gen.sh).
         bash scripts/local/gen.sh
+        # The sandbox has no .git: the flake input's own commit time is the stamp (scripts/ci/build-time.sh).
+        export FY_BUILD_TIME=${toString src.lastModified}
         ${definesStep}${
           lib.concatMapStringsSep "\n" (
             executable:
