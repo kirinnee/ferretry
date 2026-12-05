@@ -175,16 +175,17 @@ describe.if(process.platform === 'linux')('a stealth identity’s browser, in a 
     const outcome = await onPage(
       async (driver, pageId) => await driver.inputType(pageId, facts, [{ field: 'code', text: '482913' }], false),
     );
+    // Compared in the page: every capture masks a value a fill typed (#2629), so the value itself reads back redacted.
     const value = await onPage(
       async (driver, pageId) =>
         JSON.parse(
-          (await driver.evaluate(pageId, { source: `() => document.querySelector('#code').value` })).text,
+          (await driver.evaluate(pageId, { source: `() => document.querySelector('#code').value === '482913'` })).text,
         ) as unknown,
     );
 
     // Assert
     should(facts.fields[0]?.field).containEql({ id: 'code', maxlength: '6', label: 'Verification code' });
     should(outcome).equal('typed');
-    should(value).equal('482913');
+    should(value).equal(true);
   }, 120_000);
 });

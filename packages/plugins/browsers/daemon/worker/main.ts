@@ -782,7 +782,7 @@ async function snapshot(focus: Page, extra: Readonly<Record<string, unknown>> = 
   const listed = shown.length === 0 ? [await anyPage()] : shown;
   const active = focus.isClosed() ? (listed[0] as Page) : focus;
   const state = pageStates.get(active) ?? { state: 'ready' as const };
-  await capture.inspect(listed);
+  const blind = (await capture.inspect(listed).catch(() => 'blind')) === 'blind'; // a dialog-frozen tab: withhold
   const pages = await Promise.all(
     listed.map(async item => {
       const identity = {
@@ -791,12 +791,12 @@ async function snapshot(focus: Page, extra: Readonly<Record<string, unknown>> = 
         ...(openers.has(item) ? { openerId: openers.get(item) } : {}),
       };
       try {
-        const url = item.url() || 'about:blank';
+        if (blind) throw new Error('a related tab could not be inspected for sensitive fields');
         const title = await safeTitle(item);
         const challenge = await challengeOf(item);
         return {
           ...identity,
-          url: displayUrl(url, item),
+          url: displayUrl(item.url() || 'about:blank', item),
           title: capture.masks(item).text(title).slice(0, MAX_TITLE_CHARS),
           ...challenge,
         };
@@ -822,7 +822,7 @@ async function snapshot(focus: Page, extra: Readonly<Record<string, unknown>> = 
       : {}),
     canGoBack,
     canGoForward,
-    ...extra,
+    ...(blind ? {} : extra),
   };
 }
 
