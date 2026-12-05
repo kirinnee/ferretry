@@ -63,4 +63,9 @@ export type TranscriptTailResult =
 /** The newest events of a ferret's transcript: Conversation's read, through the adapter. */
 export interface FerretTranscriptTail {
   tail(ferret: string, limit: number): Promise<TranscriptTailResult>;
+  /**
+   * An opaque stamp of the ferret's proved transcript, one stat and no read: it differs whenever the transcript was
+   * written to. `undefined` when none is proved. Absent: a caller that wants to know whether it moved must read.
+   */
+  stamp?(ferret: string): Promise<string | undefined>;
 }

@@ -46,6 +46,8 @@ class AsksTurns {
 /** Asks' `task` source in memory: idempotent by entry, with the ledger id the real one would give. */
 class Obligations implements TaskObligations {
   readonly raised: AskDraft[] = [];
+  /** How each raise was called: `true` when the caller said it had just read the entry is neither open nor answered. */
+  readonly raisedChecked: boolean[] = [];
   private readonly state = new Map<string, 'open' | 'answered' | 'withdrawn'>();
   private readonly ledger = new Map<string, OpenTaskAskEntry>();
   failing = false;
@@ -63,13 +65,14 @@ class Obligations implements TaskObligations {
     return this.ledger.get(entry)?.ferret ?? '';
   }
 
-  async raise(draft: AskDraft): Promise<boolean> {
+  async raise(draft: AskDraft, options?: { readonly checked: true }): Promise<boolean> {
     if (this.failing) throw new Error('Asks is unwritable');
     return await this.turn(draft.ferret as string, async () => {
       const entry = String(draft.entry);
       if (this.state.has(entry)) return false;
       this.state.set(entry, 'open');
       this.raised.push(draft);
+      this.raisedChecked.push(options?.checked === true);
       const taskId = (draft.ref as { card: TaskId }).card;
       this.ledger.set(entry, {
         entry,
@@ -547,6 +550,32 @@ describe('the boot backfill and the sweep', () => {
     should(first).equal(1);
     should(second).equal(0);
     should(w.obligations.raised).have.length(1);
+  });
+
+  it('should say each raise of a pass is checked, so Asks is not scanned again per raise (917k reads at 8,400 tasks)', async () => {
+    const tasks = Array.from({ length: 5 }, (_, i) => external({ id: `F${i + 1}`, laneId: 'tested' }));
+    const w = fixture(tasks);
+
+    const raised = await w.gates.backfill();
+
+    should(raised).equal(5);
+    should(w.obligations.raisedChecked).eql([true, true, true, true, true]);
+  });
+
+  it('should write nothing on a second tick with nothing changed: no raise, no withdraw, one read of Asks per kind', async () => {
+    const tasks = Array.from({ length: 5 }, (_, i) => external({ id: `F${i + 1}`, laneId: 'tested' }));
+    const w = fixture(tasks);
+    await w.gates.backfill();
+    const raisedBefore = w.obligations.raised.length;
+    const openBefore = [...w.obligations.openEntries()];
+    w.obligations.scans.all = 0;
+
+    const raised = await w.gates.sweep();
+
+    should(raised).equal(0);
+    should(w.obligations.raised).have.length(raisedBefore);
+    should(w.obligations.openEntries()).eql(openBefore);
+    should(w.obligations.scans.perCard).equal(0);
   });
 
   it('should withdraw an ask whose card moved on while nobody watched', async () => {

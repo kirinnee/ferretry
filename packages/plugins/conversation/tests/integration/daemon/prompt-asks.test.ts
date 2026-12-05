@@ -704,3 +704,16 @@ describe('a raise that succeeded but whose ref was never saved, on its own board
     expect(asks.open()[0]?.draft.ref).toEqual({ kind: 'permission', prompt: 'aaaaaaaaaaaaaaaa' });
   });
 });
+
+describe('the ferrets that still owe a card', () => {
+  test('are named by their record, so a sweep can be handed a stopped one without the whole ended fleet', async () => {
+    const { prompts } = harness();
+    expect(await prompts.owed()).toEqual([]);
+
+    await prompts.sweep(idle('f1', 'f2'));
+    expect(await prompts.owed()).toEqual(['f1', 'f2']);
+
+    await prompts.sweep([{ id: 'f1', state: 'stopped' }, ...idle('f2')]);
+    expect(await prompts.owed()).toEqual(['f2']);
+  });
+});

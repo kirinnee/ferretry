@@ -25,11 +25,14 @@ const taskOf = (entry: string): TaskId | undefined => parseGateReference(entry)?
 export class AsksTaskObligations implements TaskObligations {
   constructor(private readonly asks: Pick<AsksApi, 'raise' | 'open' | 'close' | 'answers'>) {}
 
-  async raise(draft: AskDraft): Promise<boolean> {
-    const entry = draft.entry as EntryId;
-    const known = await this.asks.open({ source: TASK_SOURCE, entry });
-    if (known.some(ask => ask.state !== 'closed')) return false;
-    if ((await this.asks.answers({ source: TASK_SOURCE, entry })).length > 0) return false;
+  async raise(draft: AskDraft, options?: { readonly checked: true }): Promise<boolean> {
+    // Each look below opens every agenda; a caller that has just read both skips them (Asks' raise is idempotent by entry).
+    if (options?.checked !== true) {
+      const entry = draft.entry as EntryId;
+      const known = await this.asks.open({ source: TASK_SOURCE, entry });
+      if (known.some(ask => ask.state !== 'closed')) return false;
+      if ((await this.asks.answers({ source: TASK_SOURCE, entry })).length > 0) return false;
+    }
     await this.asks.raise(draft);
     return true;
   }

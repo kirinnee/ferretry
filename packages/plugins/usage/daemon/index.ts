@@ -73,9 +73,6 @@ const INGEST_BACKSTOP = milliseconds(15 * 60_000);
 /** How long after a turn ended its ferret's last records are settled enough to read once. */
 const INGEST_SETTLE_MS = 30_000;
 
-/** How many ferrets' documents are read at once when the insights index lists its candidates. */
-const CANDIDATE_BATCH = 16;
-
 const hostTimeZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** The tighter of the two windows' headroom, in percent. */
@@ -131,25 +128,10 @@ export default implementDaemon(manifest, {
     const opened = openAnalyticsIndexStore(kernel.state.sqlite(INSIGHTS_STATE));
     const outcomes = new Map<string, WatchedOutcome>();
     // The ferret's own documents say which model it was started on and how many turns it took, and a ferret converted
-    // from v4 has no transcript this daemon can fold, so they are the only source of either. A running ferret is gated
-    // out of the index whatever it says, so only a stopped one is asked. v4 passed both through (`config.model`,
-    // `state.turn`); the transcript's own figures still win where a fold reads them (`deriveAnalyticsSessionRecord`).
-    const candidateOf = async (ferret: FerretSummary): Promise<AnalyticsIngestCandidate> => {
-      const evidence =
-        ferret.state === 'stopped' ? await needs.ferrets.ingestEvidence?.(ferret.id).catch(() => undefined) : undefined;
-      return {
-        ...candidateFrom(ferret),
-        selectedModel: evidence?.selectedModel ?? ferret.model ?? null,
-        ...(evidence === undefined
-          ? {}
-          : {
-              turns: evidence.turns,
-              startedAt: evidence.startedAt,
-              contextWindow: evidence.contextWindow,
-              contextEndPercent: evidence.contextEndPercent,
-            }),
-      };
-    };
+    // from v4 has no transcript this daemon can fold, so they are the only source of either. They cost two disk reads
+    // a ferret, so the ingestion pass asks (`evidence`) only for the ferrets it is about to ingest, never for the fleet
+    // it lists. v4 passed both through (`config.model`, `state.turn`); the transcript's own figures still win where a
+    // fold reads them (`deriveAnalyticsSessionRecord`).
     const candidateFrom = (ferret: FerretSummary): AnalyticsIngestCandidate => ({
       id: ferret.id,
       agent: ferret.login ?? null,
@@ -159,6 +141,7 @@ export default implementDaemon(manifest, {
       cwd: ferret.folder,
       parent: ferret.parent ?? null,
       purpose: ferret.purpose ?? null,
+      selectedModel: ferret.model ?? null,
       createdAt: ferret.createdAt,
       finishedAt: ferret.state === 'stopped' ? ferret.stateAt : null,
       status: ferret.state === 'stopped' ? endedStatus(ferret.cause, outcomes.get(ferret.id)) : 'running',
@@ -166,14 +149,8 @@ export default implementDaemon(manifest, {
     let ingestSoon: (() => void) | undefined;
     const ingestion = new AnalyticsIngestionService({
       candidates: {
-        listCandidates: async () => {
-          // In bounded batches: each read is small, but a fleet of hundreds should not hold every one open at once.
-          const ferrets = await needs.ferrets.list();
-          const candidates: AnalyticsIngestCandidate[] = [];
-          for (let at = 0; at < ferrets.length; at += CANDIDATE_BATCH)
-            candidates.push(...(await Promise.all(ferrets.slice(at, at + CANDIDATE_BATCH).map(candidateOf))));
-          return candidates;
-        },
+        listCandidates: async () => (await needs.ferrets.list()).map(candidateFrom),
+        evidence: async ferret => await needs.ferrets.ingestEvidence?.(ferret as FerretId),
       },
       folds: {
         foldFor: async (ferret, aliasGroups) =>

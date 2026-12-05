@@ -1,7 +1,14 @@
-import { type FerretDetails, type FerretRecord, type FerretState, recordedHarnessOf } from '../../../contract/index.ts';
+import {
+  type FerretDetails,
+  type FerretId,
+  type FerretRecord,
+  type FerretState,
+  recordedHarnessOf,
+} from '../../../contract/index.ts';
 import type { SessionConfig } from '../protocol/session.ts';
 import type { SessionStatus } from '../protocol/session-base.ts';
 import { reviveRuling } from '../protocol/session-revive.ts';
+import { type SessionId, tryParseSessionId } from '../session-id.ts';
 import { launchMode } from '../session/peers/fleet.ts';
 
 /**
@@ -146,4 +153,31 @@ export function withLifecycleStatus(
   if (next === 'stopped') return { ...document, status: next, finishedAt: now };
   const { finishedAt: _ended, ...kept } = document;
   return next === 'starting' || next === 'running' ? { ...kept, status: next } : { ...document, status: next };
+}
+
+/**
+ * The sessions a boot pass can still act on, found WITHOUT reading a document: every ferret the registry holds that is not
+ * `stopped`, plus every indexed session whose indexed status is not an ended one (or is not known). The second set is what
+ * keeps a crash between the registry's `stopped` write and the document's own from hiding a document left `starting` or
+ * `running`: the index holds the status each document write left, in memory. A session ended in both places is the rest
+ * of the fleet (10,000 documents read at every boot, before this).
+ */
+export function unsettledSessions(
+  registry: {
+    list(): readonly Pick<FerretRecord, 'id' | 'state'>[];
+    get(id: FerretId): Pick<FerretRecord, 'state'> | undefined;
+  },
+  indexed: readonly { readonly id: SessionId; readonly status?: string | undefined }[],
+): ReadonlySet<SessionId> {
+  const found = new Set<SessionId>();
+  for (const session of indexed) {
+    const state = registry.get(session.id as unknown as FerretId)?.state;
+    const ended = session.status !== undefined && reviveRuling(session.status as SessionStatus).revivable === true;
+    if ((state !== undefined && state !== 'stopped') || !ended) found.add(session.id);
+  }
+  for (const record of registry.list()) {
+    const id = tryParseSessionId(record.id);
+    if (id !== undefined && record.state !== 'stopped') found.add(id);
+  }
+  return found;
 }

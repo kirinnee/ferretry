@@ -76,6 +76,14 @@ export class PromptAsks {
     this.#changed.add(ferret);
   }
 
+  /** The ferrets whose record says a task is owed for them (waiting, or holding a raised ask): the sweep must see each. */
+  async owed(): Promise<readonly string[]> {
+    const records = await this.#loaded();
+    return records === undefined
+      ? []
+      : [...records].filter(([, record]) => record.waiting || record.ask !== undefined).map(([id]) => id);
+  }
+
   /** Makes the Agenda say what the panes that could be parked say. Never throws: a failure is said once and retried. */
   async sweep(roster: readonly PromptRoster[]): Promise<void> {
     const records = await this.#loaded();
