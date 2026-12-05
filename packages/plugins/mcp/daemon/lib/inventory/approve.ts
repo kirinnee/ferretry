@@ -61,7 +61,13 @@ interface Shown {
 
 /** Variables that change how a program loads or what it loads: their values run code, so they are shown. */
 const LOADER_ENV =
-  /^(?:PATH|NODE_OPTIONS|LD_.*|DYLD_.*|PYTHONPATH|PYTHONSTARTUP|BASH_ENV|npm_config_.*|JAVA_TOOL_OPTIONS)$/u;
+  /^(?:PATH|NODE_OPTIONS|NODE_PATH|LD_.*|DYLD_.*|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|PYTHONWARNINGS|BASH_ENV|ENV|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|BUN_OPTIONS|GCONV_PATH)$|^npm_config_/iu;
+
+/** Control (Cc) and format (Cf: bidi overrides, zero-width) characters: they make what is shown differ from what runs. */
+const INVISIBLE = /[\p{Cc}\p{Cf}]/u;
+
+const MASKED_WARNING =
+  'Part of what runs matches a stored secret and is masked; check the .mcp.json file before approving.';
 
 function shown(declaration: McpDeclaration): Shown {
   const stdio = declaration.transport === 'stdio';
@@ -107,14 +113,25 @@ export class McpProjectApproval {
     const { declaration, root } = await this.#target(ferretId, id);
     const fields = shown(declaration);
     const mask = this.deps.redact;
+    const command = fields.command === undefined ? undefined : await mask(fields.command);
+    const args = fields.args === undefined ? undefined : await Promise.all(fields.args.map(mask));
+    const headersHelper = fields.headersHelper === undefined ? undefined : await mask(fields.headersHelper);
+    const loaderEnv = await Promise.all(
+      fields.loaderEnv.map(async pair => ({ name: pair.name, value: await mask(pair.value) })),
+    );
+    // Masking changed something that RUNS: the person must know what they read is not the whole text.
+    const masked =
+      command !== fields.command ||
+      headersHelper !== fields.headersHelper ||
+      (args ?? []).some((arg, index) => arg !== fields.args?.[index]) ||
+      loaderEnv.some((pair, index) => pair.value !== fields.loaderEnv[index]?.value);
     return {
       ...fields,
-      ...(fields.command === undefined ? {} : { command: await mask(fields.command) }),
-      ...(fields.args === undefined ? {} : { args: await Promise.all(fields.args.map(mask)) }),
-      ...(fields.headersHelper === undefined ? {} : { headersHelper: await mask(fields.headersHelper) }),
-      loaderEnv: await Promise.all(
-        fields.loaderEnv.map(async pair => ({ name: pair.name, value: await mask(pair.value) })),
-      ),
+      ...(command === undefined ? {} : { command }),
+      ...(args === undefined ? {} : { args }),
+      ...(headersHelper === undefined ? {} : { headersHelper }),
+      loaderEnv,
+      ...(masked ? { warning: MASKED_WARNING } : {}),
       root,
       digest: digestOf(declaration),
     };
@@ -164,6 +181,20 @@ export class McpProjectApproval {
     // What Claude Code would start must be what the person is shown: an entry that reads two ways, or in a shape
     // Ferretry does not model, is refused (on the preview as well), never guessed at.
     if (declaration.unapprovable !== undefined) return refuse(409, 'mcp_approve_ambiguous', declaration.unapprovable);
+    // Claude Code rejects these in managed entries too: they let what is shown differ from what runs.
+    const fields = shown(declaration);
+    const texts = [
+      fields.command ?? '',
+      ...(fields.args ?? []),
+      fields.headersHelper ?? '',
+      ...fields.loaderEnv.map(pair => pair.value),
+    ];
+    if (texts.some(text => INVISIBLE.test(text)))
+      return refuse(
+        409,
+        'mcp_approve_ambiguous',
+        `“${declaration.name}” has a control or invisible character in its command, arguments, headers command or a loader variable, so what is shown could differ from what runs. Nothing was approved: fix the entry in .mcp.json first.`,
+      );
     return { server, declaration, root: server.project.root };
   }
 }

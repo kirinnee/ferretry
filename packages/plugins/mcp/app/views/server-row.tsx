@@ -267,6 +267,11 @@ function ApproveConfirm({
       <code className="block break-all font-mono text-2xs text-fg" data-mcp-approve-runs="">
         {runs}
       </code>
+      {preview.warning === undefined ? null : (
+        <p className="m-0 text-meta text-muted" data-mcp-approve-masked="">
+          {preview.warning}
+        </p>
+      )}
       {preview.headersHelper === undefined ? null : (
         <div data-mcp-approve-helper="">
           <p className="m-0 text-meta text-muted">This command will also run, to build its headers:</p>

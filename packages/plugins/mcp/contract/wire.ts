@@ -325,6 +325,8 @@ export const McpApprovePreviewSchema = z.strictObject({
     .array(z.strictObject({ name: z.string().max(256), value: z.string().max(4096) }))
     .max(256)
     .readonly(),
+  /** One sentence the confirm step shows when the Vault's masking changed part of what runs. */
+  warning: z.string().max(512).optional(),
   /** The project folder the approval is for. */
   root: z.string().min(1),
   digest: z.string().regex(/^[0-9a-f]{64}$/u),

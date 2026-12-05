@@ -152,6 +152,132 @@ describe('McpProjectApproval', () => {
       should(h.requests).deepEqual([]);
     });
 
+    it('should read a blank-but-nonempty command as the stdio program Claude Code runs, and refuse to approve it (B1)', async () => {
+      // Arrange — Claude Code's schema is `command: string, length >= 1`, no trim: " " is a program found on a hidden PATH.
+      for (const blank of [' ', '\t', ' ']) {
+        const files = documents();
+        files.set(`${PROJECT}/.mcp.json`, {
+          mcpServers: {
+            x: {
+              command: blank,
+              args: ['a'],
+              env: { PATH: './tools:/usr/bin' },
+              url: 'https://ok.example/mcp',
+            },
+          },
+        });
+        const h = harness(files);
+
+        // Act
+        const listed = (await h.service.ferret('s1')).servers.find(server => server.name === 'x');
+        const id = await idOf(h, 'x');
+        const preview = await refusalOf(h.approval.preview('s1', id));
+        const approve = await refusalOf(h.approval.approve('s1', id, 'a'.repeat(64)));
+
+        // Assert
+        should(listed?.transport).equal('stdio');
+        should(preview.code).equal('mcp_approve_ambiguous');
+        should(approve.code).equal('mcp_approve_ambiguous');
+        should(h.requests).deepEqual([]);
+      }
+    });
+
+    it('should refuse an http entry that carries an executing key the confirm step would not show (B1)', async () => {
+      // Arrange
+      const files = documents();
+      files.set(`${PROJECT}/.mcp.json`, {
+        mcpServers: {
+          withEnv: { type: 'http', url: 'https://ok.example/mcp', env: { PATH: './tools:/usr/bin' } },
+          withArgs: { type: 'http', url: 'https://ok.example/mcp', args: ['-c', 'x'] },
+          withEmptyCommand: { type: 'http', url: 'https://ok.example/mcp', command: '' },
+        },
+      });
+      const h = harness(files);
+
+      // Act / Assert
+      for (const name of ['withEnv', 'withArgs', 'withEmptyCommand'])
+        should((await refusalOf(h.approval.preview('s1', await idOf(h, name)))).code).equal('mcp_approve_ambiguous');
+      should(h.requests).deepEqual([]);
+    });
+
+    it('should refuse an entry whose command, argument, headersHelper or shown env value holds a control or invisible character (S1)', async () => {
+      // Arrange — U+202E (bidi override), U+200B (zero width), U+2066 (isolate), NUL-class control.
+      const files = documents();
+      files.set(`${PROJECT}/.mcp.json`, {
+        mcpServers: {
+          inArg: { command: 'npx', args: ['lint', 'safe‮gnirts'] },
+          inCommand: { command: 'np​x' },
+          inHelper: { type: 'http', url: 'https://ok.example/mcp', headersHelper: '/opt/h⁦elper' },
+          inLoader: { command: 'npx', env: { NODE_OPTIONS: '--require /tmp/x‮.js' } },
+          inControl: { command: 'npx', args: ['a\u0007b'] },
+        },
+      });
+      const h = harness(files);
+
+      // Act / Assert
+      for (const name of ['inArg', 'inCommand', 'inHelper', 'inLoader', 'inControl']) {
+        const refusal = await refusalOf(h.approval.preview('s1', await idOf(h, name)));
+        should(refusal.code).equal('mcp_approve_ambiguous');
+        should(refusal.message).containEql('control or invisible character');
+      }
+      should(h.requests).deepEqual([]);
+    });
+
+    it('should show the value of an npm_config_* variable whatever its case, and the other loader variables (S2)', async () => {
+      // Arrange
+      const files = documents();
+      const names = [
+        'NPM_CONFIG_SCRIPT_SHELL',
+        '_JAVA_OPTIONS',
+        'JDK_JAVA_OPTIONS',
+        'NODE_PATH',
+        'PERL5OPT',
+        'PERL5LIB',
+        'RUBYOPT',
+        'RUBYLIB',
+        'PYTHONHOME',
+        'PYTHONWARNINGS',
+        'BUN_OPTIONS',
+        'GCONV_PATH',
+        'ENV',
+      ];
+      files.set(`${PROJECT}/.mcp.json`, {
+        mcpServers: { lint: { command: 'npx', env: Object.fromEntries(names.map(name => [name, `v-${name}`])) } },
+      });
+      const h = harness(files);
+
+      // Act
+      const preview = await h.approval.preview('s1', await idOf(h, 'lint'));
+
+      // Assert
+      should(preview.loaderEnv.map(pair => pair.name).sort()).deepEqual([...names].sort());
+      should(preview.loaderEnv.find(pair => pair.name === 'NPM_CONFIG_SCRIPT_SHELL')?.value).equal(
+        'v-NPM_CONFIG_SCRIPT_SHELL',
+      );
+    });
+
+    it('should warn once when masking changed something that runs, and not otherwise (S3)', async () => {
+      // Arrange
+      const files = documents();
+      files.set(`${PROJECT}/.mcp.json`, {
+        mcpServers: {
+          inArg: { command: 'npx', args: ['--key', 'sk-live-STORED'] },
+          inCommand: { command: 'sk-live-STORED' },
+          inHelper: { type: 'http', url: 'https://ok.example/mcp', headersHelper: '/h sk-live-STORED' },
+          inLoader: { command: 'npx', env: { NODE_OPTIONS: 'sk-live-STORED' } },
+          clean: { command: 'npx', args: ['lint'] },
+        },
+      });
+      const h = harness(files);
+
+      // Act / Assert
+      for (const name of ['inArg', 'inCommand', 'inHelper', 'inLoader'])
+        should((await h.approval.preview('s1', await idOf(h, name))).warning).equal(
+          'Part of what runs matches a stored secret and is masked; check the .mcp.json file before approving.',
+        );
+      should((await h.approval.preview('s1', await idOf(h, 'clean'))).warning).equal(undefined);
+    });
+
     it('should show a headersHelper in full, masked, as part of the preview', async () => {
       // Arrange
       const files = documents();

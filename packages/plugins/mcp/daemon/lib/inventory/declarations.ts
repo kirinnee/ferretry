@@ -81,7 +81,7 @@ export function displayAddress(url: string): string {
 }
 
 /** What a person may be shown of a command: the program, never its arguments (they can hold keys). */
-const displayCommand = (command: string): string => command.trim().split(/\s+/u)[0] ?? command;
+const displayCommand = (command: string): string => command.trim().split(/\s+/u)[0] || command;
 
 export const displayTarget = (declaration: McpDeclaration): string =>
   declaration.transport === 'stdio' ? displayCommand(declaration.command) : displayAddress(declaration.url);
@@ -98,7 +98,8 @@ function claudeOAuthClient(value: unknown): ClaudeOAuthClient | undefined {
 function claudeServer(name: string, value: unknown): McpDeclaration | string {
   if (!isRecord(value)) return `“${name}” is not an object`;
   const type = typeof value.type === 'string' ? value.type : undefined;
-  const hasCommand = typeof value.command === 'string' && value.command.trim() !== '';
+  // Claude Code's own rule: `command` is a string of length >= 1, NOT trimmed (" " is a program found on PATH).
+  const hasCommand = typeof value.command === 'string' && value.command.length > 0;
   const hasUrl = typeof value.url === 'string';
   const facts = (unapprovable: string | undefined): ClaudeEntryFacts => ({
     raw: value,
@@ -125,11 +126,15 @@ function claudeServer(name: string, value: unknown): McpDeclaration | string {
       type === 'sse' ? 'sse' : type === 'http' ? 'http' : isSseAddress(value.url as string) ? 'sse' : 'http';
     const oauth = claudeOAuthClient(value.oauth);
     const modelled = type === undefined || type === 'sse' || type === 'http' || type === 'streamable-http';
+    // Keys that run a program or change how it loads, which an address's confirm step does not show as what runs.
+    const stray = ['command', 'args', 'env'].filter(key => key in value);
     const reason = hasCommand
       ? `“${name}” has both a command and a url, so what Claude Code would start is ambiguous. Nothing was approved: fix the entry in .mcp.json first.`
-      : modelled
-        ? undefined
-        : `“${name}” has a type (“${type}”) that Ferretry does not know how to show, so it cannot show what would run. Nothing was approved.`;
+      : stray.length > 0
+        ? `“${name}” is an address but also carries ${stray.join(', ')}, which run a program or change how it loads and are not shown for an address. Nothing was approved: fix the entry in .mcp.json first.`
+        : modelled
+          ? undefined
+          : `“${name}” has a type (“${type}”) that Ferretry does not know how to show, so it cannot show what would run. Nothing was approved.`;
     return {
       name,
       transport,
