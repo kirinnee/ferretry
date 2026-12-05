@@ -75,7 +75,7 @@ left alone, and Stop answers `409 process_changed` when the process itself is go
 
 ## Who may do this
 
-All three routes are **`terminal` / `use`** (see [grants.md](grants.md#seven-capabilities-two-axes)): the list
+All three routes are **`terminal` / `use`** (see [grants.md](grants.md#nine-capabilities-two-axes)): the list
 is every command line under the pane, an output read is what those commands print, and Stop is less than
 typing Ctrl-C into the Console. So a caller at the machine is ungoverned, and a paired device, a browser
 across the network or a relayed session needs the `terminal` grant and a current step-up — which the unlock

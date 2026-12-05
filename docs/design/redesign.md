@@ -209,6 +209,8 @@ reference grammar, the generated surface registry). None holds a feature.
 broken or switched-off plugin in its place open a hole?** Only these five fail the test, so only these five are core.
 They cannot be turned off, and only they may provide a kernel-bound port or offer a security-path `decide` hook.
 
+**Count (5.0 code).** `CORE_IDS` (`packages/core/kernel/contract/ids.ts`) lists **six ids**: `kernel`, `gate`, `asks`, `vault`, `ferrets` and `mailbox`. This section says five because it was written before the Mailbox became a core piece and counts it apart from the original five; the code is the count.
+
 | Piece       | The hole a plugin would open                                                                                                                  | What it is not                                                   |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
 | **Kernel**  | none: it is what loads plugins                                                                                                                | not a feature                                                    |
@@ -411,7 +413,7 @@ flowchart TD
 
 ### 2.3 The plugins
 
-Twenty-six plugins, in five groups, all on by default (Q13). Every "Needs", "Uses if on", "Takes" and "Offers" line
+Thirty-eight plugins today (the first design had twenty-six; the count is `ls packages/plugins`), in five groups, all on by default (Q13). Every "Needs", "Uses if on", "Takes" and "Offers" line
 below is **generated** from the one manifest list that also generates §2.4, §3.5, §8 and §9.2.
 
 #### Reach
@@ -1190,7 +1192,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  P["Plugins (26)"]
+  P["Plugins (38)"]
   F["Ferrets"]
   V["Vault"]
   A["Asks"]

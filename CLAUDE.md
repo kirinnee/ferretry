@@ -71,10 +71,17 @@ profile, nix shell, modules, deb/rpm, standalone), is [docs/updating.md](docs/up
 
 ## Layout
 
-Bun workspaces monorepo — see [README.md](README.md#layout). `packages/cli`, `protocol`,
-`daemon`, `fleet`, `pwa` and `relay` are all live packages.
+Bun workspaces monorepo — see [README.md](README.md#layout). The live packages are `packages/app` (the
+web app and the shared app shell), `packages/cli` (`fy`), `packages/std` (shared helpers),
+`packages/core/*` and `packages/plugins/*`. There are **six core ids** (`CORE_IDS` in
+`packages/core/kernel/contract/ids.ts`): the kernel and five pieces — Gate, Vault, Ferrets, Mailbox, Asks —
+each under `packages/core/<id>/`. Everything else is a plugin under `packages/plugins/<id>/` (38 today,
+all compiled in; none load at run time), each split into `contract/`, `daemon/`, `app/`, `cli/` halves as it
+needs them. The old 4.x packages `protocol`, `daemon`, `fleet`, `pwa` and `relay` no longer exist; where this
+guide names one below it names what replaced it.
 
-`packages/relay` owns how a browser reaches a daemon: the end-to-end session protocol and the
+`packages/plugins/connections` (its `worker/` is the Cloudflare rendezvous) owns how a browser reaches a
+daemon: the end-to-end session protocol and the
 Cloudflare rendezvous that can carry it. The wire contract is
 [docs/relay-protocol.md](docs/relay-protocol.md) — implement against that document, not the code.
 Carriers are a per-device, per-machine **choice** (owner decision 2026-10-21, protocol §15): **Relay is the
@@ -95,7 +102,7 @@ in: each build carries only the
 **discovery origin** it reads the advertisement from — a service address, never a user's — while the
 relay endpoint and the daemon URL are runtime values. The hosted default therefore comes from a
 no-store runtime advertisement whose operator can change or disable it without a release.
-**Both ends discover it** from `HOSTED_RELAY_DIRECTORY_ORIGIN` in `@ferretry/relay`, compiled into
+**Both ends discover it** from `HOSTED_RELAY_DIRECTORY_ORIGIN` in `packages/plugins/connections/contract/hosted-directory.ts`, compiled into
 the PWA and daemon on every build route. It is temporarily Ferretry's personal `workers.dev`
 subdomain; moving to a product domain changes that single source fact. Forks consequently discover
 Ferretry's hosted directory too — an accepted owner trade-off until that move. A daemon that read
@@ -130,7 +137,7 @@ cannot discover a self-hosted rendezvous, and naming one in the link is deferred
 three modes are built on both ends; read §14 for the state machine and §13 for what is still
 outstanding around it rather than restating either here.
 
-`packages/fleet` and the daemon's fleet routes implement **the account model**: a machine owns
+`packages/plugins/runtimes` (with Logins, Accounts, MCP and Skills beside it) implements **the account model**: a machine owns
 credentials, components, profiles and runtimes, and a runtime is one credential plus one profile. The
 contract is [docs/account-model.md](docs/account-model.md); the why is
 [docs/design/account-model.md](docs/design/account-model.md). **A credential is stored once and never
@@ -175,7 +182,7 @@ its scope, and the declared gaps are [docs/fy-render.md](docs/fy-render.md). It 
 **conversation-only**: a fence opener in any durable file outside the three teaching files fails
 `scripts/validate/no-fy-render-in-docs.sh`.
 
-`packages/daemon` owns a secret store whose contract is **use, never read**: an agent names a secret
+`packages/core/vault` owns a secret store whose contract is **use, never read**: an agent names a secret
 and Ferretry runs a command with the value in _that child's_ environment, so the agent never holds a
 credential. **No route, command or API returns a secret value** (one named exception, a running ferret's own renewed MCP token, in docs/secrets.md) — that is enforced by the types, and
 adding a getter would delete the feature. The threat model, the `${secret:NAME}` grammar and the
@@ -184,20 +191,22 @@ against, because the useful property is narrower than people assume.
 A remote MCP server that needs OAuth is signed in to from the PWA with the daemon as the OAuth client,
 and its tokens land in that same store: [docs/mcp-oauth.md](docs/mcp-oauth.md).
 
-`packages/daemon` locates the harness commands (`claude`, `codex`) through **one** rule an operator can
+`packages/plugins/claude-code` and `packages/plugins/codex` locate the harness commands (`claude`, `codex`) through **one** rule an operator can
 change: an explicit per-harness path, then declared search directories, then the inherited
 environment — the contract is [docs/harness-paths.md](docs/harness-paths.md). It exists because a
 daemon started by systemd or launchd inherits a minimal environment, so a harness that works in the
-operator's terminal is invisible to their daemon. **Both surfaces exist deliberately** — a `harness`
-block in `config/daemon.json` and `FY_CLAUDE_BIN` / `FY_CODEX_BIN` / `FY_HARNESS_PATH`, the
-environment winning per harness — because a unit file cannot edit a JSON document. **A named path
+operator's terminal is invisible to their daemon. **In 5.0 the one surface is a file per harness** —
+`binary` and `searchPaths` in `config/harness-claude-code.yaml` and `config/harness-codex.yaml`; the 4.x
+`harness` block in `config/daemon.json` and the `FY_CLAUDE_BIN` / `FY_CODEX_BIN` / `FY_HARNESS_PATH` variables
+are not read by the 5.0 code (the doc below still describes them: a declared doc GAP). **A named path
 that resolves to nothing fails loudly and searches no further**, since a silent fallback leaves an
 operator believing they configured something they did not. Boot, `fyd --check` and the doctor report
 each name the resolved path AND the rule that produced it, and **nothing is ever launched to find
 out**. It is discovery only: a start still launches the absolute wrapper the manifest publishes.
 
-`packages/daemon` also decides **what every caller but the owner may do**, per capability
-(`fleet`, `terminal`, `browser`, `filesystem`, `warden`, `pairing`, `secrets`) and per axis (_use_ /
+`packages/core/gate` also decides **what every caller but the owner may do**, per capability
+(the nine: `fleet`, `terminal`, `browser`, `filesystem`, `warden`, `pairing`, `secrets`, `sharing`, `voice`; `CAPABILITY_NAMES` in
+`packages/core/gate/contract/policy.ts`) and per axis (_use_ /
 _configure_), and **per device**: a governed device gets the daemon-wide grant AND its own record's, and a
 newly paired device holds every capability unless its code was minted `fy pair --limited` (`fleet.use` only). **Only
 the host's admin token over loopback is ungoverned** (`arrivedOnHost`): a browser on the host is an ordinary
@@ -231,8 +240,10 @@ terminals opened, secrets used — is [docs/audit.md](docs/audit.md): a bounded 
 **names and ids only**, read through `GET /v1/audit`, `fy daemon audit` and Settings › ‹machine› › Machine › Security log.
 
 A machine's configuration is **one human-editable YAML file per building block** under
-`$FY_HOME/config/` (`machine.yaml`, `logins/`, `components/<kind>/`, `profiles/`, `runtimes/`, `warden.yaml`,
-`learning.yaml`, `voice.yaml`), and **the files are the source of truth** — the app, `fy` and agents are
+`$FY_HOME/config/` (`host.yaml`, `plugins.yaml`, `gate.yaml`, `runtimes.yaml`, `warden.yaml`, `lessons.yaml`, `voice.yaml`,
+`limits.yaml`, `harness-<harness>.yaml` and one file per plugin that has settings; the named folders `logins/`, `profiles/`,
+`runtimes/`, `models/`, `mcp/`, `skills/`, `instructions/`, `model-sets/` and the per-harness `claude-code/` and `codex/`
+settings and hooks), and **the files are the source of truth** — the app, `fy` and agents are
 editors of them. A broken file keeps its **last good version** in effect, an edit that **loosens** spend or
 authority is **held until the owner confirms it** (the tighter version stays in effect), a **raw secret in a
 file is refused**, and every write edits only the changed keys so comments survive. The old
@@ -289,7 +300,7 @@ disk priority, and CPU weights that rank the daemon and voice above the ferrets.
 What is enforced, the defaults with a worked example and the one optional owner `sudo` step are
 [docs/ferret-limits.md](docs/ferret-limits.md).
 
-`packages/daemon` also owns the **project board**: one board per project (Unfiled for work outside any git
+`packages/plugins/board` also owns the **project board**: one board per project (Unfiled for work outside any git
 repository), tasks with lanes in six fixed categories, authority from ownership and lineage, staleness, the
 GitHub watcher that moves a task when its PR or release does, and the agenda and dependency links between tasks.
 The contract, the CLI verbs and the declared gaps are [docs/board.md](docs/board.md); the one-time import of the

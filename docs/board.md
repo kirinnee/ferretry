@@ -599,7 +599,7 @@ not match.
 
 ## Tasks and their fields
 
-A task is stored as `BoardTaskSchema` (version 1) at `<state>/board/tasks/<id>.json`; the counters are in
+A task is stored as `BoardTaskSchema` (version 1) at `<state>/board/cards/<id>.json`; the counters are in
 `<state>/board/counters.json` and the lane sets under `<home>/board/lanes`. Reads return the **view**, the stored
 fields plus the ones the daemon derives.
 
