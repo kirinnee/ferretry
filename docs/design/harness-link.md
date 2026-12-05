@@ -1,620 +1,947 @@
 ---
 id: harness-link
-title: Harness link — how a ferret's harness is watched and driven, fast and reliably (5.0)
+title: Ferret-tail — how Ferretry watches, drives and remembers each ferret's harness (5.0)
 ---
 
-# Harness link
+# Ferret-tail
 
-**Status: design, nothing here is built.** 5.0 only (`rebuild/5.0-after`). Owner ask 2026-12-05:
-"how to reliably have a ferretry process WATCH a harness and make it fast and reliable?"
-Companion document: [Never block](never-block.md) (how the daemon itself never stalls; landing in its own PR).
+**Status: design, nothing here is built.** 5.0 only (`rebuild/5.0-after`). **Revision 2, 2026-12-05**, rewritten after
+the owner's review of revision 1. Owner ask: "how to reliably have a ferretry process WATCH a harness and make it fast
+and reliable?"
 
-**Verified against `origin/rebuild/5.0-after` at `396f77674f` (2026-12-05).** Every `file:line` below was
-re-read at that commit. Number labels: **M** measured · **D** documented (vendor doc, spec, or this repo) ·
-**C** computed · **S** secondary source (issue tracker, forum, third-party page) · **G** guess.
+Companions: [Component map](component-map.md) owns every 5.0 component's process, cgroup slice, caches and
+interfaces, the secrets design, and the **owner-review answers** (§9 there). [Never block](never-block.md) owns the rule
+that the daemon's main thread never does work that grows with data.
+
+**One name.** The owner's "harness-tail", and revision 1's "Harness link", "Link manager" and "LinkState", are all the
+**ferret-tail**. This document uses only that word. The file keeps its old name so links keep working.
+
+**Verified against `origin/rebuild/5.0-after` at `63fe5e96f9` (2026-12-05).** Every `file:line` was re-read at that
+commit. Labels: **M** measured · **D** documented (vendor doc, spec or this repo) · **C** computed from M or D ·
+**S** secondary source (issue tracker, forum, third-party page) · **G** guess or target.
 
 ---
 
 ## 0. The answer on one screen
 
-1. **One Link manager per ferret, inside the daemon's session worker.** It owns every way Ferretry talks to
-   that ferret's harness, keeps the ferret's state as small numbered changes, and reports per-channel health.
-   No extra OS process per ferret.
-2. **Protocol first. The tmux pane is always open. Typing is the last resort.**
-   - **Codex** — its own app-server. The real Codex screen in the pane joins the SAME live thread (**M**).
-   - **Claude Code** (every Claude-binary login: Claude, GLM, MiniMax, DeepSeek) — `claude -p` stream-json.
-     Claude cannot share one live session between its screen and a protocol client (**D**), so "open in
-     terminal" is a **hand-off**, not a share.
-   - **ACP agents** (dsh today; Copilot, Kiro, OpenCode, Gemini API key later) — ACP, as now.
-   - **Kimi** — typed only (its terms: "interactive use only", **D**). **Gemini personal sign-in** — gone (**D**).
-3. **Watch by push, never by scraping, when a protocol exists.** Protocol events drive turn state. The pane
-   look drops from every 2 s to a 30 s health check. The transcript stays the proof of arrival.
-4. **Every send is exactly-once across channels.** One durable **Attempt** per try. A send moves to the next
-   channel only when the first is _proven_ not to have taken it. Any doubt shows as "unconfirmed", never a resend.
-5. **Protocol children survive a daemon restart** on **pane-held pipes**: they live in the ferret's tmux session,
-   reading a FIFO and appending to a file. Fixes today's R1 (an ACP agent dies with the daemon) at 0 MB.
-6. **Phone sync is mosh-style state sync on today's carriers.** One **Sync stream** per phone sends only what
-   changed since the phone's acknowledged **Version**, skips stale in-between states on a slow link, and resumes
-   by Version after any drop. Real UDP (a WebRTC unreliable "live lane") comes later, only if the rig shows it helps.
+1. **One ferret-tail per running ferret.** All of them live in one new process, the **Tail host** (`fyd tails`), in its
+   own cgroup slice. Not inside the daemon, and not one process per ferret (one minimal Bun process costs ~47 MB PSS, M).
+2. **The Unified Conversation is the source of truth.** Each ferret-tail keeps its ferret's conversation in memory, in one
+   shape for every harness: messages, tool calls, tool results, turns, approvals, sends. Every change has a **Version**.
+3. **A Translator per harness** decides how that harness's output (transcript lines, protocol events, pane looks) becomes
+   **Records** and small live **Registers**. The harness plugin owns its Translator. Core never names a harness.
+4. **Channels, as the owner decided (2026-12-05).** **Claude Code and Kimi are typed into tmux, as today**, plus Claude's
+   MCP channel. That covers every Claude-binary login, GLM included. **No `claude -p` by default**: stream-json stays an
+   opt-in per runtime. **Every other harness with a protocol uses it:** Codex its app-server; Antigravity (`agy acp`),
+   Copilot, Kiro, OpenCode and dsh use ACP.
+5. **The Tail log** is an append-only file (AOF) cut into 16 MiB segments with a small offset index. A read is one lookup
+   and one positioned read. Nothing is scanned or rewritten, so there is **no read amplification**.
+6. **Sync is mosh-style.** A client (phone, browser, `fy`) joins with the Versions it holds and gets only what changed:
+   new Records by sequence number, the newest value of each Register. Stale in-between states are skipped. It resumes the
+   same way after a drop, a phone suspend or a daemon restart. **UDP live lane: not yet, measure first (owner, Q2).**
+7. **Sends stay exactly-once** across Channels: one durable Attempt per try; doubt shows as "unconfirmed", never a resend.
+8. **A restart loses nothing.** Harnesses and their protocol children run in tmux, protocol children on **pane-held
+   pipes**. The Tail log plus the harness's own files rebuild every ferret-tail after any restart.
 
-**Ship first** (§13): the rig's BEFORE rows → the Sync stream with transcript records → the Codex app-server
-client. **Owner decisions** are in §15, each with a recommendation.
+**Ship first** (§15): the rig's BEFORE rows → the Tail host with the Unified Conversation, the Tail log and the Claude and
+Codex transcript Translators → the Device Sync stream → the Codex app-server Channel. **Decisions** are in §16.
 
 ---
 
-## 1. What exists today (5.0)
+## 1. What a ferret-tail is
 
-| Piece                  | Today                                                                                                                                                           | Evidence                                                                                                                                                  |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Runner contract        | `Runner` with `start`, `stop`, `signal`, `deliver`, `queue?`, `stopTurn?`, `look?`, `observe?`, `heldAt?`, `answerRequest?`                                     | `packages/core/ferrets/contract/kinds/runner.ts:230-454` (D)                                                                                              |
-| Who runs on ACP        | **dsh only** (`runner: 'acp'`). Claude Code, Codex, Copilot, Kiro, OpenCode, Antigravity run as TUIs in tmux                                                    | `packages/plugins/dsh/daemon/harness.ts:103` (D)                                                                                                          |
-| Claude sends           | Agent and daemon messages go over the MCP channel (`notifications/claude/channel`); "A claim is never proof of arrival. Only Claude's own transcript is."       | `docs/claude-channel.md:11`, `:45` (D)                                                                                                                    |
-| Codex sends            | `codex queue --thread <id> --message=<text>` hands a message to the running TUI; Codex's "Queued message … for thread" line is the proof; otherwise it is typed | `packages/plugins/codex/daemon/harness/parts/inject.ts:18-59` (D)                                                                                         |
-| Turn watch             | Pane look every **2 s** while working, backing off to **10 s** when quiet; transcript polled every **1 s** (a ruled design, 2026-11-16)                         | `…/ferrets/daemon/lib/session/peers/turn.ts:360`; `…/observer/turn-watch.ts:15,22-23`; `…/daemon/adapters/session/live/polled-transcript-events.ts:8` (D) |
-| Send safety            | Durable queue, send ledger by id, transcript proof; "The fallback moves the SAME ledger row" in one settle; "unconfirmed" is never retyped                      | `docs/claude-channel.md:76`, `docs/message-delivery.md` (D)                                                                                               |
-| ACP across a restart   | The agent is the daemon's child, so a restart kills it; the next boot says `RESTART_CUT_OFF` (**R1**)                                                           | `packages/plugins/acp/contract/index.ts:266-269`, `packages/plugins/acp/daemon/runner.ts` (D)                                                             |
-| Phone wire             | 28-byte header; a sequence gap ends the session; 32-frame credit window; WebRTC "Every channel is reliable and ordered"                                         | `docs/relay-protocol.md:136`, `:165-166`, `:608`, `:3659` (D)                                                                                             |
-| Carriers               | `direct`, `webrtc`, `tunnel`, `relay`; default `relay`                                                                                                          | `packages/plugins/connections/app/lib/carrier-preference.ts:16-18` (D)                                                                                    |
-| Live feed to the phone | `/v1/events` frames: `event`, `idle`, and a `live` readout; screens then re-read                                                                                | `packages/core/ferrets/contract/view/event-stream.ts:60-71` (D)                                                                                           |
-| Bad link, measured     | Profile A: agenda opens, **41 s median**. Profile B: **still does not open**, 0 KB daemon→phone in 709 s                                                        | `packages/app/tests/realworld/bad-network/RESULTS.md:8`, `:12` (M)                                                                                        |
+**Problem.** Today the daemon learns about a ferret by looking. A pane capture every 2 s while the pane draws, a
+transcript read every 1 s, and a re-read for every phone screen (§3). Each reader keeps its own idea of the conversation.
+The phone re-reads whole tails to catch up.
 
-**What is missing:** a structured channel for most harnesses; protocol children that outlive the daemon; one
-owner of a ferret's link state and health; and a phone feed that sends _changes_ instead of "something changed,
-re-read everything". Instant-stream work in flight that this design builds on:
+**Design.** One component per running ferret owns everything Ferretry knows about that ferret's harness. Everybody else
+reads from it.
+
+```mermaid
+flowchart TB
+  H["Harness<br/>(in tmux)"] --> S["Sources<br/>transcript, protocol,<br/>pane"]
+  S --> T["Translator<br/>(per harness)"]
+  T --> U["Unified<br/>Conversation"]
+  U --> L[("Tail log<br/>on disk")]
+  U --> Y["Tail Sync"]
+  Y --> D["Daemon"]
+  D --> P["Phone, browser,<br/>fy"]
+  M["Mailbox"] --> C["Channel"]
+  C --> H
+```
+
+| Part                     | In plain words                                                                                |
+| ------------------------ | --------------------------------------------------------------------------------------------- |
+| **Unified Conversation** | The ferret's conversation in memory, one shape for every harness, a Version on every change.  |
+| **Translator**           | The harness plugin's code that turns that harness's output into Records and Register changes. |
+| **Channel**              | One way to put a message into the harness: typed keys, the MCP channel, app-server, ACP, ….   |
+| **Tail log**             | The Unified Conversation on disk: an append-only file, rotated into segments.                 |
+| **Tail Sync**            | How the daemon, and through it every client, follows the Unified Conversation by Version.     |
+
+**What it does not replace.** The harness's own transcript stays the harness's record, and it stays the **Proof** that a
+send arrived (§8). The Unified Conversation is **Ferretry's** record, built from the harness's output. It is the only
+conversation Ferretry's screens, indexes and phones read.
+
+---
+
+## 2. Names (ubiquitous language)
+
+One meaning each. Code types are in `code`. The whole-system names (Daemon, Work host, slices) are in
+[Component map](component-map.md) §2.
+
+### 2.1 Components
+
+| Name                                             | Runs in                                                | Owner (folder)                                          | One line                                                                                    |
+| ------------------------------------------------ | ------------------------------------------------------ | ------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| **Ferret-tail** (`FerretTail`)                   | the Tail host                                          | `core/ferrets`                                          | Everything Ferretry knows about one running ferret's harness.                               |
+| **Tail host**                                    | process `fyd tails`, slice `ferretry_tails.slice`      | `core/kernel` hosts it; `core/ferrets` fills it         | The one process that runs every ferret-tail.                                                |
+| **Tail supervisor** (`TailSupervisor`)           | daemon main thread                                     | `core/ferrets`                                          | Starts and restarts the Tail host, routes Sends and Tap bytes to it, keeps the Sync mirror. |
+| **Tap** (`TranscriptTap`)                        | daemon main thread                                     | `core/ferrets`; the proof of which file from the plugin | Reads one harness-written file by offset through a held, fenced handle; forwards new bytes. |
+| **Unified Conversation** (`UnifiedConversation`) | inside a ferret-tail                                   | `core/ferrets`                                          | Records, Registers and their Versions.                                                      |
+| **Translator** (`Translator`)                    | inside a ferret-tail                                   | each harness plugin                                     | Harness output in; Records and Register ops out.                                            |
+| **Channel** (`Channel`)                          | inside a ferret-tail (keys typed by Terminals on main) | each harness plugin; `plugins/terminals` for `typed`    | One way to send into a harness.                                                             |
+| **Tail log** (`TailLog`)                         | inside a ferret-tail; files in the Tail host's state   | `core/ferrets`                                          | Append-only segments, an offset index per segment, a checkpoint.                            |
+| **Protocol child**                               | the ferret's tmux session, the ferret's own slice      | harness plugin; pipes from `plugins/terminals`          | A harness's protocol process: Codex app-server, an ACP agent, a Claude stream child.        |
+| **Pane**                                         | tmux (one shared server, `plugins/terminals`)          | `plugins/terminals`                                     | The ferret's screen. Always open while the ferret runs.                                     |
+| **Sync mirror** (`SyncMirror`)                   | daemon main thread                                     | `core/kernel` (sync)                                    | Newest Registers and a short Record window, only for ferrets somebody watches.              |
+
+### 2.2 Interfaces
+
+The owner asked: "what interface does the link use? lets give them a name". Each interface below has its own diagram in
+the section named.
+
+| Interface                              | Between                                 | Carries                                                                       | Section                                 |
+| -------------------------------------- | --------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------- |
+| **Harness Source** (`HarnessSource`)   | harness → ferret-tail                   | transcript bytes (through a Tap), protocol events, pane looks                 | §4.1                                    |
+| **Translator port** (`Translator`)     | Source input → Unified Conversation     | Records, Register ops, cursors, Proofs                                        | §4.2                                    |
+| **Harness Channel** (`HarnessChannel`) | ferret-tail → harness                   | one Attempt of one Send                                                       | §5.3                                    |
+| **Send port** (`SendPort`)             | Mailbox (daemon) ↔ ferret-tail         | `deliver(attempt)` in; `attempt-settled` out                                  | §8                                      |
+| **Tail log** (`TailLog`)               | ferret-tail ↔ its disk files           | `append`, `readFrom(seq)`, `checkpoint`                                       | §9                                      |
+| **Tail Sync** (`TailSync`)             | ferret-tail → daemon                    | `sub`, `ack` in; `snap`, `patch`, `append`, `text`, `gap`, `gone`, `idle` out | §11.4                                   |
+| **Device Sync** (`/v1/sync`)           | daemon → each device                    | the same ops, sealed in a §14 session, per device                             | §11.5                                   |
+| **Records feed** (`records-appended`)  | ferret-tail → indexes                   | a sequence range and small digests, never the text                            | §12; [Never block](never-block.md) §6.3 |
+| **Process bus** (`ProcessBus`)         | daemon ↔ Tail host (and the Work host) | framed, versioned messages for the ports above                                | [Component map](component-map.md) §4.1  |
+
+### 2.3 Words
+
+| Word                | Meaning                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Harness**         | The agent program a ferret runs: Claude Code, Codex, dsh, Copilot, Kiro, OpenCode, Antigravity. Ferretry never patches it and installs no harness hooks.                                                                                                                                                                                                                                 |
+| **Record**          | One whole, immutable entry of the Unified Conversation (`TailRecord`): a user message, assistant message, tool call, tool result, turn start or end, approval asked or answered, or a send receipt. Not the DDD "Record" structure; where this document means that, it names the type.                                                                                                   |
+| **seq**             | A Record's sequence number in its ferret-tail: 1, 2, 3, … Durable (it is in the Tail log), never reused.                                                                                                                                                                                                                                                                                 |
+| **Register**        | One small, mutable live object: `turn`, `partial`, `tools`, `approvals`, `usage`, `sends`, `channels`. Only its newest value matters.                                                                                                                                                                                                                                                    |
+| **Version**         | For the Record log: `(tailId, seq)`, where `tailId` names this Tail log (a new log gets a new id). For a Register: `(boot, n)`, where `boot` is the Tail host's boot id and `n` counts that Register's changes.                                                                                                                                                                          |
+| **Diff**            | The ops that move an object from one Version to a later one: `set`, `delete`, `upsert-by-id`, `append`. Applying one twice is the same as once.                                                                                                                                                                                                                                          |
+| **Turn**            | One prompt-to-result cycle. States: `idle`, `working`, `waiting_approval`, `compacting`, `stopped`, `exited`.                                                                                                                                                                                                                                                                            |
+| **Partial**         | Assistant text being written now, before its Record exists. Replaced by the Record with the same id when it lands. Only protocol Channels produce one.                                                                                                                                                                                                                                   |
+| **Send**            | One message a person, the daemon or an agent asked to deliver to a ferret. Its id is the request id the device chose. Owned by Mailbox.                                                                                                                                                                                                                                                  |
+| **Attempt**         | One try of a Send on one Channel (`AttemptRecord`). A Send has at most one open Attempt.                                                                                                                                                                                                                                                                                                 |
+| **Proof**           | The harness's own transcript (or, with no transcript, its protocol's own echo) showing the Send. The only thing that makes a Send `proven`.                                                                                                                                                                                                                                              |
+| **Pane-held pipes** | A protocol child started inside the ferret's tmux session, reading a FIFO it opened read-write and appending to an out file, so it outlives every Ferretry process.                                                                                                                                                                                                                      |
+| **Out journal**     | That append-only out file (`out.jsonl`). Read by byte offset, like a transcript.                                                                                                                                                                                                                                                                                                         |
+| **Hand-off**        | Moving a Claude (stream option) or ACP ferret between its protocol child and its own TUI, one writer at a time, through the harness's resume.                                                                                                                                                                                                                                            |
+| **Channel policy**  | Per runtime: `default`, `typed` or `protocol` (§5.2).                                                                                                                                                                                                                                                                                                                                    |
+| **Channel health**  | Per Channel: `up`, `degraded`, `down`, `off`, with since, last event, last Proof, error code.                                                                                                                                                                                                                                                                                            |
+| **Frame clock**     | Sync's pacing: at most one outgoing frame per `clamp(SRTT/2, 20 ms, 250 ms)` (mosh's constants).                                                                                                                                                                                                                                                                                         |
+| **Live lane**       | A later, optional WebRTC unreliable data channel for small Registers only. Not built (owner, Q2).                                                                                                                                                                                                                                                                                        |
+| **File watcher**    | Asking the operating system "wake me when this file changes" (Linux `inotify`, macOS FSEvents) instead of re-reading it on a timer. Ferretry may use one only to wake a reader early. It never trusts one as the only signal: watchers drop events when their queue fills, have per-user limits, and behave differently on macOS and on network disks. The reader still reads by offset. |
+
+---
+
+## 3. What exists today (5.0)
+
+| Piece                  | Today                                                                                                                                                                                    | Evidence (D unless marked)                                                                                                                                                                |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Who runs on a protocol | **dsh only** (`runner: 'acp'`). Claude Code, Codex, Copilot, Kiro, OpenCode and Antigravity run as TUIs in tmux                                                                          | `packages/plugins/dsh/daemon/harness.ts:103`; `RUNNER_KEYS` = `tmux`, `acp` (`packages/core/ferrets/contract/ids.ts:83`)                                                                  |
+| Claude sends           | Typed into the pane, plus the MCP channel (`notifications/claude/channel`). **No `claude -p` anywhere in product code**                                                                  | `packages/plugins/mcp/cli/lib/serve/channel.ts:121`; `docs/claude-channel.md`                                                                                                             |
+| Codex sends            | `codex queue --thread <id> --message=<text>` to the running TUI; else typed                                                                                                              | `packages/plugins/codex/daemon/harness/parts/inject.ts:34`                                                                                                                                |
+| Antigravity            | `agy` typed into its pane. **No transcript at all**: "agy documents no conversation file on disk"                                                                                        | `packages/plugins/antigravity/daemon/harness.ts:110-120`                                                                                                                                  |
+| Kimi                   | **No harness plugin.** Kimi is a login preset: Claude Code or Codex on Moonshot's platform endpoint with a platform key                                                                  | `packages/plugins/logins/daemon/data/endpoints/kimi.yaml:1-26`                                                                                                                            |
+| Turn watch             | On the **main thread** (the session worker exists but is not mounted). Pane look every 2 s while the pane draws, 10 s only when it looks quiet and decides nothing; transcript every 1 s | `packages/core/ferrets/daemon/modules/turn-watch.ts:1-7`; `…/lib/session/peers/turn.ts:360`; `…/observer/turn-watch.ts:15,22-23`; `…/adapters/session/live/polled-transcript-events.ts:8` |
+| tmux                   | One shared server. It lives in the daemon unit's cgroup and survives a daemon restart (`KillMode=process`)                                                                               | `packages/plugins/terminals/daemon/index.ts:177-190`; `packages/cli/src/lib/daemon/unit-file.ts:243-247`                                                                                  |
+| ACP across a restart   | The agent is the daemon's child; a restart kills it and the turn says `RESTART_CUT_OFF` (**R1**)                                                                                         | `packages/plugins/acp/daemon/runner.ts:248-253`, `:722-727`; `packages/plugins/acp/contract/index.ts:269`                                                                                 |
+| Send safety            | Durable queue, send ledger by id, transcript Proof; "unconfirmed" is never retyped                                                                                                       | `docs/claude-channel.md`, `docs/message-delivery.md`                                                                                                                                      |
+| Live feed to the phone | `/v1/events` frames `event`, `idle`, `live`, `transcript`; screens then re-read                                                                                                          | `packages/core/ferrets/contract/view/event-stream.ts:60-76`                                                                                                                               |
+| Phone wire             | 28-byte header; a sequence gap ends the session; 32-frame credit window; WebRTC "Every channel is reliable and ordered"                                                                  | `docs/relay-protocol.md` §3, §7, §16                                                                                                                                                      |
+| Bad link, measured     | Profile A: agenda opens, **41 s median**. Profile B: **still does not open**, 0 KB daemon→phone in 709 s                                                                                 | `packages/app/tests/realworld/bad-network/RESULTS.md` (M)                                                                                                                                 |
+
+**What is missing:** one owner of a ferret's conversation and live state; a structured channel for most harnesses
+(Antigravity has nothing but its screen); protocol children that outlive the daemon; and a phone feed that sends
+_changes_ instead of "something changed, re-read everything". In-flight work this builds on:
 [#2777](https://github.com/kirinnee/ferretry/pull/2777) (bubble on tap) and
 [#2778](https://github.com/kirinnee/ferretry/pull/2778) (forward transcript read).
 
 ---
 
-## 2. Ubiquitous language
+## 4. Translators: how harness output becomes Records
 
-Each word has one meaning in this design. Code types are named in `code`.
+**Problem.** Every harness speaks differently. Claude writes a JSONL transcript. Codex emits app-server events and a
+rollout file. ACP agents emit `session/update`. Antigravity writes nothing to disk, so today its screen is all Ferretry
+has. Each reader of today's code re-decides how to read each one.
 
-| Term                | Meaning                                                                                                                                                                               |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Harness**         | The agent program a ferret runs: Claude Code, Codex, dsh, Copilot, Kiro, OpenCode, Kimi, Antigravity. Ferretry never patches it and installs no harness hooks.                        |
-| **Channel**         | One way to talk to a harness. Closed set: `protocol` (Codex app-server, Claude stream-json, ACP), `mcp-channel` (Claude TUI mode), `codex-queue`, `typed` (send-keys into the pane).  |
-| **Dialect**         | A harness's own protocol shape (`HarnessDialect`): how to encode a send and decode events. One per harness plugin.                                                                    |
-| **Link**            | The aggregate that owns one ferret's channels, state and health (`HarnessLink`). One per running ferret.                                                                              |
-| **Link manager**    | The service that runs a Link: picks the channel, reduces events into LinkState, judges health. Lives in the session worker.                                                           |
-| **LinkState**       | The ferret's live state as a set of versioned objects (`turn`, `partial`, `tools`, `approvals`, `usage`, `records`, `sends`, `channels`). What the phone mirrors.                     |
-| **Version**         | `(epoch, n)`: `epoch` is the daemon's boot id, `n` counts changes to one LinkState object. A log object (records) uses the transcript's own `(file token, byte offset)` instead.      |
-| **Diff**            | The ops that take an object from one Version to a later one: `set`, `delete`, `upsert-by-id`, `append`. Idempotent: applying it twice is the same as once.                            |
-| **Turn**            | One prompt-to-result cycle of the harness. States: `idle`, `working`, `waiting_approval`, `compacting`, `stopped`, `exited`.                                                          |
-| **Record**          | One whole entry of the harness's own transcript (message, tool call, result) — `TranscriptRecord`. Not the DDD "Record" structure; where this document means that, it names the type. |
-| **Partial**         | The assistant text being written right now, before its Record exists. Replaced by the Record with the same id when it lands.                                                          |
-| **Send**            | One message a person, daemon or agent asked to deliver to a ferret. Its id is the request id the device chose. Owned by Mailbox.                                                      |
-| **Attempt**         | One try of a Send on one Channel (`AttemptRecord`). A Send has at most one open Attempt.                                                                                              |
-| **Proof**           | The harness's own transcript showing the Send. The only thing that makes a Send `proven`.                                                                                             |
-| **Pane**            | The ferret's tmux pane. Always open: a person can watch and type. Survives a daemon restart.                                                                                          |
-| **Pane-held pipes** | A protocol child started inside the ferret's tmux session, reading a FIFO it opened read-write and appending to an out file, so it outlives the daemon.                               |
-| **Out journal**     | That append-only out file (`out.jsonl`). The daemon reads it by byte offset, like a transcript.                                                                                       |
-| **Hand-off**        | Moving a Claude or ACP ferret between its protocol child and its own TUI, one writer at a time, through the harness's resume.                                                         |
-| **Live view**       | A slim viewer in the pane that draws LinkState for a ferret driven by protocol (Claude, ACP), started only while someone is attached.                                                 |
-| **Link policy**     | Per login: `protocol` or `typed-only`, plus the channel order.                                                                                                                        |
-| **Channel health**  | Per Channel: `up`, `degraded`, `down`, `off`, with since, last event, last proof, error code.                                                                                         |
-| **Sync stream**     | One end-to-end session per (device, daemon) that carries subscribed LinkState objects as Diffs and resumes by Version.                                                                |
-| **Frame clock**     | The Sync stream's pacing: at most one outgoing frame per `clamp(SRTT/2, 20 ms, 250 ms)` (mosh's constants).                                                                           |
-| **Live lane**       | A later, optional WebRTC unreliable data channel for small live objects only.                                                                                                         |
+**Design.** The harness plugin owns one **Translator**. It is the only code that knows that harness's shapes. It turns
+each piece of **Source** input into Records and Register ops. It decides, per field, which source is the truth.
 
----
-
-## 3. Bounded contexts and owners
-
-One fact, one owner ([One fact, one owner](one-fact-one-owner.md), [Fact ownership](../standards/fact-ownership/index.md)).
-Every context is one plugin folder, so one feature is one folder.
+### 4.1 Harness Source (interface)
 
 ```mermaid
-flowchart LR
-  subgraph Ferrets["core/ferrets — Link"]
-    LM[Link manager] --> LS[(LinkState)]
-  end
-  subgraph Mailbox["core/mailbox — Send"]
-    SL[(Send + Attempts)]
-  end
-  subgraph Kernel["core/kernel — Sync stream"]
-    SS[Sync stream]
-  end
-  subgraph Harness["harness plugins — Dialect"]
-    CX[codex] & CC[claude-code] & ACP[acp]
-  end
-  T["plugins/terminals — Pane, pane-held pipes"]
-  CV["plugins/conversation — Records"]
-  APP["packages/app — phone store"]
-
-  Mailbox -- "deliver(send) via best Channel" --> LM
-  LM -- "Attempt results" --> Mailbox
-  LM -- "encode / decode" --> Harness
-  Harness -- "start child on" --> T
-  LM -- "look, keys (fallback)" --> T
-  CV -- "Records by offset" --> LM
-  LS -- "Diffs" --> SS --> APP
+flowchart TB
+  TR["Harness transcript<br/>(file)"] --> TAP["Tap on daemon main<br/>held handle, by offset"]
+  OUT["Out journal or<br/>app-server socket"] --> FT["Ferret-tail"]
+  PANE["Pane"] --> TERM["Terminals on main<br/>pane look"]
+  TAP -- "bytes from..to" --> FT
+  TERM -- "look (masked)" --> FT
 ```
 
-| Fact                                          | Owner (only writer)                      | Everyone else                                  |
-| --------------------------------------------- | ---------------------------------------- | ---------------------------------------------- |
-| Was this Send taken, by which Channel         | `core/mailbox` (Attempt ledger)          | Link manager reports results; never decides    |
-| The ferret's Turn, Partial, tools, approvals  | `core/ferrets` (Link manager, LinkState) | Read through LinkState or the Sync stream      |
-| Channel health                                | `core/ferrets` (Link manager)            | `fy link status`, the app, the Warden read it  |
-| How a harness encodes a send / decodes events | Each harness plugin's Dialect            | Link manager calls it; no harness `if` in core |
-| The pane, its tmux session, pane-held pipes   | `plugins/terminals`                      | Harness plugins ask the Runner for pipes       |
-| Transcript Records and their byte offsets     | `plugins/conversation`                   | Link manager subscribes; the app reads Diffs   |
-| Masking of anything that leaves the machine   | `core/vault` redaction                   | Applied by the Link manager before a Diff      |
-| Sync stream wire shape (sub, ack, patch, …)   | `core/kernel` + `docs/relay-protocol.md` | Plugins publish objects; never touch the wire  |
-| Which Channel a login may use                 | Link policy on the login preset          | Link manager obeys; a refused Channel is `off` |
+| Source kind  | Who reads it                                                                             | What reaches the ferret-tail                | Rate                                                                                             |
+| ------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `transcript` | a **Tap** on the daemon's main thread, through the fence, by a held handle (one `pread`) | whole lines `[from, to)` and the file token | checked every 1 s (`TRANSCRIPT_POLL_MS`, a ruled design: kept); a file watcher may wake it early |
+| `protocol`   | the ferret-tail itself: its own Out journal by offset, or the Codex app-server socket    | one decoded message at a time               | push                                                                                             |
+| `pane`       | Terminals on main (the one tmux control-mode client, `capture-pane` in-band)             | the screen text, masked, plus the cursor    | typed ferrets: 2 s while drawing, 10 s quiet (today); protocol ferrets: 30 s health look (G)     |
 
-Two rules follow. **A harness plugin never decides delivery** (it encodes and reports). **Core never names a
-harness** (it calls the Dialect it was given); `scripts/validate/no-closed-harness.sh` already fails product code that treats the harnesses as a closed set.
+**Why the Tap stays on the daemon's main thread.** A harness writes its transcript inside a harness home, which only the
+kernel's fence may vouch for. The fence is security code on the main thread
+([Never block](never-block.md) §6.1). A Tap reads O(new bytes) with one `pread` through a handle that was fenced once,
+which never blocks and never grows with data. So the Tail host gets **bytes, never a root**. The out journals and the
+Codex socket live in the Tail host's own state folder, so it reads those itself.
+
+### 4.2 Translator port (interface)
+
+```ts
+// core/ferrets/contract — the port every harness plugin provides (shape, G)
+interface Translator {
+  readonly harness: HarnessId;
+  /** Pure: same input and state, same output. Recorded fixtures are its tests. */
+  translate(input: SourceInput, state: TranslatorState): TranslateResult;
+}
+type SourceInput =
+  | { kind: 'transcript'; token: FileToken; from: number; to: number; bytes: Uint8Array } // whole lines only
+  | { kind: 'protocol'; offset: number; message: unknown } // one decoded message
+  | { kind: 'pane'; look: PaneLook } // masked screen text and cursor
+  | { kind: 'attempt'; result: AttemptResult }; // what a Channel saw
+interface TranslateResult {
+  records: TailRecord[];
+  ops: RegisterOp[];
+  proofs: SendProof[];
+  state: TranslatorState;
+}
+```
+
+```mermaid
+flowchart TB
+  IN["SourceInput"] --> TR["Translator<br/>(pure)"]
+  ST["TranslatorState"] --> TR
+  TR --> REC["Records"]
+  TR --> OPS["Register ops"]
+  TR --> PRF["Proofs"]
+  REC --> UC["Unified<br/>Conversation"]
+  OPS --> UC
+  PRF --> MB["Mailbox"]
+```
+
+Rules:
+
+| #   | Rule                                                                                                                                                                                                                                                                                                                                           |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T1  | **Pure.** No I/O, no clock reads (time comes in the input). Recorded fixtures per harness version are its tests.                                                                                                                                                                                                                               |
+| T2  | **One key per Record.** The harness's own id (Claude `uuid`, Codex item id, ACP tool call id), else `(source, token, offset)`. The same thing seen twice (protocol first, transcript later) is **one** Record: the later sighting adds provenance and may mark it proven. Never a duplicate row.                                               |
+| T3  | **The Translator picks the truth per field.** Codex: text from the protocol's `item/completed`, confirmed by the rollout. Claude typed: Records only from the transcript; the pane decides the Turn and approvals only. A pane look never creates a message Record when a transcript exists.                                                   |
+| T4  | **Masking happens once, here.** Every Record body and every Partial delta passes the redaction (the fingerprint matcher, [Component map](component-map.md) §7) before it enters the Unified Conversation. Partial holds back the last `L − 1` characters (`L` = the longest secret length the matcher knows), so no prefix of a secret leaves. |
+| T5  | **Bounded bodies.** A Record body over 64 KiB keeps 4 KiB of head and 4 KiB of tail and a `source` reference `(token, offset, length)` to the harness's own bytes; the full body is read on demand through the Tap (sizes G).                                                                                                                  |
+| T6  | **Version-pinned.** Protocol messages are zod-parsed against the schema pinned for that harness version. A mismatch marks the Channel `degraded` and falls back (§5); it never guesses.                                                                                                                                                        |
+
+### 4.3 What each Translator reads
+
+| Harness (runtime)                                           | Records come from                             | Turn comes from                           | Live text (Partial)          |
+| ----------------------------------------------------------- | --------------------------------------------- | ----------------------------------------- | ---------------------------- |
+| **Claude Code**, typed (default; every Claude-binary login) | the transcript (Tap)                          | transcript markers + pane look            | none: record-level streaming |
+| **Claude Code**, stream option (§5.4)                       | protocol events, confirmed by the transcript  | protocol `system/init`, `result`          | yes, token deltas            |
+| **Codex** (ChatGPT sign-in)                                 | app-server `item/*`, confirmed by the rollout | protocol `turn/started`, `turn/completed` | yes                          |
+| **Codex on a Kimi login**                                   | the rollout (Tap)                             | rollout + pane look                       | none                         |
+| **ACP agents**: dsh, Antigravity, Copilot, Kiro, OpenCode   | `session/update` from the Out journal         | protocol (`session/prompt` result)        | yes, `agent_message_chunk`   |
 
 ---
 
-## 4. Aggregates and their invariants
+## 5. Channels per harness
 
-The DDD standard's structures apply: a record structure (no id), a Principal (id + records), a Model (view).
+**Problem.** The owner's review (2026-12-05): "for claude and kimi, lets use the existing -- typing in tmux. for others,
+as long as they have a protocol, let them do what they want, can we do that?" and on Claude's terms: "for historical
+reasons, just use typed with GLM too. keep them as options, tho". Revision 1 had made `claude -p` the Claude default.
 
-### 4.1 Link (root: `HarnessLink`, one per running ferret)
+**Answer: yes.** The ferret-tail does not care which Channel a harness uses. A harness plugin provides a Translator and
+an ordered list of Channels; that is the whole contract. So each harness can "do what it wants", and the defaults below
+are data, not code paths.
 
-```text
-LinkPrincipal:
-  ferret: FerretId
-  record:   LinkRecord           // which harness, Dialect, Link policy, channel order
-  live:     LinkStateRecord      // the versioned objects, §5
-  health:   ChannelHealthRecord[]
+### 5.1 Defaults
+
+| Harness / login                                                                             | Default Channels, in order                                                | Pane shows                                                      | Option                                    |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------- | ----------------------------------------- |
+| **Claude Code**: Claude, GLM, MiniMax, DeepSeek and Kimi logins (every Claude-binary login) | `mcp-channel` → `typed` (**today's path, unchanged**)                     | the real Claude TUI                                             | `protocol`: the stream-json child (§5.4)  |
+| **Kimi on any binary** (the `kimi` login preset)                                            | as its binary's typed path; never a protocol by default                   | the real TUI                                                    | `protocol`, with the terms warning (§5.4) |
+| **Codex** (ChatGPT sign-in)                                                                 | `app-server` → `codex-queue` → `typed`                                    | the real TUI, joined to the same live thread (`codex --remote`) | —                                         |
+| **Antigravity** (`agy`)                                                                     | `acp` (`agy acp`) → `typed`                                               | a live view; hand-off to the TUI (§13)                          | `typed`                                   |
+| **Copilot**, **Kiro**, **OpenCode**                                                         | `acp` (`copilot --acp --stdio`, `kiro-cli acp`, `opencode acp`) → `typed` | a live view; hand-off to the TUI                                | `typed`                                   |
+| **dsh**                                                                                     | `acp` (as today, now on pane-held pipes)                                  | a live view                                                     | —                                         |
+
+Evidence (all D unless marked): Codex app-server and the shared TUI thread were **measured** on the owner's login
+(11 of 11 protocol cells passed on 2026-12-04, M); Copilot ACP server (public preview); Kiro and OpenCode ACP docs;
+Antigravity §6. Sources in §19.
+
+### 5.2 Channel policy (per runtime)
+
+```yaml
+# <FY_HOME>/config/runtimes/<name>.yaml (shape, G)
+channel: default # default | typed | protocol
 ```
 
-Invariants:
+- `default` resolves by the table in §5.1.
+- `typed` forces the typed path for any harness.
+- `protocol` asks for the harness's protocol. On a **Claude-binary** or **Kimi** runtime it is **held until the owner
+  confirms it** (the config-files rule for a change that can move spend; [config files](../config-files.md)), because
+  it changes which terms and which billing trap apply (§5.4). On every other harness it is already the default.
 
-- **L1 — one writer.** Only the Link manager changes LinkState. Every change bumps that object's Version by 1.
-- **L2 — state is rebuildable.** LinkState is never the source of truth. After a restart it is rebuilt from the
-  Out journal, the transcript and the Attempt ledger. Nothing is lost by losing memory.
-- **L3 — one live writer per harness session.** For Claude and ACP, the protocol child and the harness TUI never
-  run on one session at once. A Hand-off proves the old process exited before the new one starts (one lock per ferret).
-- **L4 — the pane always exists** while the ferret runs, whatever channel drives it.
-- **L5 — Partial is masked and held back.** Accumulated text is masked; the last `L − 1` characters are held
-  until the next delta (`L` = the longest value the redaction knows), so no prefix of a secret ever leaves.
+```mermaid
+flowchart TB
+  R["Runtime"] --> Q1{"Claude binary<br/>or Kimi login?"}
+  Q1 -- yes --> TY["typed<br/>(+ MCP channel)"]
+  Q1 -- no --> Q2{"Harness has<br/>a protocol?"}
+  Q2 -- yes --> PR["its protocol"]
+  Q2 -- no --> TY2["typed"]
+  TY -. "owner opts in" .-> OPT["protocol option"]
+```
 
-### 4.2 Send (root: `Send`, owned by Mailbox)
+### 5.3 Harness Channel (interface)
+
+```mermaid
+flowchart TB
+  MB["Mailbox<br/>(daemon main)"] -- "deliver attempt" --> FT["Ferret-tail"]
+  FT --> K{"Channel kind"}
+  K -- typed --> TM["Terminals:<br/>send-keys"]
+  K -- mcp-channel --> MC["fy mcp serve<br/>(Claude's child)"]
+  K -- app-server --> AS["Codex<br/>app-server socket"]
+  K -- acp --> FI["FIFO of the<br/>ACP agent"]
+  FT -- "attempt-settled" --> MB
+```
+
+| Kind          | Who writes the bytes                                                                                                                         | Acknowledgement (S-3)                                                 |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `typed`       | Terminals on the daemon main thread (it owns tmux), asked by the ferret-tail after its own checks: empty composer, no dialog, not compacting | none; Proof by reading                                                |
+| `mcp-channel` | `fy mcp serve`, the stdio MCP server Claude starts                                                                                           | the channel's own accept                                              |
+| `codex-queue` | `codex queue --thread …`                                                                                                                     | Codex's "Queued message … for thread" line                            |
+| `app-server`  | the ferret-tail, over the app-server's unix socket                                                                                           | the `turn/start` or `turn/steer` result                               |
+| `acp`         | the ferret-tail, one JSON line per `write()` into the agent's FIFO                                                                           | a `session/update` for our request id                                 |
+| `stream-json` | the ferret-tail, into the Claude stream child's FIFO (option only)                                                                           | the replay of our `uuid` (`--replay-user-messages`, G until spike S3) |
+
+### 5.4 Claude and `-p`: what changes, what does not
+
+The owner: "-p seems to charge differently -- and we should take note of that -- lets try not to use -p can we?"
+**Yes: typed is the Claude default, and `-p` is only an opt-in.** What the documents and the test matrix say:
+
+| Fact                                                                                                                                                                                                                                                                                                                                                   | Label               |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------- |
+| Signed in with a plan, "`claude -p` and Agent SDK usage still draw from your plan's usage limits and don't use your API credits" (Help Center, monthly API credits, ~2026-11-17).                                                                                                                                                                      | D                   |
+| The `-p` stream on the owner's Claude login reported the plan's own `seven_day` window; `/usage` showed no separate SDK meter (2026-12-04).                                                                                                                                                                                                            | M                   |
+| **The trap:** "In non-interactive mode (`-p`), the key is always used when present." A stray `ANTHROPIC_API_KEY` silently moves `-p` to API billing. `--bare` "doesn't use your subscription login".                                                                                                                                                   | D                   |
+| The Agent SDK credit announced in June is paused: "That credit isn't available."                                                                                                                                                                                                                                                                       | D                   |
+| Terms: the Consumer Terms forbid automated access "except when you are accessing our Services via an Anthropic API Key or where we otherwise explicitly permit it" (§3.7). The legal page allows "an end user … signing in to the unmodified Claude Code binary with their own Claude subscription". Whether a daemon driving `-p` counts is not said. | D; the reading is G |
+
+**So the difference is not the price per token, it is the two traps** (API-key precedence and the grey terms reading).
+Typed avoids both. If the owner turns the option on for a runtime, the launch **removes `ANTHROPIC_API_KEY`** from a
+subscription child and refuses `--bare` on a subscription login (both mandatory, tested).
+
+**Kimi.** The Kimi Code subscription terms say "Kimi Code subscriptions are for interactive use only" (D). Ferretry's
+`kimi` preset uses Moonshot's platform key, a separate pay-as-you-go API (D), so that sentence may not apply. The owner
+chose typed anyway; the `protocol` option shows that sentence before it is confirmed.
+
+---
+
+## 6. Antigravity and Gemini
+
+**Problem.** Revision 1 said "Gemini personal sign-in is retired" and left Antigravity typed. The owner: "wait what?
+what about antigravity?"
+
+**Answer.** Google **moved** personal plans from Gemini CLI to the Antigravity CLI; it did not drop them. `agy` has an
+official ACP server, and its terms allow wrapping the unmodified harness through ACP. **Ferretry should drive
+Antigravity over `agy acp`, signed in by `agy` itself**, with typed as the fallback.
+
+| Fact                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Label                                                      |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| "On June 18, 2026, Gemini CLI will stop serving requests for Google AI Pro and Ultra, as well as those using it free of charge." Those tiers "are now supported via Antigravity CLI". Paid API keys and Code Assist Standard/Enterprise keep working in Gemini CLI.                                                                                                                                                                                                                    | D                                                          |
+| Antigravity CLI (`agy`) is Google's "new terminal experience", sharing "the same agent harness as Antigravity 2.0". Current release 1.5.24 (2026-12-04); ACP arrived in 1.5.0 (2026-11-04).                                                                                                                                                                                                                                                                                            | D; versions S                                              |
+| ACP: "The `agy acp` command starts an Agent Client Protocol (ACP) server"; the client "talks to it with JSON-RPC over stdin and stdout". Sign in first, or `agy acp --login`.                                                                                                                                                                                                                                                                                                          | D                                                          |
+| Headless: `-p` (`--print`), `--output-format text\|json\|stream-json`, `--input-format stream-json`. Reports that `agy -p` prints nothing without a TTY are open.                                                                                                                                                                                                                                                                                                                      | D; bug S                                                   |
+| Sign-in: personal Google account for "individual Google AI subscription plans (including Free, Pro, and Ultra)"; Gemini Enterprise or a Cloud project; or a Gemini API key, which "suits headless and CI runs". "Google Workspace plans don't include Antigravity plans."                                                                                                                                                                                                              | D                                                          |
+| Terms, Antigravity Additional Terms clause 6: **permitted** — "wrapping it with a third-party user interface (e.g., via agent client protocol)", "calling it as a tool or subagent from another harness", "using the Antigravity CLI in headless mode". **Prohibited** — using its "entitlements or credentials (such as OAuth tokens)" "directly within third-party software", "modifying or bypassing the Antigravity runtime", acting as "a raw model proxy", pooling or reselling. | D (quoted through a page summariser; the text has no date) |
+| A forum reply said a third-party ACP client is fine "for your own single-user, interactive development"; not confirmed as Google staff.                                                                                                                                                                                                                                                                                                                                                | S                                                          |
+
+**What Ferretry uses.** `agy acp` on pane-held pipes (§10), the owner's own personal sign-in done by `agy` (never read,
+copied or forwarded: the token never leaves `agy`'s keyring). One person, one machine, no pooling. Typed stays the
+fallback and the Channel policy can force it. Spike S6 checks `agy acp` 1.5.24 end to end before PR 14. A Gemini CLI
+plugin (API key only) is not in 5.0 and is not proposed.
+
+```mermaid
+flowchart TB
+  FT["Ferret-tail"] -- "JSON-RPC lines" --> IN["FIFO in"]
+  IN --> AGY["agy acp<br/>(ferret's slice,<br/>in tmux)"]
+  AGY --> OUT["out.jsonl"]
+  OUT -- "by offset" --> FT
+  AGY -. "own sign-in,<br/>own keyring" .-> G["Google"]
+```
+
+---
+
+## 7. Watching: listen, do not look
+
+**Problem.** Looking at a screen to learn state is slow, racy and costs a process spawn per look. Today the pane is
+captured every 2 s while it draws, for every working ferret, on the main thread.
+
+**Rule.** When a ferret has a protocol Channel, its ferret-tail learns everything from events the harness pushes; a pane
+look is a health check. A typed ferret (Claude, Kimi) keeps today's looks, because its screen is the only place a Turn's
+live state shows, and its Records come from the transcript by offset.
+
+```mermaid
+flowchart TB
+  P["Protocol events<br/>(push)"] -- primary --> R["Translator"]
+  J["Out journal<br/>(after restart)"] --> R
+  T["Transcript via Tap<br/>(1 s, by offset)"] -- "Records, Proof" --> R
+  C["tmux %output"] -- "wake a look" --> L["Pane look"]
+  L -- "typed: Turn;<br/>protocol: health" --> R
+  R --> U[("Unified<br/>Conversation")]
+```
+
+| Source                      | Role                                                            | Rate                                                                                                             |
+| --------------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Protocol events             | **Primary** for Turn, Partial, tools, approvals, usage          | push; zero polling                                                                                               |
+| Out journal                 | the same events, durable; replayed after any restart            | read by offset on demand                                                                                         |
+| Transcript (Tap)            | Records for typed ferrets; Proof for every harness that has one | 1 s, as today (ruled design: kept); a file watcher may wake it early, never replaces it                          |
+| tmux control mode `%output` | "the pane changed": wakes a look only when needed               | push; the control-mode client exists (`packages/plugins/terminals/daemon/adapters/tmux/control-tmux-process.ts`) |
+| Pane look                   | Turn for typed ferrets; health for protocol ferrets             | typed: today's 2 s drawing / 10 s quiet; protocol: 30 s (G)                                                      |
+
+Effect on protocol ferrets: about **28 fewer `capture-pane` runs per minute** each (C: 30/min → 2/min). The turn-watch
+fold moves off the main thread into the ferret-tail's Translator (the pane capture itself stays a Terminals call).
+
+**Health is judged, not assumed.** Each Channel keeps `state`, `since`, `lastEventAt`, `lastProofAt`, restarts, the last
+error code (never text) and the last 50 sends (success, fallbacks, unconfirmed, p50/p95 send→Proof). A protocol Channel
+goes `degraded` when it is silent during a working Turn while the pane changes, and `down` on socket close, child exit or
+a schema mismatch. `fy tail status <ferret>` and `GET /v1/ferrets/:id/tail` show the same object under the ferret's own
+read guard:
+
+```text
+byran · Codex · app-server                                           overall: ok
+  app-server  up      2 h 13 m · last event 0.4 s ago
+  pane        up      codex --remote (fy attach byran opens it)
+  transcript  up      proved · last record 0.9 s ago
+  turn        working 34 s · tool shell running 12 s
+  sends       s_81 acked over app-server · s_82 waiting (busy)
+  last 24 h   0 typed fallbacks · 1 tail host restart (rebuilt in 0.2 s)
+```
+
+---
+
+## 8. Sends exactly once
+
+**Problem.** A message must reach the harness once, even when a Channel fails half-way, the daemon restarts, or the
+link drops. Revision 1's rules stand; the Channel orders follow §5.
+
+### 8.1 Send port (interface)
+
+```mermaid
+sequenceDiagram
+  participant M as Mailbox (main)
+  participant F as Ferret-tail
+  participant H as Harness
+  M->>M: write Attempt prepared (disk first)
+  M->>F: deliver(send, attempt n, channel)
+  F->>H: bytes on the Channel
+  F-->>M: attempt-settled (acked / refused / unknown)
+  H->>H: transcript shows it
+  F-->>M: proof(send)
+```
+
+### 8.2 The Send aggregate (root `Send`, owned by Mailbox)
 
 ```text
 AttemptRecord: { n, channel, key?, phase, at }
 SendPrincipal: { id, record: SendRecord, attempts: AttemptRecord[] }
 ```
 
-`key` is the id the harness carries for us: Codex `turn/start` turn id (D), Claude stream-json user message
-`uuid` (G, spike S3), ACP JSON-RPC request id (D).
+`key` is the id the harness carries for us: the Codex `turn/start` turn id (D), the ACP JSON-RPC request id (D), the
+Claude stream child's user message `uuid` (option only; G until spike S3).
 
 ```mermaid
 stateDiagram-v2
-  [*] --> prepared: written to disk first
-  prepared --> handed: bytes left
-  handed --> acked: harness said it took it
-  handed --> refused: provably nothing left
-  handed --> unknown: silence / drop / crash
-  acked --> proven: transcript shows it
-  acked --> unconfirmed: no proof in window
-  unknown --> acked: evidence found
-  unknown --> refused: proven absent
-  unknown --> unconfirmed: still unclear
-  refused --> [*]: next Channel, same Send
+  [*] --> prepared
+  prepared --> handed
+  handed --> acked
+  handed --> refused
+  handed --> unknown
+  acked --> proven
+  acked --> unconfirmed
+  unknown --> acked
+  unknown --> refused
+  unknown --> unconfirmed
+  refused --> [*]
 ```
 
-Invariants (S-2 to S-5 are today's rules, now said for every channel):
+| #   | Invariant                                                                                                                                                                                                                                                                                                             |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S-1 | **At most one open Attempt per Send.** A new Attempt starts only by settling the old one, in one write.                                                                                                                                                                                                               |
+| S-2 | **Write-ahead.** `prepared` is on disk before any byte leaves.                                                                                                                                                                                                                                                        |
+| S-3 | **One result per Attempt:** `refused` (provably nothing left), `acked` (the Channel's acknowledgement, §5.3), or `unknown`.                                                                                                                                                                                           |
+| S-4 | **`refused` → next Channel**, same Send.                                                                                                                                                                                                                                                                              |
+| S-5 | **`acked` → never sent again, anywhere.** No Proof in the window → `unconfirmed`; the person decides.                                                                                                                                                                                                                 |
+| S-6 | **`unknown` → look for evidence, never guess.** Codex `thread/turns/list`; the Out journal echo (ACP, Claude option); the transcript; the Unified Conversation. Found → `acked`. Proven absent (the reader covers the time since `prepared`, and the child is gone or provably idle) → `refused`. Else `unconfirmed`. |
+| S-7 | **Typing is the last Channel** and keeps every check it has today: empty composer, no dialog, not compacting, Proof by reading.                                                                                                                                                                                       |
+| S-8 | **Channel order comes from §5.1 and Channel health.** Claude and Kimi: `mcp-channel → typed`. Codex: `app-server → codex-queue → typed`. ACP agents: `acp → typed` where the agent has a TUI.                                                                                                                         |
 
-| #   | Invariant                                                                                                                                                                                                                                                                                                |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| S-1 | **At most one open Attempt per Send.** A new Attempt starts only by settling the old one, in one write.                                                                                                                                                                                                  |
-| S-2 | **Write-ahead.** `prepared` is on disk before any byte leaves.                                                                                                                                                                                                                                           |
-| S-3 | **One result per Attempt:** `refused` (socket closed before the write, or harness said "not accepted"), `acked` (Codex `turn/start`/`turn/steer` result; Claude replay of our `uuid`; ACP update for our request id), or `unknown`.                                                                      |
-| S-4 | **`refused` → next Channel**, same Send.                                                                                                                                                                                                                                                                 |
-| S-5 | **`acked` → never sent again, anywhere.** No Proof in the window → `unconfirmed`; the person decides.                                                                                                                                                                                                    |
-| S-6 | **`unknown` → look for evidence, never guess.** Codex `thread/turns/list`; the Out journal echo (Claude, ACP); the transcript. Found → `acked`. **Proven absent** (reader covers the time since `prepared`, and the child is gone or provably idle with an empty queue) → `refused`. Else `unconfirmed`. |
-| S-7 | Typing is the last Channel and keeps every check it has today (empty composer, no dialog, not compacting, Proof by reading).                                                                                                                                                                             |
-| S-8 | Channel order comes from Link policy and Channel health: Codex `protocol → codex-queue → typed`; Claude stream mode `protocol → (hand-off) typed`; Claude TUI mode `mcp-channel → typed`; ACP `protocol`; Kimi `typed`.                                                                                  |
-
-**Why exactly-once holds:** a Send reaches a second Channel only through S-4 or S-6's "proven absent", and both
-mean the first Channel provably did not take it. Every other doubt stops at `unconfirmed`.
-
-### 4.3 Sync subscription (root: one per Sync stream session)
-
-- **Y1 — versioned Diffs.** A Diff names its base Version and target Version. The phone applies it only on a
-  matching base; otherwise it asks for a snapshot. Applying the same Diff twice is a no-op.
-- **Y2 — resume by Version.** The phone stores each object's last Version (or byte offset). Any reopen sends
-  them; the daemon replies with only what changed. A Version from another epoch, or older than the kept window
-  (512 changes or 5 min, G), gets a snapshot. Logs resume exactly by `(file token, offset)`, across restarts.
-- **Y3 — authorization per object.** Each object maps to the route guard it replaces; checked at `sub`, on lease
-  renewal and on a grant change. Lost grant → `gone`.
-- **Y4 — latest wins.** Under backpressure, only the newest state of a register is sent; in-between states are skipped.
+**Why exactly-once holds:** a Send reaches a second Channel only through S-4 or S-6's "proven absent", and both mean the
+first Channel provably did not take it. Every other doubt stops at `unconfirmed`.
 
 ---
 
-## 5. Domain events
+## 9. The Tail log: append-only, rotated, no read amplification
 
-The DDD standard rejects event sourcing; so does this design (L2: state is rebuilt from files, not from events).
-These are **facts the Link manager publishes** — into the ferret's journal and as Diffs to subscribers.
+**Problem.** The owner: "it can have an AOF and file rotation (so that it has no read amp etc)". Today a growing
+transcript is re-read from byte 0 in several places ([Never block](never-block.md) §4, pattern 3), so the cost of a read
+grows with the file: that is read amplification.
 
-| Event                        | Raised when                                                                       | Changes                       | Seen by                      |
-| ---------------------------- | --------------------------------------------------------------------------------- | ----------------------------- | ---------------------------- |
-| `TurnStarted` / `TurnEnded`  | Protocol `turn/started`, `system/init`, `result`; pane look as fallback           | `turn`                        | Phone, Warden, mailbox queue |
-| `PartialGrew`                | A text delta (masked, held back)                                                  | `partial`                     | Phone (frame clock)          |
-| `RecordLanded`               | The transcript reader passes a whole Record                                       | `records`; replaces `partial` | Phone, Proof of Sends        |
-| `ToolCallChanged`            | Tool call started / updated / ended                                               | `tools`                       | Phone                        |
-| `ApprovalRequested/Resolved` | Harness asks; anyone answers (first answer wins)                                  | `approvals`                   | Phone, terminal, agenda      |
-| `UsageReported`              | Claude `rate_limit_event`; Codex `account/rateLimits/updated`; ACP `usage_update` | `usage`                       | Usage plugin                 |
-| `AttemptSettled`             | Mailbox settles an Attempt                                                        | `sends`                       | Phone (receipts)             |
-| `ChannelHealthChanged`       | `up` ↔ `degraded` ↔ `down`, with the reason code                                  | `channels`; journalled        | `fy link status`, Warden     |
-| `HandedOff`                  | Protocol ↔ TUI Hand-off completed                                                 | `channels`, `turn`            | Phone, journal               |
-| `ChildReattached`            | Daemon boot found a live protocol child                                           | none (state rebuilt)          | journal                      |
-
----
-
-## 6. Channels per harness (with evidence)
-
-Live tests 2026-12-04 PST on the owner's own logins: **11 of 11 protocol cells passed first try** (M); billing
-did not change with the mode (M where a meter was readable, D elsewhere).
-
-| Harness / login                                                                                                         | Primary Channel                                                                                                                                                 | Pane shows                                              | Shared live session with the pane?                                                                                                                                                                                                        | Fallback                                          |
-| ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| **Codex** (ChatGPT sign-in)                                                                                             | `codex app-server --listen unix://<0700 dir>/as.sock`; daemon is a client: `thread/resume`, `turn/start`, `turn/steer`, approvals, `account/rateLimits/updated` | The real TUI: `codex --remote unix://… resume <thread>` | **Yes (M).** A protocol turn showed in the TUI; a prompt typed in the TUI streamed to the client (`turn/started` → `item/completed` → `turn/completed`). One app-server only: two Codex processes on one rollout fight over a writer lock | `codex-queue` (with `--remote`), then `typed`     |
-| **Claude Code** (claude-\*, GLM, MiniMax, DeepSeek)                                                                     | `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages`, long-lived, on pane-held pipes  | Live view                                               | **No (D):** "If you resume the same session in two terminals … messages from one of them can be missing." Hand-off only                                                                                                                   | Hand-off → `mcp-channel` → `typed`                |
-| **ACP** (dsh today; Copilot `--acp --stdio`, Kiro `kiro-cli acp`, OpenCode `opencode acp`, Gemini `--acp` with API key) | ACP v1 over stdio, on pane-held pipes                                                                                                                           | Live view                                               | **No (G):** one client per stdio process (D)                                                                                                                                                                                              | Hand-off to the agent's TUI where it has a resume |
-| **Kimi**                                                                                                                | none                                                                                                                                                            | Real TUI                                                | n/a — "Kimi Code subscriptions are for interactive use only." (D)                                                                                                                                                                         | `typed` is the only Channel                       |
-| **Gemini personal / Antigravity**                                                                                       | none                                                                                                                                                            | Real TUI                                                | n/a — "On June 18, 2026, Gemini CLI will stop serving requests for Google AI Pro and Ultra, as well as those using it free of charge." (D)                                                                                                | `typed`                                           |
-
-Measured timings (M, one tiny prompt each): Claude `-p` 1.8 s wall, first token 1.1 s; two turns in one session
-1.2 s / 0.9 s. GLM 2.6–3.8 s; MiniMax M4 3.0 s; DeepSeek 1.9 s. Codex app-server turn 3.0 s; `codex exec --json` 4.0 s.
-Versions measured: `claude 2.1.327`, `codex-cli 0.170.0`.
-
-**Link policy (per login).** `typed-only`: Kimi (terms); any login whose headless terms are unread (Antigravity).
-`protocol`: Claude-binary logins (the unmodified binary on the user's own login is allowed, D), Codex (own local
-use allowed; "never permitted for commercial or hosted services", D), Copilot (AI credits, D), Gemini API key (D).
-**Mandatory env scrub:** no `ANTHROPIC_API_KEY` in a subscription child — in `-p` mode "the key is always used when
-present" (D), which would silently move billing to the API.
-
----
-
-## 7. The watching model
-
-**Rule: listen, do not look.** When a ferret has a protocol Channel, the Link manager learns everything from
-events the harness pushes. Looking at the screen is a health check, not a data source.
+**Design.** Each ferret-tail writes its Records to its own append-only file, cut into segments. Nothing is rewritten. A
+reader finds its place through a small in-memory index and reads one window.
 
 ```mermaid
 flowchart TB
-  P["Protocol events (push)<br/>turn, deltas, tools, approvals, usage"] -->|primary| R[Link manager reducer]
-  J["Out journal by offset<br/>(same bytes, durable)"] -->|after restart| R
-  T["Transcript by offset<br/>1 s poll, ruled design"] -->|Records + Proof| R
-  C["tmux control mode %output<br/>(pane changed)"] -->|"wake a look"| L
-  L["Pane look (capture-pane)<br/>30 s health / typed-only ferrets"] -->|fallback| R
-  R --> S[(LinkState + Versions)]
+  U["Unified<br/>Conversation"] -- "append (batched)" --> A["Active segment<br/>seg-000007.aof"]
+  A -- "16 MiB or 24 h:<br/>seal" --> S["Sealed segments<br/>+ .idx files"]
+  U -- "every 30 s<br/>and at Turn end" --> C["checkpoint.json"]
+  R["Reader: seq N"] --> I["Sparse index<br/>(in memory)"]
+  I -- "one pread" --> S
 ```
 
-| Source                      | Role                                                     | Rate                                                                                                                         |
-| --------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Protocol events             | **Primary** for Turn, Partial, tools, approvals, usage   | Push; zero polling                                                                                                           |
-| Out journal                 | The same events, durable; replayed on reattach           | Read on demand by offset                                                                                                     |
-| Transcript                  | Records and Proof (ground truth on every harness)        | 1 s, as today (`TRANSCRIPT_POLL_MS`, a ruled design: keep it)                                                                |
-| tmux control mode `%output` | "The pane changed" — wakes a look only when needed       | Push; the control-mode client already exists (`packages/plugins/terminals/daemon/adapters/tmux/control-tmux-process.ts:233`) |
-| Pane look                   | Health check on protocol ferrets; primary for typed-only | 30 s with protocol up (G); today's 2 s → 10 s for typed-only                                                                 |
+| Piece         | Shape (sizes G)                                                                                                                                                                                                                                                   |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Folder        | `state/tails/<ferret>/` in the Tail host's own state, `0700`                                                                                                                                                                                                      |
+| Record frame  | `[length u32][crc32 u32][seq u64][JSON bytes]`: a torn last frame is found by its CRC and cut                                                                                                                                                                     |
+| Segment       | `seg-<n>.aof`, sealed at **16 MiB** or **24 h**. Sealed segments never change                                                                                                                                                                                     |
+| Segment index | `seg-<n>.idx`, written at seal: one `(seq, offset)` entry per 64 Records. The active segment's index is kept in memory                                                                                                                                            |
+| Checkpoint    | `checkpoint.json`, replaced atomically (write, `fsync`, rename) every 30 s when dirty and at every Turn end: `tailId`, last `seq` and offset, every Source cursor (transcript token and offset, Out journal offset, Codex thread and last turn id), the Registers |
+| Writes        | grouped: one `write` per 50 ms or 64 KiB; `fdatasync` at Turn end, at seal and at checkpoint                                                                                                                                                                      |
+| Hot window    | the newest 2,000 Records or 4 MiB, whichever is smaller, held in memory; older Records are read from disk                                                                                                                                                         |
+| Retention     | kept while the ferret is on record; deleted with it by the existing sweep. Past 256 MiB per ferret the oldest sealed segments go, and a read there answers `gap` with a pointer to the harness's own transcript                                                   |
 
-Effect: about **28 fewer `capture-pane` process spawns per minute per working protocol ferret** (C: 30/min → 2/min).
+**Why there is no read amplification.**
 
-**Health is judged, not assumed.** Each Channel keeps `state`, `since`, `lastEventAt`, `lastProofAt`, restarts,
-the last error code (never text), and the last 50 sends (success, fallbacks, unconfirmed, p50/p95 send→Proof).
-A protocol Channel goes `degraded` when it is silent during a working Turn while the pane changes, and `down` on
-socket close, child exit or a schema mismatch (Codex is version-pinned; a mismatch falls back to typing).
+- A read of "Records from seq N" is a binary search of the in-memory index (one entry per 64 Records: a 256 MiB log at
+  ~1 KiB per Record is ~4,000 entries, about 100 KB, C) and **one `pread`** of at most 64 Records or one page (50 Records,
+  256 KiB, owner's Q7).
+- Writes are sequential appends. No compaction, no rewrite, no merge: Records never change after they are written.
+- Rotation deletes whole sealed segments; a delete never touches a live segment.
 
-`fy link status <ferret>` and `GET /v1/ferrets/:id/link` show the same object (the ferret's own read guard):
-
-```text
-byran · Claude Code · stream mode                                     overall: ok
-  protocol    up      claude -p stream-json · 2 h 13 m · last event 0.4 s ago
-  pane        up      live view (fy attach byran opens the terminal)
-  transcript  up      proved · last record 0.9 s ago
-  turn        working 34 s · tool Bash running 12 s
-  sends       s_81 acked over protocol · s_82 waiting (busy)
-  last 24 h   0 typed fallbacks · 1 child restart (resume 2.1 s)
-```
-
-**Never block.** All Channel IO is async on the session worker; a slow or dead harness can degrade its own Link,
-never the daemon. That rule is [Never block](never-block.md)'s; this design only obeys it.
+**Crash safety.** On start a ferret-tail reads its checkpoint, then scans the active segment forward **from the
+checkpoint offset only** (at most 30 s of appends), checks each frame's CRC and cuts a torn tail. Records written after
+the last `fdatasync` and lost to a power cut are rebuilt from the Source cursors in the checkpoint: the Translator
+re-reads the harness output from there and T2 drops what is already in the log.
 
 ---
 
-## 8. Restart survival: pane-held pipes
+## 10. Restart survival
 
-**Problem.** A protocol child whose pipes are held by the daemon dies (or reads EOF) when the daemon restarts.
-Panes survive; protocol children do not (R1).
+**Problem.** A protocol child whose pipes are held by the daemon dies with the daemon (R1, §3). A ferret's state must
+survive a daemon update, a Tail host crash and a phone that was away.
 
-**Design.** Terminals starts the protocol child in a window of the ferret's own tmux session:
+**Design.** Nothing a ferret needs lives in a Ferretry process.
 
-```sh
-sh -c 'exec 3<>"$DIR/in"; exec <harness argv> <&3 >>"$DIR/out.jsonl" 2>>"$DIR/err.log"'
-```
+- **Harnesses** already run in tmux panes in their own slice, and the tmux server survives a daemon restart (§3).
+- **Protocol children** run in a window of the ferret's own tmux session, on **pane-held pipes**:
 
-- `$DIR` is a per-ferret `0700` folder in Terminals' state. `in` is a FIFO the child opens **read-write**, so it
-  holds a writer itself and never sees EOF when the daemon goes (Linux known; macOS is spike S1).
-- `out.jsonl` is the **Out journal**: append-only, read by byte offset. Nothing is lost while the daemon is down.
-- The daemon writes one JSON line per `write()`, at most 60 KiB; larger text goes through today's turn-file path.
-- **Codex needs none of this:** its app-server is the long-lived process in the window, on a unix socket; the daemon
-  reconnects and calls `thread/resume`.
-- **Size cap:** past ~64 MB (G), at an idle moment, the manager restarts the child with resume into a new file.
-- **Why not a keeper process per ferret?** Measured: a minimal compiled Bun keeper costs **71 MB RSS, 46–47 MB PSS**
-  each (M, 3 instances). Ten ferrets ≈ 470 MB (C). Pane-held pipes cost 0 MB. The keeper is the fallback if S1 fails.
+  ```sh
+  sh -c 'exec 3<>"$DIR/in"; exec <harness argv> <&3 >>"$DIR/out.jsonl" 2>>"$DIR/err.log"'
+  ```
+
+  `$DIR` is the ferret's `0700` I/O folder in the Tail host's state. `in` is a FIFO the child opens **read-write**, so it
+  holds a writer itself and never reads EOF when a Ferretry process goes (Linux known; macOS is spike S1). The child is
+  launched through the same per-ferret scope wrapper as the harness, so it shares the ferret's memory allowance.
+
+- **Codex** needs no FIFO: its app-server is the long-lived process in the window, on a unix socket in `$DIR`; a new Tail
+  host reconnects and calls `thread/resume`.
+- **The Unified Conversation** is rebuilt from its Tail log (§9) and the Source cursors, then continues.
 
 ```mermaid
 sequenceDiagram
-  participant D as Daemon (Link manager)
-  participant T as tmux (ferret session)
-  participant H as Harness child
-  D->>T: start child on pane-held pipes
-  D->>H: send (Attempt prepared → handed)
-  Note over D: daemon restarts
-  H->>T: keeps working, appends out.jsonl + transcript
-  D->>T: boot: reopen in FIFO / Codex socket
-  D->>D: read out.jsonl from saved offset, rebuild LinkState
-  D->>D: open Attempts → unknown → settle by S-6 (echo found → acked)
-  D->>D: re-raise approvals found in the journal; new epoch → phone snapshots registers
+  participant S as Tail supervisor (main)
+  participant T as Tail host
+  participant H as Harness + child (tmux)
+  Note over S,T: daemon update: both restart
+  H->>H: keeps working, appends files
+  S->>T: start (new boot id)
+  T->>T: load checkpoint, scan to the end
+  T->>H: reopen FIFO / socket, read from cursors
+  T-->>S: ready: Attempts in doubt
+  S->>S: settle them by S-6
 ```
 
-Only when the child itself died (tmux died, reboot) does the old path run: resume, and `RESTART_CUT_OFF` only when
-the journal shows a Turn that started and never ended. ACP's boot-time reap is **deleted** once pane-held pipes are
-the only path (no deadweight).
+| What restarts                        | What happens                                                                                                                                                                                                                  |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The **daemon** (update, crash)       | The Tail host sees the Process bus close, flushes and exits. The new daemon starts a new Tail host. Every ferret-tail reloads; open Attempts become `unknown` and settle by S-6; approvals found in the log are raised again. |
+| The **Tail host** alone (crash, cap) | The Tail supervisor restarts it (1 s, 2 s, 4 s … at most 30 s, G). Devices see a new Register `boot` and get Register snapshots; the Record log resumes exactly by `seq`. No harness is touched.                              |
+| **tmux** itself (reboot, kill)       | Only then does a ferret's process die: the old path runs (resume), and `RESTART_CUT_OFF` is written only when the log shows a Turn that started and never ended.                                                              |
+
+**Why not one keeper process per ferret?** Measured: a minimal compiled Bun keeper costs **71 MB RSS, 46–47 MB PSS**
+each (M, 3 instances): ten ferrets ≈ 470 MB (C). Pane-held pipes cost 0 MB per ferret, and the one Tail host costs about
+one keeper for all ferrets. ACP's boot-time reap is **deleted** once pane-held pipes are the only path.
 
 ---
 
-## 9. Hand-off ("open in terminal")
+## 11. Sync: join and resume by Version (mosh-style)
 
-- **Codex:** no Hand-off needed — the TUI and the client share the thread (M). Approvals go to every client; the
-  first answer wins and `serverRequest/resolved` tells the other (D), so the owner can answer on phone or terminal.
-  The unix/WS transport is "experimental and unsupported" (D): pin the generated schema per Codex version.
-- **Claude:** (1) wait for the Turn to end or ask to interrupt; (2) stop the stream child and prove it exited;
-  (3) `claude --resume <id>` in the pane; sends now go `mcp-channel → typed`. "Back to stream" reverses it.
-  Cost ≈ 2–4 s per switch (G, spike S3). Claude's `--bg` background sessions are not a seam: a running one refuses
-  `claude -p --resume` (D).
-- **ACP:** Hand-off to the agent's own TUI where it has a resume flag (per agent, G); else the live view only.
+**Problem.** The owner: "the unified memory version allow us to quickly stream and reply back when clients join etc
+(versioned etc so we can use the mosh thing, no?)". **Yes.** The Unified Conversation is versioned, so a client that
+joins or returns gets only the difference, on any carrier.
 
----
+### 11.1 What mosh actually buys (D, Winstein & Balakrishnan, USENIX ATC 2012, and mosh's source)
 
-## 10. Phone sync: mosh-style state sync
-
-### 10.1 What mosh actually buys (D, Winstein & Balakrishnan, USENIX ATC 2012, and mosh's source)
-
-- **Latest state, not a byte stream.** Each datagram is "an idempotent … 'diff' between a numbered source and
-  target state"; "it is not required to send every octet it receives."
-- **Pacing** `SEND_INTERVAL_MIN = 20 ms`, `SEND_INTERVAL_MAX = 250 ms`, `ACK_DELAY = 100 ms`; retransmit floor
-  **50 ms instead of 1 s**.
+- **Latest state, not a byte stream.** Each datagram is "an idempotent … 'diff' between a numbered source and target
+  state"; "it is not required to send every octet it receives."
+- **Pacing** `SEND_INTERVAL_MIN = 20 ms`, `SEND_INTERVAL_MAX = 250 ms`, `ACK_DELAY = 100 ms`; retransmit floor **50 ms
+  instead of 1 s**.
 - **Measured in the paper:** at 29 % loss each way, with no prediction, SSH mean **16.8 s** vs mosh **0.329 s**.
 
-The wins come from latest-state Diffs, pacing and fast repair — **ideas that port to any carrier** (G), not from
-UDP alone.
+The wins come from latest-state Diffs, pacing and fast repair: **ideas that port to any carrier** (G), not from UDP alone.
 
-### 10.2 Carrier verdicts (iOS Safari decides: the owner is on a phone)
+### 11.2 Carriers (iOS Safari decides: the owner is on a phone)
 
-| Carrier                                                             | iOS Safari                                        | Our server side                                                                | Verdict                                                                       |
-| ------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
-| WebSocket over TCP (today: direct, relay, tunnel)                   | yes                                               | Bun, today                                                                     | **Keep.** Carries the Sync stream                                             |
-| WebRTC data channel, reliable (today, §16)                          | yes (D)                                           | `node-datachannel`, embedded (D)                                               | **Keep.** Carries the Sync stream when it wins the walk                       |
-| WebRTC data channel, unreliable (`ordered:false, maxRetransmits:0`) | yes; Safari 26.4 fixed checks on these fields (D) | `node-datachannel`: spike S5                                                   | **Live lane, later, gated by rig row H14**                                    |
-| WebTransport (QUIC streams + datagrams)                             | since Safari 26.4, 2026-03-24 (D)                 | Bun: no WebTransport, HTTP/3 "highly experimental" (D, Bun 1.3.14)             | **Not now.** No Bun server; Cloudflare cannot terminate it for us (D absence) |
-| WebSocket over HTTP/3 (RFC 9220)                                    | no browser ships it (S)                           | Bun `server.upgrade()` refuses over h3 (D)                                     | No                                                                            |
-| QUIC through the Cloudflare relay                                   | browser→edge HTTP/3 yes                           | edge→origin is TCP: "HTTP/3 connection to the origin is not yet supported" (D) | No gain                                                                       |
+| Carrier                                                             | iOS Safari                                        | Our server side                                                                | Verdict                                                                    |
+| ------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| WebSocket over TCP (today: direct, relay, tunnel)                   | yes                                               | Bun, today                                                                     | **Keep.** Carries Device Sync                                              |
+| WebRTC data channel, reliable (today, §16)                          | yes (D)                                           | `node-datachannel`, embedded (D)                                               | **Keep.** Carries Device Sync when it wins the walk                        |
+| WebRTC data channel, unreliable (`ordered:false, maxRetransmits:0`) | yes; Safari 26.4 fixed checks on these fields (D) | `node-datachannel`: spike S5                                                   | **Live lane: not yet (owner, Q2).** Built only if rig row H14 shows ≥ 30 % |
+| WebTransport (QUIC streams + datagrams)                             | since Safari 26.4, 2026-03-24 (D)                 | Bun: no WebTransport, HTTP/3 "highly experimental" (D, Bun 1.3.14)             | **Not now** (open Q3-C)                                                    |
+| WebSocket over HTTP/3 (RFC 9220)                                    | no browser ships it (S)                           | Bun `server.upgrade()` refuses over h3 (D)                                     | No                                                                         |
+| QUIC through the Cloudflare relay                                   | browser→edge HTTP/3 yes                           | edge→origin is TCP: "HTTP/3 connection to the origin is not yet supported" (D) | No gain                                                                    |
 
-Two facts matter more than the carrier: **iOS suspends a backgrounded PWA** in ~10–32 s, killing every carrier,
-UDP included (S, WebKit bug 308073), so **fast resume by Version** wins; and **peer-to-peer often fails on mobile
-networks** without TURN ("anything between 0 and 50 percent", S). Ferretry has no TURN (D, §16); Cloudflare TURN is
-$0.05/GB after 1,000 GB free (D).
+Two facts matter more than the carrier: **iOS suspends a backgrounded PWA** in ~10–32 s, killing every carrier, UDP
+included (S, WebKit bug 308073), so **fast resume by Version** wins; and **peer-to-peer often fails on mobile networks**
+without TURN (S). Ferretry has no TURN (D).
 
-### 10.3 Why today fails on profile B (C)
+### 11.3 Why today fails on profile B (C)
 
 - TCP ceiling (Mathis, MSS/RTT × 1.22/√p): A ≈ **103 kbit/s** of 256; B ≈ **22.5 kbit/s** of 64.
-- A 100 KB re-read is ~69 segments; P(no stall at 10 % loss) = 0.9^69 ≈ **0.07 %**. Today every new chat line
-  triggers such a read.
-- Opening a session costs 4–5 round trips: B ≈ 8–10 s, against the 10 s pre-credential bound (D), and cold open
-  starts ≥ 3 sessions. That matches "B never opens" (M).
-- Streaming reply text at one frame per 250 ms ≈ ~200 B/frame ≈ **6.4 kbit/s**: 10 % of B (C from G token rate).
+- A 100 KB re-read is ~69 segments; P(no stall at 10 % loss) = 0.9^69 ≈ **0.07 %**. Today every new chat line triggers
+  such a read.
+- Opening a session costs 4–5 round trips: B ≈ 8–10 s against the 10 s pre-credential bound (D), and a cold open starts
+  ≥ 3 sessions. That matches "B never opens" (M).
+- Streaming reply text at one frame per 250 ms ≈ ~200 B/frame ≈ **6.4 kbit/s**: 10 % of B (C from a G token rate).
 
-**Conclusion:** on B the first problems are session count, handshakes and big re-reads. Fixing those is
-carrier-independent. Datagrams only shave the loss tail, only peer-to-peer, only in the foreground.
+**Conclusion:** on B the first problems are session count, handshakes and big re-reads. Fixing them is carrier-independent.
 
-### 10.4 The Sync stream (all carriers, first)
+### 11.4 Tail Sync (interface: ferret-tail → daemon)
 
-One §14 stream session per (device, daemon), `/v1/sync` — "one job" under §14's rule. Bulk reads (history pages,
-attachments) stay on request sessions. Messages ride today's sealed `data` records:
+| Object        | Version                   | How it moves                                                                       |
+| ------------- | ------------------------- | ---------------------------------------------------------------------------------- |
+| Record log    | `(tailId, seq)`           | `append` of whole Records from the client's `seq`. Durable: survives every restart |
+| each Register | `(boot, n)`               | `patch` from the acked `n`, or `snap` on a new `boot`                              |
+| `partial`     | `(recordId, char offset)` | `text` suffix from the client's offset                                             |
 
-| Direction      | `t`      | Meaning                                                                     |
-| -------------- | -------- | --------------------------------------------------------------------------- |
-| phone → daemon | `sub`    | Subscribe; per object what the phone has: `{epoch, v}` or `{file, offset}`  |
-| phone → daemon | `unsub`  | Stop following                                                              |
-| phone → daemon | `ack`    | Applied up to Version v; ≤ 100 ms after a change, piggybacked when possible |
-| daemon → phone | `snap`   | Whole object at a Version (first time, new epoch, base too old)             |
-| daemon → phone | `patch`  | Register Diff from the acked Version to now                                 |
-| daemon → phone | `append` | Whole Records from `offset` to `end`                                        |
-| daemon → phone | `text`   | Partial suffix `{id, rec, from, to, text}`                                  |
-| daemon → phone | `gap`    | Log bytes skipped on purpose (too big for the link); readable by page       |
-| daemon → phone | `gone`   | Object no longer readable (grant changed, ferret deleted)                   |
-| daemon → phone | `idle`   | Quiet, not dead, every 30 s                                                 |
+The daemon holds one Tail Sync subscription per ferret that at least one device watches, and keeps a **Sync mirror**
+for it: the newest Registers and the last 256 Records (G). Each device's acked Versions live in its Device Sync session.
+A device behind the mirror's window gets the missing Records paged from the Tail log (one `pread`, §9), at most 50 per
+frame burst; anything bigger becomes a `gap` the device reads by page.
+
+### 11.5 Device Sync (interface: daemon → device, `/v1/sync`)
+
+One §14 stream session per (device, daemon): "one job" under §14's rule. Bulk reads (history pages, attachments) stay on
+request sessions. Messages ride today's sealed `data` records:
+
+| Direction       | `t`      | Meaning                                                                        |
+| --------------- | -------- | ------------------------------------------------------------------------------ |
+| device → daemon | `sub`    | Subscribe; per object what the device has: `{tailId, seq}` or `{boot, n}`      |
+| device → daemon | `unsub`  | Stop following                                                                 |
+| device → daemon | `ack`    | Applied up to this Version; ≤ 100 ms after a change, piggybacked when possible |
+| daemon → device | `snap`   | Whole object at a Version (first time, new `boot`, base too old)               |
+| daemon → device | `patch`  | Register Diff from the acked Version to now                                    |
+| daemon → device | `append` | Whole Records from the device's `seq` up                                       |
+| daemon → device | `text`   | Partial suffix `{id, from, to, text}`                                          |
+| daemon → device | `gap`    | Records skipped on purpose (too big for the link); readable by page            |
+| daemon → device | `gone`   | Object no longer readable (grant changed, ferret deleted)                      |
+| daemon → device | `idle`   | Quiet, not dead, every 30 s                                                    |
 
 ```mermaid
 sequenceDiagram
-  participant P as Phone (store + IndexedDB)
-  participant D as Daemon (Sync stream)
-  P->>D: sub {turn: (e7, 41), records: (f3, 88120)}
-  D-->>P: patch turn 41→44 · append records 88120→91002
-  Note over P,D: link drops / iPhone suspends
-  P->>D: reopen, sub {turn: (e7, 44), records: (f3, 91002)}
-  D-->>P: patch turn 44→47 · text partial · (nothing re-read)
+  participant P as Phone
+  participant D as Daemon
+  participant T as Ferret-tail
+  P->>D: sub {log: seq 412, turn: (b7, 41)}
+  D->>T: (mirror cold) sub
+  T-->>D: append 413..420, turn 44
+  D-->>P: append 413..420, patch turn 41→44
+  Note over P,D: phone suspends 40 s
+  P->>D: reopen, sub {log: 420, turn: (b7, 44)}
+  D-->>P: append 421..433, patch turn 44→47
 ```
 
-**Sending rules (mosh ideas):** frame clock `clamp(SRTT/2, 20 ms, 250 ms)` from the session's own ping/pong; Diff
+**Sending rules (mosh ideas):** the Frame clock `clamp(SRTT/2, 20 ms, 250 ms)` from the session's own ping/pong; Diff
 from the _acked_ Version, so a backlog collapses into one Diff; when `bufferedBytes` > 16 KiB (G) send only the newest
-Partial and registers, and logs wait or become a `gap`; priority inside a frame: Send receipts and approvals →
-Turn → Partial → Records → agenda. **No compression** (masked transcript text; §14's BREACH rule, D).
+Partial and Registers, and Records wait or become a `gap`; priority inside a frame: Send receipts and approvals → Turn →
+Partial → Records → agenda. **No compression** (masked text next to attacker-chosen text: §14's BREACH rule, D).
 
-**Later — live lane (optional, gated).** When the Sync stream runs on WebRTC, a second channel
-`{ordered: false, maxRetransmits: 0}` carries only small objects (`turn`, `partial`, `usage`, approvals summary). Every
-datagram is self-contained ("object X from acked a to b"), ≤ 1,100 B. A loss is repaired by the next frame. Needs a new
-frame kind (`0x05 datagram`), its own key labels and nonce prefix, a 64-entry replay window, and silent drop on a bad
-tag — because today "Every channel is reliable and ordered" (`docs/relay-protocol.md:3659`). Relay §7/§16 change +
-security review.
+**Later, only if measured (owner Q2: not yet).** When Device Sync runs on WebRTC, a second channel `{ordered: false,
+maxRetransmits: 0}` could carry only small Registers as self-contained datagrams ≤ 1,100 B. It needs a new frame kind,
+its own key labels and nonce prefix, a 64-entry replay window and a relay-protocol change, so it waits for rig row H14.
 
-### 10.5 The phone side
+### 11.6 The phone side
 
-- **One store** mirrors subscribed objects. Screens read the store; the 3 s chat poll and "re-read the tail on every
-  change" are **deleted** for screens on the Sync stream (an old tab hits the existing version-skew reload; no dual path).
-- **Local echo:** the device outbox row is the bubble on tap ([#2777](https://github.com/kirinnee/ferretry/pull/2777));
-  the same pattern covers approvals, stop and agenda answers, each keyed by request id until the synced object shows it.
-- **Streaming text:** `partial` grows as the last bubble; the Record with the same id replaces it in place.
-- **Resume:** on `visibilitychange`, `online` or a network change, reopen and `sub` with saved Versions. "As of 3:42 PM"
-  (PST) only if older than ~10 s (G). Web Push stays the only wake-up for a suspended iPhone.
-
----
-
-## 11. Security
-
-- The Sync stream is an ordinary §14 session: same handshake, pinned fingerprint, device proof, lease, AES-256-GCM
-  records, sequence rules. A relay still sees only sizes and timing (`docs/relay-protocol.md` §10).
-- **Per-object authorization** (Y3) maps each object to the guard of the route it replaces (transcript = the
-  log-page route's guard). Security review required.
-- **Partial masking** (L5): mask accumulated text through the Vault redaction, hold back `L − 1` characters. The ACP
-  runner already scrubs agent output (`packages/plugins/acp/daemon/lib/scrub.ts`).
-- **Pairing is untouched:** it never crosses WebRTC or the Sync stream ([Pairing](../pairing.md)).
-- **Pane-held pipes:** `0700` folder, owner-only FIFO and journal; the journal holds what the transcript already
-  holds, deleted on the existing sweep when the child ends.
-- **Codex socket:** its parent must be `0700` or the app-server refuses to start (M). Terms: own local use only.
-- **No secrets** pass through any of this: the env scrub (§6) and the existing secret store are unchanged.
+- **One store** mirrors subscribed objects into IndexedDB. Screens read the store. The 3 s chat poll and "re-read the
+  tail on every change" are **deleted** for screens on Device Sync (an old tab hits the existing version-skew reload; no
+  dual path).
+- **Local echo:** the device outbox row is the bubble on tap
+  ([#2777](https://github.com/kirinnee/ferretry/pull/2777)); approvals, stop and agenda answers work the same way, each
+  keyed by request id until the synced object shows it.
+- **Streaming text:** `partial` grows as the last bubble (protocol ferrets); the Record with the same id replaces it.
+- **Resume:** on `visibilitychange`, `online` or a network change, reopen and `sub` with the saved Versions. Show "As of
+  3:42 PM" (PST) only when older than ~10 s (G). Web Push stays the only wake-up for a suspended iPhone.
 
 ---
 
-## 12. Proof plan on the bad-network rig
+## 12. Records feed: how indexes learn
 
-**Rig additions** (`packages/app/tests/realworld/bad-network/`, `scripts/test/shaper/`): test-only fake harnesses
-(`fake-claude` stream-json, a fake Codex app-server on a unix socket, a fake ACP agent; no model calls); a userspace
-UDP shaper for the live lane; a 30 s page freeze to mimic iOS suspend. Real CLIs get one manual smoke with one tiny
-prompt on a personal login.
+**Problem.** The conversation index, Usage and the Warden each re-read transcripts today to find out what changed
+([Never block](never-block.md) §4).
 
-Rows: 5 runs each, median and worst, on **clean / A (800 ms, 256 kbit/s, 3 %) / B (2 s, 64 kbit/s, 10 %)**. BEFORE
-runs on the base first. Every cell ends as (M) or "failed (reason)".
-
-| Row | What                                                                   | Target clean / A / B (G)                   | Before                    |
-| --- | ---------------------------------------------------------------------- | ------------------------------------------ | ------------------------- |
-| H1  | tap → bubble                                                           | < 50 ms everywhere                         | up to ~1 s on A/B (C)     |
-| H2  | tap → "on the machine"                                                 | < 0.1 s / < 1.5 s / < 4 s                  | POST may wait 20 s (D)    |
-| H3  | tap → proven in transcript                                             | < 1 s / < 3 s / < 6 s                      | measure                   |
-| H4  | first reply token → phone                                              | < 0.3 s / < 1.2 s / < 3 s                  | impossible today          |
-| H5  | finished Record → phone                                                | < 0.3 s / < 1.5 s / < 3 s                  | ~0.7 s / ~5 s / ~16 s (C) |
-| H6  | bytes daemon → phone, 60 s reply at 40 tok/s                           | ≤ 1.3 × text + framing                     | ~tail size per line (C)   |
-| H7  | 30 s blackout mid-reply → caught up; resent ÷ missed                   | < 1 s / < 4 s / < 10 s; ≤ 1.2              | measure                   |
-| H8  | page frozen 30 s → caught up                                           | as H7                                      | measure                   |
-| H9  | cold open → readable ferret status                                     | < 1.5 s / < 15 s / **< 40 s**              | B never (M)               |
-| H10 | sessions per cold open / per reconnect                                 | 2 / 1                                      | ≥ 3 (D)                   |
-| H11 | daemon restart mid-Turn: Records lost / Sends duplicated / child alive | 0 / 0 / yes                                | ACP child killed (D)      |
-| H12 | 200 Sends, faults injected at random points                            | 0 duplicates; 0 lost (doubt = unconfirmed) | measure                   |
-| H13 | CPU: daemon ms/s per streaming ferret; phone main thread               | < 10 ms/s; < 30 ms/s                       | measure                   |
-| H14 | live lane on vs off, H4/H5 p95 on B                                    | ≥ 30 % cut, or the lane is not built       | —                         |
-
----
-
-## 13. PR plan
-
-Sizes are lines including tests (**G**). One PR = one folder, except where marked (listed under
-`## Outside files`). Kernel changes need the lead's yes ([spine](../rebuild/spine.md)).
-
-| #   | PR                                                                                                                                                                                                                                                                       | Home                                   | Size (G) | Proves                                                                  | Needs           | Security review |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------- | -------- | ----------------------------------------------------------------------- | --------------- | --------------- |
-| S   | Spikes, no product code: S1 pane-held pipes (Linux + macOS, Claude and dsh, daemon killed mid-Turn); S2 Codex own app-server + `--remote` TUI + approvals + reconnect; S3 Claude `uuid` echo, MCP permission tool wait, Hand-off timing; S5 unreliable channel to Chrome | sandbox                                | —        | the G's here                                                            | —               | no              |
-| 1   | `test(app): harness-link rows H1–H13, BEFORE`                                                                                                                                                                                                                            | rig                                    | 900      | BEFORE numbers                                                          | —               | no              |
-| 2   | forward transcript read with whole-record `end` — **in flight as [#2778](https://github.com/kirinnee/ferretry/pull/2778)**                                                                                                                                               | `plugins/conversation`                 | 600      | as planned there                                                        | —               | **yes**         |
-| 3   | `feat(kernel): sync stream session` + `docs/relay-protocol.md` §14 text                                                                                                                                                                                                  | `core/kernel` (spine: lead's yes)      | 1,500    | resume after drop; skip-stale; per-object guard                         | —               | **yes**         |
-| 4   | `feat(conversation): Records + Partial as sync objects`                                                                                                                                                                                                                  | `plugins/conversation`                 | 900      | masking with hold-back; no duplicate rows; `gap`                        | 2, 3            | **yes**         |
-| 5   | `feat(app): sync store, resume by Version, local echo for approvals and stop`                                                                                                                                                                                            | `packages/app`                         | 1,200    | H4, H5, H7, H8                                                          | 3, 4            | light           |
-| 6   | `feat(ferrets): Link manager, LinkState, health, fy link status`                                                                                                                                                                                                         | `core/ferrets` (+ cli slice)           | 1,500    | reducer from recorded fixtures; health transitions                      | —               | light           |
-| 7   | `feat(mailbox): Attempt ledger, invariants S-1…S-8`                                                                                                                                                                                                                      | `core/mailbox`                         | 900      | H12; each invariant red → green                                         | 6               | **yes**         |
-| 8   | `feat(codex): app-server client; TUI shares the thread`                                                                                                                                                                                                                  | `plugins/codex`                        | 1,400    | H4 for Codex; approvals both ways; rate limits; schema mismatch → typed | 6, 7, S2        | **yes**         |
-| 9   | `feat(terminals): pane-held pipes`                                                                                                                                                                                                                                       | `plugins/terminals`                    | 700      | reattach after kill; no EOF; offsets                                    | S1              | **yes**         |
-| 10  | `feat(acp): agents on pane-held pipes (fixes R1); delete boot reap`                                                                                                                                                                                                      | `plugins/acp`                          | 600      | H11 for ACP                                                             | 9               | light           |
-| 11  | `feat(claude-code): stream mode + Hand-off`                                                                                                                                                                                                                              | `plugins/claude-code`                  | 1,600    | H4 for Claude; single writer; env scrub                                 | 6, 7, 9, S3, O1 | **yes**         |
-| 12  | `feat(ferrets): Link policy (protocol / typed-only)`                                                                                                                                                                                                                     | `core/ferrets` + login presets         | 300      | Kimi never on protocol                                                  | 6               | no              |
-| 13  | `feat(ferrets,agenda): fleet rows, status, agenda summary as sync objects`                                                                                                                                                                                               | ferrets + agenda                       | 900      | H9, H10                                                                 | 3, 5            | light           |
-| 14  | `test(app): UDP shaper + live-lane rows (H14)`                                                                                                                                                                                                                           | rig                                    | 600      | lane benefit measured                                                   | 1               | no              |
-| 15  | `feat(connections): live lane (frame kind 0x05)` + relay §7/§16 text                                                                                                                                                                                                     | `plugins/connections` + kernel session | 1,300    | H14 target met                                                          | 3, 14, O3       | **yes**         |
-| 16  | `test(app): harness-link AFTER numbers`                                                                                                                                                                                                                                  | rig                                    | 100      | AFTER table                                                             | all             | no              |
-
-Total ≈ **15,000 lines over 16 PRs** (G): 8 full security reviews, 4 light.
-
-**Order — biggest win first:**
+**Design.** After each batch is in the Tail log, the ferret-tail publishes one **`records-appended`** event over the
+Process bus, and the daemon passes it to the kernel event bus (coalesced per subscriber). It carries ids and small
+digests, never the text:
 
 ```text
-Wave 1 (parallel):  S1 S2 S3 · 1 (BEFORE) · 2 (#2778) · 3 · 6
-Wave 2:             4 → 5  (phone streaming, record level, every harness)  ·  7 → 8 (Codex protocol)
-Wave 3:             9 → 10 (R1 fixed)  ·  12  ·  13
-Wave 4:             11 (Claude stream mode, after O1)
-Wave 5 (gated):     14 → 15 (live lane, only if O3 = yes and H14 passes)  ·  16
+records-appended { ferret, tailId, fromSeq, toSeq, segment, fromOffset, toOffset,
+                   kinds, title?, lastAt, turnsEnded, usage? }
 ```
 
-- **Phone:** PRs 2–5. Works for every harness as it is today. Line → phone ~5 s → ~1 s on A, ~16 s → ~2 s on B (C).
-- **Harness side:** PR 8 (Codex): token streaming, exact Turns, approvals from the phone, exact rate limits; TUI stays.
-- **Reliability:** PRs 9–10 (R1).
+```mermaid
+flowchart TB
+  FT["Ferret-tail"] -- "records-appended" --> D["Daemon<br/>event bus"]
+  D --> CI["Conversation index<br/>(Work host)"]
+  D --> US["Usage fold<br/>(Work host)"]
+  D --> WD["Warden<br/>(main)"]
+  CI -. "text for search:<br/>pread the segment" .-> L[("Tail log")]
+```
+
+- Titles, latest time, turn counts and spend come **in the event**: most consumers read nothing.
+- Search needs the text: the conversation index reads `[fromOffset, toOffset)` of the named segment, read-only, on the
+  Work host. It never parses a harness transcript for a ferret Ferretry runs.
+- Usage counts each Turn's `usage` from its end Record, so the whole file is always counted
+  ([Never block](never-block.md) §4.2, slip A9, is fixed by construction).
+- Conversations Ferretry never ran (the **resting set**) are still found by Never block's paced backstop sweep.
 
 ---
 
-## 14. Risks
+## 13. Hand-off ("open in terminal")
 
-| #   | Risk                                                                                           | Mitigation                                                                                                   |
-| --- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| K1  | Codex unix/WS transport is "experimental and unsupported"; Codex ships often (D)               | Version-pinned generated schema; zod at the boundary; mismatch → typed + `degraded`                          |
-| K2  | Claude's control protocol is documented through the SDK only; transcript format "internal" (D) | Feature-detect from `system/init`; keep the transcript parser's format tests; documented MCP permission tool |
-| K3  | Two writers on one Claude session lose messages (D)                                            | L3: Hand-off proves the old process exited; one lock per ferret                                              |
-| K4  | FIFO behaviour on macOS; a partial line if the daemon dies mid-write                           | Spike S1; ≤ 60 KiB per write; keeper fallback (O6)                                                           |
-| K5  | Partial text could leak a prefix of a secret                                                   | L5 hold-back; security review on PR 4                                                                        |
-| K6  | iOS suspends every carrier                                                                     | Resume by Version + Web Push                                                                                 |
-| K7  | WebRTC peer-to-peer fails on many mobile networks                                              | Live lane optional; the reliable stream on the relay always works                                            |
-| K8  | PR 3 is a spine change                                                                         | Ask the lead before building                                                                                 |
-| K9  | Terms: Codex own local use; Kimi interactive only                                              | Link policy; never a hosted mode                                                                             |
-| K10 | Out journal growth                                                                             | Size cap → resume into a new file at idle; delete on the existing sweep                                      |
+- **Codex:** no Hand-off. The TUI and the client share the thread (M). Approvals go to every client; the first answer
+  wins and `serverRequest/resolved` tells the other (D). The unix/WS transport is "experimental and unsupported" (D):
+  the schema is pinned per Codex version (T6).
+- **Claude typed (default):** nothing to hand off. The pane is the real Claude.
+- **Claude stream option:** (1) wait for the Turn to end or ask to interrupt; (2) stop the stream child and prove it
+  exited; (3) `claude --resume <id>` in the pane; sends go `mcp-channel → typed`. "Back to stream" reverses it. Claude
+  cannot share one live session between its screen and a protocol client: "If you resume the same session in two
+  terminals … messages from one of them can be missing" (D). One lock per ferret makes it one writer at a time.
+- **ACP agents (Antigravity, Copilot, Kiro, OpenCode):** hand-off to the agent's own TUI where it has a resume flag
+  (per agent, G; Antigravity spike S6); else the pane shows a **live view**, a slim viewer that draws the Unified
+  Conversation, started only while someone is attached.
 
----
-
-## 15. Owner decisions (each with a recommendation)
-
-| #      | Decision                                                                                                                                                                                    | Recommendation                                                                                                                          |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| **O1** | Claude's default: **stream mode** (protocol, token streaming, exact Turns; pane shows a live view; "open in terminal" hands off) or **TUI mode** (real screen; record-level streaming only) | **Stream mode by default**, one tap to hand off either way; TUI mode as a per-ferret switch. It is what makes phone streaming reliable. |
-| **O2** | Claude permission prompts in stream mode: documented `--permission-prompt-tool mcp__ferretry__…` or the undocumented `stdio` control                                                        | **Documented MCP tool.** Revisit only if S3 shows a timeout problem.                                                                    |
-| **O3** | Build the UDP live lane (PRs 14–15, ~1,900 lines G, a crypto change; WebRTC only, foreground only)                                                                                          | **Not yet.** Ship the Sync stream, measure H14, build PR 15 only if the B tail drops ≥ 30 %.                                            |
-| **O4** | Paid TURN ($0.05/GB after 1,000 GB free, D) so WebRTC works behind mobile CGNAT                                                                                                             | **No for now.** Count peer-to-peer success first; decide on real numbers.                                                               |
-| **O5** | WebTransport (iOS has it since 26.4)                                                                                                                                                        | **Wait** for Bun support; re-check each Bun minor.                                                                                      |
-| **O6** | Pane-held pipes vs a keeper process per ferret (~47 MB PSS each, M)                                                                                                                         | **Pane-held pipes**; keeper only if S1 fails.                                                                                           |
+```mermaid
+stateDiagram-v2
+  [*] --> protocol
+  protocol --> stopping: open in terminal
+  stopping --> tui: child exited (proven)
+  tui --> stopping2: back to protocol
+  stopping2 --> protocol: TUI exited (proven)
+```
 
 ---
 
-## 16. Rules this design keeps
+## 14. Security
+
+- **The Tail host holds no root.** Harness-written files are read by Taps on the daemon's main thread through the fence;
+  the Tail host gets bytes. Its own grant is its state folder (`state/tails/`) and the sockets and FIFOs inside it. Its
+  environment is empty except what its own children need (G; security review on PR 3).
+- **Masking happens once, at translate time** (T4), before anything enters the Unified Conversation, the Tail log, the
+  Records feed or Sync. Partial holds back `L − 1` characters. The Tail host never receives secret values: it receives
+  the redaction **fingerprint set** ([Component map](component-map.md) §7).
+- **Device Sync** is an ordinary §14 session: same handshake, pinned fingerprint, device proof, lease, AES-256-GCM records
+  and sequence rules. A relay sees only sizes and timing (`docs/relay-protocol.md` §10). **Per-object authorization**
+  maps each object to the guard of the route it replaces, checked at `sub`, on lease renewal and on a grant change; a
+  lost grant answers `gone`.
+- **The Process bus** is a unix socket in a `0700` folder, peer uid checked on accept (G), framed and length-capped.
+- **Pane-held pipes and the Tail log:** `0700` folders, owner-only files. They hold what the transcript already holds,
+  masked.
+- **Codex socket:** its parent folder must be `0700` or the app-server refuses to start (M). Terms: own local use only.
+- **Sign-ins never pass through Ferretry:** Codex, Claude and `agy` sign in through their own flows and keep their own
+  tokens ([harness login](harness-login.md)). The `ANTHROPIC_API_KEY` scrub (§5.4) is mandatory for the Claude option.
+- **Pairing is untouched:** it never crosses WebRTC or Device Sync ([Pairing](../pairing.md)).
+
+---
+
+## 15. Proof plan and PR plan
+
+### 15.1 Rig rows
+
+Rig: `packages/app/tests/realworld/bad-network/` and `scripts/test/shaper/`, with test-only fake harnesses (a fake Claude
+transcript writer, a fake Codex app-server on a unix socket, a fake ACP agent; no model calls), and a 30 s page freeze to
+mimic iOS suspend. Real CLIs get one manual smoke with one tiny prompt on a personal login. Five runs each, median and
+worst, on **clean / A (800 ms, 256 kbit/s, 3 %) / B (2 s, 64 kbit/s, 10 %)**. BEFORE runs on the base first. Every cell
+ends as (M) or "failed (reason)".
+
+| Row | What                                                                   | Target clean / A / B (G)                            | Before                    |
+| --- | ---------------------------------------------------------------------- | --------------------------------------------------- | ------------------------- |
+| H1  | tap → bubble                                                           | < 50 ms everywhere                                  | up to ~1 s on A/B (C)     |
+| H2  | tap → "on the machine"                                                 | < 0.1 s / < 1.5 s / < 4 s                           | POST may wait 20 s (D)    |
+| H3  | tap → proven in transcript                                             | < 1 s / < 3 s / < 6 s                               | measure                   |
+| H4  | first reply token → phone (protocol ferrets)                           | < 0.3 s / < 1.2 s / < 3 s                           | impossible today          |
+| H5  | finished Record → phone (every ferret, typed included)                 | < 1.3 s / < 2.5 s / < 4 s (the 1 s Tap included)    | ~0.7 s / ~5 s / ~16 s (C) |
+| H6  | bytes daemon → phone, 60 s reply at 40 tok/s                           | ≤ 1.3 × text + framing                              | ~tail size per line (C)   |
+| H7  | 30 s blackout mid-reply → caught up; resent ÷ missed                   | < 1 s / < 4 s / < 10 s; ≤ 1.2                       | measure                   |
+| H8  | page frozen 30 s → caught up                                           | as H7                                               | measure                   |
+| H9  | cold open → readable ferret status                                     | < 1.5 s / < 15 s / **< 40 s**                       | B never (M)               |
+| H10 | sessions per cold open / per reconnect                                 | 2 / 1                                               | ≥ 3 (D)                   |
+| H11 | daemon restart mid-Turn: Records lost / Sends duplicated / child alive | 0 / 0 / yes                                         | ACP child killed (D)      |
+| H12 | 200 Sends, faults injected at random points                            | 0 duplicates; 0 lost (doubt = unconfirmed)          | measure                   |
+| H13 | CPU: daemon main ms/s per streaming ferret; Tail host ms/s; phone      | < 2 ms/s main; < 10 ms/s Tail host; < 30 ms/s phone | measure                   |
+| H14 | live lane on vs off, H4/H5 p95 on B (only if Q2 changes)               | ≥ 30 % cut, or the lane is not built                | —                         |
+| H15 | Tail host killed with 40 ferrets: time to every ferret-tail serving    | < 1 s (G)                                           | —                         |
+| H16 | Tail log: read of 50 Records at seq 1 of a 256 MiB log                 | one `pread`, < 1 ms; bytes read ≤ 256 KiB           | —                         |
+
+### 15.2 PRs
+
+Sizes are lines including tests (**G**). One PR = one folder unless marked (listed under `## Outside files`). Kernel
+changes need the lead's yes ([spine](../rebuild/spine.md)).
+
+| #   | PR                                                                                                                                                                                                                                                                           | Home                              | Size (G)                             | Proves                                                      | Needs         | Security review |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------------------------------------ | ----------------------------------------------------------- | ------------- | --------------- | --- | ----- |
+| S   | Spikes, no product code: S1 pane-held pipes (Linux + macOS); S2 Codex own app-server + `--remote` TUI + approvals + reconnect; S4 Tail host cost (PSS), Process bus round trip, rebuild time at 40 ferrets; S6 `agy acp` 1.5.24 with a personal sign-in (no-TTY bug, resume) | sandbox                           | —                                    | the G's here                                                | —             | no              |
+| 1   | `test(app): ferret-tail rows H1–H16, BEFORE`                                                                                                                                                                                                                                 | rig                               | 1,000                                | BEFORE numbers                                              | —             | no              |
+| 2   | forward transcript read with whole-record `end`, **in flight as [#2778](https://github.com/kirinnee/ferretry/pull/2778)**                                                                                                                                                    | `plugins/conversation`            | 600                                  | as planned there                                            | —             | **yes**         |
+| 3   | `feat(kernel): hosted processes (fyd tails, fyd work), the Process bus, slice launch`                                                                                                                                                                                        | `core/kernel` (spine: lead's yes) | 1,500                                | [Component map](component-map.md) §10 P-1                   | S4            | **yes**         |
+| 4   | `feat(ferrets): ferret-tail core: Unified Conversation, Translator port, Tail log, Tail Sync, Tail supervisor, Taps`                                                                                                                                                         | `core/ferrets`                    | 2,200                                | H15, H16; crash safety; T2 dedupe                           | 3             | **yes**         |
+| 5   | `feat(claude-code): Translator (transcript + pane); typed and MCP channel unchanged`                                                                                                                                                                                         | `plugins/claude-code`             | 900                                  | fixtures per Claude version; Turn parity with today's watch | 4             | light           |
+| 6   | `feat(codex): rollout Translator`                                                                                                                                                                                                                                            | `plugins/codex`                   | 600                                  | fixtures                                                    | 4             | light           |
+| 7   | `feat(kernel): Device Sync stream` + `docs/relay-protocol.md` §14 text                                                                                                                                                                                                       | `core/kernel` (spine: lead's yes) | 1,500                                | resume after drop; skip-stale; per-object guard             | 4             | **yes**         |
+| 8   | `feat(app): sync store, resume by Version, local echo for approvals and stop`                                                                                                                                                                                                | `packages/app`                    | 1,200                                | H5, H7, H8                                                  | 7             | light           |
+| 9   | `feat(conversation): chat views read the Unified Conversation; tail re-reads deleted`                                                                                                                                                                                        | `plugins/conversation`            | 900                                  | no duplicate rows; `gap`                                    | 4, 7          | **yes**         |
+| 10  | `feat(mailbox): Attempt ledger, S-1…S-8 over the Send port`                                                                                                                                                                                                                  | `core/mailbox`                    | 900                                  | H12; each invariant red → green                             | 4             | **yes**         |
+| 11  | `feat(terminals): pane-held pipes`                                                                                                                                                                                                                                           | `plugins/terminals`               | 700                                  | reattach after kill; no EOF; offsets                        | S1            | **yes**         |
+| 12  | `feat(codex): app-server Channel and events; the TUI shares the thread`                                                                                                                                                                                                      | `plugins/codex`                   | 1,400                                | H4 for Codex; approvals both ways; schema mismatch → typed  | 6, 10, 11, S2 | **yes**         |
+| 13  | `feat(acp): agents on pane-held pipes (fixes R1); boot reap deleted`                                                                                                                                                                                                         | `plugins/acp`                     | 600                                  | H11 for ACP                                                 | 11            | light           |
+| 14  | `feat(antigravity): agy acp Channel and Translator`                                                                                                                                                                                                                          | `plugins/antigravity`             | 700                                  | H4 for Antigravity; first Records ever for it               | 13, S6        | light           |
+| 15  | `feat(copilot                                                                                                                                                                                                                                                                | kiro                              | opencode): ACP Channels` (three PRs) | each plugin                                                 | 400 each      | H4 each         | 13  | light |
+| 16  | `feat(ferrets): Channel policy per runtime; fy tail status`                                                                                                                                                                                                                  | `core/ferrets` + cli slice        | 400                                  | Claude and Kimi never on a protocol unless confirmed        | 4             | no              |
+| 17  | `feat(ferrets,agenda): fleet rows, status, agenda summary as sync objects`                                                                                                                                                                                                   | ferrets + agenda                  | 900                                  | H9, H10                                                     | 7, 8          | light           |
+| 18  | `feat(claude-code): stream option, hand-off, env scrub` — **only if the owner turns the option on (N2)**                                                                                                                                                                     | `plugins/claude-code`             | 1,600                                | H4 for Claude; one writer; `ANTHROPIC_API_KEY` scrub        | 10, 11, S3    | **yes**         |
+| 19  | `test(app): ferret-tail AFTER numbers`                                                                                                                                                                                                                                       | rig                               | 100                                  | AFTER table                                                 | all           | no              |
+
+Total ≈ **19,000 lines over 21 PRs** (G), without the gated live lane. The UDP shaper and live lane (revision 1's PRs 14
+and 15, ~1,900 lines) are **not planned** (owner Q2).
+
+```text
+Wave 1 (parallel):  S1 S2 S4 S6 · 1 (BEFORE) · 2 (#2778) · 3
+Wave 2:             4 → 5, 6 (every ferret has a ferret-tail; typed unchanged)
+Wave 3:             7 → 8, 9 (phone sync for every harness) · 10
+Wave 4:             11 → 12 (Codex) · 13 → 14 (Antigravity), 15 · 16 · 17
+Wave 5 (gated):     18 (Claude option, only on the owner's yes) · 19
+```
+
+- **Phone:** PRs 7–9 work for every harness, typed included. Line → phone ~5 s → ~2 s on A, ~16 s → ~4 s on B (C).
+- **Harness side:** PR 12 (Codex) and 14 (Antigravity): token streaming, exact Turns, approvals from the phone.
+- **Reliability:** PRs 11 and 13 (R1).
+
+---
+
+## 16. Decisions
+
+### 16.1 Made by the owner (2026-12-05)
+
+| #   | Decision                                                                                                                                                                                                                                                                               | Where        |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| Q1  | Revision 1 asked "stream mode by default?" and the owner first said yes; his later, more specific comments win: **Claude and Kimi typed in tmux by default; GLM typed too; stream-json and other protocols stay as per-runtime options.** Every other harness with a protocol uses it. | §5           |
+| Q2  | **UDP live lane: not yet. Measure first.** Ship Device Sync; build the lane only if rig row H14 shows the slowest-link delays drop by ≥ 30 %.                                                                                                                                          | §11.2, §11.5 |
+
+### 16.2 Still open (each with a recommendation)
+
+| #    | Decision                                                                                                                                | Recommendation                                                                                                                                                       |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Q3-A | Claude permission prompts (stream option only): the documented `--permission-prompt-tool` MCP tool, or the undocumented `stdio` control | **The documented tool.** It now matters only if the Claude option is turned on (N2).                                                                                 |
+| Q3-B | Paid TURN ($0.05/GB after 1,000 GB free, D) so WebRTC works behind mobile CGNAT                                                         | **No for now.** Count peer-to-peer success first.                                                                                                                    |
+| Q3-C | WebTransport (iOS has it since 26.4)                                                                                                    | **Wait** for Bun support; re-check each Bun minor.                                                                                                                   |
+| Q3-D | Pane-held pipes vs a keeper process per ferret (~47 MB PSS each, M)                                                                     | **Pane-held pipes.** The one Tail host (N1) removes the last reason for a per-ferret keeper.                                                                         |
+| Q4   | In what order do harnesses leave typing?                                                                                                | **Codex first** (app-server, PR 12), **then Antigravity** (PR 14: today it has no transcript at all), then Copilot, Kiro, OpenCode. Claude and Kimi stay typed (Q1). |
+
+### 16.3 New in this revision
+
+| #   | Decision                                                                                            | Recommendation                                                                                                                                                                                                                                                                                                  |
+| --- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| N1  | Where ferret-tails run: one **Tail host** process; threads in the daemon; or one process per ferret | **One Tail host process** in `ferretry_tails.slice`. Threads cannot get their own memory cgroup (cgroup v2's memory controller is per process, not per thread, D), so a leaking tail would grow the daemon. One process per ferret costs ~47 MB PSS each (M). One host costs ~47 MB once (C) and can be capped. |
+| N2  | Turning on the Claude stream option for a runtime                                                   | **Off; held for the owner per runtime.** Build PR 18 only when the owner wants token streaming for Claude badly enough to accept the hand-off and the `-p` traps.                                                                                                                                               |
+| N3  | Tail log retention per ferret                                                                       | **256 MiB**, oldest sealed segments first; the harness's own transcript stays readable for older history.                                                                                                                                                                                                       |
+
+---
+
+## 17. Risks
+
+| #   | Risk                                                                                  | Mitigation                                                                                                                                                 |
+| --- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| K1  | Codex unix/WS transport is "experimental and unsupported"; Codex ships often (D)      | Version-pinned schema; zod at the boundary; mismatch → `degraded` → `codex-queue` → typed                                                                  |
+| K2  | Claude's transcript format is "internal" (D)                                          | The Claude Translator's fixtures per Claude version; T6; parity tests against today's turn watch                                                           |
+| K3  | `agy` is young (ACP since 1.5.0, a no-TTY headless bug open, S)                       | Spike S6; typed fallback; Channel policy can force typed                                                                                                   |
+| K4  | FIFO behaviour on macOS; a partial line if a writer dies mid-write                    | Spike S1; ≤ 60 KiB per write; the reader keeps only whole lines                                                                                            |
+| K5  | Partial text could leak a prefix of a secret                                          | T4 hold-back; security review on PR 4                                                                                                                      |
+| K6  | One Tail host is one crash domain for every ferret-tail                               | Nothing a ferret needs lives in it (§10); restart rebuilds in < 1 s (H15, G); per-tail queues and windows are bounded so one ferret cannot starve the rest |
+| K7  | Two copies of the conversation (the harness transcript and the Tail log) can disagree | The Translator is the only writer of the log; T2 keys by the harness's own ids; the transcript stays the Proof                                             |
+| K8  | iOS suspends every carrier                                                            | Resume by Version + Web Push                                                                                                                               |
+| K9  | PRs 3 and 7 are spine changes                                                         | Ask the lead before building                                                                                                                               |
+| K10 | Terms: Codex own local use; Antigravity no token reuse; Kimi Code interactive only    | Channel policy; never a hosted mode; sign-ins stay inside each harness                                                                                     |
+
+---
+
+## 18. Rules this design keeps
 
 - **Docs only now; 5.0 only.** Nothing ships to v4.
-- **No harness hooks.** Ferretry reads the harness's own output and transcript, and talks only through its documented
-  flags and protocols.
-- **One feature, one folder.** Each PR above is one plugin folder; shared files are named under `## Outside files`.
+- **No harness hooks.** Ferretry reads the harness's own output and talks only through its documented flags and protocols.
+- **One feature, one folder.** Each PR is one plugin or core folder; shared files are named under `## Outside files`.
 - **No back-compat deadweight.** Replaced paths are deleted in the PR that replaces them: the chat's poll and tail
-  re-reads (PR 5), ACP's boot reap (PR 10), the `codex queue` path without `--remote` (PR 8).
-- **Fact ownership** (§3) and **parse at the boundary**: every protocol message is zod-parsed in the harness plugin.
+  re-reads (PR 9), ACP's boot reap (PR 13), the main-thread turn-watch fold (PR 5), the unmounted session worker code
+  once the Tail host owns the fold (PR 5).
+- **Fact ownership:** the ferret-tail owns the Unified Conversation; the harness owns its transcript; Mailbox owns Sends;
+  Terminals owns tmux; Gate owns grants. **Parse at the boundary:** every protocol message is zod-parsed in its plugin.
 
-## 17. Sources
+Every owner comment and where it is answered: [Component map](component-map.md) §9.
 
-- Repo: `docs/relay-protocol.md` §3, §7, §8, §10, §14–16; `docs/claude-channel.md`; `docs/message-delivery.md`;
-  `docs/performance.md`; `docs/rebuild/spine.md`; files cited in §1.
-- Measured matrix (2026-12-04, sub-ferrets dia and sherwin) and the source design (sub-ferret byran): working notes
-  outside the repo; their numbers are carried here with their labels.
-- Claude: https://code.claude.com/docs/en/headless · https://code.claude.com/docs/en/cli-reference ·
-  https://code.claude.com/docs/en/sessions · https://code.claude.com/docs/en/legal-and-compliance
-- Codex: https://developers.openai.com/codex/app-server · https://learn.chatgpt.com/docs/app-server · https://github.com/openai/codex
+## 19. Sources
+
+- Repo: `docs/relay-protocol.md` §3, §7, §10, §14–16; `docs/claude-channel.md`; `docs/message-delivery.md`;
+  `docs/rebuild/spine.md`; the files cited in §3.
+- Measured matrix (2026-12-04) and desk research on billing and terms (sub-ferrets dia and sherwin), Antigravity
+  research (2026-12-05): working notes outside the repo; their numbers and quotes are carried here with their labels.
+- Claude: https://code.claude.com/docs/en/headless · https://code.claude.com/docs/en/authentication ·
+  https://code.claude.com/docs/en/sessions · https://code.claude.com/docs/en/legal-and-compliance ·
+  https://www.anthropic.com/legal/consumer-terms ·
+  https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans ·
+  https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan
+- Codex: https://developers.openai.com/codex/app-server · https://learn.chatgpt.com/docs/app-server ·
+  https://github.com/openai/codex
 - ACP: https://agentclientprotocol.com · https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server ·
-  https://kiro.dev/docs/cli/acp/ · https://opencode.ai/docs/acp/ · https://geminicli.com/docs/cli/acp-mode/
+  https://kiro.dev/docs/cli/acp/ · https://opencode.ai/docs/acp/
+- Antigravity and Gemini: https://github.com/google-gemini/gemini-cli/discussions/27274 ·
+  https://geminicli.com/docs/get-started/authentication/ ·
+  https://developers.googleblog.com/en/an-important-update-transitioning-gemini-cli-to-antigravity-cli/ ·
+  https://antigravity.google/docs/install.md · https://antigravity.google/docs/cli/acp.md ·
+  https://antigravity.google/docs/cli/headless.md · https://antigravity.google/terms ·
+  https://www.havoptic.com/releases/antigravity-cli/2026/11 (S) ·
+  https://discuss.ai.google.dev/t/tos-clarification-is-t3-code-official-antigravity-acp-agent-permitted-under-the-antigravity-terms-of-service/192027 (S)
 - Kimi: https://www.kimi.com/code/docs/en/kimi-code/community-guidelines.html
-- Gemini: https://github.com/google-gemini/gemini-cli/discussions/27274 · https://geminicli.com/docs/get-started/authentication/
 - mosh: https://www.usenix.org/system/files/conference/atc12/atc12-final32.pdf ·
   https://github.com/mobile-shell/mosh/blob/master/src/network/transportsender.h
 - Transport: https://caniuse.com/webtransport · https://webkit.org/blog/17862/webkit-features-for-safari-26-4/ ·
   https://bun.com/blog/bun-v1.3.14 · https://developers.cloudflare.com/speed/optimization/protocol/http3/ ·
-  https://developers.cloudflare.com/realtime/turn/faq/ · https://bugs.webkit.org/show_bug.cgi?id=308073 ·
-  https://www.rfc-editor.org/rfc/rfc6298.html
-- Libraries (adopt vs build): `node-datachannel` (kept), `rfc6902` (drop-in if registers deepen), Automerge/Yjs/Loro
-  (not needed: one writer), `@anthropic-ai/claude-agent-sdk` (not used: proprietary licence; we spawn the owner's
-  own `claude`), `@agentclientprotocol/sdk` (keep our codec; use its v1 schema as a test fixture).
+  https://developers.cloudflare.com/realtime/turn/faq/ · https://bugs.webkit.org/show_bug.cgi?id=308073
+- cgroup v2 (threaded vs domain controllers): https://docs.kernel.org/admin-guide/cgroup-v2.html
+- Libraries (adopt vs build): `node-datachannel` (kept), `rfc6902` (drop-in if Registers deepen), Automerge/Yjs/Loro
+  (not needed: one writer), `@anthropic-ai/claude-agent-sdk` (not used: we run the owner's own `claude`),
+  `@agentclientprotocol/sdk` (keep our codec; use its v1 schema as a test fixture).
