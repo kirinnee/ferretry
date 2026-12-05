@@ -513,6 +513,21 @@ describe('applyPrUpdate', () => {
     should(apply(stale, {}).task).be.null();
   });
 
+  it('should not rewrite a merged or closed PR just to refresh its label, but still record a release it learns', () => {
+    const old = new Date(Date.parse(NOW) - 2 * PR_POLL_LABEL_REFRESH_MS).toISOString();
+    const mergedLink = { state: 'merged' as const, mergedAt: MERGED_AT, mergeSha: SHA, checks: 'passing' as const };
+    const awaiting = withPr({ ...mergedLink, polledAt: old }, { laneId: 'shipped' });
+    should(apply(awaiting, { observed: [merged()] }).task).be.null();
+    const closed = withPr({ state: 'closed', polledAt: old }, { laneId: 'review' });
+    should(apply(closed, { observed: [observed({ state: 'closed', checks: 'none' })] }).task).be.null();
+    const released = apply(awaiting, {
+      observed: [merged()],
+      releases: [{ url: URL, releasedIn: RELEASE }],
+    }).task;
+    should(released?.links.prs[0]?.releasedIn).deepEqual(RELEASE);
+    should(released?.links.prs[0]?.polledAt).equal(NOW);
+  });
+
   it('should link a PR a rule found, say why, and skip one already linked in any spelling', () => {
     const bare = boardTask({ laneId: 'implement', workflow: 'quick' });
     const { task } = apply(bare, {
