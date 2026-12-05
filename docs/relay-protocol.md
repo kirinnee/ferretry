@@ -2249,6 +2249,16 @@ truncated body, because a client that rendered half a session list would show a 
 exist. The daemon reassembles at most four request bodies per session at once. There is no
 `oversize` record any more.
 
+**A daemon sizes each part of an answer to its own link.** A browser hears a WebSocket message only
+when the whole record has arrived, and closes a socket that has heard nothing for a few seconds, so a
+64 KiB record on a 64 kbps, lossy path can never be heard and the read is asked again for ever. The
+daemon therefore cuts an answer's parts one at a time, when each is about to leave: 4 KiB until the
+session has a measurement, then as many bytes as the session's own delivery rate — the bytes of the
+oldest frames a credit returned, over the time since they left — crosses in about a second, never over
+the record ceiling. Nothing about this is on the wire: every client already reassembles parts of any
+size, and the credit window is still counted in frames. The parts always join into the answer as it
+was first spelled; a part whose bytes the answer would no longer produce ends the session (§7.3).
+
 **A client's own queue never ends its session.** Everything waiting to leave a client is that
 client's own: a surface that fires its reads in one tick queues them all before the first is even
 sealed, so a queue deeper than one credit window says nothing about the daemon — the window has not

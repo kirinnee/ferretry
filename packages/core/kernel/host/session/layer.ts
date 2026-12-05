@@ -49,9 +49,11 @@ import {
   type SocketUpgradeDecision,
 } from '../../contract/socket.ts';
 import { milliseconds } from '@ferretry/std';
+import { DeliveryMeter } from './delivery-meter.ts';
 import {
   answerClientHandshake,
-  answerRecords,
+  type AnswerCursor,
+  answerCursor,
   type ChannelState,
   type ClientAuthRecord,
   type ClientDataRecord,
@@ -305,12 +307,15 @@ interface IncomingBody {
 /**
  * One record waiting for credit. `payload` marks a stream's payload, the one kind a close may discard; `part`
  * a later part of an answer, not counted on its own; `permit` the final check asked inside `next()`.
+ * `lazy` is an answer's records not cut yet: its `plaintext` is empty, and the record is cut, at the size this
+ * session's link has proved, when it reaches the head of the queue with credit to go (`#cut`).
  */
 interface PendingRecord {
   readonly plaintext: Uint8Array;
   readonly payload: boolean;
   readonly part?: true;
   readonly permit?: () => boolean;
+  readonly lazy?: AnswerCursor;
 }
 
 const wholeRecords = (waiting: readonly PendingRecord[]): number =>
@@ -362,6 +367,8 @@ class SealedSession implements CarrierLink {
   readonly #incoming = new Map<number, IncomingBody>();
   #send: SendWindow = newSendWindow();
   #receive: ReceiveWindow = newReceiveWindow();
+  /** How fast this peer has taken bytes; it sizes each part of an answer (see {@link DeliveryMeter}). */
+  readonly #meter = new DeliveryMeter();
   readonly #answered = new Set<number>();
   #running = 0;
   readonly #carried = new CarriedRequests();
@@ -491,6 +498,7 @@ class SealedSession implements CarrierLink {
     this.#channel =
       this.#channel === undefined ? undefined : { ...this.#channel, sendSequence: sealed.state.sendSequence };
     this.#send = recordSent(this.#send);
+    this.#meter.sent(this.deps.clock.nowMs(), sealed.frame.bytes.byteLength);
     this.#flush();
     return sealed.frame;
   }
@@ -559,6 +567,7 @@ class SealedSession implements CarrierLink {
       return;
     }
     this.#send = granted;
+    this.#meter.credited(this.deps.clock.nowMs(), frames);
     this.#flush();
   }
 
@@ -1039,21 +1048,39 @@ class SealedSession implements CarrierLink {
 
   /** One answer, as one record or as its ordered parts, each with its permit (R526, R534). */
   #answer(id: number, response: ApiResponse): void {
-    let records: ReturnType<typeof answerRecords>;
+    let cursor: AnswerCursor;
     try {
-      records = answerRecords(id, response);
+      cursor = answerCursor(id, response);
     } catch {
       // The final check threw while spelling the answer: it withholds (§7.3).
       this.#endSession(SESSION_CLOSE_CODES.protocolError, 'what it was about to send changed before it left');
       return;
     }
-    const pending = records.map((record): PendingRecord => ({ ...record, payload: false }));
-    if (pending.length === 1 && pending[0] !== undefined) {
-      this.#sendEncodedRecord(pending[0]);
+    const lazy: PendingRecord = { plaintext: new Uint8Array(0), payload: false, lazy: cursor };
+    // An answer that fits one record is checked like any other whole record, whatever size it is then cut to.
+    if (cursor.fitsOneRecord) {
+      this.#sendEncodedRecord(lazy);
       return;
     }
-    for (const record of pending) this.#waiting.push(record);
+    this.#waiting.push(lazy);
     this.#flush();
+  }
+
+  /**
+   * The record at the head of the queue, cut now when it is an answer's not yet cut: at the part size this
+   * session has proved (`DeliveryMeter`), followed by whatever is left of the answer, still uncut and in place.
+   * Cutting only when credit lets the record go keeps the size current: it never reflects a link older than the
+   * credit that freed it.
+   */
+  #cut(pending: PendingRecord): PendingRecord {
+    const cursor = pending.lazy;
+    if (cursor === undefined) return pending;
+    const cut: PendingRecord = { ...cursor.next(this.#meter.partBytes()), payload: false };
+    const rest: PendingRecord[] = cursor.done
+      ? []
+      : [{ plaintext: new Uint8Array(0), payload: false, part: true, lazy: cursor }];
+    this.#waiting.splice(this.#waiting.indexOf(pending), 1, cut, ...rest);
+    return cut;
   }
 
   // ─── one-time redemptions: pairing, joining ─────────────────────────────────────────────────
@@ -1274,7 +1301,7 @@ class SealedSession implements CarrierLink {
 
   #buffered(): number {
     let total = 0;
-    for (const record of this.#waiting) total += record.plaintext.byteLength;
+    for (const record of this.#waiting) total += record.plaintext.byteLength + (record.lazy?.remainingBytes ?? 0);
     return total;
   }
 
@@ -1470,8 +1497,9 @@ class SealedSession implements CarrierLink {
     this.connection.outbox = this.connection.outbox.then(async () => {
       if (!this.#live()) return;
       const channel = this.#channel;
-      const pending = this.#waiting[0];
+      let pending = this.#waiting[0];
       if (this.#sealed === undefined && channel !== undefined && pending !== undefined && maySend(this.#send)) {
+        pending = this.#cut(pending);
         this.#sealing = pending;
         const sealed = await sealRecord(this.deps.crypto, channel, pending.plaintext);
         this.#sealing = undefined;

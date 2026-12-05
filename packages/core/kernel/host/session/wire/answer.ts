@@ -10,7 +10,8 @@
 
 import { type ApiResponse, finalised } from '../../../contract/http.ts';
 import { isPublishedResponse } from './publication.ts';
-import { encodeDaemonRecord, responseRecords } from './records.ts';
+import { MAX_PLAINTEXT_BYTES } from './constants.ts';
+import { answerFits, cutAnswer, encodeDaemonRecord, partEnd, spellAnswer } from './records.ts';
 
 export interface AnswerRecord {
   readonly plaintext: Uint8Array;
@@ -55,36 +56,84 @@ function sameAnswer(left: ApiResponse, right: ApiResponse): boolean {
   );
 }
 
-export function answerRecords(id: number, response: ApiResponse): readonly AnswerRecord[] {
+/**
+ * One answer, cut into records one at a time. The size of each record is chosen when it is cut — by the session
+ * that is about to send it, from what its own link has delivered — so a part never has to be spelled before it is
+ * wanted. Each record's PERMIT remembers where its part began and ended, and asks whether the answer as it
+ * stands now would cut that same part to the same bytes: a changed answer ends the session exactly as before.
+ */
+export interface AnswerCursor {
+  /** The whole answer is one record of at most {@link MAX_PLAINTEXT_BYTES} (so it is also a single frame). */
+  readonly fitsOneRecord: boolean;
+  /** Every record has been cut. */
+  readonly done: boolean;
+  /** The bytes of the answer not cut yet; an estimate for a backlog gauge, never a limit. */
+  readonly remainingBytes: number;
+  /** Cut the next record to at most `limitBytes` (the first record keeps its envelope; see `partEnd`). */
+  next(limitBytes: number): AnswerRecord;
+}
+
+export function answerCursor(id: number, response: ApiResponse): AnswerCursor {
   const initial = finalised(response);
   let source = response.late === undefined || isPublishedResponse(initial) ? initial : snapshot(initial);
-  const render = (answer: ApiResponse): readonly Uint8Array[] => responseRecords(id, answer).map(encodeDaemonRecord);
-  let encoded = render(snapshot(source));
-  return encoded.map((plaintext, index) => ({
-    plaintext,
-    ...(index === 0 ? {} : { part: true as const }),
-    ...(response.late === undefined
-      ? {}
-      : {
-          permit: (): boolean => {
-            try {
-              const next = finalised(response);
-              // Only a nominal kernel publication proves immutability. Copy and compare plain sources,
-              // including a source that returns the same object after editing its headers (R515–R517).
-              if (
-                next !== source &&
-                (isPublishedResponse(source) || isPublishedResponse(next) || !sameAnswer(source, next))
-              ) {
-                source = isPublishedResponse(next) ? next : snapshot(next);
-                encoded = render(source);
-              }
-              const again = encoded[index];
-              return again !== undefined && sameBytes(again, plaintext);
-            } catch {
-              // A throw in the final check withholds (§7.3).
-              return false;
-            }
-          },
-        }),
-  }));
+  // Every record is cut from the answer as it was first spelled, so the parts of one answer always join into one
+  // answer; `now` is only what a permit compares a cut part against, and never what a later part is cut from.
+  const spelled = spellAnswer(id, snapshot(source));
+  let now = spelled;
+  let from = 0;
+  let done = false;
+  return {
+    fitsOneRecord: answerFits(spelled, MAX_PLAINTEXT_BYTES),
+    get done(): boolean {
+      return done;
+    },
+    get remainingBytes(): number {
+      return done ? 0 : spelled.kind === 'body' ? spelled.body.length - from : 0;
+    },
+    next(limitBytes: number): AnswerRecord {
+      const start = from;
+      const end = partEnd(spelled, start, limitBytes);
+      const plaintext = encodeDaemonRecord(cutAnswer(spelled, start, end));
+      from = end;
+      done = spelled.kind === 'refused' || end >= spelled.body.length;
+      return {
+        plaintext,
+        ...(start === 0 ? {} : { part: true as const }),
+        ...(response.late === undefined
+          ? {}
+          : {
+              permit: (): boolean => {
+                try {
+                  const next = finalised(response);
+                  // Only a nominal kernel publication proves immutability. Copy and compare plain sources,
+                  // including a source that returns the same object after editing its headers (R515–R517).
+                  if (
+                    next !== source &&
+                    (isPublishedResponse(source) || isPublishedResponse(next) || !sameAnswer(source, next))
+                  ) {
+                    source = isPublishedResponse(next) ? next : snapshot(next);
+                    now = spellAnswer(id, snapshot(source));
+                  }
+                  return sameBytes(encodeDaemonRecord(cutAnswer(now, start, end)), plaintext);
+                } catch {
+                  // A throw in the final check withholds (§7.3).
+                  return false;
+                }
+              },
+            }),
+      };
+    },
+  };
+}
+
+/**
+ * Every record of one answer at once, each part cut to the largest size a record may be. The session layer uses
+ * {@link answerCursor} instead; this is the answer as a client with no link to measure would be sent it.
+ */
+export function answerRecords(id: number, response: ApiResponse): readonly AnswerRecord[] {
+  const cursor = answerCursor(id, response);
+  const records: AnswerRecord[] = [];
+  do records.push(cursor.next(MAX_PLAINTEXT_BYTES));
+  while (!cursor.done);
+  return records;
 }
