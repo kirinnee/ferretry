@@ -127,6 +127,15 @@ test('a green night closes the open issue and opens nothing', () => {
   expect(t.calls().some(call => call.startsWith('issue create') || call.startsWith('issue comment'))).toBe(false);
 });
 
+test('a skipped integration job is no night: exit 0, no issue opened, commented on or closed', () => {
+  const t = setup();
+  writeFileSync(join(t.dir, 'issues.json'), '[{"number":7,"title":"Nightly full CI red"}]');
+  const result = t.run(['verdict', t.parts, 'skipped']);
+  expect(result.status).toBe(0);
+  expect(result.stderr).not.toContain('❌');
+  expect(t.calls().some(call => call.startsWith('issue'))).toBe(false);
+});
+
 test('a timeout is red: it names the files that never started, per shard, and opens the issue', () => {
   const t = setup();
   // shard-1 started x (finished) and y (never finished) and never reached z; its exit file was never written.
