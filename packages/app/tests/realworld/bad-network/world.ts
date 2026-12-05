@@ -28,6 +28,7 @@ import {
   raiseLeadBoard,
   raiseQuestion,
 } from './seed.ts';
+import { type FakeHarness, TALK_FERRET, TalkTranscript, confirmTalkLogin, fakeHarness, plantTalk } from './talk.ts';
 
 /** What a pair link carries, parsed from the daemon's mint answer (the code is never printed, logged or kept). */
 interface PairFragment {
@@ -52,6 +53,8 @@ export interface World {
   readonly daemonOrigin: string;
   readonly daemonId: string;
   readonly boardItems: number;
+  /** The talking ferret (started only when the world was asked for it): its id and the transcript the rig writes its replies to. */
+  readonly talk: { readonly ferret: string; readonly transcript: TalkTranscript } | undefined;
   setProfile(profile: LinkProfile): void;
   /** Stops both shaped links (the whole signal gone). */
   blackout(): void;
@@ -91,10 +94,12 @@ const PHONE = {
     'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
 } as const;
 
-export const startWorld = async (options: { readonly seed: number }): Promise<World> => {
+export const startWorld = async (options: { readonly seed: number; readonly talk?: boolean }): Promise<World> => {
   const built = await buildSite();
   // Whatever startup has made so far is released, newest first, if a later step of startup fails.
   const release: (() => unknown)[] = [() => rm(built.work, { recursive: true, force: true })];
+  const harness: FakeHarness | undefined = options.talk === true ? await fakeHarness() : undefined;
+  if (harness !== undefined) release.push(() => harness.remove());
   try {
     const site = serveSite(built.files);
     release.push(() => site.stop());
@@ -102,12 +107,20 @@ export const startWorld = async (options: { readonly seed: number }): Promise<Wo
       generated: { appVersion: string };
     };
     const registry = await realDaemonRegistry();
-    const daemon = await startDaemon({ name: 'A', daemon: registry } as never, {
-      version: generated.generated.appVersion,
-      workOn: true,
-      seed: plantFerrets,
-    });
+    const boot = (): ReturnType<typeof startDaemon> =>
+      startDaemon({ name: 'A', daemon: registry } as never, {
+        version: generated.generated.appVersion,
+        workOn: true,
+        seed: async home => {
+          await plantFerrets(home);
+          if (harness !== undefined) await plantTalk(home);
+        },
+      });
+    // The talking ferret's pane runs a stand-in `claude`: the daemon is built (and later asked to start the ferret) with ONLY
+    // the fake harness folder on its PATH, which its own test-mode guard requires.
+    const daemon = harness === undefined ? await boot() : await harness.withPath(boot);
     release.push(() => daemon.stop());
+    if (harness !== undefined) release.push(() => endPrivateTmux(harness.tmux, daemon.home));
     const token = await daemon.adminToken();
     const adminCall = async (method: string, path: string, body?: unknown, ferret?: string) => {
       const response = await fetch(`${daemon.url}${path}`, {
@@ -144,6 +157,8 @@ export const startWorld = async (options: { readonly seed: number }): Promise<Wo
     const siteOrigin = `http://127.0.0.1:${siteShaper.port}`;
     const daemonOrigin = `http://127.0.0.1:${daemonShaper.port}`;
     const identity = JSON.parse((await adminCall('GET', '/v1/pair/identity')).text) as { daemonId: string };
+    const talk =
+      harness === undefined ? undefined : await startTalkingFerret(harness, adminCall, new TalkTranscript(daemon.home));
     const browser: Browser = await sharedChromium();
     const contexts: BrowserContext[] = [];
     return {
@@ -155,6 +170,7 @@ export const startWorld = async (options: { readonly seed: number }): Promise<Wo
       daemonOrigin,
       daemonId: identity.daemonId,
       boardItems,
+      talk,
       setProfile: profile => {
         siteShaper.setProfile(profile);
         daemonShaper.setProfile(profile);
@@ -217,7 +233,9 @@ export const startWorld = async (options: { readonly seed: number }): Promise<Wo
         siteShaper.stop();
         daemonShaper.stop();
         await site.stop();
+        if (harness !== undefined) await endPrivateTmux(harness.tmux, daemon.home);
         await daemon.stop();
+        await harness?.remove();
         await rm(built.work, { recursive: true, force: true });
       },
     };
@@ -225,4 +243,55 @@ export const startWorld = async (options: { readonly seed: number }): Promise<Wo
     for (const undo of release.reverse()) await Promise.resolve(undo()).catch(() => undefined);
     throw error;
   }
+};
+
+/** The talking ferret is a ferret the daemon STARTS (its own resume route), into a conversation of its own, then proved a transcript. */
+const startTalkingFerret = async (
+  harness: FakeHarness,
+  admin: (method: string, path: string, body?: unknown) => Promise<{ status: number; text: string }>,
+  transcript: TalkTranscript,
+): Promise<{ readonly ferret: string; readonly transcript: TalkTranscript }> => {
+  await confirmTalkLogin(admin);
+  const resumed = await harness.withPath(async () => {
+    const answer = await admin('POST', `/v1/ferrets/${TALK_FERRET}/resume`, {});
+    // The daemon looks the harness up on the PATH while it starts the ferret: stay on the fake PATH until it is up.
+    for (let wait = 0; wait < 100 && answer.status === 200; wait += 1) {
+      const state = (JSON.parse((await admin('GET', `/v1/ferrets/${TALK_FERRET}`)).text) as { state?: string }).state;
+      if (state === 'working' || state === 'idle') break;
+      await new Promise(done => setTimeout(done, 200));
+    }
+    return answer;
+  });
+  if (resumed.status !== 200)
+    throw new Error(`starting the talking ferret answered ${resumed.status}: ${resumed.text.slice(0, 200)}`);
+  // The harness stand-in has made the conversation record by now; the first records give the daemon a transcript to prove.
+  for (let wait = 0; wait < 50; wait += 1) {
+    try {
+      transcript.file();
+      break;
+    } catch {
+      await new Promise(done => setTimeout(done, 200));
+    }
+  }
+  transcript.append(['Ready.']);
+  return { ferret: TALK_FERRET, transcript };
+};
+
+/**
+ * Ends the daemon's PRIVATE tmux server by its own socket (under the sandbox home), then proves none is left for that socket.
+ * Only that socket is ever named, and no process is ended by a pattern: the owner's tmux is never reached here.
+ */
+const endPrivateTmux = async (tmux: string, home: string): Promise<void> => {
+  const socket = `${home}/state/terminals/tmux.sock`;
+  Bun.spawnSync([tmux, '-S', socket, 'kill-server'], { stdout: 'ignore', stderr: 'ignore' });
+  let left: string[] = [];
+  for (let wait = 0; wait < 30; wait += 1) {
+    left = Bun.spawnSync(['ps', '-eo', 'pid,args'])
+      .stdout.toString()
+      .split('\n')
+      .filter(line => line.includes(`-S ${socket}`));
+    if (left.length === 0) return;
+    await new Promise(done => setTimeout(done, 100));
+  }
+  throw new Error(`a tmux server for ${socket} is still running: ${left.join(' | ').slice(0, 200)}`);
 };
