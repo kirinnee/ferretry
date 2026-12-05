@@ -171,7 +171,7 @@ test('converts every v4 config kind into the v5 file that owns it, read back wit
     login: 'work-login',
     profile: 'main',
     harness: 'claude-code',
-    agent: true,
+    // 5.0 has no `agent` flag on a runtime: its reader drops the key a v4 file carries.
     compactAt: 'auto',
   });
   const runtimeText = await text('runtimes/claude-work.yaml');
