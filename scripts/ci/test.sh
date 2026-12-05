@@ -249,6 +249,47 @@ run_processes() {
   return "${status}"
 }
 
+# CHUNKS, ONE AFTER ANOTHER (integration groups): the files run as several FRESH bun processes in a row, each at most
+# FY_TEST_CHUNK_FILES files (default 40, 0 = one process), a package kept whole (scripts/test/chunk-files.ts says why).
+# Each chunk frees its runner heap and its shared Chromium when it ends, and an OOM kill or a FILE TIMEOUT ends only that
+# chunk: the group's later chunks still run (run 47517863279 lost the rest of shard-4 to one OOM kill). Output goes
+# straight to the group's log, so every file keeps its ::group:: header for nightly-int-verdict.sh. The group's ledger is
+# the chunks' LCOVs together, judged per file exactly as run_processes' are.
+run_chunks() {
+  local -a chunk_of=()
+  # Status-checked through a file (`mapfile < <(...)` drops it), and the count must match: an empty list here would hand
+  # `bun test` no file at all, which runs EVERY test.
+  local list
+  list="$(mktemp)"
+  if ! bun scripts/test/chunk-files.ts "${chunk_files}" "$@" >"${list}" || [[ "$(wc -l <"${list}")" -ne $# ]]; then
+    echo "❌ chunk-files.ts did not place every one of the $# files in a chunk" >&2 && rm -f "${list}" && return 1
+  fi
+  mapfile -t chunk_of <"${list}"
+  rm -f "${list}"
+  local count
+  count="$(printf '%s\n' "${chunk_of[@]}" | awk 'END { print $1 + 1 }')"
+  local status=0 index
+  for ((index = 0; index < count; index++)); do
+    local chunk_dir="${coverage_dir}/chunk-${index}"
+    mkdir -p "${chunk_dir}"
+    local chunk_config="${chunk_dir}/bunfig.toml"
+    sed "s|^coverageDir = .*|coverageDir = \"${chunk_dir}\"|" "${config}" >"${chunk_config}"
+    local -a chunk_list=()
+    mapfile -t chunk_list < <(printf '%s\n' "${chunk_of[@]}" | awk -v chunk="${index}" '$1 == chunk { print $2 }')
+    echo "🧪 chunk $((index + 1)) of ${count}: ${#chunk_list[@]} files, a fresh process"
+    local started=${SECONDS} chunk_status=0
+    run_one "${chunk_config}" "${chunk_dir}" "${chunk_list[@]}" || chunk_status=$?
+    [[ ${chunk_status} -ne 0 ]] && status=${chunk_status}
+    # One line per chunk, whatever happened to it: the run's record of every chunk's end.
+    echo "📝 chunk $((index + 1)) of ${count}: exit ${chunk_status}, $((SECONDS - started))s, ${#chunk_list[@]} files"
+  done
+  cat "${coverage_dir}"/chunk-*/lcov.info >"${coverage_file}" 2>/dev/null || true
+  return "${status}"
+}
+chunk_files=0
+[[ ${mode} == "int" && -n ${group} ]] && chunk_files="${FY_TEST_CHUNK_FILES:-40}"
+[[ ${chunk_files} =~ ^[0-9]+$ ]] || { echo "❌ FY_TEST_CHUNK_FILES must be a whole number (0 = one process)" >&2 && exit 2; }
+
 set +e
 # `swept.sh` gives each run its own TMPDIR and FERRETRY_TEST=1, and fails it if a tmux server outlives
 # it — see the script. The quarantine rerun below is a second run, so it is swept on its own.
@@ -259,6 +300,8 @@ set +e
 # run's from here on: 0 when green or rescued, the original status otherwise — see the script.
 if [[ ${processes:-1} -gt 1 ]]; then
   run_processes "${processes}" "${files[@]}"
+elif [[ ${chunk_files} -gt 0 && ${#files[@]} -gt ${chunk_files} ]]; then
+  run_chunks "${files[@]}"
 else
   run_one "${config}" "${coverage_dir}" "${files[@]}"
 fi

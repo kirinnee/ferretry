@@ -33,6 +33,10 @@
   ],
   "int": [
     {
+      "name": "shard-4",
+      "prefixes": ["packages/app/tests/integration/round-safe-"]
+    },
+    {
       "name": "shard-1",
       "prefixes": [
         "packages/app/tests/integration/o",
@@ -76,16 +80,12 @@
         "packages/plugins/runtimes/",
         "packages/plugins/skills/",
         "packages/plugins/updates/",
-        "packages/plugins/usage/"
-      ]
-    },
-    {
-      "name": "shard-4",
-      "prefixes": [
+        "packages/plugins/usage/",
         "packages/app/tests/integration/d",
         "packages/app/tests/integration/e",
         "packages/app/tests/integration/p",
-        "packages/app/tests/integration/r",
+        "packages/app/tests/integration/ra",
+        "packages/app/tests/integration/re",
         "packages/plugins/connector/",
         "packages/plugins/warden/"
       ]
