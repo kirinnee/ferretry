@@ -290,6 +290,30 @@ describe('the composer drawn again right after a key (F8188)', () => {
     outbox.stop();
   });
 
+  test('a key the machine refuses as stale never takes the words out of the box: they stay and reach the machine', async () => {
+    // Arrange — "." is on the machine; then the machine's draft moves on without this stream hearing it (another
+    // device, or a send's clear landing late), so the person's next edit is refused as stale.
+    const machine = new Machine();
+    const { outbox, draw } = await setup(socketOf(machine.open));
+    const box = await draw();
+    await box.type('.');
+    expect(machine.text).toBe('.');
+    machine.rev += 1;
+
+    // Act — the person types; the refusal re-reads the whole draft (the reconnect waits a second).
+    await box.type(' and my words');
+    await runAsync(async () => {
+      await new Promise(resolve => setTimeout(resolve, 1_500));
+    });
+    await settle();
+
+    // Assert — the box never lost the words, and the machine has them now.
+    expect(box.shown()).toBe('. and my words');
+    expect(machine.text).toBe('. and my words');
+    await box.unmount();
+    outbox.stop();
+  });
+
   test('the machine’s older draft, arriving after the signal is back, never replaces newer words in the box', async () => {
     // Arrange — "." reached the machine; the rest was typed in the dark; the composer is redrawn.
     const machine = new Machine();
