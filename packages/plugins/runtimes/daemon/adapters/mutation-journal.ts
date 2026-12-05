@@ -414,17 +414,26 @@ export class FileMutationJournal implements MutationJournal {
     if (found.kind !== 'directory') {
       throw new Error(`refusing to remove ${target}: this apply created a directory and it is no longer one`);
     }
+    const notEmpty = new Error(`refusing to remove ${target}: this apply created it but it is no longer empty`);
+    // A folder already holding something is never moved: the root may refuse to look inside it under another name (a
+    // place the kernel holds by identity, such as `fleet/homes`), and then it could neither be judged nor put back.
+    if ((await this.disk.entries(target)).length > 0) throw notEmpty;
     // Taken out of the live tree first, then judged empty: the root removes a tree whole, so the emptiness is decided
     // on a folder nobody can reach by its old name, and a folder with anything in it goes back where it was.
     const aside = `${dirname(target)}/${DISPLACED_PREFIX}${randomUUID()}`;
     await this.disk.rename(target, aside);
-    if ((await this.disk.entries(aside)).length === 0) {
-      await this.disk.remove(aside);
-      return;
+    let failure: unknown = notEmpty;
+    try {
+      if ((await this.disk.entries(aside)).length === 0) {
+        await this.disk.remove(aside);
+        return;
+      }
+    } catch (error) {
+      failure = error;
     }
     await this.disk.rename(aside, target).catch(() => {
       this.#displaced.push({ path: target, movedTo: aside });
     });
-    throw new Error(`refusing to remove ${target}: this apply created it but it is no longer empty`);
+    throw failure;
   }
 }

@@ -207,12 +207,13 @@ describe('the mutation journal', () => {
     const world = await fleetWorld();
     const created = join(world.fleet, 'made');
     const stuck = faultingDisk(world.disk, async (call, args) => {
+      // Somebody's file lands after the folder was seen empty and before it is set aside.
+      if (call === 'rename' && args[0] === created) await writeFile(join(created, 'theirs.txt'), 'somebody else');
       if (call === 'rename' && args[1] === created) throw new Error('the disk refused the move back');
     });
     const journal = new FileMutationJournal(stuck, async () => undefined);
     await journal.captureDirectory(created);
     await mkdir(created);
-    await writeFile(join(created, 'theirs.txt'), 'somebody else');
 
     const outcome = await journal.rollback();
 
