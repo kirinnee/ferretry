@@ -58,6 +58,10 @@ const reload = async (root: HTMLElement): Promise<void> => {
   if (root.querySelector('[data-add-mcp-reload-confirm]') !== null) await click(root, '[data-add-mcp-reload-confirm]');
 };
 
+/**
+ * The per-ferret scopes are asked for explicitly (the form's own default is Every ferret, tested below): the project one,
+ * or the login one when the listing says there is no project file.
+ */
 const open = async (answers: Answers, over: Record<string, unknown> = {}) => {
   const calls: Call[] = [];
   const closed: string[] = [];
@@ -69,6 +73,7 @@ const open = async (answers: Answers, over: Record<string, unknown> = {}) => {
       ferretId="f1"
       host={{ close: () => closed.push('closed') }}
       origin="https://pwa.example.test"
+      initialScope={(answers[LISTING] as { project?: unknown } | undefined)?.project === null ? 'login' : 'project'}
       previewDebounceMs={0}
       {...over}
     />,
@@ -582,5 +587,165 @@ describe('mcp#1 Also reload the other ferrets on this login', () => {
       ids: ['f1', 'f3'],
       when: 'now',
     });
+  });
+});
+
+const PREVIEW_MACHINE = 'POST /v1/mcp/servers/preview';
+const ADD_MACHINE = 'POST /v1/mcp/servers';
+const machinePreview = (over = {}) => ({ scope: 'machine', replaces: false, ferrets: 3, oauth: false, ...over });
+const machineAdded = (over = {}) => ({ scope: 'machine', name: 'mobbin', oauth: false, ...over });
+const URL_PLACEHOLDER = 'input[placeholder="https://mcp.sentry.dev/mcp"]';
+
+/** The form as the app mounts it by default: no initial scope, so it starts on Every ferret. */
+const openDefault = async (answers: Answers, over: Record<string, unknown> = {}) => {
+  const calls: Call[] = [];
+  const closed: string[] = [];
+  const client = scriptedClient({ [LISTING]: listing, ...answers }, calls);
+  mounted = await mountSettled(
+    <AddMcpForm
+      agentName="Marin"
+      client={client}
+      ferretId="f1"
+      host={{ close: () => closed.push('closed') }}
+      origin="https://pwa.example.test"
+      previewDebounceMs={0}
+      {...over}
+    />,
+  );
+  return { root: mounted.container, calls, closed };
+};
+
+const fillUrl = async (root: HTMLElement, name = 'mobbin'): Promise<void> => {
+  await click(root, '.fy-segmented__option input[value="url"]');
+  await type(root, 'input[placeholder="sentry"]', name);
+  await type(root, URL_PLACEHOLDER, 'https://mcp.example.test/mcp');
+  await wait(5);
+};
+
+describe('mcp#2 Add MCP server — Every ferret', () => {
+  it('starts on Every ferret, with This login and This project as the other choices', async () => {
+    const { root } = await openDefault({});
+    expect(root.querySelector<HTMLInputElement>('[data-choice="machine"] input')?.checked).toBe(true);
+    expect(text(root, '[data-choice="machine"]')).toContain('Every ferret');
+    expect(root.querySelector('[data-choice="login"]')).not.toBeNull();
+    expect(root.querySelector('[data-choice="project"]')).not.toBeNull();
+    expect(root.querySelector('.fy-action-form__check')).toBeNull();
+  });
+
+  it('previews and adds through the machine routes only: no profile, no project file, no .mcp.json', async () => {
+    const { root, calls } = await openDefault({
+      [PREVIEW_MACHINE]: machinePreview({ replaces: true }),
+      [ADD_MACHINE]: machineAdded({ name: 'sentry' }),
+    });
+    await fillCommand(root);
+    expect(text(root, '[data-add-mcp-preview="machine"]')).toContain('Replaces the server for every ferret');
+    expect(text(root, '[data-add-mcp-preview="machine"]')).toContain('3 ferrets');
+    await submit(root);
+    expect(calls.find(call => call.route === ADD_MACHINE)?.body).toEqual({
+      name: 'sentry',
+      server: { transport: 'command', command: 'npx', args: ['-y', '@sentry/mcp-server'], env: {} },
+    });
+    expect(text(root, '[data-add-mcp-added="machine"]')).toContain('for every ferret');
+    const routes = calls.map(call => call.route);
+    for (const route of [PREVIEW_PROJECT, PREVIEW_LOGIN, ADD_PROJECT, ADD_LOGIN]) expect(routes).not.toContain(route);
+  });
+
+  it('says the server signs in, with no tick box, and opens the sign-in straight after Add', async () => {
+    const { root, calls } = await openDefault({
+      [PREVIEW_MACHINE]: machinePreview({ oauth: true }),
+      [ADD_MACHINE]: machineAdded({ oauth: true }),
+      [START]: mcpFlow({ component: 'mobbin', expiresAt: new Date(Date.now() + 600_000).toISOString() }),
+    });
+    await fillUrl(root);
+    expect(root.querySelector('.fy-action-form__check')).toBeNull();
+    expect(text(root, '[data-add-mcp-preview="machine"]')).toContain('This server signs in — you’ll sign in next.');
+    // The sign-in has not been asked for before Add.
+    expect(calls.some(call => call.route === START)).toBe(false);
+    await submit(root);
+    await settle();
+    const start = calls.find(call => call.route === START);
+    expect(start?.params).toEqual({ component: 'mobbin' });
+    expect(start?.body).toEqual({ redirectUri: 'https://pwa.example.test/oauth/mcp-callback' });
+    expect(document.body.querySelector('[data-mcp-sign-in="waiting"]')).not.toBeNull();
+    expect(root.textContent).toContain('once you have signed in');
+    await click(document.body, '[data-mcp-sign-in-cancel]');
+  });
+
+  it('does not open a sign-in for a server that does not ask for one', async () => {
+    const { root, calls } = await openDefault({
+      [PREVIEW_MACHINE]: machinePreview(),
+      [ADD_MACHINE]: machineAdded({ name: 'docs' }),
+    });
+    await fillUrl(root, 'docs');
+    await submit(root);
+    await settle();
+    expect(calls.some(call => call.route === START)).toBe(false);
+    expect(root.querySelector('[data-add-mcp-sign-in]')).toBeNull();
+  });
+
+  it('says so, in the preview and after the add, when the address could not be looked at', async () => {
+    const note = 'Ferretry could not reach this address to see whether it signs in, so it is added as typed.';
+    const { root } = await openDefault({
+      [PREVIEW_MACHINE]: machinePreview({ note }),
+      [ADD_MACHINE]: machineAdded({ note }),
+    });
+    await fillUrl(root);
+    expect(text(root, '[data-add-mcp-preview-note]')).toContain('could not reach this address');
+    await submit(root);
+    expect(text(root, '[data-add-mcp-added-note]')).toContain('could not reach this address');
+  });
+
+  it('when the project cannot be written the default scope stays Every ferret', async () => {
+    const { root } = await openDefault({ [LISTING]: { project: null, projectUnavailable: 'No git project.' } });
+    expect(root.querySelector<HTMLInputElement>('[data-choice="machine"] input')?.checked).toBe(true);
+    expect(root.querySelector<HTMLInputElement>('[data-choice="project"] input')?.disabled).toBe(true);
+  });
+
+  it('opened without a ferret (Settings): Every ferret only, no listing read, no reload, just Done', async () => {
+    const calls: Call[] = [];
+    const closed: string[] = [];
+    const client = scriptedClient(
+      { [PREVIEW_MACHINE]: machinePreview(), [ADD_MACHINE]: machineAdded({ name: 'docs' }) },
+      calls,
+    );
+    mounted = await mountSettled(
+      <AddMcpForm client={client} host={{ close: () => closed.push('closed') }} previewDebounceMs={0} />,
+    );
+    const root = mounted.container;
+    expect(root.querySelector('[data-choice]')).toBeNull();
+    await fillUrl(root, 'docs');
+    await submit(root);
+    expect(calls.some(call => call.route === LISTING)).toBe(false);
+    expect(text(root, '[data-add-mcp-added="machine"]')).toContain('Every ferret get it on their next start.');
+    expect(root.querySelector('[data-add-mcp-reload]')).toBeNull();
+    expect(root.querySelector('[data-add-mcp-when]')).toBeNull();
+    await click(root, '.fy-action-form__foot button');
+    expect(closed).toEqual(['closed']);
+  });
+
+  it('warns on This project when the address asks for a sign-in, and not when it does not', async () => {
+    const asks = await openDefault({ [PREVIEW_MACHINE]: machinePreview({ oauth: true }) }, { initialScope: 'project' });
+    await fillUrl(asks.root);
+    expect(text(asks.root, '[data-add-mcp-project-signs-in]')).toContain(
+      'A project server makes Claude ask and sign in itself',
+    );
+    await mounted?.unmount();
+    mounted = undefined;
+    const quiet = await openDefault(
+      { [PREVIEW_MACHINE]: machinePreview({ oauth: false }) },
+      { initialScope: 'project' },
+    );
+    await fillUrl(quiet.root);
+    expect(quiet.root.querySelector('[data-add-mcp-project-signs-in]')).toBeNull();
+  });
+
+  it('a failed look on This project says nothing and never blocks the project add', async () => {
+    const { root } = await openDefault(
+      { [PREVIEW_MACHINE]: new Error('down'), [PREVIEW_PROJECT]: projectPreview() },
+      { initialScope: 'project' },
+    );
+    await fillUrl(root);
+    expect(root.querySelector('[data-add-mcp-project-signs-in]')).toBeNull();
+    expect(root.querySelector<HTMLButtonElement>('[data-action-submit]')?.disabled).toBe(false);
   });
 });

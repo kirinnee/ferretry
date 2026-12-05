@@ -3,7 +3,9 @@
  * MCP panel's "Add…" link, which opens this same form.
  *
  * THE FLOW:
- *   1. Scope: This project (the repo's `.mcp.json`, shown as a diff) or This login (every ferret on it).
+ *   1. Scope: Every ferret (the default: one item the daemon carries for every runtime, signing in when its address asks
+ *      for it), This login (every ferret on it) or This project (the repo's `.mcp.json`, shown as a diff). Opened without a
+ *      ferret (Settings › MCP servers) it is Every ferret only.
  *   2. Type: a command (stdio) or a URL (HTTP); a name; the command line or the address; environment lines, where a
  *      secret is a reference and never a value.
  *   3. The daemon's preview — the diff for a project, the profile it lands in for a login — appears under the form as soon
@@ -11,7 +13,7 @@
  *      file that changed meanwhile is refused).
  *   4. Added: Reload this ferret (its CLI restarts with its conversation and picks the server up), for a login add also
  *      the other live ferrets on that runtime (one POST /v1/restarts by id, answered per ferret), and for a URL server
- *      on a login, Sign in through the daemon's MCP OAuth.
+ *      on a login, Sign in through the daemon's MCP OAuth. A server the daemon says signs in opens its sign-in at once.
  *
  * Nothing here decides what is allowed: the contract's refusal rule runs as the person types, and the daemon runs it again.
  */
@@ -23,13 +25,15 @@ import type {
   SessionMcpAdded,
   SessionMcpDiffLine,
   SessionMcpListing,
+  SessionMcpMachineAdded,
+  SessionMcpMachinePreview,
   SessionMcpPreview,
-  SessionMcpScope,
 } from '../../contract/index.ts';
 import {
   draftRequest,
   EMPTY_MCP_DRAFT,
   type McpDraft,
+  type McpDraftScope,
   dealtWith,
   otherLiveFerrets,
   projectFolderName,
@@ -37,9 +41,11 @@ import {
 } from '../lib/add-model.ts';
 import {
   addFerretMcp,
+  addMachineMcp,
   type FerretRow,
   type McpClient,
   previewFerretMcp,
+  previewMachineMcp,
   readFerretMcpListing,
   readFerrets,
   restartFerrets,
@@ -72,19 +78,19 @@ const PREVIEW_DEBOUNCE_MS = 350;
 type Preview =
   | { readonly kind: 'idle' }
   | { readonly kind: 'loading'; readonly key: string }
-  | { readonly kind: 'ready'; readonly key: string; readonly preview: SessionMcpPreview }
+  | { readonly kind: 'ready'; readonly key: string; readonly preview: SessionMcpPreview | SessionMcpMachinePreview }
   | { readonly kind: 'failed'; readonly key: string; readonly reason: string };
 
 interface AddMcpFormProps {
   readonly client: McpClient;
   readonly host: AddMcpHost;
-  /** The ferret the server is added for. */
-  readonly ferretId: string;
+  /** The ferret the server is added for; none when the form opens from Settings, where it can only be Every ferret. */
+  readonly ferretId?: string;
   /** The ferret's name, for the words. */
-  readonly agentName: string;
+  readonly agentName?: string;
   /** The ferret's runtime (login), when known, for the words. */
   readonly login?: string;
-  readonly initialScope?: SessionMcpScope;
+  readonly initialScope?: McpDraftScope;
   readonly previewDebounceMs?: number;
   readonly origin?: string;
   readonly channel?: McpSignInChannelFactory;
@@ -94,7 +100,7 @@ export function AddMcpForm({
   client,
   host,
   ferretId,
-  agentName,
+  agentName = 'This ferret',
   login,
   initialScope,
   previewDebounceMs = PREVIEW_DEBOUNCE_MS,
@@ -102,23 +108,28 @@ export function AddMcpForm({
   channel,
 }: AddMcpFormProps) {
   const id = useId();
-  const [draft, setDraft] = useState<McpDraft>({ ...EMPTY_MCP_DRAFT, scope: initialScope ?? 'project' });
+  const [draft, setDraft] = useState<McpDraft>({ ...EMPTY_MCP_DRAFT, scope: initialScope ?? 'machine' });
   const [listing, setListing] = useState<SessionMcpListing | null>(null);
   const [preview, setPreview] = useState<Preview>({ kind: 'idle' });
   const [submitting, setSubmitting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [added, setAdded] = useState<SessionMcpAdded | null>(null);
+  const [added, setAdded] = useState<SessionMcpAdded | SessionMcpMachineAdded | null>(null);
+  // The request key a project draft's address answered with a sign-in challenge for (read through the machine preview).
+  const [signsInKey, setSignsInKey] = useState<string | null>(null);
   const live = useRef('');
   // The preview names the runtime in words; the read waits until a login add is chosen.
   const runtimeNames = useRuntimeNames(client, draft.scope === 'login');
 
   // Whether a project write is possible here at all: read once.
   useEffect(() => {
+    if (ferretId === undefined) return;
     const controller = new AbortController();
     readFerretMcpListing(client, ferretId, controller.signal)
       .then(read => {
         setListing(read);
-        if (read.project === null) setDraft(current => ({ ...current, scope: 'login' }));
+        // Nowhere to write a project file: the default scope serves instead.
+        if (read.project === null)
+          setDraft(current => (current.scope === 'project' ? { ...current, scope: 'machine' } : current));
       })
       .catch(() => {
         if (!controller.signal.aborted)
@@ -142,7 +153,11 @@ export function AddMcpForm({
     const scope = draft.scope;
     const timer = setTimeout(() => {
       setPreview({ kind: 'loading', key });
-      previewFerretMcp(client, ferretId, scope, request).then(
+      const asked =
+        scope === 'machine' || ferretId === undefined
+          ? previewMachineMcp(client, request)
+          : previewFerretMcp(client, ferretId, scope, request);
+      asked.then(
         answer => {
           if (live.current === key) setPreview({ kind: 'ready', key, preview: answer });
         },
@@ -153,6 +168,24 @@ export function AddMcpForm({
     }, previewDebounceMs);
     return () => clearTimeout(timer);
   }, [key, client, ferretId, previewDebounceMs]);
+
+  // A project server whose address asks for a sign-in makes Claude ask and sign in itself: ask the daemon to look, so the
+  // form can say so. A refused or failed look says nothing (the project add is not blocked by it).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is the identity of the request, scope and draft
+  useEffect(() => {
+    setSignsInKey(null);
+    if (result.kind !== 'ready' || draft.scope !== 'project' || result.request.server.transport !== 'url') return;
+    const request = result.request;
+    const timer = setTimeout(() => {
+      previewMachineMcp(client, request).then(
+        answer => {
+          if (live.current === key && answer.oauth) setSignsInKey(key);
+        },
+        () => undefined,
+      );
+    }, previewDebounceMs);
+    return () => clearTimeout(timer);
+  }, [key, client, previewDebounceMs]);
 
   const update = (patch: Partial<McpDraft>): void => {
     setFailure(null);
@@ -168,10 +201,12 @@ export function AddMcpForm({
     setFailure(null);
     try {
       setAdded(
-        await addFerretMcp(client, ferretId, draft.scope, {
-          ...result.request,
-          ...(fresh.scope === 'project' ? { etag: fresh.etag } : {}),
-        }),
+        draft.scope === 'machine' || ferretId === undefined
+          ? await addMachineMcp(client, result.request)
+          : await addFerretMcp(client, ferretId, draft.scope, {
+              ...result.request,
+              ...(fresh.scope === 'project' ? { etag: fresh.etag } : {}),
+            }),
       );
     } catch (reason) {
       setFailure(changeRefusalSentence(reason));
@@ -186,10 +221,10 @@ export function AddMcpForm({
         added={added}
         agentName={agentName}
         client={client}
-        ferretId={ferretId}
+        {...(ferretId === undefined ? {} : { ferretId })}
         host={host}
         loginFerrets={fresh?.scope === 'login' ? fresh.ferrets : 0}
-        oauth={draft.transport === 'url' && draft.oauth}
+        oauth={added.scope === 'machine' ? added.oauth : draft.transport === 'url' && draft.oauth}
         origin={origin}
         {...(channel === undefined ? {} : { channel })}
       />
@@ -203,35 +238,46 @@ export function AddMcpForm({
 
   return (
     <form className="fy-action-form__body" data-add-mcp="" noValidate onSubmit={event => void submit(event)}>
-      <fieldset className="fy-action-form__fieldset">
-        <legend className="fy-action-form__label">Scope</legend>
-        <div className="fy-choice-cards">
-          <ChoiceCard
-            checked={draft.scope === 'project'}
-            disabled={projectUnavailable !== null && projectUnavailable !== undefined}
-            name={`${id}-scope`}
-            onChange={() => update({ scope: 'project' })}
-            title="This project"
-            value="project"
-          >
-            {projectUnavailable ?? (
-              <>
-                Writes <span className="font-mono">.mcp.json</span>
-                {projectFolder === null ? '' : ` in ${projectFolder}`}; shared with everyone on the repo.
-              </>
-            )}
-          </ChoiceCard>
-          <ChoiceCard
-            checked={draft.scope === 'login'}
-            name={`${id}-scope`}
-            onChange={() => update({ scope: 'login' })}
-            title="This login"
-            value="login"
-          >
-            Every ferret on <span className="font-mono">{login ?? 'this login'}</span>.
-          </ChoiceCard>
-        </div>
-      </fieldset>
+      {ferretId === undefined ? null : (
+        <fieldset className="fy-action-form__fieldset">
+          <legend className="fy-action-form__label">Scope</legend>
+          <div className="fy-choice-cards">
+            <ChoiceCard
+              checked={draft.scope === 'machine'}
+              name={`${id}-scope`}
+              onChange={() => update({ scope: 'machine' })}
+              title="Every ferret"
+              value="machine"
+            >
+              One server on this machine for every ferret, now and later. If it asks for a sign-in, you sign in next.
+            </ChoiceCard>
+            <ChoiceCard
+              checked={draft.scope === 'project'}
+              disabled={projectUnavailable !== null && projectUnavailable !== undefined}
+              name={`${id}-scope`}
+              onChange={() => update({ scope: 'project' })}
+              title="This project"
+              value="project"
+            >
+              {projectUnavailable ?? (
+                <>
+                  Writes <span className="font-mono">.mcp.json</span>
+                  {projectFolder === null ? '' : ` in ${projectFolder}`}; shared with everyone on the repo.
+                </>
+              )}
+            </ChoiceCard>
+            <ChoiceCard
+              checked={draft.scope === 'login'}
+              name={`${id}-scope`}
+              onChange={() => update({ scope: 'login' })}
+              title="This login"
+              value="login"
+            >
+              Every ferret on <span className="font-mono">{login ?? 'this login'}</span>.
+            </ChoiceCard>
+          </div>
+        </fieldset>
+      )}
       <fieldset className="fy-action-form__fieldset">
         <legend className="fy-action-form__label">Type</legend>
         <div className="fy-segmented">
@@ -284,11 +330,24 @@ export function AddMcpForm({
               />
               <span>Sign in through Ferretry (OAuth); the token goes to the secret store.</span>
             </label>
-          ) : (
-            <p className="fy-action-form__note">
-              If it asks for a sign-in, sign in from Info › Context › MCP once it is added: Ferretry keeps the token for
-              this project.
+          ) : draft.scope === 'machine' ? (
+            <p className="fy-action-form__note" data-add-mcp-machine-note="">
+              Ferretry looks at the address once. If it asks for a sign-in, you sign in right after Add; no ferret gets
+              the server before then.
             </p>
+          ) : (
+            <>
+              <p className="fy-action-form__note">
+                If it asks for a sign-in, sign in from Info › Context › MCP once it is added: Ferretry keeps the token
+                for this project.
+              </p>
+              {signsInKey === key && key !== '' ? (
+                <p className="fy-action-form__failure" data-add-mcp-project-signs-in="" role="alert">
+                  This address asks for a sign-in. A project server makes Claude ask and sign in itself: use Every
+                  ferret so Ferretry signs in once, from your phone too.
+                </p>
+              ) : null}
+            </>
           )}
         </>
       ) : (
@@ -306,7 +365,7 @@ export function AddMcpForm({
           </FormField>
           <FormField
             help={
-              draft.scope === 'login' ? (
+              draft.scope !== 'project' ? (
                 <>
                   One NAME=value per line. A secret is <span className="font-mono">{reference('secret:NAME')}</span>,
                   never the value.
@@ -325,7 +384,7 @@ export function AddMcpForm({
               className="kt-input w-full font-mono"
               id={`${id}-env`}
               onChange={event => update({ env: event.target.value })}
-              placeholder={`SENTRY_TOKEN=${reference(draft.scope === 'login' ? 'secret:SENTRY_TOKEN' : 'SENTRY_TOKEN')}`}
+              placeholder={`SENTRY_TOKEN=${reference(draft.scope !== 'project' ? 'secret:SENTRY_TOKEN' : 'SENTRY_TOKEN')}`}
               rows={2}
               spellCheck={false}
               value={draft.env}
@@ -402,6 +461,21 @@ function PreviewView({
       </p>
     );
   const shown = preview.preview;
+  if (shown.scope === 'machine')
+    return (
+      <div className="fy-action-form__note" data-add-mcp-preview="machine">
+        <p className="m-0">
+          {shown.replaces ? 'Replaces' : 'Adds'} the server for every ferret on this machine
+          {shown.ferrets > 1 ? ` (${shown.ferrets} ferrets)` : ''}.
+          {shown.oauth ? ' This server signs in — you’ll sign in next.' : ''}
+        </p>
+        {shown.note === undefined ? null : (
+          <p className="m-0" data-add-mcp-preview-note="" role="status">
+            {shown.note}
+          </p>
+        )}
+      </div>
+    );
   if (shown.scope === 'login')
     return (
       <p className="fy-action-form__note" data-add-mcp-preview="login">
@@ -443,10 +517,11 @@ function AddedStep({
   channel,
   host,
 }: {
-  readonly added: SessionMcpAdded;
+  readonly added: SessionMcpAdded | SessionMcpMachineAdded;
   readonly agentName: string;
   readonly client: McpClient;
-  readonly ferretId: string;
+  /** Absent when the form opened from Settings: there is no ferret to reload. */
+  readonly ferretId?: string;
   /** How many ferrets the preview said run on the login the server went to. */
   readonly loginFerrets: number;
   readonly oauth: boolean;
@@ -471,7 +546,7 @@ function AddedStep({
   // A login add reaches every ferret on that runtime: read who else is alive on it, once, when more than this one run there.
   const runtime = added.scope === 'login' ? added.runtime : null;
   useEffect(() => {
-    if (runtime === null || loginFerrets <= 1) return;
+    if (runtime === null || ferretId === undefined || loginFerrets <= 1) return;
     let live = true;
     readFerrets(client).then(
       rows => live && setOthers(otherLiveFerrets(runtime, ferretId, rows)),
@@ -483,6 +558,7 @@ function AddedStep({
   }, [client, ferretId, loginFerrets, runtime]);
 
   const reload = async (): Promise<void> => {
+    if (ferretId === undefined) return;
     setBusy('reload');
     setFailure(null);
     setConfirming(false);
@@ -519,27 +595,48 @@ function AddedStep({
     }
   };
 
+  // A server the daemon says signs in opens its sign-in straight away, once: nothing else works until it is done.
+  const autoStarted = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, on arrival
+  useEffect(() => {
+    if (added.scope !== 'machine' || !added.oauth || autoStarted.current) return;
+    autoStarted.current = true;
+    void startSignIn();
+  }, []);
+
+  const canReload = ferretId !== undefined;
   return (
     <div className="fy-action-form__body" data-add-mcp-added={added.scope}>
       <p className="fy-action-form__ok" role="status">
         <CheckCircle2 aria-hidden="true" size={16} />
         <span>
-          Added <strong className="font-mono">{added.name}</strong> to{' '}
-          {added.scope === 'project' ? (
-            <span className="font-mono">{added.path}</span>
+          Added <strong className="font-mono">{added.name}</strong>{' '}
+          {added.scope === 'machine' ? (
+            'for every ferret'
+          ) : added.scope === 'project' ? (
+            <>
+              to <span className="font-mono">{added.path}</span>
+            </>
           ) : (
             <>
-              login <span className="font-mono">{added.runtime}</span>
+              to login <span className="font-mono">{added.runtime}</span>
             </>
           )}
           .
         </span>
       </p>
+      {added.scope === 'machine' && added.note !== undefined ? (
+        <p className="fy-action-form__note" data-add-mcp-added-note="" role="status">
+          {added.note}
+        </p>
+      ) : null}
       <p className="fy-action-form__note">
-        {agentName} picks it up after a reload: its CLI restarts with its conversation.{' '}
-        {added.scope === 'project'
-          ? 'Other ferrets on this repo get it on their next start. Claude Code asks once to trust a new project server; answer it in the Console.'
-          : 'Other ferrets on this login get it on their next start.'}
+        {canReload ? `${agentName} picks it up after a reload: its CLI restarts with its conversation. ` : ''}
+        {added.scope === 'machine'
+          ? `${canReload ? 'Other ferrets' : 'Every ferret'} get it on their next start${added.oauth ? ', once you have signed in' : ''}.`
+          : added.scope === 'project'
+            ? 'Other ferrets on this repo get it on their next start. Claude Code asks once to trust a new project server; answer it in the Console.'
+            : 'Other ferrets on this login get it on their next start.'}
       </p>
       {oauth ? (
         <div className="fy-action-form__row">
@@ -567,7 +664,7 @@ function AddedStep({
           </span>
         </label>
       ) : null}
-      {queued === null && !confirming ? (
+      {canReload && queued === null && !confirming ? (
         <fieldset className="fy-action-form__fieldset" data-add-mcp-when="">
           <legend className="fy-action-form__label">Reload</legend>
           <div className="fy-choice-cards">
@@ -634,9 +731,9 @@ function AddedStep({
         ) : (
           <>
             <Button disabled={busy !== null} onClick={host.close} size="sm" type="button" variant="ghost">
-              {queued === null ? 'Later' : 'Close'}
+              {queued === null ? (canReload ? 'Later' : 'Done') : 'Close'}
             </Button>
-            {queued === null ? (
+            {queued === null && canReload ? (
               <Button
                 data-add-mcp-reload=""
                 disabled={busy !== null}

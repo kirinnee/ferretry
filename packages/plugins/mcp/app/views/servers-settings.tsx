@@ -14,10 +14,12 @@ import {
   type ReadPress,
   useContextRead,
 } from '@ferretry/app/ui';
+import { Plus } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { type McpClient, readMachineMcpServers } from '../lib/client.ts';
 import { useRuntimeNames } from '../lib/runtime-names.ts';
 import { useMcpSignIns } from '../lib/use-sign-ins.ts';
+import { AddMcpDialog } from './add-mcp-dialog.tsx';
 import { type McpChip, MCP_SEARCH_LABEL, mcpChips, sortedMcpServers, visibleMcpServers } from '../lib/mcp-model.ts';
 import './mcp.css';
 import { MACHINE_NAME } from './servers-panel.tsx';
@@ -47,6 +49,7 @@ export function McpSettings({ client, now = Date.now, origin }: McpSettingsProps
   const authority = useChangeAuthority(client);
   const [query, setQuery] = useState('');
   const [chip, setChip] = useState<McpChip>('all');
+  const [adding, setAdding] = useState(false);
 
   if (load.kind === 'failed')
     return (
@@ -72,6 +75,19 @@ export function McpSettings({ client, now = Date.now, origin }: McpSettingsProps
         An MCP server gives a ferret more tools. These are the servers any runtime on this machine sees; Check connects
         to one the way a ferret would and lists its tools.
       </p>
+      {authority?.kind === 'refused' ? null : (
+        <div>
+          <button
+            className="fy-mcp-link inline-flex items-center gap-1 text-meta"
+            data-mcp-add=""
+            onClick={() => setAdding(true)}
+            type="button"
+          >
+            <Plus aria-hidden="true" size={13} />
+            Add…
+          </button>
+        </div>
+      )}
       <div className="min-w-0 max-w-[28rem]">
         <ContextFilterBar
           searchLabel={MCP_SEARCH_LABEL}
@@ -116,6 +132,15 @@ export function McpSettings({ client, now = Date.now, origin }: McpSettingsProps
         </ul>
       )}
       {actions.sheet}
+      {adding ? (
+        <AddMcpDialog
+          client={client}
+          onClose={() => {
+            setAdding(false);
+            refresh();
+          }}
+        />
+      ) : null}
     </section>
   );
 }
