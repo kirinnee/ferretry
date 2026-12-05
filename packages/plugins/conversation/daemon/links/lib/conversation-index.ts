@@ -394,6 +394,8 @@ export class ConversationIndex {
   #sources: ReadonlyMap<string, IndexSource> = new Map();
   /** Rows of the search table not yet filled: the rowids after `next` up to `end`. Absent once it holds every row. */
   #fill: { next: number; end: number } | undefined;
+  /** Whether the search table exists here: false where it could not be made, and then a search compares every row. */
+  #searchTable = true;
 
   constructor(private readonly needs: ConversationIndexNeeds) {}
 
@@ -428,20 +430,42 @@ export class ConversationIndex {
     // (the cache is kept, not dropped) is FILLED in slices by `#fillSearch`; until it has been, a search uses `instr` instead.
     const searchHeld =
       db.query<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE name = 'conv_fts'")[0]?.n === 1;
-    db.run("CREATE VIRTUAL TABLE IF NOT EXISTS conv_fts USING fts5(hay, tokenize='trigram')");
-    db.run(
-      'CREATE TRIGGER IF NOT EXISTS conv_search_in AFTER INSERT ON conv BEGIN INSERT INTO conv_fts (rowid, hay) VALUES (new.rowid, new.hay); END',
-    );
-    db.run(
-      'CREATE TRIGGER IF NOT EXISTS conv_search_out AFTER DELETE ON conv BEGIN DELETE FROM conv_fts WHERE rowid = old.rowid; END',
-    );
-    if (!searchHeld) {
-      const end = db.query<{ n: number | null }>('SELECT max(rowid) AS n FROM conv')[0]?.n ?? null;
-      if (end !== null)
-        db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('fill_next', '0'), ('fill_end', ?)", [String(end)]);
+    // The table, both triggers and the fill's start are ONE transaction: a stop between them cannot leave an empty table marked
+    // complete. Where the build has no trigram tokenizer (or the table cannot be made at all) the search is left out, not the
+    // index: the triggers are dropped so a write never reaches a table that is not there, and a search uses `instr`.
+    try {
+      db.transaction(() => {
+        db.run("CREATE VIRTUAL TABLE IF NOT EXISTS conv_fts USING fts5(hay, tokenize='trigram')");
+        db.run(
+          'CREATE TRIGGER IF NOT EXISTS conv_search_in AFTER INSERT ON conv BEGIN INSERT INTO conv_fts (rowid, hay) VALUES (new.rowid, new.hay); END',
+        );
+        db.run(
+          'CREATE TRIGGER IF NOT EXISTS conv_search_out AFTER DELETE ON conv BEGIN DELETE FROM conv_fts WHERE rowid = old.rowid; END',
+        );
+        if (!searchHeld) {
+          const end = db.query<{ n: number | null }>('SELECT max(rowid) AS n FROM conv')[0]?.n ?? null;
+          if (end !== null)
+            db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('fill_next', '0'), ('fill_end', ?)", [String(end)]);
+        }
+      });
+    } catch (cause) {
+      this.#searchTable = false;
+      try {
+        db.run('DROP TRIGGER IF EXISTS conv_search_in');
+        db.run('DROP TRIGGER IF EXISTS conv_search_out');
+      } catch {
+        // Nothing more can be done: the failure above is the one said.
+      }
+      this.needs.warn?.(
+        `conversation index: the search table could not be made, so a search reads every row instead (${cause instanceof Error ? cause.message : String(cause)})`,
+      );
     }
-    const fillNext = db.query<{ v: string }>("SELECT v FROM meta WHERE k = 'fill_next'")[0]?.v;
-    const fillEnd = db.query<{ v: string }>("SELECT v FROM meta WHERE k = 'fill_end'")[0]?.v;
+    const fillNext = this.#searchTable
+      ? db.query<{ v: string }>("SELECT v FROM meta WHERE k = 'fill_next'")[0]?.v
+      : undefined;
+    const fillEnd = this.#searchTable
+      ? db.query<{ v: string }>("SELECT v FROM meta WHERE k = 'fill_end'")[0]?.v
+      : undefined;
     this.#fill =
       fillNext === undefined || fillEnd === undefined ? undefined : { next: Number(fillNext), end: Number(fillEnd) };
     db.run(
@@ -687,6 +711,7 @@ export class ConversationIndex {
    */
   async #fillSearch(): Promise<void> {
     const db = this.#open();
+    if (!this.#searchTable) return;
     for (let fill = this.#fill; fill !== undefined; fill = this.#fill) {
       const upto = db.query<{ n: number | null }>(
         'SELECT max(rowid) AS n FROM (SELECT rowid FROM conv WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?)',
@@ -1338,7 +1363,8 @@ export class ConversationIndex {
       params.push(query.sinceMs);
     }
     const words = query.words ?? [];
-    const indexed = this.#fill === undefined ? words.filter(word => [...word].length >= TRIGRAM_MIN) : [];
+    const indexed =
+      this.#searchTable && this.#fill === undefined ? words.filter(word => [...word].length >= TRIGRAM_MIN) : [];
     if (indexed.length > 0) {
       where.push('c.rowid IN (SELECT rowid FROM conv_fts WHERE conv_fts MATCH ?)');
       params.push(indexed.map(word => `"${word.replaceAll('"', '""')}"`).join(' AND '));

@@ -140,6 +140,59 @@ describe('a listing and a history page', () => {
     expect(sqlite.query<{ n: number }>("SELECT count(*) AS n FROM meta WHERE k LIKE 'fill_%'")[0]?.n).toBe(0);
     expect(index.query({ words: ['k0077x'] }).conversations).toHaveLength(1);
   });
+
+  /** The same database, but a statement that mentions `needle` throws: a build with no trigram tokenizer, or a stop mid-way. */
+  const failingOn = (needle: string, sqlite = memorySqlite()) => ({
+    ...sqlite,
+    run: (sql: string, params?: readonly unknown[]) => {
+      if (sql.includes(needle)) throw new Error(`simulated: ${needle}`);
+      return sqlite.run(sql, params);
+    },
+  });
+
+  test('where the trigram table cannot be made, list, history and search still answer, and the failure is said once', async () => {
+    const { sources } = store(30);
+    const warnings: string[] = [];
+    const sqlite = failingOn("tokenize='trigram'");
+    const index = new ConversationIndex({
+      sqlite: () => sqlite,
+      sources: async () => sources,
+      ferretNames: async () => new Map(),
+      parsers: PARSERS,
+      nowMs: () => 0,
+      warn: message => warnings.push(message),
+    });
+    await index.refresh();
+    const service = serviceOver(index);
+    expect((await service.list({})).matched).toBe(30);
+    expect((await service.history({})).entries).toHaveLength(30);
+    expect((await service.list({ q: 'k0007x' })).conversations.map(row => row.id)).toEqual([idOf(7)]);
+    expect((await service.history({ q: 'k0019x' })).entries.map(entry => entry.id)).toEqual([idOf(19)]);
+    expect(
+      sqlite.query<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE name LIKE 'conv_search_%'")[0]?.n,
+    ).toBe(0);
+    expect(warnings.filter(message => message.includes('search table'))).toHaveLength(1);
+  });
+
+  test('the table, its triggers and the fill marker are one step: a stop between them leaves nothing marked complete', async () => {
+    const { sources } = store(40);
+    const { index: before, sqlite } = indexOver(sources);
+    await before.refresh();
+    for (const drop of ['TRIGGER conv_search_in', 'TRIGGER conv_search_out', 'TABLE conv_fts'])
+      sqlite.run(`DROP ${drop}`);
+    // The process stops after the table is made and before the fill is marked.
+    const stopped = failingOn("'fill_next'", sqlite);
+    const { index: interrupted } = indexOver(sources, stopped);
+    expect(interrupted.query({ words: ['k0007x'] }).conversations).toHaveLength(1);
+    expect(sqlite.query<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE name = 'conv_fts'")[0]?.n).toBe(
+      0,
+    );
+    // The next start makes the table AND marks the fill, so the fill runs and the table ends up holding every row.
+    const { index: next } = indexOver(sources, sqlite);
+    await next.refresh();
+    expect(sqlite.query<{ n: number }>('SELECT count(*) AS n FROM conv_fts')[0]?.n).toBe(40);
+    expect(next.query({ words: ['k0007x'] }).conversations).toHaveLength(1);
+  });
 });
 
 describe('the list routes', () => {
