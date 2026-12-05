@@ -149,6 +149,16 @@ const browserAnswer = (request: TransportRequest, path: string): TransportAnswer
     }
     return json({ name: String(bodyOf(request).name) });
   }
+  // A failed Save and test takes back what it filed (E-265): the name leaves the list.
+  if (path.startsWith('/v1/secrets/') && request.method === 'DELETE') {
+    const gone = decodeURIComponent(path.slice('/v1/secrets/'.length));
+    try {
+      globalThis.localStorage?.setItem(SECRETS, JSON.stringify(secretNames().filter(name => name !== gone)));
+    } catch {
+      // not kept
+    }
+    return json({});
+  }
   if (path === '/v1/browser/proxy/test' && request.method === 'POST') {
     const tested = isRecord(bodyOf(request).proxy) ? 'unsaved' : 'saved';
     return json(

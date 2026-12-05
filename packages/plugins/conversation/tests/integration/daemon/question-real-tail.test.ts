@@ -214,10 +214,25 @@ async function realReaderWorld() {
   const elapse = (): void => {
     state.nowMs += 5_000;
   };
-  return { dir: join(parent, 'files'), state, cleared, watcher, elapse };
+  return { dir: join(parent, 'files'), state, cleared, watcher, elapse, reads };
 }
 
 describe('a stored Codex question and the NATIVE conversation id (real byte reader, real files)', () => {
+  it('stamps the transcript by one stat: the same until the file is written to, and never the path', async () => {
+    const w = await realReaderWorld();
+    const file = join(w.dir, 'rollout-a.jsonl');
+    await writeFile(file, `${header('conv-a')}${call('call_live')}`);
+
+    const first = await w.reads.stamp('cody');
+    expect(first).toBeDefined();
+    expect(await w.reads.stamp('cody')).toBe(first as string);
+    expect(first).not.toContain('rollout-a');
+
+    await appendFile(file, chatter(3));
+    expect(await w.reads.stamp('cody')).not.toBe(first as string);
+    await w.reads.close();
+  });
+
   it('stores the rollout’s own session id with the question when it is first seen', async () => {
     const w = await realReaderWorld();
     await writeFile(join(w.dir, 'rollout-a.jsonl'), `${header('conv-a')}${call('call_live')}`);
