@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FerretRecordSchema } from '../../../../core/ferrets/contract/ids.ts';
@@ -66,6 +66,15 @@ export async function bootRealDaemon(
   const home = join(root, 'fy-home');
   const userHome = join(root, 'user-home');
   await mkdir(userHome, { recursive: true });
+  // A launch must be refused by the daemon's test mode on EVERY machine, not only on one with a real Claude Code on PATH.
+  // Without any claude the Claude Code harness answers `unavailable` itself ("not installed") before the runner's guard
+  // is asked, which is what a CI runner saw. A stand-in that answers `--version` (so the harness finds it) and sits at a
+  // path the guard knows as a real install (so the guard refuses it), first on the daemon's PATH, makes the refusal the
+  // same everywhere and never lets a start reach a tmux server. It is only ever asked its version, never run as a session.
+  const stubHarnessDir = join(root, 'stub-harness', 'node_modules', '@anthropic-ai', 'claude-code');
+  await mkdir(stubHarnessDir, { recursive: true });
+  await writeFile(join(stubHarnessDir, 'claude'), '#!/bin/sh\necho "2.1.0 (Claude Code)"\n');
+  await chmod(join(stubHarnessDir, 'claude'), 0o755);
   await mkdir(join(home, 'config'), { recursive: true });
   await writeFile(
     join(home, 'home.json'),
@@ -141,7 +150,7 @@ export async function bootRealDaemon(
     await writeFile(join(home, path), text);
   }
   const base = {
-    PATH: process.env.PATH ?? '/usr/bin:/bin',
+    PATH: `${stubHarnessDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
     HOME: userHome,
     TMPDIR: process.env.TMPDIR ?? '/tmp',
     LANG: 'C.UTF-8',
