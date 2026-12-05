@@ -81,6 +81,8 @@ export interface ReadsApi {
     readonly state?: FerretState;
     readonly parent?: FerretId;
     readonly pack?: PackId;
+    /** Only ferrets that are not stopped: what a timer that has nothing to do for an ended ferret asks for. */
+    readonly live?: true;
   }): Promise<readonly FerretSummary[]>;
   /** Synchronous, memory-only: whether `caller` may act on `target` (itself, or a helper of its own lineage). */
   mayTouch(caller: FerretId, target: FerretId): boolean;
