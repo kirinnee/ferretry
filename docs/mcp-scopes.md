@@ -208,7 +208,7 @@ server.
 ## Add for every ferret (machine)
 
 `POST /v1/mcp/servers/preview` and `POST /v1/mcp/servers` add ONE server with no ferret in the request: a person's
-`fleet.configure` (the preview is `fleet.use`), audited as `fleet.configured:mcp-add-machine` with the server's NAME only.
+`fleet.configure` (the preview too: it looks at the address, so a limited device or a ferret credential is refused), audited as `fleet.configured:mcp-add-machine` with the server's NAME only.
 
 - **One item, no profile.** The add writes `config/mcp/<name>.yaml` with `everywhere: true`. A launch carries an
   `everywhere` item for every **runtime** whatever its profile stack names, so a profile or runtime made later has it too and
