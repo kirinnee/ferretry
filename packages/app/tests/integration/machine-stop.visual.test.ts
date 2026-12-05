@@ -69,7 +69,7 @@ const STATES = [
   { state: 'no-key', headline: "This browser can't reach pebox", main: 'Pair again', other: false },
   { state: 'unreadable', headline: "Can't read what pebox offers right now", main: 'Reload', other: false },
   { state: 'needs-update', headline: 'Update pebox to keep using it', main: 'Reload', other: false },
-  { state: 'needs-reload', headline: 'This app needs a reload to use pebox', main: 'Reload', other: false },
+  { state: 'needs-reload', headline: 'This app and pebox are different builds', main: 'Reload', other: false },
   {
     state: 'not-paired',
     headline: "This browser isn't paired with that machine",

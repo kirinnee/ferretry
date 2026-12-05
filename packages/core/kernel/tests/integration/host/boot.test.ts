@@ -339,7 +339,7 @@ describe('boot (§7.6)', () => {
     );
     // The whole unauthenticated answer, strictly: any new key leaking into it (a token, a digest, anything) fails here.
     const health = body(await host.dispatch(request('GET', '/v1/health')));
-    expect(health).toStrictEqual({ protocol: 1, version: '5.0.0', features: [SESSION_CREDENTIAL_FEATURE] });
+    expect(health).toStrictEqual({ protocol: 1, version: '5.0.0', build: 0, features: [SESSION_CREDENTIAL_FEATURE] });
     // A fy from before 5.0 reads this name to know a 401 here is the answer, never a reason to open the admin token.
     expect((health as { features: string[] }).features).toContain('session.credential.1');
     expect(JSON.stringify(health)).not.toMatch(/token|digest|fys_|secret/i);

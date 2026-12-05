@@ -61,6 +61,8 @@ const subject = (
   };
   const clock = { now: atMs(30) };
   const harness = {
+    // The transcript family is what the harness's own facts declare (ea8ae21b5d), not the key it runs under.
+    facts: { transcriptFormat: 'claude' },
     transcriptStamp: async () => ({ file: '/fixture/transcript.jsonl', size: scene.size, mtimeMs: scene.size }),
     transcriptTail: async () => ({ kind: 'read' as const, records: scene.records }),
   } as unknown as Harness;

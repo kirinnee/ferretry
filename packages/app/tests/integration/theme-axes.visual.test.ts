@@ -21,7 +21,10 @@ import type { Browser } from 'playwright-core';
 import { PALETTES } from '../../src/theme/catalog.ts';
 import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
-const PALETTE_LABELS = PALETTES.map(palette => palette.label);
+// The picker draws the flat palettes first, then the gradient ones under their own subheading (G2 U10, beeab7878e).
+const PALETTE_LABELS = [...PALETTES.filter(palette => !palette.mesh), ...PALETTES.filter(palette => palette.mesh)].map(
+  palette => palette.label,
+);
 
 setDefaultTimeout(120_000);
 
