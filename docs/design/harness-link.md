@@ -364,15 +364,15 @@ what about antigravity?"
 official ACP server, and its terms allow wrapping the unmodified harness through ACP. **Ferretry should drive
 Antigravity over `agy acp`, signed in by `agy` itself**, with typed as the fallback.
 
-| Fact                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Label                                                      |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| "On June 18, 2026, Gemini CLI will stop serving requests for Google AI Pro and Ultra, as well as those using it free of charge." Those tiers "are now supported via Antigravity CLI". Paid API keys and Code Assist Standard/Enterprise keep working in Gemini CLI.                                                                                                                                                                                                                    | D                                                          |
-| Antigravity CLI (`agy`) is Google's "new terminal experience", sharing "the same agent harness as Antigravity 2.0". Current release 1.5.24 (2026-12-04); ACP arrived in 1.5.0 (2026-11-04).                                                                                                                                                                                                                                                                                            | D; versions S                                              |
-| ACP: "The `agy acp` command starts an Agent Client Protocol (ACP) server"; the client "talks to it with JSON-RPC over stdin and stdout". Sign in first, or `agy acp --login`.                                                                                                                                                                                                                                                                                                          | D                                                          |
-| Headless: `-p` (`--print`), `--output-format text\|json\|stream-json`, `--input-format stream-json`. Reports that `agy -p` prints nothing without a TTY are open.                                                                                                                                                                                                                                                                                                                      | D; bug S                                                   |
-| Sign-in: personal Google account for "individual Google AI subscription plans (including Free, Pro, and Ultra)"; Gemini Enterprise or a Cloud project; or a Gemini API key, which "suits headless and CI runs". "Google Workspace plans don't include Antigravity plans."                                                                                                                                                                                                              | D                                                          |
-| Terms, Antigravity Additional Terms clause 6: **permitted** — "wrapping it with a third-party user interface (e.g., via agent client protocol)", "calling it as a tool or subagent from another harness", "using the Antigravity CLI in headless mode". **Prohibited** — using its "entitlements or credentials (such as OAuth tokens)" "directly within third-party software", "modifying or bypassing the Antigravity runtime", acting as "a raw model proxy", pooling or reselling. | D (quoted through a page summariser; the text has no date) |
-| A forum reply said a third-party ACP client is fine "for your own single-user, interactive development"; not confirmed as Google staff.                                                                                                                                                                                                                                                                                                                                                | S                                                          |
+| Fact                                                                                                                                                                                                                                                                                           | Label                                                         |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| "On June 18, 2026, Gemini CLI will stop serving requests for Google AI Pro and Ultra, as well as those using it free of charge." Those tiers "are now supported via Antigravity CLI". Paid API keys and Code Assist Standard/Enterprise keep working in Gemini CLI.                            | D                                                             |
+| Antigravity CLI (`agy`) is Google's "new terminal experience", sharing "the same agent harness as Antigravity 2.0". Current release 1.5.24 (2026-12-04); ACP arrived in 1.5.0 (2026-11-04).                                                                                                    | D; versions S                                                 |
+| ACP: "The `agy acp` command starts an Agent Client Protocol (ACP) server"; the client "talks to it with JSON-RPC over stdin and stdout". Sign in first, or `agy acp --login`.                                                                                                                  | D                                                             |
+| Headless: `-p` (`--print`), `--output-format text\|json\|stream-json`, `--input-format stream-json`. Reports that `agy -p` prints nothing without a TTY are open.                                                                                                                              | D; bug S                                                      |
+| Sign-in: personal Google account for "individual Google AI subscription plans (including Free, Pro, and Ultra)"; Gemini Enterprise or a Cloud project; or a Gemini API key, which "suits headless and CI runs". "Google Workspace plans don't include Antigravity plans."                      | D                                                             |
+| Terms: clause 6 of the Antigravity Additional Terms **permits** wrapping the unmodified harness "with a third-party user interface (e.g., via agent client protocol)" and **prohibits** using its OAuth tokens inside third-party software. Verbatim text, URL and dates are in §6.1.          | D (read as page text on 2026-12-04, not through a summariser) |
+| Google staff speak only about token reuse and "third-party tools" (forum 2026-03-12, Gemini CLI repo 2026-02-27); neither names ACP. Replies that do say "ACP clients are fine" or "only a thin client is fine" come from forum accounts not marked as Google staff and contradict each other. | D for the staff posts; S for the replies; see §6.1            |
 
 **What Ferretry uses.** `agy acp` on pane-held pipes (§10), the owner's own personal sign-in done by `agy` (never read,
 copied or forwarded: the token never leaves `agy`'s keyring). One person, one machine, no pooling. Typed stays the
@@ -387,6 +387,96 @@ flowchart TB
   OUT -- "by offset" --> FT
   AGY -. "own sign-in,<br/>own keyring" .-> G["Google"]
 ```
+
+### 6.1 What the terms say about third-party ACP clients
+
+**Verdict: yes on the text, with one open grey zone.** Google's own terms permit a third-party client that runs the
+unmodified `agy acp` and leaves sign-in to `agy`. Ferretry's plan (launch the official `agy acp`, never touch its OAuth
+token, one owner, one machine) sits on the **permitted** side. The grey zone is **automation**: a forum reply
+(unofficial, disputed) says a human must send the raw prompts; see "Not verified" below.
+
+**Primary text.** Fetched from `https://antigravity.google/terms` (HTTP 200, canonical
+`https://antigravity.google/terms/`) on **2026-12-04 21:48 PST** (2026-12-05 05:48 UTC). The page prints **no
+"last updated" or "effective" date**; its HTTP `Last-Modified` header read 2026-12-04 16:51 PST (00:51 UTC on the 5th),
+which says when the file was last built, not when the terms took effect. Clause 6 of the "Google Antigravity Additional
+Terms of Service" (a numbered list; this is the sixth item), verbatim:
+
+> Do not abuse, harm, interfere with, or disrupt the Service. This includes, but is not limited to: (a) using
+> entitlements or credentials (such as OAuth tokens) provided by the Antigravity service directly within third-party
+> software, tools, or services outside the official Antigravity runtime; (b) modifying or bypassing the Antigravity
+> runtime, or repurposing the Antigravity harness to act as a raw model proxy for an external agent loop or inference
+> backend; or (c) sharing, pooling, or reselling individual entitlements across multiple users. However, running the
+> unmodified Antigravity harness through its supported interfaces—such as wrapping it with a third-party user interface
+> (e.g., via agent client protocol), calling it as a tool or subagent from another harness, using the Antigravity CLI in
+> headless mode, or configuring it through supported customization and extension mechanisms (such as custom agents, MCP
+> servers, skills, rules, hooks, plugins, or supported prompt extensions)—is permitted. Violations may result in
+> suspension of your Antigravity access with an appeal path for re-enablement. This will have no impact on your broader
+> Google account.
+
+No other clause names ACP, headless mode or third-party clients. (Clause 4 makes the user responsible for "authorizing
+an AI Agent's access and connection to data, applications, and systems"; clause 8 binds the user to a third-party
+model's terms, "For Anthropic specifically" included.)
+
+**Primary FAQ.** `https://antigravity.google/docs/faq` (also served as `.md`), same fetch, no date on the page. Under
+"Can I use third-party software (such as Claude Code, OpenClaw, or OpenCode) with my Antigravity account?":
+
+> Running the unmodified Antigravity harness through its supported interfaces is permitted—including wrapping it with a
+> third-party UI (for example, via Agent Client Protocol), calling it as a tool or subagent from another harness, using
+> the Antigravity CLI in headless mode, or configuring it through supported customization and extension mechanisms
+> (such as custom agents, MCP servers, skills, rules, hooks, plugins, or supported prompt extensions).
+
+and, under "Can I use Antigravity CLI headless mode from another harness or share accounts?": "Yes, running the
+unmodified Antigravity CLI in headless mode (`agy -p`)—including calling it as a tool or subagent from another
+harness—is permitted under our Terms of Service."
+
+**Primary ACP page.** `https://antigravity.google/docs/cli/acp.md`, same fetch, no date, and it does not mention the
+terms: "The agent, its tools, your sign-in, and your settings come from Antigravity CLI" and "`agy acp` reuses the
+cached credentials."
+
+**The wording changed on about 2026-11-28/29.** An archived copy of the same page dated 2026-11-28 09:50 UTC
+(`https://web.archive.org/web/20261128095024/https://antigravity.google/terms/`, fetched the same evening, 2026-12-04 PST) read:
+
+> You must not abuse, harm, interfere with, or disrupt the Service. This includes, but is not limited to, using the
+> Service in connection with products not provided by us. Using third party software, tools, or services to access the
+> Service (e.g. using OpenClaw with Antigravity OAuth) is a breach of this Agreement. Such actions may be grounds for
+> suspension or termination of your Antigravity and/or Gemini CLI accounts.
+
+InfoWorld (2026-12-02, S) reports the rewrite followed a viral account-ban post on 2026-11-28 and was announced by
+Varun Mohan, who leads Antigravity at Google, on X. Anything dated before 2026-11-28 that quotes the terms quotes the
+old text and is out of date on the permitted side.
+
+**Google statements on bans and third-party clients.**
+
+| Date (PST) | Who                                                                      | What                                                                                                                                                                                                                                                                                                                                                                                                            | Label                            | Source                                                                                                                            |
+| ---------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-02-27 | `jackwotherspoon`, Gemini CLI repo collaborator, announcement            | A week of bans "to address violations of the Antigravity Terms of Service, specifically the use of 3rd party tools or proxies to access Antigravity resources and quotas". Bans also blocked Gemini CLI and Code Assist. Automated unban; second violation is permanent. "Using third-party software, tools, or services to harvest or piggyback on Gemini CLI's OAuth authentication … is a direct violation." | primary (Google repo, staff-run) | `https://github.com/google-gemini/gemini-cli/discussions/20632`                                                                   |
+| 2026-03-12 | `pradeepkuppala`, forum account flagged `staff` and `admin`, pinned post | Remediation form; "un-banning every single user affected by the initial wave of ToS bans". "using third-party tools with your Antigravity login remains against our terms." No tool is named.                                                                                                                                                                                                                   | primary (Google forum, staff)    | `https://discuss.ai.google.dev/t/update-on-antigravity-tos-ban/131424`                                                            |
+| 2026-03-12 | A banned user                                                            | Appeal after using the `opencode-antigravity-auth` plugin with OpenCode. This is the OpenCode ban: a community OAuth plugin, not OpenCode itself.                                                                                                                                                                                                                                                               | secondary (user report)          | `https://discuss.ai.google.dev/t/account-banned-after-using-opencode-oauth-plugin-appeal-request/130898`                          |
+| 2026-11-28 | `@NewsFromGoogle` on X (via InfoWorld)                                   | The viral suspension "was not the result of Antigravity or Gemini usage"; automated hijack and abuse systems.                                                                                                                                                                                                                                                                                                   | secondary (press quoting Google) | `https://www.infoworld.com/article/4255695/google-limits-antigravity-bans-to-the-coding-tool-spells-out-banned-agent-setups.html` |
+
+**Not verified (G).**
+
+- The forum thread `…/tos-clarification-is-t3-code-official-antigravity-acp-agent-permitted-under-the-antigravity-terms-of-service/192027`
+  has replies of 2026-10-26 and 2026-11-02 saying a third-party ACP client that launches the official unmodified
+  `antigravity-acp` binary and signs in with its native `oauth-personal` flow "for single-user interactive development"
+  is permitted. **G:** the forum data marks those accounts as ordinary users (`staff: false`), not Google staff, and they
+  predate the 2026-11-28 rewrite. They agree with the new text; they do not add to it.
+- A reply of 2026-11-20 in the OpenCode thread (`…/202970`) says wrapping `agy acp` inside an outer harness that injects
+  "system instructions, serialized tool definitions, replayed cross-model context, or automated loops" is "not
+  permitted on oauth-personal". **G:** same account type (not staff); an ACP-client maintainer asked on 2026-11-23
+  where that boundary is written, and the thread shows no answer. Neither the old nor the new terms contain it. Treat it
+  as a risk signal about automated loops, not as policy.
+- Whether Google enforces "supported interfaces" mechanically (for example by checking the binary) is **G**: no
+  primary source says.
+- The Gemini CLI plugin path (API key only) is unaffected: Google's FAQ names a Gemini API key from Google AI Studio as
+  the route for third-party agents.
+
+**What this means for Ferretry.** Permitted: the ferret-tail launches the official `agy acp` and relays JSON-RPC for a
+human-driven session, and `agy` signs itself in (§10). Prohibited: reading, copying or forwarding the OAuth token,
+pooling several people's logins, or using `agy` as a raw model behind Ferretry's own agent loop. The grey zone is a
+Ferretry-run automated loop (a sub-ferret fleet) on a personal plan: the text allows "calling it as a tool or subagent
+from another harness", the unofficial forum reply does not. Keep Antigravity ferrets human-prompted until Google says
+otherwise in writing; spike S6 should re-fetch the terms and record the date.
 
 ---
 
@@ -933,6 +1023,9 @@ Every owner comment and where it is answered: [Component map](component-map.md) 
   https://developers.googleblog.com/en/an-important-update-transitioning-gemini-cli-to-antigravity-cli/ ·
   https://antigravity.google/docs/install.md · https://antigravity.google/docs/cli/acp.md ·
   https://antigravity.google/docs/cli/headless.md · https://antigravity.google/terms ·
+  https://antigravity.google/docs/faq (D) · https://discuss.ai.google.dev/t/update-on-antigravity-tos-ban/131424 (D) ·
+  https://github.com/google-gemini/gemini-cli/discussions/20632 (D) ·
+  https://www.infoworld.com/article/4255695/google-limits-antigravity-bans-to-the-coding-tool-spells-out-banned-agent-setups.html (S) ·
   https://www.havoptic.com/releases/antigravity-cli/2026/11 (S) ·
   https://discuss.ai.google.dev/t/tos-clarification-is-t3-code-official-antigravity-acp-agent-permitted-under-the-antigravity-terms-of-service/192027 (S)
 - Kimi: https://www.kimi.com/code/docs/en/kimi-code/community-guidelines.html
