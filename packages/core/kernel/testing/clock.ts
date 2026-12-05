@@ -34,10 +34,22 @@ export function fixedClock(start: string | Instant = '2026-11-06T09:00:00.000Z')
     nowMs: () => now,
     after: (delay, fn) => schedule(delay, fn),
     every: (interval, fn) => schedule(interval, fn, Math.max(1, interval)),
+    // A zero sleep is the daemon's "give the event loop a turn" (`yieldToLoop`), not a wait on time: it ends on one real
+    // turn OR an `advance`, whichever comes first, or every write that yields would wait for an `advance` a request never
+    // makes (it hung for ever), and a test that winds the clock until a job settles still moves it.
     sleep: (delay, signal) =>
       new Promise<void>((resolve, reject) => {
-        const cancel = schedule(delay, resolve);
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          cancel();
+          resolve();
+        };
+        const cancel = schedule(delay, finish);
+        if (delay <= 0) setImmediate(finish);
         signal?.addEventListener('abort', () => {
+          done = true;
           cancel();
           reject(signal.reason);
         });

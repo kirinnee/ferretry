@@ -1,0 +1,53 @@
+/**
+ * The test host's driven clock and the daemon's "give the event loop a turn" (`clock.sleep(0)`, bs-M): a zero sleep is a
+ * turn, not a wait on time, so it ends by itself; every other sleep still waits for `advance`.
+ */
+import { describe, expect, test } from 'bun:test';
+import { milliseconds } from '@ferretry/std';
+import { fixedClock } from '../../../testing/clock.ts';
+
+/** Whether `promise` settles within `ms` of real time. */
+const settlesWithin = async (promise: Promise<unknown>, ms: number): Promise<boolean> =>
+  await Promise.race([promise.then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), ms))]);
+
+describe('fixedClock sleep', () => {
+  test('a zero sleep ends on one real turn, with no advance', async () => {
+    const clock = fixedClock();
+
+    expect(await settlesWithin(clock.sleep(milliseconds(0)), 1000)).toBe(true);
+    expect(clock.pending()).toBe(0);
+  });
+
+  test('a zero sleep also ends on an advance, as a test that winds the clock until a job settles expects', async () => {
+    const clock = fixedClock();
+    let ended = false;
+    void clock.sleep(milliseconds(0)).then(() => {
+      ended = true;
+    });
+
+    await clock.advance(0);
+    await Promise.resolve();
+
+    expect(ended).toBe(true);
+    expect(clock.pending()).toBe(0);
+  });
+
+  test('a sleep of any length still waits for time to be moved', async () => {
+    const clock = fixedClock();
+    const sleeping = clock.sleep(milliseconds(5));
+
+    expect(await settlesWithin(sleeping, 50)).toBe(false);
+    await clock.advance(5);
+    expect(await settlesWithin(sleeping, 50)).toBe(true);
+  });
+
+  test('an aborted zero sleep rejects with the reason and never resolves after it', async () => {
+    const clock = fixedClock();
+    const stop = new AbortController();
+    const sleeping = clock.sleep(milliseconds(0), stop.signal);
+    stop.abort(new Error('stopped'));
+
+    await expect(sleeping).rejects.toThrow('stopped');
+    expect(clock.pending()).toBe(0);
+  });
+});
