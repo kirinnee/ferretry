@@ -3,7 +3,7 @@
  *
  * Owner lines proved here (computed geometry, not a snapshot): "put them vertically, and show the example animation on
  * the right" (items 3, 5) and "make buttons have fixed width" (items 1, 5).
- *   1280: stacked cards share one x and width with y strictly increasing; the demo sits right of the cards (gap > 32)
+ *   1440: stacked cards share one x and width with y strictly increasing; the demo sits right of the cards (gap > 32)
  *         with its top within 8px of the first card's top; Back / Later / Next are each 136px wide and >= 44px tall; an
  *         in-body Button is >= 136px wide and 12px from its neighbour.
  *   390:  the demo is above the first card, <= 140px tall AND really drawn (nonzero box, hit-testable at its centre); the
@@ -12,7 +12,7 @@
  *         inside the viewport (a long label wraps inside its third).
  *   pending: a page `hidden` behind a loading cover draws no demo (the portal is gated); the demo appears when the page does.
  *
- * Set `FY_STEP_FRAME_SHOTS_DIR` to keep `<viewport>-<theme>-<case>.png` (1280 and 390, light and dark).
+ * Set `FY_STEP_FRAME_SHOTS_DIR` to keep `<viewport>-<theme>-<case>.png` (1440 and 390, light and dark).
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -21,6 +21,7 @@ import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { LOADING_FADE_MS, LOADING_MIN_MS } from '../../src/ui/loading-gate.ts';
 import { NEXT_SPINNER_LOG, type NextSpinnerRun, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { actionsUnderColumn, columnCentre } from '../support/browser/stepper-layout.ts';
 
 setDefaultTimeout(60_000);
 
@@ -79,8 +80,8 @@ interface Viewport {
   readonly scheme: 'light' | 'dark';
 }
 const VARIANTS: readonly Viewport[] = [
-  { name: '1280-light', width: 1_280, height: 800, phone: false, scheme: 'light' },
-  { name: '1280-dark', width: 1_280, height: 800, phone: false, scheme: 'dark' },
+  { name: '1440-light', width: 1_440, height: 900, phone: false, scheme: 'light' },
+  { name: '1440-dark', width: 1_440, height: 900, phone: false, scheme: 'dark' },
   { name: '390-light', width: 390, height: 800, phone: true, scheme: 'light' },
   { name: '390-dark', width: 390, height: 800, phone: true, scheme: 'dark' },
 ];
@@ -500,4 +501,61 @@ describe('O11 R5 (O9-15): a footer note moves nothing', () => {
         await close();
       }
     });
+});
+
+/**
+ * B221 PR 1: the reading column is centred in the frame at EVERY width, with and without a demo, and Next ends at the column's
+ * right edge. From 1280px of the frame the demo sits in the right gutter, clear of the column; below it the demo is stacked above
+ * the body. Red on the base: from 900px the page was a two-track grid, so the column sat 224px left of centre at 1440 and 1860.
+ */
+describe('B221: one centred column on every page, at every width', () => {
+  const WIDTHS = [390, 768, 1_440, 1_860] as const;
+  const TOLERANCE = 2;
+  for (const width of WIDTHS)
+    for (const scheme of ['light', 'dark'] as const)
+      for (const scene of ['stack', 'none'] as const) {
+        const variant: Viewport = {
+          name: `${width}-${scheme}`,
+          width,
+          height: 900,
+          phone: width < 600,
+          scheme,
+        };
+        it(`${variant.name}, ${scene === 'stack' ? 'with' : 'without'} a demo: the column is centred and Next ends at its right edge`, async () => {
+          const { tab, close } = await open(variant, scene);
+          try {
+            const centre = await columnCentre(tab);
+            const actions = await actionsUnderColumn(tab);
+            console.info(
+              `[b221] ${variant.name} ${scene}: column ${Math.round(centre.column.left)}..${Math.round(centre.column.right)} in frame ${Math.round(centre.frame.left)}..${Math.round(centre.frame.right)}, offset ${centre.offset.toFixed(1)}px, Next right ${Math.round(actions.buttons.right)} / column right ${Math.round(actions.column.right)}`,
+            );
+            expect(Math.abs(centre.offset), 'the column centre less the frame centre').toBeLessThanOrEqual(TOLERANCE);
+            expect(
+              Math.abs(actions.buttons.right - actions.column.right),
+              "Next's right edge less the column's",
+            ).toBeLessThanOrEqual(TOLERANCE);
+            expect(actions.buttons.left, 'Back, Later and Next sit inside the column').toBeGreaterThanOrEqual(
+              actions.column.left - TOLERANCE,
+            );
+            const m = await measure(tab);
+            expect(m.overflowX, 'no sideways scroll').toBe(false);
+            expect(m.scroller.scrollWidth).toBeLessThanOrEqual(m.scroller.clientWidth);
+            if (scene === 'stack' && width >= 1_280) {
+              expect(
+                Math.abs(m.demo.x - (centre.column.right + 40)),
+                'the demo is in the right gutter, 40px from the column',
+              ).toBeLessThanOrEqual(TOLERANCE);
+              expect(m.demo.right, 'and on screen').toBeLessThanOrEqual(m.viewportWidth);
+              expect(m.demo.w, 'and drawn').toBeGreaterThanOrEqual(280);
+            }
+            if (scene === 'stack' && width < 1_280)
+              expect(m.demo.bottom, 'under 1280px the demo is stacked above the first choice').toBeLessThanOrEqual(
+                (m.cards[0]?.y ?? 0) + 1,
+              );
+            if ((width === 390 || width === 1_440) && scene === 'stack') await shotOf(tab, variant, 'centred');
+          } finally {
+            await close();
+          }
+        });
+      }
 });
