@@ -7,6 +7,7 @@ export * from './act.ts';
 export * from './agent-config.ts';
 export * from './body.ts';
 export * from './bound.ts';
+export * from './build-time.ts';
 export * from './compare.ts';
 export * from './doctor.ts';
 export * from './define.ts';
