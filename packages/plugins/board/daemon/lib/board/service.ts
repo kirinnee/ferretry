@@ -67,7 +67,7 @@ import {
   withEvent,
 } from './task-actions.ts';
 import { queueBehindClashes } from './clash-queue.ts';
-import { deriveView, gatherDerivation, neighbourhoodOf } from './derive.ts';
+import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope, sweepViews } from './derive.ts';
 import { mergeGateOf } from './merge-gate.ts';
 import { BoardError, BoardUnavailableError } from './errors.ts';
 import { gateEntry, nothingToTryReason, stageGateLanes, tryItVerdict } from './gate-policy.ts';
@@ -400,15 +400,15 @@ export class BoardService {
     return { cards: tasks, laneSets: await this.laneSetsOf(tasks.map(task => task.projectId)) };
   }
 
-  /** Every task's view, closed and dropped included, with every board's lanes: the board sweep's one read. */
+  /** The views a sweep reads (the open tasks, or one ferret's), with every board's lanes: see {@link sweepViews}. */
   async sweepBoard(
     signal?: AbortSignal,
+    scope: SweepScope = 'open',
   ): Promise<{ readonly views: readonly TaskView[]; readonly laneSets: LaneSets }> {
-    const snapshot = await this.ports.store.read();
-    const laneSets = await this.laneSetsOf(snapshot.cards.map(task => task.projectId));
-    const index = new BoardIndex(snapshot.cards, this.ports.machineId() ?? '');
-    const derivation = await gatherDerivation(snapshot.cards, index, laneSets, this.ports, signal);
-    return { views: snapshot.cards.map(task => deriveView(task, derivation)), laneSets };
+    const { cards } = await this.ports.store.read();
+    const laneSets = await this.laneSetsOf(cards.map(task => task.projectId));
+    const index = new BoardIndex(cards, this.ports.machineId() ?? '');
+    return { views: await sweepViews(cards, index, laneSets, scope, this.ports, signal), laneSets };
   }
 
   /**
