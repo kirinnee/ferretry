@@ -198,6 +198,24 @@ server.
   (an entry with no `type` is read as a command to start, and `auth` / `oauth` are keys Claude ignores), Codex's `url`.
   An address is the legacy `sse` transport when its **path** ends in `/sse`; a query or fragment value that ends in `/sse` does not make it one.
 
+## Add for every ferret (machine)
+
+`POST /v1/mcp/servers/preview` and `POST /v1/mcp/servers` add ONE server with no ferret in the request: a person's
+`fleet.configure` (the preview is `fleet.use`), audited as `fleet.configured:mcp-add-machine` with the server's NAME only.
+
+- **One item, no profile.** The add writes `config/mcp/<name>.yaml` with `everywhere: true`. A launch carries an
+  `everywhere` item for every **runtime** whatever its profile stack names, so a profile or runtime made later has it too and
+  nothing is written to any profile or `.mcp.json`. A launch with no runtime still carries none.
+- **The daemon decides whether it signs in.** A `url` is looked at once, unauthenticated: https (or loopback over http), no IP
+  literal that is private, link-local or shared, no credentials, no redirect followed, 10 s. A `401`, or any answer offering a
+  `Bearer` challenge, records `auth: oauth`. An address that cannot be looked at is added as typed and the answer carries a
+  `note` saying so; the person can still sign in from its row.
+- **No half-configured server.** An `auth: oauth` server with no token held is **left out** of every launch, Claude and
+  Codex alike, so the harness never meets a `401` and starts its own localhost-redirect login. Its row reads "Needs sign-in"
+  until the sign-in finishes; a ferret picks it up on its next start.
+- **Declared gaps.** A profile cannot opt out of an `everywhere` item (profile layers only add). A running ferret picks it up on
+  restart. A hostname that resolves to a private address is not caught by the literal rule (as for the sign-in itself).
+
 ## Tests
 
 | Property                                                                                  | Test (under `packages/daemon/tests/`)                    |

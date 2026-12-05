@@ -163,7 +163,12 @@ export class McpLaunchParts implements LaunchPartSource {
   private async compose(spec: McpLaunchSubject, renew: boolean): Promise<readonly LaunchPart[]> {
     // Only the items this runtime's profile stack names, as a v4 runtime home held only its profile's components.
     const layered = await this.deps.layered(spec.runtime);
-    const items = new Map([...this.deps.items()].filter(([name]) => layered.has(name)));
+    // An item marked `everywhere` is carried by every RUNTIME, whatever its stack names (a launch with no runtime still
+    // carries none); the rest only where a layer names them.
+    const everywhere = spec.runtime !== undefined;
+    const items = new Map(
+      [...this.deps.items()].filter(([name, item]) => (everywhere && item.everywhere === true) || layered.has(name)),
+    );
     const format = this.deps.mcpFormat(spec.harness);
     // A harness whose MCP format this plugin does not write gets no servers from it: never another harness's. One that
     // declares it reads `${VARIABLE}` in `env` (`HarnessFacts.mcp.envVariables`) is served too, its references as variables.
@@ -191,15 +196,21 @@ export class McpLaunchParts implements LaunchPartSource {
     ]);
     const held = signedIn.size === 0 ? new Set<SecretName>() : await this.deps.held();
     const env: Record<string, string> = { ...project.env };
-    const parts: LaunchPart[] = servers.map(plain => {
+    const parts: LaunchPart[] = servers.flatMap(plain => {
       const part = envVariables ? withEnvVariables(plain, env) : plain;
       const server = signedIn.get(part.name);
-      if (server === undefined || !held.has(server.names.access)) return part;
+      if (server === undefined) return [part];
+      // A server that signs in through Ferretry and holds no token yet is LEFT OUT: written as a plain address the
+      // harness would meet a 401 and start its own login (a localhost redirect a phone cannot finish). It reads as
+      // "Needs sign-in" in the app until somebody signs in, and the next start carries it.
+      if (!held.has(server.names.access)) return [];
       env[server.names.variable] = optionalSecretReference(server.names.access);
       // A harness with no MCP format on record is written no sign-in it could not read: the entry stays as configured.
-      return format === undefined
-        ? part
-        : { ...part, config: signedInConfig(server.url, server.names.variable, format, this.deps.client) };
+      return [
+        format === undefined
+          ? part
+          : { ...part, config: signedInConfig(server.url, server.names.variable, format, this.deps.client) },
+      ];
     });
     for (const [name, server] of Object.entries(project.servers))
       parts.push({

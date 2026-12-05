@@ -31,6 +31,8 @@ import {
   type McpOAuthStartRequest,
   type McpOAuthCompleteRequest,
   type SessionMcpAdded,
+  type SessionMcpMachineAdded,
+  type SessionMcpMachinePreview,
   type SessionMcpAddRequest,
   SessionMcpAddRequestSchema,
   type SessionMcpListing,
@@ -69,6 +71,8 @@ export interface SessionMcpSubsystem {
   addProject(ferretId: string, request: SessionMcpAddRequest): Promise<SessionMcpAdded>;
   previewLogin(ferretId: string, request: SessionMcpPreviewRequest): Promise<SessionMcpPreview>;
   addLogin(ferretId: string, request: SessionMcpPreviewRequest, governance?: unknown): Promise<SessionMcpAdded>;
+  previewMachine(request: SessionMcpPreviewRequest): Promise<SessionMcpMachinePreview>;
+  addMachine(request: SessionMcpPreviewRequest): Promise<SessionMcpMachineAdded>;
 }
 
 function ferretId(call: CallContext): string {
@@ -166,8 +170,18 @@ export function sessionRoutes(subsystem: SessionMcpSubsystem): {
   readonly 'POST /v1/ferrets/:ferretId/mcp/project': RouteHandler;
   readonly 'POST /v1/ferrets/:ferretId/mcp/login': RouteHandler;
   readonly 'GET /v1/ferrets/:ferretId/mcp': RouteHandler;
+  readonly 'POST /v1/mcp/servers/preview': RouteHandler;
+  readonly 'POST /v1/mcp/servers': RouteHandler;
 } {
   return {
+    'POST /v1/mcp/servers/preview': async call => {
+      const request = await parseBody(call.request, SessionMcpPreviewRequestSchema);
+      return await answer(() => subsystem.previewMachine(request));
+    },
+    'POST /v1/mcp/servers': async call => {
+      const request = await parseBody(call.request, SessionMcpPreviewRequestSchema);
+      return await answer(() => subsystem.addMachine(request));
+    },
     'POST /v1/ferrets/:ferretId/mcp/project/preview': async call => {
       const id = ferretId(call);
       const request = await parseBody(call.request, SessionMcpPreviewRequestSchema);

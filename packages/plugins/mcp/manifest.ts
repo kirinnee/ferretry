@@ -196,6 +196,23 @@ export default definePlugin({
         audit: audit(MCP_AUDIT.addLogin),
         guard: { none: 'the added name, runtime and profile' },
       }),
+      // ── adding a server for EVERY ferret: no ferret in the path; the item is machine-level (`everywhere: true`) ────
+      route('POST /v1/mcp/servers/preview', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: 'previews write nothing and are not logged (G179)' },
+        guard: { none: 'whether it replaces a server, a ferret count and whether the address asks for a sign-in' },
+      }),
+      route('POST /v1/mcp/servers', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit(MCP_AUDIT.addMachine),
+        guard: { none: 'the added name and whether it signs in' },
+      }),
       // The ONE route that hands a secret value back (docs/secrets.md › The one exception): a running ferret asks for the
       // renewed token behind one of ITS OWN launch's sign-in variables, so Claude's `headersHelper` keeps it current. The
       // handler refuses every caller but that ferret's own session credential (the admin token with a session header,

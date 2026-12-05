@@ -109,6 +109,14 @@ describe('the login target writes the item', () => {
     expect(writes[0]?.patch).toMatchObject({ command: 'npx', args: ['acme'], url: undefined });
   });
 
+  test('an item marked everywhere is written with that key; one that is not leaves the key alone (a login replace keeps it)', async () => {
+    const { target, writes } = setup();
+    await target.putItem('acme', { url: 'https://mcp.example.com', everywhere: true }, true);
+    await target.putItem('acme', { url: 'https://mcp.example.com' }, false);
+    expect(writes[0]?.patch).toMatchObject({ everywhere: true });
+    expect('everywhere' in (writes[1]?.patch ?? {})).toBe(false);
+  });
+
   test('R-0351 a written item answers the etag of the file as written, and takes itself back only against that etag', async () => {
     const { target, removals } = setup({ outcome: { kind: 'written', etag: 'etag-written', loosened: [] } });
     expect(await target.putItem('acme', { command: 'npx' }, true)).toBe('etag-written');

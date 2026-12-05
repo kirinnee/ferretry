@@ -193,6 +193,10 @@ export const SESSION_MCP_PROJECT_FILE = '.mcp.json';
 export const SessionMcpScopeSchema = z.enum(['project', 'login']);
 export type SessionMcpScope = z.infer<typeof SessionMcpScopeSchema>;
 
+/** What a machine add says when the address could not be looked at: it is added as typed, and the sign-in stays a choice. */
+export const MCP_UNREACHABLE_NOTE =
+  'Ferretry could not reach this address to see whether it signs in, so it is added as typed. If it needs a sign-in, use Sign in on its row.';
+
 export const SessionMcpNameSchema = z
   .string()
   .regex(
@@ -263,6 +267,22 @@ export const SessionMcpPreviewSchema = z.discriminatedUnion('scope', [
 ]);
 export type SessionMcpPreview = z.infer<typeof SessionMcpPreviewSchema>;
 
+/**
+ * A MACHINE add (`POST /v1/mcp/servers`): no ferret, no scope word in the path's body. Its own pair of schemas, not a
+ * member of the per-ferret unions above, because the per-ferret form still reads those as two scopes.
+ */
+export const SessionMcpMachinePreviewSchema = z.strictObject({
+  scope: z.literal('machine'),
+  replaces: z.boolean(),
+  /** Every ferret this daemon knows: each picks the server up the next time it starts. */
+  ferrets: z.number().int().nonnegative(),
+  /** The address answered like a server that needs a sign-in (a 401 or a WWW-Authenticate challenge), or the person said so. */
+  oauth: z.boolean(),
+  /** Present when the one look at the address got no answer: the server is added as typed, and this says so (never silently). */
+  note: z.string().min(1).optional(),
+});
+export type SessionMcpMachinePreview = z.infer<typeof SessionMcpMachinePreviewSchema>;
+
 export const SessionMcpAddedSchema = z.discriminatedUnion('scope', [
   z.strictObject({
     scope: z.literal('project'),
@@ -278,6 +298,16 @@ export const SessionMcpAddedSchema = z.discriminatedUnion('scope', [
   }),
 ]);
 export type SessionMcpAdded = z.infer<typeof SessionMcpAddedSchema>;
+
+export const SessionMcpMachineAddedSchema = z.strictObject({
+  scope: z.literal('machine'),
+  name: SessionMcpNameSchema,
+  /** The server signs in through Ferretry: sign in next (the sign-in routes); no ferret carries it before then. */
+  oauth: z.boolean(),
+  /** Present when the address could not be looked at, so it was added as typed (same sentence as the preview). */
+  note: z.string().min(1).optional(),
+});
+export type SessionMcpMachineAdded = z.infer<typeof SessionMcpMachineAddedSchema>;
 
 export const SessionMcpProjectServerSchema = z.strictObject({
   name: z.string().min(1),
@@ -432,6 +462,8 @@ export const McpItemSchema = z
     env: McpEnvSchema.optional(),
     url: z.url().optional(),
     auth: z.literal('oauth').optional(),
+    /** On for EVERY runtime of this machine at launch, whatever its profile stack names (a profile cannot subtract it). */
+    everywhere: z.literal(true).optional(),
     oauth: McpOAuthClientSchema.optional(),
     harness: RecordedHarnessKeySchema.optional(),
     clonedFrom: NonEmptyString.optional(),

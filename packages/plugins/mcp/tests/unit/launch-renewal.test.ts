@@ -133,7 +133,7 @@ describe('MCP launch renewal', () => {
     expect(leaks(w.provider, parts, logged)).toEqual([]);
   });
 
-  test('a fresh token is not refreshed, and a server nobody signed in to is listed but binds nothing', async () => {
+  test('a fresh token is not refreshed, and a server nobody signed in to is left out and binds nothing', async () => {
     // Arrange
     const signedIn = world({ expiresIn: 3600 });
     await signIn(signedIn);
@@ -148,11 +148,8 @@ describe('MCP launch renewal', () => {
     expect(envOf(fresh)).toEqual({ [NAMES.variable]: optionalSecretReference(NAMES.access) });
     expect(never.provider.tokenRequests).toHaveLength(0);
     expect(envOf(unsigned)).toEqual({});
-    expect(unsigned.find(part => part.kind === 'mcp' && part.name === 'linear')).toEqual({
-      kind: 'mcp',
-      name: 'linear',
-      config: { type: 'http', url: SERVER },
-    });
+    // Written as a plain address it would make the harness meet a 401 and start its own login: not written at all.
+    expect(unsigned.find(part => part.kind === 'mcp' && part.name === 'linear')).toBeUndefined();
   });
 
   test('a refresh the issuer rejects leaves the server needing a new sign-in, and the launch still starts', async () => {
@@ -202,7 +199,8 @@ describe('MCP launch renewal', () => {
 
     // Assert
     expect(first.filter(part => part.kind === 'mcp')).toHaveLength(2);
-    expect(second.filter(part => part.kind === 'mcp')).toHaveLength(2);
+    // A damaged record holds no token, so the signing-in server is left out (the launch still starts, with the other).
+    expect(second.filter(part => part.kind === 'mcp')).toHaveLength(1);
   });
 
   test('a project server signed in to for this folder is renewed by its own share and handed on as a local entry', async () => {

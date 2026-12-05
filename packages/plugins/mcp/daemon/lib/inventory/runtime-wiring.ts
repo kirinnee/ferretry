@@ -52,7 +52,7 @@ export async function componentsOf(
   const carried = await Promise.all(names.map(async name => [name, await layeredMcp(runtimes, name)] as const));
   return [...items].map(([name, item]) => ({
     name,
-    runtimes: carried.filter(([, set]) => set.has(name)).map(([runtime]) => runtime),
+    runtimes: carried.filter(([, set]) => item.everywhere === true || set.has(name)).map(([runtime]) => runtime),
     ...(item.auth === undefined ? {} : { auth: item.auth }),
   }));
 }

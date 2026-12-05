@@ -11,15 +11,24 @@
  * ferret's runtime launches with — two reviewed changes written through {@link McpLoginTarget}, which is Gate's config
  * route under the caller's own standing, so nothing here is a second way to change the setup.
  *
- * Both scopes run {@link mcpServerRefusal} first, the same rule the form runs as a person types.
+ * MACHINE: no ferret is needed. The server becomes ONE item (`config/mcp/<name>.yaml`) marked `everywhere: true`, which a
+ * launch reads for EVERY runtime whatever its profile stack names (`launch-parts.ts`), so a profile made later has it
+ * too and nothing is written to any profile. An address is looked at once, unauthenticated: one that asks for a sign-in
+ * is recorded `auth: oauth`, and the person signs in next (the sign-in routes). A server that signs in and has no
+ * token yet is left out of every launch, so no harness ever starts its own login.
+ *
+ * Every scope runs {@link mcpServerRefusal} first, the same rule the form runs as a person types.
  */
 import { byRecordedHarnessKey } from '@ferretry/core-ferrets/contract';
 import { posix } from 'node:path';
 import {
+  MCP_UNREACHABLE_NOTE,
   type McpItem,
   mcpServerRefusal,
   SESSION_MCP_PROJECT_FILE,
   type SessionMcpAdded,
+  type SessionMcpMachineAdded,
+  type SessionMcpMachinePreview,
   type SessionMcpAddRequest,
   type SessionMcpDiffLine,
   type SessionMcpListing,
@@ -29,6 +38,7 @@ import {
   type SessionMcpServer,
 } from '../../../contract/index.ts';
 import type { McpFerretView } from '../inventory/service.ts';
+import type { McpChallenge, McpChallengeProbe } from '../probe-challenge.ts';
 import {
   hasProjectServer,
   lineDiff,
@@ -118,6 +128,8 @@ export interface SessionMcpServiceDeps {
   projectFolders(): Promise<readonly McpProjectFolder[]>;
   readonly files: McpProjectFiles;
   readonly login: McpLoginTarget;
+  /** The one look at a typed address (a machine add): does it ask for a sign-in? */
+  readonly probe: McpChallengeProbe;
 }
 
 /** Every refusal, with the HTTP status and code the mount answers it with. */
@@ -275,6 +287,42 @@ export class SessionMcpService {
     return { scope: 'login', name: request.name, runtime: runtime.name, profile: profile.name };
   }
 
+  /** What adding `request` for every ferret would do: whether it replaces an item, how many ferrets, whether it signs in. Writes nothing. */
+  async previewMachine(request: SessionMcpPreviewRequest): Promise<SessionMcpMachinePreview> {
+    refuseServer('login', request.server);
+    const [replaces, ferrets, challenge] = await Promise.all([
+      this.deps.login.hasItem(request.name),
+      this.deps.ferrets.list(),
+      this.#challenge(request.server),
+    ]);
+    return {
+      scope: 'machine',
+      replaces,
+      ferrets: ferrets.length,
+      oauth: signsIn(request.server, challenge),
+      ...(challenge === 'unreachable' ? { note: MCP_UNREACHABLE_NOTE } : {}),
+    };
+  }
+
+  /** The item, once, marked `everywhere`; `auth: oauth` when the address asked for a sign-in. Nothing else is written. */
+  async addMachine(request: SessionMcpPreviewRequest): Promise<SessionMcpMachineAdded> {
+    refuseServer('login', request.server);
+    const challenge = await this.#challenge(request.server);
+    const oauth = signsIn(request.server, challenge);
+    const replaces = await this.deps.login.hasItem(request.name);
+    await this.deps.login.putItem(request.name, { ...itemInput(request.server, oauth), everywhere: true }, !replaces);
+    return {
+      scope: 'machine',
+      name: request.name,
+      oauth,
+      ...(challenge === 'unreachable' ? { note: MCP_UNREACHABLE_NOTE } : {}),
+    };
+  }
+
+  async #challenge(server: SessionMcpServer): Promise<McpChallenge | undefined> {
+    return server.transport === 'url' ? await this.deps.probe.challenge(server.url) : undefined;
+  }
+
   async #session(sessionId: string): Promise<McpFerretView> {
     const ferret = await this.deps.ferrets.get(sessionId);
     if (ferret === undefined) throw new SessionMcpRefusal(404, 'not-found', `no ferret ${sessionId}`);
@@ -347,9 +395,13 @@ function lineDiffOf(state: ProjectState, request: SessionMcpPreviewRequest): Ses
   return lineDiff(state.reading.text ?? '', after);
 }
 
+/** Whether a server signs in: the person said so, or its address asked for it. */
+const signsIn = (server: SessionMcpServer, challenge: McpChallenge | undefined): boolean =>
+  server.transport === 'url' && (server.oauth || challenge === 'oauth');
+
 /** One server as an MCP item spells it. */
-function itemInput(server: SessionMcpServer): McpItem {
-  if (server.transport === 'url') return { url: server.url, ...(server.oauth ? { auth: 'oauth' as const } : {}) };
+function itemInput(server: SessionMcpServer, oauth: boolean = server.transport === 'url' && server.oauth): McpItem {
+  if (server.transport === 'url') return { url: server.url, ...(oauth ? { auth: 'oauth' as const } : {}) };
   return {
     command: server.command,
     args: [...server.args],
