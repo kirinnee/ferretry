@@ -1,0 +1,42 @@
+2026-12-05T07:23:44.429Z world up: 10 big board items; results go to /tmp/claude-1000/is-rig-after-clean
+2026-12-05T07:23:47.095Z == profile clean: 0 ms RTT, 0 kbps, 0% loss, cold-open cap 30 s (5-min load 13.0)
+2026-12-05T07:23:55.227Z [clean] chat send run 1: shown 25 ms, gone 0 ms, ledger 25 ms, box 25 ms, labels 25 ms Sending | 649 ms Delivered
+2026-12-05T07:23:58.397Z [clean] chat send run 2: shown 29 ms, gone 0 ms, ledger 29 ms, box 29 ms, labels 29 ms Sending | 575 ms Delivered
+2026-12-05T07:24:01.583Z [clean] chat send run 3: shown 21 ms, gone 0 ms, ledger 21 ms, box 21 ms, labels 21 ms Sending | 614 ms Delivered
+2026-12-05T07:24:04.803Z [clean] chat send run 4: shown 24 ms, gone 0 ms, ledger 24 ms, box 24 ms, labels 24 ms Sending | 617 ms Delivered
+2026-12-05T07:24:07.984Z [clean] chat send run 5: shown 31 ms, gone 0 ms, ledger 31 ms, box 31 ms, labels 31 ms Sending | 606 ms Delivered
+2026-12-05T07:24:46.791Z [clean] chat blackout run 1: shown 25 ms, labels 25 ms Sending | 8410 ms waiting for connection · Queued on this phone | 9235 ms Sending | 12455 ms waiting for connection · Queued on this phone | 13538 ms Sending | 16805 ms waiting for connection · Queued on this phone | 20558 ms Sending | 21184 ms waiting for connection · Queued on this phone | 21910 ms Sending | 25927 ms waiting for connection · Queued on this phone | 35394 ms Sending | 36129 ms Delivered, restore → ledger -29727 ms, daemon held 1×
+2026-12-05T07:25:21.268Z [clean] chat blackout run 2: shown 22 ms, labels 22 ms Sending | 8330 ms waiting for connection · Queued on this phone | 8648 ms Sending | 12369 ms waiting for connection · Queued on this phone | 12758 ms Sending | 16777 ms waiting for connection · Queued on this phone | 20172 ms Sending | 21139 ms waiting for connection · Queued on this phone | 22947 ms Sending | 26380 ms waiting for connection · Queued on this phone | 31474 ms Sending | 31801 ms Delivered, restore → ledger -29724 ms, daemon held 1×
+2026-12-05T07:25:54.307Z [clean] chat blackout run 3: shown 22 ms, labels 22 ms Sending | 8327 ms waiting for connection · Queued on this phone | 8930 ms Sending | 12367 ms waiting for connection · Queued on this phone | 12952 ms Sending | 16907 ms waiting for connection · Queued on this phone | 18274 ms Sending | 21136 ms waiting for connection · Queued on this phone | 28493 ms Sending | 29815 ms waiting for connection · Queued on this phone | 30046 ms Sending | 30343 ms Delivered, restore → ledger -29741 ms, daemon held 1×
+2026-12-05T07:26:28.812Z [clean] chat blackout run 4: shown 24 ms, labels 24 ms Sending | 8369 ms waiting for connection · Queued on this phone | 9314 ms Sending | 12415 ms waiting for connection · Queued on this phone | 14101 ms Sending | 16758 ms waiting for connection · Queued on this phone | 17542 ms Sending | 21141 ms waiting for connection · Queued on this phone | 26893 ms Sending | 29811 ms waiting for connection · Queued on this phone | 31503 ms Sending | 31809 ms Delivered, restore → ledger -29728 ms, daemon held 1×
+2026-12-05T07:27:03.784Z [clean] chat blackout run 5: shown 20 ms, labels 20 ms Sending | 8365 ms waiting for connection · Queued on this phone | 8786 ms Sending | 12408 ms waiting for connection · Queued on this phone | 13694 ms Sending | 16930 ms waiting for connection · Queued on this phone | 19895 ms Sending | 21070 ms waiting for connection · Queued on this phone | 23367 ms Sending | 26421 ms waiting for connection · Queued on this phone | 31508 ms Sending | 32259 ms Delivered, restore → ledger -29746 ms, daemon held 1×
+2026-12-05T07:27:03.806Z [clean] chatSend took 197 s
+2026-12-05T07:27:08.685Z [clean] chat reply run 1 reply200: 94 ms, 5966 B down, 1431 B up
+2026-12-05T07:27:12.304Z [clean] chat reply run 1 reply4k: 1086 ms, 7660 B down, 1832 B up
+2026-12-05T07:27:34.822Z [clean] chat reply run 1 turn: last record 451 ms after it was written, 90025 B down
+2026-12-05T07:27:37.888Z [clean] chat reply run 1 reply40k: 555 ms, 42635 B down, 910 B up
+2026-12-05T07:27:43.293Z [clean] chat reply run 2 reply200: 660 ms, 2727 B down, 1431 B up
+2026-12-05T07:27:46.303Z [clean] chat reply run 2 reply4k: 486 ms, 6243 B down, 1248 B up
+2026-12-05T07:28:08.835Z [clean] chat reply run 2 turn: last record 494 ms after it was written, 88908 B down
+2026-12-05T07:28:11.943Z [clean] chat reply run 2 reply40k: 585 ms, 42960 B down, 1099 B up
+2026-12-05T07:28:17.412Z [clean] chat reply run 3 reply200: 1172 ms, 3474 B down, 1644 B up
+2026-12-05T07:28:20.469Z [clean] chat reply run 3 reply4k: 533 ms, 6243 B down, 1248 B up
+2026-12-05T07:28:42.982Z [clean] chat reply run 3 turn: last record 465 ms after it was written, 90054 B down
+2026-12-05T07:28:46.053Z [clean] chat reply run 3 reply40k: 558 ms, 42960 B down, 1099 B up
+2026-12-05T07:28:51.652Z [clean] chat reply run 4 reply200: 674 ms, 3474 B down, 1644 B up
+2026-12-05T07:28:54.652Z [clean] chat reply run 4 reply4k: 479 ms, 6947 B down, 1619 B up
+2026-12-05T07:29:17.200Z [clean] chat reply run 4 turn: last record 455 ms after it was written, 90502 B down
+2026-12-05T07:29:20.315Z [clean] chat reply run 4 reply40k: 571 ms, 42635 B down, 910 B up
+2026-12-05T07:29:27.615Z [clean] chat reply run 5 reply200: 725 ms, 3474 B down, 1644 B up
+2026-12-05T07:29:30.592Z [clean] chat reply run 5 reply4k: 465 ms, 6947 B down, 1619 B up
+2026-12-05T07:29:53.119Z [clean] chat reply run 5 turn: last record 488 ms after it was written, 90882 B down
+2026-12-05T07:29:55.982Z [clean] chat reply run 5 reply40k: 350 ms, 42635 B down, 910 B up
+2026-12-05T07:29:56.028Z [clean] chatReply took 172 s
+2026-12-05T07:30:33.461Z [clean] chat resume run 1: 10/10 shown, 520589 B down for 23390 B missed
+2026-12-05T07:31:10.521Z [clean] chat resume run 2: 10/10 shown, 520589 B down for 23390 B missed
+2026-12-05T07:31:47.760Z [clean] chat resume run 3: 10/10 shown, 520589 B down for 23390 B missed
+2026-12-05T07:32:24.840Z [clean] chat resume run 4: 10/10 shown, 519367 B down for 23390 B missed
+2026-12-05T07:33:02.281Z [clean] chat resume run 5: 10/10 shown, 520596 B down for 23390 B missed
+2026-12-05T07:33:02.305Z [clean] chatResume took 186 s
+2026-12-05T07:33:02.384Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 0 TCP sockets owned, 0 with a non-loopback peer
+2026-12-05T07:33:02.398Z done

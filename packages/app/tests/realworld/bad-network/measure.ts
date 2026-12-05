@@ -23,7 +23,7 @@ import {
   waitFor,
   watchBus,
 } from './phone.ts';
-import { chatReplies, chatResume, chatSends } from './chat.ts';
+import { chatDarkSends, chatReplies, chatResume, chatSends } from './chat.ts';
 import type { World } from './world.ts';
 import { LEAD_FERRET } from './seed.ts';
 
@@ -464,6 +464,14 @@ export const measureProfile = async (
       'chatSend',
       () =>
         chatSends(
+          { world, context, options: { runs: options.runs, blackoutMs: options.blackoutMs, log: options.log } },
+          out,
+        ),
+    ],
+    [
+      'chatDark',
+      () =>
+        chatDarkSends(
           { world, context, options: { runs: options.runs, blackoutMs: options.blackoutMs, log: options.log } },
           out,
         ),
