@@ -57,7 +57,7 @@ export async function preflight(from: string, to: string, lock: LockProbe): Prom
     problems.push(`${from} has no layout-version file, so it is not a v4 home`);
   } else if (marker !== `${V4_LAYOUT_VERSION}\n`) {
     problems.push(
-      `${from}/layout-version says ${JSON.stringify(marker.trim())}; this tool converts layout ${V4_LAYOUT_VERSION} (4.291.x) only. Update v4 to 4.291.x first.`,
+      `${from}/layout-version says ${JSON.stringify(marker.trim())}; this tool converts layout ${V4_LAYOUT_VERSION} (4.291.x and 4.296.x) only. Update v4 to 4.296.x first.`,
     );
   }
   if (await exists(v4.daemonLock)) {
