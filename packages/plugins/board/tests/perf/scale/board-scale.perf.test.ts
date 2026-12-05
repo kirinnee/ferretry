@@ -24,8 +24,8 @@ import { CallCounter, hold, type Measured, measure, type Probe } from './loop-me
  * THE BOARD SCALE BENCH (card F8127, BEFORE): what Board, its GitHub watcher and Asks (the agenda) cost the daemon's MAIN thread
  * on a board the size of the owner's v4 board (8,400 tasks: 7,400 closed or merged, ~1,000 open, ~40 with a live PR) and an agenda
  * with a long closed history, measured against the v4 owner-scale failures: per-tick task scans, the watcher polling over closed
- * tasks, per-request full reads, agenda history re-reads, write amplification and memory per task. It changes no product code and
- * gates nothing yet: it MEASURES, so each fix after it shows its own before and after.
+ * tasks, per-request full reads, agenda history re-reads, write amplification and memory per task. It changes no product code: it
+ * MEASURES, and the gates below judge the numbers (the ones the code now meets are ON; see GATES).
  *
  * Everything is SYNTHETIC and lives under `mkdtemp(os.tmpdir())` (removed in `afterAll`); no real task, agenda or `~/.ferretry*` is
  * read. Board and Asks are the REAL daemon halves on the test host, each over the kernel's REAL disk state port (so every file
@@ -66,15 +66,36 @@ const BYSTANDER_MS = 1_000;
 const MACHINE_ID = 'fy_daemon_bench000000000000000000000000000000000000';
 
 /**
- * THE GATES the fixes after this PR switch on, as numbers (`undefined` is off). The targets are the never-block budgets
- * (docs/design/never-block.md §1.2): idle main thread ≤ 2 %, no slice over 50 ms, a GET p99 ≤ 50 ms, ≤ 1 GiB RSS.
+ * THE GATES, as numbers (`undefined` is off). The targets are the owner's budgets (card F8160, never-block §1.2): idle main thread
+ * < 5 %, no loop stall over 50 ms, a one-task GET p99 ≤ 50 ms, ≤ 1 GiB RSS. A gate is ON only where the owner-scale AFTER run
+ * (RESULTS.md) meets it; a gate that is still missed stays OFF here, with its gap in RESULTS.md, and is never loosened.
+ *
+ * ON (met at 8,400 and at 10,000 tasks):
+ *  - `getP99MsMax` 50: judged on an OWNER-SCALE run only (`FY_BENCH_TASKS`). At the CI size (840 tasks, 40 agendas) a GET took p99
+ *    31 ms on the code before board A (da16832e1b), under 50, so a timing gate there could never fail; and p99 of 100 reads is the
+ *    slowest one, which is warm-up noise on a shared runner.
+ *  - `getFsReadsPerOpMax` 10: the deterministic form of the same claim, judged at EVERY size. A one-task GET read EVERY agenda
+ *    (164 file reads at 40 agendas, 1,604 at 400) before board A, and reads 2 now, whatever the number of agendas. RED on da16832e1b.
+ *
+ * OFF, and why (owner scale, AFTER fixes A, B, C):
+ *  - `idleMainBusyPctMax` 5: the idle share measured 87.8 % at 8,400 tasks (115.1 % at 10,000): the GitHub watch costs 26.2 s of main
+ *    CPU per 30 s tick (the share's other term, the 60 s sweep, is 0.6 %). The watcher fix (PR D) is still to land.
+ *  - `idleStallMaxMs` 50: the worst stall in the timer window measured 178 ms at 8,400 tasks (167 ms at 10,000): the gate sweep
+ *    (108.9 s of main CPU in one tick; PR J) and the watch.
  */
 const GATES: {
   readonly idleMainBusyPctMax: number | undefined;
   readonly idleStallMaxMs: number | undefined;
   readonly getP99MsMax: number | undefined;
+  readonly getFsReadsPerOpMax: number | undefined;
   readonly rssMbMax: number | undefined;
-} = { idleMainBusyPctMax: undefined, idleStallMaxMs: undefined, getP99MsMax: undefined, rssMbMax: undefined };
+} = {
+  idleMainBusyPctMax: undefined,
+  idleStallMaxMs: undefined,
+  getP99MsMax: 50,
+  getFsReadsPerOpMax: 10,
+  rssMbMax: undefined,
+};
 
 /** A clock on real time, so a timer waits as long as it says. Its timers are held until `arm`, so the boot's jobs wait for the bench. */
 class RealClock implements DrivenClock {
@@ -812,14 +833,17 @@ describe(`Board, the GitHub watch and the agenda on a ${String(TASKS)}-task synt
   }, 1_800_000);
 });
 
-/** Judges the measured windows against the gates that are on; with none on (this PR), nothing is asserted. */
+/** Judges the measured windows against the gates that are on. */
 function expectGates(measured: { readonly idle?: Measured; readonly get?: Measured }): void {
   if (GATES.idleMainBusyPctMax !== undefined && idleShare !== undefined)
     expect(idleShare).toBeLessThanOrEqual(GATES.idleMainBusyPctMax);
   if (GATES.idleStallMaxMs !== undefined && measured.idle !== undefined)
     expect(measured.idle.stall.max).toBeLessThanOrEqual(GATES.idleStallMaxMs);
   const get = measured.get?.latency['GET /v1/board/tasks/:taskId'];
-  if (GATES.getP99MsMax !== undefined && get !== undefined) expect(get.p99).toBeLessThanOrEqual(GATES.getP99MsMax);
+  if (GATES.getP99MsMax !== undefined && get !== undefined && MANUAL)
+    expect(get.p99).toBeLessThanOrEqual(GATES.getP99MsMax);
+  if (GATES.getFsReadsPerOpMax !== undefined && measured.get !== undefined && get !== undefined && get.count > 0)
+    expect(sumOf(measured.get.fsCalls, false) / get.count).toBeLessThanOrEqual(GATES.getFsReadsPerOpMax);
   if (GATES.rssMbMax !== undefined && measured.idle !== undefined)
     expect(measured.idle.rssMb.peak).toBeLessThanOrEqual(GATES.rssMbMax);
 }
