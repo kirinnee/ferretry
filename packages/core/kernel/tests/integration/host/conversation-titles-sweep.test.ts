@@ -2,7 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { FakeAsks } from '../../../../asks/contract/testing/index.ts';
 import { Harnesses, Runners } from '../../../../ferrets/contract/index.ts';
-import type { HarnessHistoryFiles, HarnessHistorySource } from '../../../../ferrets/contract/index.ts';
+import type {
+  HarnessHistoryFiles,
+  HarnessHistorySource,
+  HarnessTranscriptBytes,
+} from '../../../../ferrets/contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../../ferrets/contract/testing/index.ts';
 import { Bearers, type FerretBearerDirectory } from '../../../../gate/contract/index.ts';
 import { FakeGate, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
@@ -73,10 +77,33 @@ class Tree implements HarnessHistoryFiles {
   }
 }
 
-/** The fake Claude Code: the real contract's fake, plus the owner's history it hands over (as the real plugin does). */
+/**
+ * The fake Claude Code: the real contract's fake, plus the owner's history it hands over (as the real plugin does), and the
+ * ferret's own transcript as a proved byte handle over the same tree (what the title sweep reads, forward, instead of listing).
+ */
 class HistoryHarness extends FakeHarness {
+  /** The tree path of the one ferret's own transcript, once the test knows it. */
+  ownTranscript: string | undefined;
   constructor(readonly tree: Tree) {
     super();
+  }
+  override async transcriptBytes(): Promise<HarnessTranscriptBytes | undefined> {
+    const path = this.ownTranscript;
+    const file = path === undefined ? undefined : this.tree.files.get(path);
+    if (path === undefined || file === undefined) return undefined;
+    const bytes = file.bytes;
+    return {
+      format: 'claude',
+      file: path,
+      size: bytes.length,
+      mtimeMs: file.modifiedMs,
+      read: async (offset, length) => {
+        this.tree.opened.push(path);
+        return bytes.slice(offset, offset + length);
+      },
+      stat: async () => ({ size: bytes.length, mtimeMs: file.modifiedMs }),
+      close: async () => undefined,
+    };
   }
   async historySources(): Promise<readonly HarnessHistorySource[]> {
     return [{ kind: 'computer', label: 'owner', files: this.tree }];
@@ -163,13 +190,14 @@ interface World {
 
 async function boot(): Promise<World> {
   const tree = new Tree();
+  const harness = new HistoryHarness(tree);
   const h = await testHost({
     plugins: [
       real('ferrets'),
       real('mailbox'),
       real('conversation'),
       real('agenda'),
-      harnessPlugin(new HistoryHarness(tree)),
+      harnessPlugin(harness),
       runnerPlugin(new FakeRunner()),
       bearerProbe,
     ],
@@ -188,6 +216,7 @@ async function boot(): Promise<World> {
     .harnessConversation;
   expect(conversation, 'the started ferret runs a conversation').toBeDefined();
   const transcript = `projects/-work-a/${conversation as string}.jsonl`;
+  harness.ownTranscript = transcript;
   tree.put(transcript, exchange());
   const shown = async () => {
     const found = (await h.request('GET', `/v1/ferrets/${id}`)).json<{ title?: string; titleSource?: string }>();
@@ -270,6 +299,7 @@ describe('r11 S11 round 3: the sweep reads only for a RUNNING ferret that is sti
     const w = await boot();
     await wind(w, 3_000);
     w.tree.opened.length = 0;
+    w.tree.listed.length = 0;
 
     w.tree.put(OTHER, exchange());
     w.tree.put(w.transcript, record({ type: 'ai-title', aiTitle: LATE }));
@@ -278,6 +308,8 @@ describe('r11 S11 round 3: the sweep reads only for a RUNNING ferret that is sti
     expect(await w.shown()).toEqual({ title: LATE, titleSource: 'auto' });
     expect(w.tree.opened.filter(path => path === OTHER)).toEqual([]);
     expect(w.tree.opened.some(path => path === w.transcript)).toBe(true);
+    // B214 W1-1: a sweep tick lists no folder at all (it used to list the whole harness tree every 5 s).
+    expect(w.tree.listed).toEqual([]);
   });
 
   test('a ferret resumed after it stopped is watched again', async () => {

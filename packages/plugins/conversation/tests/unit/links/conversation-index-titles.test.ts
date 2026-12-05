@@ -522,309 +522,54 @@ describe('ordinary text is shown as written, and the wire never gets a row it re
   });
 });
 
-describe('a scoped update (the title sweep) reads only the conversations it is asked about (r11 S11 round 3)', () => {
-  test('only the named conversation is read, nothing else is added or dropped, and the index is not marked fresh', async () => {
-    const { index, owner, offered } = setup({ names: () => ferretOf({ titleSource: 'auto' }) });
-    owner.set(pathOf(A), talk('please fix the login page'));
-    owner.set(pathOf(B), talk('rewrite the release notes'));
-    await index.refresh();
-    expect(index.query().conversations).toHaveLength(2);
-    offered.length = 0;
-
-    // The ferret's CLI titles its conversation; an unrelated transcript changes, and a third one appears.
-    owner.append(pathOf(A), rec({ type: 'ai-title', aiTitle: 'Fix flaky login test' }));
-    owner.append(pathOf(B), talk('and mention the beta'));
-    const C = '3b1a4a52-0000-4000-8000-00000000000c';
-    owner.set(pathOf(C), talk('something new'));
-    owner.resetReads();
-
-    await index.refreshConversations(new Set([`claude-code:${A}`]));
-
-    expect([...owner.readByPath.keys()]).toEqual([pathOf(A)]);
-    expect(offered).toEqual([{ ferret: 'ms-12', title: 'Fix flaky login test' }]);
-    // The unrelated ones are exactly as they were: B not re-read, C not added.
-    expect(index.query().conversations).toHaveLength(2);
-
-    // A listing still does its own full update afterwards and finds both.
-    owner.resetReads();
-    await index.refresh();
-    expect(index.query().conversations).toHaveLength(3);
-    expect([...owner.readByPath.keys()].sort()).toEqual([pathOf(B), pathOf(C)].sort());
-  });
-
-  test('a harness no watched conversation belongs to is not even listed', async () => {
-    const { index, owner, codex } = setup({ names: () => ferretOf({ titleSource: 'auto' }) });
-    owner.set(pathOf(A), talk('please fix the login page'));
-    codex.set(
-      `sessions/2026/02/01/rollout-2026-02-01T09-00-00-${CODEX}.jsonl`,
-      codexRollout(CODEX, '/work/app', 'fix'),
-    );
-    await index.refresh();
-    const listed: string[] = [];
-    const entries = codex.entries.bind(codex);
-    codex.entries = async directory => {
-      listed.push(directory);
-      return await entries(directory);
-    };
-    await index.refreshConversations(new Set([`claude-code:${A}`]));
-    expect(listed).toEqual([]);
-  });
-});
-
-describe('a scoped update touches only the conversations it was scoped to (r11 S11 round 4 a, b)', () => {
+describe('a refresh clears a ferret or an owner title only while its ferret is gone (r11 S11 round 5 a)', () => {
   const rolloutOf = (id: string) => `sessions/2026/02/01/rollout-2026-02-01T09-00-00-${id}.jsonl`;
   const CODEX2 = '5c1e0e3a-0000-4000-8000-0000000000bb';
-  const nameOf = (index: ConversationIndex, id: string) =>
-    index.query().conversations.find(entry => entry.row.id === id)?.row.name;
+  const OWNER = 'Owner chose this';
+  const both = (): FerretConversationNames =>
+    new Map([
+      [`codex:${CODEX}`, { ferret: 'ms-9', name: 'Ms-9', titleSource: 'auto' as const, title: 'Build one' }],
+      [`codex:${CODEX2}`, { ferret: 'ms-8', name: 'Ms-8', titleSource: 'owner' as const, title: OWNER }],
+    ]);
+  const bRow = (sqlite: ReturnType<typeof memorySqlite>) =>
+    sqlite.database
+      .query('SELECT ferret_id, ferret_name, ferret_title, ferret_title_owner, title FROM conv WHERE id = ?')
+      .get(CODEX2) as Record<string, unknown>;
 
-  test('(a) scoped to one Codex thread, another thread whose name left the index keeps its stored name; the scoped one is updated', async () => {
-    const { index, codex } = setup({
-      names: () => new Map([[`codex:${CODEX}`, { ferret: 'ms-9', name: 'Ms-9', titleSource: 'auto' }]]),
-    });
-    codex.set(rolloutOf(CODEX), codexRollout(CODEX, '/work/app', 'fix the build'));
-    codex.set(rolloutOf(CODEX2), codexRollout(CODEX2, '/work/app', 'write the notes'));
-    codex.set(
-      'session_index.jsonl',
-      rec({ id: CODEX, thread_name: 'Build one' }) + rec({ id: CODEX2, thread_name: 'Notes two' }),
-    );
-    await index.refresh();
-    expect(nameOf(index, CODEX)).toBe('Build one');
-    expect(nameOf(index, CODEX2)).toBe('Notes two');
-
-    // The index file now renames the scoped thread, drops the other thread's name and names a third thread nobody scoped.
-    codex.set('session_index.jsonl', rec({ id: CODEX, thread_name: 'Build one, renamed' }));
-    await index.refreshConversations(new Set([`codex:${CODEX}`]));
-    expect(nameOf(index, CODEX)).toBe('Build one, renamed');
-    expect(nameOf(index, CODEX2)).toBe('Notes two');
-
-    // The file was not marked as read: the next full update still applies it everywhere.
-    await index.refresh();
-    expect(nameOf(index, CODEX2)).not.toBe('Notes two');
-  });
-
-  test('(a) a scoped update stores no name for a thread it was not scoped to', async () => {
-    const { index, codex, stored } = setup({
-      names: () => new Map([[`codex:${CODEX}`, { ferret: 'ms-9', name: 'Ms-9', titleSource: 'auto' }]]),
-    });
-    codex.set(rolloutOf(CODEX), codexRollout(CODEX, '/work/app', 'fix the build'));
-    codex.set(rolloutOf(CODEX2), codexRollout(CODEX2, '/work/app', 'write the notes'));
-    await index.refresh();
-    codex.set(
-      'session_index.jsonl',
-      rec({ id: CODEX, thread_name: 'Build one' }) + rec({ id: CODEX2, thread_name: 'Notes two' }),
-    );
-    await index.refreshConversations(new Set([`codex:${CODEX}`]));
-    expect(nameOf(index, CODEX)).toBe('Build one');
-    expect(stored()).not.toContain('Notes two');
-  });
-
-  describe('ferret names and owner titles under a scoped update (r11 S11 round 5 a)', () => {
-    const OWNER = 'Owner chose this';
-    /** Two Codex threads, each with its own ferret; B's has an owner title over B's CLI title "Other CLI title". */
-    const world = (snapshot: { value: FerretConversationNames }) => {
-      const made = setup({ names: () => snapshot.value });
-      made.codex.set(rolloutOf(CODEX), codexRollout(CODEX, '/work/app', 'fix the build'));
-      made.codex.set(rolloutOf(CODEX2), codexRollout(CODEX2, '/work/app', 'write the notes'));
-      made.codex.set(
-        'session_index.jsonl',
-        rec({ id: CODEX, thread_name: 'Build one' }) + rec({ id: CODEX2, thread_name: 'Other CLI title' }),
-      );
-      return made;
-    };
-    const both = (): FerretConversationNames =>
-      new Map([
-        [`codex:${CODEX}`, { ferret: 'ms-9', name: 'Ms-9', titleSource: 'auto' as const, title: 'Build one' }],
-        [`codex:${CODEX2}`, { ferret: 'ms-8', name: 'Ms-8', titleSource: 'owner' as const, title: OWNER }],
-      ]);
-    const bRow = (sqlite: ReturnType<typeof memorySqlite>) =>
-      sqlite.database
-        .query('SELECT ferret_id, ferret_name, ferret_title, ferret_title_owner, title FROM conv WHERE id = ?')
-        .get(CODEX2) as Record<string, unknown>;
-
-    test('the reviewer repro: B is absent from the snapshot and a scoped refresh of A renames A; B keeps its ferret, owner title and shown title', async () => {
-      const snapshot = { value: both() };
-      const { index, codex, sqlite, offered } = world(snapshot);
-      await index.refresh();
-      const before = bRow(sqlite);
-      expect(before).toMatchObject({ ferret_id: 'ms-8', ferret_title: OWNER, ferret_title_owner: 1 });
-      expect(nameOf(index, CODEX2)).toBe(OWNER);
-
-      snapshot.value = new Map([...both()].filter(([key]) => key === `codex:${CODEX}`));
-      codex.set(
-        'session_index.jsonl',
-        rec({ id: CODEX, thread_name: 'Build one, renamed' }) + rec({ id: CODEX2, thread_name: 'Other CLI title' }),
-      );
-      offered.length = 0;
-      await index.refreshConversations(new Set([`codex:${CODEX}`]));
-      expect(nameOf(index, CODEX)).toBe('Build one, renamed');
-      expect(bRow(sqlite)).toEqual(before);
-      expect(nameOf(index, CODEX2)).toBe(OWNER);
-      // Nothing is offered for B (not in scope); A's ferret is offered its CLI's new title.
-      expect(offered).toEqual([{ ferret: 'ms-9', title: 'Build one, renamed' }]);
-    });
-
-    test("a scoped refresh does not read the snapshot rows of another conversation: B's ferret renamed meanwhile is not applied until a full refresh", async () => {
-      const snapshot = { value: both() };
-      const { index, sqlite } = world(snapshot);
-      await index.refresh();
-      snapshot.value = new Map([...both()].map(([key, ferret]) => [key, { ...ferret, name: `${ferret.name}-x` }]));
-      await index.refreshConversations(new Set([`codex:${CODEX}`]));
-      expect(bRow(sqlite)).toMatchObject({ ferret_name: 'Ms-8', ferret_title: OWNER });
-      await index.refresh();
-      expect(bRow(sqlite)).toMatchObject({ ferret_name: 'Ms-8-x', ferret_title: OWNER });
-    });
-
-    test("a scoped refresh never reads another conversation's linked row at all (the cleanup is scoped in SQL)", async () => {
-      const snapshot = { value: both() };
-      const { index, codex, sqlite } = world(snapshot);
-      await index.refresh();
-      snapshot.value = new Map([...both()].filter(([key]) => key === `codex:${CODEX}`));
-      codex.set(
-        'session_index.jsonl',
-        rec({ id: CODEX, thread_name: 'Build one, renamed' }) + rec({ id: CODEX2, thread_name: 'Other CLI title' }),
-      );
-      // Every row any query returns during the scoped refresh is recorded: B's must never be among them.
-      const returned: string[] = [];
-      const query = sqlite.query;
-      sqlite.query = <Row>(sql: string, params: readonly unknown[] = []) => {
-        const rows = query<Row>(sql, params);
-        for (const row of rows as readonly Record<string, unknown>[])
-          if (row.id === CODEX2 && 'ferret_title' in row) returned.push(sql);
-        return rows;
-      };
-      await index.refreshConversations(new Set([`codex:${CODEX}`]));
-      sqlite.query = query;
-      expect(returned).toEqual([]);
-      expect(bRow(sqlite)).toMatchObject({ ferret_id: 'ms-8', ferret_title: OWNER, ferret_title_owner: 1 });
-    });
-
-    test('a FULL refresh keeps an owner title while its ferret is in the snapshot or the snapshot cannot be read; it drops it only once the ferret is gone', async () => {
-      const snapshot = { value: both() };
-      let failing = false;
-      const sqlite = memorySqlite();
-      const codex = new MemoryHistory();
-      codex.set(rolloutOf(CODEX2), codexRollout(CODEX2, '/work/app', 'write the notes'));
-      codex.set('session_index.jsonl', rec({ id: CODEX2, thread_name: 'Other CLI title' }));
-      const index = new ConversationIndex({
-        sqlite: () => sqlite,
-        sources: async () => [
-          { harness: 'codex', parser: 'codex', kind: 'computer', label: 'codex-owner', files: codex },
-        ],
-        ferretNames: async () => {
-          if (failing) throw new Error('registry unavailable');
-          return snapshot.value;
-        },
-        parsers: PARSERS,
-        nowMs: () => 0,
-        adoptTitle: async () => 'kept',
-      });
-      await index.refresh();
-      expect(bRow(sqlite)).toMatchObject({ ferret_id: 'ms-8', ferret_title: OWNER });
-      // The registry cannot be read: nothing changes.
-      failing = true;
-      await index.refresh();
-      expect(bRow(sqlite)).toMatchObject({ ferret_id: 'ms-8', ferret_title: OWNER });
-      // Readable again, the ferret still there: still its title.
-      failing = false;
-      await index.refresh();
-      expect(bRow(sqlite)).toMatchObject({ ferret_id: 'ms-8', ferret_title: OWNER });
-      // The ferret is really gone (the registry no longer has it): the row falls back to the conversation's own title.
-      snapshot.value = new Map();
-      await index.refresh();
-      expect(bRow(sqlite)).toMatchObject({ ferret_id: null, ferret_title: null, title: 'Other CLI title' });
-    });
-  });
-
-  /** An update listing the Claude tree waits at the gate until it is opened. */
-  const gated = (owner: MemoryHistory) => {
-    let open!: () => void;
-    const gate = new Promise<void>(resolve => (open = resolve));
-    const entries = owner.entries.bind(owner);
-    let hit!: () => void;
-    const reached = new Promise<void>(resolve => (hit = resolve));
-    owner.entries = async directory => {
-      hit();
-      await gate;
-      return await entries(directory);
-    };
-    return { open, reached, restore: () => (owner.entries = entries) };
-  };
-  const C = '3b1a4a52-0000-4000-8000-00000000000c';
-
-  test('(b) a scoped update asked while a FULL update is running does not join it: it waits, then looks at only its own conversation', async () => {
-    const { index, owner } = setup({ names: () => ferretOf({ titleSource: 'auto' }) });
-    owner.set(pathOf(A), talk('please fix the login page'));
-    owner.set(pathOf(B), talk('rewrite the release notes'));
-    await index.refresh();
-    owner.set(pathOf(C), talk('something new'));
-    owner.append(pathOf(B), talk('and mention the beta'));
-    const gate = gated(owner);
-    const full = index.refresh();
-    await gate.reached;
-    gate.restore();
-    owner.resetReads();
-    const scoped = index.refreshConversations(new Set([`claude-code:${A}`]));
-    // The scoped one is its own run: it is not the full update's promise.
-    expect(scoped).not.toBe(full);
-    gate.open();
-    await scoped;
-    expect(index.query().conversations).toHaveLength(3);
-    // The full update read B and C once; the scoped one added nothing of its own beyond A (unchanged, so not read).
-    expect([...owner.readByPath.keys()].sort()).toEqual([pathOf(B), pathOf(C)].sort());
-  });
-
-  test('(b) a listing asked while a scoped update is running is not answered by it: it runs its own full update, finds the new rows, and says so', async () => {
-    const { index, owner, clock } = setup({ names: () => ferretOf({ titleSource: 'auto' }) });
-    owner.set(pathOf(A), talk('please fix the login page'));
-    await index.refresh();
-    owner.set(pathOf(C), talk('something new'));
-    // The index is old enough that a listing refreshes it first.
-    clock.ms += 10 * 60_000;
-    const gate = gated(owner);
-    const scoped = index.refreshConversations(new Set([`claude-code:${A}`]));
-    await gate.reached;
-    gate.restore();
-    const ready = index.ready();
-    gate.open();
-    await scoped;
-    expect(await ready).toEqual({ indexing: false });
-    // `ready` resolved only after a full update: the unrelated, new row is listed.
-    expect(
-      index
-        .query()
-        .conversations.map(entry => entry.row.id)
-        .sort(),
-    ).toEqual([A, C].sort());
-  });
-
-  test('(b) a listing that stops waiting for a slow full update says it is still indexing, and a scoped update asked meanwhile does not clear that', async () => {
-    const owner = new MemoryHistory();
+  test('a FULL refresh keeps an owner title while its ferret is in the snapshot or the snapshot cannot be read; it drops it only once the ferret is gone', async () => {
+    const snapshot = { value: both() };
+    let failing = false;
     const sqlite = memorySqlite();
-    const clock = { ms: 0 };
-    let slept!: () => void;
+    const codex = new MemoryHistory();
+    codex.set(rolloutOf(CODEX2), codexRollout(CODEX2, '/work/app', 'write the notes'));
+    codex.set('session_index.jsonl', rec({ id: CODEX2, thread_name: 'Other CLI title' }));
     const index = new ConversationIndex({
       sqlite: () => sqlite,
       sources: async () => [
-        { harness: 'claude-code', parser: 'claude', kind: 'computer', label: 'owner', files: owner },
+        { harness: 'codex', parser: 'codex', kind: 'computer', label: 'codex-owner', files: codex },
       ],
-      ferretNames: async () => ferretOf({ titleSource: 'auto' }),
+      ferretNames: async () => {
+        if (failing) throw new Error('registry unavailable');
+        return snapshot.value;
+      },
       parsers: PARSERS,
-      nowMs: () => clock.ms,
-      sleep: async () => await new Promise<void>(resolve => (slept = resolve)),
+      nowMs: () => 0,
+      adoptTitle: async () => 'kept',
     });
-    owner.set(pathOf(A), talk('please fix the login page'));
     await index.refresh();
-    owner.set(pathOf(C), talk('something new'));
-    clock.ms += 10 * 60_000;
-    const gate = gated(owner);
-    const ready = index.ready();
-    await gate.reached;
-    gate.restore();
-    const scoped = index.refreshConversations(new Set([`claude-code:${A}`]));
-    slept();
-    expect(await ready).toEqual({ indexing: true });
-    gate.open();
-    await scoped;
+    expect(bRow(sqlite)).toMatchObject({ ferret_id: 'ms-8', ferret_title: OWNER });
+    // The registry cannot be read: nothing changes.
+    failing = true;
+    await index.refresh();
+    expect(bRow(sqlite)).toMatchObject({ ferret_id: 'ms-8', ferret_title: OWNER });
+    // Readable again, the ferret still there: still its title.
+    failing = false;
+    await index.refresh();
+    expect(bRow(sqlite)).toMatchObject({ ferret_id: 'ms-8', ferret_title: OWNER });
+    // The ferret is really gone (the registry no longer has it): the row falls back to the conversation's own title.
+    snapshot.value = new Map();
+    await index.refresh();
+    expect(bRow(sqlite)).toMatchObject({ ferret_id: null, ferret_title: null, title: 'Other CLI title' });
   });
 });
 
@@ -941,18 +686,6 @@ describe('what the index says when a look or an offer fails (r11 S11 CI coverage
     });
     return { index, owner, warnings };
   };
-
-  test('a scoped look that cannot list its sources is said once and never rejects', async () => {
-    const { index, warnings } = build({ sources: async () => Promise.reject(new Error('no tree')) });
-    await expect(index.refreshConversations(new Set([`claude-code:${A}`]))).resolves.toBeUndefined();
-    expect(warnings).toEqual(['The conversation index could not be updated: no tree']);
-  });
-
-  test('a scoped look that fails with something that is not an Error says what it was', async () => {
-    const { index, warnings } = build({ sources: async () => Promise.reject('plain text') });
-    await index.refreshConversations(new Set([`claude-code:${A}`]));
-    expect(warnings).toEqual(['The conversation index could not be updated: plain text']);
-  });
 
   test('a ferret that refuses the offered title is warned about, and the offer is made again at the next update', async () => {
     const attempts: string[] = [];

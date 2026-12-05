@@ -51,7 +51,7 @@ describe('which ferret runs each conversation, and its title', () => {
   });
 });
 
-describe('which conversations the title sweep still watches (r11 S11 round 3)', () => {
+describe('which ferrets the title sweep still watches (r11 S11 round 3)', () => {
   test('a running ferret with no title, the placeholder or an offered title is watched', () => {
     for (const state of ['starting', 'working', 'idle']) {
       for (const extra of [
@@ -59,7 +59,7 @@ describe('which conversations the title sweep still watches (r11 S11 round 3)', 
         { title: 'interactive', titleSource: 'auto' },
         { title: 'Fix login', titleSource: 'auto' },
       ]) {
-        expect([...titleWatch([ferret({ state, ...extra })])]).toEqual(['claude-code:c1']);
+        expect([...titleWatch([ferret({ state, ...extra })])]).toEqual(['ms-12']);
       }
     }
   });
@@ -117,7 +117,7 @@ describe('the title sweep (r11 S11 CI coverage)', () => {
   const sweep = (
     over: {
       readonly watching?: () => Promise<ReadonlySet<string>>;
-      readonly refresh?: (only: ReadonlySet<string>) => Promise<void>;
+      readonly follow?: (watching: ReadonlySet<string>) => Promise<void>;
     } = {},
   ) => {
     const clock: { interval?: number; tick?: () => void; stopped: number } = { stopped: 0 };
@@ -131,39 +131,39 @@ describe('the title sweep (r11 S11 CI coverage)', () => {
           clock.stopped += 1;
         };
       },
-      watching: over.watching ?? (async () => new Set(['claude-code:c1'])),
-      refresh:
-        over.refresh ??
-        (async only => {
-          refreshed.push([...only]);
+      watching: over.watching ?? (async () => new Set(['ms-12'])),
+      follow:
+        over.follow ??
+        (async watching => {
+          refreshed.push([...watching]);
         }),
       warn: message => void warnings.push(message),
     });
     return { clock, refreshed, warnings, stop };
   };
 
-  test('every five seconds it looks again at exactly the conversations a title can still arrive for, and hands back what stops it', async () => {
+  test('every five seconds it follows exactly the ferrets a title can still arrive for, and hands back what stops it', async () => {
     const { clock, refreshed, stop } = sweep();
     expect(clock.interval).toBe(5_000);
     clock.tick?.();
     await settle();
-    expect(refreshed).toEqual([['claude-code:c1']]);
+    expect(refreshed).toEqual([['ms-12']]);
     stop();
     expect(clock.stopped).toBe(1);
   });
 
-  test('with nothing to watch a tick reads nothing at all', async () => {
+  test('with nothing to watch the follower is told so (it forgets what it held) and reads nothing', async () => {
     const { clock, refreshed } = sweep({ watching: async () => new Set() });
     clock.tick?.();
     await settle();
-    expect(refreshed).toEqual([]);
+    expect(refreshed).toEqual([[]]);
   });
 
   test('a tick still running when the next is due is not started twice', async () => {
     let release: () => void = () => undefined;
     const { clock, refreshed } = sweep({
-      refresh: async only => {
-        refreshed.push([...only]);
+      follow: async watching => {
+        refreshed.push([...watching]);
         await new Promise<void>(resolve => {
           release = resolve;
         });
@@ -185,9 +185,9 @@ describe('the title sweep (r11 S11 CI coverage)', () => {
   test('a failing look is said once and the sweep carries on at the next tick', async () => {
     let fail: unknown = new Error('disk gone');
     const { clock, refreshed, warnings } = sweep({
-      refresh: async only => {
+      follow: async watching => {
         if (fail !== undefined) throw fail;
-        refreshed.push([...only]);
+        refreshed.push([...watching]);
       },
     });
     clock.tick?.();
@@ -200,6 +200,6 @@ describe('the title sweep (r11 S11 CI coverage)', () => {
     fail = undefined;
     clock.tick?.();
     await settle();
-    expect(refreshed).toEqual([['claude-code:c1']]);
+    expect(refreshed).toEqual([['ms-12']]);
   });
 });
