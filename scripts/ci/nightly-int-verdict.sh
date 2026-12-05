@@ -93,6 +93,11 @@ bullets() {
 verdict() {
   local dir=${1:?usage: $0 verdict <parts-dir> <int-job-result>} int_result=${2:?usage: $0 verdict <parts-dir> <int-job-result>}
   local groups="config/test-groups.json" red=0 report="${dir}/report.md"
+  # A skipped integration job is not a night: nothing ran, so there is nothing to judge, no issue to open or close.
+  if [[ ${int_result} == "skipped" ]]; then
+    echo "📝 the integration job was skipped (the once-a-day gate); nothing to judge, no issue opened or closed" | tee -a "${summary}"
+    return 0
+  fi
   # Global on purpose: the EXIT trap runs after this function's locals are gone.
   work="$(mktemp -d)"
   trap 'rm -rf "${work}"' EXIT

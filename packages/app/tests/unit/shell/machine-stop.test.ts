@@ -321,3 +321,19 @@ describe('the words of each page', () => {
     ).toBe('Reference: gate was built differently in this app and on that machine.');
   });
 });
+
+describe('how this app stands against a machine (what Settings › Updates reads)', () => {
+  const standingOf = async (appBuild: number | undefined, daemonBuild: number | undefined) =>
+    (await runtimeOf({ appBuild, daemonBuild })).buildStanding('d1');
+
+  test('it is the stop page’s compare: same version, a newer app stamp is "update-daemon"', async () => {
+    expect(await standingOf(200, 100)).toEqual({ remedy: 'update-daemon', unstamped: false });
+    expect(await standingOf(100, 200)).toEqual({ remedy: 'reload-app', unstamped: false });
+    expect(await standingOf(100, 100)).toEqual({ remedy: 'same-build', unstamped: false });
+  });
+  test('only two unstamped sides are marked "unstamped"', async () => {
+    expect(await standingOf(undefined, 0)).toEqual({ remedy: 'reload-app', unstamped: true });
+    expect(await standingOf(undefined, undefined)).toMatchObject({ unstamped: false });
+    expect(await standingOf(200, undefined)).toMatchObject({ remedy: 'update-daemon', unstamped: false });
+  });
+});
