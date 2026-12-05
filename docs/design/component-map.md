@@ -229,17 +229,17 @@ Defined with the secrets design in §7.4.
 | Harness Source  | harness → ferret-tail                    | [Ferret-tail](harness-link.md) §4.1                                    |
 | Translator port | Source input → Unified Conversation      | [Ferret-tail](harness-link.md) §4.2                                    |
 | Harness Channel | ferret-tail → harness                    | [Ferret-tail](harness-link.md) §5.3                                    |
-| Send port       | Mailbox ↔ ferret-tail                   | [Ferret-tail](harness-link.md) §8.1                                    |
-| Tail log        | ferret-tail ↔ disk                      | [Ferret-tail](harness-link.md) §9                                      |
+| Send port       | Mailbox and ferret-tail                  | [Ferret-tail](harness-link.md) §8.1                                    |
+| Tail log        | ferret-tail and disk                     | [Ferret-tail](harness-link.md) §9                                      |
 | Tail Sync       | ferret-tail → daemon                     | [Ferret-tail](harness-link.md) §11.4                                   |
 | Device Sync     | daemon → device                          | [Ferret-tail](harness-link.md) §11.5                                   |
 | Records feed    | ferret-tail → indexes                    | [Ferret-tail](harness-link.md) §12; [Never block](never-block.md) §6.3 |
 | Work port       | daemon → Work host                       | [Never block](never-block.md) §6.5                                     |
 | Pacer           | background job → kernel                  | [Never block](never-block.md) §6.4                                     |
 | Index query     | route → read-only SQLite                 | [Never block](never-block.md) §6.5                                     |
-| Process bus     | daemon ↔ hosts                          | this page §4.1                                                         |
+| Process bus     | daemon and hosts                         | this page §4.1                                                         |
 | Slice launcher  | kernel, Terminals → systemd / taskpolicy | this page §4.2                                                         |
-| Secret backend  | Vault ↔ a secret store                  | this page §7.4                                                         |
+| Secret backend  | Vault and a secret store                 | this page §7.4                                                         |
 | Fingerprint set | Vault → every masker                     | this page §7.3                                                         |
 
 ---

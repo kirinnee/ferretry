@@ -110,17 +110,17 @@ One meaning each. Code types are in `code`. The whole-system names (Daemon, Work
 The owner asked: "what interface does the link use? lets give them a name". Each interface below has its own diagram in
 the section named.
 
-| Interface                              | Between                                 | Carries                                                                       | Section                                 |
-| -------------------------------------- | --------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------- |
-| **Harness Source** (`HarnessSource`)   | harness → ferret-tail                   | transcript bytes (through a Tap), protocol events, pane looks                 | §4.1                                    |
-| **Translator port** (`Translator`)     | Source input → Unified Conversation     | Records, Register ops, cursors, Proofs                                        | §4.2                                    |
-| **Harness Channel** (`HarnessChannel`) | ferret-tail → harness                   | one Attempt of one Send                                                       | §5.3                                    |
-| **Send port** (`SendPort`)             | Mailbox (daemon) ↔ ferret-tail         | `deliver(attempt)` in; `attempt-settled` out                                  | §8                                      |
-| **Tail log** (`TailLog`)               | ferret-tail ↔ its disk files           | `append`, `readFrom(seq)`, `checkpoint`                                       | §9                                      |
-| **Tail Sync** (`TailSync`)             | ferret-tail → daemon                    | `sub`, `ack` in; `snap`, `patch`, `append`, `text`, `gap`, `gone`, `idle` out | §11.4                                   |
-| **Device Sync** (`/v1/sync`)           | daemon → each device                    | the same ops, sealed in a §14 session, per device                             | §11.5                                   |
-| **Records feed** (`records-appended`)  | ferret-tail → indexes                   | a sequence range and small digests, never the text                            | §12; [Never block](never-block.md) §6.3 |
-| **Process bus** (`ProcessBus`)         | daemon ↔ Tail host (and the Work host) | framed, versioned messages for the ports above                                | [Component map](component-map.md) §4.1  |
+| Interface                              | Between                                  | Carries                                                                       | Section                                 |
+| -------------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------- |
+| **Harness Source** (`HarnessSource`)   | harness → ferret-tail                    | transcript bytes (through a Tap), protocol events, pane looks                 | §4.1                                    |
+| **Translator port** (`Translator`)     | Source input → Unified Conversation      | Records, Register ops, cursors, Proofs                                        | §4.2                                    |
+| **Harness Channel** (`HarnessChannel`) | ferret-tail → harness                    | one Attempt of one Send                                                       | §5.3                                    |
+| **Send port** (`SendPort`)             | Mailbox (daemon) and ferret-tail         | `deliver(attempt)` in; `attempt-settled` out                                  | §8                                      |
+| **Tail log** (`TailLog`)               | ferret-tail and its disk files           | `append`, `readFrom(seq)`, `checkpoint`                                       | §9                                      |
+| **Tail Sync** (`TailSync`)             | ferret-tail → daemon                     | `sub`, `ack` in; `snap`, `patch`, `append`, `text`, `gap`, `gone`, `idle` out | §11.4                                   |
+| **Device Sync** (`/v1/sync`)           | daemon → each device                     | the same ops, sealed in a §14 session, per device                             | §11.5                                   |
+| **Records feed** (`records-appended`)  | ferret-tail → indexes                    | a sequence range and small digests, never the text                            | §12; [Never block](never-block.md) §6.3 |
+| **Process bus** (`ProcessBus`)         | daemon and Tail host (and the Work host) | framed, versioned messages for the ports above                                | [Component map](component-map.md) §4.1  |
 
 ### 2.3 Words
 
