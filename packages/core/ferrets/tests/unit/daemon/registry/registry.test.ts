@@ -147,6 +147,22 @@ describe('the summary names how interactive the ferret is (the Agents filter and
   });
 });
 
+describe('list({ live: true })', () => {
+  test('answers the ferrets that are not stopped, in creation order, and follows a change of state', () => {
+    const registry = new FerretRegistry([
+      record('a'),
+      { ...record('b'), state: 'stopped' },
+      { ...record('c'), state: 'idle' },
+    ]);
+    expect(registry.list({ live: true }).map(summary => summary.id)).toEqual(['a', 'c'] as FerretId[]);
+    expect(registry.list().map(summary => summary.id)).toEqual(['a', 'b', 'c'] as FerretId[]);
+    registry.put({ ...record('a'), state: 'stopped' });
+    registry.put({ ...record('b'), state: 'starting' });
+    expect(registry.list({ live: true }).map(summary => summary.id)).toEqual(['b', 'c'] as FerretId[]);
+    expect(registry.list({ live: true, state: 'idle' }).map(summary => summary.id)).toEqual(['c'] as FerretId[]);
+  });
+});
+
 describe('list keeps its creation order until something moves', () => {
   /** Counts the comparisons the sort makes, by watching `localeCompare` (the only thing the order is made with). */
   const comparisons = <T>(run: () => T): { readonly value: T; readonly calls: number } => {

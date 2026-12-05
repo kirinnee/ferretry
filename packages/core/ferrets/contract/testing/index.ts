@@ -969,10 +969,18 @@ export class FakeFerrets implements FerretsApi {
       message: `the name ${name} is held by ${holders.length} sessions: ${holders.map(h => h.id).join(', ')}`,
     };
   }
-  async list(filter: { readonly state?: FerretState; readonly parent?: FerretId; readonly pack?: PackId } = {}) {
+  async list(
+    filter: {
+      readonly state?: FerretState;
+      readonly parent?: FerretId;
+      readonly pack?: PackId;
+      readonly live?: true;
+    } = {},
+  ) {
     return [...this.#ferrets.values()].filter(
       f =>
         (filter.state === undefined || f.state === filter.state) &&
+        (filter.live === undefined || f.state !== 'stopped') &&
         (filter.parent === undefined || f.parent === filter.parent) &&
         (filter.pack === undefined || f.pack === filter.pack),
     );
