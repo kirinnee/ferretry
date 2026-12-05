@@ -28,11 +28,27 @@ sample_memory() {
   cgroup="$(sed -n 's|^0::||p' /proc/self/cgroup 2>/dev/null || true)"
   events="/sys/fs/cgroup${cgroup}/memory.events"
   while :; do
-    printf '%s\tavail_mb=%s\toom_kill=%s\ttop=%s\n' "$(date -u +%H:%M:%S)" \
+    printf '%s\tavail_mb=%s\toom_kill=%s\ttop=%s' "$(date -u +%H:%M:%S)" \
       "$(awk '$1 == "MemAvailable:" { print int($2 / 1024) }' /proc/meminfo)" \
       "$(awk '$1 == "oom_kill" { print $2 }' "${events}" 2>/dev/null || echo '?')" \
       "$(ps -eo rss=,comm= | awk '{ s[$2] += $1 } END { for (k in s) print int(s[k] / 1024), k }' | sort -rn | head -6 |
         awk '{ printf "%s%s:%sMB", (NR > 1 ? "," : ""), $2, $1 }')"
+    # Per group: `<group>:<tree MB>/<runner MB>` — everything under that group's `test.sh int <group>` (its bun test runner,
+    # Chromium, scene servers, daemons), then the `bun test` runner alone, so a runner that grows from file to file shows.
+    ps -eo pid=,ppid=,rss=,args= | awk '
+      { pid = $1; parent[pid] = $2; rss[pid] = $3; $1 = $2 = $3 = ""; args[pid] = $0
+        if (match(args[pid], /scripts\/ci\/test\.sh int [A-Za-z0-9_-]+/)) { split(substr(args[pid], RSTART, RLENGTH), w, " "); root[pid] = w[3] } }
+      END {
+        for (pid in rss) {
+          for (p = pid; p in parent && !(p in root); p = parent[p]) {}
+          if (!(p in root)) continue
+          tree[root[p]] += rss[pid]
+          if (args[pid] ~ /^ *bun test /) runner[root[p]] += rss[pid]
+        }
+        line = ""; for (g in tree) line = line (line == "" ? "" : ",") g ":" int(tree[g] / 1024) "/" int(runner[g] / 1024)
+        printf "\tgroups=%s", line
+      }'
+    echo
     sleep 15
   done
 }
