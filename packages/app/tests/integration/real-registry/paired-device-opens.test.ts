@@ -97,8 +97,11 @@ describe.each([['full'], ['limited']] as const)('a %s device on a daemon of this
   });
 });
 
-/** Packages a full device deliberately does not see: a harness adapter whose app half is empty declares nothing to reach. */
-const DELIBERATELY_HIDDEN: ReadonlySet<string> = new Set(['opencode']);
+/**
+ * Packages a full device deliberately does not see: a harness adapter whose app half is empty declares nothing to reach.
+ * Every harness plugin on the harness kit or the ACP runner is one (the second loop below proves each from its raw manifest).
+ */
+const DELIBERATELY_HIDDEN: ReadonlySet<string> = new Set(['acp', 'antigravity', 'copilot', 'dsh', 'kiro', 'opencode']);
 
 describe('narrowing still narrows', () => {
   test('a full device sees every package; a limited one loses what its grants do not reach, never a core piece', async () => {
