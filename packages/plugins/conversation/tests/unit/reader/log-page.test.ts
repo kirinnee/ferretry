@@ -1,6 +1,13 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { newestWholeRecords, readTranscriptPage, tailPage } from '../../../daemon/reader/lib/session/log-page.ts';
+import {
+  lastBoundary,
+  newestWholeRecords,
+  pageEnd,
+  readTranscriptForward,
+  readTranscriptPage,
+  tailPage,
+} from '../../../daemon/reader/lib/session/log-page.ts';
 import type {
   TranscriptBatch,
   TranscriptEvent,
@@ -217,5 +224,87 @@ describe('readTranscriptPage', () => {
     const page = await readTranscriptPage(source, 'f', 's', { from: 0, before: 100, limit: 5 });
 
     should(page.events.map(item => item.byteOffset)).eql([undefined, 50]);
+  });
+});
+
+/** A file of `text`, read as a harness handle does: at most `length` bytes from `offset`, fewer at the end. */
+const bytesOf = (text: string) => {
+  const bytes = new TextEncoder().encode(text);
+  return async (offset: number, length: number): Promise<Uint8Array> => bytes.slice(offset, offset + length);
+};
+
+describe('where whole records end', () => {
+  it('finds the byte after the last line feed, and the floor when there is none', async () => {
+    const read = bytesOf('aaaa\nbbbb\ncc');
+    should(await lastBoundary(read, 0, 13)).equal(10);
+    should(await lastBoundary(read, 0, 10)).equal(10);
+    // No line feed inside the range: the floor, which only makes the next read look at more bytes.
+    should(await lastBoundary(read, 5, 8)).equal(5);
+    // A scan bound shorter than the distance to the last line feed stops at the bound.
+    should(await lastBoundary(read, 0, 13, 2)).equal(0);
+  });
+
+  it('ends a page after the record of its last event, or at the floor when it served none', async () => {
+    const read = bytesOf('aaaa\nbbbbbb\ncc');
+    should(await pageEnd(read, [event(5)], 0, 14)).equal(12);
+    should(await pageEnd(read, [event(0)], 7, 14)).equal(7);
+    should(await pageEnd(read, [], 3, 14)).equal(3);
+    should(await pageEnd(read, [{ ...event(0), byteOffset: undefined }], 3, 14)).equal(3);
+    // A record whose line feed is not written yet has no end of its own: the floor stands.
+    should(await pageEnd(read, [event(13)], 9, 15)).equal(9);
+  });
+
+  it('keeps looking past a first chunk with no line feed, and gives up where the file ends', async () => {
+    const long = 'x'.repeat(70_000);
+    should(await pageEnd(bytesOf(`${long}\nrest`), [event(0)], 0, 70_005)).equal(70_001);
+    should(await pageEnd(bytesOf(long), [event(0)], 4, 70_000)).equal(4);
+    // A handle that answers nothing (the file shrank) ends the scan.
+    should(await pageEnd(async () => new Uint8Array(), [event(0)], 2, 100)).equal(2);
+  });
+
+  it('reads the newest whole records forward, with the bytes the window went through minus its partial line as end', async () => {
+    const batches: TranscriptBatch[] = [10, 20, 30].map((offset, index) => ({
+      harness: 'claude',
+      file: 'f',
+      reset: false,
+      cursor: { byteOffset: offset + 10 + (index === 2 ? 4 : 0), pendingBytes: index === 2 ? 4 : 0 },
+      events: [event(offset)],
+      observedInputs: [],
+      issues: [],
+    }));
+    let step = 0;
+    const source = {
+      ...fakeSource([]),
+      window: (file: string, options: TranscriptWindowOptions): TranscriptWindow => {
+        should(options.start).eql({ at: 'offset', byteOffset: 10 });
+        should(options.end).be.undefined();
+        return {
+          file,
+          next: async () => {
+            const batch = batches[step];
+            step += 1;
+            return { ...(batch === undefined ? {} : { batch }), more: step < batches.length };
+          },
+        };
+      },
+    };
+
+    const all = await readTranscriptForward(source, 'f', 's', 10, 10);
+    should(places(all?.events ?? [])).eql(['10/0', '20/0', '30/0']);
+    should(all?.start).equal(10);
+    // The half-written line after the last record is not counted: 30 + 10 is where whole records stop.
+    should(all?.end).equal(40);
+
+    step = 0;
+    const cut = await readTranscriptForward(source, 'f', 's', 10, 2);
+    should(places(cut?.events ?? [])).eql(['20/0', '30/0']);
+    // Cut to the newest two: start says it did not begin at the byte asked for.
+    should(cut?.start).equal(20);
+  });
+
+  it('answers nothing for a file that was replaced under the read, or one that gave no batch at all', async () => {
+    const reset = fakeSource(evenly(3), { reset: true });
+    should(await readTranscriptForward(reset, 'f', 's', 0, 10)).be.undefined();
+    should(await readTranscriptForward(fakeSource([]), 'f', 's', 0, 10)).be.undefined();
   });
 });
