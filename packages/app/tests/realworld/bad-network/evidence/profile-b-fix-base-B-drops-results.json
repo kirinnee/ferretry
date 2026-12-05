@@ -1,0 +1,61 @@
+{
+  "B": {
+    "boardReads": {
+      "kind": "count",
+      "values": [0],
+      "failures": []
+    },
+    "boardSessions": {
+      "kind": "text",
+      "values": ["78 + 65 KB"],
+      "failures": []
+    },
+    "openCurrent": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no readable agenda in 709 s (timed out; page said: \"Slow connection: saving data. Text first, voice on this phone. Change Can't read what ip-172-27-76-90 offers right now The app keeps trying \")"
+      ]
+    },
+    "bytesSiteDown": {
+      "kind": "bytes",
+      "values": [53832],
+      "failures": []
+    },
+    "bytesSiteUp": {
+      "kind": "bytes",
+      "values": [1416],
+      "failures": []
+    },
+    "bytesDaemonDown": {
+      "kind": "bytes",
+      "values": [3570347],
+      "failures": []
+    },
+    "bytesDaemonUp": {
+      "kind": "bytes",
+      "values": [76664],
+      "failures": []
+    },
+    "offeredSiteDown": {
+      "kind": "bytes",
+      "values": [53832],
+      "failures": []
+    },
+    "offeredSiteUp": {
+      "kind": "bytes",
+      "values": [1416],
+      "failures": []
+    },
+    "offeredDaemonDown": {
+      "kind": "bytes",
+      "values": [9293838],
+      "failures": []
+    },
+    "offeredDaemonUp": {
+      "kind": "bytes",
+      "values": [76744],
+      "failures": []
+    }
+  }
+}

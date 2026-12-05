@@ -49,9 +49,12 @@ import {
   type SocketUpgradeDecision,
 } from '../../contract/socket.ts';
 import { milliseconds } from '@ferretry/std';
+import { DeliveryMeter } from './delivery-meter.ts';
+import { cutHead, lazyRecord, type PendingRecord, wholeRecords } from './pending.ts';
 import {
   answerClientHandshake,
-  answerRecords,
+  type AnswerCursor,
+  answerCursor,
   type ChannelState,
   type ClientAuthRecord,
   type ClientDataRecord,
@@ -302,20 +305,6 @@ interface IncomingBody {
   refused: boolean;
 }
 
-/**
- * One record waiting for credit. `payload` marks a stream's payload, the one kind a close may discard; `part`
- * a later part of an answer, not counted on its own; `permit` the final check asked inside `next()`.
- */
-interface PendingRecord {
-  readonly plaintext: Uint8Array;
-  readonly payload: boolean;
-  readonly part?: true;
-  readonly permit?: () => boolean;
-}
-
-const wholeRecords = (waiting: readonly PendingRecord[]): number =>
-  waiting.reduce((count, record) => (record.payload || record.part === true ? count : count + 1), 0);
-
 /** A whole request waiting for one of its session's {@link MAX_CONCURRENT_REQUESTS} slots. */
 interface WaitingRequest {
   readonly request: ClientRequestRecord;
@@ -362,6 +351,8 @@ class SealedSession implements CarrierLink {
   readonly #incoming = new Map<number, IncomingBody>();
   #send: SendWindow = newSendWindow();
   #receive: ReceiveWindow = newReceiveWindow();
+  /** How fast this peer has taken bytes; it sizes each part of an answer (see {@link DeliveryMeter}). */
+  readonly #meter = new DeliveryMeter();
   readonly #answered = new Set<number>();
   #running = 0;
   readonly #carried = new CarriedRequests();
@@ -491,6 +482,7 @@ class SealedSession implements CarrierLink {
     this.#channel =
       this.#channel === undefined ? undefined : { ...this.#channel, sendSequence: sealed.state.sendSequence };
     this.#send = recordSent(this.#send);
+    this.#meter.sent(this.deps.clock.nowMs(), sealed.frame.bytes.byteLength);
     this.#flush();
     return sealed.frame;
   }
@@ -559,6 +551,7 @@ class SealedSession implements CarrierLink {
       return;
     }
     this.#send = granted;
+    this.#meter.credited(this.deps.clock.nowMs(), frames);
     this.#flush();
   }
 
@@ -1039,20 +1032,21 @@ class SealedSession implements CarrierLink {
 
   /** One answer, as one record or as its ordered parts, each with its permit (R526, R534). */
   #answer(id: number, response: ApiResponse): void {
-    let records: ReturnType<typeof answerRecords>;
+    let cursor: AnswerCursor;
     try {
-      records = answerRecords(id, response);
+      cursor = answerCursor(id, response);
     } catch {
       // The final check threw while spelling the answer: it withholds (§7.3).
       this.#endSession(SESSION_CLOSE_CODES.protocolError, 'what it was about to send changed before it left');
       return;
     }
-    const pending = records.map((record): PendingRecord => ({ ...record, payload: false }));
-    if (pending.length === 1 && pending[0] !== undefined) {
-      this.#sendEncodedRecord(pending[0]);
+    const lazy = lazyRecord(cursor);
+    // An answer that fits one record is checked like any other whole record, whatever size it is then cut to.
+    if (cursor.fitsOneRecord) {
+      this.#sendEncodedRecord(lazy);
       return;
     }
-    for (const record of pending) this.#waiting.push(record);
+    this.#waiting.push(lazy);
     this.#flush();
   }
 
@@ -1274,7 +1268,7 @@ class SealedSession implements CarrierLink {
 
   #buffered(): number {
     let total = 0;
-    for (const record of this.#waiting) total += record.plaintext.byteLength;
+    for (const record of this.#waiting) total += record.plaintext.byteLength + (record.lazy?.remainingBytes ?? 0);
     return total;
   }
 
@@ -1470,8 +1464,9 @@ class SealedSession implements CarrierLink {
     this.connection.outbox = this.connection.outbox.then(async () => {
       if (!this.#live()) return;
       const channel = this.#channel;
-      const pending = this.#waiting[0];
+      let pending = this.#waiting[0];
       if (this.#sealed === undefined && channel !== undefined && pending !== undefined && maySend(this.#send)) {
+        pending = cutHead(this.#waiting, pending, this.#meter.partBytes());
         this.#sealing = pending;
         const sealed = await sealRecord(this.deps.crypto, channel, pending.plaintext);
         this.#sealing = undefined;

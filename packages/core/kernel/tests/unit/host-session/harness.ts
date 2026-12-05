@@ -234,6 +234,9 @@ export class TestClient {
   channel: ChannelState | undefined;
   transcript: Uint8Array | undefined;
   creditReceived = 0;
+  /** Return credit as a browser does: half a window each time that many records have been consumed. */
+  returnsCredit = false;
+  #consumed = 0;
   handshakeSequence: number | undefined;
   readonly sequences: number[] = [];
 
@@ -401,6 +404,11 @@ export class TestClient {
     ) {
       this.end = { code: record.code, reason: record.reason };
     } else this.records.push(record);
+    this.#consumed += 1;
+    if (this.returnsCredit && this.#consumed >= 16) {
+      this.#consumed = 0;
+      this.credit(16);
+    }
   }
 
   last(t: string): Record<string, unknown> | undefined {

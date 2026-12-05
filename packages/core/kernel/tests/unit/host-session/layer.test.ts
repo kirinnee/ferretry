@@ -687,6 +687,7 @@ describe('the session layer: requests', () => {
     const fx = await fixture();
     fx.dispatch = async () => jsonResponse({ big: 'é'.repeat(80_000) });
     const { client } = await serving(fx);
+    client.returnsCredit = true;
     await client.send(req(1));
     await client.pump();
     const head = client.last('res');
