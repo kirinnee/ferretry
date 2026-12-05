@@ -18,6 +18,8 @@ import { ListedSessionIndex } from '../../../daemon/adapters/storage/listed-sess
 import { DaemonStorage } from '../../../daemon/adapters/storage/session-storage.ts';
 import { StateSqliteIndex } from '../../../daemon/adapters/storage/sqlite-index.ts';
 import type { ClockPort, SessionIndex, YieldingSerialExecutor } from '../../../daemon/lib/ports.ts';
+import type { SessionId } from '../../../daemon/lib/session-id.ts';
+import type { SessionEvent } from '../../../daemon/lib/storage-types.ts';
 
 /** Every file the session store reads or writes. */
 export const SESSION_STORE_FILES = [
@@ -173,4 +175,39 @@ export function sessionEnvelope(overrides: Record<string, unknown> = {}): Sessio
     retry: { transientAttempts: 2, stalledAttempts: 1, waitForQuotaReset: true, allowAccountFailover: false },
     ...overrides,
   } as SessionProtocolEnvelope;
+}
+
+/**
+ * A storage whose `append` first gives a session that holds nothing yet its state document, as a start does before
+ * its first event. `append` itself refuses a session that does not exist (it must never make one), so a test that
+ * builds its journals by appending asks for this. The document is put through `raw`, the port under the storage, so
+ * the storage's own clock and index see only the append.
+ */
+export function appendingToNewSessions(
+  storage: DaemonStorage,
+  raw: StatePort,
+): { append(id: SessionId, type: string, data: unknown): Promise<SessionEvent> } & DaemonStorage {
+  return new Proxy(storage, {
+    get: (target, property) => {
+      const value = Reflect.get(target, property, target);
+      if (property !== 'append') return typeof value === 'function' ? value.bind(target) : value;
+      return async (id: SessionId, type: string, data: unknown) => {
+        const state = await raw.read(FerretStateFile, id);
+        let journaled = false;
+        try {
+          for await (const _line of raw.lines(FerretHistoryFiles, id)) {
+            journaled = true;
+            break;
+          }
+        } catch {
+          journaled = true;
+        }
+        if (state.ok && state.value === undefined && !journaled)
+          await raw.write(FerretStateFile, sessionState(id) as never, id);
+        const event = await target.append(id, type, data);
+        if (event === undefined) throw new Error(`the session ${id} was not made before its first event`);
+        return event;
+      };
+    },
+  }) as { append(id: SessionId, type: string, data: unknown): Promise<SessionEvent> } & DaemonStorage;
 }

@@ -105,6 +105,8 @@ export class DaemonStorage {
   private archived: ReadonlyMap<SessionId, ArchivedSession> = new Map();
   /** Registry writes, one after another: an archive pass and a revive never interleave their documents. */
   private registryWrites: Promise<void> = Promise.resolve();
+  /** Sessions an append was refused for (they do not exist): each is said once in the log. */
+  private readonly refusedAppends = new Set<SessionId>();
   /** Config writes and archive commits share root lanes, always taken before document lanes. */
   private readonly lineages = new KeyedSerialExecutor();
   /** A keep published during verification or registry IO cancels that finite archive commit. */
@@ -186,7 +188,7 @@ export class DaemonStorage {
 
   /**
    * Kept for the lifecycle's reservation step. The state port has no directory to reserve: a session exists once
-   * its first document or event lands, and each of those is one atomic write of a declared file. So this only
+   * its first document lands (an `append` to a session that does not exist makes none), and that is one atomic write of a declared file. So this only
    * waits its turn in the session's lane, which orders it after any write already queued.
    */
   async reserveSessionDirectory(id: SessionId): Promise<void> {
@@ -924,12 +926,26 @@ export class DaemonStorage {
     });
   }
 
-  async append(id: SessionId, type: string, data: unknown): Promise<SessionEvent> {
+  /**
+   * Appends one event to an EXISTING session's journal and answers it. A session that does not exist (no config, no
+   * state, no journal: it was removed, or never made) is REFUSED with `undefined`, never thrown and never created:
+   * an append that made the folder left a journal with no config, and a later walk of every session met it. A loop
+   * that notes an event on each of many sessions must go on to the next, so the refusal is an answer, said once per
+   * session in the log. A journal-only history (a service ferret's) is {@link appendHistory}'s, not this one's.
+   */
+  async append(id: SessionId, type: string, data: unknown): Promise<SessionEvent | undefined> {
     this.assertOpen();
     const validated = createSessionEvent(id, 0, this.clock.now(), type, data);
     return await this.serial.run(id, async () => {
       await this.reviveIfArchived(id);
       const read = await this.readSession(id);
+      if (read.source === undefined && read.journal.count === 0) {
+        if (!this.refusedAppends.has(id)) {
+          this.refusedAppends.add(id);
+          this.log.warn('an event was not appended: the session does not exist', { session: id, type });
+        }
+        return undefined;
+      }
       const file = fileOf(FerretHistoryFiles, id);
       // A journal read that stopped at a damaged line cannot say what sequence comes next: appending would risk
       // writing a sequence a later line already holds. (The state port's own refusal of a damaged file is not enough:
