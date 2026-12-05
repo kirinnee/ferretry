@@ -127,6 +127,17 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   integration test that no shard or more than one shard claims. A new `packages/app/tests/integration/<letter>…` file whose
   first letter no shard lists fails that gate: add the letter to the lightest shard. Re-balance from per-file timings in
   the `integration-parts` artifact, never by guessing.
+- **Why the cap is now 60, round-safe has its own shard, and a shard runs in chunks (measured 2026-12-05).** Run
+  47517863279 summed ~14,300 s of test time (~40 min across six slots even if perfectly balanced, plus ~2 min setup) and was
+  cancelled at 40 with two shards unfinished, so ci.yaml's `int` cap is 60 like `int-after.yaml`. Its memory low point was
+  230 MB and the kernel's OOM killer took `shard-4`'s runner, the one running `round-safe-settings` (~1,250 s) after
+  `round-safe-routes` (~700 s), and with it every later file of that shard. So `shard-4` is now only
+  `packages/app/tests/integration/round-safe-` and is listed FIRST (the pool starts parts in list order, longest first);
+  its other prefixes moved to `shard-3`. And `test.sh` runs an integration group as fresh `bun test` processes in a row of
+  at most `FY_TEST_CHUNK_FILES` files (default 40, a package kept whole: `scripts/test/chunk-files.ts`), so each chunk
+  gives back its runner heap and its Chromium, and a kill ends one chunk. Each chunk prints `📝 chunk i of n: exit X`. The
+  memory log's `groups=<group>:<tree MB>/<runner MB>` column says whether a runner grows from file to file: raise or lower
+  the chunk size from that, not by guessing.
 - **Why six unit groups (measured 2026-11-16, owner ask "speed it up significantly").** One `all` group ran 3,398
   files / 52,909 tests in ONE bun process: 794 s of Quick's 925 s step, on one core of an 8x16. By package: kernel
   260 s (its `tests/unit/host-config/` alone 147 s), runtimes 149, voice 75, conversation 58, catalogs 31, std 24,
