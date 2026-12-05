@@ -41,7 +41,12 @@ async function world() {
     async () => [project],
   );
   const local = join(project, '.claude', 'settings.local.json');
-  return { parent, project, outside, local, settings };
+  const through = (wrap: (handle: RootHandle) => RootHandle) =>
+    new ClaudeProjectSettings(
+      root => wrap(roots.root('project-files', { subfolder: root, within: root })),
+      async () => [project],
+    );
+  return { parent, project, outside, local, settings, through };
 }
 
 describe('approving one project server', () => {
@@ -132,6 +137,44 @@ describe('approving one project server', () => {
 });
 
 describe('what is refused, with nothing written', () => {
+  test('a folder the kernel will not scope: nothing is written, and the read finds no settings', async () => {
+    const w = await world();
+    const broken = new ClaudeProjectSettings(
+      () => {
+        throw new Error('not a folder');
+      },
+      async () => [w.project],
+    );
+
+    expect((await broken.approve({ root: w.project, name: 'docs' })).state).toBe('refused');
+    expect(await broken.read(w.project)).toEqual({ state: 'read', keys: [] });
+  });
+
+  test.each([
+    ['a disk error', Object.assign(new Error('disk'), { code: 'EACCES' }), '(EACCES)'],
+    ['a refusal of the root', Object.assign(new Error('root'), { refusal: 'link_escape' }), '(link_escape)'],
+    ['an error with no code', new Error('plain'), 'could not be written;'],
+  ])('a write that fails with %s is refused in words, quoting nothing', async (_why, failure, shown) => {
+    const w = await world();
+    const settings = w.through(
+      handle =>
+        new Proxy(handle, {
+          get: (target, key) =>
+            key === 'writeBytes'
+              ? async () => {
+                  throw failure;
+                }
+              : Reflect.get(target, key),
+        }),
+    );
+
+    const answer = await settings.approve({ root: w.project, name: 'docs' });
+
+    expect(answer.state).toBe('refused');
+    expect(JSON.stringify(answer)).toContain(shown);
+    expect(JSON.stringify(answer)).not.toContain(failure.message);
+  });
+
   test('a .claude folder that is a link out of the project', async () => {
     const w = await world();
     await symlink(w.outside, join(w.project, '.claude'));
