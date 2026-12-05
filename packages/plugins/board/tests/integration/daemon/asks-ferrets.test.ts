@@ -164,6 +164,8 @@ describe('the asks a card carries, through the real Asks reader', () => {
     expect(found.get('F2')?.open.map(ref => ref.ferret)).toEqual(['helper']);
     const [first] = found.get('F1')?.open ?? [];
     asks.answerAs({ ferret: first!.ferret, id: first!.id as never }, 'approve');
+    // Asks publishes `asks.changed` for the answer, which Board's subscriber turns into this.
+    links.invalidate();
     expect((await links.asksFor(tasks)).get('F1')?.open.map(ref => ref.ferret)).toEqual(['stranger']);
   });
 });
