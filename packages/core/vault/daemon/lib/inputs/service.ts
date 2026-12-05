@@ -307,6 +307,16 @@ const NO_ACCOUNTS: SavedListing = { accounts: [], signIns: [] };
 
 const isFinal = (request: InputRequest): boolean => FINAL.has(request.state);
 
+function groupBySession<T extends { readonly sessionId: string }>(events: readonly T[]): Map<string, T[]> {
+  const grouped = new Map<string, T[]>();
+  for (const event of events) {
+    const list = grouped.get(event.sessionId);
+    if (list === undefined) grouped.set(event.sessionId, [event]);
+    else list.push(event);
+  }
+  return grouped;
+}
+
 export class InputRequestService {
   private readonly held = new Map<string, Held>();
   /**
@@ -1594,13 +1604,15 @@ export class InputRequestService {
     // observation of one request must not leave a held terminal open, and a journal that cannot be read
     // holds that session's terminals instead.
     const unresolved: QuarantineHold[] = [];
+    // The hold log is read once for every session; a log that cannot be read holds every session's terminals.
+    const heldBySession = groupBySession(
+      await this.deps.journal.quarantines().catch(() => {
+        for (const sessionId of sessionIds) this.deps.quarantine.lockSession(sessionId);
+        return [];
+      }),
+    );
     for (const sessionId of sessionIds) {
-      unresolved.push(
-        ...(await this.restoreQuarantines(sessionId, now).catch(() => {
-          this.deps.quarantine.lockSession(sessionId);
-          return [];
-        })),
-      );
+      unresolved.push(...this.restoreQuarantines(sessionId, heldBySession.get(sessionId) ?? [], now));
     }
     // A hold that was unresolved when the daemon stopped (a write may have landed) runs a full window from now.
     // Only the holds THIS replay brought back: a delivery admitted while it ran owns its hold and settles it itself.
@@ -1610,11 +1622,13 @@ export class InputRequestService {
     for (const { hold, until } of settled)
       await this.journalHold(hold, INPUT_QUARANTINE_EVENT_TYPES.started, until).catch(() => undefined);
     if (damaged !== undefined) throw damaged.error;
+    // One read of every request; `revive` ignores what `replay` refuses, so those are not even looked up.
+    const replay = (state: InputEvent['state'], expiresAt: string): boolean =>
+      state === 'delivering' || Date.parse(expiresAt) > (FINAL.has(state) ? now - FINISHED_KEPT_MS : now);
+    const requests = groupBySession(await this.deps.journal.history(replay));
     for (const sessionId of sessionIds) {
       const latest = new Map<string, InputEvent>();
-      for (const event of await this.deps.journal.history(sessionId)) {
-        if (event.sessionId === sessionId) latest.set(event.requestId, event);
-      }
+      for (const event of requests.get(sessionId) ?? []) latest.set(event.requestId, event);
       for (const event of latest.values()) await this.revive(event, now);
     }
   }
@@ -1623,10 +1637,13 @@ export class InputRequestService {
    * Every hold the journal still has comes back with all of its names: a hold's last word decides it, so a
    * finished request can never erase one. Holds that were unresolved come back unresolved.
    */
-  private async restoreQuarantines(sessionId: string, now: number): Promise<readonly QuarantineHold[]> {
+  private restoreQuarantines(
+    sessionId: string,
+    events: readonly InputQuarantineEvent[],
+    now: number,
+  ): readonly QuarantineHold[] {
     const holds = new Map<string, { readonly names: readonly string[]; readonly until: number | 'in-flight' }>();
-    for (const event of await this.deps.journal.quarantines(sessionId)) {
-      if (event.sessionId !== sessionId) continue;
+    for (const event of events) {
       if (event.type === INPUT_QUARANTINE_EVENT_TYPES.started)
         holds.set(event.hold, {
           names: event.names,
