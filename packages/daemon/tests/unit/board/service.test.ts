@@ -2247,6 +2247,19 @@ describe('lanes follow PR facts at the write', () => {
     should(stored(ports).links.prs[0]?.state).equal('merged');
   });
 
+  it('should take a look that knows the release over a fresher one that does not', async () => {
+    // Arrange — a shipped PR's label is no longer refreshed, so the look that holds its release can be the older one
+    const released = known({ releasedIn: RELEASE, polledAt: '2026-10-30T08:00:00.000Z' });
+    const fresher = known({ releasedIn: null, polledAt: '2026-10-30T09:59:00.000Z' });
+    const { ports, service } = serviceWith([card(), holding(released), holding(fresher, { id: 'F3' })]);
+
+    // Act
+    await service.act('F1', action({ action: 'link', pr: URL }), lead);
+
+    // Assert
+    should(stored(ports).links.prs[0]?.releasedIn).eql(RELEASE);
+  });
+
   describe('a refile out of the Unfiled board', () => {
     const unfiledWorld = (task: BoardTask) =>
       serviceWith([task], {
