@@ -2,7 +2,7 @@ import { afterEach, describe, it } from 'bun:test';
 import { link, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { openFolderOutsideStateHomes } from '@ferretry/fleet';
+import { openFolderOutsideStateHomes, StateHomeUnresolvedError } from '@ferretry/fleet';
 import {
   copyFencedSourceInto,
   FencedSourceError,
@@ -160,6 +160,53 @@ describe('the fenced copy on a real disk', () => {
     // Assert
     should([text, tooLarge, missing]).deepEqual(['Outside guidance.\n', undefined, undefined]);
     should(fenced.rule).eql('state-home');
+  });
+});
+
+describe('a pinned credential tree on a real disk', () => {
+  it('should pin every file below it, and pin the same again from its reused listings', async () => {
+    // Arrange
+    const { home } = await machine();
+    const credentials = path.join(home, 'fleet', 'credentials');
+    await mkdir(path.join(credentials, 'codex', '.tmp'), { recursive: true });
+    await writeFile(path.join(credentials, 'codex', 'auth.json'), '{}');
+    await writeFile(path.join(credentials, 'codex', '.tmp', 'plugin'), 'x');
+    const fence = { homes: [home], open: [], pinnedTrees: [credentials] };
+    const later = () => Date.now() + 10_000;
+
+    // Act
+    const first = (await resolveSourceFence(fence, new NodeGuardDisk(), later)).homes.pinned;
+    const again = (await resolveSourceFence(fence, new NodeGuardDisk(), later)).homes.pinned;
+
+    // Assert
+    const places = (pins: typeof first) => pins.map(pin => pin.place).sort();
+    should(places(first)).containEql(path.join(credentials, 'codex', '.tmp', 'plugin'));
+    should(places(again)).eql(places(first));
+  });
+
+  it('should fail closed when the tree is a folder whose real path cannot be resolved', async () => {
+    // Arrange
+    const { home } = await machine();
+    const credentials = path.join(home, 'fleet', 'credentials');
+    await mkdir(credentials, { recursive: true });
+    class Unresolvable extends NodeGuardDisk {
+      override async realpath(target: string): Promise<string> {
+        if (target === credentials) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+        return await super.realpath(target);
+      }
+    }
+
+    // Act
+    const failed = await resolveSourceFence(
+      { homes: [home], open: [], pinnedTrees: [credentials] },
+      new Unresolvable(),
+    ).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    // Assert
+    should(failed).be.instanceOf(StateHomeUnresolvedError);
   });
 });
 
