@@ -1607,16 +1607,26 @@ export class DaemonStorage {
    * when its config document does; without one nothing is written and `undefined` says so.
    */
   async appendIfPresent(id: SessionId, type: string, data: unknown): Promise<SessionEvent | undefined> {
-    this.assertOpen();
-    if ((await this.readConfig(id).catch(() => undefined)) === undefined) return undefined;
-    return await this.append(id, type, data);
+    return await this.appendWithin(id, type, data, true);
   }
 
   async append(id: SessionId, type: string, data: unknown): Promise<SessionEvent> {
+    // Without the existence condition the answer is always an event.
+    return (await this.appendWithin(id, type, data, false)) as SessionEvent;
+  }
+
+  /** The one append: when `onlyExisting`, the session's config is checked INSIDE its lane, so a removal cannot slip in between the check and the write. */
+  private async appendWithin(
+    id: SessionId,
+    type: string,
+    data: unknown,
+    onlyExisting: boolean,
+  ): Promise<SessionEvent | undefined> {
     this.assertOpen();
     const validated = createSessionEvent(id, 0, this.clock.now(), type, data);
     return await this.serial.run(id, async () => {
       await this.reviveIfArchived(id);
+      if (onlyExisting && (await this.readConfig(id).catch(() => undefined)) === undefined) return undefined;
       const inspection = await this.inspectSession(id);
       const event = createSessionEvent(
         id,

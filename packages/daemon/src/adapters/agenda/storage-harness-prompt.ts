@@ -54,7 +54,7 @@ export class StorageHarnessQuestionAnswerer implements HarnessQuestionAnswerer {
 
 /** An undelivered board answer, journalled on the session it was for. */
 export class StorageHarnessPromptJournal implements HarnessPromptJournal {
-  constructor(private readonly storage: Pick<DaemonStorage, 'append'>) {}
+  constructor(private readonly storage: Pick<DaemonStorage, 'appendIfPresent'>) {}
 
   async answerFailed(
     sessionId: string,
@@ -62,7 +62,7 @@ export class StorageHarnessPromptJournal implements HarnessPromptJournal {
   ): Promise<void> {
     const id = tryParseSessionId(sessionId);
     if (id === undefined) return;
-    await this.storage.append(id, HARNESS_ANSWER_FAILED_EVENT, {
+    await this.storage.appendIfPresent(id, HARNESS_ANSWER_FAILED_EVENT, {
       id: failure.id,
       toolUseId: failure.toolUseId,
       reason: failure.reason.slice(0, 2_000),

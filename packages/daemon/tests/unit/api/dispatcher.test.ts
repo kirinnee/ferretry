@@ -568,6 +568,59 @@ describe('ApiDispatcher error handling', () => {
     should(seen).deepEqual(['api: GET /boom/:id failed with a bare 500: TypeError: index row has no config']);
   });
 
+  it('should bound the reported message to one line and name a non-Error only by its type', () => {
+    // Arrange
+    const long = new Error(`first\nsecond ${'x'.repeat(1000)}`);
+
+    // Act
+    const line = describeRouteFailure({ method: 'POST', route: '/r', error: long });
+    const other = describeRouteFailure({ method: 'POST', route: '/r', error: 'token=abc123' });
+
+    // Assert
+    should(line).not.containEql('\n');
+    should(line.length).be.below(400);
+    should(other).equal('api: POST /r failed with a bare 500: non-error value thrown (string)');
+  });
+
+  it('should answer 500 even when the failure sink itself throws, and report a failure of a last word', async () => {
+    // Arrange
+    let reports = 0;
+    const route: ApiRoute = {
+      method: 'GET',
+      path: '/late',
+      minimum: 'none',
+      caller: 'any',
+      handle: async () => ({
+        ...jsonResponse({ shown: 'first' }),
+        late: () => {
+          throw new Error('spelling failed');
+        },
+      }),
+    };
+    const dispatcher = new ApiDispatcher(
+      new ApiRouter([route]),
+      credentials,
+      NO_GOVERNED_ROUTES_GUARD,
+      undefined,
+      undefined,
+      undefined,
+      {
+        unexpected: () => {
+          reports += 1;
+          throw new Error('the log is broken');
+        },
+      },
+    );
+
+    // Act
+    const response = await dispatcher.dispatch(request({ path: '/late' }));
+
+    // Assert
+    should(response.status).equal(500);
+    should(finalised(response).status).equal(500);
+    should(reports).be.above(0);
+  });
+
   it('should not report a failure the route named itself', async () => {
     // Arrange
     const seen: string[] = [];

@@ -174,11 +174,11 @@ export const inputRequestsModule: DaemonModule<void, InputRequestsNeeds, InputRe
       journal: {
         publish: async (sessionId, event) => {
           const id = tryParseSessionId(sessionId);
-          if (id !== undefined) await needs.storage.append(id, event.type, { ...event });
+          if (id !== undefined) await needs.storage.appendIfPresent(id, event.type, { ...event });
         },
         quarantine: async (sessionId, event) => {
           const id = tryParseSessionId(sessionId);
-          if (id !== undefined) await needs.storage.append(id, event.type, { ...event });
+          if (id !== undefined) await needs.storage.appendIfPresent(id, event.type, { ...event });
         },
         quarantines: async sessionId => {
           const id = tryParseSessionId(sessionId);

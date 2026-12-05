@@ -609,6 +609,9 @@ export interface RouteFailureSink {
   unexpected(failure: { readonly method: string; readonly route: string; readonly error: unknown }): void;
 }
 
+/** The longest message a failure line carries. */
+const FAILURE_MESSAGE_LIMIT = 300;
+
 /** The one line a failure is reported as: route, error name and message — no request or response body. */
 export const describeRouteFailure = (failure: {
   readonly method: string;
@@ -616,7 +619,12 @@ export const describeRouteFailure = (failure: {
   readonly error: unknown;
 }): string => {
   const { error } = failure;
-  const what = error instanceof Error ? `${error.name}: ${error.message}` : `non-error thrown: ${String(error)}`;
+  // One line, bounded: a message is what the operator needs, and a thrown value that is not an Error is named by
+  // its type only, because its text could be anything (a request fragment included).
+  const what =
+    error instanceof Error
+      ? `${error.name}: ${error.message.replace(/\s+/g, ' ').slice(0, FAILURE_MESSAGE_LIMIT)}`
+      : `non-error value thrown (${typeof error})`;
   return `api: ${failure.method} ${failure.route} failed with a bare 500: ${what}`;
 };
 

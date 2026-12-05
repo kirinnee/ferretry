@@ -6093,7 +6093,7 @@ export async function appendHandoverEventOnce(
       if (!page.hasMore || page.nextSequence === undefined) break;
       after = page.nextSequence;
     }
-    await storage.append(id, input.type, { ...input.data, operationId: input.operationId });
+    await storage.appendIfPresent(id, input.type, { ...input.data, operationId: input.operationId });
   });
 }
 

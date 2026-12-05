@@ -51,4 +51,32 @@ describe('ancestryOf', () => {
     // Assert
     should(decision).eql({ wardenLineage: true, lineageSource: 'ancestor_walk', warden: 'w' });
   });
+
+  it('should answer has() for a readable row, an absent id, and fail closed for an unreadable one', () => {
+    // Arrange: no callback, so the default stays silent
+    const fleet = ancestryOf([readable('parent'), ghost('ghost-1')]);
+
+    // Act / Assert
+    should(fleet.has('parent')).be.true();
+    should(fleet.has('nobody')).be.false();
+    should(fleet.get('nobody')).be.undefined();
+    should(() => fleet.has('ghost-1')).throw(UnreadableAncestorError);
+  });
+
+  it('should keep the original cause on the error', () => {
+    // Arrange
+    const fleet = ancestryOf([ghost('g')]);
+
+    // Act
+    let caught: unknown;
+    try {
+      fleet.get('g');
+    } catch (error) {
+      caught = error;
+    }
+
+    // Assert
+    should((caught as Error).message).containEql('g');
+    should(((caught as Error).cause as Error).message).equal('documents for g are missing');
+  });
 });
