@@ -107,6 +107,16 @@ interface CachedLedger {
   /** The digest of the text it was parsed from. */
   readonly digest: string;
   readonly ledger: AgendaLedger;
+  readonly failure?: undefined;
+}
+
+/**
+ * One session's agenda as last found damaged: how its file stood and the failure it gave. The same error is thrown
+ * while the identity holds, so a caller can tell the same damage again from a new one.
+ */
+interface BrokenLedger {
+  readonly identity: string;
+  readonly failure: InvalidAgendaLedgerError;
 }
 
 function archiveRecords(text: string): AgendaArchiveRecord[] {
@@ -134,7 +144,7 @@ function archiveRecords(text: string): AgendaArchiveRecord[] {
  */
 export class FileAgendaLedgerRepository implements AgendaLedgerRepository {
   private readonly tails = new Map<string, Promise<void>>();
-  private readonly cache = new Map<string, CachedLedger>();
+  private readonly cache = new Map<string, CachedLedger | BrokenLedger>();
   /** The cache bound: `AGENDA_CACHE_LIMIT`, or the number of ledgers last listed when that is more. */
   private cacheLimit = AGENDA_CACHE_LIMIT;
   /** Ferrets whose unfinished-change file was found absent: only this daemon writes one, so it is looked for again only after it does. */
@@ -206,6 +216,8 @@ export class FileAgendaLedgerRepository implements AgendaLedgerRepository {
     if (now !== undefined && cached !== undefined && cached.identity === now) {
       this.cache.delete(sessionId);
       this.cache.set(sessionId, cached);
+      // An unchanged damaged file is damaged still: said again without reading or parsing it.
+      if (cached.failure !== undefined) throw cached.failure;
       return cached;
     }
     // No file, or one that went between the look and the read: there is no agenda, and nothing cached for it.
@@ -214,17 +226,29 @@ export class FileAgendaLedgerRepository implements AgendaLedgerRepository {
       this.cache.delete(sessionId);
       return null;
     }
-    const ledger = deepFreezeJson(
-      (await this.parse(sessionId, name, read.text)) as unknown as JsonValue,
-    ) as unknown as AgendaLedger;
+    let ledger: AgendaLedger;
+    try {
+      ledger = deepFreezeJson(
+        (await this.parse(sessionId, name, read.text)) as unknown as JsonValue,
+      ) as unknown as AgendaLedger;
+    } catch (error) {
+      if (error instanceof InvalidAgendaLedgerError)
+        this.remember(sessionId, { identity: read.identity, failure: error });
+      throw error;
+    }
+    const found = { identity: read.identity, digest: digestOf(read.text), ledger };
+    this.remember(sessionId, found);
+    return found;
+  }
+
+  /** Keeps what a read found against its file, dropping the one read longest ago past the limit. */
+  private remember(sessionId: string, found: CachedLedger | BrokenLedger): void {
     this.cache.delete(sessionId);
     for (const oldest of this.cache.keys()) {
       if (this.cache.size < this.cacheLimit) break;
       this.cache.delete(oldest);
     }
-    const found = { identity: read.identity, digest: digestOf(read.text), ledger };
     this.cache.set(sessionId, found);
-    return found;
   }
 
   private async parse(sessionId: string, name: string, text: string): Promise<AgendaLedger> {
