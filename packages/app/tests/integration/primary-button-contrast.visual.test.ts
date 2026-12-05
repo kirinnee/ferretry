@@ -7,7 +7,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import type { Browser } from 'playwright-core';
-import { sceneServer, sharedChromium } from '../support/browser/index.ts';
+import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
 import { COLOUR_TOOLS, type ColourTools } from '../support/browser/colour.ts';
 import { PALETTES, STYLES } from '../../src/theme/catalog.ts';
 
@@ -20,7 +20,7 @@ let origin = '';
 
 beforeAll(async () => {
   browser = await sharedChromium();
-  const child = Bun.spawn([process.execPath, sceneServer, '--entry', appScene], { stderr: 'inherit', stdout: 'pipe' });
+  const child = Bun.spawn(sceneServerCommand(appScene), { stderr: 'inherit', stdout: 'pipe' });
   server = child;
   const reader = (child.stdout as ReadableStream<Uint8Array>).getReader();
   const first = await reader.read();

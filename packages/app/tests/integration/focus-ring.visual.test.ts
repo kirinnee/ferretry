@@ -17,7 +17,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sceneServer, sharedChromium } from '../support/browser/index.ts';
+import { sceneBuilder, sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
 import { ringOf, walkFocusRings } from '../support/browser/focus-ring.ts';
 import { STYLE_IDS } from '../../src/theme/catalog.ts';
 
@@ -35,7 +35,7 @@ const servers: ReturnType<typeof Bun.spawn>[] = [];
 const origins: Record<'app' | 'frame', string> = { app: '', frame: '' };
 
 const start = async (entry: string): Promise<string> => {
-  const server = Bun.spawn([process.execPath, sceneServer, '--entry', entry], { stderr: 'inherit', stdout: 'pipe' });
+  const server = Bun.spawn(sceneServerCommand(entry), { stderr: 'inherit', stdout: 'pipe' });
   servers.push(server);
   const reader = (server.stdout as ReadableStream<Uint8Array>).getReader();
   const first = await Promise.race([

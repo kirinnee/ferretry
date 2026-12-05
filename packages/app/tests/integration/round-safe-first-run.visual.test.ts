@@ -15,7 +15,7 @@ import { afterAll, beforeAll, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { describeRoundMisses, roundSafeMisses, sceneServer, sharedChromium } from '../support/browser/index.ts';
+import { describeRoundMisses, roundSafeMisses, sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
 import { MACHINE_A, pairLinkOf } from './fixtures/onboarding-e2e-daemon.ts';
 
 setDefaultTimeout(280_000);
@@ -30,7 +30,7 @@ let origin = '';
 
 beforeAll(async () => {
   browser = await sharedChromium();
-  server = Bun.spawn([process.execPath, sceneServer, '--entry', scene], { stderr: 'inherit', stdout: 'pipe' });
+  server = Bun.spawn(sceneServerCommand(scene), { stderr: 'inherit', stdout: 'pipe' });
   const reader = (server.stdout as ReadableStream<Uint8Array>).getReader();
   const first = await Promise.race([
     reader.read(),

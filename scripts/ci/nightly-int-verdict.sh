@@ -175,6 +175,15 @@ verdict() {
   {
     echo
     cat "${detail}"
+    # integration.sh's memory log (a sample every 15 s): its low point and its last sample, so a job the kernel killed for
+    # memory reads as that, not as six shards that "never finished" a file.
+    if [[ -s ${dir}/memory.log ]]; then
+      echo "## Memory (integration.sh samples every 15 s: memory.log in the integration-parts artifact)"
+      echo
+      echo "- lowest available: \`$(sort -t$'\t' -k2.10n "${dir}/memory.log" | head -1)\`"
+      echo "- last sample: \`$(tail -1 "${dir}/memory.log")\`"
+      echo
+    fi
   } >>"${report}"
   cat "${report}" >>"${summary}"
 
