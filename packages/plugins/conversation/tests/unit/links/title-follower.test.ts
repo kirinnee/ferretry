@@ -28,6 +28,7 @@ class Transcript {
   closed = 0;
   readBytes = 0;
   replacedUnderRead = false;
+  failRead: Error | undefined;
   append(text: string): void {
     this.text += text;
   }
@@ -46,6 +47,7 @@ class Transcript {
       mtimeMs: 1,
       read: async (offset, length) => {
         if (this.replacedUnderRead) throw new HarnessTranscriptReplaced();
+        if (this.failRead !== undefined) throw this.failRead;
         const part = bytes.slice(offset, offset + length);
         this.readBytes += part.length;
         return part;
@@ -208,6 +210,17 @@ describe('the title follower reads only the ferret’s own transcript, forward',
     await expect(none.follow(new Set(['ms-1']))).resolves.toBeUndefined();
     const unsupported = readFromHandle(async () => 'unsupported');
     expect(await unsupported('ms-1', undefined)).toBeUndefined();
+  });
+
+  test('a read that fails for any other reason is reported, the handle is let go, and the next tick tries again', async () => {
+    const { transcript, offered, tick } = setup();
+    transcript.append(talk('hello') + aiTitle('Fix flaky login test'));
+    transcript.failRead = new Error('disk gone');
+    await expect(tick()).rejects.toThrow('disk gone');
+    expect(transcript.closed).toBe(transcript.opened);
+    transcript.failRead = undefined;
+    await tick();
+    expect(offered).toEqual(['ms-1:Fix flaky login test']);
   });
 
   test('a ferret no longer watched is forgotten: when it is watched again its transcript is read from the start', async () => {
