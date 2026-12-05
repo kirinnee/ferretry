@@ -235,6 +235,8 @@ describe('O1: the heading stays where it is once the person acts', () => {
     const { context, tab } = await session({ width: 1_440, height: 900, scheme: 'light' });
     try {
       await load(tab, 'scene=narrow&theme=studio-light');
+      // A press holds the top only once the page has settled (400 ms of the same height).
+      await tab.waitForTimeout(500);
       await tab.locator('[data-field]').click();
       near(await grow(tab), 0, 0.5, 'heading moved');
     } finally {

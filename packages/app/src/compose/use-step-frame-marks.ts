@@ -20,6 +20,9 @@ import { type RefObject, useEffect } from 'react';
 /** The keyboard counts as open when the visible height is under this share of the layout viewport. */
 const KEYBOARD_SHARE = 0.8;
 
+/** A press holds the block's top only when the block has been the same height this long: a page still loading is not held. */
+const SETTLED_MS = 400;
+
 const NOT_TEXT = new Set(['button', 'checkbox', 'radio', 'range', 'submit', 'reset', 'image', 'file', 'color']);
 
 /** A field the keyboard types into. */
@@ -65,14 +68,20 @@ export function useStepFrameMarks(
       delete room.dataset.pinned;
       room.style.removeProperty('--spf-top');
     };
+    let height = block.offsetHeight;
+    let changedAt = performance.now();
     const pin = (): void => {
-      if (open || room.dataset.pinned !== undefined) return;
+      if (open || room.dataset.pinned !== undefined || performance.now() - changedAt < SETTLED_MS) return;
       const top = block.getBoundingClientRect().top - room.getBoundingClientRect().top;
       room.style.setProperty('--spf-top', `${Math.max(0, top)}px`);
       room.dataset.pinned = '';
     };
     const apply = (): void => {
       frameId = 0;
+      if (block.offsetHeight !== height) {
+        height = block.offsetHeight;
+        changedAt = performance.now();
+      }
       const wasOpen = open;
       open = keyboardIsOpen(root);
       if (open) {

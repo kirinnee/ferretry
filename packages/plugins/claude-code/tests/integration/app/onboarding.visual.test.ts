@@ -436,6 +436,7 @@ describe('O12 S1 / S-25 / O9-15 (onboarding O1: centred, the top held once the p
               return { heading: head.getBoundingClientRect().top, above: head.getBoundingClientRect().top - top };
             });
           // The person presses something: the frame holds the block's top from here (onboarding O1), centred as it was.
+          await tab.waitForTimeout(500);
           await tab.locator('.fy-spf__title').click();
           const idle = await read();
           // The card replacing the idle block is taller: a stand-in block of any height must not move the heading.
