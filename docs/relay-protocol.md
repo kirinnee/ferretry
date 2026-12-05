@@ -2055,7 +2055,8 @@ conditional.
 **New records are read forward from a byte, and every page says where its whole records end.** A `log-page`
 is `{ v: 2, ferret, log, start, end, file, offsets }`. `end` is the byte just after the last WHOLE record the read
 went through: a record the harness is still writing (no line feed yet) is never served and `end` stops before it,
-so `end` is always a record boundary. `GET …/log-page?from=<end>&file=<token>` with **no `before`** is the forward
+so `end` is a record boundary (after a record larger than 64 MiB, which is never served, it can land inside that record; the
+next read realigns and the fragment is not a record). `GET …/log-page?from=<end>&file=<token>` with **no `before`** is the forward
 read: every whole record from `from` to the end of the file, with the same rendering, the same masking (one Vault
 read per page) and the same route guard as every other page. Reading again from the `end` it answered neither
 serves a record twice nor skips one, however the file grew in between; nothing appended is an empty `log` with

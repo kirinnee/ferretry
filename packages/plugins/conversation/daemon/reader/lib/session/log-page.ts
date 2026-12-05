@@ -34,6 +34,14 @@ const MAX_LOG_PAGE_SCAN_BYTES = 64 * 1024 * 1024;
 /** The steps one page window may take: a scan of {@link MAX_LOG_PAGE_SCAN_BYTES} in 8 MiB steps, with room. */
 const PAGE_STEP_LIMIT = 64;
 
+/**
+ * The furthest forward one read goes from its start: the backward page's scan bound plus one 8 MiB step. The extra
+ * step is what lets a record larger than the per-record bound (which the window drops, once more than that is
+ * pending) be passed over: a window ending exactly at the bound would hold such a record's first 64 MiB as a
+ * pending partial for ever and never move on.
+ */
+const MAX_FORWARD_READ_BYTES = MAX_LOG_PAGE_SCAN_BYTES + 8 * 1024 * 1024;
+
 /** Which bytes a page may come from, and how many events it holds. */
 export interface TranscriptPageRange {
   /** The lowest byte the page may read from — `0` for "anywhere older". */
@@ -217,6 +225,32 @@ export async function lastBoundary(
 }
 
 /**
+ * Where the TAIL page's whole records end, taken from what it SERVED and from nothing older: the byte after the record
+ * of its last event, found by scanning to the file's end (so a record appended after the page was located, and served
+ * by the tail read that came later, is counted). Never a floor taken from an earlier size, which would put `end` before
+ * a served record and serve it twice. Records after the last event render nothing and are simply read again by the
+ * next forward read, which serves no event for them.
+ *
+ * A tail that served nothing ends after the last line feed of the file as it stood at `size`, scanning from byte 0
+ * (never from the page's `start`, which is the size itself for an empty tail and could sit inside a record the harness
+ * is still writing): everything below it is whole records that rendered nothing, and the rest is read forward later.
+ *
+ * `undefined` when a served event's record has no line feed or has no offset: the caller answers unreadable rather
+ * than guess a boundary that could repeat or skip a record.
+ */
+export async function tailEnd(
+  read: ReadBytes,
+  events: readonly TranscriptEvent[],
+  size: number,
+  maxScan: number = MAX_LOG_PAGE_SCAN_BYTES,
+): Promise<number | undefined> {
+  const last = events[events.length - 1];
+  if (last === undefined) return await lastBoundary(read, 0, size, maxScan);
+  if (last.byteOffset === undefined) return undefined;
+  return await recordEnd(read, last.byteOffset, Number.MAX_SAFE_INTEGER, maxScan);
+}
+
+/**
  * Where the whole records a page served end: the byte after the record of its LAST event, or `floor` when it served
  * none. Never the file's size, which may fall inside a record the harness is still writing.
  */
@@ -241,10 +275,14 @@ export interface TranscriptForwardPage {
 }
 
 /**
- * Every whole record from `from` to the end of the file, the newest `limit` events of them.
+ * Every whole record from `from` to the end of the file, the newest `limit` events of them, reading no further than
+ * {@link MAX_FORWARD_READ_BYTES} from `from` (the caller reads on from `end`).
  *
  * `end` is the window's own answer to "how far did whole records go": the bytes it read minus the partial last
- * line it carries, so a record the harness is still writing is never served and `end` stops before it. `undefined`
+ * line it carries, so a record the harness is still writing is never served and `end` stops before it. It is a record
+ * boundary except after a record larger than the per-record bound (64 MiB): the window drops that record without
+ * parsing it, and `end` can then land inside it. The next read realigns to the next line feed and the fragment is not
+ * valid JSON, so nothing wrong is served; only the "whole record" promise is not exact there. `undefined`
  * when the file was replaced or truncated under the read, or could not be placed (the caller answers stale or
  * unreadable). A read stops after {@link PAGE_STEP_LIMIT} steps with its `end` where it got to; the caller reads on
  * from there.
@@ -256,7 +294,11 @@ export async function readTranscriptForward(
   from: number,
   limit: number,
 ): Promise<TranscriptForwardPage | undefined> {
-  const window = source.window(file, { sessionId, start: { at: 'offset', byteOffset: from } });
+  const window = source.window(file, {
+    sessionId,
+    start: { at: 'offset', byteOffset: from },
+    end: from + MAX_FORWARD_READ_BYTES,
+  });
   let events: readonly TranscriptEvent[] = [];
   let trimmed = false;
   let end: number | undefined;

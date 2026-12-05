@@ -36,6 +36,8 @@ class Disk {
   #token = 'file-1';
   #generation = 0;
   offers = true;
+  /** Run once, right after the next stat answered: the harness writing between a read's locate and its tail read. */
+  afterNextStat: (() => void) | undefined;
 
   /** Whole records, each with its line feed. */
   append(...lines: readonly string[]): void {
@@ -77,7 +79,13 @@ class Disk {
         if (!still()) throw new HarnessTranscriptReplaced();
         return this.#bytes.slice(offset, offset + length);
       },
-      stat: async () => (still() ? { size: this.#bytes.byteLength, mtimeMs: 1 } : undefined),
+      stat: async () => {
+        const answer = still() ? { size: this.#bytes.byteLength, mtimeMs: 1 } : undefined;
+        const hook = this.afterNextStat;
+        this.afterNextStat = undefined;
+        hook?.();
+        return answer;
+      },
       close: async () => undefined,
     };
   };
@@ -212,6 +220,39 @@ describe('log-page read forward from a byte', () => {
 
     expect(words(tail)).toEqual(['word-1', 'word-2']);
     expect(tail.end).toBe(whole);
+  });
+
+  test('an empty tail over a half-written first record ends before it, so the record is served once it is whole', async () => {
+    const disk = new Disk();
+    const first = `${user(1, 'word-1')}\n`;
+    disk.append_raw(first.slice(0, 30));
+    const { routes } = reader(disk);
+
+    const tail = (await read(routes)).page;
+    expect(tail.log).toBe('');
+    expect(tail.end).toBe(0);
+
+    disk.append_raw(first.slice(30));
+    disk.append(user(2, 'word-2'));
+    const forward = (await read(routes, { from: String(tail.end), file: tail.file })).page;
+
+    expect(words(forward)).toEqual(['word-1', 'word-2']);
+    expect(forward.end).toBe(disk.size);
+  });
+
+  test('a record appended between the read locating the file and the tail read is served once, not again by the next read', async () => {
+    const disk = new Disk();
+    disk.append(user(1, 'word-1'), user(2, 'word-2'));
+    const { routes } = reader(disk);
+    disk.afterNextStat = () => disk.append(user(3, 'word-3'));
+
+    const tail = (await read(routes)).page;
+    expect(words(tail)).toEqual(['word-1', 'word-2', 'word-3']);
+    expect(tail.end).toBe(disk.size);
+
+    const forward = (await read(routes, { from: String(tail.end), file: tail.file })).page;
+    expect(forward.log).toBe('');
+    expect(forward.end).toBe(disk.size);
   });
 
   test('a file that grows between two reads is read once: no record is served twice and none is skipped', async () => {

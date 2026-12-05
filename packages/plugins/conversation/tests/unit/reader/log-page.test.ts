@@ -6,6 +6,7 @@ import {
   pageEnd,
   readTranscriptForward,
   readTranscriptPage,
+  tailEnd,
   tailPage,
 } from '../../../daemon/reader/lib/session/log-page.ts';
 import type {
@@ -254,6 +255,22 @@ describe('where whole records end', () => {
     should(await pageEnd(read, [event(13)], 9, 15)).equal(9);
   });
 
+  it('ends a tail after the record of its last SERVED event, scanning to the file’s end rather than a size taken earlier', async () => {
+    // Two records of 10 bytes; the size a caller knew (10) was taken before the second was appended and served.
+    const bytes = bytesOf('aaaaaaaaa\nbbbbbbbbb\n');
+    should(await tailEnd(bytes, [event(0), event(10)], 10)).equal(20);
+    // A served record with no line feed (or no offset) has no end to give: the caller answers unreadable.
+    should(await tailEnd(bytesOf('aaaaaaaaa'), [event(0)], 9)).be.undefined();
+    should(await tailEnd(bytes, [{ ...event(0), byteOffset: undefined }], 20)).be.undefined();
+  });
+
+  it('ends an empty tail after the last line feed of the file, scanning from byte zero not from the size', async () => {
+    // A whole record then half of another: the end is the whole one's, never the size inside the half.
+    should(await tailEnd(bytesOf('aaaaaaaaa\nbbbb'), [], 14)).equal(10);
+    // A file that is only the half of a first record ends at zero.
+    should(await tailEnd(bytesOf('aaaa'), [], 4)).equal(0);
+  });
+
   it('keeps looking past a first chunk with no line feed, and gives up where the file ends', async () => {
     const long = 'x'.repeat(70_000);
     should(await pageEnd(bytesOf(`${long}\nrest`), [event(0)], 0, 70_005)).equal(70_001);
@@ -277,7 +294,8 @@ describe('where whole records end', () => {
       ...fakeSource([]),
       window: (file: string, options: TranscriptWindowOptions): TranscriptWindow => {
         should(options.start).eql({ at: 'offset', byteOffset: 10 });
-        should(options.end).be.undefined();
+        // One step past the per-record bound, so a record larger than it is dropped by the window, never waited on.
+        should(options.end).equal(10 + 64 * 1024 * 1024 + 8 * 1024 * 1024);
         return {
           file,
           next: async () => {

@@ -12,7 +12,14 @@ import type {
 import { ConversationDigestError } from '../lib/session/digest.ts';
 import { ConversationIndex } from '../lib/session/conversation-index.ts';
 import type { TranscriptImageLocator, TranscriptImageTarget } from '../lib/session/image-reader.ts';
-import { lastBoundary, pageEnd, readTranscriptForward, readTranscriptPage, tailPage } from '../lib/session/log-page.ts';
+import {
+  lastBoundary,
+  pageEnd,
+  readTranscriptForward,
+  readTranscriptPage,
+  tailEnd,
+  tailPage,
+} from '../lib/session/log-page.ts';
 import { searchTranscriptRecords } from '../lib/session/log-search.ts';
 import { tailTranscriptEvents } from '../lib/session/reader.ts';
 import { TranscriptTailCache } from '../lib/session/tail-cache.ts';
@@ -295,8 +302,10 @@ export class FileTranscriptReads
       if (tail.kind !== 'read') return tail;
       const page = tailPage(tail.events, query.limit, where.size);
       if (page !== undefined) {
-        const floor = await lastBoundary(bytes, page.start, where.size).catch(() => page.start);
-        const end = await pageEnd(bytes, page.events, floor, where.size).catch(() => floor);
+        // `end` comes from what the tail SERVED, not from `where.size`: the tail read came after that size was taken.
+        const end = await tailEnd(bytes, page.events, where.size).catch(() => undefined);
+        // An `end` that cannot be found is never replaced by a guess: the page start would serve the tail again.
+        if (end === undefined) return { kind: 'unreadable' };
         return { kind: 'read', ...page, end, file: where.token };
       }
     }
@@ -304,11 +313,13 @@ export class FileTranscriptReads
     const range = { from: query.from ?? 0, before, limit: query.limit };
     const page = await readTranscriptPage(where.source, where.token, ferret, range).catch(() => undefined);
     if (page === undefined) return { kind: 'unreadable' };
-    const floor =
-      query.before === undefined
-        ? await lastBoundary(bytes, page.start, where.size).catch(() => page.start)
-        : page.start;
-    const end = await pageEnd(bytes, page.events, floor, where.size).catch(() => floor);
+    const ended = async (): Promise<number> => {
+      const floor = query.before === undefined ? await lastBoundary(bytes, page.start, where.size) : page.start;
+      return await pageEnd(bytes, page.events, floor, where.size);
+    };
+    // A read that fails with events in hand is unreadable: falling back to the page start would serve them again.
+    const end = await ended().catch(() => undefined);
+    if (end === undefined) return { kind: 'unreadable' };
     return { kind: 'read', ...page, end, file: where.token };
   }
 
