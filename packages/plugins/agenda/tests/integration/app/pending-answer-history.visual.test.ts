@@ -202,6 +202,9 @@ describe('an answer given in the real Inbox, in the item conversation', () => {
             expect(await owned(tab)).toEqual(['Ship|saved']);
             await tab.clock.fastForward(5_001);
             await tab.waitForFunction(() => window.scene.state().sending.length === 1);
+            // The answer is kept on this device before it leaves (the durable outbox), so its receipt shows Sending a moment before
+            // the request reaches the machine: wait for the request itself, or a refusal lands on an empty queue.
+            await tab.waitForFunction(() => window.scene.commitCount() === 1);
             expect(await owned(tab)).toEqual(['Ship|saved']);
             const overflow = await tab.evaluate(
               () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -219,6 +222,8 @@ describe('an answer given in the real Inbox, in the item conversation', () => {
             await tab.click('.fy-attn-deck__top [data-agenda-option="Ship"]');
             await tab.clock.fastForward(5_001);
             await tab.waitForFunction(() => window.scene.state().sending.length === 1);
+            // (the request, not the receipt, is what a refusal answers)
+            await tab.waitForFunction(() => window.scene.commitCount() === 1);
             await tab.evaluate(() => window.scene.refuse('Offline'));
             await tab.waitForFunction(() => window.scene.state().failed.length === 1);
             await go('/d/this/agenda?ask=A2&session=sess-1');
@@ -232,16 +237,19 @@ describe('an answer given in the real Inbox, in the item conversation', () => {
             expect((await owned(tab)).filter(row => row === 'Ship|failed')).toHaveLength(1);
             await shoot('inbox-refused-echo', true);
 
-            // R3: independent promises, newer Hold refuses first, then the older Ship. BOTH receipts survive.
+            // R3: two answers to the same task. The outbox sends one ferret's answers IN ORDER, so Hold waits behind Ship and
+            // reaches the machine only once Ship is settled (11c2d7b30d, d9b84846f9). Ship is refused first, then Hold. BOTH receipts survive.
             await tab.click('.fy-attn-deck__top [data-agenda-option="Ship"]');
             await tab.clock.fastForward(5_001);
             await tab.waitForFunction(() => window.scene.state().sending.length === 1);
+            await tab.waitForFunction(() => window.scene.commitCount() === 1);
             await tab.click('.fy-attn-deck__top [data-agenda-option="Hold"]');
             await tab.clock.fastForward(5_001);
             await tab.waitForFunction(() => window.scene.state().sending.length === 2);
-            await tab.evaluate(() => window.scene.refuseAt(1, 'Hold refused'));
+            await tab.evaluate(() => window.scene.refuse('Ship offline'));
             await tab.waitForFunction(() => window.scene.state().failed.length === 1);
-            await tab.evaluate(() => window.scene.refuseAt(0, 'Ship offline'));
+            await tab.waitForFunction(() => window.scene.commitCount() === 1);
+            await tab.evaluate(() => window.scene.refuse('Hold refused'));
             await tab.waitForFunction(() => window.scene.state().failed.length === 2);
             const refusals = async (): Promise<string[]> =>
               (await owned(tab)).filter(row => row.endsWith('|failed')).sort();

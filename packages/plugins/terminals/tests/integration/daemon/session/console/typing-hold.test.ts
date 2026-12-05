@@ -66,6 +66,9 @@ async function world() {
     /** A person at a terminal: a real attached client, and the stream their keyboard writes to. */
     attach: () => {
       const child = Bun.spawn([script, '-qfc', `${tmux} -S ${socket} attach -t agent`, '/dev/null'], {
+        // `tmux attach` refuses a terminal it does not know ("missing or unsuitable terminal"), so the client is given one
+        // whatever the runner's own TERM is (CI has none).
+        env: { ...process.env, TERM: 'xterm-256color' },
         stdin: 'pipe',
         stdout: 'ignore',
         stderr: 'ignore',

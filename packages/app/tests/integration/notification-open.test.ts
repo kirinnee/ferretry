@@ -64,15 +64,20 @@ const pause = (milliseconds: number) => new Promise(done => setTimeout(done, mil
 
 beforeAll(async () => {
   workDirectory = await mkdtemp(join(tmpdir(), 'ferretry-notification-open-'));
-  const scene = join(workDirectory, 'scene.js');
+  // The scene reaches the theme catalog, whose font files are bundled assets: `--outfile` cannot write more than one file,
+  // so it builds into a folder and the page takes only the script (the page never draws a font).
+  const built = join(workDirectory, 'built');
+  const scene = join(built, 'scene.js');
   run([
     'bun',
     'build',
     resolve(packageRoot, 'tests/integration/fixtures/notification-open-scene.ts'),
     '--target',
     'browser',
-    '--outfile',
-    scene,
+    '--outdir',
+    built,
+    '--entry-naming',
+    'scene.js',
   ]);
   site = await signedRelease({
     directory: workDirectory,
