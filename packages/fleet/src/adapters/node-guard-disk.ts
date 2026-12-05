@@ -6,6 +6,7 @@ import {
   existsSync,
   lstatSync,
   openSync,
+  readFileSync,
   rmdirSync,
   unlinkSync,
   writeSync,
@@ -171,6 +172,15 @@ export class NodeGuardDisk implements GuardDisk, FolderDisk {
     } catch (error) {
       if (isMissing(error)) return undefined;
       throw error;
+    }
+  }
+
+  /** Linux's `/proc/self/mountinfo`; elsewhere (macOS) nothing, so a pinned tree is walked in full every time. */
+  mounts(): string | undefined {
+    try {
+      return readFileSync('/proc/self/mountinfo', 'utf8');
+    } catch {
+      return undefined;
     }
   }
 

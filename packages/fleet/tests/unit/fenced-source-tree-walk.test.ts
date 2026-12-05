@@ -22,6 +22,16 @@ class StampedDisk extends FakeGuardDisk {
   readonly stats: string[] = [];
   /** Each folder's modified/changed time; a folder not named here last changed an hour ago. */
   readonly times = new Map<string, bigint>();
+  /** The mount table `mounts()` answers; `undefined` is a disk that cannot read one. */
+  table: string | undefined = 'one mount';
+  /** Runs on each `mounts()` read: a mount landing between two of them. */
+  onMounts: (() => void) | undefined;
+
+  mounts(): string | undefined {
+    const table = this.table;
+    this.onMounts?.();
+    return table;
+  }
 
   override async identity(path: string): Promise<FileIdentity | undefined> {
     this.stats.push(path);
@@ -115,6 +125,55 @@ describe('a pinned credential tree', () => {
 
     // Assert
     should(pins).containEql(`${TREE}/codex/.tmp/same-tick`);
+  });
+
+  it('should stat every file again once the mount table changed, as a mount over one file does', async () => {
+    // Arrange
+    const disk = machine();
+    const fence = fenceOf();
+    await places(fence, disk);
+    disk.table = 'one mount, and a file bound over plugin-3';
+    disk.stats.length = 0;
+
+    // Act
+    await places(fence, disk);
+
+    // Assert
+    should(filesStated(disk)).have.length(20);
+  });
+
+  it('should walk again in full when a mount lands during the walk', async () => {
+    // Arrange
+    const disk = machine();
+    const fence = fenceOf();
+    await places(fence, disk);
+    disk.stats.length = 0;
+    let reads = 0;
+    disk.onMounts = () => {
+      reads += 1;
+      if (reads === 1) disk.table = 'a mount that landed mid-walk';
+    };
+
+    // Act
+    await places(fence, disk);
+
+    // Assert
+    should(filesStated(disk)).have.length(20);
+  });
+
+  it('should not reuse a listing on a disk that cannot read its mount table', async () => {
+    // Arrange
+    const disk = machine();
+    disk.table = undefined;
+    const fence = fenceOf();
+    await places(fence, disk);
+    disk.stats.length = 0;
+
+    // Act
+    await places(fence, disk);
+
+    // Assert
+    should(filesStated(disk)).have.length(20);
   });
 
   it('should walk every time on a disk that reports no timestamps', async () => {

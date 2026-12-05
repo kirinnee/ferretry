@@ -111,8 +111,12 @@ interface ListedFolder {
  */
 const SETTLED_NS = 2_000_000_000n;
 
-/** Each fence's folder listings from its last resolve: rebuilt every resolve, so a folder that went is dropped. */
-const listedFolders = new WeakMap<SourceFence, Map<string, ListedFolder>>();
+/**
+ * Each fence's folder listings from its last resolve, under the mount table they were taken with: rebuilt every
+ * resolve, so a folder that went is dropped, and never reused once a mount changed (a mount over one FILE moves
+ * what its name reaches without touching its folder's stamp).
+ */
+const listedFolders = new WeakMap<SourceFence, { readonly mounts: string; readonly folders: Map<string, ListedFolder> }>();
 
 /**
  * A folder's stamp — what changes whenever a name in it is added, removed or renamed (its identity, size and
@@ -191,11 +195,23 @@ export async function resolveSourceFence(
   }
   // Each tree's root is pinned as any other pinned path; everything below it is identified by the walk.
   const pinned = [...(fence.pinned ?? []), ...(fence.pinnedTrees ?? [])];
-  const previous = listedFolders.get(fence);
-  const listed = new Map<string, ListedFolder>();
-  const identified: Pin[] = [];
-  for (const tree of fence.pinnedTrees ?? []) await walkPinnedTree(tree, disk, previous, listed, identified);
-  listedFolders.set(fence, listed);
+  // Listings are reused only under the mount table they were taken with; a disk that cannot say walks in full.
+  const mounts = disk.mounts?.();
+  const stored = listedFolders.get(fence);
+  const walk = async (previous: ReadonlyMap<string, ListedFolder> | undefined) => {
+    const listed = new Map<string, ListedFolder>();
+    const found: Pin[] = [];
+    for (const tree of fence.pinnedTrees ?? []) await walkPinnedTree(tree, disk, previous, listed, found);
+    return { listed, found };
+  };
+  let { listed, found: identified } = await walk(
+    mounts !== undefined && stored?.mounts === mounts ? stored.folders : undefined,
+  );
+  // A mount that landed during the walk may have hidden behind a reused listing: walk again, in full.
+  const after = disk.mounts?.();
+  if (after !== mounts) ({ listed, found: identified } = await walk(undefined));
+  if (after === undefined) listedFolders.delete(fence);
+  else listedFolders.set(fence, { mounts: after, folders: listed });
   const openings: string[] = [];
   for (const directory of fence.open) {
     if ((await disk.realpath(directory).catch(() => undefined)) !== undefined) openings.push(directory);
