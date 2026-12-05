@@ -1,22 +1,20 @@
 /* ============================================================================
    StepPageFrame + StepProgress (compose/step-page-frame.tsx, step-progress.tsx): the one page of a stepper.
-   r11 O2 layout, O11 R5 (O8-2) column. At >= 900px of the frame's own width EVERY page is the same grid: the reading column
-   (--spf-col, 520..600px: the progress bar, the heading, the body, and the footer's note and Back / Later / Next) at the left of a
-   page up to 1080px wide, and the demo (sticky to the top) in the track beside it, 40px apart. A page with no demo leaves that
-   track empty, so the column, the bar and the buttons never move from one page to the next. Below 900px the demo sits under the heading and above the body, <= 140px tall; a PINNED demo
-   (`<StepDemo pinned>`) keeps the heading and the demo on screen over an opaque, full-width strip (see THE PIN).
+   B221 PR 1: ONE centred reading column at EVERY width. --spf-col = min(600px, 100cqw - 32px): the progress bar, the heading, the
+   body, and the footer's note and Back / Later / Next are that column, centred in the frame (page and footer both
+   `margin-inline: auto` over the same width), so a page with no demo, or a demo, never moves it. A demo (`<StepDemo>`, `demo`) sits
+   in the RIGHT gutter from 1280px of the frame's own width (sticky, beside the column, never moving it); below that it sits under
+   the heading and above the body, <= 140px tall, and a PINNED demo (`<StepDemo pinned>`) keeps the heading and the demo on screen
+   over an opaque strip (see THE PIN).
    Buttons are FIXED: the footer's Back / Later / Next are each 8.5rem (136px) wide, 44px tall, 12px apart, right
-   aligned; on a phone (< 600px of the frame) the three are equal thirds of a sticky row above the safe area. Any
-   Button inside the body is the same size and 12px from its neighbour (one rule here, so no plugin page edits).
+   aligned to the column's right edge; on a phone (< 600px of the frame) the three are equal thirds of a sticky row above the safe
+   area. Any Button inside the body is the same size and 12px from its neighbour (one rule here, so no plugin page edits).
    Theme tokens only.
-   C59 Q7 (O8-2): the desktop reading width is TWO tokens, owned here and read by every onboarding page (the get-started page, the
-   pairing page, the setup pages, the end page): `--fy-reading-w` for a single column, `--fy-reading-w-wide` for a page with a
-   pinned preview beside it. Both are OUTER widths over the pages' own 16px gutters, so the words sit 848px / 1048px wide.
+   `--fy-reading-w` (880px) is the single-column width of the onboarding pages that are not a step page (get-started, pairing).
    ========================================================================== */
 
 :root {
   --fy-reading-w: 880px;
-  --fy-reading-w-wide: 1080px;
 }
 .fy-spf {
   --spf-button-w: 8.5rem;
@@ -28,13 +26,18 @@
   min-height: 100%;
   min-width: 0;
 }
+.fy-spf__page,
+.fy-spf__footer {
+  /* ONE column for the page and the footer: 600px, or the frame less its two 16px gutters. */
+  --spf-col: min(600px, calc(100cqw - 32px));
+}
 .fy-spf__page {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   gap: 20px;
   margin-inline: auto;
-  max-width: var(--fy-reading-w);
+  max-width: calc(var(--spf-col) + 32px);
   min-width: 0;
   padding: 24px 16px;
   width: 100%;
@@ -138,7 +141,7 @@
    16px padding), and starts at the very top (0, no gap above it), so nothing of the body shows around or behind it; z-index 6 puts it
    over every card (a card's own layer, a kit's hard shadow). A soft shadow under it reads as the body passing under. A screen under
    560px tall (a phone on its side) pins nothing: the strip and the footer would leave no room for the choices. */
-@container (max-width: 899.98px) {
+@container (max-width: 1279.98px) {
   /* A PINNED demo (Appearance, Voice) is ONE height whatever it shows: a style or an engine changes what is drawn inside the box, never
      the box, so the strip and the choices under it do not move when a pick plays its picture. */
   .fy-spf__page:has([data-step-demo-pinned-mark]:not([hidden] *)) .fy-spf__demo {
@@ -179,22 +182,16 @@
     }
   }
 }
-@container (min-width: 900px) {
-  /* O11 R5 (O8-2): ONE column, ONE position, on every page. From 900px the page is ALWAYS the same grid: the reading column
-     (--spf-col, 520..600px) at the left of the 1080px page, the progress bar, the heading and the body in it; a demo (when a page draws
-     one) sits in the second track WITHOUT moving the column, and a page with no demo leaves that track empty. The footer's note and
-     Back / Later / Next are the same column (below), so nothing jumps sideways from one page to the next. */
-  .fy-spf__page,
-  .fy-spf__footer {
-    --spf-col: clamp(520px, calc((min(100cqw, var(--fy-reading-w-wide)) - 32px) * 0.6), 600px);
-  }
+@container (min-width: 1280px) {
+  /* The demo goes in the RIGHT gutter: the page stays the one centred column (a zero-width second track), and the demo, 40px
+     from the column's right edge, overflows that track into the gutter, sticky, as wide as the gutter allows (360px at most,
+     16px from the frame's edge). A page with no demo has nothing there. */
   .fy-spf__page {
-    column-gap: 40px;
+    column-gap: 0;
     display: grid;
-    grid-template-columns: var(--spf-col) minmax(0, 1fr);
+    grid-template-columns: var(--spf-col) 0;
     /* The body's row takes the room left over. */
     grid-template-rows: auto 1fr;
-    max-width: var(--fy-reading-w-wide);
     row-gap: 20px;
   }
   .fy-spf__page:has(> .fy-sp-progress) {
@@ -212,9 +209,12 @@
     align-self: start;
     grid-column: 2;
     grid-row: -2 / -1; /* the body's row: top-aligned with the first choice, as before */
+    justify-self: start;
+    margin-inline-start: 40px;
     max-height: none;
     min-height: 160px;
     min-inline-size: 0;
+    width: min(360px, calc((100cqw - var(--spf-col)) / 2 - 56px));
   }
   .fy-spf__page:has([data-step-demo-pinned-mark]:not([hidden] *)) .fy-spf__demo {
     min-height: 410px; /* the tallest picture a pinned page draws: a pick changes the drawing, never the box */
@@ -247,12 +247,12 @@
   border-radius: var(--radius-control, 6px) var(--radius-control, 6px) 0 0;
   bottom: 100%;
   margin-inline: auto;
-  max-width: var(--fy-reading-w);
   overflow-wrap: anywhere;
   padding: 8px 16px;
   position: absolute;
   inset-inline: 0;
   text-align: end;
+  width: calc(var(--spf-col) + 32px);
 }
 .fy-spf__actions {
   align-items: center;
@@ -260,23 +260,9 @@
   gap: 12px;
   justify-content: flex-end;
   margin-inline: auto;
-  max-width: var(--fy-reading-w);
+  max-width: calc(var(--spf-col) + 32px);
   padding: 12px 16px;
-}
-@container (min-width: 900px) {
-  /* The note and the buttons are the page's reading column: the same left edge as the progress bar and the words (the page is
-     centred up to 1080px, the column is at its left), the same width, the buttons at the column's right edge. */
-  .fy-spf__actions {
-    margin-inline: max(0px, calc((100cqw - var(--fy-reading-w-wide)) / 2)) auto;
-    max-width: calc(var(--spf-col) + 32px);
-    width: 100%;
-  }
-  .fy-spf__note {
-    inset-inline: max(0px, calc((100cqw - var(--fy-reading-w-wide)) / 2)) auto;
-    margin-inline: 0;
-    max-width: none;
-    width: calc(var(--spf-col) + 32px);
-  }
+  width: 100%;
 }
 /* C59 O8-2, the same rule as the answer row (`ui/action-row.css`): Back, Later and Next are ONE group at the right end of the
    column (`.fy-spf__actions` is `flex-end`), not Back on one edge and the rest on the other. A phone keeps its equal thirds

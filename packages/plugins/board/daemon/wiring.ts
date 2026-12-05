@@ -165,6 +165,8 @@ export interface BoardWorld {
   readonly focusCard: (ferret: string) => Promise<FocusTask | undefined>;
   /** `turn.ended` (Conversation): the turn-end check and the gate check, each failure said, never thrown. */
   readonly turnEnded: (ferret: string) => Promise<void>;
+  /** `asks.changed` (Asks): the tasks' asks are read again on the next derivation, not on every one. */
+  readonly asksChanged: () => void;
   /** `ferret.started` (Ferrets): the started ferret's task (today's `SessionCards`). Never rejects. */
   readonly ferretStarted: (started: FerretStartedPayload) => Promise<void>;
 }
@@ -274,6 +276,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   };
   // gates are told after every committed write of a task; bound late for the same reason as the lanes.
   let gateItems: GateItems | undefined;
+  const askLinks = new TaskAskLinks(new AsksTaskAskReader(asks), diagnostics);
   const service = new BoardService({
     store,
     lanes,
@@ -284,7 +287,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     done,
     activity: new LivenessActivityDeriver({ sessions: liveness, clock }),
     liveness,
-    asks: new TaskAskLinks(new AsksTaskAskReader(asks), diagnostics),
+    asks: askLinks,
     changes: {
       changed: async (_ferret: string, event: BoardChangedEvent) => {
         kernel.events.publish(BoardChanged, event);
@@ -687,6 +690,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       }
     },
     turnEnded,
+    asksChanged: () => askLinks.invalidate(),
     ferretStarted,
   };
 };

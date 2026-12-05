@@ -1,6 +1,6 @@
 /* ============================================================================
    THE LAST PAGE ("You're set up", end-page.tsx + setup-summary.tsx). Nothing in the body is a box: no border, no card,
-   no gradient; only spacing. The ferret sits in the frame's demo column (the right half from 900px of the frame, above
+   no gradient; only spacing. The ferret sits in the frame's demo column (the right gutter from 1280px of the frame, above
    the page under it); the body is the two checklists (this machine, this device) stacked, one row per segment, then the
    way on: the two ways to start and the footer's "Open this machine" share ONE width on a desktop (--fy-end-action) and
    fill the row on a phone, where the footer is Back at its fixed 136px and Open this machine on ONE line beside it.
@@ -30,8 +30,8 @@
   max-height: 124px;
   max-width: 340px;
 }
-/* From 900px the right half is a tall stage for the ferret (it sticks to the top as the lists scroll), not a strip. */
-@container (min-width: 900px) {
+/* From 1280px the right gutter is a tall stage for the ferret (it sticks to the top as the lists scroll), not a strip. */
+@container (min-width: 1280px) {
   .fy-spf:has(.fy-end) .fy-spf__demo {
     min-height: 28rem;
   }
