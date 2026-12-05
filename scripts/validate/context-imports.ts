@@ -7,6 +7,7 @@ import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
 import { identityJourneyExemption } from './identity-journey-exemption.ts';
 import { createSpendExemption } from './create-spend-exemption.ts';
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
+import { boardPerfExemption } from './board-perf-exemption.ts';
 /** The packages whose tests drive Onboarding's real setup flow (see the second exemption in `refusal`). */
 const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
   '@ferretry/plugin-claude-code',
@@ -128,16 +129,6 @@ export function refusal(edge: ImportEdge): string | undefined {
     from === 'tests' &&
     edge.fromPkg.name === '@ferretry/plugin-conversation' &&
     toPkg.name === '@ferretry/core-mailbox' &&
-    to === 'daemon'
-  )
-    return undefined;
-
-  // The board scale bench measures what a board read costs in AGENDA reads, so Board's PERF tests boot Asks' real daemon half.
-  if (
-    from === 'tests' &&
-    edge.fromPkg.name === '@ferretry/plugin-board' &&
-    edge.from.includes('/tests/perf/') &&
-    toPkg.name === '@ferretry/core-asks' &&
     to === 'daemon'
   )
     return undefined;
@@ -288,6 +279,7 @@ export function refusal(edge: ImportEdge): string | undefined {
   if (isMoveRelayFixtureImport(edge)) return undefined;
   if (copilotDeliveryExemption(edge)) return undefined; // the eleventh exemption, named in its own file
   if (kiroLoginExemption(edge)) return undefined; // Kiro's launch SIT adds its login through the CLI verb
+  if (boardPerfExemption(edge)) return undefined; // Board's perf tests boot Asks' real daemon half, named in its own file
   // Another package.
   switch (to) {
     case 'kernel-contract':
