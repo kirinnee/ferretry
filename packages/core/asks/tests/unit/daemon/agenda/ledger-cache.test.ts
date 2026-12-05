@@ -256,6 +256,54 @@ describe('the agenda repository cache', () => {
     await should(repository.read(SESSION)).be.rejectedWith({ name: 'Error', file: files.file(SESSION, current) });
     await should(repository.read(SESSION)).be.rejectedWith({ file: files.file(SESSION, current) });
   });
+
+  it('should read a damaged agenda once while its file is unchanged, say the same damage each time, and read it again once it changes', async () => {
+    // Arrange
+    const { files, repository, service } = subject();
+    await raise(service);
+    files.put(SESSION, current, '{ "not": "a ledger"');
+    const failures: unknown[] = [];
+    const readOnce = async (): Promise<void> => {
+      await repository.read(SESSION).then(
+        () => {
+          throw new Error('expected the damaged agenda to reject');
+        },
+        error => failures.push(error),
+      );
+    };
+    const before = files.parses;
+
+    // Act
+    for (let each = 0; each < 5; each += 1) await readOnce();
+    const whileUnchanged = files.parses - before;
+    files.put(SESSION, current, '{ "still": "not a ledger"');
+    await readOnce();
+    await readOnce();
+
+    // Assert
+    should(whileUnchanged).equal(1);
+    should(files.parses - before).equal(2);
+    should(failures).have.length(7);
+    should(failures[4]).equal(failures[0]);
+    should(failures[5]).not.equal(failures[0]);
+    should(failures[6]).equal(failures[5]);
+    should(failures[0]).have.property('file', files.file(SESSION, current));
+  });
+
+  it('should serve an agenda that is repaired after it was found damaged', async () => {
+    // Arrange
+    const { files, repository, service } = subject();
+    await raise(service);
+    const good = files.files.get(`${SESSION}/${current}`)?.text ?? '';
+    files.put(SESSION, current, '{ broken');
+    await should(repository.read(SESSION)).be.rejected();
+
+    // Act
+    files.put(SESSION, current, good);
+
+    // Assert
+    should((await repository.read(SESSION))?.entries).have.length(1);
+  });
 });
 
 describe('the agenda repository cache limit', () => {

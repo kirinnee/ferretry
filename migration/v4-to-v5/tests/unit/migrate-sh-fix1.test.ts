@@ -426,6 +426,7 @@ describe('P1-8: a damaged or unreadable v5 secret store is a FAIL, even when the
       { match: 'board --project all --state open*', run: 'cat "$D/board-open.json"' },
       { match: 'board *', run: 'cat "$D/board-closed.json"' },
       { match: 'secret ls --json', out: '{"v":1,"health":"ready","secrets":[]}' },
+      { match: 'connector --json', run: 'cat "$D/connector.v5.json"' },
       { match: 'ask', out: 'no asks are waiting' },
       { match: 'doctor' },
     ]);

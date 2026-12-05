@@ -23,6 +23,7 @@ import {
   waitFor,
   watchBus,
 } from './phone.ts';
+import { chatReplies, chatResume, chatSends } from './chat.ts';
 import type { World } from './world.ts';
 import { LEAD_FERRET } from './seed.ts';
 
@@ -459,6 +460,30 @@ export const measureProfile = async (
     ['answerAfter', () => answerRuns(phone, out, 'after')],
     ['reconnect', () => reconnects(phone, out)],
     ['voice', () => voice(phone, out)],
+    [
+      'chatSend',
+      () =>
+        chatSends(
+          { world, context, options: { runs: options.runs, blackoutMs: options.blackoutMs, log: options.log } },
+          out,
+        ),
+    ],
+    [
+      'chatReply',
+      () =>
+        chatReplies(
+          { world, context, options: { runs: options.runs, blackoutMs: options.blackoutMs, log: options.log } },
+          out,
+        ),
+    ],
+    [
+      'chatResume',
+      () =>
+        chatResume(
+          { world, context, options: { runs: options.runs, blackoutMs: options.blackoutMs, log: options.log } },
+          out,
+        ),
+    ],
   ];
   for (const [name, step] of steps) {
     // Nothing named runs everything but `openCurrent` (it is the `open` step's first half, asked for alone).
