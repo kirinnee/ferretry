@@ -5,7 +5,7 @@ import type { AgentControlPolicy } from '../fleet/agent-control.ts';
 import type { PerformanceProbe } from '../performance/recorder.ts';
 import type { MillisecondClockPort } from './boot.ts';
 import type { ApiCredentials } from '../api/authentication.ts';
-import { ApiDispatcher } from '../api/dispatcher.ts';
+import { ApiDispatcher, type RouteFailureSink } from '../api/dispatcher.ts';
 import type { ApiRoute, RoutePattern } from '../api/route.ts';
 import { ApiRouter } from '../api/router.ts';
 import { ApiSocketDispatcher, type SocketRoute } from '../api/socket.ts';
@@ -81,6 +81,8 @@ interface ModuleDependencies extends ModuleRouteDependencies {
   readonly grants: CapabilityGuard;
   readonly stepUp: StepUpWitness;
   readonly compressor?: ResponseCompressor;
+  /** Where a route that threw an error it did not name is reported; absent where nothing listens. */
+  readonly failures?: RouteFailureSink;
   readonly configChanges: ConfigChangeSink;
   readonly performance: {
     readonly probe: PerformanceProbe;
@@ -191,6 +193,7 @@ export function composeModules(
       undefined,
       base.stepUp,
       base.compressor,
+      base.failures,
     ),
     socketDispatcher: (carriers = []) =>
       new ApiSocketDispatcher(

@@ -10,6 +10,7 @@ import {
   type CallerGovernance,
   type CapabilityGuard,
   CLIENT_HEADER,
+  describeRouteFailure,
   type CredentialMinimum,
   finalised,
   jsonResponse,
@@ -543,6 +544,48 @@ describe('ApiDispatcher error handling', () => {
     should(response.status).equal(500);
     should(response.body).not.containEql('.ferretry');
     should(jsonBody(response).code).equal('internal_error');
+  });
+
+  it('should report an unexpected failure by route pattern, error name and message, and still answer 500', async () => {
+    // Arrange
+    const seen: string[] = [];
+    const route: ApiRoute = { ...failing(new TypeError('index row has no config')), path: '/boom/:id' };
+    const dispatcher = new ApiDispatcher(
+      new ApiRouter([route]),
+      credentials,
+      NO_GOVERNED_ROUTES_GUARD,
+      undefined,
+      undefined,
+      undefined,
+      { unexpected: failure => seen.push(describeRouteFailure(failure)) },
+    );
+
+    // Act
+    const response = await dispatcher.dispatch(request({ path: '/boom/secret-id-123' }));
+
+    // Assert
+    should(response.status).equal(500);
+    should(seen).deepEqual(['api: GET /boom/:id failed with a bare 500: TypeError: index row has no config']);
+  });
+
+  it('should not report a failure the route named itself', async () => {
+    // Arrange
+    const seen: string[] = [];
+    const dispatcher = new ApiDispatcher(
+      new ApiRouter([failing(new ApiError(409, 'already running', 'conflict'))]),
+      credentials,
+      NO_GOVERNED_ROUTES_GUARD,
+      undefined,
+      undefined,
+      undefined,
+      { unexpected: failure => seen.push(describeRouteFailure(failure)) },
+    );
+
+    // Act
+    await dispatcher.dispatch(request({ path: '/boom' }));
+
+    // Assert
+    should(seen).deepEqual([]);
   });
 
   it('should send what a route spells again as its last word, keeping the route cache policy', async () => {

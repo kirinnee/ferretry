@@ -1599,6 +1599,19 @@ export class DaemonStorage {
     return await this.updateDocument(id, 'state', transform, () => transform(undefined));
   }
 
+  /**
+   * `append` for a writer that only ANNOTATES a session it was told about (a memory note, a warden revive
+   * record, a gave-up notice): it never brings one into being. `append` creates the folder, the marker and the
+   * index row of an id it has never seen, so a watcher working from a stale pane list re-created sessions that
+   * were gone — a journal with no config or state — and every later spawn tripped over them. A session exists
+   * when its config document does; without one nothing is written and `undefined` says so.
+   */
+  async appendIfPresent(id: SessionId, type: string, data: unknown): Promise<SessionEvent | undefined> {
+    this.assertOpen();
+    if ((await this.readConfig(id).catch(() => undefined)) === undefined) return undefined;
+    return await this.append(id, type, data);
+  }
+
   async append(id: SessionId, type: string, data: unknown): Promise<SessionEvent> {
     this.assertOpen();
     const validated = createSessionEvent(id, 0, this.clock.now(), type, data);
