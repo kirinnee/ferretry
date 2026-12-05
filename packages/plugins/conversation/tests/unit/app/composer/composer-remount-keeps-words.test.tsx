@@ -144,7 +144,14 @@ class Machine {
   epoch = 0;
   rev = 0;
   lit = true;
+  /** Streams whose carrier died: sending on one throws, as a relay session no longer carrying it does. */
+  private readonly dead = new Set<(frame: SharedDraftServerFrame) => void>();
   private readonly waiting: (() => void)[] = [];
+
+  /** Every stream open now loses its carrier; a stream opened after works. */
+  killStreams(): void {
+    for (const deliver of this.live) this.dead.add(deliver);
+  }
   private readonly live = new Set<(frame: SharedDraftServerFrame) => void>();
 
   readonly open: SuiteStreamOpener = request => {
@@ -183,6 +190,8 @@ class Machine {
     else this.waiting.push(greet);
     return {
       sendStream: (frame: { text?: string }) => {
+        if (this.dead.has(deliver))
+          throw Object.assign(new Error('this relay session is not carrying a stream'), { name: 'RelaySessionError' });
         if (this.lit) this.receive(deliver, frame.text ?? '');
       },
       closeStream: () => {
@@ -308,6 +317,29 @@ describe('the composer drawn again right after a key (F8188)', () => {
     await settle();
 
     // Assert — the box never lost the words, and the machine has them now.
+    expect(box.shown()).toBe('. and my words');
+    expect(machine.text).toBe('. and my words');
+    await box.unmount();
+    outbox.stop();
+  });
+
+  test('a stream whose carrier died under it never takes the typed words with it: they stay and reach the machine', async () => {
+    // Arrange — "." is on the machine; then the relay session under the draft's stream stops carrying it.
+    const machine = new Machine();
+    const { outbox, draw } = await setup(socketOf(machine.open));
+    const box = await draw();
+    await box.type('.');
+    expect(machine.text).toBe('.');
+    machine.killStreams();
+
+    // Act — the person types on; the next stream comes a second later.
+    await box.type(' and my words');
+    await runAsync(async () => {
+      await new Promise(resolve => setTimeout(resolve, 1_500));
+    });
+    await settle();
+
+    // Assert
     expect(box.shown()).toBe('. and my words');
     expect(machine.text).toBe('. and my words');
     await box.unmount();
