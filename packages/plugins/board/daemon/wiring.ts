@@ -27,6 +27,7 @@ import {
   parseGateReference,
   type SweepFile,
 } from '../contract/index.ts';
+import { milliseconds } from '@ferretry/std';
 import type { z } from 'zod';
 import {
   AsksTaskObligations,
@@ -364,6 +365,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     },
     homes: { of: homeOf },
     diagnostics,
+    // A pass over the board gives the loop a turn between asks (bs-M).
+    yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)),
   });
   gateItems = gates;
 

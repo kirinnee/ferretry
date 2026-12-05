@@ -138,6 +138,11 @@ export interface GateItemsDependencies {
   /** This daemon's own product: only a PR of its release repository is "shipped in" it (the try-it guide). */
   readonly product?: GuideProduct;
   readonly diagnostics: { warn(message: string): void };
+  /**
+   * Gives whatever waits on the event loop (a request, a stream, a timer) a turn; the daemon passes the kernel clock's. Absent, a pass
+   * never yields (a test with a virtual clock must not wait on a real one).
+   */
+  readonly yieldToLoop?: () => Promise<void>;
 }
 
 /** What answering a task ask came to. */
@@ -196,6 +201,13 @@ const serially = async <T>(queues: Map<TaskId, Promise<unknown>>, key: TaskId, w
     if (queues.get(key) === tail) queues.delete(key);
   }
 };
+
+/**
+ * A pass over the board gives the event loop a turn after every raise and after every {@link PASS_CHUNK} tasks that raise
+ * nothing. Awaits on promises that are already settled (an ask that is open already, a task with no gate) never reach the
+ * timer and request queues, so a pass over thousands of tasks held the loop for its whole length (bs-M, F8190).
+ */
+export const PASS_CHUNK = 50;
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -265,13 +277,21 @@ export class GateItems implements TaskWriteObserver {
       this.ports.diagnostics.warn(`the asks of the tasks could not be read, so none was put: ${errorText(error)}`);
       return 0;
     }
+    let sinceYield = 0;
     for (const task of tasks) {
       signal?.throwIfAborted();
       if (task === undefined) continue;
+      let put = false;
       try {
-        if (await this.reconcile(task, pass)) raised += 1;
+        put = await this.reconcile(task, pass);
+        if (put) raised += 1;
       } catch (error) {
         this.ports.diagnostics.warn(`the ask of ${formatTaskRef(task.task)} could not be put: ${errorText(error)}`);
+      }
+      sinceYield += 1;
+      if (put || sinceYield >= PASS_CHUNK) {
+        sinceYield = 0;
+        await this.ports.yieldToLoop?.();
       }
     }
     return raised;
@@ -450,8 +470,14 @@ export class GateItems implements TaskWriteObserver {
     // task with an open ask would read the whole board each time. A task this read did not have (written since) is looked
     // for on its own.
     const known = new Map((await this.ports.board.cards()).map(each => [each.task.id, each] as const));
+    let sinceYield = 0;
     for (const [taskId, opens] of byTask) {
       signal?.throwIfAborted();
+      sinceYield += 1;
+      if (sinceYield >= PASS_CHUNK) {
+        sinceYield = 0;
+        await this.ports.yieldToLoop?.();
+      }
       const task = known.get(taskId) ?? (await this.ports.board.card(taskId).catch(() => undefined));
       const gate = task === undefined ? undefined : gateOf(task, this.ports.lanes);
       const wanted = gate === undefined ? undefined : gateReference(gate);
