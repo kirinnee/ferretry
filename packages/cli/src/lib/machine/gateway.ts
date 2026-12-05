@@ -23,7 +23,7 @@ import {
   ToolInstallRequestSchema,
   ToolInstallResultSchema,
 } from '@ferretry/plugin-runtimes/contract';
-import type { IMachineGateway, MachineHarness } from './ports.ts';
+import type { IMachineGateway, MachineHarness, ToolShown } from './ports.ts';
 
 /**
  * How long the CLI waits for a tool install: the daemon answers only when the installer is done, and its own limits run longer than the
@@ -71,8 +71,8 @@ export class ClientMachineGateway implements IMachineGateway {
     return SetupScanSchema.parse(await this.client.call(MACHINE_ROUTES.scan));
   }
 
-  async installTools(harnesses: readonly MachineHarness[]): Promise<ToolInstallResult> {
-    const body = ToolInstallRequestSchema.parse({ harnesses: [...harnesses] });
+  async installTools(harnesses: readonly MachineHarness[], shown: readonly ToolShown[]): Promise<ToolInstallResult> {
+    const body = ToolInstallRequestSchema.parse({ harnesses: [...harnesses], shown: [...shown] });
     return ToolInstallResultSchema.parse(
       await this.client.call(MACHINE_ROUTES.installTools, { body, timeoutMs: INSTALL_TIMEOUT_MS }),
     );

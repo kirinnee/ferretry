@@ -3,6 +3,7 @@
  * longest run of leading words (`card move` beats `card`). Pure.
  */
 import type { VerbArgDecl, VerbDecl, VerbOptionDecl } from '@ferretry/kernel/manifest';
+import { harnessWords, supportedHarnessKeys } from '@ferretry/plugin-runtimes/contract';
 import type { CommandRegistry, RegistryEntry } from './registry.ts';
 
 /** One verb line the shell owns, with what its `--help` lists. */
@@ -20,8 +21,19 @@ const DRY_RUN = { flag: '--dry-run', help: 'show what would change and change no
 const YES = { flag: '-y, --yes', help: 'skip the question and go ahead' } as const;
 const PLUGIN_ID: VerbArgDecl = { name: 'id', help: 'the plugin id (see `plugin list`)' };
 
+/**
+ * The words that name an installable tool, read from what this `fy` was built with: Runtimes' own harnesses (by the
+ * command word a person types, `claude`) and every plugin of kind `harness`. The daemon's scan is the truth at run time.
+ */
+const harnessToolWords = (registry: CommandRegistry): readonly string[] => [
+  ...new Set([
+    ...supportedHarnessKeys().map(key => harnessWords(key)?.commandWord ?? key),
+    ...registry.plugins.filter(plugin => plugin.manifest.kinds.includes('harness')).map(plugin => plugin.id),
+  ]),
+];
+
 /** The shell owns exactly these verb lines (§1.4). A plugin may add others under the same first word. */
-const SHELL_VERB_LINES: readonly ShellVerbLine[] = [
+const shellVerbLines = (registry: CommandRegistry): readonly ShellVerbLine[] => [
   { verb: 'plugin list', summary: 'every plugin: on or off, version, what it adds and what needs it', args: [] },
   { verb: 'plugin show', summary: 'one plugin in words: actions, screens, hooks, permissions', args: [PLUGIN_ID] },
   {
@@ -188,8 +200,14 @@ const SHELL_VERB_LINES: readonly ShellVerbLine[] = [
   },
   {
     verb: 'machine install',
-    summary: 'install Claude Code or Codex on this machine (shows the command first)',
-    args: [{ name: 'tool', help: 'claude, codex or both', variadic: true }],
+    summary: 'install a coding tool on this machine (shows the command first)',
+    args: [
+      {
+        name: 'tool',
+        help: `${harnessToolWords(registry).join(', ')}, or all (every missing tool but the opt-in ones)`,
+        variadic: true,
+      },
+    ],
     options: [DRY_RUN, YES, JSON_OPTION],
   },
   {
@@ -326,7 +344,7 @@ export function buildVerbTable(registry: CommandRegistry): VerbTable {
     if (known !== undefined) conflicts.push({ line: entry.line, owner: entry.owner, keptFrom: known.owner });
     else held.set(key, entry);
   };
-  for (const shell of SHELL_VERB_LINES)
+  for (const shell of shellVerbLines(registry))
     add({
       words: verbWords(shell.verb),
       line: shell.verb,
