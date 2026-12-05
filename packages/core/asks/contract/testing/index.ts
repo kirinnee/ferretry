@@ -234,11 +234,15 @@ export class FakeAsks implements AsksApi {
     this.#asks.set(keyOf(ref), { ...ask, state: 'answered' });
     return answerId;
   }
-  async answers(filter: { readonly source: SourceKey; readonly entry?: EntryId }, since?: string) {
+  async answers(
+    filter: { readonly source: SourceKey; readonly entry?: EntryId; readonly ferret?: FerretId },
+    since?: string,
+  ) {
     return this.#answers.filter(
       a =>
         a.source === filter.source &&
         (filter.entry === undefined || a.entry === filter.entry) &&
+        (filter.ferret === undefined || a.ferret === filter.ferret) &&
         (since === undefined || a.at > since),
     );
   }
@@ -314,6 +318,15 @@ export function asksConformance(name: string, make: () => AsksSubject | Promise<
       expect(answers.map(a => a.id)).toEqual([a1]);
       expect(answers[0]?.ask).toBe(one.id);
       expect(answers[0]?.ferret).toBe(one.ferret);
+    });
+    test('answers can be read for one ferret: the other ferrets’ answers stay out', async () => {
+      const subject = await make();
+      const mine = await subject.asks.raise(draft('e1', 'f1'));
+      const theirs = await subject.asks.raise(draft('e2', 'f2'));
+      const a1 = await subject.answer(mine, 'approve');
+      await subject.answer(theirs, 'approve');
+      const answers = await subject.asks.answers({ source: sourceKey('ferret'), ferret: 'f1' as FerretId });
+      expect(answers.map(a => a.id)).toEqual([a1]);
     });
     test('open lists by ferret; a closed ask leaves the open list', async () => {
       const { asks } = await make();

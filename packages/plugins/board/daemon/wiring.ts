@@ -30,6 +30,7 @@ import {
 import type { z } from 'zod';
 import {
   AsksTaskObligations,
+  TaskAskIndex,
   TASK_SOURCE,
   gateAnswerOf,
   AsksTaskAskReader,
@@ -166,7 +167,7 @@ export interface BoardWorld {
   /** `turn.ended` (Conversation): the turn-end check and the gate check, each failure said, never thrown. */
   readonly turnEnded: (ferret: string) => Promise<void>;
   /** `asks.changed` (Asks): the tasks' asks are read again on the next derivation, not on every one. */
-  readonly asksChanged: () => void;
+  readonly asksChanged: (ferret: string) => void;
   /** `ferret.started` (Ferrets): the started ferret's task (today's `SessionCards`). Never rejects. */
   readonly ferretStarted: (started: FerretStartedPayload) => Promise<void>;
 }
@@ -260,7 +261,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const done: DoneNotifier = new DoneDeliveryLadder(messages, diagnostics);
 
   // ── the service ───────────────────────────────────────────────────────────────────────────────────────────────
-  const obligations = new AsksTaskObligations(asks);
+  const taskAskIndex = new TaskAskIndex(asks);
+  const obligations = new AsksTaskObligations(asks, taskAskIndex);
   const optIn = new AsksOptIn(asks).with({
     isOn: async project => await switches.isOn(project),
     nameOf: async project => (await lanes.project(project))?.name ?? project,
@@ -690,7 +692,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       }
     },
     turnEnded,
-    asksChanged: () => askLinks.invalidate(),
+    asksChanged: ferret => {
+      askLinks.invalidate();
+      taskAskIndex.changed(ferret);
+    },
     ferretStarted,
   };
 };
