@@ -1,6 +1,7 @@
 import type { VerbInvocation } from '@ferretry/kernel/manifest';
+import { harnessWords, type SetupTool } from '@ferretry/plugin-runtimes/contract';
 import { optionOn } from '../argv.ts';
-import { MachineCommandError, type MachineHarness, type MachineWriteOptions } from './ports.ts';
+import { MachineCommandError, type MachineWriteOptions } from './ports.ts';
 
 /** The write flags as the verb carries them: `--dry-run`, `-y`/`--yes`, `--json`. */
 export function writeFlags(invocation: VerbInvocation): MachineWriteOptions {
@@ -22,25 +23,39 @@ export function optionList(invocation: VerbInvocation, name: string): readonly s
   return typeof value === 'string' ? [value] : [...value];
 }
 
-/**
- * The words a person may type for each tool the machine setup can install (`claude` for Claude Code, `codex`, `kiro` or `dsh`), and the
- * harness each names. Only a word in this table is a tool: any other is refused in words, never read as a default.
- */
-const TOOL_WORDS: Readonly<Record<string, MachineHarness>> = {
-  claude: 'claude-code',
-  'claude-code': 'claude-code',
-  codex: 'codex',
-  kiro: 'kiro',
-  dsh: 'dsh',
-};
+/** The word a person types for a tool: the CLI's own name for it when Runtimes has one (`claude`), else its key. */
+const toolWord = (tool: { readonly harness: string }): string =>
+  harnessWords(tool.harness)?.commandWord ?? tool.harness;
 
-/** A harness as a person typed it. */
-export function parseHarness(value: string): MachineHarness {
-  const word = value.trim().toLowerCase();
-  const harness = Object.hasOwn(TOOL_WORDS, word) ? TOOL_WORDS[word] : undefined;
-  if (harness === undefined)
-    throw new MachineCommandError(`"${value}" is not a tool this machine knows: use claude, codex, kiro or dsh.`);
-  return harness;
+/** The word that names every missing tool except an opt-in one. */
+const ALL_TOOLS = 'all';
+
+/**
+ * The tools a person named, read against the daemon's own list (the scan): a tool is named by its key, its label or its
+ * command word (`claude` for `claude-code`), whatever the case, and `all` is every missing tool that is not opt-in.
+ * A word that names none is refused in words listing the ones that do, never read as a default.
+ */
+export function resolveTools(words: readonly string[], tools: readonly SetupTool[]): readonly SetupTool[] {
+  const picked = new Set<SetupTool>();
+  for (const typed of words) {
+    const word = typed.trim().toLowerCase();
+    if (word === ALL_TOOLS) {
+      for (const tool of tools) if (!tool.installed && tool.optIn !== true) picked.add(tool);
+      continue;
+    }
+    const tool = tools.find(
+      candidate =>
+        candidate.harness.toLowerCase() === word ||
+        candidate.label.toLowerCase() === word ||
+        toolWord(candidate) === word,
+    );
+    if (tool === undefined)
+      throw new MachineCommandError(
+        `"${typed}" is not a tool this machine knows: use ${[...tools.map(toolWord), ALL_TOOLS].join(', ')}.`,
+      );
+    picked.add(tool);
+  }
+  return [...picked];
 }
 
 /** A local file a person named, refused in words when it cannot be read. */

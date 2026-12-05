@@ -16,7 +16,7 @@ import {
 } from '@ferretry/plugin-runtimes/contract';
 import should from 'should';
 import { parseArgs } from '../../src/lib/argv.ts';
-import { optionList, parseHarness } from '../../src/lib/machine/flags.ts';
+import { optionList, resolveTools } from '../../src/lib/machine/flags.ts';
 import { renderMachine, installTools, machineSettingsEdit, parseCloneBundle } from '../../src/lib/commands/machine.ts';
 import { HttpTransport } from '../../src/adapters/daemon/http-transport.ts';
 import { ClientMachineGateway, INSTALL_TIMEOUT_MS, MACHINE_ROUTES } from '../../src/lib/machine/gateway.ts';
@@ -24,6 +24,8 @@ import { runClone } from '../../src/lib/machine/clone-command.ts';
 import { runChange } from '../../src/lib/machine/change.ts';
 import type { IMachineGateway, MachineDeps } from '../../src/lib/machine/ports.ts';
 import { runFy } from '../../src/lib/run.ts';
+import { buildVerbTable, resolveVerb } from '../../src/lib/verbs.ts';
+import { renderVerbHelp } from '../../src/lib/help.ts';
 import { CapturedOutput } from './update/support.ts';
 import { fakeWorld, inventoryOf, registryOf, skeletonEntry } from './fakes.ts';
 
@@ -81,6 +83,7 @@ interface Calls {
   readonly staged: AccountChange[];
   readonly applied: string[];
   readonly installs: string[][];
+  readonly shown: { harness: string; command: string }[][];
   readonly reviews: unknown[];
   readonly forgotten: string[];
 }
@@ -94,7 +97,7 @@ function fakeGateway(
     installOutcomes?: unknown[];
   } = {},
 ) {
-  const calls: Calls = { staged: [], applied: [], installs: [], reviews: [], forgotten: [] };
+  const calls: Calls = { staged: [], applied: [], installs: [], shown: [], reviews: [], forgotten: [] };
   const gateway: IMachineGateway = {
     machine: async () => options.view ?? machineView(),
     stage: async change => {
@@ -108,8 +111,9 @@ function fakeGateway(
       );
     },
     scan: async () => ({ tools: [], ...options.scan }) as unknown as SetupScan,
-    installTools: async harnesses => {
+    installTools: async (harnesses, shown) => {
       calls.installs.push([...harnesses]);
+      calls.shown.push([...shown]);
       return { outcomes: options.installOutcomes ?? [] } as never;
     },
     exportBundle: async () => bundle(),
@@ -409,6 +413,58 @@ describe('fy machine install (V-0315)', () => {
     should(await installTools(deps, ['codex'], { yes: true })).equal(false);
     should(text()).containEql(`cannot be installed from here: ${reason}`);
     should(text()).not.containEql('Run it yourself');
+  });
+
+  it('V-0315 installs a tool the old word table refused (opencode), sending the command it showed', async () => {
+    const { gateway, calls } = fakeGateway({
+      scan: {
+        tools: [missing('opencode', { kind: 'runnable', command: 'npm i -g @opencode/cli' })],
+      },
+      installOutcomes: [{ harness: 'opencode', outcome: 'installed' }],
+    });
+    const { deps, text } = depsOf(gateway);
+    should(await installTools(deps, ['opencode'], { yes: true })).equal(true);
+    should(calls.installs).deepEqual([['opencode']]);
+    should(calls.shown).deepEqual([[{ harness: 'opencode', command: 'npm i -g @opencode/cli' }]]);
+    should(text()).containEql('is installed.');
+  });
+
+  it('V-0315 "all" is every missing tool but the opt-in ones, and "both" is no longer a word', async () => {
+    const { gateway, calls } = fakeGateway({
+      scan: {
+        tools: [
+          missing('codex', { kind: 'runnable', command: 'npm i -g codex' }),
+          missing('opencode', { kind: 'runnable', command: 'npm i -g oc' }),
+          {
+            harness: 'dsh',
+            label: 'dsh',
+            installed: false,
+            optIn: true,
+            install: { kind: 'runnable', command: 'npm ci dsh' },
+          } as never,
+          { harness: 'claude-code', label: 'Claude Code', installed: true } as never,
+        ],
+      },
+      installOutcomes: [],
+    });
+    const { deps } = depsOf(gateway);
+    await installTools(deps, ['all'], { yes: true });
+    should(calls.installs).deepEqual([['codex', 'opencode']]);
+    await expect(installTools(deps, ['both'], { yes: true })).rejects.toThrow(
+      '"both" is not a tool this machine knows',
+    );
+  });
+
+  it('V-0315 a tool with no install step (antigravity) prints the daemon’s sentence and exits 1', async () => {
+    const reason = 'Ferretry has no install step for Antigravity: install its CLI so `agy` is on PATH.';
+    const { gateway, calls } = fakeGateway({
+      scan: { tools: [missing('antigravity', { kind: 'no-package-manager', reason })] },
+    });
+    const { deps, text, out } = depsOf(gateway);
+    should(await installTools(deps, ['antigravity'], { yes: true })).equal(false);
+    should(text()).containEql(`cannot be installed from here: ${reason}`);
+    should(out.exitCode).equal(1);
+    should(calls.installs).deepEqual([]);
   });
 });
 
@@ -775,6 +831,53 @@ describe('the machine verbs through the router, by row', () => {
     should(paths(transport.sent)).deepEqual(['/v1/runtimes/machine', '/v1/runtimes/setup/scan']);
   });
 
+  it('fy machine install opencode --yes sends the daemon the command it showed, in the request body', async () => {
+    const scan = {
+      machine: 'laptop',
+      format: 'present',
+      harnesses: [],
+      runtimes: [],
+      updates: [],
+      duplicates: [],
+      notes: [],
+      importing: { available: true },
+      tools: [
+        {
+          harness: 'opencode',
+          label: 'OpenCode',
+          installed: false,
+          install: { kind: 'runnable', command: 'npm i -g @opencode/cli' },
+        },
+      ],
+    };
+    const result = {
+      outcomes: [{ harness: 'opencode', outcome: 'installed', command: 'npm i -g @opencode/cli', output: [] }],
+    };
+    const { world, io, transport } = wired([machineView(), scan, result]);
+    should(await runFy(['machine', 'install', 'opencode', '--yes'], world)).equal(0);
+    should(io.stdout()).containEql('OpenCode is installed.');
+    const sent = transport.sent.find(request => request.path === '/v1/runtimes/machine/tools/install');
+    should(sent?.body).deepEqual({
+      harnesses: ['opencode'],
+      shown: [{ harness: 'opencode', command: 'npm i -g @opencode/cli' }],
+    });
+  });
+
+  it('fy machine install --help names every harness this fy was built with, read from the registry', () => {
+    const harness = (id: string) =>
+      skeletonEntry(
+        definePlugin({ id, title: id, version: '5.0.0', api: 5, core: false, kinds: ['harness'] }),
+        'h-' + id,
+      );
+    const ids = ['kiro', 'dsh', 'opencode', 'copilot', 'antigravity', 'zed'];
+    const table = buildVerbTable(registryOf(...ids.map(harness)));
+    const resolved = resolveVerb(table, ['machine', 'install']);
+    if (resolved.kind !== 'verb') throw new Error('no machine install verb');
+    const text = renderVerbHelp('fy', resolved.entry, table);
+    for (const word of ['claude', 'codex', ...ids, 'all']) should(text).containEql(word);
+    should(text).not.containEql('both');
+  });
+
   it('V-0315 fy machine install --yes=claude is refused: the attached value would have lost the tool', async () => {
     const { world, io, transport } = wired([machineView()]);
     should(await runFy(['machine', 'install', '--yes=claude'], world)).equal(1);
@@ -921,7 +1024,7 @@ describe('the machine verbs through the router, by row', () => {
   it('V-0315 fy machine install with no tool names the choices, and sends nothing', async () => {
     const { world, io, transport } = wired([]);
     should(await runFy(['machine', 'install'], world)).equal(1);
-    should(io.stderr()).containEql('Name a tool: fy machine install claude, codex, or both.');
+    should(io.stderr()).containEql('Name a tool, or all: fy machine install <tool…>.');
     should(transport.sent).deepEqual([]);
   });
 
@@ -1047,7 +1150,7 @@ describe('the machine gateway speaks the Runtimes routes', () => {
         },
       } as never);
 
-      const result = await gateway.installTools(['dsh']);
+      const result = await gateway.installTools(['dsh'], [{ harness: 'dsh', command: 'npm ci' }]);
 
       should(result.outcomes).have.length(1);
       should(result.outcomes[0]?.outcome).equal('installed');
@@ -1058,12 +1161,22 @@ describe('the machine gateway speaks the Runtimes routes', () => {
     }
   });
 
-  it('V-0315 names a tool the machine does not know, as claude or codex', () => {
-    should(parseHarness(' Claude ')).equal('claude-code');
-    should(parseHarness('claude-code')).equal('claude-code');
-    should(parseHarness('CODEX')).equal('codex');
-    should(parseHarness(' Kiro ')).equal('kiro');
-    should(parseHarness(' DSH ')).equal('dsh');
-    should(() => parseHarness('vim')).throw('"vim" is not a tool this machine knows: use claude, codex, kiro or dsh.');
+  it('V-0315 reads a typed word against the daemon’s own tool list: key, label or command word, or all', () => {
+    const tool = (harness: string, label: string, over: object = {}) =>
+      ({ harness, label, installed: false, install: { kind: 'runnable', command: 'x' }, ...over }) as never;
+    const tools = [
+      tool('claude-code', 'Claude Code'),
+      tool('codex', 'Codex', { installed: true, install: undefined }),
+      tool('opencode', 'OpenCode'),
+      tool('dsh', 'dsh', { optIn: true }),
+    ];
+    const keys = (words: string[]) => resolveTools(words, tools).map(t => t.harness);
+    should(keys([' Claude '])).deepEqual(['claude-code']);
+    should(keys(['claude-code'])).deepEqual(['claude-code']);
+    should(keys(['OPENCODE', 'opencode'])).deepEqual(['opencode']);
+    should(keys(['all'])).deepEqual(['claude-code', 'opencode']);
+    should(() => resolveTools(['both'], tools)).throw(
+      '"both" is not a tool this machine knows: use claude, codex, opencode, dsh, all.',
+    );
   });
 });

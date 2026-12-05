@@ -21,12 +21,19 @@ import type {
 /** A tool this machine knows, as the runtimes contract spells it. */
 export type MachineHarness = MachineView['tools'][number]['harness'];
 
+/** The command shown for one harness before the person confirmed. */
+export interface ToolShown {
+  readonly harness: MachineHarness;
+  readonly command: string;
+}
+
 export interface IMachineGateway {
   machine(): Promise<MachineView>;
   stage(change: AccountChange): Promise<AccountChangeView>;
   apply(changeId: string): Promise<AccountChangeOutcome>;
   scan(): Promise<SetupScan>;
-  installTools(harnesses: readonly MachineHarness[]): Promise<ToolInstallResult>;
+  /** `shown` is the command the person was shown for each harness; the daemon refuses one that has since changed. */
+  installTools(harnesses: readonly MachineHarness[], shown: readonly ToolShown[]): Promise<ToolInstallResult>;
   exportBundle(): Promise<CloneBundle>;
   reviewClone(request: CloneReviewRequest): Promise<CloneReview>;
   /** Whether a record of that source existed. */
