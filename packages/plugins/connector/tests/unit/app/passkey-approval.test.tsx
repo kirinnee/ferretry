@@ -15,7 +15,7 @@ import type { ApiResponse, CallContext } from '@ferretry/kernel/contract';
 import { ConnectorSettings } from '../../../app/views/connector-settings.tsx';
 import { ownerRoutes } from '../../../daemon/routes/owner.ts';
 import { owner, signIn, world } from '../../support/world.ts';
-import { click, mountSettled, text } from '../../unit/app/support.tsx';
+import { click, mountSettled, text } from './support.tsx';
 
 const ON = { enabled: true, publicUrl: 'https://mcp.example.com', port: 7490 };
 
