@@ -1,0 +1,63 @@
+{
+  "B": {
+    "boardReads": {
+      "kind": "count",
+      "values": [0, 0, 0],
+      "failures": []
+    },
+    "boardSessions": {
+      "kind": "text",
+      "values": ["201 + 74 + 74 + 74 KB", "74 + 69 KB", "194 + 74 + 74 KB"],
+      "failures": []
+    },
+    "openCurrent": {
+      "kind": "ms",
+      "values": [],
+      "failures": [
+        "no readable agenda in 709 s (timed out; page said: \"Agenda Slow connection: saving data. Text first, voice on this phone. Change Open All Can’t reach ip-172-27-76-90. Trying again. Offline cop\")",
+        "no readable agenda in 709 s (timed out; page said: \"Agenda Slow connection: saving data. Text first, voice on this phone. Change Open All Can’t reach ip-172-27-76-90. Trying again. Offline cop\")",
+        "no readable agenda in 709 s (timed out; page said: \"Agenda Slow connection: saving data. Text first, voice on this phone. Change Open All Can’t reach ip-172-27-76-90. Trying again. Offline cop\")"
+      ]
+    },
+    "bytesSiteDown": {
+      "kind": "bytes",
+      "values": [53832, 53832, 53832],
+      "failures": []
+    },
+    "bytesSiteUp": {
+      "kind": "bytes",
+      "values": [1416, 1416, 1416],
+      "failures": []
+    },
+    "bytesDaemonDown": {
+      "kind": "bytes",
+      "values": [2748470, 3033747, 3235921],
+      "failures": []
+    },
+    "bytesDaemonUp": {
+      "kind": "bytes",
+      "values": [58367, 55172, 63121],
+      "failures": []
+    },
+    "offeredSiteDown": {
+      "kind": "bytes",
+      "values": [53832, 53832, 53832],
+      "failures": []
+    },
+    "offeredSiteUp": {
+      "kind": "bytes",
+      "values": [1416, 1416, 1416],
+      "failures": []
+    },
+    "offeredDaemonDown": {
+      "kind": "bytes",
+      "values": [6380099, 6868253, 7837941],
+      "failures": []
+    },
+    "offeredDaemonUp": {
+      "kind": "bytes",
+      "values": [58977, 54647, 63402],
+      "failures": []
+    }
+  }
+}
