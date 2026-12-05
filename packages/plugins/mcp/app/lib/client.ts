@@ -46,6 +46,10 @@ import {
   McpOAuthStartRequestSchema,
   type SessionMcpAdded,
   SessionMcpAddedSchema,
+  type SessionMcpMachineAdded,
+  SessionMcpMachineAddedSchema,
+  type SessionMcpMachinePreview,
+  SessionMcpMachinePreviewSchema,
   type SessionMcpAddRequest,
   SessionMcpAddRequestSchema,
   type SessionMcpListing,
@@ -199,6 +203,24 @@ export const addFerretMcp = async (
 ): Promise<SessionMcpAdded> =>
   SessionMcpAddedSchema.parse(
     await client.call(ADD_ROUTES[scope], { params: { ferretId }, body: SessionMcpAddRequestSchema.parse(request) }),
+  );
+
+/** What adding this server for EVERY ferret would do, and whether its address asks for a sign-in. Writes nothing. */
+export const previewMachineMcp = async (
+  client: McpClient,
+  request: SessionMcpPreviewRequest,
+): Promise<SessionMcpMachinePreview> =>
+  SessionMcpMachinePreviewSchema.parse(
+    await client.call('POST /v1/mcp/servers/preview', { body: SessionMcpPreviewRequestSchema.parse(request) }),
+  );
+
+/** Adds the server for every ferret: no ferret and no profile in the request, and no project file is touched. */
+export const addMachineMcp = async (
+  client: McpClient,
+  request: SessionMcpPreviewRequest,
+): Promise<SessionMcpMachineAdded> =>
+  SessionMcpMachineAddedSchema.parse(
+    await client.call('POST /v1/mcp/servers', { body: SessionMcpPreviewRequestSchema.parse(request) }),
   );
 
 /**

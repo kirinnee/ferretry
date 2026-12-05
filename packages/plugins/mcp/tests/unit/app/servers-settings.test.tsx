@@ -1,6 +1,6 @@
 /** Settings › MCP servers: the machine's inventory with Check and Sign in, and a component server's sign-in section. */
 import { afterEach, describe, expect, it } from 'bun:test';
-import type { Mounted } from '@ferretry/app/testing';
+import { type Mounted, must } from '@ferretry/app/testing';
 import { McpSettings } from '../../../app/views/servers-settings.tsx';
 import {
   type Answers,
@@ -17,7 +17,7 @@ import {
   TWIN_MCP,
   TWIN_RUNTIMES,
 } from './mcp-fixtures.ts';
-import { click, mountSettled, text } from './mcp-view-support.tsx';
+import { click, mountSettled, settle, text, type } from './mcp-view-support.tsx';
 
 const GRANTS_OPEN = { capabilities: [{ capability: 'fleet', configure: true, configureRefusal: 'granted' }] };
 
@@ -165,5 +165,41 @@ describe('DOM tests — Settings › MCP servers: look-alike runtimes (L231b)', 
     const seen = text(root, '[data-mcp-details="notion"]');
     expect(seen).not.toContain('@example.test');
     expect(seen).toContain('Claude · your terminal sign-in');
+  });
+
+  it('offers Add…, which opens the form with no ferret: Every ferret only, written through the machine route, then re-reads the list', async () => {
+    const calls: Call[] = [];
+    const { root } = await settings(
+      {
+        'POST /v1/mcp/servers/preview': { scope: 'machine', replaces: false, ferrets: 2, oauth: false },
+        'POST /v1/mcp/servers': { scope: 'machine', name: 'docs', oauth: false },
+      },
+      calls,
+    );
+    await click(root, '[data-mcp-add]');
+    const form = must(root.querySelector('[data-add-mcp]'), 'form');
+    expect(form.querySelector('[data-choice]')).toBeNull();
+    await click(form, '.fy-segmented__option input[value="url"]');
+    await type(form, 'input[placeholder="sentry"]', 'docs');
+    await type(form, 'input[placeholder="https://mcp.sentry.dev/mcp"]', 'https://docs.example.test/mcp');
+    await new Promise(resolve => setTimeout(resolve, 400));
+    await settle();
+    await click(form, '[data-action-submit]');
+    expect(calls.find(call => call.route === 'POST /v1/mcp/servers')?.body).toEqual({
+      name: 'docs',
+      server: { transport: 'url', url: 'https://docs.example.test/mcp', oauth: false },
+    });
+    expect(calls.some(call => call.route.includes('/ferrets/'))).toBe(false);
+    const reads = calls.filter(call => call.route === 'GET /v1/mcp').length;
+    await click(root, '.fy-action-form__foot button');
+    expect(root.querySelector('[data-add-mcp]')).toBeNull();
+    expect(calls.filter(call => call.route === 'GET /v1/mcp').length).toBeGreaterThan(reads);
+  });
+
+  it('hides Add… from a browser that may not change this machine', async () => {
+    const { root } = await settings({
+      'GET /v1/grants': { capabilities: [{ capability: 'fleet', configure: false, configureRefusal: 'not-granted' }] },
+    });
+    expect(root.querySelector('[data-mcp-add]')).toBeNull();
   });
 });

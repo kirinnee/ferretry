@@ -50,6 +50,15 @@ and a ferret's list says it for that ferret.
   "Overridden by …" on the losers of a same-name clash, and **Open** to read its SKILL.md.
 - **Settings › Machine › Profiles › Built from › MCP servers**: each row carries the same status, Check and Sign in.
   Components stays the place to create and edit servers and skills.
+- **Add MCP server…** (a ferret's Actions menu and the MCP panel, and **Add…** on **Settings › MCP servers**, which has no
+  ferret): the scope choice is **Every ferret** (the default; see [Add for every ferret](#add-for-every-ferret-machine)),
+  **This login** or **This project**. Every ferret asks no sign-in question: the daemon looks at the address, says "this
+  server signs in — you'll sign in next", and the sign-in opens straight after **Add** (the daemon is the OAuth client and
+  the redirect is the app's own page, so it works from a phone). A server that is not an `.mcp.json` entry makes Claude
+  ask nothing; on **This project**, an address that asks for a sign-in is flagged ("a project server makes Claude ask and
+  sign in itself") — but only while this browser may change the fleet right now (the look is a `POST` that needs
+  `fleet.configure`, so a locked or refused device is never prompted for it and gets no warning). Reload this ferret appears
+  once an Every ferret server that signs in has been signed in.
 
 A failure in these places is said in plain words — "Liftoff MBP isn't reachable right now" — with the
 transport's own text behind **Details**.

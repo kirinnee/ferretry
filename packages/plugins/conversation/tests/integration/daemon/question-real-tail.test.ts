@@ -57,7 +57,9 @@ const chatter = (count: number): string =>
   ).join('');
 
 const folders: string[] = [];
+const readers: FileTranscriptReads[] = [];
 afterEach(async () => {
+  await Promise.all(readers.splice(0).map(reads => reads.close()));
   await Promise.all(folders.splice(0).map(folder => rm(folder, { recursive: true, force: true })));
 });
 
@@ -175,6 +177,8 @@ async function realReaderWorld() {
       sleep: async () => undefined,
     },
   );
+  // The reader owns every handle it opened until it is closed: one left open is a descriptor Bun reports when it is collected.
+  readers.push(reads);
   const cleared: string[] = [];
   const tailed = async (limit: number) => await reads.tail('cody', limit).catch(() => undefined);
   const deps: QuestionWatchDeps = {
