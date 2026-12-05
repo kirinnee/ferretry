@@ -1,3 +1,9 @@
+## [4.296.0](https://github.com/kirinnee/ferretry/compare/v4.295.1...v4.296.0) (2026-12-05)
+
+### Features
+
+* **models:** add MiniMax-M4 to the MiniMax model list ([#2775](https://github.com/kirinnee/ferretry/issues/2775)) ([8475d49](https://github.com/kirinnee/ferretry/commit/8475d4925953ce60e3e9a1c814f24bcfe178ee5b))
+
 ## [4.295.1](https://github.com/kirinnee/ferretry/compare/v4.295.0...v4.295.1) (2026-11-28)
 
 ### Fixes
