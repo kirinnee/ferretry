@@ -425,7 +425,7 @@ describe('Settings forms: one save model, said out loud', () => {
           words: group?.textContent ?? '',
         };
       });
-      expect(risky.variant, 'a danger button').toBe('danger');
+      expect(risky.variant, 'a destructive button (the old name "danger" is an alias until O9)').toBe('destructive');
       expect(risky.group, 'its own group').toMatch(/^Risky/);
       expect(risky.last, 'at the foot of the page').toBe(true);
       expect(risky.alone, 'the safe update is not beside it').toBe(true);

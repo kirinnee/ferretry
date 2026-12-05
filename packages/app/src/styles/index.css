@@ -174,9 +174,10 @@ textarea {
 button {
   cursor: pointer;
 }
+/* No `opacity` here: a faded control reads as unavailable by being faint, and a fade under a label fails contrast. A `.kt-btn`
+   says it with a flat fill and a muted ink (design-system.css); the cursor is the same everywhere. */
 button:disabled {
   cursor: not-allowed;
-  opacity: 0.55;
 }
 
 input,

@@ -12,14 +12,28 @@
  * design language for free — which is exactly why they are not allowed opinions.
  */
 
-import { Children, type ComponentPropsWithRef, type ReactNode } from 'react';
+import { Children, type ComponentPropsWithRef, type ReactNode, useId } from 'react';
 import { cn } from './lib/class-names.ts';
 import { Spinner } from './spinner.tsx';
 
-type ButtonVariant = 'primary' | 'ghost' | 'outline' | 'danger';
-type ButtonSize = 'sm' | 'md';
+type ButtonRole = 'primary' | 'secondary' | 'quiet' | 'destructive' | 'destructive-quiet';
+/**
+ * The names the system had before the Onboarding redo (decision 9: `outline` -> `secondary`, `ghost` -> `quiet`, `danger` ->
+ * `destructive`). They are accepted ONLY until the O9 sweep has moved every call site; the last O9 PR deletes `BUTTON_ALIASES`,
+ * the three names here and the matching `[data-variant]` selectors in the stylesheets.
+ */
+type ButtonAlias = 'outline' | 'ghost' | 'danger';
+type ButtonVariant = ButtonRole | ButtonAlias;
+type ButtonSize = 'sm' | 'md' | 'lg';
+
+const BUTTON_ALIASES: Readonly<Record<ButtonAlias, ButtonRole>> = {
+  outline: 'secondary',
+  ghost: 'quiet',
+  danger: 'destructive',
+};
 
 export interface ButtonProps extends ComponentPropsWithRef<'button'> {
+  /** primary = the ONE action that answers the page; secondary = a real alternative; quiet = Back/Cancel/Skip; destructive = the confirm INSIDE a confirm dialog; destructive-quiet = the button that STARTS a destructive act. */
   readonly variant?: ButtonVariant;
   readonly size?: ButtonSize;
   /**
@@ -35,6 +49,13 @@ export interface ButtonProps extends ComponentPropsWithRef<'button'> {
    * so the button is as wide as the longer of the two and neither shows up twice in the text. Needs a string `children`.
    */
   readonly busyLabel?: string;
+  /**
+   * WHY the button is disabled, said out loud (rule 2: "disabled says why"). Drawn as a visible line (`.kt-btn-reason`, in
+   * `--warn`) and wired with `aria-describedby`, so the person and a screen reader both get it. It shows only while the button
+   * is disabled and `disabled` is the caller's (a busy button is working, not unavailable), and use it only when the missing
+   * input is on the same screen. Needs a place to sit: the Button returns a fragment, the line goes straight after it.
+   */
+  readonly reason?: string;
 }
 
 export function Button({
@@ -44,21 +65,26 @@ export function Button({
   busy,
   icon,
   busyLabel,
+  reason,
   children,
   disabled,
+  'aria-describedby': describedBy,
   ...rest
 }: ButtonProps) {
+  const reasonId = useId();
+  const shown = reason !== undefined && reason !== '' && disabled === true && busy !== true;
+  const role = variant in BUTTON_ALIASES ? BUTTON_ALIASES[variant as ButtonAlias] : (variant as ButtonRole);
   const rich = busy !== undefined || icon !== undefined || busyLabel !== undefined;
   const working = busy === true;
   const ghost =
     busyLabel === undefined ? undefined : working ? (typeof children === 'string' ? children : undefined) : busyLabel;
-  return (
+  const button = (
     <button
-      // `outline` is the default and needs no data-variant: `.kt-btn`'s own
-      // resting style IS the outline variant.
-      data-variant={variant === 'outline' ? undefined : variant}
-      className={cn('kt-btn', size === 'sm' && 'kt-btn--sm', className)}
+      // `secondary` is the default and needs no data-variant: `.kt-btn`'s own resting style IS the secondary variant.
+      data-variant={role === 'secondary' ? undefined : role}
+      className={cn('kt-btn', size !== 'md' && `kt-btn--${size}`, className)}
       aria-busy={working ? true : undefined}
+      aria-describedby={[describedBy, shown ? reasonId : undefined].filter(Boolean).join(' ') || undefined}
       disabled={disabled === true || working}
       {...rest}
     >
@@ -81,6 +107,16 @@ export function Button({
         children
       )}
     </button>
+  );
+  return shown ? (
+    <>
+      {button}
+      <span id={reasonId} className="kt-btn-reason">
+        {reason}
+      </span>
+    </>
+  ) : (
+    button
   );
 }
 
