@@ -173,9 +173,25 @@
 /* ---- the capsule button: the upper half is the face, the LOWER half a deeper band (an inset shadow 16px tall), a bright line
    under the top edge and a shaded foot ---- */
 :root[data-style='lucid'][data-mode='light']
-.kt-btn:not([data-variant='primary'], [data-variant='ghost'], [data-variant='danger'], :disabled):not([data-swatch] *),
+.kt-btn:not(
+  [data-variant='primary'],
+  [data-variant='ghost'],
+  [data-variant='quiet'],
+  [data-variant='destructive-quiet'],
+  [data-variant='danger'],
+  [data-variant='destructive'],
+  :disabled
+):not([data-swatch] *),
 [data-swatch][data-style='lucid'][data-mode='light']
-  .kt-btn:not([data-variant='primary'], [data-variant='ghost'], [data-variant='danger'], :disabled) {
+  .kt-btn:not(
+    [data-variant='primary'],
+    [data-variant='ghost'],
+    [data-variant='quiet'],
+    [data-variant='destructive-quiet'],
+    [data-variant='danger'],
+    [data-variant='destructive'],
+    :disabled
+  ) {
   box-shadow:
     var(--shadow-control),
     inset 0 1px 0 color-mix(in srgb, var(--surface) 90%, transparent),
@@ -185,11 +201,25 @@
 }
 
 :root[data-style='lucid'][data-mode='dark']
-  .kt-btn:not([data-variant='primary'], [data-variant='ghost'], [data-variant='danger'], :disabled):not(
-    [data-swatch] *
-  ),
+  .kt-btn:not(
+    [data-variant='primary'],
+    [data-variant='ghost'],
+    [data-variant='quiet'],
+    [data-variant='destructive-quiet'],
+    [data-variant='danger'],
+    [data-variant='destructive'],
+    :disabled
+  ):not([data-swatch] *),
 [data-swatch][data-style='lucid'][data-mode='dark']
-  .kt-btn:not([data-variant='primary'], [data-variant='ghost'], [data-variant='danger'], :disabled) {
+  .kt-btn:not(
+    [data-variant='primary'],
+    [data-variant='ghost'],
+    [data-variant='quiet'],
+    [data-variant='destructive-quiet'],
+    [data-variant='danger'],
+    [data-variant='destructive'],
+    :disabled
+  ) {
   box-shadow:
     var(--shadow-control),
     inset 0 1px 0 color-mix(in srgb, var(--fg) 34%, transparent),
@@ -307,9 +337,33 @@
 
 /* ---- LETTERPRESS: text on a gel face is pressed into it (a one-pixel light edge below, a dark one on a filled face) ---- */
 :root[data-style='lucid'][data-mode='light']
-:is(.kt-btn:not([data-variant='primary'], [data-variant='ghost'], :disabled), h1, h2, h3, h4):not([data-swatch] *),
+:is(
+  .kt-btn:not(
+    [data-variant='primary'],
+    [data-variant='ghost'],
+    [data-variant='quiet'],
+    [data-variant='destructive-quiet'],
+    :disabled
+  ),
+  h1,
+  h2,
+  h3,
+  h4
+):not([data-swatch] *),
 [data-swatch][data-style='lucid'][data-mode='light']
-  :is(.kt-btn:not([data-variant='primary'], [data-variant='ghost'], :disabled), h1, h2, h3, h4) {
+  :is(
+    .kt-btn:not(
+      [data-variant='primary'],
+      [data-variant='ghost'],
+      [data-variant='quiet'],
+      [data-variant='destructive-quiet'],
+      :disabled
+    ),
+    h1,
+    h2,
+    h3,
+    h4
+  ) {
   text-shadow: 0 1px 0 color-mix(in srgb, var(--surface) 95%, transparent);
 }
 

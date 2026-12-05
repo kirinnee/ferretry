@@ -228,7 +228,14 @@
 /* A glass button is a small pane of its own: translucent over what is behind it, blurring it, with a bright rim along the top
    (the primary and danger buttons keep their solid fill; a ghost one stays bare). A page rule, so it skips a swatch. */
 :root[data-style='glass']
-.kt-btn:not([data-variant='primary'], [data-variant='danger'], [data-variant='ghost']):not([data-swatch] *) {
+.kt-btn:not(
+  [data-variant='primary'],
+  [data-variant='danger'],
+  [data-variant='destructive'],
+  [data-variant='ghost'],
+  [data-variant='quiet'],
+  [data-variant='destructive-quiet']
+):not([data-swatch] *) {
   background-color: color-mix(in srgb, var(--surface) 62%, transparent);
   box-shadow:
     var(--shadow-control),
@@ -308,7 +315,14 @@
   }
   /* A button pane is solid too. */
   :root[data-style='glass']
-  .kt-btn:not([data-variant='primary'], [data-variant='danger'], [data-variant='ghost']):not([data-swatch] *) {
+  .kt-btn:not(
+    [data-variant='primary'],
+    [data-variant='danger'],
+    [data-variant='destructive'],
+    [data-variant='ghost'],
+    [data-variant='quiet'],
+    [data-variant='destructive-quiet']
+  ):not([data-swatch] *) {
     background-color: var(--surface);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;

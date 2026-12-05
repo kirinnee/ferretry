@@ -235,7 +235,10 @@
 /* Hover and press INVERT a plain control (ink on paper becomes paper on ink): the one cue, no shadow, no travel. Primary
    and danger keep their own fills and take the palette's hover for them. */
 :root[data-style='raw']
-.kt-btn:not([data-variant='primary'], [data-variant='danger']):not(:disabled):is(:hover, :active) {
+.kt-btn:not([data-variant='primary'], [data-variant='danger'], [data-variant='destructive']):not(:disabled):is(
+  :hover,
+  :active
+) {
   background: var(--fg);
   border-color: var(--fg);
   color: var(--bg);

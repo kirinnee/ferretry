@@ -174,8 +174,12 @@ textarea {
 button {
   cursor: pointer;
 }
+/* A `.kt-btn` says "unavailable" with a flat fill and a muted ink, never a fade (a fade under a label fails contrast;
+   design-system.css). A raw button that is not one keeps the old fade until the O9 sweep moves it onto `Button`. */
 button:disabled {
   cursor: not-allowed;
+}
+button:disabled:not(.kt-btn) {
   opacity: 0.55;
 }
 
