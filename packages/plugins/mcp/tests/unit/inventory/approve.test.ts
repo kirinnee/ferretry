@@ -172,6 +172,20 @@ describe('McpProjectApproval', () => {
       should(h.requests).deepEqual([]);
     });
 
+    it('should refuse a server somebody turned off, and write nothing', async () => {
+      // Arrange — `tracker` is in disabledMcpjsonServers.
+      const h = harness();
+      const id = await idOf(h, 'tracker');
+      const { digest } = await h.approval.preview('s1', id);
+
+      // Act
+      const refusal = await refusalOf(h.approval.approve('s1', id, digest));
+
+      // Assert
+      should(refusal.code).equal('mcp_approve_disabled');
+      should(h.requests).deepEqual([]);
+    });
+
     it('should report approved-but-waiting-for-trust when the folder was never trusted', async () => {
       // Arrange — the server is listed as enabled, but the folder's trust question was never answered.
       const files = documents();

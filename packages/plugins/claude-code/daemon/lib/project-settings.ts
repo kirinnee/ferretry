@@ -1,9 +1,9 @@
 /**
- * A project's own Claude settings (`<root>/.claude/settings.json` and `settings.local.json`), through the kernel's
+ * A project's own LOCAL Claude settings (`<root>/.claude/settings.local.json`, the one file this plugin declares), through the kernel's
  * `project-files` root scoped to ONE folder: the root refuses `..`, a link at any level of the name (inside the project
  * or out), a device file and every name this plugin's manifest did not declare, so a slip here cannot reach another file.
  *
- * READ: the servers those documents approve or deny (`enabledMcpjsonServers`, `disabledMcpjsonServers`,
+ * READ: the servers that document approves or denies (`enabledMcpjsonServers`, `disabledMcpjsonServers`,
  * `enableAllProjectMcpServers`), as Claude merges them with the home's. FAIL CLOSED like the home read: a document that is
  * there and cannot be read (a link, not a regular file, too large, not JSON) is `unreadable`; one that is not there, or a
  * folder that cannot be scoped at all, is read as holding nothing. No answer quotes a document.
@@ -18,7 +18,6 @@ import type { FencedPath, RootHandle } from '@ferretry/kernel/contract';
 import type { ProjectServerApproveRequest, ProjectServerApproveResult } from '../../contract/index.ts';
 import { type ClaudeApprovalKeys, claudeApprovalKeys } from './project-approvals.ts';
 
-const SETTINGS = '.claude/settings.json';
 const LOCAL = '.claude/settings.local.json';
 const FOLDER = '.claude';
 /** Larger than any real settings file. */
@@ -58,11 +57,9 @@ export class ClaudeProjectSettings {
     // read goes on without them, as for a project with none. A document that IS there and cannot be read still fails closed.
     if (handle === undefined) return { state: 'read', keys: [] };
     const keys: ClaudeApprovalKeys[] = [];
-    for (const name of [SETTINGS, LOCAL]) {
-      const document = await this.#document(handle, name);
-      if (document.kind === 'refused') return { state: 'unreadable', reason: document.reason };
-      if (document.kind === 'json') keys.push(claudeApprovalKeys(document.value));
-    }
+    const document = await this.#document(handle, LOCAL);
+    if (document.kind === 'refused') return { state: 'unreadable', reason: document.reason };
+    if (document.kind === 'json') keys.push(claudeApprovalKeys(document.value));
     return { state: 'read', keys };
   }
 
@@ -82,16 +79,6 @@ export class ClaudeProjectSettings {
     const resolved = handle.resolve(LOCAL);
     if (!resolved.ok) return { state: 'refused', reason: `${LOCAL} cannot be reached.` };
     try {
-      // The project's own settings may already turn the server off: a deny wins, so this one key could not approve it.
-      for (const other of [SETTINGS]) {
-        const document = await this.#document(handle, other);
-        if (document.kind === 'refused') return { state: 'refused', reason: document.reason };
-        if (document.kind === 'json' && claudeApprovalKeys(document.value).disabled.includes(name))
-          return {
-            state: 'refused',
-            reason: `${other} turns ${name} off for this project, so it cannot be approved here.`,
-          };
-      }
       const current = await this.#document(handle, LOCAL);
       if (current.kind === 'refused') return { state: 'refused', reason: current.reason };
       const value = current.kind === 'json' ? current.value : {};

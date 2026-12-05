@@ -45,7 +45,6 @@ export function projectFilesPatternRefusal(pattern: unknown): string | undefined
  */
 export const PROJECT_FILES_ALLOWED: readonly string[] = [
   '.mcp.json',
-  '.claude/settings.json',
   '.claude/settings.local.json',
   '.claude/skills/*/**',
   '.agents/skills/*/**',

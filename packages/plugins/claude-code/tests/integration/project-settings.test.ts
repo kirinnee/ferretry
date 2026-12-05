@@ -188,15 +188,6 @@ describe('what is refused, with nothing written', () => {
     expect(JSON.stringify(answer)).not.toContain('not json');
   });
 
-  test('a server the project settings.json turns off', async () => {
-    const w = await world();
-    await mkdir(join(w.project, '.claude'));
-    await writeFile(join(w.project, '.claude', 'settings.json'), '{"disabledMcpjsonServers":["docs"]}');
-
-    expect((await w.settings.approve({ root: w.project, name: 'docs' })).state).toBe('refused');
-    expect(await readdir(join(w.project, '.claude'))).toEqual(['settings.json']);
-  });
-
   test('reading a project with no settings finds nothing; a folder that is gone or not absolute is not read at all', async () => {
     const w = await world();
 

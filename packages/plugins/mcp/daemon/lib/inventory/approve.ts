@@ -87,7 +87,14 @@ export class McpProjectApproval {
   }
 
   async approve(ferretId: string, id: string, digest: string): Promise<McpApproved> {
-    const { declaration, root } = await this.#target(ferretId, id);
+    const { declaration, root, server } = await this.#target(ferretId, id);
+    // Somebody turned it off (in a settings document this plugin may not write): a deny wins, so one key could not approve it.
+    if (server.runtimes.some(use => use.approval === 'disabled'))
+      return refuse(
+        409,
+        'mcp_approve_disabled',
+        `“${declaration.name}” is turned off for this project (disabledMcpjsonServers), so it is not approved here. Remove it from that list to use it.`,
+      );
     if (digestOf(shown(declaration)) !== digest)
       return refuse(
         409,
@@ -120,6 +127,6 @@ export class McpProjectApproval {
       return refuse(409, 'mcp_approve_not_project', 'Only a server from the project’s own .mcp.json is approved here.');
     if (!byRecordedHarnessKey(server.harness, { claude: () => true, codex: () => false }))
       return refuse(409, 'mcp_approve_harness', 'Only Claude Code asks to approve a project’s servers.');
-    return { declaration, root: server.project.root };
+    return { server, declaration, root: server.project.root };
   }
 }

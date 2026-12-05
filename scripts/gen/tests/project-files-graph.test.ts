@@ -72,7 +72,6 @@ describe('plugin-graph: project-files', () => {
     }
     expect(PROJECT_FILES_ALLOWED).toEqual([
       '.mcp.json',
-      '.claude/settings.json',
       '.claude/settings.local.json',
       '.claude/skills/*/**',
       '.agents/skills/*/**',
