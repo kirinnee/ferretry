@@ -277,6 +277,27 @@ describe('R-0334 V-0032: an owner’s answer reaches the ferret through the real
   });
 });
 
+describe('an owner’s answer with no request id, through the real halves', () => {
+  test('is refused at once with the sentence that names the header, and the item stays open', async () => {
+    const w = await open();
+    const lead = await w.start({ folder: '/work/lead', prompt: 'Lead the work.' });
+    w.as(lead.id);
+    expect((await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda`, { body: ASK })).status).toBe(200);
+    w.as('owner');
+
+    // Answered with the driven clock never moved: nothing on the refusal path waits on time.
+    const refused = await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda`, {
+      body: { action: 'resolve', id: 'A1', response: { kind: 'multiple-choice', choice: 'Yes' } },
+    });
+
+    expect(refused.status).toBe(400);
+    expect(refused.body).toContain('missing_request_id');
+    expect(refused.body).toContain('an answer must carry x-fy-request-id');
+    const board = (await w.h.request('GET', `/v1/ferrets/${lead.id}/agenda`)).json<{ items: { id: string }[] }>();
+    expect(board.items.map(item => item.id)).toEqual(['A1']);
+  });
+});
+
 describe('the owner closing an item whose ferret cannot take the closing message, through the real halves', () => {
   const REPLIES_OF = (ferret: string) => `/v1/ferrets/${ferret}/agenda/replies`;
   const QUESTION = JSON.stringify({
