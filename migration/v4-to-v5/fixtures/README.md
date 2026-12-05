@@ -1,6 +1,6 @@
 # v4 fixture homes
 
-Builds realistic **Ferretry 4.291.5** homes with the **released v4 binaries**, so the converter in `../` is tested
+Builds realistic **Ferretry 4.296.0** homes with the **released v4 binaries**, so the converter in `../` is tested
 against real v4 output rather than hand-written files. Nothing here is part of the product, and all of it is deleted
 with the converter.
 
@@ -25,13 +25,13 @@ never written by hand.
 ## Run it
 
 ```bash
-v4_dir="$(bash fetch-v4.sh)"          # the ONLY network access: one download of the v4.291.5 release, SHA-256 checked, cached
+v4_dir="$(bash fetch-v4.sh)"          # the ONLY network access: one download of the v4.296.0 release, SHA-256 checked, cached
 out="$(mktemp -d)"                    # must be under the OS temp dir and empty, or the builder refuses
 bun build-v4-home.ts --out "$out" --v4-dir "$v4_dir"
 bun ../src/main.ts --from "$out/home" --to "$out/v5" --dry-run
 ```
 
-`fetch-v4.sh` caches under `${XDG_CACHE_HOME:-~/.cache}/ferretry-v4-fixtures/4.291.5/`; it uses `gh` when signed in and
+`fetch-v4.sh` caches under `${XDG_CACHE_HOME:-~/.cache}/ferretry-v4-fixtures/4.296.0/`; it uses `gh` when signed in and
 the public URL otherwise.
 
 ## Boot v5 on the converted home

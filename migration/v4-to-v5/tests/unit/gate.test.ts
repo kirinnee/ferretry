@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { AUDIT_KIND_NAMES, AuditRecordSchema } from '@ferretry/core-gate/contract';
+import { CONNECTOR_AUDIT } from '@ferretry/plugin-connector/contract';
 import { chmod, mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gateStep, V5_ADMIN_TOKEN, V5_AUDIT, V5_WARDEN_TOKEN } from '../../src/steps/gate.ts';
@@ -41,11 +42,70 @@ const auditLines = async () =>
     .map(line => JSON.parse(line) as Record<string, unknown>);
 
 test('every v4 audit event has a v5 kind', () => {
-  const kinds = new Set<string>(AUDIT_KIND_NAMES);
+  const kinds = new Set<string>([...AUDIT_KIND_NAMES, ...Object.values(CONNECTOR_AUDIT)]);
   expect(V4_AUDIT_EVENTS.filter(event => !kinds.has(v5AuditKind(event) ?? ''))).toEqual([]);
   expect(v5AuditKind('input.quarantine_ended')).toBe('input.hold-ended');
   expect(v5AuditKind('session.credential-revoked')).toBe('ferret.credential-revoked');
   expect(v5AuditKind('FAKE.event')).toBeUndefined();
+});
+
+test('the connector audit events 4.296.0 writes are carried, actor and detail unchanged', async () => {
+  const records = [
+    {
+      at: at(1),
+      event: 'connector.client-registered',
+      actor: { kind: 'anonymous' },
+      subject: 'fycl_abcdefghij',
+      outcome: 'succeeded',
+      detail: { client: 'FAKE Claude' },
+    },
+    {
+      at: at(2),
+      event: 'connector.grant-approved',
+      actor: { kind: 'device', deviceId: 'dev-000001' },
+      subject: 'cg_abcdefghij',
+      outcome: 'succeeded',
+      detail: { client: 'FAKE Claude' },
+    },
+    {
+      at: at(3),
+      event: 'connector.grant-denied',
+      actor: { kind: 'host' },
+      subject: 'cr_abcdefghij',
+      outcome: 'succeeded',
+      detail: { client: 'FAKE Claude' },
+    },
+    {
+      at: at(4),
+      event: 'connector.tool',
+      actor: { kind: 'connector' },
+      subject: 'fake-session',
+      outcome: 'succeeded',
+      detail: { grant: 'cg_abcdefghij', tool: 'send_message' },
+    },
+    {
+      at: at(5),
+      event: 'connector.refresh-reused',
+      actor: { kind: 'anonymous' },
+      subject: 'cg_abcdefghij',
+      outcome: 'refused',
+    },
+    {
+      at: at(6),
+      event: 'connector.grant-revoked',
+      actor: { kind: 'anonymous' },
+      subject: 'cg_abcdefghij',
+      outcome: 'succeeded',
+      detail: { via: 'reuse' },
+    },
+  ];
+  await raw('state/audit.jsonl', jsonl(...records));
+  const report = await gateStep.run(f.ctx());
+  expect(report.status).toBe('converted');
+  expect(report.note ?? '').not.toContain('skipped');
+  const lines = await auditLines();
+  expect(lines).toEqual(records.map(record => ({ format: 1, ...record })));
+  for (const line of lines) AuditRecordSchema.parse(line);
 });
 
 test('the admin and warden tokens move byte for byte, 0600, and never reach a report or another file', async () => {
