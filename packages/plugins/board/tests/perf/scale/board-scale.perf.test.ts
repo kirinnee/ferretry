@@ -76,10 +76,11 @@ const MACHINE_ID = 'fy_daemon_bench000000000000000000000000000000000000';
  *    slowest one, which is warm-up noise on a shared runner.
  *  - `getFsReadsPerOpMax` 10: the deterministic form of the same claim, judged at EVERY size. A one-task GET read EVERY agenda
  *    (164 file reads at 40 agendas, 1,604 at 400) before board A, and reads 2 now, whatever the number of agendas. RED on da16832e1b.
+ *  - `idleMainBusyPctMax` 5, judged at EVERY size: the steady share of the 60 s sweep and the 30 s GitHub watch. Each job's first
+ *    tick is a one-time catch-up (the watch reconciles every task it has not seen: 440 writes at 8,400 tasks) and is reported
+ *    apart; the share was 81.8 % only because that first tick was averaged into the 30 s cadence (bs-K, RESULTS.md).
  *
  * OFF, and why (owner scale, AFTER fixes A, B, C, D, J; RESULTS.md has the table):
- *  - `idleMainBusyPctMax` 5: the idle share measured 81.8 % at 8,400 tasks (105.1 % at 10,000): the GitHub watch still costs 24.4 s of
- *    main CPU per 30 s tick (the share's other term, the 60 s sweep, is 0.5 %).
  *  - `idleStallMaxMs` 50: the worst stall in the timer window measured 234 ms at 8,400 tasks (166 ms at 10,000): the gate job's first
  *    tick (16 s of main CPU) and the watch.
  */
@@ -90,7 +91,7 @@ const GATES: {
   readonly getFsReadsPerOpMax: number | undefined;
   readonly rssMbMax: number | undefined;
 } = {
-  idleMainBusyPctMax: undefined,
+  idleMainBusyPctMax: 5,
   idleStallMaxMs: undefined,
   getP99MsMax: 50,
   getFsReadsPerOpMax: 10,
@@ -813,16 +814,16 @@ describe(`Board, the GitHub watch and the agenda on a ${String(TASKS)}-task synt
     );
     for (const tick of w.watchTicks) ticks.push({ id: 'board-github-watch', everyS: 30, tick });
     const per = (id: string) => ticks.filter(each => each.id === id).map(each => each.tick);
+    // A first tick catches up once (the gate backfill; the watch reconciling every task it has not seen yet), so it is
+    // reported apart and never counted as the steady cost a 30 s or 60 s cadence repeats.
+    const catchUp = new Set(['board-gates', 'board-github-watch', 'board-sweep']);
     const lines = [...new Set(ticks.map(each => each.id))].flatMap(id =>
-      id === 'board-gates' && per(id).length > 1
-        ? [
-            tickLine('board-gates (first tick)', per(id).slice(0, 1)),
-            tickLine('board-gates (steady ticks)', per(id).slice(1)),
-          ]
+      catchUp.has(id) && per(id).length > 1
+        ? [tickLine(`${id} (first tick)`, per(id).slice(0, 1)), tickLine(`${id} (steady ticks)`, per(id).slice(1))]
         : [tickLine(id, per(id))],
     );
     const steady = (id: string, everyS: number) => {
-      const runs = per(id).slice(id === 'board-sweep' ? 1 : 0);
+      const runs = per(id).slice(1);
       const main = runs.length === 0 ? 0 : runs.reduce((sum, tick) => sum + (tick.mainMs ?? 0), 0) / runs.length;
       return main / (everyS * 1000);
     };
@@ -837,6 +838,8 @@ describe(`Board, the GitHub watch and the agenda on a ${String(TASKS)}-task synt
       ].join('; '),
     });
     idleShare = idlePct;
+    // A steady share needs a steady tick to judge: a watch that never ticked past its first would pass the gate empty.
+    expect(per('board-github-watch').length).toBeGreaterThanOrEqual(2);
     expectGates({ idle: measured });
   }, 1_800_000);
 });
