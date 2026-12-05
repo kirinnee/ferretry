@@ -71,6 +71,13 @@ export type TransportFactory = (daemon: PairedDaemon) => Promise<DaemonTransport
 /** How long after a navigation the new page's reads are its own, never the click's (the activation lasts ~5 s). */
 const NAVIGATION_GRACE_MS = 5_000;
 
+/** How this app's build stands against one machine's: the compare's answer, and whether either side has a stamp. */
+export interface BuildStanding {
+  readonly remedy: Remedy;
+  /** Neither side carries a build stamp, so `remedy` cannot say which is older on equal versions. */
+  readonly unstamped: boolean;
+}
+
 export interface ShellRuntimeOptions {
   readonly appVersion: string;
   /** The commit time this app was built from: this build's own `BUILD_TIME` unless a suite stands in another. */
@@ -349,6 +356,17 @@ export class ShellRuntime {
       { version: this.appVersion, build: this.appBuild },
       client?.daemonVersion === undefined ? undefined : { version: client.daemonVersion, build: client.daemonBuild },
     );
+  }
+
+  /**
+   * How this app's build stands against `daemon`'s: `remedy` is the one compare (`remedyFor`), `unstamped` says that
+   * neither side carries a build stamp (two source runs), where `remedy` cannot tell which is older.
+   */
+  buildStanding(daemon: string): BuildStanding {
+    const connection = this.#connections.get(daemon);
+    const unstamped =
+      this.appBuild === 0 && (connection?.kind === 'connected' ? connection.client.daemonBuild : undefined) === 0;
+    return { remedy: this.remedy(daemon), unstamped };
   }
 
   /** The full-screen sentence when nothing may run on this daemon, else `undefined`. */

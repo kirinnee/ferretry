@@ -25,7 +25,8 @@ import { DEFAULT_PALETTE, DEFAULT_STYLE, isPaletteId, isStyleId, type PaletteId 
 import type { ScrollMemory } from '../scroll/scroll-memory.ts';
 import { applyThemeItem, type ThemeItem } from '../theme/tokens.ts';
 import type { OwnerLayout } from '../layout/daemon-layout.ts';
-import type { ShellRuntime } from './runtime.ts';
+import type { BuildStanding, ShellRuntime } from './runtime.ts';
+import { useViewPlace } from './view-place.tsx';
 import {
   DeviceProvider,
   type DeviceContextValue,
@@ -75,6 +76,26 @@ export function WithoutShell({ children }: { readonly children: ReactNode }) {
 /** The app build this browser runs; `undefined` outside a shell (a harness, a test), where nothing says which build it is. */
 export function useAppVersion(): string | undefined {
   return useOptionalShell()?.runtime.appVersion;
+}
+
+const noSubscription = (): (() => void) => () => {};
+const noVersion = (): number => 0;
+
+/**
+ * How the build running in this browser stands against THIS machine (the one the view is drawn for), read from the very
+ * compare the stop page uses (`ShellRuntime.remedy` → `remedyFor`), so Settings › Updates and the stop page cannot
+ * disagree. `undefined` outside a per-machine view (a harness, a device view), where there is no machine to compare with.
+ */
+export function useAppBuildStanding(): BuildStanding | undefined {
+  const runtime = useOptionalShell()?.runtime;
+  const machine = useViewPlace()?.machine;
+  // Re-read when the runtime changes (a health read lands after the first draw).
+  useSyncExternalStore(
+    runtime?.subscribe ?? noSubscription,
+    runtime?.version ?? noVersion,
+    runtime?.version ?? noVersion,
+  );
+  return runtime === undefined || machine === undefined ? undefined : runtime.buildStanding(machine);
 }
 
 export function useShell(): ShellModel {
