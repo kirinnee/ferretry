@@ -68,6 +68,12 @@ export interface ConversationApi extends MailboxApi {
     options?: TranscriptEventsOptions,
   ): Promise<Result<TranscriptLogTail, ConversationRefusal>>;
   /**
+   * One opaque stamp of the ferret's proved transcript (its file token, size and mtime: one stat of the held handle, no
+   * read, no path): it differs whenever the transcript was written to or replaced. `undefined` when no transcript is
+   * proved or it cannot be statted. Optional (additive); lets a poller read the tail only when it moved.
+   */
+  transcriptStamp?(ferret: FerretId): Promise<string | undefined>;
+  /**
    * What the owner said to the ferret, turn by turn, as far as the records say who wrote each. Strict refuses when a
    * record cannot be read (`unreadable`), where the default answers with what it could.
    */

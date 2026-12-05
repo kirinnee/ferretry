@@ -85,6 +85,7 @@ type ReadingApi = Pick<
   ConversationApi,
   | 'transcript'
   | 'transcriptEvents'
+  | 'transcriptStamp'
   | 'transcriptLog'
   | 'logPage'
   | 'logSearch'
@@ -300,6 +301,7 @@ export function buildReading(deps: {
         await knownFerret(ferret);
         return await reader.reads.transcriptEvents(ferret, options?.limit);
       }),
+    transcriptStamp: async ferret => await reader.stamp(ferret).catch(() => undefined),
     // Today's `operatorReads.logs`: every event kind, rendered and masked as the log is.
     transcriptLog: async (ferret, options) =>
       await guarded(async () => {
