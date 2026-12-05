@@ -9,6 +9,7 @@ import {
   type LaunchGate,
   type PaneObservation,
   type ResumeRepository,
+  type ResumeTarget,
 } from '../lib/session/resume/index.ts';
 
 /** The job that settles the launches a host restart interrupted (once the daemon serves). */
@@ -22,7 +23,12 @@ const INTERRUPTED_LAUNCH_PASS_CAP = 25;
 
 /** What the pass stands on, each through its one owner. */
 interface InterruptedLaunchesDeps {
-  readonly repository: Pick<ResumeRepository, 'list' | 'read' | 'transition'>;
+  readonly repository: Pick<ResumeRepository, 'read' | 'transition'>;
+  /**
+   * The sessions a pass can act on: the registry's records that are not `stopped`. A launch in flight is a `starting` record,
+   * so a stopped one is never read (boot read every session of the fleet, tens of thousands of documents at 10,000 ended ones).
+   */
+  readonly live: () => readonly SessionId[];
   /** The ONE per-session queue every start, stop and resume takes (`SessionFiles.serial`). */
   readonly serial: Pick<SerialExecutor, 'run'>;
   /** The in-memory launch gate the session lifecycle registers its launches in. */
@@ -62,7 +68,18 @@ interface InterruptedLaunches {
  */
 export function buildInterruptedLaunches(deps: InterruptedLaunchesDeps): InterruptedLaunches {
   const reconciler = new InterruptedLaunchReconciler({
-    repository: deps.repository,
+    repository: {
+      read: id => deps.repository.read(id),
+      transition: (id, change) => deps.repository.transition(id, change),
+      list: async () => {
+        const targets: ResumeTarget[] = [];
+        for (const id of deps.live()) {
+          const target = await deps.repository.read(id).catch(() => undefined);
+          if (target !== undefined) targets.push(target);
+        }
+        return targets;
+      },
+    },
     serial: deps.serial,
     gate: {
       launching: (id: SessionId) => {
