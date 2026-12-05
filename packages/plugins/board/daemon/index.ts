@@ -212,11 +212,15 @@ export default implementDaemon(manifest, {
       },
       subscribers: {
         // Any ask raised, closed or changed: the tasks' asks are read once more, then kept until the next one.
-        'asks.changed': () => world.asksChanged(),
+        'asks.changed': payload => world.asksChanged(payload.ferret),
         'asks.answered': async wake => {
           // A task answer was applied by the source's own `apply` before Asks recorded it; now that it is recorded (and
           // Asks' turn is over), the task's asks follow the task.
-          if (wake.source === TASK_SOURCE) return await world.gates.recorded(wake.entry);
+          if (wake.source === TASK_SOURCE) {
+            // Asks says `asks.answered` before `asks.changed`: the answered ledger is read again before the task follows it.
+            world.asksChanged(wake.ferret);
+            return await world.gates.recorded(wake.entry);
+          }
           const answers = await ctx.needs.asks.answers({ source: wake.source, entry: wake.entry });
           const answer = answers.find(each => each.id === wake.answerId);
           if (answer === undefined) return;
