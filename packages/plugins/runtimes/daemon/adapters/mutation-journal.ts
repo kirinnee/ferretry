@@ -414,26 +414,18 @@ export class FileMutationJournal implements MutationJournal {
     if (found.kind !== 'directory') {
       throw new Error(`refusing to remove ${target}: this apply created a directory and it is no longer one`);
     }
-    const notEmpty = new Error(`refusing to remove ${target}: this apply created it but it is no longer empty`);
-    // A folder already holding something is never moved: the root may refuse to look inside it under another name (a
-    // place the kernel holds by identity, such as `fleet/homes`), and then it could neither be judged nor put back.
-    if ((await this.disk.entries(target)).length > 0) throw notEmpty;
-    // Taken out of the live tree first, then judged empty: the root removes a tree whole, so the emptiness is decided
-    // on a folder nobody can reach by its old name, and a folder with anything in it goes back where it was.
-    const aside = `${dirname(target)}/${DISPLACED_PREFIX}${randomUUID()}`;
-    await this.disk.rename(target, aside);
-    let failure: unknown = notEmpty;
+    // One `rmdir`: the root checks emptiness and removes in the same call, so nothing is ever moved aside, there is
+    // no window between a look and the removal, and a folder holding anything (a place the kernel pins by identity, such
+    // as `fleet/homes`, included) is refused `not_empty` and left exactly where it was.
     try {
-      if ((await this.disk.entries(aside)).length === 0) {
-        await this.disk.remove(aside);
-        return;
-      }
+      await this.disk.remove(target, { onlyIfEmpty: true });
     } catch (error) {
-      failure = error;
+      if (error instanceof Error && error.message === 'root refused: not_empty') {
+        throw new Error(`refusing to remove ${target}: this apply created it but it is no longer empty`, {
+          cause: error,
+        });
+      }
+      throw error;
     }
-    await this.disk.rename(aside, target).catch(() => {
-      this.#displaced.push({ path: target, movedTo: aside });
-    });
-    throw failure;
   }
 }
