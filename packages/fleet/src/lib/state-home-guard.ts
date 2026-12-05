@@ -249,6 +249,11 @@ export async function resolveStateHomes(
     readonly homes: readonly string[];
     readonly openings?: readonly string[];
     readonly pinned?: readonly string[];
+    /**
+     * Pins the caller has already identified — a pinned tree's entries, each by device+inode and the real path of
+     * where it is — so a tree of thousands of entries is not stat'ed and resolved a second time here.
+     */
+    readonly identified?: readonly { readonly device: bigint; readonly inode: bigint; readonly place: string }[];
     /** A home not there yet is fenced by name instead of failing closed (see above). */
     readonly homesMayBeUnmade?: boolean;
   },
@@ -303,7 +308,7 @@ export async function resolveStateHomes(
   );
   const homes = await known(input.homes, input.homesMayBeUnmade === true);
   const openings = await known(input.openings ?? [], false);
-  const keys = pinned.flat();
+  const keys = [...pinned.flat(), ...(input.identified ?? [])];
   for (const opening of openings) {
     const opensAHome = homes.some(
       home => within(opening.real, home.real) || (opening.device === home.device && opening.inode === home.inode),
