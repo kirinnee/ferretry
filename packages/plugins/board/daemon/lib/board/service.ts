@@ -171,6 +171,9 @@ export interface BoardServiceDependencies {
 }
 
 /** One lane change, as `card.moving` is asked about it: the task, the lanes and who moves it. */
+/** Whose views a sweep derives: every open task, or every task one ferret owns or holds. */
+export type SweepScope = 'open' | { readonly ferret: string };
+
 export interface TaskMoveInput {
   readonly card: TaskId;
   readonly from: string;
@@ -400,15 +403,34 @@ export class BoardService {
     return { cards: tasks, laneSets: await this.laneSetsOf(tasks.map(task => task.projectId)) };
   }
 
-  /** Every task's view, closed and dropped included, with every board's lanes: the board sweep's one read. */
+  /**
+   * The views a sweep reads, with every board's lanes: the open tasks (the default) or one ferret's tasks, open or
+   * closed. A closed task's view is derived only when asked for by name or because an open task waits on it (its
+   * blockers), so the 60 s sweep costs the open board, not every task the machine ever had. The index still
+   * covers every task: parents, children and dependencies are looked up in it, never derived.
+   */
   async sweepBoard(
     signal?: AbortSignal,
+    scope: SweepScope = 'open',
   ): Promise<{ readonly views: readonly TaskView[]; readonly laneSets: LaneSets }> {
     const snapshot = await this.ports.store.read();
     const laneSets = await this.laneSetsOf(snapshot.cards.map(task => task.projectId));
     const index = new BoardIndex(snapshot.cards, this.ports.machineId() ?? '');
-    const derivation = await gatherDerivation(snapshot.cards, index, laneSets, this.ports, signal);
-    return { views: snapshot.cards.map(task => deriveView(task, derivation)), laneSets };
+    const asked =
+      scope === 'open'
+        ? snapshot.cards.filter(task => isOpenOnBoard(taskCategory(task, laneSets), task.dropped !== null))
+        : snapshot.cards.filter(task => task.owner === scope.ferret || task.assignee === scope.ferret);
+    const shown = new Map<TaskId, Task>(asked.map(task => [task.id, task]));
+    for (const task of asked) {
+      for (const dependency of task.dependsOn) {
+        const blocker = index.get(dependency.task);
+        if (blocker !== undefined) shown.set(blocker.id, blocker);
+      }
+    }
+    const around = new Map<TaskId, Task>();
+    for (const task of shown.values()) for (const near of neighbourhoodOf(task, index)) around.set(near.id, near);
+    const derivation = await gatherDerivation([...around.values()], index, laneSets, this.ports, signal);
+    return { views: [...shown.values()].map(task => deriveView(task, derivation)), laneSets };
   }
 
   /**

@@ -5,6 +5,7 @@ import {
   taskCategory,
   isLinkable,
   isRefilable,
+  isSettled,
   isWatched,
   jittered,
   needsPoll,
@@ -62,6 +63,22 @@ describe('what is watched', () => {
     should(isLinkable(boardTask({ laneId: 'review' }), laneSets)).be.true();
     should(isLinkable(boardTask({ laneId: 'merged' }), laneSets)).be.false();
     should(isLinkable(boardTask({ laneId: 'todo', dropped: { reason: 'gone', at: NOW } }), laneSets)).be.false();
+  });
+
+  it('should settle a to-test card once every PR it links is final, and never one still waiting on its release', () => {
+    const released = { version: '1.0.0', tag: 'v1.0.0', at: NOW };
+    const links = (...prs: PrLink[]) => ({ prs, branch: null, commits: [], docs: [] });
+    const final = pr({ state: 'merged', releasedIn: released });
+
+    should(isSettled(boardTask({ laneId: 'tested', links: links(final) }), laneSets)).be.true();
+    should(
+      isSettled(boardTask({ laneId: 'tested', links: links(final, pr({ state: 'closed' })) }), laneSets),
+    ).be.true();
+    should(isSettled(boardTask({ laneId: 'tested', links: links(final, pr({ state: 'open' })) }), laneSets)).be.false();
+    should(isSettled(boardTask({ laneId: 'tested', links: links(pr({ state: 'merged' })) }), laneSets)).be.false();
+    // A shipped card is moved on by the running version reaching its release, so it stays watched.
+    should(isSettled(boardTask({ laneId: 'merged', links: links(final) }), laneSets)).be.false();
+    should(isSettled(boardTask({ laneId: 'implement', links: links(final) }), laneSets)).be.false();
   });
 
   it('should know no category for a board without lanes or a lane it does not have', () => {

@@ -78,6 +78,8 @@ import {
   type GateTask,
   BoardError,
   BoardIndex,
+  isOpenOnBoard,
+  taskCategory,
   stillBuilding,
   ownerDelegation,
   BoardGateCheck,
@@ -332,6 +334,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       return await gateTasksOf({
         views,
         cards: snapshot.cards,
+        // The gates walk the open tasks: a closed task has no gate, and its stray ask is found by the asks it holds.
+        only: snapshot.cards.filter(task => isOpenOnBoard(taskCategory(task, laneSets), task.dropped !== null)),
         laneSets: snapshot.laneSets.size >= laneSets.size ? snapshot.laneSets : laneSets,
         machineId: machineId() ?? '',
         projectName: async project => (await lanes.project(project))?.name,
