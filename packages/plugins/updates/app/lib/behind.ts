@@ -2,6 +2,7 @@
  * What the app says of a daemon that is behind, and the request each button sends. Pure: the views draw it.
  * The daemon decides what is behind (`available`); the app compares only its own build with the machine's.
  */
+import type { BuildStanding } from '@ferretry/app';
 import {
   type DaemonUpdateStartRequest,
   type DaemonUpdateView,
@@ -84,11 +85,29 @@ export type AppStanding =
   | { readonly kind: 'older' }
   | { readonly kind: 'unknown'; readonly why: 'no-build' | 'unreadable' };
 
-export function appStanding(appVersion: string | undefined, machineVersion: string): AppStanding {
+/**
+ * How the build in this browser stands against the machine. The direction is the stop page's own compare
+ * (`BuildStanding.remedy`, from the app's `remedyFor`), never a rule of this plugin's: same version, newer stamp is
+ * "newer", and an app and a machine that are the very same build "match". Only when neither side carries a stamp and
+ * the versions are equal can nothing say which is older, so that case reads as the same version, as it always did.
+ */
+export function appStanding(
+  appVersion: string | undefined,
+  machineVersion: string,
+  standing: BuildStanding | undefined,
+): AppStanding {
   if (appVersion === undefined) return { kind: 'unknown', why: 'no-build' };
-  const order = compareVersions(appVersion, machineVersion);
-  if (order === undefined) return { kind: 'unknown', why: 'unreadable' };
-  return { kind: order === 0 ? 'matches' : order > 0 ? 'newer' : 'older' };
+  if (standing === undefined || compareVersions(appVersion, machineVersion) === undefined)
+    return { kind: 'unknown', why: 'unreadable' };
+  if (standing.unstamped && compareVersions(appVersion, machineVersion) === 0) return { kind: 'matches' };
+  switch (standing.remedy) {
+    case 'same-build':
+      return { kind: 'matches' };
+    case 'update-daemon':
+      return { kind: 'newer' };
+    case 'reload-app':
+      return { kind: 'older' };
+  }
 }
 
 /** The badge and the sentence for one standing: what to do when the two differ. */

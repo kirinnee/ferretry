@@ -27,11 +27,24 @@ const view = DaemonUpdateViewSchema.parse({
   job: null,
 });
 
+// The fixture has no shell, so it says by hand what the app's compare would answer for these two versions.
+const appVersion = params.get('app') ?? undefined;
+const standing = {
+  remedy:
+    appVersion === undefined || appVersion === view.current
+      ? 'same-build'
+      : appVersion > view.current
+        ? 'update-daemon'
+        : 'reload-app',
+  unstamped: false,
+} as const;
+
 createRoot(document.getElementById('root') as HTMLElement).render(
   <div style={{ padding: 16 }}>
     <UpdatesView
       view={view}
-      appVersion={params.get('app') ?? undefined}
+      appVersion={appVersion}
+      standing={standing}
       note={null}
       readError={null}
       onStart={() => {}}
