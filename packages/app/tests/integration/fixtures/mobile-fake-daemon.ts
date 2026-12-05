@@ -1911,8 +1911,16 @@ export const answerFor = (request: TransportRequest): TransportAnswer | undefine
   if (match !== null && request.method === 'GET') {
     const [, id = 'zoe', rest = ''] = match;
     if (rest === '') return json(summaryOf(id));
-    if (rest === '/log-page')
-      return json({ v: 1, ferret: id, log: `${LOG}\n`, start: 0, file: 'transcript.jsonl', offsets: [] });
+    if (rest === '/log-page') {
+      // A forward read (`from`, no `before`) of this fixed transcript finds nothing appended after its end.
+      const from = request.query?.from;
+      if (from !== undefined && request.query?.before === undefined) {
+        const at = Number(from);
+        return json({ v: 2, ferret: id, log: '', start: at, end: at, file: 'transcript.jsonl', offsets: [] });
+      }
+      const end = `${LOG}\n`.length;
+      return json({ v: 2, ferret: id, log: `${LOG}\n`, start: 0, end, file: 'transcript.jsonl', offsets: [] });
+    }
     if (rest === '/prompt') return json({ turnState: 'your-turn', turnStateAt: ago(2) });
     if (rest === '/sends') return json([]);
     if (rest === '/queue') return json({ items: [] });

@@ -138,7 +138,7 @@ export function fakeConversation(options: { readonly now?: () => Instant } = {})
       return ok({ v: 1, ferret, log: tail.map(event => JSON.stringify(event)).join('\n') });
     },
     ownerWords: async ferret => ok({ v: 1, ferret, words: [...new Set(said.get(ferret) ?? [])] }),
-    logPage: async ferret => ok({ v: 1, ferret, log: '', start: 0, file: 'fake' }),
+    logPage: async ferret => ok({ v: 2, ferret, log: '', start: 0, end: 0, file: 'fake' }),
     logSearch: async (ferret, query) => ok({ v: 1, ferret, query, file: 'fake', matches: [], truncated: false }),
 
     question: async ferret => {

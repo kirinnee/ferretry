@@ -151,11 +151,14 @@ export interface SessionTranscriptTail {
   tail(sessionId: string, limit: number): Promise<TranscriptTailResult>;
 }
 
-/** Which page of a transcript a `logPage` read is for: the tail when `before` is absent. */
+/**
+ * Which page of a transcript a `logPage` read is for: the tail when neither is given, the page `before` a byte, or —
+ * `from` alone — every whole record AFTER a byte (the forward read).
+ */
 interface TranscriptPageQuery {
   /** The byte the page ends before — the `start` of the page the caller already holds. */
   readonly before?: number;
-  /** The lowest byte the page may begin at; only meaningful with `before`. */
+  /** With `before`: the lowest byte the page may begin at. Alone: the byte a forward read starts after (an `end`). */
   readonly from?: number;
   readonly limit: number;
 }
@@ -165,15 +168,21 @@ interface TranscriptPageQuery {
  *
  * `file` names the transcript file the page was read from — an opaque token, never its path — so a
  * caller can tell that a later page would come from a different file. `start` is the record boundary
- * the page begins at (see `readTranscriptPage`).
+ * the page begins at (see `readTranscriptPage`). `end` is the byte after the last WHOLE record the page covers: a
+ * record the harness is still writing lies after it and is never served.
+ *
+ * `stale`: a forward read from a byte this file does not have (it is past the file's end), which is a cursor from
+ * another file's time and is answered like a different file token.
  */
 export type TranscriptPageResult =
   | { readonly kind: 'unresolved' }
   | { readonly kind: 'unreadable' }
+  | { readonly kind: 'stale' }
   | {
       readonly kind: 'read';
       readonly events: readonly TranscriptEvent[];
       readonly start: number;
+      readonly end: number;
       readonly file: string;
     };
 
@@ -601,6 +610,11 @@ export class TranscriptReadService {
    * begins and which file it came from, so the reader can ask for the page before this one and lay the
    * two end to end. A page never begins inside a record, so its images are numbered from the first.
    *
+   * FORWARD. `from` without `before` is every whole record from that byte to the end of the file — what the chat
+   * asks with the `end` of the page it already holds, so it reads what was appended instead of the tail again. Same
+   * render, same one Vault read, same bound (`limit`: the NEWEST events win and `start` says where they begin). A record
+   * the harness is still writing is not served, and `end` stops before it.
+   *
    * `file`, when given, is the token an earlier page carried. A page of a different file is refused
    * (`log_cursor_stale`): its offsets name places in a conversation the caller has never seen.
    */
@@ -617,8 +631,6 @@ export class TranscriptReadService {
     };
     const before = offset(query.before, 'before');
     const from = offset(query.from, 'from');
-    if (from !== undefined && before === undefined)
-      throw new TranscriptReadError('invalid_query', 'from is only meaningful with before');
     if (from !== undefined && before !== undefined && from > before)
       throw new TranscriptReadError('invalid_query', 'from must not be past before');
     const result = await this.pages.page(sessionId, {
@@ -636,6 +648,11 @@ export class TranscriptReadService {
         'transcript_unreadable',
         `session ${sessionId} has a proved transcript, but this daemon could not read it`,
       );
+    if (result.kind === 'stale')
+      throw new TranscriptReadError(
+        'log_cursor_stale',
+        `session ${sessionId}'s transcript does not reach the byte those pages ended at`,
+      );
     if (query.file !== undefined && query.file !== result.file)
       throw new TranscriptReadError(
         'log_cursor_stale',
@@ -645,7 +662,15 @@ export class TranscriptReadService {
     // One per rendered event, in order: where in the file each line of `log` came from, so a search hit
     // (`logSearch`) can be found among the rows the chat drew from these pages.
     const offsets = result.events.map(event => event.byteOffset ?? result.start);
-    return { v: 1, ferret: sessionId as FerretId, log, start: result.start, file: result.file, offsets };
+    return {
+      v: 2,
+      ferret: sessionId as FerretId,
+      log,
+      start: result.start,
+      end: result.end,
+      file: result.file,
+      offsets,
+    };
   }
 
   /**
