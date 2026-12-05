@@ -102,6 +102,8 @@ export class FerretRegistry {
   /** When each ferret said `signal done`. */
   private readonly finished = new Map<FerretId, string>();
   private moved = 0;
+  /** The records in creation order as of one generation (see {@link ordered}). */
+  private sorted: { readonly generation: number; readonly records: readonly FerretRecord[] } | undefined;
 
   constructor(
     records: readonly FerretRecord[] = [],
@@ -131,15 +133,26 @@ export class FerretRegistry {
 
   /** Summaries in creation order (then id), filtered. The same objects while nothing moved. */
   list(filter: FerretFilter = {}): readonly FerretSummary[] {
-    return [...this.records.values()]
+    return this.ordered()
       .filter(
         record =>
           (filter.state === undefined || record.state === filter.state) &&
           (filter.parent === undefined || record.parent === filter.parent) &&
           (filter.pack === undefined || record.pack === filter.pack),
       )
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
       .map(record => this.summary(record.id) as FerretSummary);
+  }
+
+  /** The records in creation order, sorted once per {@link generation}: a read between two changes never sorts again. */
+  private ordered(): readonly FerretRecord[] {
+    if (this.sorted?.generation !== this.moved)
+      this.sorted = {
+        generation: this.moved,
+        records: [...this.records.values()].sort(
+          (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+        ),
+      };
+    return this.sorted.records;
   }
 
   put(record: FerretRecord): void {
