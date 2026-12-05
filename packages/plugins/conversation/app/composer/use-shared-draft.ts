@@ -299,6 +299,10 @@ export function useSharedDraft({
   }, []);
   /** Edits answered, and everything waiting for that. */
   const settled = useRef(new Set<() => void>());
+  /** Sends whose clear is still being worked out, each with what waits for it: the mark is kept until then. */
+  const clearing = useRef(new Map<SharedDraftSendMark, (() => void)[]>());
+  /** The box the tap emptied while its clear was still being worked out: not an edit of the person's, so never published as one. */
+  const emptiedByTap = useRef<string | null>(null);
 
   const run = useCallback(
     (step: SharedDraftStep, local = false): void => {
@@ -445,6 +449,7 @@ export function useSharedDraft({
   const stopTyping = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
     if (!enabled || text === state.current.text) return;
+    if (text === emptiedByTap.current) return;
     carry(diffToTextOp(state.current.text, text));
     run(applyLocalText(state.current, text, ids), true);
     const now = timers.now();
@@ -504,12 +509,16 @@ export function useSharedDraft({
         !current.resyncing &&
         (current.inflight !== undefined || current.buffer !== undefined);
       if (!answering) return undefined;
+      clearing.current.set(mark, []);
       return new Promise<DraftSent | undefined>(resolve => {
         let cancel: (() => void) | undefined;
         const done = (value: DraftSent | undefined): void => {
           settled.current.delete(listener);
           cancel?.();
           resolve(value);
+          const after = clearing.current.get(mark) ?? [];
+          clearing.current.delete(mark);
+          for (const run of after) run();
         };
         const listener = (): void => {
           // A ferret switch, or the mark gone, ends the wait at once: it is not this ferret's to clear.
@@ -534,25 +543,51 @@ export function useSharedDraft({
     (mark: SharedDraftSendMark, requestId?: string): string | null => {
       const current = marked.current;
       const ours = current?.mark === mark ? current : undefined;
-      if (ours !== undefined) marked.current = null;
+      // The clear this send carries may still be on its way: the mark stays until it is computed, and the shared
+      // draft's own edit waits for it, so the clear is named against the draft as the person left it.
+      const waiting = ours === undefined ? undefined : clearing.current.get(mark);
+      if (ours !== undefined && waiting === undefined) marked.current = null;
       // The composer moved on: this send's ferret is not the one showing, and neither is its draft.
-      if (mark.scope !== scopeNow.current) return null;
-      const now = state.current.text;
+      if (mark.scope !== scopeNow.current) {
+        waiting?.push(() => {
+          if (marked.current?.mark === mark) marked.current = null;
+        });
+        return null;
+      }
       // Exactly the sent words, when they are still known. When they are not — the text was replaced
       // wholesale since — nothing is invented: a send that carried its clear has the daemon remove them, and
       // otherwise only a box still holding exactly what was sent is emptied.
-      const known = ours?.op !== undefined && textOpBaseLength(ours.op) === now.length ? ours.op : undefined;
-      const exactlySent = ours !== undefined && !ours.carried && now === ours.text;
-      const left = known !== undefined ? applyTextOp(now, known) : exactlySent ? '' : now;
+      const leave = (): string => {
+        const now = state.current.text;
+        const known = ours?.op !== undefined && textOpBaseLength(ours.op) === now.length ? ours.op : undefined;
+        const exactlySent = ours !== undefined && !ours.carried && now === ours.text;
+        return known !== undefined ? applyTextOp(now, known) : exactlySent ? '' : now;
+      };
+      const apply = (): void => {
+        const left = leave();
+        // The files and places that went with it leave too — not ones added since, and none for a lost mark.
+        const gone = ours?.itemIds ?? [];
+        if (gone.length > 0) run(applyLocalItems(state.current, { remove: gone }, ids));
+        if (left === state.current.text) return;
+        stopTyping.current?.();
+        // Under the send's own id when it goes at once, so the daemon takes it for the same edit the send carried.
+        run(applyLocalText(state.current, left, requestId === undefined ? ids : () => requestId, true), true);
+        tell({ typing: false });
+      };
+      const left = leave();
       if (!enabled) return left;
-      // The files and places that went with it leave too — not ones added since, and none for a lost mark.
-      const gone = ours?.itemIds ?? [];
-      if (gone.length > 0) run(applyLocalItems(state.current, { remove: gone }, ids));
-      if (left === now) return left;
-      stopTyping.current?.();
-      // Under the send's own id when it goes at once, so the daemon takes it for the same edit the send carried.
-      run(applyLocalText(state.current, left, requestId === undefined ? ids : () => requestId, true), true);
-      tell({ typing: false });
+      if (waiting === undefined) apply();
+      else {
+        // The box shows `left` from now, but the draft's own edit is the clear's, later: the box's change is not its own edit.
+        emptiedByTap.current = left;
+        waiting.push(() => {
+          emptiedByTap.current = null;
+          // A send that failed meanwhile gave its words back (`abandonSend`): nothing is taken out of the draft.
+          if (marked.current?.mark !== mark) return;
+          marked.current = null;
+          apply();
+        });
+      }
       return left;
     },
     [enabled, ids, run, tell],
