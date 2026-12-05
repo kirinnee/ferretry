@@ -198,3 +198,55 @@ describe('a second outbox over the same storage leaves an entry that is still pr
     expect(second.bodies.map(body => body.message)).toEqual(['orphan']);
   });
 });
+
+describe('a second outbox drains what the preparer left in storage, not the copy it loaded', () => {
+  const offline: OutboxSender = {
+    send: async () => {
+      throw Object.assign(new Error('no carrier'), { name: 'RelayRequestNotSentError' });
+    },
+    upload: async () => 'att',
+  };
+
+  test('the preparer stored the clear but is offline: the second outbox sends WITH the clear', async () => {
+    const backend = new MemoryOutboxBackend();
+    const one = outboxOf(offline, backend);
+    let release: (clear: never) => void = () => undefined;
+    const clear = new Promise<never>(resolve => {
+      release = resolve;
+    });
+    one.outbox.start({ daemonId: 'd', ferretId: 's', message: 'thank you', sharedDraft: clear });
+    await tick();
+    const second = machine();
+    const two = outboxOf(second.sender, backend);
+    await two.outbox.load();
+    expect(two.outbox.snapshot()[0]?.sharedDraft).toBeUndefined();
+    release(clearOf(5));
+    await tick();
+    await tick();
+    two.advance(11_000);
+    await two.outbox.drainAll();
+    expect(second.bodies.map(body => body.message)).toEqual(['thank you']);
+    expect(second.bodies[0]?.sharedDraft).toMatchObject({ base: 5 });
+  });
+
+  test('the preparer took the message back: the second outbox never sends its stale copy', async () => {
+    const backend = new MemoryOutboxBackend();
+    const one = outboxOf(offline, backend);
+    const started = one.outbox.start({
+      daemonId: 'd',
+      ferretId: 's',
+      message: 'changed my mind',
+      sharedDraft: new Promise<never>(() => undefined),
+    });
+    await tick();
+    const second = machine();
+    const two = outboxOf(second.sender, backend);
+    await two.outbox.load();
+    expect(two.outbox.snapshot().map(entry => entry.message)).toEqual(['changed my mind']);
+    await one.outbox.cancel(started.entry.id);
+    two.advance(11_000);
+    await two.outbox.drainAll();
+    expect(second.bodies).toEqual([]);
+    expect(two.outbox.snapshot()).toEqual([]);
+  });
+});

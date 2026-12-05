@@ -81,8 +81,8 @@ import {
 } from './seam.ts';
 import type { WorkSearchPort } from '../search/work-search.ts';
 import { giveWordsBack, holdWords, recoverHeldWords, type SendEnd, startSend } from './instant-send.ts';
-import { useMounted } from './use-mounted.ts';
 import { useSendOutbox } from './send-outbox-wiring.ts';
+import { useShownBox } from './use-shown-box.ts';
 import { STILL_UNCONFIRMED_LINE, type UnconfirmedAction, unconfirmedSendOf } from './unconfirmed-send.ts';
 import { UnconfirmedSendNotice } from './unconfirmed-send-notice.tsx';
 import { type SharedDraftSendMark, sharedDraftTypingHint, useSharedDraft } from './use-shared-draft.ts';
@@ -810,8 +810,7 @@ export function Composer({
   // Words put back from the transcription log land at the end of THIS composer's draft, when it is the visible one.
   const draftNow = useRef(draft);
   draftNow.current = draft;
-  /** False once this composer has gone: a send that ends after that has no box to update, only the saved draft. */
-  const mounted = useMounted();
+  useShownBox(scope, draftNow, setDraft);
   useEffect(() => {
     const onReinsert = (event: Event): void => {
       const element = elementRef.current;
@@ -951,12 +950,8 @@ export function Composer({
       }
       shared.abandonSend(mark);
       onSendFailed?.();
-      if (instant) {
-        // The words go back in front of whatever was typed since: into the box if it is still here, else the saved draft.
-        const here = mounted.current && daemonFerretKey(sentScope) === scopeKeyNow.current;
-        const text = giveWordsBack(draftStore, sentScope, typed, here ? draftNow.current : null);
-        if (here) setDraft(text);
-      }
+      // The words go back in front of whatever was typed since: into the box on screen for that scope, else the saved draft.
+      if (instant) giveWordsBack(draftStore, sentScope, typed);
       const held = occupiedDraftOf(end.cause);
       const unconfirmedId = unconfirmedSendOf(end.cause);
       // Typed but never shown: the person's text, files and location stay exactly as they were, so the

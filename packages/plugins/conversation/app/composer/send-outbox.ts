@@ -520,7 +520,22 @@ export class SendOutbox {
       if (head === undefined) return;
       if (head.refused === true) return;
       // Another tab's entry, or one a reload found, still has its clear being worked out by the one that made it.
-      if (head.holdUntil !== undefined && head.holdUntil > this.#clock() && !this.#preparing.has(head.id)) return;
+      if (head.holdUntil !== undefined && !this.#preparing.has(head.id)) {
+        if (head.holdUntil > this.#clock()) return;
+        // The hold ran out, but what this tab loaded is old: the preparer may since have stored the clear, or taken the
+        // message back. The stored row is the truth — gone means nobody sends it.
+        const stored = await this.#backend.all().catch(() => undefined);
+        const row = stored?.find(entry => entry.id === head.id);
+        if (stored !== undefined && row === undefined) {
+          this.#entries.delete(head.id);
+          this.#publish();
+          continue;
+        }
+        if (row !== undefined) {
+          this.#entries.set(head.id, { ...row, phase: 'waiting' });
+          this.#publish();
+        }
+      }
       // Whichever path started this drain, an entry still working out its clear is not sent until it has it; what
       // goes is the entry as it is AFTER the wait, not the one the loop first saw.
       const preparing = this.#preparing.get(head.id);

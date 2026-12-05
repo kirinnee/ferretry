@@ -166,20 +166,33 @@ export const holdWords = (
   void Promise.allSettled([started.gone, started.finished]).then(release);
 };
 
+/** The box on screen for a scope: where a refusal's words go, whichever composer sent them and whether it has gone. */
+export interface LiveBox {
+  readonly read: () => string;
+  readonly write: (text: string) => void;
+}
+const boxes = new Map<string, LiveBox>();
+
+/** A composer shows its box for a scope; the returned call takes it off again (only if it is still the one shown). */
+export const showBox = (scope: DaemonFerretScope, box: LiveBox): (() => void) => {
+  const key = holdKey(scope);
+  boxes.set(key, box);
+  return () => {
+    if (boxes.get(key) === box) boxes.delete(key);
+  };
+};
+
 /**
- * A send that did not go gives its words back, in front of what was typed since. `shown` is the box's text when it is on
- * screen for this scope, else `null` (the saved draft is what there is). Saved at once — not by the box's 400 ms timer,
- * which a composer that has gone takes with it. Returns the new text.
+ * A send that did not go gives its words back, in front of what was typed since: into the box on screen for that scope —
+ * the sending composer's or the one that took its place — else the saved draft. Saved at once, not by the box's 400 ms
+ * timer (which would overwrite a copy saved behind a box that already loaded). Returns the new text.
  */
-export const giveWordsBack = (
-  store: HoldStore,
-  scope: DaemonFerretScope,
-  words: string,
-  shown: string | null,
-): string => {
-  const now = shown ?? store.load(scope);
+export const giveWordsBack = (store: HoldStore, scope: DaemonFerretScope, words: string): string => {
+  const box = boxes.get(holdKey(scope));
+  const now = box?.read() ?? store.load(scope);
   const text = now.trim() === '' ? words : `${words}\n${now}`;
   store.save(scope, text);
+  box?.write(text);
   return text;
 };
 

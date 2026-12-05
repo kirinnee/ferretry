@@ -383,6 +383,26 @@ describe('closing right after Send does not lose the words', () => {
     expect(again.box()).toBe('refused later');
   });
 
+  test('a refusal after the person came back to the same session keeps BOTH the old words and the new draft', async () => {
+    let refuse: (cause: unknown) => void = () => undefined;
+    const first = await mount(() => new Promise((_resolve, reject) => (refuse = reject)));
+    first.type('refused words');
+    await first.press();
+    run(() => first.tree.unmount());
+    // The same session again, before the first send is answered: its box already loaded the (empty) draft.
+    const again = await mount(() => new Promise(() => undefined), new MemoryOutboxBackend(), first.store);
+    again.type('a new draft');
+    refuse(new DaemonCallError(404, 'not_found', 'Session not found'));
+    await runAsync(async () => await tick());
+    expect(again.box()).toBe('refused words\na new draft');
+    // Past the box's own 400 ms save, and in a later page too.
+    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 450)));
+    run(() => again.tree.unmount());
+    tabClosed();
+    const later = await mount(() => new Promise(() => undefined), new MemoryOutboxBackend(), first.store);
+    expect(later.box()).toBe('refused words\na new draft');
+  });
+
   test('recovered words are saved as the draft before the held copy goes: a tab closed again at once keeps them', async () => {
     const first = await mount(() => new Promise(() => undefined), held());
     first.type('twice closed');
