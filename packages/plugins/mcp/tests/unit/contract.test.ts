@@ -17,8 +17,8 @@ describe('mcp contract', () => {
     expect((await mcpConformance(fakeMcp)).ok).toBe(true);
   });
 
-  test('the manifest declares 16 routes, 8 verbs and takes launch.parts and catalog.items for the mcp kind', () => {
-    expect(manifest.actions.routes.length).toBe(16);
+  test('the manifest declares 18 routes, 8 verbs and takes launch.parts and catalog.items for the mcp kind', () => {
+    expect(manifest.actions.routes.length).toBe(18);
     expect(manifest.actions.cli.length).toBe(8);
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
       'launch.parts',
@@ -33,6 +33,19 @@ describe('mcp contract', () => {
     expect(demand('POST /v1/ferrets/:ferretId/mcp/project')).toBe('filesystem.configure');
     expect(demand('POST /v1/ferrets/:ferretId/mcp/login')).toBe('fleet.configure');
     expect(route('POST /v1/ferrets/:ferretId/mcp/login')?.caller).toBe('person');
+  });
+
+  test('the machine add routes: the preview (it probes the address) and the add are both fleet.configure for a person, the add audited', () => {
+    expect(demand('POST /v1/mcp/servers/preview')).toBe('fleet.configure');
+    expect(route('POST /v1/mcp/servers/preview')?.caller).toBe('person');
+    expect(demand('POST /v1/mcp/servers')).toBe('fleet.configure');
+    expect(route('POST /v1/mcp/servers')?.caller).toBe('person');
+    expect(route('POST /v1/mcp/servers')?.audit as unknown).toEqual({
+      record: 'fleet.configured:mcp-add-machine',
+    });
+    expect(route('POST /v1/mcp/servers/preview')?.audit as unknown).toEqual({
+      skip: 'previews write nothing and are not logged (G179)',
+    });
   });
 
   test('G179 (declaration only) an add is logged as fleet.configured with a scope, a preview is not', () => {

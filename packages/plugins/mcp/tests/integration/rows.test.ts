@@ -247,3 +247,54 @@ describe('the MCP half as the host runs it', () => {
     expect(h.jobIds()).toBeDefined();
   });
 });
+
+describe('adding an MCP server for every ferret: the preview looks outward, so it has the add’s gate', () => {
+  const MACHINE = { name: 'acme', server: { transport: 'url', url: 'http://127.0.0.1:9/mcp', oauth: false } };
+
+  async function counted() {
+    const looked: string[] = [];
+    const ferrets = new FakeFerrets();
+    ferrets.add({ id: ferretId('f1'), folder: '/work/app' });
+    const h = await testHost({
+      plugins: [mcp],
+      fakes: { ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
+      fetch: url => {
+        looked.push(url.href);
+        return new Response('', { status: 401 });
+      },
+    });
+    return { h, looked };
+  }
+
+  test('the preview is a person’s fleet.configure, exactly like the add', () => {
+    const preview = route('POST /v1/mcp/servers/preview');
+    const add = route('POST /v1/mcp/servers');
+    expect(demand('POST /v1/mcp/servers/preview')).toBe('fleet.configure');
+    expect(preview?.caller).toBe('person');
+    expect(preview?.minimum).toBe(add?.minimum);
+    expect(preview?.capability).toEqual(add?.capability);
+  });
+
+  test('a limited (fleet.use only) device and a ferret credential are refused, and nothing is ever looked at', async () => {
+    const { h, looked } = await counted();
+
+    const limited = await h.request('POST', '/v1/mcp/servers/preview', { body: MACHINE, as: as('fleet.use') });
+    const byFerret = await h.request('POST', '/v1/mcp/servers/preview', {
+      body: MACHINE,
+      as: { kind: 'ferret', id: 'f1' },
+    });
+
+    expect(limited.status).toBe(403);
+    expect(byFerret.status).toBe(403);
+    expect(looked).toEqual([]);
+  });
+
+  test('a person holding fleet.configure is admitted and the address is looked at once', async () => {
+    const { h, looked } = await counted();
+
+    const person = await h.request('POST', '/v1/mcp/servers/preview', { body: MACHINE, as: as('fleet.configure') });
+
+    expect(person.status).toBe(200);
+    expect(looked).toHaveLength(1);
+  });
+});

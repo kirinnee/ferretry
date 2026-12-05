@@ -1,6 +1,7 @@
 import type { ConfigCollectionDef, FerretId } from '@ferretry/kernel/contract';
 import { byRecordedHarnessKey, isRecordedHarnessKey, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
+import { milliseconds } from '@ferretry/std';
 import type { CatalogMcpProvider, McpComponentRecord } from '@ferretry/plugin-catalogs/contract';
 import { mintedValueOf, type SecretName, type SecretSummary } from '@ferretry/core-vault/contract';
 import type { RuntimeId } from '@ferretry/plugin-runtimes/contract';
@@ -47,6 +48,7 @@ import { hostImportPut, kernelConfigWrite } from './features/host-import/index.t
 import { mcpComponentSource } from './lib/profile-component-source.ts';
 import { McpOAuthService } from './lib/oauth/service.ts';
 import { runtimesLoginTarget } from './lib/session/login-target.ts';
+import { HttpChallengeProbe } from './lib/probe-challenge.ts';
 import { SessionMcpService } from './lib/session/service.ts';
 import { inventoryRoutes, oauthRoutes, sessionRoutes } from './routes.ts';
 
@@ -360,6 +362,11 @@ export default implementDaemon(manifest, {
         if (summary === undefined) throw new McpDocumentUnreadable(`no ferret ${ferret}`);
         return { root: kernel.roots.root('work', { ferret: summary.id }), base: summary.folder };
       }),
+      probe: new HttpChallengeProbe({
+        http: new FetchMcpOAuthHttp(kernel.fetch),
+        permit: url => reach.permit(url),
+        after: (delayMs, fn) => kernel.clock.after(milliseconds(delayMs), fn),
+      }),
       // The login add: the item in this plugin's own file, the layer through Runtimes (R-0351, R-0352).
       login: runtimesLoginTarget({
         runtimes: () => runtimes.current(),
@@ -498,6 +505,12 @@ export default implementDaemon(manifest, {
           addProject: async (id, request) => {
             const added = await session.addProject(id, request);
             kernel.events.publish(McpServerAdded, { name: request.name, scope: 'project' });
+            return added;
+          },
+          previewMachine: request => session.previewMachine(request),
+          addMachine: async request => {
+            const added = await session.addMachine(request);
+            kernel.events.publish(McpServerAdded, { name: request.name, scope: 'machine' });
             return added;
           },
           addLogin: async (id, request, governance) => {

@@ -55,7 +55,7 @@ export const McpSignInChanged = defineEvent(
 /** A server was added for a ferret (project file or login). The server's NAME only, never its command or environment (G179). */
 export const McpServerAdded = defineEvent(
   'mcp.server-added',
-  z.strictObject({ name: z.string().min(1), scope: z.enum(['project', 'login']) }),
+  z.strictObject({ name: z.string().min(1), scope: z.enum(['project', 'login', 'machine']) }),
 );
 
 // ─── state (§9.2) ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -121,4 +121,6 @@ export const MCP_AUDIT = {
   addLogin: 'fleet.configured:mcp-add-login',
   /** One project server approved in the project's `.claude/settings.local.json`: the server's name and the project, never its command. */
   approveProject: 'fleet.configured:mcp-approve-project',
+  /** `scope: 'machine'`: an item on for every ferret. The server's NAME only. */
+  addMachine: 'fleet.configured:mcp-add-machine',
 } as const;

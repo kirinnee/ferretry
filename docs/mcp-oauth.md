@@ -321,6 +321,10 @@ name in **Settings → Secrets**, it is redacted from transcripts, and no route 
 What is not secret — the issuer, the endpoints, the client id, the scope, the expiry — is kept in
 `state/mcp/oauth.json`, which never holds a value from either store.
 
+A server that signs in and holds **no** token yet is not written to a harness at all (a plain address would make Claude or
+Codex meet a `401` and start its own login, whose redirect a phone cannot finish); it appears after the sign-in, at the next
+start. A server added for every ferret is described in [mcp-scopes.md](mcp-scopes.md#add-for-every-ferret-machine).
+
 ## How an agent uses the token
 
 The materialiser writes, for an `auth: oauth` server named `linear`:
