@@ -303,6 +303,16 @@ describe('a card at a gate has one obligation through Asks, never an ask of its 
     should(w.obligations.openEntries()).have.length(100);
   });
 
+  it('should read no agenda at all while no card sits at a gate', async () => {
+    const tasks = Array.from({ length: 100 }, (_, i) => external({ id: `F${i + 1}` }));
+    const w = fixture(tasks);
+
+    const raised = await w.gates.sweep();
+
+    should(raised).equal(0);
+    should(w.obligations.scans.all).equal(0);
+  });
+
   it('should look at no card on its own while sweeping 100 cards that hold an open ask', async () => {
     const tasks = Array.from({ length: 100 }, (_, i) => external({ id: `F${i + 1}` }));
     const w = fixture(tasks);
