@@ -99,7 +99,9 @@ function renderInstallOutcome(outcome: ToolInstallOutcome, tools: readonly Setup
 /**
  * Install harness tools, named by the words typed (read against the daemon's scan): show the exact command first, ask,
  * then run it through the daemon, which refuses a command that changed since it was shown. Returns whether every
- * requested tool ended installed. A failure is a non-zero exit with the command to run by hand; nothing here runs `sudo`.
+ * requested tool ended installed or needed nothing. A tool the person NAMED that cannot be installed from here, and any
+ * install that fails, is a non-zero exit with the command to run by hand; a tool only `all` reached that has no install
+ * step is skipped with the daemon's reason and does not fail the command. Nothing here runs `sudo`.
  */
 export async function installTools(
   deps: MachineDeps,
@@ -108,24 +110,32 @@ export async function installTools(
 ): Promise<boolean> {
   await requireMayApply(deps);
   const scan = await deps.gateway.scan();
-  const wanted = resolveTools(words, scan.tools);
-  const missing = wanted.filter((tool): tool is Extract<SetupTool, { installed: false }> => !tool.installed);
+  const picked = resolveTools(words, scan.tools, note => deps.out.warn(note));
+  const wanted = picked.map(pick => pick.tool);
+  const missing = picked.filter(
+    (pick): pick is { tool: Extract<SetupTool, { installed: false }>; named: boolean } => !pick.tool.installed,
+  );
   for (const tool of wanted) if (tool.installed) deps.out.report(`${tool.label} is already installed.`);
   if (missing.length === 0) {
     if (wanted.length === 0) deps.out.report('Everything that installs here is already installed.');
     return true;
   }
-  const runnable = missing.filter(tool => tool.install.kind === 'runnable');
-  for (const tool of missing) {
-    if (tool.install.kind === 'runnable')
+  const runnable = missing.flatMap(({ tool }) => (tool.install.kind === 'runnable' ? [tool] : []));
+  let refused = false;
+  for (const { tool, named } of missing) {
+    if (tool.install.kind === 'runnable') {
       deps.out.report(`${tool.label} will be installed with: ${tool.install.command}`);
-    else
-      deps.out.warn(
-        `${tool.label} cannot be installed from here: ${tool.install.reason}${tool.install.manualCommand === undefined ? '' : `\n  Run it yourself: ${tool.install.manualCommand}`}`,
-      );
+      continue;
+    }
+    const remedy = tool.install.manualCommand === undefined ? '' : `\n  Run it yourself: ${tool.install.manualCommand}`;
+    if (named) {
+      refused = true;
+      deps.out.warn(`${tool.label} cannot be installed from here: ${tool.install.reason}${remedy}`);
+    } else deps.out.warn(`${tool.label} was skipped, it has no install step here: ${tool.install.reason}${remedy}`);
   }
-  if (runnable.length < missing.length) deps.out.setExitCode(1);
-  if (runnable.length === 0 || options.dryRun) return false;
+  if (refused) deps.out.setExitCode(1);
+  if (runnable.length === 0) return !refused;
+  if (options.dryRun) return false;
   if (!(await confirmStep(deps, 'Install now?', options.yes))) return false;
   deps.out.report('Installing… this can take several minutes (up to 30 for the slowest tool); keep this open.');
   const shown = runnable.flatMap(tool =>
@@ -135,7 +145,7 @@ export async function installTools(
     runnable.map(tool => tool.harness),
     shown,
   );
-  let ok = runnable.length === missing.length;
+  let ok = !refused;
   for (const outcome of result.outcomes) {
     const text = renderInstallOutcome(outcome, scan.tools);
     if (outcome.outcome === 'failed') {

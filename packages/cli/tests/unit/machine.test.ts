@@ -466,6 +466,75 @@ describe('fy machine install (V-0315)', () => {
     should(out.exitCode).equal(1);
     should(calls.installs).deepEqual([]);
   });
+
+  it('refuses an ambiguous word before anything is sent, and installs nothing', async () => {
+    const { gateway, calls } = fakeGateway({
+      scan: {
+        tools: ['foo-a', 'foo-b'].map(harness => ({
+          harness,
+          label: 'Foo',
+          installed: false,
+          install: { kind: 'runnable', command: `npm i -g ${harness}` },
+        })) as never,
+      },
+    });
+    const { deps, text } = depsOf(gateway);
+    await expect(installTools(deps, ['foo'], { yes: true })).rejects.toThrow('"foo" names more than one tool');
+    should(calls.installs).deepEqual([]);
+    should(text()).not.containEql('will be installed');
+  });
+
+  describe('all, with a tool that has no install step', () => {
+    const reason = 'Ferretry has no install step for Antigravity: install its CLI so `agy` is on PATH.';
+    const noStep = () => missing('antigravity', { kind: 'no-package-manager', reason });
+    const runnableCodex = () => missing('codex', { kind: 'runnable', command: 'npm i -g codex' });
+
+    it('skips it with the daemon’s reason, installs the rest and exits 0', async () => {
+      const { gateway, calls } = fakeGateway({
+        scan: { tools: [noStep(), runnableCodex()] },
+        installOutcomes: [{ harness: 'codex', outcome: 'installed' }],
+      });
+      const { deps, text, out } = depsOf(gateway);
+      should(await installTools(deps, ['all'], { yes: true })).equal(true);
+      should(calls.installs).deepEqual([['codex']]);
+      should(text()).containEql(`was skipped, it has no install step here: ${reason}`);
+      should(text()).not.containEql('cannot be installed from here');
+      should(out.exitCode ?? 0).equal(0);
+    });
+
+    it('exits 0 when nothing runnable was needed, and sends nothing', async () => {
+      const { gateway, calls } = fakeGateway({ scan: { tools: [noStep()] } });
+      const { deps, text, out } = depsOf(gateway);
+      should(await installTools(deps, ['all'], { yes: true })).equal(true);
+      should(calls.installs).deepEqual([]);
+      should(text()).containEql(reason);
+      should(out.exitCode ?? 0).equal(0);
+    });
+
+    it('still exits 1 when a runnable install fails', async () => {
+      const { gateway } = fakeGateway({
+        scan: { tools: [noStep(), runnableCodex()] },
+        installOutcomes: [
+          { harness: 'codex', outcome: 'failed', cause: 'needs-admin', reason: 'needs sudo', manualCommand: 'sudo x' },
+        ],
+      });
+      const { deps, out } = depsOf(gateway);
+      should(await installTools(deps, ['all'], { yes: true })).equal(false);
+      should(out.exitCode).equal(1);
+    });
+
+    it('still exits 1 when the tool is named as well as reached by all', async () => {
+      const { gateway, calls } = fakeGateway({
+        scan: { tools: [noStep(), runnableCodex()] },
+        installOutcomes: [{ harness: 'codex', outcome: 'installed' }],
+      });
+      const { deps, text, out } = depsOf(gateway);
+      should(await installTools(deps, ['all', 'antigravity'], { yes: true })).equal(false);
+      should(calls.installs).deepEqual([['codex']]);
+      should(text()).containEql(`cannot be installed from here: ${reason}`);
+      should(out.exitCode).equal(1);
+    });
+  });
 });
 
 describe('fy machine clone (V-0313)', () => {
@@ -1170,7 +1239,7 @@ describe('the machine gateway speaks the Runtimes routes', () => {
       tool('opencode', 'OpenCode'),
       tool('dsh', 'dsh', { optIn: true }),
     ];
-    const keys = (words: string[]) => resolveTools(words, tools).map(t => t.harness);
+    const keys = (words: string[]) => resolveTools(words, tools).map(pick => pick.tool.harness);
     should(keys([' Claude '])).deepEqual(['claude-code']);
     should(keys(['claude-code'])).deepEqual(['claude-code']);
     should(keys(['OPENCODE', 'opencode'])).deepEqual(['opencode']);
@@ -1178,5 +1247,48 @@ describe('the machine gateway speaks the Runtimes routes', () => {
     should(() => resolveTools(['both'], tools)).throw(
       '"both" is not a tool this machine knows: use claude, codex, opencode, dsh, all.',
     );
+  });
+
+  describe('a word two tools answer to', () => {
+    const tool = (harness: string, label: string) =>
+      ({ harness, label, installed: false, install: { kind: 'runnable', command: `npm i -g ${harness}` } }) as never;
+    const both = (a: never, b: never) => [
+      [a, b],
+      [b, a],
+    ];
+    const keysOf = (tools: never[], word: string, notes: string[] = []) =>
+      resolveTools([word], tools, note => notes.push(note)).map(pick => pick.tool.harness);
+
+    it('refuses a shared label before anything is sent, naming each candidate by key, in both scan orders', () => {
+      for (const tools of both(tool('foo-a', 'Foo'), tool('foo-b', 'foo'))) {
+        should(() => resolveTools(['FOO'], tools)).throw(
+          /"FOO" names more than one tool: (foo-a \(Foo\), foo-b \(foo\)|foo-b \(foo\), foo-a \(Foo\))\. Nothing was installed\./,
+        );
+        should(keysOf(tools, 'foo-a')).deepEqual(['foo-a']);
+        should(keysOf(tools, 'foo-b')).deepEqual(['foo-b']);
+      }
+    });
+
+    it('a key that is also another tool’s command word selects the tool with that key, in both scan orders, and says so', () => {
+      const claudeCode = tool('claude-code', 'Claude Code');
+      const registered = tool('claude', 'Registered Claude');
+      for (const tools of both(claudeCode, registered)) {
+        const notes: string[] = [];
+        should(keysOf(tools, 'claude', notes)).deepEqual(['claude']);
+        should(notes).deepEqual([
+          '"claude" is the key of claude (Registered Claude), not Claude Code: type claude-code for Claude Code.',
+        ]);
+        should(keysOf(tools, 'claude-code')).deepEqual(['claude-code']);
+      }
+    });
+
+    it('a label equal to another tool’s key never wins over that key, in both scan orders', () => {
+      const labelled = tool('alpha', 'beta');
+      const keyed = tool('beta', 'Beta Tool');
+      for (const tools of both(labelled, keyed)) {
+        should(keysOf(tools, 'beta')).deepEqual(['beta']);
+        should(keysOf(tools, 'alpha')).deepEqual(['alpha']);
+      }
+    });
   });
 });

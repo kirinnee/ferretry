@@ -30,32 +30,63 @@ const toolWord = (tool: { readonly harness: string }): string =>
 /** The word that names every missing tool except an opt-in one. */
 const ALL_TOOLS = 'all';
 
+/** The short ways a person may name a tool besides its key: its label and the CLI's own command word. */
+const aliasesOf = (tool: SetupTool): readonly string[] => [tool.label.toLowerCase(), toolWord(tool)];
+
+/** A tool as the list names it in a refusal: its key (the word that always selects it) and its label. */
+const candidateOf = (tool: SetupTool): string => `${tool.harness} (${tool.label})`;
+
+/** One tool a person asked for, and whether they named it (`all` alone asks for it without naming it). */
+export interface PickedTool {
+  readonly tool: SetupTool;
+  /** True when a word named this tool; false when only `all` reached it, so an install it cannot do is skipped, not failed. */
+  readonly named: boolean;
+}
+
 /**
- * The tools a person named, read against the daemon's own list (the scan): a tool is named by its key, its label or its
- * command word (`claude` for `claude-code`), whatever the case, and `all` is every missing tool that is not opt-in.
- * A word that names none is refused in words listing the ones that do, never read as a default.
+ * The tools a person named, read against the daemon's own list (the scan), and `all` is every missing tool that is not
+ * opt-in. A word is read in two steps, so the result never depends on the order the scan listed the tools in: first a
+ * tool's own key (`claude-code`, always unique, always selects that tool whatever else is called by the same word), then
+ * its label or command word (`claude`). An alias that two or more tools answer to is refused BEFORE anything is sent,
+ * naming each candidate by its key. A key that is also another tool's alias selects the tool with that key; `onShadow`
+ * says so, naming the other tool and the key that selects it. A word that names none is refused in words listing the
+ * ones that do, never read as a default.
  */
-export function resolveTools(words: readonly string[], tools: readonly SetupTool[]): readonly SetupTool[] {
-  const picked = new Set<SetupTool>();
+export function resolveTools(
+  words: readonly string[],
+  tools: readonly SetupTool[],
+  onShadow: (note: string) => void = () => undefined,
+): readonly PickedTool[] {
+  const picked = new Map<SetupTool, boolean>();
+  const pick = (tool: SetupTool, named: boolean): void => void picked.set(tool, (picked.get(tool) ?? false) || named);
   for (const typed of words) {
     const word = typed.trim().toLowerCase();
     if (word === ALL_TOOLS) {
-      for (const tool of tools) if (!tool.installed && tool.optIn !== true) picked.add(tool);
+      for (const tool of tools) if (!tool.installed && tool.optIn !== true) pick(tool, false);
       continue;
     }
-    const tool = tools.find(
-      candidate =>
-        candidate.harness.toLowerCase() === word ||
-        candidate.label.toLowerCase() === word ||
-        toolWord(candidate) === word,
-    );
+    const byKey = tools.filter(candidate => candidate.harness.toLowerCase() === word);
+    const byAlias = tools.filter(candidate => aliasesOf(candidate).includes(word));
+    const hits = byKey.length > 0 ? byKey : byAlias;
+    if (hits.length > 1)
+      throw new MachineCommandError(
+        `"${typed}" names more than one tool: ${hits.map(candidateOf).join(', ')}. Nothing was installed. ` +
+          `Type the key of the one you mean (${hits.map(tool => tool.harness).join(' or ')}).`,
+      );
+    const [tool] = hits;
     if (tool === undefined)
       throw new MachineCommandError(
         `"${typed}" is not a tool this machine knows: use ${[...tools.map(toolWord), ALL_TOOLS].join(', ')}.`,
       );
-    picked.add(tool);
+    if (byKey.length > 0)
+      for (const other of byAlias)
+        if (other !== tool)
+          onShadow(
+            `"${typed}" is the key of ${candidateOf(tool)}, not ${other.label}: type ${other.harness} for ${other.label}.`,
+          );
+    pick(tool, true);
   }
-  return [...picked];
+  return [...picked].map(([tool, named]) => ({ tool, named }));
 }
 
 /** A local file a person named, refused in words when it cannot be read. */
