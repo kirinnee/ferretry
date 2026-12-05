@@ -114,6 +114,44 @@ export const METRICS: readonly (readonly [key: string, label: string])[] = [
   ['falseDrops4408', '4c False 4408 drops in a quiet run (no blackout)'],
   ['quietDrops', '4d … every drop that run logged'],
   ['voicePath', '5 Voice mode pressed: what the phone did'],
+  [
+    'tailBytes',
+    '0 Chat tail read by the phone at the start of each chat run (200 events of about 450 B each), as the daemon serves it',
+  ],
+  ['chatOpen', '0 Chat page open and the composer usable (a letter lights Send up): the setup of every send run'],
+  ['chatOpenRead', '0 Chat page open and the tail drawn: the setup of every reply and resume run'],
+  ['sendShown', '6a Tap → the sent words are on screen as a message'],
+  ['sendGone', '6b Time the sent words were NOT on screen after first showing, tap → ledger tick (0 = never gone)'],
+  ['sendSettle', "6b (ledger) Tap → the daemon's record of the send shows"],
+  ['sendLabels', '6c Receipt words seen, in order'],
+  ['sendDaemon', '6c (daemon) Times the daemon held the message'],
+  ['sendBoxEmpty', '6d Tap → the box is empty'],
+  ['blackoutShown', '6a (blackout 30 s before the tap) Tap → the sent words are on screen as a message'],
+  ['blackoutFirstLabel', '6c (blackout) Tap → the first receipt words'],
+  [
+    'blackoutLabels',
+    '6c (blackout) Receipt words seen, in order, until the signal is back and the daemon has the message',
+  ],
+  ['blackoutSettle', "6b (blackout) Signal back → the daemon's record of the send shows"],
+  ['blackoutDaemon', '6c (blackout, daemon) Times the daemon held the message'],
+  ['blackoutScreen', '6c (blackout) What the screen showed one second after the tap'],
+  ['reply200', '7a Ferret writes a 200 B line → shown on the phone'],
+  ['reply4k', '7a Ferret writes a 4 KB line → shown on the phone'],
+  ['reply40k', '7a Ferret writes a 40 KB line → shown on the phone'],
+  ['reply200Down', '7b Bytes for a 200 B line, daemon → phone (delivered, from the write until it is shown)'],
+  ['reply200Up', '7b Bytes for a 200 B line, phone → daemon'],
+  ['reply4kDown', '7b Bytes for a 4 KB line, daemon → phone'],
+  ['reply4kUp', '7b Bytes for a 4 KB line, phone → daemon'],
+  ['reply40kDown', '7b Bytes for a 40 KB line, daemon → phone'],
+  ['reply40kUp', '7b Bytes for a 40 KB line, phone → daemon'],
+  ['turnFirst', '7a A 20-record turn (1 KB each, one a second): first record written → shown'],
+  ['turnLast', '7a A 20-record turn: last record written → shown'],
+  ['turnDown', '7b A 20-record turn: bytes daemon → phone, first write until the last record is shown'],
+  ['turnUp', '7b A 20-record turn: bytes phone → daemon'],
+  ['resumeShown', '7c A 30 s blackout mid-turn with 10 records written meanwhile: signal back → all 10 shown'],
+  ['resumeBytes', '7c … bytes daemon → phone from the signal back until all 10 are shown'],
+  ['resumeMissed', '7c … bytes of the 10 records written in the blackout'],
+  ['resumeRatio', '7c … bytes sent against bytes missed'],
 ];
 
 /** One profile's table: BEFORE, and AFTER when a second results file is given. */
@@ -139,3 +177,8 @@ export const renderTables = (
   Object.keys(before)
     .map(name => `### ${PROFILE_TITLES[name] ?? name}\n\n${renderProfile(before[name], after?.[name])}\n`)
     .join('\n');
+
+/** The chat rows (6a–7c) alone, in table order: what the F8056/F8057 rig added. */
+export const CHAT_METRICS: readonly (readonly [key: string, label: string])[] = METRICS.slice(
+  METRICS.findIndex(([key]) => key === 'tailBytes'),
+);
