@@ -85,8 +85,10 @@ function renderListing(listing: LinkListing): string {
     return `${row.id}  ${row.harness}  ${row.lastActivityAt.slice(0, 16).replace('T', ' ')}  ${String(row.turns)}${floor} turns  ${clip(flat(row.name ?? row.preview), 80)}${kept}${also}`;
   });
   const more =
-    listing.matched > listing.conversations.length
-      ? [`Showing ${String(listing.conversations.length)} of ${String(listing.matched)}.`]
+    listing.matched !== undefined && listing.matched > listing.conversations.length
+      ? [
+          `Showing ${String(listing.conversations.length)} of ${String(listing.matched)}; narrow it, or raise --limit (at most 200).`,
+        ]
       : [];
   const where = Object.entries(listing.skippedBy ?? {}).map(([harness, count]) => `${String(count)} ${harness}`);
   const skipped =

@@ -1,5 +1,16 @@
-import { ApiError, decodeParameter, jsonResponse, queryValue, type RouteHandler } from '@ferretry/kernel/contract';
+import { createHash } from 'node:crypto';
 import {
+  ApiError,
+  type ApiResponse,
+  conditionalTag,
+  decodeParameter,
+  jsonResponse,
+  queryValue,
+  type RouteHandler,
+} from '@ferretry/kernel/contract';
+import {
+  ForeignHistoryListSchema,
+  HistoryQuerySchema,
   type KeepRequest,
   KeepRequestSchema,
   KeepResultSchema,
@@ -9,11 +20,48 @@ import {
   LinkQuerySchema,
 } from '../../contract/index.ts';
 import { parseBody } from '../reader/lib/http.ts';
+import { BadCursor } from './lib/conversation-index.ts';
 import type { LinkService } from './lib/service.ts';
 
 type Call = Parameters<RouteHandler>[0];
 
-const QUERY_KEYS = ['source', 'harness', 'q', 'since', 'limit'] as const;
+const QUERY_KEYS = ['source', 'harness', 'q', 'since', 'limit', 'cursor'] as const;
+const HISTORY_KEYS = ['harness', 'q', 'limit', 'cursor'] as const;
+
+/** The query string's named keys, left out when empty. */
+const rawQuery = (call: Call, keys: readonly string[]): Record<string, string> => {
+  const raw: Record<string, string> = {};
+  for (const key of keys) {
+    const value = queryValue(call.request, key);
+    if (value !== undefined && value !== '') raw[key] = value;
+  }
+  return raw;
+};
+
+/** A list is a statement about now but is the same bytes until something changes: a strong tag over the body served, so a poll that finds nothing new is a `304`. */
+function conditional(response: ApiResponse, call: Call): ApiResponse {
+  const { etag, held } = conditionalTag(
+    call.request,
+    `"${createHash('sha256').update(response.body).digest('base64url')}"`,
+  );
+  const headers = new Map(response.headers);
+  headers.set('etag', etag);
+  if (held) {
+    headers.delete('content-type');
+    return { status: 304, headers, body: '' };
+  }
+  return { ...response, headers };
+}
+
+/** A page the index will not give for the cursor named is the caller's mistake: a 400, not a 500. */
+const paged = async <T>(read: () => Promise<T>): Promise<T> => {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof BadCursor) throw new ApiError(400, error.message, 'invalid_cursor');
+    throw error;
+  }
+};
 
 /**
  * The links: `fleet.configure` on all (the manifest says so), because a listing reads the owner's own local CLI data (folders
@@ -29,19 +77,14 @@ export function linkRoutes(links: Pick<LinkService, 'list' | 'preview' | 'keep' 
   };
   return {
     'GET /v1/links/conversations': (async call => {
-      const raw: Record<string, string> = {};
-      for (const key of QUERY_KEYS) {
-        const value = queryValue(call.request, key);
-        if (value !== undefined && value !== '') raw[key] = value;
-      }
-      const query = LinkQuerySchema.safeParse(raw);
+      const query = LinkQuerySchema.safeParse(rawQuery(call, QUERY_KEYS));
       if (!query.success)
         throw new ApiError(
           400,
-          'the conversation search must use source=ferretry|computer|synced, a harness, a q of at most 200 characters, an ISO since and a positive limit',
+          'the conversation search must use source=ferretry|computer|synced, a harness, a q of at most 200 characters, an ISO since and a positive limit of at most 200 and a cursor from the page before',
           'invalid_query',
         );
-      return jsonResponse(LinkListingSchema.parse(await links.list(query.data)));
+      return conditional(jsonResponse(LinkListingSchema.parse(await paged(() => links.list(query.data)))), call);
     }) satisfies RouteHandler,
 
     'GET /v1/links/conversations/:harness/:conversationId/preview': (async call => {
@@ -61,8 +104,17 @@ export function linkRoutes(links: Pick<LinkService, 'list' | 'preview' | 'keep' 
 
     /** Read-only foreign history: a separate namespace, so no screen offers resume or send against it. */
     'GET /v1/links/history': (async call => {
-      const harness = queryValue(call.request, 'harness');
-      return jsonResponse(await links.history(harness === undefined || harness === '' ? undefined : harness));
+      const query = HistoryQuerySchema.safeParse(rawQuery(call, HISTORY_KEYS));
+      if (!query.success)
+        throw new ApiError(
+          400,
+          'the history search must use a harness, a q of at most 200 characters, a positive limit of at most 200 and a cursor from the page before',
+          'invalid_query',
+        );
+      return conditional(
+        jsonResponse(ForeignHistoryListSchema.parse(await paged(() => links.history(query.data)))),
+        call,
+      );
     }) satisfies RouteHandler,
 
     'GET /v1/links/history/:entryId': (async call => {

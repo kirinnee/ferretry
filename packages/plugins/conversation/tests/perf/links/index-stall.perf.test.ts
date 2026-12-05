@@ -89,7 +89,8 @@ const GATES: {
 } = {
   idleFolderListingsMax: 0,
   idleMainBusyPctMax: 3,
-  listingStallP99MsMax: undefined,
+  // W1-4 (rebuild/w1-4): 5.8 ms measured after, 6.6 ms before, at 66,000 files.
+  listingStallP99MsMax: 50,
   coldFerretsP99MsMax: undefined,
 };
 
