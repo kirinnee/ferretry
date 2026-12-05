@@ -432,6 +432,21 @@ describe('answers read back through the Asks port', () => {
     expect(since.map(each => each.ask)).toEqual(all.filter(each => each.at > (all[0]?.at ?? '')).map(each => each.ask));
   });
 
+  it('should read the answers of one ferret alone when the filter names it', async () => {
+    // Arrange
+    const half = await world();
+    const mine = await half.asks.raise(draft('e1', 'f1'));
+    const theirs = await half.asks.raise(draft('e2', 'f2'));
+    await answer(half, mine, { kind: 'multiple-choice', choice: 'Yes' });
+    await answer(half, theirs, { kind: 'multiple-choice', choice: 'No' });
+
+    // Act
+    const own = await half.asks.answers({ source: 'ferret' as SourceKey, ferret: 'f1' as FerretId });
+
+    // Assert
+    expect(own.map(each => [each.ferret, each.entry])).toEqual([['f1', 'e1']]);
+  });
+
   it('should name an answer the same way each time it is read', async () => {
     // Arrange
     const half = await world();

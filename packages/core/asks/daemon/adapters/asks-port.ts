@@ -499,7 +499,7 @@ export function asksPort(
       (
         await everyBoard(
           (ferret, board) => [...board.items, ...board.resolved].flatMap(item => answersOn(ferret, item)),
-          undefined,
+          filter.ferret,
           PORT_ACTOR,
         )
       ).filter(

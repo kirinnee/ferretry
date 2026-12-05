@@ -359,7 +359,7 @@ export interface AsksApi {
    */
   standing(notice: Omit<AskDraft, 'kind' | 'options'> & { readonly kind?: 'task' }): Promise<AskRef>;
   answers(
-    filter: { readonly source: SourceKey; readonly entry?: EntryId },
+    filter: { readonly source: SourceKey; readonly entry?: EntryId; readonly ferret?: FerretId },
     since?: string,
   ): Promise<readonly AskAnswer[]>;
   /** Reserve a durable owner-order barrier. Legacy ports may omit it; then undated decisions must stay held. */
