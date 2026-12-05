@@ -769,6 +769,7 @@ describe(`Board, the GitHub watch and the agenda on a ${String(TASKS)}-task synt
         for (const [id, everyS] of [
           ['recover', undefined],
           ['board-gates', undefined],
+          ['board-gates', undefined],
           ['board-unfiled-refile', undefined],
           ['board-sweep', 60],
           ['board-sweep', 60],
@@ -791,7 +792,14 @@ describe(`Board, the GitHub watch and the agenda on a ${String(TASKS)}-task synt
     );
     for (const tick of w.watchTicks) ticks.push({ id: 'board-github-watch', everyS: 30, tick });
     const per = (id: string) => ticks.filter(each => each.id === id).map(each => each.tick);
-    const lines = [...new Set(ticks.map(each => each.id))].map(id => tickLine(id, per(id)));
+    const lines = [...new Set(ticks.map(each => each.id))].flatMap(id =>
+      id === 'board-gates' && per(id).length > 1
+        ? [
+            tickLine('board-gates (first tick)', per(id).slice(0, 1)),
+            tickLine('board-gates (steady ticks)', per(id).slice(1)),
+          ]
+        : [tickLine(id, per(id))],
+    );
     const steady = (id: string, everyS: number) => {
       const runs = per(id).slice(id === 'board-sweep' ? 1 : 0);
       const main = runs.length === 0 ? 0 : runs.reduce((sum, tick) => sum + (tick.mainMs ?? 0), 0) / runs.length;
