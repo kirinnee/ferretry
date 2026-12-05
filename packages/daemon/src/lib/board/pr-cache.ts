@@ -31,8 +31,11 @@ import { type CardContext, reconcileFacts, requireStanding, triggerMove, withEve
 import type { PrAlertReason } from './notice-route.ts';
 
 /**
- * How often an unchanged PR's `polledAt` is rewritten. A poll that learns nothing new does not write the
- * card every minute; the label is refreshed at this pace so it never claims an older look than it is.
+ * How often an unchanged OPEN PR's `polledAt` is rewritten. A poll that learns nothing new does not write the
+ * card every minute; the label is refreshed at this pace so it never claims an older look than it is. A merged or
+ * closed PR's label is not refreshed at all: nothing but a fact can change for it (a reopen, a release), and that
+ * writes anyway — while refreshing it rewrote every shipped card every ten minutes, and each write makes the board
+ * re-check every card file for outside edits.
  */
 export const PR_POLL_LABEL_REFRESH_MS = 10 * 60_000;
 
@@ -146,7 +149,8 @@ const nextLink = (pr: PrLink, update: PrUpdate, now: string): LinkChange => {
         };
   const stale = pr.polledAt === null || Date.parse(now) - Date.parse(pr.polledAt) >= PR_POLL_LABEL_REFRESH_MS;
   const changed = factsDiffer(pr, facts);
-  const link = changed || (observed !== undefined && stale) ? { ...facts, polledAt: now } : pr;
+  const relabel = observed !== undefined && stale && facts.state === 'open';
+  const link = changed || relabel ? { ...facts, polledAt: now } : pr;
   const name = `PR #${pr.number}`;
   const triggers: PendingTrigger[] = [];
   const wasOpen = pr.state === 'open';

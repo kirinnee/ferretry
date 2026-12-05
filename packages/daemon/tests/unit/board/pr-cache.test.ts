@@ -425,6 +425,44 @@ describe('applyPrUpdate', () => {
     should(apply(stale, {}).task).be.null();
   });
 
+  it('should not rewrite a merged or closed PR whose only news is an old label', () => {
+    // Arrange: shipped and abandoned PRs are polled for ever, and a write makes the board re-check every card file.
+    const old = new Date(Date.parse(NOW) - PR_POLL_LABEL_REFRESH_MS).toISOString();
+    const merged = withPr(
+      { state: 'merged', checks: 'passing', mergedAt: MERGED_AT, mergeSha: SHA, releasedIn: RELEASE, polledAt: old },
+      { laneId: 'released' },
+    );
+    const closed = withPr({ state: 'closed', checks: 'failing', polledAt: old }, { laneId: 'review' });
+
+    // Act
+    const mergedPoll = apply(merged, {
+      observed: [observed({ state: 'merged', checks: 'passing', mergedAt: MERGED_AT, mergeSha: SHA })],
+    });
+    const closedPoll = apply(closed, { observed: [observed({ state: 'closed', checks: 'failing' })] });
+
+    // Assert
+    should(mergedPoll.task).be.null();
+    should(closedPoll.task).be.null();
+  });
+
+  it('should still write a merged PR when its release is learned', () => {
+    // Arrange
+    const old = new Date(Date.parse(NOW) - PR_POLL_LABEL_REFRESH_MS).toISOString();
+    const merged = withPr(
+      { state: 'merged', checks: 'passing', mergedAt: MERGED_AT, mergeSha: SHA, polledAt: old },
+      { laneId: 'merged' },
+    );
+
+    // Act
+    const { task } = apply(merged, {
+      observed: [observed({ state: 'merged', checks: 'passing', mergedAt: MERGED_AT, mergeSha: SHA })],
+      releases: [{ url: URL, releasedIn: RELEASE }],
+    });
+
+    // Assert
+    should(task?.links.prs[0]).match({ releasedIn: RELEASE, polledAt: NOW });
+  });
+
   it('should link a PR a rule found, say why, and skip one already linked in any spelling', () => {
     const bare = card({ laneId: 'implement', workflow: 'quick' });
     const { task } = apply(bare, {
