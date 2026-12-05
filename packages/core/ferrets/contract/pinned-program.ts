@@ -63,10 +63,15 @@ export async function installedPinnedProgram(
  * starts, nothing runs from the package, and the one member is published in a single step. A machine with no pinned release
  * is a plain sentence, never a guess. The plugin declares `tar` and `uname` in `permissions.spawn`, its registry host in
  * `permissions.network` and `downloads` in `permissions.roots`.
+ *
+ * `accept` is the plugin's own check (the exact version the program prints, say) and is REQUIRED: it is asked about a CANDIDATE
+ * copy of the verified program, and only a yes publishes it where {@link installedPinnedProgram} and discovery find it. A no
+ * leaves any earlier install exactly as it was and answers with `refusal`.
  */
 export async function installPinnedProgram(
   kernel: Pick<KernelPorts, 'fetch' | 'roots' | 'spawn'>,
   pinned: PinnedProgram,
+  gate: { readonly accept: (candidate: string) => Promise<boolean>; readonly refusal: string },
 ): Promise<PinnedProgramOutcome> {
   const machine = await kernel.spawn
     .run('uname', ['-sm'], { sealed: true, timeout: seconds(5) })
@@ -80,11 +85,17 @@ export async function installPinnedProgram(
   const destination = destinationOf(kernel, pinned);
   if (destination === undefined)
     return { installed: false, sentence: `The ${pinned.label} install folder could not be placed.` };
+  const candidatePath = kernel.roots
+    .root('downloads')
+    .resolve(`${pinned.key}/${pinned.version}/candidate/${pinned.member}`);
+  if (!candidatePath.ok)
+    return { installed: false, sentence: `The ${pinned.label} install folder could not be placed.` };
   const done = await installPinnedArchive(kernel, {
     label: pinned.label,
     pin: release,
     member: pinned.member,
     destination,
+    candidate: { path: candidatePath.value, ...gate },
   });
   if (!done.installed) return done;
   const binary = await installedPinnedProgram(kernel, pinned);

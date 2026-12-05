@@ -53,7 +53,9 @@ async function pin(
   name: string,
   version: string,
 ): Promise<{ readonly url: string; readonly bytes: number; readonly sha256: string }> {
-  const meta = (await (await fetch(`${REGISTRY}/${name.replace('/', '%2f')}/${version}`)).json()) as {
+  const metaResponse = await fetch(`${REGISTRY}/${name.replace('/', '%2f')}/${version}`, { redirect: 'error' });
+  if (!metaResponse.ok) throw new Error(`${name}@${version}: the registry answered ${metaResponse.status}`);
+  const meta = (await metaResponse.json()) as {
     readonly version?: string;
     readonly dist?: { readonly tarball?: string; readonly integrity?: string };
   };
