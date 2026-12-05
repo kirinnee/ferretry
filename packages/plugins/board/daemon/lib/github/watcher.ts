@@ -40,6 +40,7 @@ import type { FerretTranscriptTail } from '../board/transcript-events.ts';
 import {
   taskCategory,
   isLinkable,
+  isSettled,
   isWatched,
   jittered,
   MAX_COMPARES_PER_TICK,
@@ -179,7 +180,7 @@ export class GitHubWatcher {
   async tick(): Promise<WatchReport> {
     const { cards: tasks, laneSets } = await this.ports.board.snapshot();
     const nowMs = Date.parse(this.ports.clock.now());
-    const watched = tasks.filter(task => isWatched(task, laneSets));
+    const watched = tasks.filter(task => isWatched(task, laneSets) && !isSettled(task, laneSets));
     const projects = await this.projectRemotes(nowMs);
     const candidates = await this.candidates(watched, laneSets, projects);
     const polls = this.polls(watched, candidates);
