@@ -127,24 +127,48 @@ export function PluginView({ daemon, plugin, section, id, props, fallback, share
   const said = useRef(blocked);
   if (waiting) said.current = blocked;
   const held = useHeldLoading(waiting);
-  if (held) return stood(<Waiting page={page} label={said.current ?? 'Loading…'} />);
-  if (blocked !== undefined) return stood(<ShellLine tone="warn">{blocked}</ShellLine>);
+  // The view this plugin has ALREADY drawn here. A plugin that has drawn is not swapped for the fallback while its daemon is
+  // only QUIET: the swap unmounted the whole view, composer included, and it came back fresh (chips lost, every mount
+  // effect run again). Its tree stays in place and the reason is said in a line above it. Only two states are quiet: the
+  // connection is lost (`unreachable`) or the daemon has not answered yet (`waiting`: connecting, plugin list unread). Every
+  // other block says the plugin may not or cannot run here (off, missing, a version or contract mismatch, an unreadable
+  // list, a refused device), so the view is NOT kept: it swaps to the fallback and a revoked view never stays usable.
+  const drawn = useRef<{ readonly at: string; readonly view: (p: Record<string, unknown>) => ReactNode } | undefined>(
+    undefined,
+  );
+  const at = `${daemon}\n${plugin}\n${section}\n${id}`;
+  let kept = drawn.current?.at === at ? drawn.current.view : undefined;
+  if (kept !== undefined && blocked !== undefined && !waiting && runtime.connection(daemon).kind !== 'unreachable') {
+    drawn.current = undefined;
+    kept = undefined;
+  }
+  if (kept === undefined) {
+    if (held) return stood(<Waiting page={page} label={said.current ?? 'Loading…'} />);
+    if (blocked !== undefined) return stood(<ShellLine tone="warn">{blocked}</ShellLine>);
+  }
+  // ONE tree shape for ready and for blocked-after-drawn: the line is the fragment's first child (`null` when ready), so going
+  // quiet and coming back never moves the view and React keeps it mounted. Where the view is drawn (S1): ITS daemon's
+  // machine, feed and authority, never the selected daemon's.
+  const drawnView = (Rendered: (p: Record<string, unknown>) => ReactNode, line?: string): ReactNode => (
+    <>
+      {line === undefined ? null : <ShellLine tone="warn">{line}</ShellLine>}
+      <ViewBoundary title={title} fallback={fallback} page={page} shared={shared === true}>
+        <WithPluginIdentity identity={identity}>
+          <WithViewPlace place={runtime.place(daemon)}>
+            <Rendered {...props} />
+          </WithViewPlace>
+        </WithPluginIdentity>
+      </ViewBoundary>
+    </>
+  );
+  if (kept !== undefined && blocked !== undefined) return drawnView(kept, blocked);
   const half = runtime.half(daemon, plugin);
   if (half === undefined || half.kind === 'skeleton') return stood(<ShellLine>{skeletonSentence(title)}</ShellLine>);
   if (half.kind === 'failed') return stood(<ShellLine tone="warn">{title} could not start in this app.</ShellLine>);
   const view = half[section][id] as ((p: Record<string, unknown>) => ReactNode) | undefined;
   if (view === undefined) return stood(<ShellLine>{skeletonSentence(title)}</ShellLine>);
-  const Rendered = view;
-  // Where the view is drawn (S1): ITS daemon's machine, feed and authority, never the selected daemon's.
-  return (
-    <ViewBoundary title={title} fallback={fallback} page={page} shared={shared === true}>
-      <WithPluginIdentity identity={identity}>
-        <WithViewPlace place={runtime.place(daemon)}>
-          <Rendered {...props} />
-        </WithViewPlace>
-      </WithPluginIdentity>
-    </ViewBoundary>
-  );
+  drawn.current = { at, view };
+  return drawnView(view);
 }
 
 /**
