@@ -191,9 +191,9 @@ export class FleetDisk {
     }
   }
 
-  /** Removes the entry, a tree whole, never following a link. */
-  async remove(path: string): Promise<void> {
-    await this.fleet.remove(this.fenced(path));
+  /** Removes the entry, a tree whole, never following a link; `onlyIfEmpty` is `rmdir` (a folder holding anything is refused `not_empty`). */
+  async remove(path: string, options?: { readonly onlyIfEmpty?: boolean }): Promise<void> {
+    await this.fleet.remove(this.fenced(path), options);
   }
 
   /** Narrows (or keeps) the permission bits of an existing file or folder, through a descriptor opened without following a link. */
