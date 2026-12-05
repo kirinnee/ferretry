@@ -17,7 +17,13 @@ export interface OwnerWordsReach {
   readonly answered: boolean;
   readonly send?: LedgerSendRecord | undefined;
   /** With `via: 'device'`: why the words still wait on this device, and whether the machine said no. */
-  readonly outbox?: { readonly reason: string | undefined; readonly refused: boolean } | undefined;
+  readonly outbox?:
+    | {
+        readonly reason: string | undefined;
+        readonly refused: boolean;
+        readonly phase?: 'sending' | 'waiting' | 'sent' | undefined;
+      }
+    | undefined;
 }
 
 export interface HistoryReceipt {
@@ -68,6 +74,10 @@ const historyReceipt = (reached: OwnerWordsReach | undefined): HistoryReceipt =>
         name: 'Not sent',
         detail: outbox.reason ?? 'the machine would not take it; edit or cancel it in the chat',
       };
+    // This phone just sent it: the chat's own words (send-receipt-model.ts), not "Saved on this device".
+    if (outbox?.phase === 'sending') return { kind: 'sending', name: 'Sending', detail: 'on its way to the machine' };
+    if (outbox?.phase === 'sent')
+      return { kind: 'queued', name: 'Sent', detail: 'the machine took it; its own record follows' };
     return {
       kind: 'saved',
       name: 'Saved on this device',

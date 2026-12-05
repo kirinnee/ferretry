@@ -19,6 +19,7 @@ import {
   oldestStart,
   type TranscriptHistory,
   type TranscriptHistoryStatus,
+  withAppend,
   withGap,
   withOlder,
   withTail,
@@ -887,7 +888,7 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
       log = joinLogs(page.log, log);
       offsets = page.offsets === undefined || offsets === undefined ? undefined : [...page.offsets, ...offsets];
       if (page.start <= from)
-        return { log, start: page.start, file: page.file, ...(offsets === undefined ? {} : { offsets }) };
+        return { log, start: page.start, end: before, file: page.file, ...(offsets === undefined ? {} : { offsets }) };
       end = page.start;
     }
     return undefined;
@@ -899,6 +900,9 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
    */
   const readTranscript = async (): Promise<{ readonly tail: string }> => {
     const logPage = input.api.logPage;
+    // Nothing held yet: the tail is asked for at once, with no turn of the event loop spent finding that out.
+    const appended = history.tail === null ? undefined : await readAppended();
+    if (appended !== undefined) return appended;
     const tail = await logPage(input.ferretId);
     const outcome = withTail(history, tail);
     if (outcome.kind === 'applied') history = outcome.history;
@@ -907,6 +911,41 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
       history = gap === undefined ? { ...EMPTY_HISTORY, tail } : withGap(history, gap, tail);
     }
     return { tail: tail.log };
+  };
+
+  /**
+   * What the daemon appended since the tail we hold, read FORWARD from its `end`: a few hundred bytes when nothing
+   * moved, the new records when something did — never the 200-event tail again. `undefined` when only a fresh tail
+   * will do: nothing held yet, another file (the daemon said `409 log_cursor_stale`, so what was held is dropped), a
+   * gap that would not come whole, or a page that does not meet the tail.
+   */
+  const readAppended = async (): Promise<{ readonly tail: string } | undefined> => {
+    const logPage = input.api.logPage;
+    const held = history.tail;
+    if (held === null) return undefined;
+    let page: LogPage;
+    try {
+      page = await logPage(input.ferretId, { from: held.end, file: held.file });
+    } catch (reason) {
+      if (!refusedWith(reason, 409, 'log_cursor_stale')) throw reason;
+      history = EMPTY_HISTORY;
+      return undefined;
+    }
+    let outcome = withAppend(history, page);
+    if (outcome.kind === 'gap') {
+      const gap = await readGap(logPage, outcome.from, outcome.before, outcome.file).catch(() => undefined);
+      const joined = gap === undefined ? undefined : withAppend(history, gap);
+      if (joined?.kind === 'applied') {
+        history = joined.history;
+        outcome = withAppend(history, page);
+      } else outcome = { kind: 'restart' };
+    }
+    if (outcome.kind !== 'applied') {
+      history = EMPTY_HISTORY;
+      return undefined;
+    }
+    history = outcome.history;
+    return { tail: history.tail?.log ?? '' };
   };
 
   /** The whole history as rows: its log, each line placed where the daemon said it came from. */
@@ -984,13 +1023,25 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
     return queueReadAt === undefined || now - queueReadAt >= QUEUE_FALLBACK_MS;
   };
 
+  /**
+   * The transcript read, drawn the moment it lands — never held back for the ledger, the queue or the session, which
+   * the same refresh is still waiting on (each is its own request, and the slowest decides when the rest could show).
+   */
+  const drawTranscript = async (): Promise<void> => {
+    const { tail } = await readTranscript();
+    if (stopped) return;
+    input.onLog?.(tail);
+    input.onTranscript(historyEntries());
+    sayHistory();
+  };
+
   const read = (afterCurrent: boolean, withQueue: boolean): Promise<void> => {
     if (stopped || !environment.visible()) return Promise.resolve();
     if (inflight !== null) return afterCurrent ? inflight.then(() => read(false, withQueue)) : inflight;
 
     lastReadAt = environment.now?.() ?? lastReadAt;
     inflight = Promise.allSettled([
-      readTranscript(),
+      drawTranscript(),
       input.api.get(input.ferretId),
       // A daemon that cannot answer the ledger still shows its transcript: the sends are an overlay.
       input.api.sends?.(input.ferretId) ?? Promise.resolve(undefined),
@@ -1013,12 +1064,11 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
         const errors: string[] = [];
         const quiet = input.quiet ?? (() => false);
         let silenced = false;
-        if (logs.status === 'fulfilled') {
-          input.onLog?.(logs.value.tail);
-          input.onTranscript(historyEntries());
-          sayHistory();
-        } else if (quiet(logs.reason)) silenced = true;
-        else errors.push(`Transcript: ${errorMessage(logs.reason)}`);
+        // A transcript that was read is already on screen (`drawTranscript`); only a failed one is left to say.
+        if (logs.status === 'rejected') {
+          if (quiet(logs.reason)) silenced = true;
+          else errors.push(`Transcript: ${errorMessage(logs.reason)}`);
+        }
         if (!silenced) input.onTranscriptUnbound?.(logs.status === 'rejected' && isTranscriptUnbound(logs.reason));
 
         if (session.status === 'fulfilled') {

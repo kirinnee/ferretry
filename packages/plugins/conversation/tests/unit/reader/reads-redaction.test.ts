@@ -64,7 +64,15 @@ const service = (redactor: TranscriptReadRedactor): TranscriptReadService =>
     { read: async () => ({ kind: 'read', context: CONTEXT, rows: [row(`ran with ${SECRET}`, 10), row('clean', 20)] }) },
     CODEC,
     redactor,
-    { page: async () => ({ kind: 'read', events: [message(`an older ${SECRET}`)], start: 0, file: 'file-token' }) },
+    {
+      page: async () => ({
+        kind: 'read',
+        events: [message(`an older ${SECRET}`)],
+        start: 0,
+        end: 10,
+        file: 'file-token',
+      }),
+    },
     {
       search: async () => ({
         kind: 'read',
@@ -85,7 +93,7 @@ describe('the transcript reads are scrubbed', () => {
   test('R265 a log page carries no secret and keeps where it sits', async () => {
     const page = await service(masking()).logPage('s1', {});
     expect(JSON.stringify(page)).not.toContain(SECRET);
-    expect(page).toMatchObject({ v: 1, ferret: 's1', start: 0, file: 'file-token' });
+    expect(page).toMatchObject({ v: 2, ferret: 's1', start: 0, end: 10, file: 'file-token' });
   });
 
   test('R265 a search snippet is cut from masked text, so a match inside a secret finds nothing to quote', async () => {

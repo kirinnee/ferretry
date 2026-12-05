@@ -75,7 +75,10 @@ describe('TranscriptReadService.logPage refusals', () => {
     should(await failureOf(withPages(async () => ({ kind: 'unreadable' })).logPage('s1', {}))).equal(
       'transcript_unreadable',
     );
-    const other = withPages(async () => ({ kind: 'read', events: [], start: 0, file: 'file-b' }));
+    should(await failureOf(withPages(async () => ({ kind: 'stale' })).logPage('s1', { from: 40 }))).equal(
+      'log_cursor_stale',
+    );
+    const other = withPages(async () => ({ kind: 'read', events: [], start: 0, end: 0, file: 'file-b' }));
     should(await failureOf(other.logPage('s1', { file: 'file-a' }))).equal('log_cursor_stale');
   });
 });

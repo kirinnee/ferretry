@@ -328,6 +328,37 @@ describe('the owner’s words still on this device', () => {
     );
   });
 
+  test('a message this phone just sent reads “Sent” once the machine took it, “Sending” while it is out', async () => {
+    const sent = await draw(device([{ ...BASE, id: 'send-6', message: 'done', phase: 'sent' }]));
+    const sentMark = must(sent.querySelector('[data-history="owner"] [data-send-receipt]'), 'the receipt');
+    expect(sentMark.getAttribute('aria-label')).toContain('Sent');
+    expect(sentMark.getAttribute('aria-label')).not.toContain('Saved on this device');
+    const sending = await draw(device([{ ...BASE, id: 'send-7', message: 'on its way', phase: 'sending' }]));
+    const sendingMark = must(sending.querySelector('[data-history="owner"] [data-send-receipt]'), 'the receipt');
+    expect(sendingMark.getAttribute('data-send-receipt')).toBe('sending');
+    expect(sendingMark.getAttribute('aria-label')).toContain('Sending');
+    // Not connected yet (`waiting`) keeps the old words.
+    const waiting = await draw(device([{ ...BASE, id: 'send-8', message: 'later', phase: 'waiting' }]));
+    expect(must(waiting.querySelector('[data-send-receipt]'), 'the receipt').getAttribute('aria-label')).toContain(
+      'Saved on this device',
+    );
+  });
+
+  test('a “Sent” message is one row once the ledger has its id', async () => {
+    const arrived: HistoryEvent = {
+      kind: 'owner',
+      key: 'row-9',
+      at: AT,
+      text: 'done',
+      reached: { via: 'transcript', answered: false, send: { sendId: 'send-6', fate: 'queued' } as LedgerSendRecord },
+    };
+    const root = await draw(device([{ ...BASE, id: 'send-6', message: 'done', phase: 'sent' }], [arrived]));
+    expect(root.querySelectorAll('[data-history="owner"]')).toHaveLength(1);
+    expect(must(root.querySelector('[data-send-receipt]'), 'the receipt').getAttribute('aria-label')).not.toContain(
+      'Sent',
+    );
+  });
+
   test('draws one the machine refused as “Not sent”, with the reason', async () => {
     const root = await draw(
       device([{ ...BASE, id: 'send-2', message: 'no way', reason: 'the ferret is gone', refused: true }]),

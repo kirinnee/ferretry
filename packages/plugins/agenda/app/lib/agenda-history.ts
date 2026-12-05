@@ -49,7 +49,12 @@ export interface OwnerReach {
   readonly answered: boolean;
   readonly send?: LedgerSendRecord;
   /** Only with `via: 'device'`: why the words still wait, and whether the machine said no. */
-  readonly outbox?: { readonly reason: string | undefined; readonly refused: boolean };
+  readonly outbox?: {
+    readonly reason: string | undefined;
+    readonly refused: boolean;
+    /** Where this device's copy is: a request out (`sending`), nothing sent yet (`waiting`), or accepted by the machine (`sent`). */
+    readonly phase?: 'sending' | 'waiting' | 'sent' | undefined;
+  };
 }
 
 export type HistoryEvent =
@@ -394,6 +399,7 @@ export interface DeviceWords {
   readonly createdAt: string;
   readonly reason?: string | undefined;
   readonly refused?: true | undefined;
+  readonly phase?: 'sending' | 'waiting' | 'sent' | undefined;
 }
 
 const namesItem = (references: readonly string[], id: AgendaItem['id']): boolean =>
@@ -410,7 +416,7 @@ export const deviceEvents = (id: AgendaItem['id'], words: readonly DeviceWords[]
       {
         via: 'device',
         answered: false,
-        outbox: { reason: entry.reason, refused: entry.refused === true },
+        outbox: { reason: entry.reason, refused: entry.refused === true, phase: entry.phase },
       },
       namesItem(entry.references, id),
     ),
