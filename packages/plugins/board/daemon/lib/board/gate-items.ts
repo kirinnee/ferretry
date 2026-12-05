@@ -69,8 +69,12 @@ export interface OpenTaskAskEntry {
  * `raise` is idempotent by `(source, entry)`: a second raise of an entry that is open or answered changes nothing.
  */
 export interface TaskObligations {
-  /** Raises the ask; `true` when it is new, `false` when that entry was already raised. */
-  raise(draft: AskDraft): Promise<boolean>;
+  /**
+   * Raises the ask; `true` when it is new, `false` when that entry was already raised. With `checked`, the caller has just
+   * read that the entry is neither open nor answered, so the port does not scan every agenda again to find out (Asks'
+   * own raise is idempotent by entry, so a race still raises nothing twice).
+   */
+  raise(draft: AskDraft, options?: { readonly checked: true }): Promise<boolean>;
   /** Withdraws the open ask of `entry`; nothing when it is not open. */
   withdraw(entry: string, reason: 'withdrawn' | 'superseded'): Promise<void>;
   /** Every open `task` ask, or the open ones of one task. A read that fails THROWS: "not asking" would let a second ask through. */
@@ -385,7 +389,9 @@ export class GateItems implements TaskWriteObserver {
     // Already open from the pass's own read: raising would find it and change nothing, after two more scans.
     if (pass !== undefined && openNow.some(open => open.entry === wanted)) return false;
     const ferret = (await this.askersOf(task))[0] ?? task.owner;
-    return await this.ports.obligations.raise(taskAskDraft(gate, task, ferret, this.ports.product));
+    // `asked` and `openNow` above are this task's own look at Asks, so the raise need not look again (one scan per raise
+    // was ~900 file reads at 40 agendas: the boot backfill of ~1,000 asks read 917k files).
+    return await this.ports.obligations.raise(taskAskDraft(gate, task, ferret, this.ports.product), { checked: true });
   }
 
   /**

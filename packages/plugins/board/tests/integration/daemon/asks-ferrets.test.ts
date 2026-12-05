@@ -73,6 +73,26 @@ describe('a card gate as an obligation in Asks', () => {
     expect(await obligations.answered('F1' as never)).toEqual(new Set([gate('F1')]));
   });
 
+  test('a checked raise opens no agenda to look first, and an unchecked one still looks (open and answered)', async () => {
+    const asks = new FakeAsks();
+    let scans = 0;
+    const counting = {
+      raise: asks.raise.bind(asks),
+      close: asks.close.bind(asks),
+      open: async (...args: Parameters<typeof asks.open>) => (scans++, await asks.open(...args)),
+      answers: async (...args: Parameters<typeof asks.answers>) => (scans++, await asks.answers(...args)),
+    };
+    const obligations = new AsksTaskObligations(counting as never);
+
+    for (let index = 1; index <= 50; index++)
+      expect(await obligations.raise(gateDraft(`F${String(index)}`), { checked: true })).toBe(true);
+    expect(scans).toBe(0);
+    expect(await asks.open({ source: TASK_SOURCE })).toHaveLength(50);
+
+    expect(await obligations.raise(gateDraft('F51'))).toBe(true);
+    expect(scans).toBe(2);
+  });
+
   test('the open gates are listed with the card each names, optionally for one card, and other asks are left out', async () => {
     const asks = new FakeAsks();
     const obligations = new AsksTaskObligations(asks);
