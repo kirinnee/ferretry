@@ -187,14 +187,53 @@ interface Match extends TextRange {
   readonly entry: MaskValue;
 }
 
+/** What a page may put between the digits of a number it reformats: spaces (no-break too), dots, hyphens, dashes, the minus sign, a soft hyphen and zero-width characters. */
+const DIGIT_GAP = '[\\s.\\u2010-\\u2015\\u2212\\u00AD\\u200B-\\u200D\\u2060-]*';
+const NUMBER_SHAPE = /^[\d\s.\u2010-\u2015\u2212\u00AD\u200B-\u200D\u2060-]+$/u;
+const MIN_NUMBER_DIGITS = 8;
+
+/** Cached per held entry, so the pattern is built once per read and goes when the entry does. */
+const numberPatterns = new WeakMap<MaskValue, RegExp | null>();
+
+/**
+ * A just-typed number (a card number) is found however the page spaces it ("4111 1111 1111 1111", "4111-1111-..."):
+ * eight or more digits and nothing but digits and gaps. The digits must all be present and in order, so a different
+ * number is not matched. Any other value is a plain exact match.
+ */
+function numberPattern(entry: MaskValue): RegExp | undefined {
+  if (entry.input !== true) return undefined;
+  let pattern = numberPatterns.get(entry);
+  if (pattern === undefined) {
+    const digits = entry.value.replace(/\D/gu, '');
+    pattern =
+      digits.length < MIN_NUMBER_DIGITS || !NUMBER_SHAPE.test(entry.value)
+        ? null
+        : new RegExp([...digits].join(DIGIT_GAP), 'gu');
+    numberPatterns.set(entry, pattern);
+  }
+  return pattern ?? undefined;
+}
+
+function occurrences(text: string, entry: MaskValue): TextRange[] {
+  const found: TextRange[] = [];
+  const pattern = numberPattern(entry);
+  if (pattern !== undefined) {
+    pattern.lastIndex = 0;
+    for (let hit = pattern.exec(text); hit !== null; hit = pattern.exec(text))
+      found.push({ start: hit.index, end: hit.index + hit[0].length });
+    return found;
+  }
+  for (let at = text.indexOf(entry.value); at !== -1; at = text.indexOf(entry.value, at + 1))
+    found.push({ start: at, end: at + entry.value.length });
+  return found;
+}
+
 function matches(text: string, values: readonly MaskValue[], cut: boolean, minimumValueLength = 0): Match[] {
   const found: Match[] = [];
   const ordered = [...values]
     .filter(entry => entry.value !== '' && entry.value.length >= minimumValueLength)
     .sort((a, b) => b.value.length - a.value.length);
-  for (const entry of ordered)
-    for (let at = text.indexOf(entry.value); at !== -1; at = text.indexOf(entry.value, at + 1))
-      found.push({ start: at, end: at + entry.value.length, entry });
+  for (const entry of ordered) for (const { start, end } of occurrences(text, entry)) found.push({ start, end, entry });
   const prefix = cut ? cutValue(text, ordered) : undefined;
   if (prefix !== undefined) found.push(prefix);
   return found.sort((a, b) => a.start - b.start || b.end - a.end);

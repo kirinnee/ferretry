@@ -207,28 +207,8 @@ export class EphemeralValues {
   }
 }
 
-/** What a page may put between the digits of a number it reformats: spaces, dots, hyphens, dashes and the minus sign. */
-const DIGIT_GAP = '[\\s.\\u2010-\\u2015\\u2212-]*';
-const NUMBER_SHAPE = /^[\d\s.\u2010-\u2015\u2212-]+$/u;
-const MIN_NUMBER_DIGITS = 8;
-
-/**
- * Finds a held number (a card number) however the page spaces it ("4111 1111 1111 1111", "4111-1111-..."), or
- * `undefined` for a value that is not one: eight or more digits and nothing but digits and those gaps. The digits
- * must all be present and in order, so a different number is not matched.
- */
-function spacedDigits(value: string): RegExp | undefined {
-  const digits = value.replace(/\D/gu, '');
-  if (digits.length < MIN_NUMBER_DIGITS || !NUMBER_SHAPE.test(value)) return undefined;
-  return new RegExp([...digits].join(DIGIT_GAP), 'gu');
-}
-
 function mask(entries: readonly Held[], text: string): string {
   return [...entries]
     .sort((a, b) => b.value.length - a.value.length)
-    .reduce((result, entry) => {
-      const marker = entry.marker ?? `[redacted:input ${entry.label}]`;
-      const spaced = spacedDigits(entry.value);
-      return spaced === undefined ? result.replaceAll(entry.value, marker) : result.replace(spaced, () => marker);
-    }, text);
+    .reduce((result, entry) => result.replaceAll(entry.value, entry.marker ?? `[redacted:input ${entry.label}]`), text);
 }
