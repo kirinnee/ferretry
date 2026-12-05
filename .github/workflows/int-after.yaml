@@ -98,11 +98,17 @@ jobs:
           if-no-files-found: warn
 
   # A red night must reach a person: this reads the parts, turns a timeout or a cancel into red, and files the issue.
-  # `issues: write` is on THIS job only. It runs when the gate said go (or broke), whatever `int` did.
+  # `issues: write` is on THIS job only. It judges only a run whose `int` job actually started (success, failure,
+  # cancelled or timed out): a skipped `int` (the once-a-day gate said no, or the gate itself was cancelled by the
+  # next push) is not a night and files nothing; a broken gate shows as its own red Gate job. One group serialises the
+  # issue find-then-create, so two runs can never both open "Nightly full CI red".
   verdict:
     name: Verdict
     needs: [gate, int]
-    if: ${{ always() && (needs.gate.result != 'success' || needs.gate.outputs.run == 'true') }}
+    if: ${{ always() && needs.int.result != 'skipped' }}
+    concurrency:
+      group: ${{ github.workflow }}-verdict
+      cancel-in-progress: false
     timeout-minutes: 10
     runs-on: ubuntu-latest
     permissions:
