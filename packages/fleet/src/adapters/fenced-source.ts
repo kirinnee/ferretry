@@ -156,9 +156,7 @@ async function walkPinnedTree(
   pins: Pin[],
   now: () => number,
 ): Promise<void> {
-  // Synchronous where the disk allows: thousands of awaited stats are a thread-pool hop and a loop wakeup each.
-  const statOf = async (path: string): Promise<FileIdentity | undefined> =>
-    disk.identitySync === undefined ? await disk.identity(path) : disk.identitySync(path);
+  const statOf = async (path: string): Promise<FileIdentity | undefined> => await disk.identity(path);
   const top = await statOf(root);
   if (top?.kind !== 'directory') return;
   // Nothing below the root is a link the walk follows, so each entry's real place is the root's real path below.
@@ -217,7 +215,7 @@ export async function resolveSourceFence(
   // Each tree's root is pinned as any other pinned path; everything below it is identified by the walk.
   const pinned = [...(fence.pinned ?? []), ...(fence.pinnedTrees ?? [])];
   // Listings are reused only under the mount table they were taken with; a disk that cannot say walks in full.
-  const mounts = disk.mounts?.();
+  const mounts = await disk.mounts?.();
   const stored = listedFolders.get(fence);
   const walk = async (previous: ReadonlyMap<string, ListedFolder> | undefined) => {
     const listed = new Map<string, ListedFolder>();
@@ -229,7 +227,7 @@ export async function resolveSourceFence(
     mounts !== undefined && stored?.mounts === mounts ? stored.folders : undefined,
   );
   // A mount that landed during the walk may have hidden behind a reused listing: walk again, in full.
-  const after = disk.mounts?.();
+  const after = await disk.mounts?.();
   if (after !== mounts) ({ listed, found: identified } = await walk(undefined));
   if (after === undefined) listedFolders.delete(fence);
   else listedFolders.set(fence, { mounts: after, folders: listed });

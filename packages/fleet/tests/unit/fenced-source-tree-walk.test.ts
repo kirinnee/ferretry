@@ -27,7 +27,7 @@ class StampedDisk extends FakeGuardDisk {
   /** Runs on each `mounts()` read: a mount landing between two of them. */
   onMounts: (() => void) | undefined;
 
-  mounts(): string | undefined {
+  async mounts(): Promise<string | undefined> {
     const table = this.table;
     this.onMounts?.();
     return table;
@@ -205,29 +205,5 @@ describe('a pinned credential tree', () => {
 
     // Assert
     should(pins).containEql(`${TREE}/second.json`);
-  });
-});
-
-describe('the node disk, synchronously', () => {
-  it('should identify an entry exactly as its awaited identity does, and nothing where nothing is', async () => {
-    // Arrange
-    const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
-    const { tmpdir } = await import('node:os');
-    const { NodeGuardDisk } = await import('../../src/adapters/node-guard-disk.ts');
-    const folder = mkdtempSync(`${tmpdir()}/fence-walk-`);
-    writeFileSync(`${folder}/auth.json`, '{}');
-    const disk = new NodeGuardDisk();
-
-    try {
-      // Act
-      const sync = disk.identitySync(`${folder}/auth.json`);
-      const awaited = await disk.identity(`${folder}/auth.json`);
-
-      // Assert
-      should(sync).eql(awaited);
-      should(disk.identitySync(`${folder}/missing`)).be.undefined();
-    } finally {
-      rmSync(folder, { recursive: true, force: true });
-    }
   });
 });

@@ -4,9 +4,7 @@ import {
   constants,
   createReadStream,
   existsSync,
-  lstatSync,
   openSync,
-  readFileSync,
   rmdirSync,
   unlinkSync,
   writeSync,
@@ -176,20 +174,11 @@ export class NodeGuardDisk implements GuardDisk, FolderDisk {
   }
 
   /** Linux's `/proc/self/mountinfo`; elsewhere (macOS) nothing, so a pinned tree is walked in full every time. */
-  mounts(): string | undefined {
+  async mounts(): Promise<string | undefined> {
     try {
-      return readFileSync('/proc/self/mountinfo', 'utf8');
+      return await readFile('/proc/self/mountinfo', 'utf8');
     } catch {
       return undefined;
-    }
-  }
-
-  identitySync(path: string): FileIdentity | undefined {
-    try {
-      return fileIdentityOf(lstatSync(path, { bigint: true }));
-    } catch (error) {
-      if (isMissing(error)) return undefined;
-      throw error;
     }
   }
 

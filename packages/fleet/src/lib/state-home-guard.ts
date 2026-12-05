@@ -118,15 +118,10 @@ export interface GuardDisk {
   /** The entry itself (`lstat`), never followed; `undefined` when nothing is there. */
   identity(path: string): Promise<FileIdentity | undefined>;
   /**
-   * {@link identity} answered synchronously, where the disk can. A pinned tree's walk stats thousands of folders
-   * per resolve; done one awaited call at a time, each is a thread-pool hop and a loop wakeup, ten times the cost.
-   */
-  identitySync?(path: string): FileIdentity | undefined;
-  /**
    * This process's mount table as it stands now, or `undefined` where it cannot be read. A mount over a file changes
    * what its name reaches without touching its folder, so a cached folder listing is only as good as this.
    */
-  mounts?(): string | undefined;
+  mounts?(): Promise<string | undefined>;
   /** Opens to read, without blocking on a pipe. */
   openRead(path: string): Promise<GuardReadHandle>;
   openDirectory(path: string): Promise<GuardDirectoryHandle>;
