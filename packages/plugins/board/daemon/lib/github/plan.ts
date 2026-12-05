@@ -63,6 +63,14 @@ export const needsPoll = (pr: PrLink): boolean =>
 export const isWatched = (task: Task, laneSets: LaneSets): boolean =>
   task.dropped === null && taskCategory(task, laneSets) !== 'closed';
 
+/**
+ * Whether nothing GitHub says can change the task any more: it sits in a to-test lane (`verify`) and every PR it links
+ * is final (merged with its release seen, or closed). A `shipped` task is NOT settled: it waits for the running
+ * version to reach its release, which moves it on. The watcher leaves a settled task out of its walk.
+ */
+export const isSettled = (task: Task, laneSets: LaneSets): boolean =>
+  taskCategory(task, laneSets) === 'verify' && !task.links.prs.some(needsPoll);
+
 const LINKABLE: ReadonlySet<LaneCategory | null> = new Set<LaneCategory | null>(['backlog', 'active', 'review']);
 
 /** Whether a PR may still be linked to a task automatically: it has not shipped yet. */
