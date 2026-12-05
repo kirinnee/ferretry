@@ -12,6 +12,7 @@ const ask = (ferret: string, id: string, taskId: string, extra: Partial<OpenTask
 
 class FakeAsks implements TaskAskReader {
   reads = 0;
+  mentionReads = 0;
 
   constructor(
     private readonly asks: readonly OpenTaskAsk[],
@@ -20,6 +21,7 @@ class FakeAsks implements TaskAskReader {
   ) {}
 
   async mentioned(): Promise<readonly OpenTaskAsk[]> {
+    this.mentionReads += 1;
     return this.mentions;
   }
 
@@ -167,5 +169,88 @@ describe("Asks' link to cards", () => {
         (error: unknown) => should((error as Error).name).equal('AbortError'),
       );
     should(asks.reads).equal(1);
+  });
+
+  it('should read Asks once until Asks changes, however many derivations ask', async () => {
+    // Arrange
+    const asks = new FakeAsks([ask('lead', 'A1', 'F1')], false, [ask('lead', 'A3', 'F1')]);
+    const reading = links(asks);
+    const tasks = [boardTask({ id: 'F1', owner: 'lead' })];
+
+    // Act
+    const first = await reading.asksFor(tasks);
+    const second = await reading.asksFor(tasks);
+    const concurrent = await Promise.all([reading.asksFor(tasks), reading.asksFor(tasks)]);
+
+    // Assert
+    should(asks.reads).equal(1);
+    should(asks.mentionReads).equal(1);
+    should(second).deepEqual(first);
+    should(concurrent[1]).deepEqual(first);
+  });
+
+  it('should read Asks again after it changed, and show the new ask', async () => {
+    const open: OpenTaskAsk[] = [];
+    const asks = new FakeAsks(open);
+    const reading = links(asks);
+    const tasks = [boardTask({ id: 'F1', owner: 'lead' })];
+    should((await reading.asksFor(tasks)).size).equal(0);
+
+    open.push(ask('lead', 'A1', 'F1'));
+    reading.invalidate();
+
+    should((await reading.asksFor(tasks)).get('F1')?.asking).eql([{ ferret: 'lead', id: 'A1' }]);
+    should(asks.reads).equal(2);
+  });
+
+  it('should not keep a read that began before Asks changed', async () => {
+    // Arrange: the first read is still in flight when the change lands
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(resolve => (release = resolve));
+    let current: readonly OpenTaskAsk[] = [];
+    let reads = 0;
+    const reading = new TaskAskLinks(
+      {
+        open: async () => {
+          reads += 1;
+          const seen = current;
+          if (reads === 1) await held;
+          return seen;
+        },
+        mentioned: async () => [],
+      },
+      { warn: () => undefined },
+    );
+    const tasks = [boardTask({ id: 'F1', owner: 'lead' })];
+
+    // Act
+    const stale = reading.asksFor(tasks);
+    current = [ask('lead', 'A1', 'F1')];
+    reading.invalidate();
+    release();
+    await stale;
+    const fresh = await reading.asksFor(tasks);
+
+    // Assert
+    should(fresh.get('F1')?.asking).eql([{ ferret: 'lead', id: 'A1' }]);
+    should(reads).equal(2);
+  });
+
+  it('should not keep a read that failed: the next derivation tries Asks again', async () => {
+    let failing = true;
+    const asks = new FakeAsks([ask('lead', 'A1', 'F1')]);
+    const reading = new TaskAskLinks(
+      {
+        open: async () => (failing ? Promise.reject(new Error('the ledger is damaged')) : await asks.open()),
+        mentioned: async () => [],
+      },
+      { warn: () => undefined },
+    );
+    const tasks = [boardTask({ id: 'F1', owner: 'lead' })];
+    should((await reading.asksFor(tasks)).size).equal(0);
+
+    failing = false;
+
+    should((await reading.asksFor(tasks)).get('F1')?.asking).eql([{ ferret: 'lead', id: 'A1' }]);
   });
 });
