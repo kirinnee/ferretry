@@ -89,10 +89,10 @@ describe('the board gate list through the real wiring (G1)', () => {
     await job.run(new AbortController().signal);
 
     // Assert: one sweep reads the open task asks once (not once per ferret's ledger), plus the reconcile's own single
-    // read of every open task ask (`openAll`) and one of the answered ones, and each of the 5 asks raised reads its
-    // own ledger once more. A per-card derivation reads 3000 times that.
-    should(calls.get('open')).equal(1 + 1 + 5);
-    should(calls.get('answers')).equal(1 + 5);
+    // read of every open task ask (`openAll`) and one of the answered ones. A raise the pass has already checked reads
+    // no ledger again (it was one more scan of each per raise). A per-card derivation reads 3000 times that.
+    should(calls.get('open')).equal(1 + 1);
+    should(calls.get('answers')).equal(1);
     // And the tasks at a gate came out of that one list with their content: each asks the owner about its own task
     const raised = await asks.open({});
     should(raised.map(each => each.entry).sort()).eql([1, 2, 3, 4, 5].map(n => `gate:F${String(n)}:to-test:1`).sort());
