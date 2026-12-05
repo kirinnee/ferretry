@@ -108,12 +108,25 @@ describe('which end state a machine is in', () => {
     expect(stopOf(runtime, 'd1')?.kind).toBe('unreadable');
   });
 
-  test('a core piece of another build on a machine that is not older than the app is "needs-reload"', async () => {
+  test('a core piece of another build on a machine NEWER than the app is "needs-reload"', async () => {
+    const runtime = await runtimeOf({
+      appVersion: '4.9.0',
+      plugins: () => json(inventoryOf(CORE, { gate: { contract: 'another' } })),
+    });
+    expect(stopOf(runtime, 'd1')).toEqual({
+      kind: 'needs-reload',
+      machine: 'laptop',
+      detail: 'gate has a different contract',
+    });
+  });
+
+  test('the same piece on a machine of the SAME version is "needs-reload" that names the version (direction unknown)', async () => {
     const runtime = await runtimeOf({ plugins: () => json(inventoryOf(CORE, { gate: { contract: 'another' } })) });
     expect(stopOf(runtime, 'd1')).toEqual({
       kind: 'needs-reload',
       machine: 'laptop',
       detail: 'gate has a different contract',
+      sameVersion: '5.0.0',
     });
   });
 
@@ -198,5 +211,36 @@ describe('the words of each page', () => {
   test('only the update page shows a command, and it is the one the sentences own', () => {
     expect(describeStop({ kind: 'needs-update', machine: 'laptop' }).command).toBe('fy update');
     expect(describeStop({ kind: 'needs-reload', machine: 'laptop' }).command).toBeUndefined();
+  });
+
+  test('same version, different build: never claims the machine is newer, and names the update for an older machine', () => {
+    const stop = describeStop({
+      kind: 'needs-reload',
+      machine: 'Orbstack machine',
+      sameVersion: '5.0.0',
+      detail:
+        'asks has a different contract; vault has a different contract; ferrets has a different contract; mailbox has a different contract',
+    });
+    expect(stop.headline).toBe('This app and Orbstack machine are different builds');
+    expect(stop.why).not.toContain('newer than this app');
+    expect(stop.why).toContain('Both say version 5.0.0');
+    expect(stop.command).toBe('fy update');
+    expect(stop.primary.action).toBe('reload');
+    expect(stop.reference).toBe(
+      'Reference: asks, vault, ferrets and mailbox were built differently in this app and on that machine.',
+    );
+  });
+
+  test('a reference with any other cause keeps its own words', () => {
+    expect(
+      describeStop({
+        kind: 'needs-update',
+        machine: 'laptop',
+        detail: 'vault has a different contract; asks is not in the list',
+      }).reference,
+    ).toBe('Reference: vault has a different contract; asks is not in the list.');
+    expect(
+      describeStop({ kind: 'needs-update', machine: 'laptop', detail: 'gate has a different contract' }).reference,
+    ).toBe('Reference: gate was built differently in this app and on that machine.');
   });
 });
