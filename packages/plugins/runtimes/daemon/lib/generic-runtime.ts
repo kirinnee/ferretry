@@ -10,6 +10,7 @@ import {
 } from '@ferretry/kernel/contract';
 import type {
   FerretsApi,
+  HarnessInstallSource,
   HarnessRuntimeDescriptor,
   HarnessRuntimeModels,
   RuntimeStartSource,
@@ -65,6 +66,13 @@ const unsupported = (label: string): never => {
 const refused = (sentence: string): never => {
   throw new ApiError(409, sentence, 'runtime_refused');
 };
+/** The scan's sentence for a copy that is the person's own, never Ferretry's pinned one; nothing for the pinned copy or an unsaid source. */
+const ownerCopyNote = (source: HarnessInstallSource | undefined): string | undefined =>
+  source === 'configured'
+    ? "This is the program you configured, not Ferretry's pinned copy."
+    : source === 'path'
+      ? "This is the copy on your PATH, not Ferretry's pinned copy."
+      : undefined;
 const runtimeItems = RUNTIME_ITEMS as unknown as ConfigCollectionDef<RuntimeFile>;
 const profileItems = PROFILE_ITEMS as unknown as ConfigCollectionDef<ProfileFile>;
 const modelSetItems = MODEL_SET_ITEMS as unknown as ConfigCollectionDef<ModelSetFile>;
@@ -110,6 +118,15 @@ export class GenericRuntimes {
     } catch {
       return refused(`${item.label} could not report its installation`);
     }
+  }
+  /**
+   * Whether an install request has nothing to do for this tool. A copy that only sits on the host's PATH does not satisfy a tool
+   * that has a pinned installer: asking for the install is asking for Ferretry's pinned copy, so it is offered (the scan still
+   * reports the PATH copy as found, labelled as the person's own). A configured binary is the person's explicit choice and stays.
+   */
+  private async satisfied(item: Registered): Promise<boolean> {
+    const found = await this.detect(item);
+    return found.found && !(found.source === 'path' && item.runtime.installer !== undefined);
   }
   /** Native runtime files and unsupported native-only profiles stay out of the account provisioner. */
   accountKernel(): KernelPorts {
@@ -745,7 +762,15 @@ export class GenericRuntimes {
           const tools = await Promise.all(
             this.registrations().map(async item => {
               const found = await this.detect(item);
-              if (found.found) return { harness: item.key, label: item.label, installed: true as const };
+              if (found.found) {
+                const note = ownerCopyNote(found.source);
+                return {
+                  harness: item.key,
+                  label: item.label,
+                  installed: true as const,
+                  ...(note === undefined ? {} : { note }),
+                };
+              }
               const manualCommand = Object.entries(item.runtime.install ?? {}).map(([manager, args]) =>
                 [manager, ...(args ?? [])].join(' '),
               )[0];
@@ -779,7 +804,7 @@ export class GenericRuntimes {
           const registrations = generic.map(key => this.require(key));
           const plans = await Promise.all(
             registrations.map(async item =>
-              (await this.detect(item)).found
+              (await this.satisfied(item))
                 ? { item, installed: true as const }
                 : {
                     item,

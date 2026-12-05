@@ -33,6 +33,8 @@ export const SetupToolSchema = z.discriminatedUnion('installed', [
     harness: HarnessKeySchema,
     label: NonEmptyStringSchema,
     installed: z.literal(true),
+    /** One sentence, only when the copy found is the person's own (configured or on PATH) and not Ferretry's pinned one. */
+    note: NonEmptyStringSchema.optional(),
   }),
   z.strictObject({
     harness: HarnessKeySchema,

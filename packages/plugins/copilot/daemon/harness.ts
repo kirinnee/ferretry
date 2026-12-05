@@ -4,6 +4,7 @@ import {
   installPinnedProgram,
   LaunchRefusal,
   type Harness,
+  type HarnessInstallSource,
   type HarnessRuntimeDescriptor,
   type LaunchSpec,
   type Runner,
@@ -25,7 +26,9 @@ const COPILOT_SUBSCRIPTION_REFUSAL =
 /** One sentence for a missing CLI, whether a person asks which runtimes exist or launches directly. */
 const COPILOT_MISSING = 'Install the GitHub Copilot CLI (@github/copilot)';
 
-const VERSION = /^(?:GitHub Copilot CLI\s+)?v?(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)\b/u;
+/** The whole version token: `major.minor.patch`, then any `-prerelease` and `+build` (semver), so a build suffix is compared, never dropped. */
+const VERSION =
+  /^(?:GitHub Copilot CLI\s+)?v?(\d+\.\d+\.\d+(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?)(?![\w+-])/u;
 
 export function copilotHarness(
   kernel: KernelPorts,
@@ -53,15 +56,25 @@ export function copilotHarness(
     const match = VERSION.exec(version.stdout.trim());
     return version.exitCode === 0 && match?.[1] !== undefined ? { binary, version: match[1] } : undefined;
   };
-  const probe = async () => {
+  /**
+   * The program a launch would use, and whose copy it is: the configured `binary` (named, so nothing else is searched), else the
+   * one Ferretry installed (which must report EXACTLY the pinned version, or it is passed over), else the one on PATH.
+   */
+  const probe = async (): Promise<
+    (NonNullable<Awaited<ReturnType<typeof versionOf>>> & { source: HarnessInstallSource }) | undefined
+  > => {
     const configured = HarnessConfigSchema.parse(config());
-    let binary = configured.binary ?? (await installedPinnedProgram(kernel, COPILOT_PROGRAM));
-    if (binary === undefined) {
-      const found = await kernel.spawn.run('which', ['copilot'], { sealed: true, timeout: seconds(5) });
-      if (found.exitCode !== 0 || !found.stdout.trim().startsWith('/')) return undefined;
-      binary = found.stdout.trim();
+    if (configured.binary !== undefined) {
+      const found = await versionOf(configured.binary);
+      return found === undefined ? undefined : { ...found, source: 'configured' };
     }
-    return await versionOf(binary);
+    const pinned = await installedPinnedProgram(kernel, COPILOT_PROGRAM);
+    const managed = pinned === undefined ? undefined : await versionOf(pinned);
+    if (managed?.version === COPILOT_VERSION) return { ...managed, source: 'pinned' };
+    const found = await kernel.spawn.run('which', ['copilot'], { sealed: true, timeout: seconds(5) });
+    if (found.exitCode !== 0 || !found.stdout.trim().startsWith('/')) return undefined;
+    const onPath = await versionOf(found.stdout.trim());
+    return onPath === undefined ? undefined : { ...onPath, source: 'path' };
   };
   let discovered: Awaited<ReturnType<typeof probe>>;
   const sessions = sessionStore(kernel);
@@ -128,16 +141,13 @@ export function copilotHarness(
       installer: {
         command: `download GitHub Copilot CLI ${COPILOT_VERSION} from registry.npmjs.org (size and SHA-256 are checked first; npm and Node never run)`,
         run: async () => {
-          const done = await install(kernel, COPILOT_PROGRAM);
-          if (!done.installed) return done;
-          // A binary that does not report exactly the pinned version (a musl host, a wrong CPU) is not an install.
-          const found = await versionOf(done.binary);
-          return found?.version === COPILOT_VERSION
-            ? { installed: true }
-            : {
-                installed: false,
-                sentence: `The pinned GitHub Copilot CLI ${COPILOT_VERSION} does not run on this machine.`,
-              };
+          // A program that does not report exactly the pinned version (a musl host, a wrong CPU) is checked as a CANDIDATE
+          // and never promoted to the path discovery reads, so an earlier install survives and nothing wrong is found later.
+          const done = await install(kernel, COPILOT_PROGRAM, {
+            accept: async candidate => (await versionOf(candidate))?.version === COPILOT_VERSION,
+            refusal: `The pinned GitHub Copilot CLI ${COPILOT_VERSION} does not run on this machine.`,
+          });
+          return done.installed ? { installed: true } : done;
         },
       },
       models,

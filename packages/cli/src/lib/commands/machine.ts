@@ -109,7 +109,9 @@ export async function installTools(
   const scan = await deps.gateway.scan();
   const wanted = scan.tools.filter(tool => harnesses.includes(tool.harness));
   const missing = wanted.filter((tool): tool is Extract<SetupTool, { installed: false }> => !tool.installed);
-  for (const tool of wanted) if (tool.installed) deps.out.report(`${tool.label} is already installed.`);
+  for (const tool of wanted)
+    if (tool.installed)
+      deps.out.report(`${tool.label} is already installed.${tool.note === undefined ? '' : ` ${tool.note}`}`);
   if (missing.length === 0) return true;
   const runnable = missing.filter(tool => tool.install.kind === 'runnable');
   for (const tool of missing) {
