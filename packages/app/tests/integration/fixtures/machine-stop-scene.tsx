@@ -37,7 +37,7 @@ const transport = new FakeTransport(request => {
   const path = request.path.split('?')[0];
   if (state === 'refused') throw new RelaySessionError('unknown device credential', RELAY_CLOSE_CODES.authRejected);
   if (state === 'replaced') throw new DaemonReplacedError('replaced');
-  if (path === '/v1/health') return json({ protocol: 1, version: '5.0.0' });
+  if (path === '/v1/health') return json({ protocol: 1, version: '5.0.0', build: 0 });
   if (path !== '/v1/plugins') return json({ ok: true });
   if (state === 'turned-away')
     return json({ error: 'this device was removed by its owner', code: 'device_revoked' }, 403);
