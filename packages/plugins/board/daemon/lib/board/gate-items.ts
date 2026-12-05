@@ -248,6 +248,8 @@ export class GateItems implements TaskWriteObserver {
     let raised = 0;
     const tasks = (await this.ports.board.cards()).map(choose);
     signal?.throwIfAborted();
+    // Nothing is at a gate: no ask to put, so the agendas are not read (a stray ask is `closeStrays`' to find).
+    if (tasks.every(task => task === undefined)) return 0;
     let pass: AsksPass;
     try {
       pass = {

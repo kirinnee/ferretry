@@ -1357,6 +1357,7 @@ unmerged says nothing. Nor does a fact move a task out of Closed or a drop, or i
 `verify` lane. A fact never passes a gate: it moves a task into one and stops there, and it neither moves nor pulls back
 a task waiting at one (Plan/Design, Released), whatever its PRs say
 ([Tasks show progress](#tasks-show-progress-their-asks-ride-the-agenda)); the "pulled back" exception above applies only outside a gate.
+The sweeps, the gates and the watcher walk the open tasks only: a closed task's view is derived when something asks for it, and the watcher stops watching a to-test task once every PR it links is final (a `shipped` task stays watched until the running version reaches its release).
 The GitHub watcher reconciles every linked task on every poll, refile and `fy task link --pr` re-evaluate at once, and a
 PR nobody has asked GitHub about is polled on the next tick. A task the owner sent back stays back until a PR newer
 than that move merges. History names the fact; no move is ever typed into a chat
