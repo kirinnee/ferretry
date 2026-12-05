@@ -17,8 +17,13 @@ let site: ReturnType<typeof Bun.serve>;
 let target: Page;
 let source: Page;
 let targetId: string;
+// Playwright's own Chrome pipe, read under Bun, hands a reply over only when the event loop next wakes: with no timer due,
+// each DevTools answer waited ~1 s, so a capture's handful of DOM commands ran into its 5 s bound on a loaded runner. The
+// worker reads its pipe through `Bun.file` and does not wait like this; a short tick keeps this file's own reads prompt.
+let awake: ReturnType<typeof setInterval> | undefined;
 
 beforeEach(async () => {
+  awake = setInterval(() => undefined, 10);
   root = await mkdtemp(join(tmpdir(), 'g27-context-'));
   site = Bun.serve({
     hostname: '127.0.0.1',
@@ -67,6 +72,7 @@ afterEach(async () => {
   await context?.close();
   site?.stop(true);
   await rm(root, { recursive: true, force: true });
+  clearInterval(awake);
 });
 
 async function fillRelated() {

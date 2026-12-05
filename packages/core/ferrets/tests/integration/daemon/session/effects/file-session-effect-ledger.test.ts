@@ -653,7 +653,8 @@ describe('FileSessionEffectLedger', () => {
     should(await other.inspect(elsewhere, FINGERPRINT)).equal('unclaimed');
     should(await subject.inspect(key, FINGERPRINT)).equal('settled');
     should(await readdir(join(sessions, SESSION, 'effects'))).eql([`${effectFileName(EFFECT)}.json`]);
-    should(await readdir(sessions)).eql([OTHER_SESSION, SESSION]);
+    // readdir answers in the filesystem's own order, which is not sorted on every filesystem.
+    should((await readdir(sessions)).sort()).eql([OTHER_SESSION, SESSION]);
   });
 });
 
