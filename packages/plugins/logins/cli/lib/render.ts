@@ -139,7 +139,7 @@ export function renderLoginRow(login: LoginView, binaryName: string): string[] {
 /** The Sign-ins tab in a terminal. */
 export function renderLoginList(list: LoginList, binaryName: string): string {
   if (list.logins.length === 0) {
-    return `No logins on ${list.machine} yet. Add one with \`${binaryName} login add claude\` (or codex).`;
+    return `No logins on ${list.machine} yet. Add one with \`${binaryName} login add <tool-or-provider>\` (tools: \`${binaryName} runtime scan\`, providers: \`${binaryName} login presets\`).`;
   }
   const lines = [`Logins on ${list.machine}:`, ''];
   for (const login of list.logins) lines.push(...renderLoginRow(login, binaryName), '');
