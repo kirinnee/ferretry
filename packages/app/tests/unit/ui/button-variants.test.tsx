@@ -25,13 +25,16 @@ describe('Button variants (Onboarding O2: one system, decision 9 renames)', () =
 
   it.each([
     ['outline', null],
-    ['ghost', 'quiet'],
-    ['danger', 'destructive'],
-  ] as const)('the old name %s is an alias that renders as the new one', async (variant, attr) => {
-    const view = await mount(<Button variant={variant}>Label</Button>);
-    expect(buttonOf(view.container).getAttribute('data-variant')).toBe(attr);
-    await view.unmount();
-  });
+    ['ghost', 'ghost'],
+    ['danger', 'danger'],
+  ] as const)(
+    'the old name %s still renders under its own name (the stylesheets draw it as its new twin until O9)',
+    async (variant, attr) => {
+      const view = await mount(<Button variant={variant}>Label</Button>);
+      expect(buttonOf(view.container).getAttribute('data-variant')).toBe(attr);
+      await view.unmount();
+    },
+  );
 
   it('size lg adds kt-btn--lg, sm adds kt-btn--sm, md adds nothing', async () => {
     const lg = await mount(<Button size="lg">A</Button>);

@@ -1325,9 +1325,7 @@ body {
 /* A FILLED control (the primary button) draws its ring inside the border box, so the ring would sit on the accent fill it is
    often the same colour as. A 1px `--surface` band inside the ring separates them: the ring reads against the band and
    against the page, at >= 3:1 (r11 S13). The band replaces the button's own shadow while the keyboard is on it. */
-.kt-btn:is([data-variant='primary'], [data-variant='destructive'], [data-variant='danger']):focus-visible:not(
-  :disabled
-) {
+.kt-btn:is([data-variant='primary'], [data-variant='destructive']):focus-visible:not(:disabled) {
   box-shadow: inset 0 0 0 calc(var(--focus-width) + 1px) var(--surface);
 }
 .kt-btn:active:not(:disabled) {
@@ -1335,7 +1333,8 @@ body {
   box-shadow: var(--shadow-active);
 }
 /* THE VARIANTS (Onboarding §3.1). `secondary` is the bare `.kt-btn` above. The old names `ghost` / `danger` are listed beside the
-   new ones ONLY until the O9 sweep has moved every call site (decision 9); the last O9 PR deletes them. */
+   new ones ONLY until the O9 sweep has moved every call site (decision 9): ghost = quiet, danger = destructive-quiet (today's danger is an
+   outline with error ink), outline = the bare `.kt-btn`. The last O9 PR deletes them. */
 .kt-btn[data-variant='primary'] {
   border-color: var(--accent);
   background: var(--accent);
@@ -1348,24 +1347,24 @@ body {
 }
 /* DESTRUCTIVE: the confirm button INSIDE a confirm dialog, the one filled --err. The label is the surface colour, the ink the
    focus band already uses on a filled control. */
-.kt-btn:is([data-variant='destructive'], [data-variant='danger']) {
+.kt-btn[data-variant='destructive'] {
   border-color: var(--err);
   background: var(--err);
   color: var(--surface);
 }
-.kt-btn:is([data-variant='destructive'], [data-variant='danger']):hover {
+.kt-btn[data-variant='destructive']:hover {
   background: color-mix(in srgb, var(--err) 88%, var(--fg));
   border-color: color-mix(in srgb, var(--err) 88%, var(--fg));
   color: var(--surface);
 }
 /* DESTRUCTIVE QUIET: the button that STARTS a destructive act (it opens the confirm): --err text, no fill, no edge. */
-.kt-btn[data-variant='destructive-quiet'] {
+.kt-btn:is([data-variant='destructive-quiet'], [data-variant='danger']) {
   border-color: transparent;
   background: transparent;
   box-shadow: none;
   color: var(--err);
 }
-.kt-btn[data-variant='destructive-quiet']:hover {
+.kt-btn:is([data-variant='destructive-quiet'], [data-variant='danger']):hover {
   background: var(--err-bg);
   border-color: transparent;
   color: var(--err);
@@ -1393,12 +1392,18 @@ body {
   box-shadow: none;
   color: var(--muted);
 }
-.kt-btn:is([data-variant='quiet'], [data-variant='ghost'], [data-variant='destructive-quiet']):disabled:not(
-  [aria-busy='true']
-),
-.kt-btn:is([data-variant='quiet'], [data-variant='ghost'], [data-variant='destructive-quiet']):disabled:not(
-  [aria-busy='true']
-):hover {
+.kt-btn:is(
+  [data-variant='quiet'],
+  [data-variant='ghost'],
+  [data-variant='destructive-quiet'],
+  [data-variant='danger']
+):disabled:not([aria-busy='true']),
+.kt-btn:is(
+  [data-variant='quiet'],
+  [data-variant='ghost'],
+  [data-variant='destructive-quiet'],
+  [data-variant='danger']
+):disabled:not([aria-busy='true']):hover {
   background: transparent;
 }
 /* BUSY (rule 3): the colour is kept, softened to 85% — busy means "working", not "unavailable". The Button disables it so it
@@ -1408,7 +1413,7 @@ body {
   opacity: 0.85;
 }
 /* On a FILLED button the busy mark is the label's own ink (it would otherwise be an accent arc on an accent or error fill). */
-.kt-btn:is([data-variant='primary'], [data-variant='destructive'], [data-variant='danger']) .fy-spinner {
+.kt-btn:is([data-variant='primary'], [data-variant='destructive']) .fy-spinner {
   --spinner-arc: currentColor;
   --spinner-track: color-mix(in srgb, currentColor 30%, transparent);
   --spinner-glow: none;

@@ -215,8 +215,9 @@ describe('Onboarding O2: the button system', () => {
         const aliases: Array<[string, string, keyof Look]> = [
           ['ghost', 'quiet', 'bg'],
           ['ghost', 'quiet', 'color'],
-          ['danger', 'destructive', 'bg'],
-          ['danger', 'destructive', 'color'],
+          ['danger', 'destructive-quiet', 'bg'],
+          ['danger', 'destructive-quiet', 'color'],
+          ['danger', 'destructive-quiet', 'border'],
           ['outline', 'secondary', 'color'],
         ];
         for (const [old, next, key] of aliases) {

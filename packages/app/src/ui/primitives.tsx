@@ -19,18 +19,14 @@ import { Spinner } from './spinner.tsx';
 type ButtonRole = 'primary' | 'secondary' | 'quiet' | 'destructive' | 'destructive-quiet';
 /**
  * The names the system had before the Onboarding redo (decision 9: `outline` -> `secondary`, `ghost` -> `quiet`, `danger` ->
- * `destructive`). They are accepted ONLY until the O9 sweep has moved every call site; the last O9 PR deletes `BUTTON_ALIASES`,
- * the three names here and the matching `[data-variant]` selectors in the stylesheets.
+ * `destructive-quiet`: today's `danger` is an outline with error ink, so the alias keeps the app looking as it did; O9 picks
+ * `destructive` or `destructive-quiet` per call site). They render under their OWN name and the stylesheets draw each exactly as its
+ * new twin, so nothing that reads `data-variant` changes before O9. The last O9 PR deletes the three names here and the
+ * `[data-variant='ghost' | 'danger']` selectors in the stylesheets.
  */
 type ButtonAlias = 'outline' | 'ghost' | 'danger';
 type ButtonVariant = ButtonRole | ButtonAlias;
 type ButtonSize = 'sm' | 'md' | 'lg';
-
-const BUTTON_ALIASES: Readonly<Record<ButtonAlias, ButtonRole>> = {
-  outline: 'secondary',
-  ghost: 'quiet',
-  danger: 'destructive',
-};
 
 export interface ButtonProps extends ComponentPropsWithRef<'button'> {
   /** primary = the ONE action that answers the page; secondary = a real alternative; quiet = Back/Cancel/Skip; destructive = the confirm INSIDE a confirm dialog; destructive-quiet = the button that STARTS a destructive act. */
@@ -73,15 +69,14 @@ export function Button({
 }: ButtonProps) {
   const reasonId = useId();
   const shown = reason !== undefined && reason !== '' && disabled === true && busy !== true;
-  const role = variant in BUTTON_ALIASES ? BUTTON_ALIASES[variant as ButtonAlias] : (variant as ButtonRole);
   const rich = busy !== undefined || icon !== undefined || busyLabel !== undefined;
   const working = busy === true;
   const ghost =
     busyLabel === undefined ? undefined : working ? (typeof children === 'string' ? children : undefined) : busyLabel;
   const button = (
     <button
-      // `secondary` is the default and needs no data-variant: `.kt-btn`'s own resting style IS the secondary variant.
-      data-variant={role === 'secondary' ? undefined : role}
+      // `secondary` (and its old name `outline`) is the default and needs no data-variant: `.kt-btn`'s own resting style IS it.
+      data-variant={variant === 'secondary' || variant === 'outline' ? undefined : variant}
       className={cn('kt-btn', size !== 'md' && `kt-btn--${size}`, className)}
       aria-busy={working ? true : undefined}
       aria-describedby={[describedBy, shown ? reasonId : undefined].filter(Boolean).join(' ') || undefined}
