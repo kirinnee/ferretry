@@ -1,4 +1,4 @@
-import { describe, it } from 'bun:test';
+import { describe, it, setSystemTime } from 'bun:test';
 import should from 'should';
 import { resolveSourceFence, type SourceFence } from '../../src/adapters/fenced-source.ts';
 import type { FileIdentity } from '../../src/lib/state-home-guard.ts';
@@ -176,6 +176,24 @@ describe('a pinned credential tree', () => {
     should(filesStated(disk)).have.length(20);
   });
 
+  it('should read a listing again in full once it is a minute old, however still its folder stood', async () => {
+    // Arrange: a mount that came and went during a listing could have left a wrong identity in it.
+    const disk = machine();
+    const fence = fenceOf();
+    await places(fence, disk);
+    disk.stats.length = 0;
+    setSystemTime(new Date(Date.now() + 61_000));
+
+    try {
+      // Act
+      await places(fence, disk);
+
+      // Assert
+      should(filesStated(disk)).have.length(20);
+    } finally {
+      setSystemTime();
+    }
+  });
   it('should walk every time on a disk that reports no timestamps', async () => {
     // Arrange
     const disk = new FakeGuardDisk();

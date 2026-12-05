@@ -101,6 +101,8 @@ type Pin = StateHomes['pinned'][number];
 /** One folder of a pinned tree as it was last listed: its stamp, and each entry's identity then. */
 interface ListedFolder {
   readonly stamp: string;
+  /** When these entries were really read (ms); a reuse keeps it, so no listing outlives {@link LISTING_LIFE_MS}. */
+  readonly listedAt: number;
   readonly entries: readonly { readonly name: string; readonly identity: FileIdentity }[];
 }
 
@@ -112,11 +114,21 @@ interface ListedFolder {
 const SETTLED_NS = 2_000_000_000n;
 
 /**
+ * How long a listing is reused before it is read again in full. A mount that came and went WHILE a listing was read
+ * (the mount table equal before and after) could leave a wrong identity in it; this bounds how long such a miss
+ * lasts. Making that mount at all needs mount rights in this daemon's own namespace.
+ */
+const LISTING_LIFE_MS = 60_000;
+
+/**
  * Each fence's folder listings from its last resolve, under the mount table they were taken with: rebuilt every
  * resolve, so a folder that went is dropped, and never reused once a mount changed (a mount over one FILE moves
  * what its name reaches without touching its folder's stamp).
  */
-const listedFolders = new WeakMap<SourceFence, { readonly mounts: string; readonly folders: Map<string, ListedFolder> }>();
+const listedFolders = new WeakMap<
+  SourceFence,
+  { readonly mounts: string; readonly folders: Map<string, ListedFolder> }
+>();
 
 /**
  * A folder's stamp — what changes whenever a name in it is added, removed or renamed (its identity, size and
@@ -155,7 +167,12 @@ async function walkPinnedTree(
   const folder = async (path: string, place: string, identity: FileIdentity): Promise<void> => {
     const stamp = stampOf(identity, BigInt(Date.now()) * 1_000_000n);
     const known = previous?.get(path);
-    const reused = stamp !== undefined && known?.stamp === stamp;
+    const nowMs = Date.now();
+    const reused =
+      stamp !== undefined &&
+      known?.stamp === stamp &&
+      nowMs - known.listedAt < LISTING_LIFE_MS &&
+      nowMs >= known.listedAt;
     let entries: ListedFolder['entries'];
     if (reused) entries = known.entries;
     else {
@@ -166,7 +183,8 @@ async function walkPinnedTree(
       }
       entries = fresh;
     }
-    if (stamp !== undefined) listed.set(path, { stamp, entries });
+    if (stamp !== undefined)
+      listed.set(path, { stamp, listedAt: reused && known !== undefined ? known.listedAt : nowMs, entries });
     for (const { name, identity: listedAs } of entries) {
       const child = join(path, name);
       // A folder is stat'ed now even from a reused listing: its own names may have changed since.
