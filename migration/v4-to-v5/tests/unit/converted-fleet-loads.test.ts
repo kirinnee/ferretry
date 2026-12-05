@@ -11,6 +11,7 @@
  * The 5.0 code is imported by path, like the other tests of this package that need a 5.0 reader: this package is not a
  * workspace member, and the load needs the runtimes plugin's daemon adapters, which no contract exports.
  */
+import { memoryPins } from '../../../../packages/plugins/runtimes/tests/support/starters.ts';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -192,6 +193,7 @@ async function loadLikeFyRuntimes() {
     logins: fakeLogins(await convertedLogins()),
     components: (hook: unknown) => (hook === ProfileMcpSource ? mcp : 'unavailable'),
     within: (work: Promise<unknown>) => work,
+    pins: memoryPins(),
   }).load();
 }
 
@@ -212,7 +214,13 @@ describe('a converted home’s fleet configuration loads the way `fy runtimes` l
     expect(Object.keys(model.runtimes).toSorted()).toEqual(RUNTIMES.map(([name]) => name).toSorted());
     expect(model.components.instructions.main).toMatchObject({ text: MAIN_DOCUMENT });
     expect(model.components.instructions['codex-notes']).toMatchObject({ text: SECOND_DOCUMENT, harness: 'codex' });
-    expect(Object.keys(model.profiles).toSorted()).toEqual(['claude-default', 'codex-default']);
+    expect(Object.keys(model.profiles).toSorted()).toEqual([
+      'claude-default',
+      'codex-default',
+      // 5.0's two built-in profiles, present in every model.
+      'ferretry-claude',
+      'ferretry-codex',
+    ]);
     expect(loaded.unreadable).toEqual([]);
   });
   // CASE 2 (logins held out of the preview) is converted-fleet-loads-preview.test.ts.

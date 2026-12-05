@@ -23,6 +23,7 @@ import {
   type ScrubBatch,
 } from './lib/conversation-index.ts';
 import { type LinkCopier, type LinkKeeper, type LinkLedger, type LinkPreviewer, LinkService } from './lib/service.ts';
+import { type ReadFrom, TitleFollower } from './lib/title-follower.ts';
 import { linkRoutes } from './routes.ts';
 
 export * from './lib/service.ts';
@@ -61,6 +62,8 @@ export interface LinkNeeds {
   readonly kept: (ferret: FerretId, link: string) => void;
   /** "Keep in sync", read from `conversation.yaml` on every listing. */
   readonly keepInSync: () => boolean;
+  /** What a running ferret's own transcript gained since a cursor: the title sweep's only input (never a tree walk). */
+  readonly readFrom: ReadFrom;
 }
 
 /**
@@ -153,6 +156,10 @@ export function buildLinks(needs: LinkNeeds) {
       return input.text.length <= DIRECT_PARSE_MAX_CHARS ? parser.parse(input) : await paced.parse(input);
     },
   });
+  const indexParsers = {
+    claude: direct(new ClaudeTranscriptParser(), parsers.claude),
+    codex: direct(new CodexTranscriptParser(), parsers.codex),
+  };
   const index = new ConversationIndex({
     sqlite: () => needs.state.sqlite(CONVERSATION_INDEX_STATE),
     sources: needs.sources,
@@ -160,10 +167,7 @@ export function buildLinks(needs: LinkNeeds) {
     ...(needs.rosterComplete === undefined ? {} : { rosterComplete: needs.rosterComplete }),
     ...(needs.scrubbing === undefined ? {} : { scrubbing: needs.scrubbing }),
     ...(needs.adoptTitle === undefined ? {} : { adoptTitle: needs.adoptTitle }),
-    parsers: {
-      claude: direct(new ClaudeTranscriptParser(), parsers.claude),
-      codex: direct(new CodexTranscriptParser(), parsers.codex),
-    },
+    parsers: indexParsers,
     nowMs: needs.clockMs,
     ...(needs.sleep === undefined ? {} : { sleep: needs.sleep }),
     ...(needs.yieldToLoop === undefined ? {} : { yieldToLoop: needs.yieldToLoop }),
@@ -181,5 +185,12 @@ export function buildLinks(needs: LinkNeeds) {
     keptPublished: needs.kept,
     keepInSync: needs.keepInSync,
   });
-  return { service, index, routes: linkRoutes(service) } as const;
+  // The title sweep's reader: a running ferret's own transcript, forward from a cursor. Every title is scrubbed before it is offered.
+  const follower = new TitleFollower({
+    readFrom: needs.readFrom,
+    parsers: indexParsers,
+    scrubbing: needs.scrubbing ?? (async work => work(text => text)),
+    adoptTitle: needs.adoptTitle ?? (async () => 'kept'),
+  });
+  return { service, index, follower, routes: linkRoutes(service) } as const;
 }

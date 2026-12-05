@@ -261,6 +261,9 @@ version_of() {
 # The same, with the recorded home and port pinned (v5 programs: their PATH; v4 programs: the original PATH and FY_URL).
 v5_version() { version_of fy_pin "$(v5_path)" - "$1"; }
 v4_version_of() { version_of orig_env "$1"; }
+# The v4 line this converter reads: 4.291.10 or later of 4.291.x, or any 4.296.x (the line the owner's machine runs; v4 is
+# frozen there until the cutover, so no v4 release changes a stored file). One pattern, so every check agrees.
+V4_LINE_RE='^4\.(291|296)\.'
 
 # macOS: drop the quarantine attribute from a file. An absent attribute is expected (exit 1 of the probe), not an error.
 unquarantine() {
@@ -305,15 +308,15 @@ preflight)
   done
   [ -d "${H}" ] || fail "no Ferretry home at ${H}"
   [ -f "${H}/layout-version" ] || fail "${H} has no layout-version: it is not a v4 home (a v5 home has none)"
-  [ "$(cat "${H}/layout-version")" = 2 ] || fail "${H}/layout-version is not 2: the converter reads layout 2 of 4.291.x only"
+  [ "$(cat "${H}/layout-version")" = 2 ] || fail "${H}/layout-version is not 2: the converter reads layout 2 of 4.291.x and 4.296.x only"
 
   v4_fy="$(command -v fy)" || fail "fy is not on PATH"
   v4_fyd="$(command -v fyd)" || fail "fyd is not on PATH"
   v4_worker=""
   if worker="$(command -v fyd-browser-worker)"; then v4_worker="${worker}"; fi # absent on a very old install: expected
   v4_version="$(version_of "${v4_fy}")" || fail "'${v4_fy} --version' printed no version"
-  [[ ${v4_version} =~ ^4\.291\.([0-9]+)$ ]] || fail "fy is ${v4_version}; the converter needs 4.291.10 or later of 4.291.x (bring v4 up first, by the install kind)"
-  [ "${BASH_REMATCH[1]}" -ge 10 ] || fail "fy is ${v4_version}; 4.291.10 is the first v4 that refuses the jump to 5.x without --major: update to it first (never 'fy daemon update --yes' bare)"
+  [[ ${v4_version} =~ ^4\.(291|296)\.([0-9]+)$ ]] || fail "fy is ${v4_version}; the converter needs 4.291.10 or later of 4.291.x, or 4.296.x (bring v4 up first, by the install kind)"
+  [ "${BASH_REMATCH[1]}" = 296 ] || [ "${BASH_REMATCH[2]}" -ge 10 ] || fail "fy is ${v4_version}; 4.291.10 is the first v4 that refuses the jump to 5.x without --major: update to it first (never 'fy daemon update --yes' bare)"
 
   # The converter and the programs come from ONE released tag, which is the checkout this script lives in.
   src="$(git -C "${CONVERTER_DIR}" rev-parse --show-toplevel)" || fail "this script is not inside a git checkout"
@@ -643,7 +646,7 @@ backup)
   case "${status}" in
   0) ;;
   3) echo "❌ the dry run says a step would not convert (exit 3): read the summary to the owner. NOTHING was moved and v4 is still stopped: run rollback --owner-yes (or fy daemon start with the v4 fy) to bring v4 back, and wait for a fixed converter" >&2 && exit 3 ;;
-  2) echo "❌ the converter refused (exit 2): not a stopped 4.291.x home, the v4 daemon holds its lock, or the target is not empty. NOTHING was moved" >&2 && exit 2 ;;
+  2) echo "❌ the converter refused (exit 2): not a stopped 4.291.x or 4.296.x home, the v4 daemon holds its lock, or the target is not empty. NOTHING was moved" >&2 && exit 2 ;;
   *) fail "the converter dry run exited ${status}. Nothing was moved" ;;
   esac
   [ ! -e "${B}.dry-target" ] || fail "the dry run created ${B}.dry-target: that must never happen"
@@ -1257,12 +1260,12 @@ rollback)
       # or refuse BEFORE any move. v4 programs first (the notes say the last daemon launched was v4), else v5 programs.
       stop_with=""
       stop_fy="$(resolve "$(note_get ORIG_PATH)" fy)" || stop_fy=""
-      if [ -n "${stop_fy}" ] && out="$(v4_version_of "${stop_fy}")" && [[ ${out} =~ ^4\.291\. ]]; then
+      if [ -n "${stop_fy}" ] && out="$(v4_version_of "${stop_fy}")" && [[ ${out} =~ ${V4_LINE_RE} ]]; then
         stop_with=v4
       elif stop_fy="$(v5_fy)" && out="$(v5_version "${stop_fy}")" && [[ ${out} =~ ^5\. ]]; then
         stop_with=v5
       fi
-      [ -n "${stop_with}" ] || fail "a daemon is running or may be (${DAEMON_WHY}), and fy here is neither v4 (4.291.x) nor v5, so the right way to stop it cannot be chosen. Nothing was moved and nothing was written: stop that daemon yourself, then run rollback again"
+      [ -n "${stop_with}" ] || fail "a daemon is running or may be (${DAEMON_WHY}), and fy here is neither v4 (4.291.x or 4.296.x) nor v5, so the right way to stop it cannot be chosen. Nothing was moved and nothing was written: stop that daemon yourself, then run rollback again"
       say "⚙️ a daemon is running or may be (${DAEMON_WHY}); the notes record no v5 launch, but that does not show it is v4: reaching a quiet point, then stopping it with the ${stop_with} fy (panes keep running)"
       rb_quiet before
       stop_ok=0
@@ -1478,10 +1481,10 @@ rollback)
       ;;
     rehearsal) say "📝 a rehearsal build changed no installed package: nothing to restore" ;;
     manual | *)
-      # The owner restores the v4 programs by hand; a rerun recognises it (fy AND fyd print 4.291.x) and goes on.
+      # The owner restores the v4 programs by hand; a rerun recognises it (fy AND fyd print 4.291.x or 4.296.x) and goes on.
       v4_back=0
-      if got_fy="$(v4_version_of "$(resolve "$(note_get ORIG_PATH)" fy)" 2>/dev/null)" && got_fyd="$(v4_version_of "$(resolve "$(note_get ORIG_PATH)" fyd)" 2>/dev/null)" && [[ ${got_fy} =~ ^4\.291\. ]] && [[ ${got_fyd} =~ ^4\.291\. ]]; then v4_back=1; fi
-      [ "${v4_back}" = 1 ] || fail "restore the v4 programs (4.291.10 or later) by hand, the way this machine installs Ferretry, then run rollback again (the homes are already restored)"
+      if got_fy="$(v4_version_of "$(resolve "$(note_get ORIG_PATH)" fy)" 2>/dev/null)" && got_fyd="$(v4_version_of "$(resolve "$(note_get ORIG_PATH)" fyd)" 2>/dev/null)" && [[ ${got_fy} =~ ${V4_LINE_RE} ]] && [[ ${got_fyd} =~ ${V4_LINE_RE} ]]; then v4_back=1; fi
+      [ "${v4_back}" = 1 ] || fail "restore the v4 programs (4.291.10 or later, or 4.296.x) by hand, the way this machine installs Ferretry, then run rollback again (the homes are already restored)"
       say "📝 the v4 programs are back (fy ${got_fy}, fyd ${got_fyd}): going on"
       ;;
     esac
@@ -1491,7 +1494,7 @@ rollback)
 
   # 4. v4 again: ORIGINAL PATH and FY_URL exactly as recorded (never the shell's current ones).
   got="$(fy4 --version)" || fail "fy does not run with the recorded PATH"
-  [[ ${got} =~ 4\.291\.[0-9]+ ]] || fail "fy --version prints '${got}', not 4.291.x: the v4 programs are not back"
+  [[ ${got} =~ 4\.(291|296)\.[0-9]+ ]] || fail "fy --version prints '${got}', not 4.291.x or 4.296.x: the v4 programs are not back"
   fy4 daemon start || fail "'fy daemon start' failed: if it says v4 is already running, run 'fy daemon restart'"
   mark v4-daemon-started
 

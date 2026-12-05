@@ -3,8 +3,8 @@ import type { Standing } from './inventory.ts';
 /**
  * What a blocked package shows (§9.6, §5.2): ONE line in its tab, screens and panels for that daemon. The direction
  * comes from the release versions (`GET /v1/health` against the version this app was built from): app newer, the
- * daemon needs an update; daemon newer, the app needs a reload. Equal versions with different hashes (two builds of
- * one version) read as "reload", which is the cheap remedy.
+ * daemon needs an update; daemon newer, the app needs a reload. Equal versions are ordered by the build stamp (the
+ * commit time, `BUILD_TIME`): the older build is the one to update or reload; equal stamps are the same build.
  */
 
 /** The command a person runs to update a daemon; the `fy` binary name is single-sourced and this is owner text. */
@@ -26,7 +26,7 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-export type Remedy = 'update-daemon' | 'reload-app';
+export type Remedy = 'update-daemon' | 'reload-app' | 'same-build';
 
 /**
  * Said full-screen when the daemon answered the plugin list but what came back was not a plugin list, or the read failed
@@ -43,16 +43,37 @@ export function deviceRefusedSentence(reason: string | undefined): string {
   return `This device was refused: ${reason === undefined ? 'the daemon did not say why' : reason.replace(/[.\s]+$/u, '')}.`;
 }
 
-export function remedyFor(appVersion: string, daemonVersion: string | undefined): Remedy {
-  if (daemonVersion === undefined) return 'reload-app';
-  return compareVersions(appVersion, daemonVersion) > 0 ? 'update-daemon' : 'reload-app';
+/** One side of the comparison: its release version and the commit time it was built from (`undefined`: it says none). */
+export interface BuildFacts {
+  readonly version: string;
+  readonly build?: number | undefined;
+}
+
+/**
+ * Which side is older. A different version decides first (an explicit release bump wins across channels). On the SAME
+ * version the build stamp decides: the bigger is newer, a daemon that says none predates the stamp so is older, and
+ * equal non-zero stamps are one build (`same-build`: reloading or updating changes nothing). Both stamps 0 (two source
+ * runs) cannot be told apart, so it stays the cheap "reload".
+ */
+export function remedyFor(app: BuildFacts & { readonly build: number }, daemon: BuildFacts | undefined): Remedy {
+  if (daemon === undefined) return 'reload-app';
+  const byVersion = compareVersions(app.version, daemon.version);
+  if (byVersion !== 0) return byVersion > 0 ? 'update-daemon' : 'reload-app';
+  if (daemon.build === undefined) return 'update-daemon';
+  if (app.build === daemon.build) return app.build === 0 ? 'reload-app' : 'same-build';
+  return app.build > daemon.build ? 'update-daemon' : 'reload-app';
 }
 
 /** The full-screen sentence for a protocol or core mismatch. */
 export function wholeDaemonSentence(remedy: Remedy): string {
-  return remedy === 'update-daemon'
-    ? `This daemon needs an update: run \`${UPDATE_DAEMON_COMMAND}\` on that machine.`
-    : 'Reload to get the new app.';
+  switch (remedy) {
+    case 'update-daemon':
+      return `This daemon needs an update: run \`${UPDATE_DAEMON_COMMAND}\` on that machine.`;
+    case 'same-build':
+      return 'This app and the daemon are the same build but disagree on a contract. That is a bug, and neither a reload nor an update fixes it.';
+    case 'reload-app':
+      return 'Reload to get the new app.';
+  }
 }
 
 /**

@@ -17,6 +17,7 @@ import {
 } from '../client/sentences.ts';
 import type { DaemonTransport } from '../client/transport.ts';
 import { type DaemonList, daemonTitle, type PairedDaemon } from '../daemons/daemon-list.ts';
+import { BUILD_TIME } from '@ferretry/kernel/contract';
 import type { RouteDecl } from '@ferretry/kernel/manifest';
 import { DaemonReachCache } from './every-daemon.ts';
 import { GrantsCache } from './grants-cache.ts';
@@ -72,6 +73,8 @@ const NAVIGATION_GRACE_MS = 5_000;
 
 export interface ShellRuntimeOptions {
   readonly appVersion: string;
+  /** The commit time this app was built from: this build's own `BUILD_TIME` unless a suite stands in another. */
+  readonly appBuild?: number;
   readonly surfaces: readonly SurfaceEntry[];
   readonly daemons: DaemonList;
   readonly connect: TransportFactory;
@@ -139,6 +142,7 @@ function standingsKey(surfaces: readonly SurfaceEntry[], standing: (id: string) 
 
 export class ShellRuntime {
   readonly appVersion: string;
+  readonly appBuild: number;
   readonly surfaces: readonly SurfaceEntry[];
   readonly byId: ReadonlyMap<string, SurfaceEntry>;
   readonly daemons: DaemonList;
@@ -199,6 +203,7 @@ export class ShellRuntime {
     startNoWaitSync(globalThis.navigator?.serviceWorker);
     globalThis.addEventListener?.('online', () => this.retryReads());
     this.appVersion = options.appVersion;
+    this.appBuild = options.appBuild ?? BUILD_TIME;
     this.surfaces = options.surfaces;
     this.byId = indexSurfaces(options.surfaces);
     this.daemons = options.daemons;
@@ -339,7 +344,11 @@ export class ShellRuntime {
 
   remedy(daemon: string): Remedy {
     const connection = this.#connections.get(daemon);
-    return remedyFor(this.appVersion, connection?.kind === 'connected' ? connection.client.daemonVersion : undefined);
+    const client = connection?.kind === 'connected' ? connection.client : undefined;
+    return remedyFor(
+      { version: this.appVersion, build: this.appBuild },
+      client?.daemonVersion === undefined ? undefined : { version: client.daemonVersion, build: client.daemonBuild },
+    );
   }
 
   /** The full-screen sentence when nothing may run on this daemon, else `undefined`. */

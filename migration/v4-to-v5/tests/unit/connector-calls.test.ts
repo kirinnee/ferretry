@@ -29,6 +29,7 @@ const lineOf = (tool: string, args: string): string =>
     at: '2026-11-24T00:00:00.000Z',
     tool,
     grantId: 'cg_liveliveli',
+    tokenId: 'a1b2c3d4e5f6', // 4.296.0 writes the access token's first 12 hex digits on every line
     args: { text: args },
     outcome: 'ok',
   });
@@ -88,4 +89,19 @@ test('a record that fits v5 only without the restamp is named, not counted as ke
   expect(named?.why).toContain('state/connector/calls.jsonl record 2');
   expect(named?.why).toContain('1 MiB');
   expect(JSON.stringify(report)).not.toContain('€€€');
+});
+
+test('a v4 line v5 would not return (no tokenId) is named, not counted as kept', async () => {
+  const { tokenId: _tokenId, ...without } = JSON.parse(lineOf('stop_ferret', 'a')) as Record<string, unknown>;
+  await raw('state/connector/calls.jsonl', [lineOf('spawn_ferret', 'b'), JSON.stringify(without)]);
+  const report = await connectorStep.run(ctx());
+  expect(report.status, report.note).toBe('converted');
+  const back = await readBack();
+  expect(back.unreadable).toBe(0);
+  expect(back.records).toHaveLength(1);
+  expect(report.kept).toContainEqual({
+    what: 'connector write-tool call records (calls.1.jsonl + calls.jsonl, in order)',
+    count: 1,
+  });
+  expect(report.notCarried.find(item => item.what.includes('calls-log lines'))?.why).toContain('1 line(s)');
 });

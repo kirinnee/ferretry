@@ -58,7 +58,11 @@ import {
  *    again ONCE, through the same guard. Every plugin's call takes this path, so none of them asks for itself.
  */
 
-const HealthEnvelopeSchema = z.object({ protocol: z.number().int(), version: z.string().max(64) });
+const HealthEnvelopeSchema = z.object({
+  protocol: z.number().int(),
+  version: z.string().max(64),
+  build: z.number().int().nonnegative().optional(),
+});
 
 export const INVENTORY_ROUTE = 'GET /v1/plugins';
 export const HEALTH_ROUTE = 'GET /v1/health';
@@ -249,6 +253,7 @@ export class DaemonClient {
   readonly #onRead: DaemonClientOptions['onRead'];
   #standings: ReadonlyMap<string, Standing>;
   #daemonVersion: string | undefined;
+  #daemonBuild: number | undefined;
   #ready: Promise<void>;
   #settle: () => void = () => {};
   #reading: Promise<void> | undefined;
@@ -400,6 +405,11 @@ export class DaemonClient {
 
   get daemonVersion(): string | undefined {
     return this.#daemonVersion;
+  }
+
+  /** The commit time the daemon says it was built from; `undefined` when it says none. */
+  get daemonBuild(): number | undefined {
+    return this.#daemonBuild;
   }
 
   standing(id: string): Standing {
@@ -565,8 +575,10 @@ export class DaemonClient {
       );
       const parsed = HealthEnvelopeSchema.safeParse(health.body);
       this.#daemonVersion = parsed.success ? parsed.data.version : undefined;
+      this.#daemonBuild = parsed.success ? parsed.data.build : undefined;
     } catch {
       this.#daemonVersion = undefined;
+      this.#daemonBuild = undefined;
     }
     if (this.#stopped) return;
     this.#provisional = false;

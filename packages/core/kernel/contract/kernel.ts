@@ -79,6 +79,11 @@ export const SESSION_CREDENTIAL_FEATURE = 'session.credential.1';
 export const HealthSchema = z.strictObject({
   protocol: z.literal(PROTOCOL),
   version: z.string(),
+  /**
+   * The commit time (unix seconds) this daemon was built from: orders two builds of one version (`BUILD_TIME`). This
+   * daemon always says it; only a reader's test double leaves it out, and an app reads a daemon without it as older.
+   */
+  build: z.number().int().nonnegative().optional(),
   features: z.array(z.string()).optional(),
 });
 export type Health = z.infer<typeof HealthSchema>;

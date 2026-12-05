@@ -58,6 +58,19 @@ const hostedAppOrigin = (() => {
 })();
 
 /**
+ * THIS BUILD'S STAMP (the commit's unix time), from the one script every build route asks (`scripts/ci/build-time.sh`).
+ * The daemon compile sets the same define from the same script, so the app and a daemon built from one commit say one
+ * number (`@ferretry/kernel/contract` `BUILD_TIME`).
+ */
+const buildTime = (() => {
+  const script = fileURLToPath(new URL('../../scripts/ci/build-time.sh', import.meta.url));
+  const result = spawnSync(script, [], { encoding: 'utf8' });
+  if (result.error !== undefined) throw new Error(`scripts/ci/build-time.sh could not run: ${result.error.message}`);
+  if (result.status !== 0) throw new Error(`scripts/ci/build-time.sh failed: ${(result.stderr ?? '').trim()}`);
+  return Number((result.stdout ?? '').trim());
+})();
+
+/**
  * THE NEWEST RELEASE NOTES, stamped in at build time for Updates' "What's new" (`plugins/updates/app/lib/changelog.ts`).
  * The repository's `Changelog.md` is part of every checkout; only the first `RECENT_RELEASES` sections ship, so the
  * bundle carries a screenful of history and not four hundred releases. The app never fetches these at run time.
@@ -71,6 +84,7 @@ const recentChangelog = readFileSync(fileURLToPath(new URL('../../Changelog.md',
 
 export default defineConfig({
   define: {
+    __FY_BUILD_TIME__: JSON.stringify(buildTime),
     __FY_CHANGELOG__: JSON.stringify(recentChangelog),
     __FY_HOSTED_APP_ORIGIN__: JSON.stringify(hostedAppOrigin),
     __FY_RELAY_DIRECTORY__: JSON.stringify(
