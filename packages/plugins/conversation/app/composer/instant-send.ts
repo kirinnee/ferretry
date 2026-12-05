@@ -8,6 +8,8 @@
 
 import type { DraftSent } from '../../contract/index.ts';
 import type { ComposerApi } from './composer-api.ts';
+import type { DaemonDraftStore } from './drafts.ts';
+import { type DaemonFerretScope, daemonFerretKey } from './seam.ts';
 import { type OutboxFile, type SendOutbox } from './send-outbox.ts';
 
 /** A message that could wait for the connection only in this tab's memory: not sent, and still in the box. */
@@ -45,7 +47,12 @@ export interface SendWhere {
 export const startSend = (
   where: SendWhere,
   send: SendStart,
-): { readonly requestId: string | undefined; readonly end: Promise<SendEnd> } => {
+): {
+  readonly requestId: string | undefined;
+  readonly end: Promise<SendEnd>;
+  /** `true` once this device's own copy is durably committed; `false` when it could not keep one. */
+  readonly stored: Promise<boolean>;
+} => {
   const { outbox, api, daemonId, ferretId } = where;
   const body = {
     message: send.message,
@@ -62,9 +69,9 @@ export const startSend = (
         return { ok: false, cause };
       }
     })();
-    return { requestId: undefined, end };
+    return { requestId: undefined, end, stored: Promise.resolve(false) };
   }
-  const { entry, result } = outbox.start(
+  const { entry, result, stored } = outbox.start(
     {
       daemonId,
       ferretId,
@@ -94,7 +101,67 @@ export const startSend = (
     },
     (cause): SendEnd => ({ ok: false, cause }),
   );
-  return { requestId: entry.id, end };
+  return { requestId: entry.id, end, stored };
+};
+
+type HoldStore = Pick<DaemonDraftStore, 'load' | 'save' | 'clear'>;
+
+/** Where the words of sends not yet safe on this device are kept: apart from the draft, which the box empties at once. */
+const heldScope = (scope: DaemonFerretScope): DaemonFerretScope => ({
+  ...scope,
+  ferretId: `${scope.ferretId}\u0000unsent`,
+});
+
+/** The held words of every send of this tab not yet safe, by scope then request: the slot in the store is their joined image. */
+const holds = new Map<string, Map<string, string>>();
+const holdKey = daemonFerretKey;
+
+const writeHolds = (store: HoldStore, scope: DaemonFerretScope): void => {
+  const mine = holds.get(holdKey(scope));
+  if (mine === undefined || mine.size === 0) {
+    holds.delete(holdKey(scope));
+    store.clear(heldScope(scope));
+    return;
+  }
+  store.save(heldScope(scope), [...mine.values()].join('\n\n'));
+};
+
+/**
+ * The box empties on the tap, but the words are in the outbox only in memory until IndexedDB commits them. Until then
+ * they are ALSO kept here, so a tab closed right after Send does not take the only copy. They are let go once the commit
+ * is durable, or — when this device could not keep a copy — once the machine has accepted the message (or refused it,
+ * and the box has the words back).
+ */
+export const holdWords = (
+  store: HoldStore,
+  scope: DaemonFerretScope,
+  words: string,
+  started: {
+    readonly requestId: string | undefined;
+    readonly end: Promise<SendEnd>;
+    readonly stored: Promise<boolean>;
+  },
+): void => {
+  if (started.requestId === undefined || words.trim() === '') return;
+  const id = started.requestId;
+  const key = holdKey(scope);
+  const mine = holds.get(key) ?? new Map<string, string>();
+  mine.set(id, words);
+  holds.set(key, mine);
+  writeHolds(store, scope);
+  const release = (): void => {
+    if (holds.get(key)?.delete(id) === true) writeHolds(store, scope);
+  };
+  void started.stored.then(durable => (durable ? release() : undefined), release);
+  void started.end.then(release, release);
+};
+
+/** Words a closed tab left held: they go back into the box, once. */
+export const takeHeldWords = (store: HoldStore, scope: DaemonFerretScope): string => {
+  const words = store.load(heldScope(scope));
+  holds.delete(holdKey(scope));
+  if (words !== '') store.clear(heldScope(scope));
+  return words;
 };
 
 const answered = (result: unknown, requestId?: string): SendEnd => {

@@ -324,6 +324,8 @@ export interface OutboxView {
   readonly disposition?: string;
   /** Names of the files it carries that are not uploaded yet: they go up before the send. */
   readonly files?: readonly string[];
+  /** The row is the machine's own; this device only keeps it drawn until the chat can show it (see {@link joinOutbox}). */
+  readonly kept?: true;
 }
 
 /**
@@ -340,11 +342,28 @@ export const joinOutbox = (
 ): readonly LedgerSendRecord[] => {
   const known = new Set(rows.map(row => row.sendId));
   const unknown = entries.filter(entry => !known.has(entry.id));
-  if (unknown.length === 0) return rows;
+  // A message the machine accepted that its own record shows only as WAITING (in the agent's queue) stays drawn: the
+  // chat hides a waiting row of the machine's, and the row must not vanish between "Sent" and the agent reading it.
+  const kept = new Map(
+    entries.filter(entry => entry.phase === 'sent' && known.has(entry.id)).map(entry => [entry.id, entry]),
+  );
+  const joined =
+    kept.size === 0
+      ? rows
+      : rows.map(row => {
+          const entry = kept.get(row.sendId);
+          if (entry === undefined || row.outbox !== undefined || (row.fate !== 'accepted' && row.fate !== 'queued'))
+            return row;
+          return {
+            ...row,
+            outbox: { reason: WAITING_REASON, phase: 'sent' as const, position: 1, of: 1, kept: true as const },
+          };
+        });
+  if (unknown.length === 0) return joined;
   // "Nth of M" counts only what is still on this device, not what the machine already accepted.
   const waiting = unknown.filter(entry => entry.phase !== 'sent');
   return [
-    ...rows,
+    ...joined,
     ...unknown.map((entry): LedgerSendRecord => {
       const delivered = entry.phase === 'sent' && entry.disposition === 'delivered';
       return {
@@ -353,6 +372,8 @@ export const joinOutbox = (
         message: entry.message,
         attachmentIds: [...entry.attachmentIds],
         fate: delivered ? 'delivered' : 'accepted',
+        // The machine's own word that it has it, so the row is held as "landing" until the transcript carries it.
+        ...(delivered && entry.landedAt !== undefined ? { fateAt: entry.landedAt } : {}),
         senderKind: 'human',
         ...(delivered ? {} : { queue: { state: 'queued' as const, stateAt: entry.createdAt, revision: 0 } }),
         outbox: {
@@ -367,15 +388,6 @@ export const joinOutbox = (
       };
     }),
   ];
-};
-
-/** The ids of rows this device kept after the machine accepted them that the machine's own rows now show. */
-export const landedIdsShown = (
-  rows: readonly LedgerSendRecord[],
-  entries: readonly OutboxEntry[],
-): readonly string[] => {
-  const known = new Set(rows.map(row => row.sendId));
-  return entries.filter(entry => entry.phase === 'sent' && known.has(entry.id)).map(entry => entry.id);
 };
 
 /** What taking one message back out of a ferret's queue came to: gone, or already in the agent's hands. */

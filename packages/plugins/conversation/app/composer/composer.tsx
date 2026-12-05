@@ -80,7 +80,7 @@ import {
   reinsertTranscriptionText,
 } from './seam.ts';
 import type { WorkSearchPort } from '../search/work-search.ts';
-import { type SendEnd, startSend } from './instant-send.ts';
+import { holdWords, type SendEnd, startSend, takeHeldWords } from './instant-send.ts';
 import { useSendOutbox } from './send-outbox-wiring.ts';
 import { STILL_UNCONFIRMED_LINE, type UnconfirmedAction, unconfirmedSendOf } from './unconfirmed-send.ts';
 import { UnconfirmedSendNotice } from './unconfirmed-send-notice.tsx';
@@ -777,6 +777,13 @@ export function Composer({
     setVim(initialVimState);
   }, [draftStore, scope, setDraft]);
 
+  // Words a closed tab held while their copy on this device was not yet safe come back into the box, once.
+  useEffect(() => {
+    const held = takeHeldWords(draftStore, scope);
+    const base = draftStore.load(scope);
+    if (held !== '' && !base.includes(held)) setDraft(base.trim() === '' ? held : `${held}\n${base}`);
+  }, [draftStore, scope, setDraft]);
+
   // Turning the preference off must not leave a reader stranded in a mode whose
   // exit key is the one they no longer have.
   useEffect(() => {
@@ -860,18 +867,11 @@ export function Composer({
         (attachmentIds.length > 0 || attachments.deferred.length > 0 || location?.kind === 'ready') &&
         !disabled &&
         !sending));
+  // `interrupt` (⌘/Ctrl+⇧+↵) is the ONLY way a send asks for `now` (it presses Escape on the agent's pane); never derived from the page's guess.
   /**
-   * `interrupt` is the ONLY way a send asks the daemon for `now`, and only the explicit ⌘/Ctrl+⇧+↵
-   * reaches it. `now` makes the daemon press Escape on the agent's pane, which stops a turn — so it
-   * is never derived from what this page THINKS the agent is doing: a stale idle reading would
-   * otherwise interrupt real work. Every ordinary send (Enter, the ↑ button, any send-key mode) is
-   * queued behind a running turn instead.
-   */
-  /**
-   * The words of a send leave the box — as soon as the press is taken, since they are in the outbox by then. It may be
-   * undone long after the press, and the composer may be showing ANOTHER session by then: that session's text, files and
-   * place are not this send's to empty, so only the sent session's saved draft is let go. Otherwise exactly the sent
-   * words leave the draft — on every device — and anything typed since, here or elsewhere, stays.
+   * The words of a send leave the box as soon as the press is taken (see `holdWords` for the copy kept meanwhile). The
+   * composer may show ANOTHER session by then: only the sent session's saved draft is let go. Otherwise exactly the sent
+   * words leave the draft — on every device — and anything typed since stays.
    */
   const emptyBox = (mark: SharedDraftSendMark, sentScope: DaemonFerretScope, requestId?: string): void => {
     const left = shared.sent(mark, requestId);
@@ -925,8 +925,7 @@ export function Composer({
     setOccupied(null);
     setUnconfirmed(null);
     const typed = draft.trim();
-    // The block is plain text in the message: that is how an agent receives it, and how the sent
-    // message redraws it as a chip.
+    // The location block is plain text in the message: how an agent receives it, and how the sent row redraws it as a chip.
     const message = isDetached
       ? typed
       : location?.kind === 'ready'
@@ -970,6 +969,7 @@ export function Composer({
       // The row is drawn and the words are in the outbox: the box empties NOW. The lock holds until it has emptied, so a
       // second press on the same words is no second message.
       sentFrom.current = draft;
+      holdWords(draftStore, sentScope, draft, started);
       emptyBox(mark, sentScope, started.requestId);
       submitLock.current = false;
       void started.end.then(finish);

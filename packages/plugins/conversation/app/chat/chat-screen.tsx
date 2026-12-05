@@ -41,7 +41,7 @@ import { isDeviceRefused } from '../features/offline-copy/device-refused.ts';
 import { OfflineCopyNote } from '../features/offline-copy/offline-copy-note.tsx';
 import { useOfflineCopy } from '../features/offline-copy/use-offline-copy.ts';
 import { QueueActionsContext } from '../queue/queue-actions-context.tsx';
-import { joinOutbox, joinQueue, landedIdsShown, queueActions } from '../queue/send-queue.ts';
+import { joinOutbox, joinQueue, queueActions } from '../queue/send-queue.ts';
 import { useSendView } from '../queue/use-send-view.ts';
 import { pendingQuestionOf, type PendingQuestion } from '../questions/question-form.tsx';
 import { logSearchOf, type ChatSearchPort } from '../search/chat-search.tsx';
@@ -60,6 +60,7 @@ import {
 } from './chat-refresh.ts';
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
 import { placeLedgerRows } from './ledger-placement.ts';
+import { landedIdsShown } from './waiting-fold.ts';
 import { type LedgerSendRecord, ledgerFeed, parseLedgerSendsResponse } from './send-ledger.ts';
 import { type AskReply, SessionChatPage } from './session-chat-page.tsx';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';

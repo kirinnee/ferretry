@@ -1,12 +1,16 @@
-// WAITING MESSAGES, HIDDEN FROM THE CHAT.
+// WAITING MESSAGES, HIDDEN FROM THE CHAT — EXCEPT THE ONES THIS DEVICE JUST SENT.
 //
-// A message that has not gone into the ferret yet — the owner's send saved on this device, a send in the
-// machine's queue, a ferret's note held to be combined with others — is not part of the conversation, so
-// the chat does not draw it at all (the owner's call, 2026-11-04: "hide fully"). It lives on the Queue
-// page, where each can be read, edited or taken back, and appears in the chat once it is delivered. A
-// message that needs the person (failed, refused, unconfirmed, typed but not sent) is NOT waiting and stays.
-// Pure decisions: no clock, no network.
+// A message that has not gone into the ferret yet — a send in the machine's queue, a ferret's note held to be
+// combined with others — is not part of the conversation, so the chat does not draw it at all (the owner's call,
+// 2026-11-04: "hide fully"). It lives on the Queue page, where each can be read, edited or taken back, and appears in
+// the chat once it is delivered. A message that needs the person (failed, refused, unconfirmed, typed but not sent) is
+// NOT waiting and stays.
+//
+// The owner's own send is the exception (2026-12-04, "it should immediately show on the conversation itself"): while
+// this device still holds it (sending, queued on this phone, sent) it is drawn, and it is handed off ONLY to a visible
+// replacement with the same id (`landedIdsShown`). Pure decisions: no clock, no network.
 
+import type { OutboxEntry } from '../composer/send-outbox.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import { effectiveQueueState } from '../queue/send-queue.ts';
 import type { TranscriptEntry } from './transcript-entries.ts';
@@ -18,8 +22,8 @@ import type { TranscriptEntry } from './transcript-entries.ts';
 export const isWaitingSend = (record: LedgerSendRecord): boolean => {
   if (record.fate !== 'accepted' && record.fate !== 'queued') return false;
   if (record.unread !== undefined || record.typedNotSent === true || record.withdrawn === true) return false;
-  // Saved on this device: waiting for a connection, unless the machine refused it (then the person must act).
-  if (record.outbox !== undefined) return record.outbox.refused !== true;
+  // Held by this device: the person's own send, drawn from the tap (sending, queued on this phone, sent, refused).
+  if (record.outbox !== undefined) return false;
   const state = effectiveQueueState(record);
   if (state !== undefined) return state === 'queued';
   // No queue view (a daemon from before the queue): the ledger's own word — held for a revive, or in the
@@ -37,4 +41,16 @@ export const hideWaiting = (entries: readonly TranscriptEntry[]): readonly Trans
       !isWaitingSend(entry.ledger),
   );
   return kept.length === entries.length ? entries : kept;
+};
+
+/**
+ * The ids of messages this device kept drawn after the machine accepted them, whose own row the chat can now show: the
+ * machine's record has the id AND is not itself waiting (a waiting one is hidden, so the kept row must stay).
+ */
+export const landedIdsShown = (
+  rows: readonly LedgerSendRecord[],
+  entries: readonly OutboxEntry[],
+): readonly string[] => {
+  const visible = new Set(rows.filter(row => !isWaitingSend(row)).map(row => row.sendId));
+  return entries.filter(entry => entry.phase === 'sent' && visible.has(entry.id)).map(entry => entry.id);
 };

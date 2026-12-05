@@ -51,6 +51,8 @@ const ANSWERED_DETAIL = 'the agent has replied since this message arrived';
 const outboxReceipt = (record: LedgerSendRecord, detail: string): SendReceipt | undefined => {
   const outbox = record.outbox;
   if (outbox === undefined) return undefined;
+  // The machine's own row is drawn, and its queue word is the later tick: this device only keeps the row on screen.
+  if (outbox.kept === true) return undefined;
   if (outbox.refused === true) return { kind: 'failed', name: 'Not sent', detail: outbox.reason, chip: 'not sent' };
   if (outbox.phase === 'sending')
     return { kind: 'sending', name: 'Sending', detail: `${detail}; on its way to the machine` };

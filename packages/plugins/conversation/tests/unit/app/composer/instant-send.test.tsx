@@ -13,7 +13,8 @@ import {
   forgetOutbox,
   SendOutboxProvider,
 } from '../../../../app/composer/send-outbox-wiring.ts';
-import { joinOutbox, landedIdsShown } from '../../../../app/queue/send-queue.ts';
+import { joinOutbox } from '../../../../app/queue/send-queue.ts';
+import { landedIdsShown } from '../../../../app/chat/waiting-fold.ts';
 import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
 
 ensureDom();
@@ -180,7 +181,9 @@ describe('the rows a chat draws for them', () => {
     } as LedgerSendRecord;
     expect(joinOutbox([ledger], [sent])).toHaveLength(1);
     expect(landedIdsShown([], [sent])).toEqual([]);
-    expect(landedIdsShown([ledger], [sent])).toEqual([sent.id]);
+    // A row the machine holds as WAITING is hidden by the chat, so it is not yet the moment to let go.
+    expect(landedIdsShown([ledger], [sent])).toEqual([]);
+    expect(landedIdsShown([{ ...ledger, fate: 'delivered' }], [sent])).toEqual([sent.id]);
   });
 });
 
@@ -197,7 +200,11 @@ class Memory implements DraftStorage {
 const daemon = daemonConnection('is');
 const quiet = { onRecovered: () => () => undefined, onOnline: () => () => undefined };
 
-const mount = async (send: (...args: unknown[]) => Promise<unknown>, backend = new MemoryOutboxBackend()) => {
+const mount = async (
+  send: (...args: unknown[]) => Promise<unknown>,
+  backend = new MemoryOutboxBackend(),
+  store = new DaemonDraftStore(new Memory()),
+) => {
   const daemonOutbox = createDaemonOutbox({ daemonId: daemon.daemonId, backend, environment: quiet });
   await daemonOutbox.outbox.drainAll();
   await tick();
@@ -212,7 +219,7 @@ const mount = async (send: (...args: unknown[]) => Promise<unknown>, backend = n
       <Composer
         api={{ send: async (...args: unknown[]) => (await send(...args)) as never }}
         daemon={daemon}
-        draftStore={new DaemonDraftStore(new Memory())}
+        draftStore={store}
         ferretId="s1"
       />
     </SendOutboxProvider>
@@ -230,7 +237,7 @@ const mount = async (send: (...args: unknown[]) => Promise<unknown>, backend = n
       const form = tree.root.findByType('form');
       for (let i = 0; i < times; i += 1) form.props.onSubmit({ preventDefault() {} });
     });
-  return { outbox: daemonOutbox.outbox, tree, type, box, press };
+  return { outbox: daemonOutbox.outbox, tree, type, box, press, store };
 };
 
 describe('the composer on a tap', () => {
@@ -299,5 +306,59 @@ describe('the composer on a tap', () => {
     expect(box()).toBe('keep me');
     expect(outbox.shown()).toEqual([]);
     expect(JSON.stringify(tree.toJSON())).toContain('could not keep the message');
+  });
+});
+
+describe('closing right after Send does not lose the words', () => {
+  const held = (): MemoryOutboxBackend => {
+    const backend = new MemoryOutboxBackend();
+    backend.put = () => new Promise(() => undefined);
+    return backend;
+  };
+
+  test('the first write to this device is still pending: the words are recoverable after the tab closes', async () => {
+    const first = await mount(() => new Promise(() => undefined), held());
+    first.type('please keep these words');
+    await first.press();
+    expect(first.box()).toBe('');
+    run(() => first.tree.unmount());
+    const again = await mount(() => new Promise(() => undefined), new MemoryOutboxBackend(), first.store);
+    expect(again.box()).toBe('please keep these words');
+  });
+
+  test('this device could not keep a copy (IndexedDB fell back to memory): the words stay until the machine accepts', async () => {
+    const refusing = new MemoryOutboxBackend();
+    refusing.put = async () => {
+      throw new Error('quota exceeded');
+    };
+    let answer: (value: unknown) => void = () => undefined;
+    const first = await mount(() => new Promise(resolve => (answer = resolve)), refusing);
+    first.type('only in memory');
+    await first.press();
+    await runAsync(async () => await tick());
+    expect(first.box()).toBe('');
+    run(() => first.tree.unmount());
+    const later = await mount(() => new Promise(() => undefined), new MemoryOutboxBackend(), first.store);
+    expect(later.box()).toBe('only in memory');
+    run(() => later.tree.unmount());
+    // The machine's acceptance is what lets the held copy go.
+    const accepted = await mount(() => new Promise(resolve => (answer = resolve)), refusing);
+    accepted.type('accepted words');
+    await accepted.press();
+    answer({ disposition: 'queued' });
+    await runAsync(async () => await tick());
+    run(() => accepted.tree.unmount());
+    const fresh = await mount(() => new Promise(() => undefined), new MemoryOutboxBackend(), accepted.store);
+    expect(fresh.box()).toBe('');
+  });
+
+  test('once the copy on this device is durable, nothing comes back', async () => {
+    const first = await mount(async () => ({ disposition: 'queued' }));
+    first.type('safe and sound');
+    await first.press();
+    await runAsync(async () => await tick());
+    run(() => first.tree.unmount());
+    const again = await mount(() => new Promise(() => undefined), new MemoryOutboxBackend(), first.store);
+    expect(again.box()).toBe('');
   });
 });

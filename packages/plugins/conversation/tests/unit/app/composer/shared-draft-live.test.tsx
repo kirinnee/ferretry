@@ -1252,6 +1252,38 @@ describe('the send mark (rose N1, N3) and kept copies (N2)', () => {
     devices.unmount();
   });
 
+  test('N3: a send that empties the box at once still gets the clear its last keystroke was waiting for', async () => {
+    // Arrange — the laptop's last keystroke is still on its way when send is pressed.
+    const daemonSide = new FakeDaemon();
+    const devices = mountDevices(daemonSide, { laptop: '' });
+    await settle();
+    const stream = daemonSide.streams[0] as FakeStream;
+    devices.type('laptop', 'quick');
+    let mark: SharedDraftSendMark | undefined;
+    run(() => {
+      mark = devices.hooks.laptop?.markSend();
+    });
+    let carried: DraftSent | undefined | 'pending' = 'pending';
+    const waiting = (async () => {
+      if (mark !== undefined) carried = await devices.hooks.laptop?.sendClear(mark);
+    })();
+
+    // Act — the instant path: the box empties on the tap, before the clear is known.
+    let left: string | null | undefined;
+    run(() => {
+      if (mark !== undefined) left = devices.hooks.laptop?.sent(mark, 'req-1');
+    });
+    await settle();
+    await runAsync(async () => await waiting);
+
+    // Assert — the box is empty at once, the late clear is still named against the words as they were, and the
+    // draft's own removal followed it (under the send's id) rather than racing it.
+    expect(left).toBe('');
+    expect(carried).toMatchObject({ base: 1, text: [-5] });
+    expect(stream.sent.filter(frame => frame.kind === 'edit')).toHaveLength(2);
+    devices.unmount();
+  });
+
   test('N3: the wait ends at once on a session switch, with no clear', async () => {
     // Arrange — a live stream that will never answer this device's last edit.
     const daemonSide = new FakeDaemon();

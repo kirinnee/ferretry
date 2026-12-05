@@ -1,0 +1,151 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  MemoryOutboxBackend,
+  type OutboxEntry,
+  type OutboxSender,
+  SendOutbox,
+} from '../../../../app/composer/send-outbox.ts';
+
+/** The send must carry the shared-draft clear it is still waiting for, whichever path starts the drain. */
+const tick = async (): Promise<void> => await new Promise(resolve => setTimeout(resolve, 0));
+const clearOf = (base: number) => ({ generation: 1, epoch: 1, base, text: [-1] }) as never;
+
+const machine = () => {
+  const bodies: { message: string; sharedDraft?: unknown }[] = [];
+  const sender: OutboxSender = {
+    send: async (_ferret, body) => {
+      bodies.push(body as { message: string; sharedDraft?: unknown });
+      return { disposition: 'queued' };
+    },
+    upload: async () => 'att',
+  };
+  return { bodies, sender };
+};
+
+const outboxOf = (
+  sender: OutboxSender,
+  backend = new MemoryOutboxBackend(),
+  timers?: { set: (run: () => void, ms: number) => unknown },
+) => {
+  let n = 0;
+  let clock = Date.parse('2026-12-05T10:00:00.000Z');
+  const outbox = new SendOutbox({
+    backend,
+    mintId: () => `m${++n}`,
+    resolve: async () => sender,
+    now: () => clock,
+    setTimer: timers === undefined ? () => 0 : (run, ms) => timers.set(run, ms),
+    clearTimer: () => undefined,
+  });
+  return { outbox, advance: (ms: number) => (clock += ms) };
+};
+
+const stored = (id: string, message: string, seq: number): OutboxEntry =>
+  ({
+    format: 1,
+    id,
+    daemonId: 'd',
+    ferretId: 's',
+    message,
+    attachmentIds: [],
+    files: [],
+    now: false,
+    createdAt: new Date(Date.parse('2026-12-05T09:00:00.000Z') + seq).toISOString(),
+    seq,
+  }) as unknown as OutboxEntry;
+
+describe('a send never leaves before its shared-draft clear is worked out', () => {
+  test('a reconnect drain that starts while the clear is pending waits for it, then carries it', async () => {
+    const m = machine();
+    const { outbox } = outboxOf(m.sender);
+    let release: (clear: never) => void = () => undefined;
+    const clear = new Promise<never>(resolve => {
+      release = resolve;
+    });
+    outbox.start({ daemonId: 'd', ferretId: 's', message: 'thank you', sharedDraft: clear });
+    // The machine comes back (or the retry timer fires) before the person's last keystroke is answered.
+    const reconnect = outbox.drainDaemon('d');
+    await tick();
+    await tick();
+    expect(m.bodies).toHaveLength(0);
+    release(clearOf(7));
+    await reconnect;
+    await tick();
+    expect(m.bodies).toHaveLength(1);
+    expect(m.bodies[0]?.sharedDraft).toMatchObject({ base: 7 });
+  });
+
+  test('a single send behind a preloaded entry carries its clear too', async () => {
+    const bodies: { message: string; sharedDraft?: unknown }[] = [];
+    const answers: (() => void)[] = [];
+    const sender: OutboxSender = {
+      send: (_ferret, body) =>
+        new Promise(resolve => {
+          bodies.push(body as { message: string; sharedDraft?: unknown });
+          answers.push(() => resolve({ disposition: 'queued' }));
+        }),
+      upload: async () => 'att',
+    };
+    const backend = new MemoryOutboxBackend();
+    await backend.put(stored('old', 'from last time', 1));
+    const { outbox } = outboxOf(sender, backend);
+    // The page reopens: the preloaded entry is on its way out when the person sends one more.
+    const draining = outbox.drainAll();
+    await tick();
+    await tick();
+    expect(bodies.map(body => body.message)).toEqual(['from last time']);
+    let release: (clear: never) => void = () => undefined;
+    const clear = new Promise<never>(resolve => {
+      release = resolve;
+    });
+    const started = outbox.start({ daemonId: 'd', ferretId: 's', message: 'thank you', sharedDraft: clear });
+    // The older one is answered BEFORE the clear is known: the drain reaches the new entry and must hold it.
+    answers[0]?.();
+    await tick();
+    await tick();
+    expect(bodies.map(body => body.message)).toEqual(['from last time']);
+    release(clearOf(9));
+    await tick();
+    await tick();
+    answers[1]?.();
+    await started.result;
+    await draining;
+    expect(bodies.map(body => body.message)).toEqual(['from last time', 'thank you']);
+    expect(bodies[1]?.sharedDraft).toMatchObject({ base: 9 });
+  });
+
+  test('the snapshot shows the clear as soon as it arrives', async () => {
+    const hung: OutboxSender = { send: () => new Promise(() => undefined), upload: async () => 'att' };
+    const { outbox } = outboxOf(hung);
+    let release: (clear: never) => void = () => undefined;
+    const clear = new Promise<never>(resolve => {
+      release = resolve;
+    });
+    outbox.start({ daemonId: 'd', ferretId: 's', message: 'thank you', sharedDraft: clear });
+    release(clearOf(4));
+    await tick();
+    await tick();
+    expect(outbox.snapshot().find(entry => entry.message === 'thank you')?.sharedDraft).toMatchObject({ base: 4 });
+  });
+});
+
+describe('landed rows are let go on time', () => {
+  test('a timer drops a landed row older than ten minutes with nothing else happening', async () => {
+    const m = machine();
+    const timers: { run: () => void; ms: number }[] = [];
+    const { outbox, advance } = outboxOf(m.sender, new MemoryOutboxBackend(), {
+      set: (run, ms) => {
+        timers.push({ run, ms });
+        return timers.length;
+      },
+    });
+    const started = outbox.start({ daemonId: 'd', ferretId: 's', message: 'thank you' });
+    await started.result;
+    expect(outbox.shown()).toHaveLength(1);
+    const pending = timers[timers.length - 1];
+    expect(pending?.ms).toBeGreaterThanOrEqual(10 * 60_000);
+    advance(10 * 60_000 + 5);
+    pending?.run();
+    expect(outbox.shown()).toEqual([]);
+  });
+});

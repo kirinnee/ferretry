@@ -62,6 +62,8 @@ export interface OutboxEntry {
   readonly phase?: OutboxPhase;
   /** What the machine made of a `sent` entry (`queued`, `delivered`); in memory only. */
   readonly disposition?: string;
+  /** When the machine accepted a `sent` entry (ISO); in memory only. It is the row's own "confirmed" time until the machine's record shows it. */
+  readonly landedAt?: string;
 }
 
 /**
@@ -213,7 +215,7 @@ const browserOffline = (): boolean => typeof navigator !== 'undefined' && naviga
 
 /** The entry as it is written to this device: the in-memory phase is not part of the stored shape. */
 const toStored = (entry: OutboxEntry): OutboxEntry => {
-  const { phase: _phase, disposition: _disposition, ...rest } = entry;
+  const { phase: _phase, disposition: _disposition, landedAt: _landedAt, ...rest } = entry;
   return rest;
 };
 
@@ -238,6 +240,9 @@ export class SendOutbox {
   readonly #outcomes = new Map<string, OutboxOutcome>();
   /** Messages the machine accepted whose own record this device has not seen yet: still drawn, never sent again. */
   readonly #landed = new Map<string, { readonly entry: OutboxEntry; readonly at: number }>();
+  /** The clear each entry still waits for. A drain never sends an entry before its preparation is done. */
+  readonly #preparing = new Map<string, Promise<void>>();
+  #pruneTimer: unknown = null;
   #snapshot: readonly OutboxEntry[] = [];
   #shown: readonly OutboxEntry[] = [];
   #seq = 0;
@@ -314,12 +319,19 @@ export class SendOutbox {
   ): {
     readonly entry: OutboxEntry;
     readonly result: Promise<{ readonly outcome: OutboxOutcome; readonly stored: boolean }>;
+    /** Settles when this device has (or could not keep) its own copy: `true` only once the commit is durable. */
+    readonly stored: Promise<boolean>;
   } {
     const entry = this.#insert(input, browserOffline() ? 'waiting' : 'sending');
     const kept = this.#persist(entry);
     const clear = input.sharedDraft instanceof Promise ? input.sharedDraft : undefined;
+    // Registered in this very tick: any drain that reaches the entry first (a reconnect, the retry timer) waits for it.
+    if (clear !== undefined) {
+      const preparing = this.#carry(entry.id, clear).finally(() => this.#preparing.delete(entry.id));
+      this.#preparing.set(entry.id, preparing);
+    }
     const result = (async () => {
-      if (clear !== undefined) await this.#carry(entry.id, clear);
+      await this.#preparing.get(entry.id);
       const saved = await kept;
       await this.drain(
         entry.daemonId,
@@ -330,7 +342,7 @@ export class SendOutbox {
       this.#outcomes.delete(entry.id);
       return { outcome, stored: saved };
     })();
-    return { entry, result };
+    return { entry, result, stored: kept };
   }
 
   /** Enqueues, drains the ferret and says how THIS entry ended. */
@@ -374,6 +386,8 @@ export class SendOutbox {
     if (sharedDraft === undefined || live === undefined) return;
     const next: OutboxEntry = { ...live, sharedDraft };
     this.#entries.set(id, next);
+    // Published, so every reader of the snapshot — a drain included — sees the clear, not the entry without it.
+    this.#publish();
     await this.#persist(next);
   }
 
@@ -449,6 +463,8 @@ export class SendOutbox {
   stop(): void {
     if (this.#timer !== null) this.#clearTimer(this.#timer);
     this.#timer = null;
+    if (this.#pruneTimer !== null) this.#clearTimer(this.#pruneTimer);
+    this.#pruneTimer = null;
   }
 
   /** The entry once any send of it that is in flight has finished — an edit must not race its own request. */
@@ -465,8 +481,14 @@ export class SendOutbox {
     const key = ferretKey(daemonId, ferretId);
     await this.load();
     for (;;) {
-      const next = this.#snapshot.find(entry => entry.daemonId === daemonId && entry.ferretId === ferretId);
-      if (next === undefined) return;
+      const head = this.#snapshot.find(entry => entry.daemonId === daemonId && entry.ferretId === ferretId);
+      if (head === undefined) return;
+      if (head.refused === true) return;
+      // Whichever path started this drain, an entry still working out its clear is not sent until it has it; what
+      // goes is the entry as it is AFTER the wait, not the one the loop first saw.
+      await this.#preparing.get(head.id);
+      const next = this.#entries.get(head.id);
+      if (next === undefined) continue;
       if (next.refused === true) return;
       this.#sending.set(key, next.id);
       let proceed: boolean;
@@ -577,13 +599,38 @@ export class SendOutbox {
     const disposition = (result as { readonly disposition?: unknown } | null | undefined)?.disposition;
     const now = this.#clock();
     this.#landed.set(entry.id, {
-      entry: { ...entry, files: [], phase: 'sent', ...(typeof disposition === 'string' ? { disposition } : {}) },
+      entry: {
+        ...entry,
+        files: [],
+        phase: 'sent',
+        landedAt: new Date(now).toISOString(),
+        ...(typeof disposition === 'string' ? { disposition } : {}),
+      },
       at: now,
     });
+    this.#publish();
+  }
+
+  /** Lets go of landed rows the machine's record never showed: older than the keep time, or beyond the cap. */
+  #prune(): void {
+    const now = this.#clock();
     for (const [id, landed] of this.#landed) if (now - landed.at > LANDED_KEEP_MS) this.#landed.delete(id);
     for (const id of [...this.#landed.keys()].slice(0, Math.max(0, this.#landed.size - LANDED_KEEP_MAX)))
       this.#landed.delete(id);
-    this.#publish();
+  }
+
+  /** One timer for the oldest landed row, so a row is let go on time even when nothing else happens. */
+  #armPrune(): void {
+    if (this.#pruneTimer !== null) this.#clearTimer(this.#pruneTimer);
+    this.#pruneTimer = null;
+    let oldest: number | undefined;
+    for (const landed of this.#landed.values()) oldest = oldest === undefined ? landed.at : Math.min(oldest, landed.at);
+    if (oldest === undefined) return;
+    const wait = Math.max(0, oldest + LANDED_KEEP_MS - this.#clock()) + 1;
+    this.#pruneTimer = this.#setTimer(() => {
+      this.#pruneTimer = null;
+      this.#publish();
+    }, wait);
   }
 
   #setPhase(id: string, phase: OutboxPhase): void {
@@ -594,6 +641,8 @@ export class SendOutbox {
   }
 
   #publish(): void {
+    this.#prune();
+    this.#armPrune();
     this.#snapshot = [...this.#entries.values()].sort(order);
     this.#shown =
       this.#landed.size === 0
