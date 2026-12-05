@@ -164,7 +164,8 @@ function parse(argv: readonly string[]): Options {
 const options = parse(Bun.argv.slice(2));
 // The build's stamp, from the one script every channel asks (`scripts/ci/build-time.sh`): this is the single compile point,
 // so no caller passes it. The script FAILS with no `FY_BUILD_TIME` and no git, and so does this compile.
-const stamp = Bun.spawnSync([join(import.meta.dir, '../ci/build-time.sh'), '--defines']);
+// Through `bash`, never the shebang: the nix sandbox has no `/usr/bin/env`.
+const stamp = Bun.spawnSync(['bash', join(import.meta.dir, '../ci/build-time.sh'), '--defines']);
 if (stamp.exitCode !== 0) {
   console.error(stamp.stderr.toString().trim());
   process.exit(1);
