@@ -116,3 +116,42 @@ describe('the digest of what a read masks', () => {
     should(expired).equal(before);
   });
 });
+
+describe('a typed number the page re-spaces', () => {
+  const card = '4111111111111111';
+  const redactorHolding = (typed: string): EphemeralAwareRedactor => {
+    const held = new EphemeralValues({ now: () => 1 });
+    held.hold('s1', typed, 'A9');
+    return new EphemeralAwareRedactor(NO_REDACTION, held);
+  };
+  const shownAs = ['4111 1111 1111 1111', '4111-1111-1111-1111', '4111.1111.1111.1111', '4111 1111 1111 1111'];
+
+  it('should mask a held card number shown spaced, dashed or with no-break spaces, in text, data and cover', async () => {
+    const redactor = redactorHolding(card);
+    for (const shown of [...shownAs, '4111­1111​1111‌1111', '4111  1111 1111‑1111', '4 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1']) {
+      should(await redactor.redact(`card ${shown} ok`)).equal('card [redacted:input A9] ok');
+      should(await redactor.redactData({ [shown]: [shown] })).eql({
+        '[redacted:input A9]': ['[redacted:input A9]'],
+      });
+      should(await redactor.batch(scrub => scrub.cover(`card ${shown} ok`))).eql([{ start: 5, end: 5 + shown.length }]);
+    }
+    should(await redactor.batch(scrub => scrub.cover('card 4111 1111 1111 1111 ok'))).eql([{ start: 5, end: 24 }]);
+  });
+
+  it('should mask the number joined when the held value was typed with spaces or dashes', async () => {
+    for (const typed of ['4111 1111 1111 1111', '4111-1111-1111-1111'])
+      should(await redactorHolding(typed).redact(`card ${card} and 4111 1111 1111 1111`)).equal(
+        'card [redacted:input A9] and [redacted:input A9]',
+      );
+  });
+
+  it('should not mask a different number, letters between digits, or a short or mixed value', async () => {
+    const redactor = redactorHolding(card);
+    for (const other of ['4111 1111 1111 1112', '4111 1111 11a1 1111', '4111,1111,1111,1111'])
+      should(await redactor.redact(other)).equal(other);
+    should(await redactorHolding('1234567').redact('1234 567')).equal('1234 567');
+    should(await redactorHolding('ab41111111').redact('ab4111 1111 / ab41111111')).equal(
+      'ab4111 1111 / [redacted:input A9]',
+    );
+  });
+});
