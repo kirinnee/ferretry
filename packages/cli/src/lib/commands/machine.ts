@@ -22,15 +22,15 @@ import { confirmStep, requireMayApply, runChange } from '../machine/change.ts';
 import { type CloneOptions, runClone } from '../machine/clone-command.ts';
 import {
   optionList,
-  parseHarness,
   readLocalFile,
   refuseLeftoverWords,
   refuseSwallowingSwitches,
+  resolveTools,
   WRITE_SWITCHES,
   writeFlags,
 } from '../machine/flags.ts';
 import { ClientMachineGateway } from '../machine/gateway.ts';
-import { type MachineDeps, MachineCommandError, type MachineHarness } from '../machine/ports.ts';
+import { type MachineDeps, MachineCommandError } from '../machine/ports.ts';
 import { indent } from '../machine/render.ts';
 import type { ShellContext, ShellVerb } from '../shell-context.ts';
 
@@ -97,37 +97,57 @@ function renderInstallOutcome(outcome: ToolInstallOutcome, tools: readonly Setup
 }
 
 /**
- * Install harness tools: show the exact command first, ask, then run it through the daemon. Returns whether every
- * requested tool ended installed. A failure is a non-zero exit with the command to run by hand; nothing here runs `sudo`.
+ * Install harness tools, named by the words typed (read against the daemon's scan): show the exact command first, ask,
+ * then run it through the daemon, which refuses a command that changed since it was shown. Returns whether every
+ * requested tool ended installed or needed nothing. A tool the person NAMED that cannot be installed from here, and any
+ * install that fails, is a non-zero exit with the command to run by hand; a tool only `all` reached that has no install
+ * step is skipped with the daemon's reason and does not fail the command. Nothing here runs `sudo`.
  */
 export async function installTools(
   deps: MachineDeps,
-  harnesses: readonly MachineHarness[],
+  words: readonly string[],
   options: { yes?: boolean; dryRun?: boolean },
 ): Promise<boolean> {
   await requireMayApply(deps);
   const scan = await deps.gateway.scan();
-  const wanted = scan.tools.filter(tool => harnesses.includes(tool.harness));
-  const missing = wanted.filter((tool): tool is Extract<SetupTool, { installed: false }> => !tool.installed);
+  const picked = resolveTools(words, scan.tools, note => deps.out.warn(note));
+  const wanted = picked.map(pick => pick.tool);
+  const missing = picked.filter(
+    (pick): pick is { tool: Extract<SetupTool, { installed: false }>; named: boolean } => !pick.tool.installed,
+  );
   for (const tool of wanted)
     if (tool.installed)
       deps.out.report(`${tool.label} is already installed.${tool.note === undefined ? '' : ` ${tool.note}`}`);
-  if (missing.length === 0) return true;
-  const runnable = missing.filter(tool => tool.install.kind === 'runnable');
-  for (const tool of missing) {
-    if (tool.install.kind === 'runnable')
-      deps.out.report(`${tool.label} will be installed with: ${tool.install.command}`);
-    else
-      deps.out.warn(
-        `${tool.label} cannot be installed from here: ${tool.install.reason}${tool.install.manualCommand === undefined ? '' : `\n  Run it yourself: ${tool.install.manualCommand}`}`,
-      );
+  if (missing.length === 0) {
+    if (wanted.length === 0) deps.out.report('Everything that installs here is already installed.');
+    return true;
   }
-  if (runnable.length < missing.length) deps.out.setExitCode(1);
-  if (runnable.length === 0 || options.dryRun) return false;
+  const runnable = missing.flatMap(({ tool }) => (tool.install.kind === 'runnable' ? [tool] : []));
+  let refused = false;
+  for (const { tool, named } of missing) {
+    if (tool.install.kind === 'runnable') {
+      deps.out.report(`${tool.label} will be installed with: ${tool.install.command}`);
+      continue;
+    }
+    const remedy = tool.install.manualCommand === undefined ? '' : `\n  Run it yourself: ${tool.install.manualCommand}`;
+    if (named) {
+      refused = true;
+      deps.out.warn(`${tool.label} cannot be installed from here: ${tool.install.reason}${remedy}`);
+    } else deps.out.warn(`${tool.label} was skipped, it has no install step here: ${tool.install.reason}${remedy}`);
+  }
+  if (refused) deps.out.setExitCode(1);
+  if (runnable.length === 0) return !refused;
+  if (options.dryRun) return false;
   if (!(await confirmStep(deps, 'Install now?', options.yes))) return false;
   deps.out.report('Installing… this can take several minutes (up to 30 for the slowest tool); keep this open.');
-  const result = await deps.gateway.installTools(runnable.map(tool => tool.harness));
-  let ok = runnable.length === missing.length;
+  const shown = runnable.flatMap(tool =>
+    tool.install.kind === 'runnable' ? [{ harness: tool.harness, command: tool.install.command }] : [],
+  );
+  const result = await deps.gateway.installTools(
+    runnable.map(tool => tool.harness),
+    shown,
+  );
+  let ok = !refused;
   for (const outcome of result.outcomes) {
     const text = renderInstallOutcome(outcome, scan.tools);
     if (outcome.outcome === 'failed') {
@@ -304,13 +324,15 @@ export const machineSetVerb = withMachine(async (deps, ctx) => {
   await runChange(deps, { change, destructive: true, options: writeFlags(ctx.invocation) });
 });
 
-/** V-0315: install Claude Code or Codex. */
+/** V-0315: install the tools named, or `all`: any harness the daemon's scan lists. */
 export const machineInstallVerb = withMachine(async (deps, ctx) => {
   refuseSwallowingSwitches(ctx.invocation, WRITE_SWITCHES, deps.binaryName);
   const tools = ctx.invocation.args;
   if (tools.length === 0)
-    throw new MachineCommandError(`Name a tool: ${deps.binaryName} machine install claude, codex, or both.`);
-  await installTools(deps, [...new Set(tools.map(parseHarness))], writeFlags(ctx.invocation));
+    throw new MachineCommandError(
+      `Name a tool, or all: ${deps.binaryName} machine install <tool…>. ${deps.binaryName} machine lists the tools this machine knows.`,
+    );
+  await installTools(deps, tools, writeFlags(ctx.invocation));
 });
 
 /** V-0314: print this machine's setup for `machine clone` on another. */

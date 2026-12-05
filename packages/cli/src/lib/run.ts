@@ -55,7 +55,7 @@ import { forwardNewToLink } from './forwards.ts';
 import { buildVerbTable, expandAlias, resolveVerb, type VerbEntry, type VerbTable } from './verbs.ts';
 import type { CliWorld } from './world.ts';
 
-/** The shell's own verb lines and their handlers. The line is the key, exactly as `SHELL_VERB_LINES` spells it. */
+/** The shell's own verb lines and their handlers. The line is the key, exactly as `shellVerbLines` (verbs.ts) spells it. */
 const SHELL_HANDLERS: Readonly<Record<string, ShellVerb>> = {
   'plugin list': pluginList,
   'plugin show': pluginShow,
