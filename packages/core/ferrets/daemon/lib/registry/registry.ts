@@ -26,6 +26,8 @@ export interface FerretFilter {
   readonly state?: FerretState;
   readonly parent?: FerretId;
   readonly pack?: PackId;
+  /** Only ferrets that are not stopped: summaries of an ended ferret are never made, marked or sent to the caller. */
+  readonly live?: true;
 }
 
 /**
@@ -135,6 +137,7 @@ export class FerretRegistry {
       .filter(
         record =>
           (filter.state === undefined || record.state === filter.state) &&
+          (filter.live === undefined || record.state !== 'stopped') &&
           (filter.parent === undefined || record.parent === filter.parent) &&
           (filter.pack === undefined || record.pack === filter.pack),
       )

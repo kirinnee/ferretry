@@ -146,3 +146,19 @@ describe('the summary names how interactive the ferret is (the Agents filter and
     expect(registry.summary('a' as FerretId)?.mode).toBe('interactive');
   });
 });
+
+describe('list({ live: true })', () => {
+  test('answers the ferrets that are not stopped, in creation order, and follows a change of state', () => {
+    const registry = new FerretRegistry([
+      record('a'),
+      { ...record('b'), state: 'stopped' },
+      { ...record('c'), state: 'idle' },
+    ]);
+    expect(registry.list({ live: true }).map(summary => summary.id)).toEqual(['a', 'c'] as FerretId[]);
+    expect(registry.list().map(summary => summary.id)).toEqual(['a', 'b', 'c'] as FerretId[]);
+    registry.put({ ...record('a'), state: 'stopped' });
+    registry.put({ ...record('b'), state: 'starting' });
+    expect(registry.list({ live: true }).map(summary => summary.id)).toEqual(['b', 'c'] as FerretId[]);
+    expect(registry.list({ live: true, state: 'idle' }).map(summary => summary.id)).toEqual(['c'] as FerretId[]);
+  });
+});
