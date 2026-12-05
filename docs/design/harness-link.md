@@ -13,8 +13,12 @@ Companions: [Component map](component-map.md) owns every 5.0 component's process
 interfaces, the secrets design, and the **owner-review answers** (§9 there). [Never block](never-block.md) owns the rule
 that the daemon's main thread never does work that grows with data.
 
-**One name.** The owner's "harness-tail", and revision 1's "Harness link", "Link manager" and "LinkState", are all the
-**ferret-tail**. This document uses only that word. The file keeps its old name so links keep working.
+**One name.** The owner's "harness-tail", and revision 1's "Harness link", "Link manager" and "LinkState" (and so
+"harness-link choices"), are all the **ferret-tail** (and "ferret-tail choices"). This document uses only that word. The
+file keeps its old name so links keep working.
+
+**Revision 2.1, 2026-12-05 (owner, A662):** every harness gets **both** channels, typed-in-tmux and its protocol, as a
+per-runtime choice (§5). Antigravity is allowed both ways (§6).
 
 **Verified against `origin/rebuild/5.0-after` at `63fe5e96f9` (2026-12-05).** Every `file:line` was re-read at that
 commit. Labels: **M** measured · **D** documented (vendor doc, spec or this repo) · **C** computed from M or D ·
@@ -30,10 +34,12 @@ commit. Labels: **M** measured · **D** documented (vendor doc, spec or this rep
    shape for every harness: messages, tool calls, tool results, turns, approvals, sends. Every change has a **Version**.
 3. **A Translator per harness** decides how that harness's output (transcript lines, protocol events, pane looks) becomes
    **Records** and small live **Registers**. The harness plugin owns its Translator. Core never names a harness.
-4. **Channels, as the owner decided (2026-12-05).** **Claude Code and Kimi are typed into tmux, as today**, plus Claude's
-   MCP channel. That covers every Claude-binary login, GLM included. **No `claude -p` by default**: stream-json stays an
-   opt-in per runtime. **Every other harness with a protocol uses it:** Codex its app-server; Antigravity (`agy acp`),
-   Copilot, Kiro, OpenCode and dsh use ACP.
+4. **Channels: every harness has both, as the owner decided (2026-12-05).** **Every harness always has the typed-in-tmux
+   channel**, and **also its protocol channel where one exists** (Codex app-server; ACP for Antigravity, Copilot, Kiro,
+   OpenCode and dsh; Claude's opt-in stream-json). Which one a ferret uses is a **per-runtime choice**, the `channel`
+   key in the runtime's YAML (§5.2). **The defaults stay:** Claude Code and Kimi are typed into tmux, as today, plus
+   Claude's MCP channel (every Claude-binary login, GLM included; **no `claude -p` by default**); every other harness
+   uses its protocol where it has one. These are the **ferret-tail choices** (§5).
 5. **The Tail log** is an append-only file (AOF) cut into 16 MiB segments with a small offset index. A read is one lookup
    and one positioned read. Nothing is scanned or rewritten, so there is **no read amplification**.
 6. **Sync is mosh-style.** A client (phone, browser, `fy`) joins with the Versions it holds and gets only what changed:
@@ -140,7 +146,7 @@ the section named.
 | **Pane-held pipes** | A protocol child started inside the ferret's tmux session, reading a FIFO it opened read-write and appending to an out file, so it outlives every Ferretry process.                                                                                                                                                                                                                      |
 | **Out journal**     | That append-only out file (`out.jsonl`). Read by byte offset, like a transcript.                                                                                                                                                                                                                                                                                                         |
 | **Hand-off**        | Moving a Claude (stream option) or ACP ferret between its protocol child and its own TUI, one writer at a time, through the harness's resume.                                                                                                                                                                                                                                            |
-| **Channel policy**  | Per runtime: `default`, `typed` or `protocol` (§5.2).                                                                                                                                                                                                                                                                                                                                    |
+| **Channel policy**  | Per runtime, the `channel` key in its YAML: `default`, `typed` or `protocol` (§5.2). Every harness always has `typed`.                                                                                                                                                                                                                                                                   |
 | **Channel health**  | Per Channel: `up`, `degraded`, `down`, `off`, with since, last event, last Proof, error code.                                                                                                                                                                                                                                                                                            |
 | **Frame clock**     | Sync's pacing: at most one outgoing frame per `clamp(SRTT/2, 20 ms, 250 ms)` (mosh's constants).                                                                                                                                                                                                                                                                                         |
 | **Live lane**       | A later, optional WebRTC unreliable data channel for small Registers only. Not built (owner, Q2).                                                                                                                                                                                                                                                                                        |
@@ -252,13 +258,18 @@ Rules:
 
 ### 4.3 What each Translator reads
 
-| Harness (runtime)                                           | Records come from                             | Turn comes from                           | Live text (Partial)          |
-| ----------------------------------------------------------- | --------------------------------------------- | ----------------------------------------- | ---------------------------- |
-| **Claude Code**, typed (default; every Claude-binary login) | the transcript (Tap)                          | transcript markers + pane look            | none: record-level streaming |
-| **Claude Code**, stream option (§5.4)                       | protocol events, confirmed by the transcript  | protocol `system/init`, `result`          | yes, token deltas            |
-| **Codex** (ChatGPT sign-in)                                 | app-server `item/*`, confirmed by the rollout | protocol `turn/started`, `turn/completed` | yes                          |
-| **Codex on a Kimi login**                                   | the rollout (Tap)                             | rollout + pane look                       | none                         |
-| **ACP agents**: dsh, Antigravity, Copilot, Kiro, OpenCode   | `session/update` from the Out journal         | protocol (`session/prompt` result)        | yes, `agent_message_chunk`   |
+| Harness (runtime)                                           | Records come from                                                                                                                                    | Turn comes from                                     | Live text (Partial)          |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | ---------------------------- |
+| **Claude Code**, typed (default; every Claude-binary login) | the transcript (Tap)                                                                                                                                 | transcript markers + pane look                      | none: record-level streaming |
+| **Claude Code**, stream option (§5.4)                       | protocol events, confirmed by the transcript                                                                                                         | protocol `system/init`, `result`                    | yes, token deltas            |
+| **Codex** (ChatGPT sign-in), protocol (default)             | app-server `item/*`, confirmed by the rollout                                                                                                        | protocol `turn/started`, `turn/completed`           | yes                          |
+| **Codex**, typed (`channel: typed`), and Codex on a Kimi    | the rollout (Tap)                                                                                                                                    | rollout + pane look                                 | none                         |
+| **ACP agents**: dsh, Antigravity, Copilot, Kiro, OpenCode   | `session/update` from the Out journal                                                                                                                | protocol (`session/prompt` result)                  | yes, `agent_message_chunk`   |
+| **The same ACP harnesses, typed** (`channel: typed`)        | the harness's transcript if it writes one (Tap), else pane looks only (**Antigravity writes none**, so its typed Records are the lossy pane view; G) | transcript markers where there are any, + pane look | none                         |
+
+**Every row is a Translator the plugin owns.** A harness plugin ships a typed Translator as well as its protocol one
+(§15.2), so a runtime switched to `typed` loses no ferret-tail feature a transcript can supply, and one with no
+transcript says so on its status line (§7).
 
 ---
 
@@ -267,21 +278,29 @@ Rules:
 **Problem.** The owner's review (2026-12-05): "for claude and kimi, lets use the existing -- typing in tmux. for others,
 as long as they have a protocol, let them do what they want, can we do that?" and on Claude's terms: "for historical
 reasons, just use typed with GLM too. keep them as options, tho". Revision 1 had made `claude -p` the Claude default.
+A later decision (A662, the same day) widened it: "for claude and agv and everything, always allow the tmux version
+too" and "do tmux and non-tmux for ALL".
 
-**Answer: yes.** The ferret-tail does not care which Channel a harness uses. A harness plugin provides a Translator and
-an ordered list of Channels; that is the whole contract. So each harness can "do what it wants", and the defaults below
-are data, not code paths.
+**Answer: yes, and every harness gets both.** The ferret-tail does not care which Channel a harness uses. A harness
+plugin provides a Translator and an ordered list of Channels; that is the whole contract. Two rules follow:
+
+1. **Typed-in-tmux is always available, for every harness** (Claude, Kimi, Codex, Antigravity, Copilot, Kiro, OpenCode,
+   dsh). A harness plugin that has no typed launch is incomplete (§15.2).
+2. **The protocol Channel is available wherever the harness has one** (Codex app-server; ACP; Claude's stream-json).
+
+**Which one a ferret uses is a per-runtime choice** (§5.2), so the defaults below are data, not code paths. These are
+the **ferret-tail choices**: one `channel` value per runtime, the same words for every harness.
 
 ### 5.1 Defaults
 
-| Harness / login                                                                             | Default Channels, in order                                                | Pane shows                                                      | Option                                    |
-| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------- | ----------------------------------------- |
-| **Claude Code**: Claude, GLM, MiniMax, DeepSeek and Kimi logins (every Claude-binary login) | `mcp-channel` → `typed` (**today's path, unchanged**)                     | the real Claude TUI                                             | `protocol`: the stream-json child (§5.4)  |
-| **Kimi on any binary** (the `kimi` login preset)                                            | as its binary's typed path; never a protocol by default                   | the real TUI                                                    | `protocol`, with the terms warning (§5.4) |
-| **Codex** (ChatGPT sign-in)                                                                 | `app-server` → `codex-queue` → `typed`                                    | the real TUI, joined to the same live thread (`codex --remote`) | —                                         |
-| **Antigravity** (`agy`)                                                                     | `acp` (`agy acp`) → `typed`                                               | a live view; hand-off to the TUI (§13)                          | `typed`                                   |
-| **Copilot**, **Kiro**, **OpenCode**                                                         | `acp` (`copilot --acp --stdio`, `kiro-cli acp`, `opencode acp`) → `typed` | a live view; hand-off to the TUI                                | `typed`                                   |
-| **dsh**                                                                                     | `acp` (as today, now on pane-held pipes)                                  | a live view                                                     | —                                         |
+| Harness / login                                                                             | Default Channels, in order                                                | Pane shows                                                      | The other channel, per runtime (always allowed)                              |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| **Claude Code**: Claude, GLM, MiniMax, DeepSeek and Kimi logins (every Claude-binary login) | `mcp-channel` → `typed` (**today's path, unchanged**)                     | the real Claude TUI                                             | `protocol`: the stream-json child (§5.4); held until the owner confirms      |
+| **Kimi on any binary** (the `kimi` login preset)                                            | as its binary's typed path                                                | the real TUI                                                    | `protocol` where its binary has one, with the terms warning (§5.4); held     |
+| **Codex** (ChatGPT sign-in)                                                                 | `app-server` → `codex-queue` → `typed`                                    | the real TUI, joined to the same live thread (`codex --remote`) | `typed`: the plain TUI, no app-server                                        |
+| **Antigravity** (`agy`)                                                                     | `acp` (`agy acp`) → `typed`                                               | a live view; hand-off to the TUI (§13)                          | `typed`: `agy` in the pane (§6)                                              |
+| **Copilot**, **Kiro**, **OpenCode**                                                         | `acp` (`copilot --acp --stdio`, `kiro-cli acp`, `opencode acp`) → `typed` | a live view; hand-off to the TUI                                | `typed`: the harness's own TUI in the pane                                   |
+| **dsh**                                                                                     | `acp` (as today, now on pane-held pipes)                                  | a live view                                                     | `typed`: dsh's interactive terminal mode in the pane (the plugin adds it, G) |
 
 Evidence (all D unless marked): Codex app-server and the shared TUI thread were **measured** on the owner's login
 (11 of 11 protocol cells passed on 2026-12-04, M); Copilot ACP server (public preview); Kiro and OpenCode ACP docs;
@@ -289,25 +308,40 @@ Antigravity §6. Sources in §19.
 
 ### 5.2 Channel policy (per runtime)
 
+**Where it lives.** A runtime is one file, `<FY_HOME>/config/runtimes/<name>.yaml` ([config files](../config-files.md)),
+which today holds `login`, `profile`, `disabled` and `compactAt`. The Channel policy is **one more key there**, named
+`channel`. The app, `fy` and an agent edit it like any other runtime key: only the changed key is written, comments
+survive, a broken file keeps its last good version. It is a per-**runtime** choice, never per harness, so two runtimes of
+one harness (a Claude login and a GLM login; a Codex ChatGPT runtime and a Codex Kimi runtime) can differ.
+
 ```yaml
 # <FY_HOME>/config/runtimes/<name>.yaml (shape, G)
 channel: default # default | typed | protocol
 ```
 
-- `default` resolves by the table in §5.1.
-- `typed` forces the typed path for any harness.
-- `protocol` asks for the harness's protocol. On a **Claude-binary** or **Kimi** runtime it is **held until the owner
-  confirms it** (the config-files rule for a change that can move spend; [config files](../config-files.md)), because
-  it changes which terms and which billing trap apply (§5.4). On every other harness it is already the default.
+- `default` resolves by the table in §5.1: **Claude and Kimi typed, every other harness its protocol where it has
+  one, else typed.**
+- `typed` forces the typed-in-tmux Channel for **any** harness. Always allowed, never held.
+- `protocol` asks for the harness's protocol, for **any** harness that has one. On a **Claude-binary** or **Kimi**
+  runtime it is **held until the owner confirms it** (the config-files rule for a change that can move spend;
+  [config files](../config-files.md)), because it changes which terms and which billing trap apply (§5.4). On every
+  other harness it is already the default. A harness with no protocol answers `protocol` with a sentence and runs typed.
+- **When it takes effect:** at the ferret's next start. It decides what the launch puts in the pane (the real TUI, or
+  a protocol child with a live view). Changing channel under a running ferret is the Hand-off (§13), one writer at a
+  time, never a silent switch. How a setting reaches a running ferret is in [launch settings](../launch-settings.md).
+- **Fallback inside a ferret is unchanged:** a protocol ferret whose Channel goes `degraded` or `down` falls back to
+  `typed` where the harness has a TUI to type into (S-4, S-8); a `typed` runtime has no protocol to fall back from.
 
 ```mermaid
 flowchart TB
-  R["Runtime"] --> Q1{"Claude binary<br/>or Kimi login?"}
-  Q1 -- yes --> TY["typed<br/>(+ MCP channel)"]
+  R["Runtime<br/>channel: ?"] --> Q0{"typed?"}
+  Q0 -- "yes (any harness)" --> TY["typed<br/>(+ MCP channel for Claude)"]
+  Q0 -- "default" --> Q1{"Claude binary<br/>or Kimi login?"}
+  Q1 -- yes --> TY
   Q1 -- no --> Q2{"Harness has<br/>a protocol?"}
   Q2 -- yes --> PR["its protocol"]
-  Q2 -- no --> TY2["typed"]
-  TY -. "owner opts in" .-> OPT["protocol option"]
+  Q2 -- no --> TY
+  R -- "protocol<br/>(held for the owner<br/>on Claude and Kimi)" --> PR
 ```
 
 ### 5.3 Harness Channel (interface)
@@ -361,8 +395,10 @@ chose typed anyway; the `protocol` option shows that sentence before it is confi
 what about antigravity?"
 
 **Answer.** Google **moved** personal plans from Gemini CLI to the Antigravity CLI; it did not drop them. `agy` has an
-official ACP server, and its terms allow wrapping the unmodified harness through ACP. **Ferretry should drive
-Antigravity over `agy acp`, signed in by `agy` itself**, with typed as the fallback.
+official ACP server, and its terms allow wrapping the unmodified harness through ACP. **Antigravity is allowed both
+ways (owner, A662):** over `agy acp`, signed in by `agy` itself (the default, interactive), **and** typed into `agy`
+in tmux, chosen per runtime by the `channel` key (§5.2). **Automated loops on a personal plan stay off, on either
+channel, until Google says otherwise** (§6.1).
 
 | Fact                                                                                                                                                                                                                                                                                           | Label                                                         |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
@@ -375,9 +411,11 @@ Antigravity over `agy acp`, signed in by `agy` itself**, with typed as the fallb
 | Google staff speak only about token reuse and "third-party tools" (forum 2026-03-12, Gemini CLI repo 2026-02-27); neither names ACP. Replies that do say "ACP clients are fine" or "only a thin client is fine" come from forum accounts not marked as Google staff and contradict each other. | D for the staff posts; S for the replies; see §6.1            |
 
 **What Ferretry uses.** `agy acp` on pane-held pipes (§10), the owner's own personal sign-in done by `agy` (never read,
-copied or forwarded: the token never leaves `agy`'s keyring). One person, one machine, no pooling. Typed stays the
-fallback and the Channel policy can force it. Spike S6 checks `agy acp` 1.5.24 end to end before PR 14. A Gemini CLI
-plugin (API key only) is not in 5.0 and is not proposed.
+copied or forwarded: the token never leaves `agy`'s keyring). One person, one machine, no pooling. **Typed is a full
+channel, not just a fallback:** `channel: typed` runs the real `agy` TUI in the pane and types into it, exactly like
+Claude today. `agy` documents no conversation file, so a typed Antigravity ferret's Records come from pane looks only
+(lossy; §4.3). Spike S6 checks `agy acp` 1.5.24 end to end before PR 14. A Gemini CLI plugin (API key only) is not in
+5.0 and is not proposed.
 
 ```mermaid
 flowchart TB
@@ -475,8 +513,12 @@ old text and is out of date on the permitted side.
 human-driven session, and `agy` signs itself in (§10). Prohibited: reading, copying or forwarding the OAuth token,
 pooling several people's logins, or using `agy` as a raw model behind Ferretry's own agent loop. The grey zone is a
 Ferretry-run automated loop (a sub-ferret fleet) on a personal plan: the text allows "calling it as a tool or subagent
-from another harness", the unofficial forum reply does not. Keep Antigravity ferrets human-prompted until Google says
-otherwise in writing; spike S6 should re-fetch the terms and record the date.
+from another harness", the unofficial forum reply does not. **So, as the owner decided (A662):** Antigravity is allowed
+over ACP (interactive, per clause 6) **and** typed in tmux; **automated loops on a personal plan stay off, on both
+channels,** until Google says otherwise in writing. A human prompt, a person's own queued message and a ferret's
+reply to a person are interactive; a Ferretry-started loop of sends with no person in it is not. The gate is a PR 14
+check on the Antigravity runtime's login kind (personal plan vs API key or Enterprise, which are unaffected; G); spike
+S6 should re-fetch the terms and record the date.
 
 ---
 
@@ -485,9 +527,11 @@ otherwise in writing; spike S6 should re-fetch the terms and record the date.
 **Problem.** Looking at a screen to learn state is slow, racy and costs a process spawn per look. Today the pane is
 captured every 2 s while it draws, for every working ferret, on the main thread.
 
-**Rule.** When a ferret has a protocol Channel, its ferret-tail learns everything from events the harness pushes; a pane
-look is a health check. A typed ferret (Claude, Kimi) keeps today's looks, because its screen is the only place a Turn's
-live state shows, and its Records come from the transcript by offset.
+**Rule.** When a ferret's runtime uses a protocol Channel, its ferret-tail learns everything from events the harness
+pushes; a pane look is a health check. A typed ferret (Claude and Kimi by default, and **any harness whose runtime says
+`channel: typed`**) keeps today's looks, because its screen is the only place a Turn's live state shows, and its Records
+come from the transcript by offset (or, with no transcript, from the looks alone; Antigravity). The status line names
+the Channel and the source of Records, so a lossy typed ferret is never mistaken for a proven one.
 
 ```mermaid
 flowchart TB
@@ -573,16 +617,16 @@ stateDiagram-v2
   refused --> [*]
 ```
 
-| #   | Invariant                                                                                                                                                                                                                                                                                                             |
-| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| S-1 | **At most one open Attempt per Send.** A new Attempt starts only by settling the old one, in one write.                                                                                                                                                                                                               |
-| S-2 | **Write-ahead.** `prepared` is on disk before any byte leaves.                                                                                                                                                                                                                                                        |
-| S-3 | **One result per Attempt:** `refused` (provably nothing left), `acked` (the Channel's acknowledgement, §5.3), or `unknown`.                                                                                                                                                                                           |
-| S-4 | **`refused` → next Channel**, same Send.                                                                                                                                                                                                                                                                              |
-| S-5 | **`acked` → never sent again, anywhere.** No Proof in the window → `unconfirmed`; the person decides.                                                                                                                                                                                                                 |
-| S-6 | **`unknown` → look for evidence, never guess.** Codex `thread/turns/list`; the Out journal echo (ACP, Claude option); the transcript; the Unified Conversation. Found → `acked`. Proven absent (the reader covers the time since `prepared`, and the child is gone or provably idle) → `refused`. Else `unconfirmed`. |
-| S-7 | **Typing is the last Channel** and keeps every check it has today: empty composer, no dialog, not compacting, Proof by reading.                                                                                                                                                                                       |
-| S-8 | **Channel order comes from §5.1 and Channel health.** Claude and Kimi: `mcp-channel → typed`. Codex: `app-server → codex-queue → typed`. ACP agents: `acp → typed` where the agent has a TUI.                                                                                                                         |
+| #   | Invariant                                                                                                                                                                                                                                                                                                                          |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S-1 | **At most one open Attempt per Send.** A new Attempt starts only by settling the old one, in one write.                                                                                                                                                                                                                            |
+| S-2 | **Write-ahead.** `prepared` is on disk before any byte leaves.                                                                                                                                                                                                                                                                     |
+| S-3 | **One result per Attempt:** `refused` (provably nothing left), `acked` (the Channel's acknowledgement, §5.3), or `unknown`.                                                                                                                                                                                                        |
+| S-4 | **`refused` → next Channel**, same Send.                                                                                                                                                                                                                                                                                           |
+| S-5 | **`acked` → never sent again, anywhere.** No Proof in the window → `unconfirmed`; the person decides.                                                                                                                                                                                                                              |
+| S-6 | **`unknown` → look for evidence, never guess.** Codex `thread/turns/list`; the Out journal echo (ACP, Claude option); the transcript; the Unified Conversation. Found → `acked`. Proven absent (the reader covers the time since `prepared`, and the child is gone or provably idle) → `refused`. Else `unconfirmed`.              |
+| S-7 | **Typing is the last Channel** and keeps every check it has today: empty composer, no dialog, not compacting, Proof by reading.                                                                                                                                                                                                    |
+| S-8 | **Channel order comes from the runtime's `channel` (§5.2), §5.1 and Channel health.** Default: Claude and Kimi `mcp-channel → typed`; Codex `app-server → codex-queue → typed`; ACP agents `acp → typed` where the agent has a TUI. `channel: typed` makes the order just `typed` (Claude: `mcp-channel → typed`) for any harness. |
 
 **Why exactly-once holds:** a Send reaches a second Channel only through S-4 or S-6's "proven absent", and both mean the
 first Channel provably did not take it. Every other doubt stops at `unconfirmed`.
@@ -828,6 +872,7 @@ flowchart TB
 - **Codex:** no Hand-off. The TUI and the client share the thread (M). Approvals go to every client; the first answer
   wins and `serverRequest/resolved` tells the other (D). The unix/WS transport is "experimental and unsupported" (D):
   the schema is pinned per Codex version (T6).
+- **Any harness on `channel: typed`** (Claude and Kimi by default): nothing to hand off. The pane is the real TUI. The runtime's `channel` decides the **launch**; a Hand-off is the live, one-ferret move between the two (below).
 - **Claude typed (default):** nothing to hand off. The pane is the real Claude.
 - **Claude stream option:** (1) wait for the Turn to end or ask to interrupt; (2) stop the stream child and prove it
   exited; (3) `claude --resume <id>` in the pane; sends go `mcp-channel → typed`. "Back to stream" reverses it. Claude
@@ -904,37 +949,37 @@ ends as (M) or "failed (reason)".
 Sizes are lines including tests (**G**). One PR = one folder unless marked (listed under `## Outside files`). Kernel
 changes need the lead's yes ([spine](../rebuild/spine.md)).
 
-| #   | PR                                                                                                                                                                                                                                                                           | Home                              | Size (G)                             | Proves                                                      | Needs         | Security review |
-| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------------------------------------ | ----------------------------------------------------------- | ------------- | --------------- | --- | ----- |
-| S   | Spikes, no product code: S1 pane-held pipes (Linux + macOS); S2 Codex own app-server + `--remote` TUI + approvals + reconnect; S4 Tail host cost (PSS), Process bus round trip, rebuild time at 40 ferrets; S6 `agy acp` 1.5.24 with a personal sign-in (no-TTY bug, resume) | sandbox                           | —                                    | the G's here                                                | —             | no              |
-| 1   | `test(app): ferret-tail rows H1–H16, BEFORE`                                                                                                                                                                                                                                 | rig                               | 1,000                                | BEFORE numbers                                              | —             | no              |
-| 2   | forward transcript read with whole-record `end`, **in flight as [#2778](https://github.com/kirinnee/ferretry/pull/2778)**                                                                                                                                                    | `plugins/conversation`            | 600                                  | as planned there                                            | —             | **yes**         |
-| 3   | `feat(kernel): hosted processes (fyd tails, fyd work), the Process bus, slice launch`                                                                                                                                                                                        | `core/kernel` (spine: lead's yes) | 1,500                                | [Component map](component-map.md) §10 P-1                   | S4            | **yes**         |
-| 4   | `feat(ferrets): ferret-tail core: Unified Conversation, Translator port, Tail log, Tail Sync, Tail supervisor, Taps`                                                                                                                                                         | `core/ferrets`                    | 2,200                                | H15, H16; crash safety; T2 dedupe                           | 3             | **yes**         |
-| 5   | `feat(claude-code): Translator (transcript + pane); typed and MCP channel unchanged`                                                                                                                                                                                         | `plugins/claude-code`             | 900                                  | fixtures per Claude version; Turn parity with today's watch | 4             | light           |
-| 6   | `feat(codex): rollout Translator`                                                                                                                                                                                                                                            | `plugins/codex`                   | 600                                  | fixtures                                                    | 4             | light           |
-| 7   | `feat(kernel): Device Sync stream` + `docs/relay-protocol.md` §14 text                                                                                                                                                                                                       | `core/kernel` (spine: lead's yes) | 1,500                                | resume after drop; skip-stale; per-object guard             | 4             | **yes**         |
-| 8   | `feat(app): sync store, resume by Version, local echo for approvals and stop`                                                                                                                                                                                                | `packages/app`                    | 1,200                                | H5, H7, H8                                                  | 7             | light           |
-| 9   | `feat(conversation): chat views read the Unified Conversation; tail re-reads deleted`                                                                                                                                                                                        | `plugins/conversation`            | 900                                  | no duplicate rows; `gap`                                    | 4, 7          | **yes**         |
-| 10  | `feat(mailbox): Attempt ledger, S-1…S-8 over the Send port`                                                                                                                                                                                                                  | `core/mailbox`                    | 900                                  | H12; each invariant red → green                             | 4             | **yes**         |
-| 11  | `feat(terminals): pane-held pipes`                                                                                                                                                                                                                                           | `plugins/terminals`               | 700                                  | reattach after kill; no EOF; offsets                        | S1            | **yes**         |
-| 12  | `feat(codex): app-server Channel and events; the TUI shares the thread`                                                                                                                                                                                                      | `plugins/codex`                   | 1,400                                | H4 for Codex; approvals both ways; schema mismatch → typed  | 6, 10, 11, S2 | **yes**         |
-| 13  | `feat(acp): agents on pane-held pipes (fixes R1); boot reap deleted`                                                                                                                                                                                                         | `plugins/acp`                     | 600                                  | H11 for ACP                                                 | 11            | light           |
-| 14  | `feat(antigravity): agy acp Channel and Translator`                                                                                                                                                                                                                          | `plugins/antigravity`             | 700                                  | H4 for Antigravity; first Records ever for it               | 13, S6        | light           |
-| 15  | `feat(copilot                                                                                                                                                                                                                                                                | kiro                              | opencode): ACP Channels` (three PRs) | each plugin                                                 | 400 each      | H4 each         | 13  | light |
-| 16  | `feat(ferrets): Channel policy per runtime; fy tail status`                                                                                                                                                                                                                  | `core/ferrets` + cli slice        | 400                                  | Claude and Kimi never on a protocol unless confirmed        | 4             | no              |
-| 17  | `feat(ferrets,agenda): fleet rows, status, agenda summary as sync objects`                                                                                                                                                                                                   | ferrets + agenda                  | 900                                  | H9, H10                                                     | 7, 8          | light           |
-| 18  | `feat(claude-code): stream option, hand-off, env scrub` — **only if the owner turns the option on (N2)**                                                                                                                                                                     | `plugins/claude-code`             | 1,600                                | H4 for Claude; one writer; `ANTHROPIC_API_KEY` scrub        | 10, 11, S3    | **yes**         |
-| 19  | `test(app): ferret-tail AFTER numbers`                                                                                                                                                                                                                                       | rig                               | 100                                  | AFTER table                                                 | all           | no              |
+| #   | PR                                                                                                                                                                                                                                                                           | Home                              | Size (G)                                                  | Proves                                                                                              | Needs         | Security review |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------- | --------------- | --- | ----- |
+| S   | Spikes, no product code: S1 pane-held pipes (Linux + macOS); S2 Codex own app-server + `--remote` TUI + approvals + reconnect; S4 Tail host cost (PSS), Process bus round trip, rebuild time at 40 ferrets; S6 `agy acp` 1.5.24 with a personal sign-in (no-TTY bug, resume) | sandbox                           | —                                                         | the G's here                                                                                        | —             | no              |
+| 1   | `test(app): ferret-tail rows H1–H16, BEFORE`                                                                                                                                                                                                                                 | rig                               | 1,000                                                     | BEFORE numbers                                                                                      | —             | no              |
+| 2   | forward transcript read with whole-record `end`, **in flight as [#2778](https://github.com/kirinnee/ferretry/pull/2778)**                                                                                                                                                    | `plugins/conversation`            | 600                                                       | as planned there                                                                                    | —             | **yes**         |
+| 3   | `feat(kernel): hosted processes (fyd tails, fyd work), the Process bus, slice launch`                                                                                                                                                                                        | `core/kernel` (spine: lead's yes) | 1,500                                                     | [Component map](component-map.md) §10 P-1                                                           | S4            | **yes**         |
+| 4   | `feat(ferrets): ferret-tail core: Unified Conversation, Translator port, Tail log, Tail Sync, Tail supervisor, Taps`                                                                                                                                                         | `core/ferrets`                    | 2,200                                                     | H15, H16; crash safety; T2 dedupe                                                                   | 3             | **yes**         |
+| 5   | `feat(claude-code): Translator (transcript + pane); typed and MCP channel unchanged`                                                                                                                                                                                         | `plugins/claude-code`             | 900                                                       | fixtures per Claude version; Turn parity with today's watch                                         | 4             | light           |
+| 6   | `feat(codex): rollout Translator`                                                                                                                                                                                                                                            | `plugins/codex`                   | 600                                                       | fixtures                                                                                            | 4             | light           |
+| 7   | `feat(kernel): Device Sync stream` + `docs/relay-protocol.md` §14 text                                                                                                                                                                                                       | `core/kernel` (spine: lead's yes) | 1,500                                                     | resume after drop; skip-stale; per-object guard                                                     | 4             | **yes**         |
+| 8   | `feat(app): sync store, resume by Version, local echo for approvals and stop`                                                                                                                                                                                                | `packages/app`                    | 1,200                                                     | H5, H7, H8                                                                                          | 7             | light           |
+| 9   | `feat(conversation): chat views read the Unified Conversation; tail re-reads deleted`                                                                                                                                                                                        | `plugins/conversation`            | 900                                                       | no duplicate rows; `gap`                                                                            | 4, 7          | **yes**         |
+| 10  | `feat(mailbox): Attempt ledger, S-1…S-8 over the Send port`                                                                                                                                                                                                                  | `core/mailbox`                    | 900                                                       | H12; each invariant red → green                                                                     | 4             | **yes**         |
+| 11  | `feat(terminals): pane-held pipes`                                                                                                                                                                                                                                           | `plugins/terminals`               | 700                                                       | reattach after kill; no EOF; offsets                                                                | S1            | **yes**         |
+| 12  | `feat(codex): app-server Channel and events; the TUI shares the thread`                                                                                                                                                                                                      | `plugins/codex`                   | 1,400                                                     | H4 for Codex; approvals both ways; schema mismatch → typed                                          | 6, 10, 11, S2 | **yes**         |
+| 13  | `feat(acp): agents on pane-held pipes (fixes R1); boot reap deleted; dsh typed launch`                                                                                                                                                                                       | `plugins/acp`                     | 700                                                       | H11 for ACP                                                                                         | 11            | light           |
+| 14  | `feat(antigravity): agy acp Channel and Translator; typed (pane-look) Translator; no automated loops on a personal plan`                                                                                                                                                     | `plugins/antigravity`             | 1,000                                                     | H4 for Antigravity; first Records ever for it                                                       | 13, S6        | light           |
+| 15  | `feat(copilot                                                                                                                                                                                                                                                                | kiro                              | opencode): ACP Channels and the typed launch` (three PRs) | each plugin                                                                                         | 550 each      | H4 each         | 13  | light |
+| 16  | `feat(ferrets): the `channel` runtime key (default / typed / protocol), its schema and docs/config-files.md row, the held-on-Claude-and-Kimi rule, launch by channel; fy tail status`                                                                                        | `core/ferrets` + cli slice        | 700                                                       | every harness can be forced typed or protocol; Claude and Kimi never on a protocol unless confirmed | 4             | no              |
+| 17  | `feat(ferrets,agenda): fleet rows, status, agenda summary as sync objects`                                                                                                                                                                                                   | ferrets + agenda                  | 900                                                       | H9, H10                                                                                             | 7, 8          | light           |
+| 18  | `feat(claude-code): stream option, hand-off, env scrub` — **only if the owner turns the option on (N2)**                                                                                                                                                                     | `plugins/claude-code`             | 1,600                                                     | H4 for Claude; one writer; `ANTHROPIC_API_KEY` scrub                                                | 10, 11, S3    | **yes**         |
+| 19  | `test(app): ferret-tail AFTER numbers`                                                                                                                                                                                                                                       | rig                               | 100                                                       | AFTER table                                                                                         | all           | no              |
 
-Total ≈ **19,000 lines over 21 PRs** (G), without the gated live lane. The UDP shaper and live lane (revision 1's PRs 14
+Total ≈ **20,000 lines over 21 PRs** (G; +1,150 for both channels on every harness: PR 13 +100, PR 14 +300, PR 15 +150 each, PR 16 +300), without the gated live lane. The UDP shaper and live lane (revision 1's PRs 14
 and 15, ~1,900 lines) are **not planned** (owner Q2).
 
 ```text
 Wave 1 (parallel):  S1 S2 S4 S6 · 1 (BEFORE) · 2 (#2778) · 3
 Wave 2:             4 → 5, 6 (every ferret has a ferret-tail; typed unchanged)
 Wave 3:             7 → 8, 9 (phone sync for every harness) · 10
-Wave 4:             11 → 12 (Codex) · 13 → 14 (Antigravity), 15 · 16 · 17
+Wave 4:             11 → 12 (Codex) · 13 → 14 (Antigravity), 15 · 16 (channel key; needs each plugin's typed launch) · 17
 Wave 5 (gated):     18 (Claude option, only on the owner's yes) · 19
 ```
 
@@ -948,20 +993,21 @@ Wave 5 (gated):     18 (Claude option, only on the owner's yes) · 19
 
 ### 16.1 Made by the owner (2026-12-05)
 
-| #   | Decision                                                                                                                                                                                                                                                                               | Where        |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| Q1  | Revision 1 asked "stream mode by default?" and the owner first said yes; his later, more specific comments win: **Claude and Kimi typed in tmux by default; GLM typed too; stream-json and other protocols stay as per-runtime options.** Every other harness with a protocol uses it. | §5           |
-| Q2  | **UDP live lane: not yet. Measure first.** Ship Device Sync; build the lane only if rig row H14 shows the slowest-link delays drop by ≥ 30 %.                                                                                                                                          | §11.2, §11.5 |
+| #   | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                        | Where        |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| Q1  | Revision 1 asked "stream mode by default?" and the owner first said yes; his later, more specific comments win: **Claude and Kimi typed in tmux by default; GLM typed too; stream-json and other protocols stay as per-runtime options.** Every other harness with a protocol uses it by default.                                                                                                                                               | §5           |
+| Q2  | **UDP live lane: not yet. Measure first.** Ship Device Sync; build the lane only if rig row H14 shows the slowest-link delays drop by ≥ 30 %.                                                                                                                                                                                                                                                                                                   | §11.2, §11.5 |
+| Q5  | **Every harness gets both channels** (A662): "for claude and agv and everything, always allow the tmux version too" and "do tmux and non-tmux for ALL". Typed-in-tmux is always available; the protocol is available wherever one exists; the choice is the per-runtime `channel` key. Defaults unchanged (Claude, Kimi typed; others protocol where it exists). Antigravity is allowed both ways; automated loops on a personal plan stay off. | §5, §6       |
 
 ### 16.2 Still open (each with a recommendation)
 
-| #    | Decision                                                                                                                                | Recommendation                                                                                                                                                       |
-| ---- | --------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Q3-A | Claude permission prompts (stream option only): the documented `--permission-prompt-tool` MCP tool, or the undocumented `stdio` control | **The documented tool.** It now matters only if the Claude option is turned on (N2).                                                                                 |
-| Q3-B | Paid TURN ($0.05/GB after 1,000 GB free, D) so WebRTC works behind mobile CGNAT                                                         | **No for now.** Count peer-to-peer success first.                                                                                                                    |
-| Q3-C | WebTransport (iOS has it since 26.4)                                                                                                    | **Wait** for Bun support; re-check each Bun minor.                                                                                                                   |
-| Q3-D | Pane-held pipes vs a keeper process per ferret (~47 MB PSS each, M)                                                                     | **Pane-held pipes.** The one Tail host (N1) removes the last reason for a per-ferret keeper.                                                                         |
-| Q4   | In what order do harnesses leave typing?                                                                                                | **Codex first** (app-server, PR 12), **then Antigravity** (PR 14: today it has no transcript at all), then Copilot, Kiro, OpenCode. Claude and Kimi stay typed (Q1). |
+| #    | Decision                                                                                                                                | Recommendation                                                                                                                                                                                               |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Q3-A | Claude permission prompts (stream option only): the documented `--permission-prompt-tool` MCP tool, or the undocumented `stdio` control | **The documented tool.** It now matters only if the Claude option is turned on (N2).                                                                                                                         |
+| Q3-B | Paid TURN ($0.05/GB after 1,000 GB free, D) so WebRTC works behind mobile CGNAT                                                         | **No for now.** Count peer-to-peer success first.                                                                                                                                                            |
+| Q3-C | WebTransport (iOS has it since 26.4)                                                                                                    | **Wait** for Bun support; re-check each Bun minor.                                                                                                                                                           |
+| Q3-D | Pane-held pipes vs a keeper process per ferret (~47 MB PSS each, M)                                                                     | **Pane-held pipes.** The one Tail host (N1) removes the last reason for a per-ferret keeper.                                                                                                                 |
+| Q4   | In what order do harnesses leave typing?                                                                                                | **Codex first** (app-server, PR 12), **then Antigravity** (PR 14: today it has no transcript at all), then Copilot, Kiro, OpenCode. Claude and Kimi stay typed by default (Q1); any runtime can switch (Q5). |
 
 ### 16.3 New in this revision
 
@@ -987,6 +1033,7 @@ Wave 5 (gated):     18 (Claude option, only on the owner's yes) · 19
 | K8  | iOS suspends every carrier                                                            | Resume by Version + Web Push                                                                                                                               |
 | K9  | PRs 3 and 7 are spine changes                                                         | Ask the lead before building                                                                                                                               |
 | K10 | Terms: Codex own local use; Antigravity no token reuse; Kimi Code interactive only    | Channel policy; never a hosted mode; sign-ins stay inside each harness                                                                                     |
+| K11 | A typed harness with no transcript (Antigravity) gives only lossy, pane-look Records  | The status line says so (§7); the protocol stays the default there; `channel: typed` is the owner's explicit choice (Q5)                                   |
 
 ---
 
