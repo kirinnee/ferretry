@@ -236,6 +236,14 @@ export class FileTranscriptReads
     };
   }
 
+  /** One stat of the proved transcript's held handle, as `token:size:mtime`; `undefined` when none is proved or statable. */
+  async stamp(ferret: string): Promise<string | undefined> {
+    const where = await this.#located(ferret);
+    if (where.kind !== 'found') return undefined;
+    const stat = await where.handle.stat().catch(() => undefined);
+    return stat === undefined ? undefined : `${where.token}:${stat.size}:${stat.mtimeMs}`;
+  }
+
   async tail(ferret: string, limit: number): Promise<TranscriptTailResult> {
     const where = await this.#located(ferret);
     if (where.kind === 'unsupported') return await (this.fallback as EntriesFallback).tail(ferret, limit);

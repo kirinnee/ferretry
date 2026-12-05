@@ -4,6 +4,7 @@ Every file Ferretry **4.291.x** and **4.296.x** write under `FY_HOME` (default `
 which v5 file (§9.2 of [`docs/design/redesign.md`](../design/redesign.md)) it becomes. It is the input contract of the
 one-time converter at `migration/v4-to-v5/` and of the runbook [`v4-to-v5-prompt.md`](v4-to-v5-prompt.md).
 
+- **4.296.1 audit (2026-12-05)**: `git diff v4.296.0 v4.296.1` changes no stored format (a board PR-cache read/skipped-write fix, a fleet credential folder-listing cache, no home file's shape): **no converter change**.
 - **4.296.0 audit (2026-12-05)**: the format delta 4.291.5 → 4.296.0 was read from the v4 tags (`git diff v4.291.5 v4.296.0`).
   The only change to a stored file the converter reads is in the **audit log**: six new events (`connector.client-registered`,
   `connector.grant-approved`, `connector.grant-denied`, `connector.grant-revoked`, `connector.refresh-reused`, `connector.tool`) and the
