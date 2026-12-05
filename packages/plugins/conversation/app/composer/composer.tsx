@@ -82,6 +82,7 @@ import {
 import type { WorkSearchPort } from '../search/work-search.ts';
 import { giveWordsBack, holdWords, recoverHeldWords, type SendEnd, startSend } from './instant-send.ts';
 import { useSendOutbox } from './send-outbox-wiring.ts';
+import { useSavedDraft } from './use-saved-draft.ts';
 import { useShownBox } from './use-shown-box.ts';
 import { STILL_UNCONFIRMED_LINE, type UnconfirmedAction, unconfirmedSendOf } from './unconfirmed-send.ts';
 import { UnconfirmedSendNotice } from './unconfirmed-send-notice.tsx';
@@ -847,10 +848,7 @@ export function Composer({
     onRestored?.();
   }, [restore, draftStore, scope, setDraft, onRestored]);
 
-  useEffect(() => {
-    const timer = setTimeout(() => draftStore.save(scope, draft), 400);
-    return () => clearTimeout(timer);
-  }, [draft, draftStore, scope]);
+  useSavedDraft(draftStore, scope, draft);
 
   // Every device's files, not only this one's: a send names what every screen shows.
   const attachmentIds = sharedItems.attachmentIds;
