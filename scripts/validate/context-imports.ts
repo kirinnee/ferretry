@@ -132,6 +132,16 @@ export function refusal(edge: ImportEdge): string | undefined {
   )
     return undefined;
 
+  // The board scale bench measures what a board read costs in AGENDA reads, so Board's PERF tests boot Asks' real daemon half.
+  if (
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-board' &&
+    edge.from.includes('/tests/perf/') &&
+    toPkg.name === '@ferretry/core-asks' &&
+    to === 'daemon'
+  )
+    return undefined;
+
   // SECOND EXEMPTION: a step page's behaviour (a skip is recorded on the machine and drops the page for the run; Back, Later and
   // busy live in the frame) exists only in Onboarding's setup flow, so the Claude Code and Codex import pages' tests
   // drive the real flow screen. Only those two packages' tests may reach Onboarding's app half and its manifest, and only for that.
