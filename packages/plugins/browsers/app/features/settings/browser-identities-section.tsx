@@ -1,4 +1,4 @@
-import { daemonOfClient, PanelSlot, relativeTime } from '@ferretry/app';
+import { daemonOfClient, PanelSlot, relativeTime, SettingSaveBar } from '@ferretry/app';
 import { type ChangeAuthority, Button, Loading, SetupNote, SetupSection } from '@ferretry/app/ui';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
@@ -302,17 +302,6 @@ export function BrowserIdentitiesSection({
           A proxy of its own is held for you to confirm, because it sees every site this identity visits. Leave it empty
           to use the machine’s.
         </p>
-        <div>
-          <Button
-            type="button"
-            variant="primary"
-            disabled={busy || key === '' || problem !== undefined || !mayChange(authority)}
-            data-browser-identity-submit=""
-            onClick={add}
-          >
-            {busy ? 'Adding…' : 'Add identity'}
-          </Button>
-        </div>
       </div>
       {outcome?.kind === 'refused' ? (
         <SetupNote live tone="warn" name="browser-identities-refusal">
@@ -324,6 +313,21 @@ export function BrowserIdentitiesSection({
           {IDENTITY_WAITS_WORDS}
         </SetupNote>
       ) : null}
+      {/* The ONE Save bar, as the mode and proxy sections have: what is typed is saved by it, never by a button of its own. */}
+      <SettingSaveBar
+        dirty={key !== '' || proxyUrl !== ''}
+        saving={busy}
+        saved={outcome?.kind === 'saved' && key === '' && proxyUrl === ''}
+        blocked={problem !== undefined || !mayChange(authority)}
+        saveLabel="Add identity"
+        saveMarks={{ 'data-browser-identity-submit': '' }}
+        onSave={add}
+        onDiscard={() => {
+          setKey('');
+          setProxyUrl('');
+          setOutcome(null);
+        }}
+      />
     </SetupSection>
   );
 }
