@@ -513,7 +513,7 @@ import {
   WorktreeOperationQueue,
 } from '../src/adapters/worktrees/index.ts';
 import { type AgendaMutation, closestAgenda, isAgendaSessionId } from '../src/lib/agenda/index.ts';
-import { describeRouteFailure } from '../src/lib/api/dispatcher.ts';
+import { describeError, describeRouteFailure } from '../src/lib/api/dispatcher.ts';
 import { DAEMON_START, type StateHomeReach } from '../src/lib/api/state-homes.ts';
 import {
   AgendaCardLinks,
@@ -3100,7 +3100,7 @@ async function spawnAncestry(
     if (!unreadableAncestryReported.has(id)) {
       unreadableAncestryReported.add(id);
       process.stderr.write(
-        `spawn ancestry: session ${id} cannot be read (${cause instanceof Error ? cause.message : String(cause)}); it is skipped unless a start descends from it\n`,
+        `spawn ancestry: session ${id} cannot be read (${describeError(cause)}); it is skipped unless a start descends from it\n`,
       );
     }
   });

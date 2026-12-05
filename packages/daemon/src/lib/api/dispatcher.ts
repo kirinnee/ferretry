@@ -612,21 +612,26 @@ export interface RouteFailureSink {
 /** The longest message a failure line carries. */
 const FAILURE_MESSAGE_LIMIT = 300;
 
+/**
+ * What an error says, as ONE bounded line safe to log: whitespace collapsed, an absolute file path reduced to its
+ * last segment (a path carries the home directory and the session id it sits under, and the line must name neither),
+ * and cut at {@link FAILURE_MESSAGE_LIMIT} characters. A value that is not an Error is named by its type only, because its
+ * text could be anything — a request fragment included.
+ */
+export const describeError = (error: unknown): string =>
+  error instanceof Error
+    ? `${error.name}: ${error.message
+        .replace(/\s+/g, ' ')
+        .replace(/(?:\/[^\s/:'"]+){2,}/g, path => path.slice(path.lastIndexOf('/') + 1))
+        .slice(0, FAILURE_MESSAGE_LIMIT)}`
+    : `non-error value thrown (${typeof error})`;
+
 /** The one line a failure is reported as: route, error name and message — no request or response body. */
 export const describeRouteFailure = (failure: {
   readonly method: string;
   readonly route: string;
   readonly error: unknown;
-}): string => {
-  const { error } = failure;
-  // One line, bounded: a message is what the operator needs, and a thrown value that is not an Error is named by
-  // its type only, because its text could be anything (a request fragment included).
-  const what =
-    error instanceof Error
-      ? `${error.name}: ${error.message.replace(/\s+/g, ' ').slice(0, FAILURE_MESSAGE_LIMIT)}`
-      : `non-error value thrown (${typeof error})`;
-  return `api: ${failure.method} ${failure.route} failed with a bare 500: ${what}`;
-};
+}): string => `api: ${failure.method} ${failure.route} failed with a bare 500: ${describeError(failure.error)}`;
 
 /** Turns a request into a response, over the shared authorization boundary above. */
 export class ApiDispatcher {

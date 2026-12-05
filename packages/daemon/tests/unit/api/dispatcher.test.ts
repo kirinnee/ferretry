@@ -10,6 +10,7 @@ import {
   type CallerGovernance,
   type CapabilityGuard,
   CLIENT_HEADER,
+  describeError,
   describeRouteFailure,
   type CredentialMinimum,
   finalised,
@@ -578,6 +579,9 @@ describe('ApiDispatcher error handling', () => {
 
     // Assert
     should(line).not.containEql('\n');
+    should(
+      describeError(new Error('invalid JSON in /home/kirin/.ferretry/state/sessions/mxa-1234/config.json: boom')),
+    ).equal('Error: invalid JSON in config.json: boom');
     should(line.length).be.below(400);
     should(other).equal('api: POST /r failed with a bare 500: non-error value thrown (string)');
   });

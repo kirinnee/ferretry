@@ -17,7 +17,7 @@ export const AGENDA_NUDGED_EVENT = 'agenda.nudged';
 export class StorageAgendaNudgeSessions {
   /** `agenda` reads whether agenda mode is on for a session (the launch setting); absent, it is off. */
   constructor(
-    private readonly storage: Pick<DaemonStorage, 'readConfig' | 'append'>,
+    private readonly storage: Pick<DaemonStorage, 'readConfig' | 'appendIfPresent'>,
     private readonly agenda?: { read(sessionId: string): Promise<boolean> },
   ) {}
 
@@ -38,7 +38,7 @@ export class StorageAgendaNudgeSessions {
 
   async record(sessionId: string, asks: readonly string[]): Promise<void> {
     const id = tryParseSessionId(sessionId);
-    if (id !== undefined) await this.storage.append(id, AGENDA_NUDGED_EVENT, { asks: [...asks] });
+    if (id !== undefined) await this.storage.appendIfPresent(id, AGENDA_NUDGED_EVENT, { asks: [...asks] });
   }
 }
 
