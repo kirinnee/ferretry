@@ -1,4 +1,4 @@
-import { describe, it, setSystemTime } from 'bun:test';
+import { describe, it } from 'bun:test';
 import should from 'should';
 import { resolveSourceFence, type SourceFence } from '../../src/adapters/fenced-source.ts';
 import type { FileIdentity } from '../../src/lib/state-home-guard.ts';
@@ -58,8 +58,8 @@ function machine(): StampedDisk {
 
 const fenceOf = (): SourceFence => ({ homes: [HOME], open: [], pinnedTrees: [TREE] });
 
-const places = async (fence: SourceFence, disk: StampedDisk): Promise<string[]> =>
-  (await resolveSourceFence(fence, disk)).homes.pinned.map(pin => pin.place).sort();
+const places = async (fence: SourceFence, disk: StampedDisk, now: () => number = Date.now): Promise<string[]> =>
+  (await resolveSourceFence(fence, disk, now)).homes.pinned.map(pin => pin.place).sort();
 
 const filesStated = (disk: StampedDisk): string[] => disk.stats.filter(path => path.includes('plugin-'));
 
@@ -180,20 +180,17 @@ describe('a pinned credential tree', () => {
     // Arrange: a mount that came and went during a listing could have left a wrong identity in it.
     const disk = machine();
     const fence = fenceOf();
-    await places(fence, disk);
+    const start = Date.now();
+    await places(fence, disk, () => start);
     disk.stats.length = 0;
-    setSystemTime(new Date(Date.now() + 61_000));
 
-    try {
-      // Act
-      await places(fence, disk);
+    // Act
+    await places(fence, disk, () => start + 61_000);
 
-      // Assert
-      should(filesStated(disk)).have.length(20);
-    } finally {
-      setSystemTime();
-    }
+    // Assert
+    should(filesStated(disk)).have.length(20);
   });
+
   it('should walk every time on a disk that reports no timestamps', async () => {
     // Arrange
     const disk = new FakeGuardDisk();

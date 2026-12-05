@@ -154,6 +154,7 @@ async function walkPinnedTree(
   previous: ReadonlyMap<string, ListedFolder> | undefined,
   listed: Map<string, ListedFolder>,
   pins: Pin[],
+  now: () => number,
 ): Promise<void> {
   // Synchronous where the disk allows: thousands of awaited stats are a thread-pool hop and a loop wakeup each.
   const statOf = async (path: string): Promise<FileIdentity | undefined> =>
@@ -165,9 +166,9 @@ async function walkPinnedTree(
     throw new StateHomeUnresolvedError();
   });
   const folder = async (path: string, place: string, identity: FileIdentity): Promise<void> => {
-    const stamp = stampOf(identity, BigInt(Date.now()) * 1_000_000n);
+    const nowMs = now();
+    const stamp = stampOf(identity, BigInt(nowMs) * 1_000_000n);
     const known = previous?.get(path);
-    const nowMs = Date.now();
     const reused =
       stamp !== undefined &&
       known?.stamp === stamp &&
@@ -205,6 +206,8 @@ async function walkPinnedTree(
 export async function resolveSourceFence(
   fence: SourceFence,
   disk: GuardDisk & FolderDisk = new NodeGuardDisk(),
+  /** The wall clock, in milliseconds: when a folder last changed and how old a listing is. */
+  now: () => number = Date.now,
 ): Promise<ResolvedSourceFence> {
   let pins = fence.rememberPins === true ? rememberedPins.get(fence) : undefined;
   if (pins === undefined) {
@@ -219,7 +222,7 @@ export async function resolveSourceFence(
   const walk = async (previous: ReadonlyMap<string, ListedFolder> | undefined) => {
     const listed = new Map<string, ListedFolder>();
     const found: Pin[] = [];
-    for (const tree of fence.pinnedTrees ?? []) await walkPinnedTree(tree, disk, previous, listed, found);
+    for (const tree of fence.pinnedTrees ?? []) await walkPinnedTree(tree, disk, previous, listed, found, now);
     return { listed, found };
   };
   let { listed, found: identified } = await walk(
