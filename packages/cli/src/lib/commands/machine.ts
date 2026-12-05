@@ -115,7 +115,9 @@ export async function installTools(
   const missing = picked.filter(
     (pick): pick is { tool: Extract<SetupTool, { installed: false }>; named: boolean } => !pick.tool.installed,
   );
-  for (const tool of wanted) if (tool.installed) deps.out.report(`${tool.label} is already installed.`);
+  for (const tool of wanted)
+    if (tool.installed)
+      deps.out.report(`${tool.label} is already installed.${tool.note === undefined ? '' : ` ${tool.note}`}`);
   if (missing.length === 0) {
     if (wanted.length === 0) deps.out.report('Everything that installs here is already installed.');
     return true;

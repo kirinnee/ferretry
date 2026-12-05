@@ -172,7 +172,7 @@ const transport = new FakeTransport((request: TransportRequest): TransportAnswer
     });
   if (path === '/v1/browser/login' && request.method === 'GET') return json({ state: 'closed', profilePrimed: true });
   if (path === '/v1/ferrets/zoe/log-page')
-    return json({ v: 1, ferret: 'zoe', log: '', start: 0, file: 'zoe.jsonl', offsets: [] });
+    return json({ v: 2, ferret: 'zoe', log: '', start: 0, end: 0, file: 'zoe.jsonl', offsets: [] });
   (window as unknown as { __unanswered: string[] }).__unanswered.push(`${request.method} ${path}`);
   return json({ ok: true });
 });

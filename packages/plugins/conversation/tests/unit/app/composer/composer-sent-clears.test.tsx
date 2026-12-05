@@ -308,7 +308,7 @@ describe('the chat composer after Send (B135)', () => {
         await unmount();
       });
 
-  test('a send that fails keeps every word, on the screen and on the daemon', async () => {
+  test('a send that is refused gives every word back, on the screen and on the daemon', async () => {
     const machine = new Machine();
     const { element, unmount } = await chat(machine, { refuse: true });
     const it = person(element);
@@ -321,7 +321,11 @@ describe('the chat composer after Send (B135)', () => {
     await settle();
     expect(it.shown()).toBe('keep these');
     expect(machine.text).toBe('keep these');
-    expect(machine.edits.some(frame => frame.kind === 'edit' && frame.edit.sent === true)).toBe(false);
+    // The box emptied on the press (the words were in the outbox), so the draft was cleared first and the refusal put
+    // the words back as an ordinary edit: the last word the machine heard is the words, not a clear.
+    const last = machine.edits.at(-1);
+    expect(last?.kind).toBe('edit');
+    expect(last?.kind === 'edit' && last.edit.sent === true).toBe(false);
     await unmount();
   });
 

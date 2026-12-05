@@ -3,6 +3,9 @@ import { z } from 'zod';
 
 export const COPILOT = 'copilot';
 
+/** The one host Copilot's pinned release is downloaded from (its npm platform package); the only network this plugin may touch. */
+export const COPILOT_RELEASE_HOST = 'registry.npmjs.org';
+
 /** The one variable a Copilot login carries; its value is only ever a `${secret:COPILOT_GITHUB_TOKEN}` reference. */
 export const COPILOT_TOKEN_VARIABLE = 'COPILOT_GITHUB_TOKEN';
 

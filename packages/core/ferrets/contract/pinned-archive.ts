@@ -118,6 +118,11 @@ async function publishMember(
  * The member is published to `destination` (in the plugin's own `downloads` root) in one atomic step, the only moment an
  * existing install changes: every earlier failure leaves it as it was. The plugin declares the host in `permissions.network`
  * and `tar` in `permissions.spawn`.
+ *
+ * With `candidate`, the verified bytes are first published to `candidate.path` and `candidate.accept` is asked about THAT
+ * file; only a yes promotes the same bytes to `destination`. A no (or a throw) leaves the destination, and any install
+ * already there, untouched, and the candidate is removed. This is how a plugin gates an install on its own check (the exact
+ * version it prints) before anything discovers the file.
  */
 export async function installPinnedArchive(
   kernel: Pick<KernelPorts, 'fetch' | 'roots' | 'spawn'>,
@@ -126,6 +131,12 @@ export async function installPinnedArchive(
     readonly pin: PinnedArchive;
     readonly member: string;
     readonly destination: FencedPath;
+    readonly candidate?: {
+      readonly path: FencedPath;
+      readonly accept: (candidate: string) => Promise<boolean>;
+      /** What is said when `accept` says no. */
+      readonly refusal: string;
+    };
   },
 ): Promise<PinnedArchiveOutcome> {
   const { label } = options;
@@ -142,9 +153,31 @@ export async function installPinnedArchive(
     });
     if (unpacked.exitCode !== 0 || unpacked.stdoutTruncated || unpacked.stdout.byteLength === 0)
       return { installed: false, sentence: `The ${label} release could not be unpacked.` };
+    const { candidate } = options;
+    if (candidate !== undefined) {
+      const accepted = await tryCandidate(kernel, candidate, unpacked.stdout);
+      if (!accepted) return { installed: false, sentence: candidate.refusal };
+    }
     return await publishMember(kernel, options.destination, unpacked.stdout);
   } catch (error) {
     return { installed: false, sentence: error instanceof Error ? error.message : `${label} could not be installed.` };
+  }
+}
+
+/** Publishes the verified bytes at the candidate path, asks the plugin about that file, and always removes it again. */
+async function tryCandidate(
+  kernel: Pick<KernelPorts, 'roots'>,
+  candidate: NonNullable<Parameters<typeof installPinnedArchive>[1]['candidate']>,
+  bytes: Uint8Array,
+): Promise<boolean> {
+  const root = kernel.roots.root('downloads');
+  try {
+    await publishMember(kernel, candidate.path, bytes);
+    return await candidate.accept(candidate.path);
+  } catch {
+    return false;
+  } finally {
+    await root.remove(candidate.path).catch(() => undefined);
   }
 }
 

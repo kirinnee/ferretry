@@ -107,11 +107,12 @@ const logPage = async (_id: string, options: LogPageOptions = {}, press: ReadPre
   const lines: string[] = [];
   for (let index = kept; index < end; index += 1) lines.push(record(index));
   return {
-    v: 1,
+    v: 2,
     ferret: FERRET,
     log: lines.join('\n'),
     offsets: Array.from({ length: end - kept }, (_, index) => (kept + index) * STRIDE),
     start: options.before === undefined || kept > first ? kept * STRIDE : from,
+    end: end * STRIDE,
     file: 'f1',
   };
 };
