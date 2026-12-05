@@ -482,7 +482,7 @@ class SealedSession implements CarrierLink {
     this.#channel =
       this.#channel === undefined ? undefined : { ...this.#channel, sendSequence: sealed.state.sendSequence };
     this.#send = recordSent(this.#send);
-    this.#meter.sent(this.deps.clock.nowMs(), sealed.frame.bytes.byteLength);
+    this.#meter.sent(this.deps.clock.nowMs(), sealed.frame.bytes.byteLength, this.#waiting.length > 0);
     this.#flush();
     return sealed.frame;
   }
@@ -584,12 +584,15 @@ class SealedSession implements CarrierLink {
     this.#phase = 'awaiting-credential';
     // The answer is sequence 0 of this direction: the one end-to-end frame that is not a record (R29, R65).
     this.#send = recordSent(this.#send);
-    this.#pushPlain({
+    const answer: SessionFrame = {
       kind: FRAME_KINDS.handshake,
       sessionId: wireId,
       sequence: HANDSHAKE_FRAME_SEQUENCE,
       payload: encodeHandshakeMessage(answered.hello),
-    });
+    };
+    // It is a frame of the window, so it is the first the peer's credit counts: the meter must hold it too.
+    this.#meter.sent(this.deps.clock.nowMs(), encodeFrame(answer).byteLength, false);
+    this.#pushPlain(answer);
   }
 
   async #onRecord(frame: SessionFrame): Promise<void> {

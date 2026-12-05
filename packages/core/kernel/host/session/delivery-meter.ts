@@ -22,6 +22,8 @@ const PART_TARGET_MS = 1_000;
 interface SentFrame {
   readonly at: number;
   readonly bytes: number;
+  /** More was still queued behind this frame when it left, so the link, not the sender, set when the next one went. */
+  readonly busy: boolean;
 }
 
 export class DeliveryMeter {
@@ -29,17 +31,26 @@ export class DeliveryMeter {
   /** Bytes per millisecond of the latest credit round, or `undefined` before the first. */
   #rate: number | undefined;
 
-  /** A sealed frame went to the carrier. */
-  sent(at: number, bytes: number): void {
-    this.#outstanding.push({ at, bytes });
+  /**
+   * A frame that counts against the window went to the carrier: the handshake answer, every record. `busy` is
+   * whether more was queued behind it. A frame that left alone (a small answer, the last part of a big one) may
+   * have waited for nobody for as long as it likes, so what it says about the link is nothing.
+   */
+  sent(at: number, bytes: number, busy: boolean): void {
+    this.#outstanding.push({ at, bytes, busy });
   }
 
-  /** The peer returned credit for `frames`: the oldest that many outstanding frames have been consumed. */
+  /**
+   * The peer returned credit for `frames`: the oldest that many outstanding frames have been consumed. The rate
+   * is read only from the frames that left while the queue was busy; a round with none (all idle) keeps the rate,
+   * so a minute of small answers before a big read cannot read as a link that moves bytes by the minute.
+   */
   credited(at: number, frames: number): void {
     const delivered = this.#outstanding.splice(0, Math.max(0, Math.min(frames, this.#outstanding.length)));
-    const oldest = delivered[0];
+    const busy = delivered.filter(frame => frame.busy);
+    const oldest = busy[0];
     if (oldest === undefined) return;
-    const bytes = delivered.reduce((sum, frame) => sum + frame.bytes, 0);
+    const bytes = busy.reduce((sum, frame) => sum + frame.bytes, 0);
     this.#rate = bytes / Math.max(1, at - oldest.at);
   }
 

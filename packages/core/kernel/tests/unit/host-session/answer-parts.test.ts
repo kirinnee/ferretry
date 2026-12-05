@@ -86,6 +86,28 @@ describe('the part size of an answer', () => {
     for (const part of answerParts(client)) expect(recordBytes(part)).toBeLessThanOrEqual(PART_FLOOR_BYTES);
   });
 
+  test('the handshake answer is a frame of the window, so the first credit is not read one record late', async () => {
+    const fx = await fixture();
+    const answer = bigJson(400_000);
+    fx.dispatch = async () => answer;
+    const { client } = await serving(fx);
+    await client.send(BIG);
+    await client.pump();
+    // The window holds the handshake answer, the authenticated record and then the first parts of the answer.
+    const first = answerParts(client).length;
+    const sent = client.wire.map(frame => frame.byteLength);
+    // The peer's first credit of 16 frames covers the handshake, the authenticated record and 14 parts. A handshake
+    // and a record that left alone say nothing of the link, so the rate is the 14 parts over a second.
+    const fourteenParts = sent.slice(2, 16).reduce((sum, bytes) => sum + bytes, 0);
+    fx.clock.skew(1_000);
+    client.credit(16);
+    await client.pump();
+    // The peer returns nothing more, so every part after this credit is cut to this one measurement.
+    const later = answerParts(client).slice(first);
+    expect(Math.max(...later.map(recordBytes))).toBeGreaterThan(fourteenParts - 8_192);
+    expect(Math.max(...later.map(recordBytes))).toBeLessThanOrEqual(fourteenParts);
+  });
+
   test('an answer that changed after its first parts left ends the session, as it always did', async () => {
     const fx = await fixture();
     const shared = bigJson(200_000);
@@ -166,10 +188,10 @@ describe('the delivery meter', () => {
   test('no measurement is the floor; a fast round is the largest record; a slow one is the floor again', () => {
     const meter = new DeliveryMeter();
     expect(meter.partBytes()).toBe(PART_FLOOR_BYTES);
-    for (let frame = 0; frame < 16; frame += 1) meter.sent(1_000, 4_000);
+    for (let frame = 0; frame < 16; frame += 1) meter.sent(1_000, 4_000, true);
     meter.credited(1_150, 16);
     expect(meter.partBytes()).toBe(MAX_PLAINTEXT_BYTES);
-    for (let frame = 0; frame < 16; frame += 1) meter.sent(2_000, 4_000);
+    for (let frame = 0; frame < 16; frame += 1) meter.sent(2_000, 4_000, true);
     meter.credited(32_000, 16);
     expect(meter.partBytes()).toBe(PART_FLOOR_BYTES);
   });
@@ -178,8 +200,40 @@ describe('the delivery meter', () => {
     const meter = new DeliveryMeter();
     meter.credited(5_000, 16);
     expect(meter.partBytes()).toBe(PART_FLOOR_BYTES);
-    for (let frame = 0; frame < 10; frame += 1) meter.sent(0, 10_000);
+    for (let frame = 0; frame < 10; frame += 1) meter.sent(0, 10_000, true);
     meter.credited(2_000, 10);
     expect(meter.partBytes()).toBe(50_000);
+  });
+
+  test('small answers sent a minute apart before a big read do not make the big read look slow', () => {
+    const meter = new DeliveryMeter();
+    // Ten small answers over a minute, each alone in the queue: nothing was waiting on the link.
+    for (let answer = 0; answer < 10; answer += 1) meter.sent(answer * 6_000, 300, false);
+    // The big read: six frames leave at once with more behind them, and the peer's credit returns 150 ms later.
+    for (let frame = 0; frame < 6; frame += 1) meter.sent(60_000, 4_000, true);
+    meter.credited(60_150, 16);
+    // 24,000 bytes in 150 ms is 160 bytes a millisecond: the largest record, not the floor.
+    expect(meter.partBytes()).toBe(MAX_PLAINTEXT_BYTES);
+  });
+
+  test('after an idle stretch the rate stays at its last busy value', () => {
+    const meter = new DeliveryMeter();
+    for (let frame = 0; frame < 16; frame += 1) meter.sent(1_000, 4_000, true);
+    meter.credited(5_000, 16);
+    // 64,000 bytes in 4 s.
+    expect(meter.partBytes()).toBe(16_000);
+    // Sixteen small answers a minute apart, then their credit: every one left alone.
+    for (let answer = 0; answer < 16; answer += 1) meter.sent(10_000 + answer * 60_000, 300, false);
+    meter.credited(1_000_000, 16);
+    expect(meter.partBytes()).toBe(16_000);
+  });
+
+  test('a frame that left alone is credited in its place but is not measured', () => {
+    const meter = new DeliveryMeter();
+    meter.sent(0, 9_999, false);
+    for (let frame = 0; frame < 3; frame += 1) meter.sent(1_000, 10_000, true);
+    meter.credited(2_000, 4);
+    // 30,000 busy bytes in a second.
+    expect(meter.partBytes()).toBe(30_000);
   });
 });
