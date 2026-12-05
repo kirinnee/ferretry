@@ -82,7 +82,8 @@ const MACHINE_ID = 'fy_daemon_bench000000000000000000000000000000000000';
  *
  * OFF, and why (owner scale, AFTER fixes A, B, C, D, J; RESULTS.md has the table):
  *  - `idleStallMaxMs` 50: the worst stall in the timer window measured 234 ms at 8,400 tasks (166 ms at 10,000): the gate job's first
- *    tick (16 s of main CPU) and the watch.
+ *    tick (16 s of main CPU) and the watch. After bs-L (a task write reads only the ledgers that changed) the timer window still
+ *    measured 158 ms at 8,400 and 223 ms at 10,000: the gate job's first tick (16.8 s of main CPU, the boot backfill) is what is left.
  */
 const GATES: {
   readonly idleMainBusyPctMax: number | undefined;

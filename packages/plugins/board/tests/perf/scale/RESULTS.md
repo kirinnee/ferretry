@@ -125,3 +125,22 @@ per-write gate pass makes with no shared pass, and both grow with agendas, not w
 ## CI size
 
 The default run (840 tasks, 40 agendas, 30 closed each) is in the perf tier already (`scripts/ci/test.sh perf` finds every `tests/perf/**` file) and takes about 26 s. A p99 gate there could not fail: on the commit before board A (`da16832e1b`, with this bench copied onto it) the CI-size one-task GET measured p50 17.0 / p99 31 ms, under 50, and on the new code p99 12.1 ms. So the CI gate is the deterministic count: reads per GET, 164 on `da16832e1b` and 2 now, budget 10. Proof: the same test file is RED on `da16832e1b` (`Expected: <= 10, Received: 164`, test 2) and green on this branch. The owner-scale runs stay manual (`FY_BENCH_TASKS`), because the fixture takes minutes to build.
+
+# Board scale bench — AFTER bs-L (one task write reads only the ledgers that changed)
+
+Same box, `nice -n 10`, one bun process, one run at a time, 8,400 and 10,000 tasks, 400 agendas. BEFORE = base with the index switched off; AFTER = this branch.
+`afterWrite` is the wall time of `BoardService.afterWrite` (focus + `board.changed` + `gates.written`), timed by a temporary probe that is not in the tree, over EVERY
+board write of the run (the watch's PR writes, the gate backfill's writes, the bench's moves): 800 writes at 8,400, 1,000 at 10,000.
+
+| Measure                                | BEFORE 8,400    | AFTER 8,400   | BEFORE 10,000   | AFTER 10,000  |
+| -------------------------------------- | --------------- | ------------- | --------------- | ------------- |
+| afterWrite mean / p50 / p99, ms        | 217 / 254 / 675 | 13 / 12 / 159 | 286 / 339 / 740 | 13 / 11 / 138 |
+| Task move p50 / p99, ms                | 611 / 849       | 364 / 483     | 518 / 717       | 319 / 373     |
+| Task move fs reads per move            | 3,628           | 1,698         | 3,628           | 1,701         |
+| Task move stall max, ms                | 140             | 42.6          | 156             | 41.8          |
+| Timer window fs reads (all jobs)       | 1,235,331       | 98,841        | 1,690,465       | 115,653       |
+| Timer window stall max, ms             | 57.1            | 158           | 176             | 223           |
+| Steady gate tick (wall / main CPU), ms | 998 / 300       | 500 / 260     | 1,137 / 330     | 648 / 310     |
+
+The p99 that is left is the writes that RAISE an ask (Asks' own cost of a new ask, 4 writes each), not the look at a task's asks.
+The timer-window stall is NOT fixed: it is the gate job's first tick (the boot backfill, 16.8 s of main CPU, unchanged by this PR), so the loop-stall gate (≤ 50 ms) stays OFF.
