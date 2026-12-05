@@ -63,6 +63,13 @@ export interface MachineStop {
   readonly reference: string;
 }
 
+/**
+ * The repair for a machine on the same version number but an older build. `fy update` cannot do it: with equal versions
+ * it answers "already up to date" (`updater.ts` `#refreshDefinition`). The preview installs as the nix profile entry
+ * `preview` (`nix profile install …#preview`), which a refreshed upgrade moves to the newest build; then the daemon restarts.
+ */
+const UPDATE_SAME_VERSION_COMMAND = 'nix profile upgrade --refresh preview && fy daemon restart';
+
 const the = (machine: string | undefined): string => machine ?? 'that machine';
 
 /** `a, b and c`. */
@@ -145,8 +152,8 @@ export function describeStop(facts: StopFacts): MachineStop {
         return {
           kind: 'needs-reload',
           headline: `This app and ${name} are different builds`,
-          why: `Both say version ${facts.sameVersion}, so the app cannot tell which one is older. Reload once to get the newest app. If this page comes back, ${name} is the older one: run the command below on it, then reload here.`,
-          command: UPDATE_DAEMON_COMMAND,
+          why: `Both say version ${facts.sameVersion}, so the app cannot tell which one is older. Reload once to get the newest app. If this page comes back, ${name} is the older one: run the command below on it, then reload here. (\`fy update\` would say it is already up to date, because the version number is the same. If \`nix profile list\` shows the Ferretry entry under another name than "preview", use that name.)`,
+          command: UPDATE_SAME_VERSION_COMMAND,
           primary: { action: 'reload', label: 'Reload' },
           reference: buildReference(facts.detail),
         };

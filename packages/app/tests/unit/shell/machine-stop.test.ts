@@ -224,7 +224,10 @@ describe('the words of each page', () => {
     expect(stop.headline).toBe('This app and Orbstack machine are different builds');
     expect(stop.why).not.toContain('newer than this app');
     expect(stop.why).toContain('Both say version 5.0.0');
-    expect(stop.command).toBe('fy update');
+    // `fy update` says "already up to date" on equal versions, so the page shows the nix profile upgrade that really moves it.
+    expect(stop.command).toBe('nix profile upgrade --refresh preview && fy daemon restart');
+    expect(stop.command).not.toBe('fy update');
+    expect(stop.why).toContain('nix profile list');
     expect(stop.primary.action).toBe('reload');
     expect(stop.reference).toBe(
       'Reference: asks, vault, ferrets and mailbox were built differently in this app and on that machine.',
