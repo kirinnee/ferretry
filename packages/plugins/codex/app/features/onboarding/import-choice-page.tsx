@@ -10,7 +10,7 @@
  * already answered. The import pages do NOT bring this page back: a kind page then shows its checklist exactly as in Customize
  * (every item ticked as Import everything would bring it), and the run page proposes what the pages answered.
  */
-import { ChoiceCards, StepDemo } from '@ferretry/app';
+import { ChoiceList, StepDemo } from '@ferretry/app';
 import { ImportDemo } from './demos.tsx';
 import { IMPORT_KINDS, kindFound, StepBody, StepLine } from '@ferretry/plugin-runtimes/import-kit';
 import { useRunScan } from './import/use-run-scan.ts';
@@ -24,14 +24,14 @@ const OPTIONS = [
   {
     id: 'everything',
     title: 'Import everything',
-    line: 'Settings, models, AGENTS.md, skills, MCP.',
+    value: 'Settings, models, AGENTS.md, skills, MCP.',
   },
   {
     id: 'choose',
     title: 'Choose what to import',
-    line: 'One kind at a time.',
+    value: 'One kind at a time.',
   },
-  { id: 'fresh', title: 'Start fresh', line: 'Bring nothing. Import later in Settings.' },
+  { id: 'fresh', title: 'Start fresh', value: 'Bring nothing. Import later in Settings.' },
 ] as const;
 
 /** The mode an earlier visit left in the segment memory; `everything` when there is none. */
@@ -54,10 +54,10 @@ export function ImportChoicePage({ client, step }: { readonly client: Onboarding
   }, [step, mode]);
   return (
     <StepBody step="codex.import-choice" label="Import from Codex" data-codex-step="import-choice">
-      <ChoiceCards
+      <ChoiceList
         label="What to bring over"
-        layout="stack"
-        options={OPTIONS}
+        mode="one"
+        groups={[{ id: 'import', label: 'What to bring over', options: OPTIONS }]}
         value={mode}
         onChange={next => {
           const chosen = IMPORT_MODES.find(candidate => candidate === next) ?? 'everything';

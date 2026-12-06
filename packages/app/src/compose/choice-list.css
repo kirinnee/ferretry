@@ -1,0 +1,300 @@
+/* ============================================================================
+   ChoiceList (compose/choice-list.tsx): one vertical list of choices in ONE rounded container with hairline dividers.
+   Row = [icon] Title (status pill) over one muted value line, a tick on the RIGHT when chosen; at least 56px tall (44px is
+   the touch floor), at most two value lines. Chosen = the accent-soft fill + the tick (never a side bar).
+   Round-safe: the row's inline padding is never less than half the panel's corner radius. Theme tokens only, no per-style rules.
+   ========================================================================== */
+
+.fy-cl {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.fy-cl__groups {
+  border: 0;
+  margin: 0;
+  min-inline-size: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.fy-cl__group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.fy-cl__head {
+  color: var(--fg);
+  font-size: calc(var(--font-size-base) - 1px);
+  font-weight: 600;
+  margin: 0;
+  padding-inline: var(--pad-panel, 14px);
+}
+.fy-cl__hint {
+  color: var(--muted);
+  font-size: calc(var(--font-size-base) - 1.5px);
+  margin: 0;
+  padding-inline: var(--pad-panel, 14px);
+}
+
+.fy-cl__list {
+  background: var(--surface-2);
+  /* The container's border is the control edge (>= 3:1, WCAG 1.4.11), the dividers inside it are decorative hairlines. */
+  border: var(--stroke-panel) solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+.fy-cl__item + .fy-cl__item {
+  border-block-start: 1px solid var(--border);
+}
+.fy-cl__item {
+  min-width: 0;
+}
+
+.fy-cl__row {
+  align-items: center;
+  color: var(--fg);
+  cursor: pointer;
+  display: flex;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px max(14px, var(--pad-panel, 14px));
+  position: relative;
+  transition: background-color var(--motion-pop) ease;
+}
+.fy-cl__row:hover {
+  background: var(--surface-3);
+}
+.fy-cl__row:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.fy-cl__row[data-selected='true'] {
+  background: var(--accent-soft);
+}
+.fy-cl__row[aria-disabled='true'] {
+  cursor: not-allowed;
+}
+.fy-cl__row[aria-disabled='true'] .fy-cl__title,
+.fy-cl__row[aria-disabled='true'] .fy-cl__icon {
+  opacity: 0.6;
+}
+
+.fy-cl__icon {
+  color: var(--muted);
+  display: inline-flex;
+  flex: none;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+}
+.fy-cl__row[data-selected='true'] .fy-cl__icon {
+  color: var(--accent);
+}
+.fy-cl__text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.fy-cl__head-line {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.fy-cl__title {
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.fy-cl__value {
+  -webkit-box-orient: vertical;
+  color: var(--muted);
+  display: -webkit-box;
+  font-size: calc(var(--font-size-base) - 1.5px);
+  line-height: 1.35;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* ---- status pills: colour is never the only signal (the dot and the words say it too) ---- */
+.fy-cl__pill {
+  align-items: center;
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-round);
+  color: var(--fg-soft);
+  display: inline-flex;
+  font-size: calc(var(--font-size-base) - 2.5px);
+  font-weight: 600;
+  gap: 5px;
+  line-height: 1.2;
+  padding: 1px 8px;
+  white-space: nowrap;
+}
+.fy-cl__pill[data-status]::before {
+  background: currentColor;
+  border-radius: var(--radius-dot);
+  content: '';
+  height: 6px;
+  width: 6px;
+}
+.fy-cl__pill[data-status='ready'] {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok);
+}
+.fy-cl__pill[data-status='needs-sign-in'] {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn);
+}
+.fy-cl__pill[data-status='unavailable'] {
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--border-strong);
+  color: var(--muted);
+}
+.fy-cl__pill[data-status='unavailable']::before {
+  background: transparent;
+  border: 1px solid currentColor;
+  box-sizing: border-box;
+}
+.fy-cl__pill[data-badge] {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-strong);
+}
+
+/* ---- the tick on the right: choose-one shows it only when chosen; choose-many draws the empty box too ---- */
+.fy-cl__tick {
+  align-items: center;
+  border: 2px solid transparent;
+  border-radius: var(--radius-dot);
+  color: transparent;
+  display: inline-flex;
+  flex: none;
+  height: 22px;
+  justify-content: center;
+  width: 22px;
+}
+.fy-cl[data-mode='many'] .fy-cl__tick {
+  border-color: var(--border-strong);
+  border-radius: 6px;
+}
+.fy-cl__row[data-selected='true'] .fy-cl__tick {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg, var(--bg));
+}
+
+.fy-cl__detail {
+  border-block-start: 1px dashed var(--border);
+  padding: 10px max(14px, var(--pad-panel, 14px)) 12px;
+}
+
+/* ---- loading / error ---- */
+.fy-cl__skeleton {
+  height: 56px;
+}
+.fy-cl__skeleton + .fy-cl__skeleton {
+  border-block-start: 1px solid var(--border);
+}
+.fy-cl__skeleton::after {
+  background: var(--surface-3);
+  border-radius: var(--radius-control);
+  content: '';
+  display: block;
+  height: 14px;
+  margin: 21px max(14px, var(--pad-panel, 14px)) 0;
+  width: 45%;
+}
+.fy-cl__error {
+  color: var(--warn);
+  font-size: calc(var(--font-size-base) - 1px);
+  margin: 0;
+}
+
+/* ---- "Other models ›" ---- */
+.fy-cl__more {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: var(--fg);
+  cursor: pointer;
+  display: flex;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px max(14px, var(--pad-panel, 14px));
+  text-align: start;
+  width: 100%;
+}
+.fy-cl__more:hover {
+  background: var(--surface-3);
+}
+.fy-cl__more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* ---- layout="grid": two tiles per row once the list itself is 560px wide (Settings lists of 6-12; never onboarding) ---- */
+@container (min-width: 560px) {
+  .fy-cl[data-layout='grid'] .fy-cl__list {
+    background: transparent;
+    border: 0;
+    display: grid;
+    gap: 8px;
+    grid-template-columns: 1fr 1fr;
+    overflow: visible;
+  }
+  .fy-cl[data-layout='grid'] .fy-cl__item {
+    background: var(--surface-2);
+    border: var(--stroke-panel) solid var(--border-strong);
+    border-radius: var(--radius-panel);
+    overflow: hidden;
+  }
+  .fy-cl[data-layout='grid'] .fy-cl__item + .fy-cl__item {
+    border-block-start: var(--stroke-panel) solid var(--border-strong);
+  }
+  .fy-cl[data-layout='grid'] .fy-cl__item:has([data-selected='true']) {
+    border-color: var(--accent);
+  }
+}
+
+@keyframes fy-cl-pop {
+  from {
+    transform: scale(0.98);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fy-cl__row[data-pulse='true'] {
+    animation: fy-cl-pop var(--motion-pop) var(--ease-out);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fy-cl__row {
+    animation: none;
+    transition: none;
+  }
+}
+:root[data-motion='reduced'] .fy-cl__row {
+  animation: none;
+  transition: none;
+}

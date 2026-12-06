@@ -6,8 +6,7 @@
  * reviewed change (the Copy panel opens below the cards and marks the step done when it lands).
  */
 
-import { ChoiceCards, StepDemo } from '@ferretry/app';
-import { Copy, Sparkles } from 'lucide-react';
+import { ChoiceList, StepDemo } from '@ferretry/app';
 import type { AppComponent, PanelProps, SettingsProps } from '@ferretry/kernel/manifest';
 import { useEffect, useState } from 'react';
 import { CopySettings } from '../features/fleet/setup/copy-settings.tsx';
@@ -63,18 +62,19 @@ function StartStep({ client, machineName, machine, step }: MachineTabProps) {
   };
   return (
     <div className="flex min-w-0 flex-col gap-4" data-onboarding-step-body="start">
-      <ChoiceCards
+      <ChoiceList
         label="Start from"
-        layout="stack"
+        mode="one"
         value={start}
         onChange={id => setStart(id === 'clone' ? 'clone' : 'fresh')}
-        options={[
-          { id: 'fresh', title: 'Start fresh', icon: <Sparkles size={18} />, line: 'Step by step.' },
+        groups={[
           {
-            id: 'clone',
-            title: 'Copy from another machine',
-            icon: <Copy size={18} />,
-            line: 'Settings only.',
+            id: 'start',
+            label: 'Start from',
+            options: [
+              { id: 'fresh', title: 'Start fresh', value: 'Step by step.' },
+              { id: 'clone', title: 'Copy from another machine', value: 'Settings only.' },
+            ],
           },
         ]}
       />

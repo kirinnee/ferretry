@@ -117,7 +117,7 @@ describe('the Claude pages: stacked cards, the demo on the right, few words', ()
               const demoEl = document.querySelector('[data-step-demo]') as Element;
               const demo = rect(demoEl);
               const body = document.querySelector('.cc-step') as HTMLElement;
-              const titles = [...body.querySelectorAll('.fy-cc__title')].map(el => (el as HTMLElement).innerText);
+              const titles = [...body.querySelectorAll('.fy-cl__title')].map(el => (el as HTMLElement).innerText);
               // A kind page keeps its checklist (the kit's list, whatever it holds): its WORDS are the lines it writes itself.
               const checklist = body.querySelector('input[type="checkbox"]') !== null;
               let text = (

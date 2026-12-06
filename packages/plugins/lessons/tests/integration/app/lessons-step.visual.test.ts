@@ -121,7 +121,7 @@ describe('r11 O8: the first-run Lessons page', () => {
             viewport: window.innerWidth,
             clipped: [
               ...document.querySelectorAll(
-                '.fy-cc__title, .fy-cc__line, .fy-lessons-step-line, .fy-lsd__said, .fy-lsd__rule',
+                '.fy-cl__title, .fy-cl__value, .fy-lessons-step-line, .fy-lsd__said, .fy-lsd__rule',
               ),
             ]
               .filter(node => node.scrollWidth > node.clientWidth)

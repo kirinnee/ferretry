@@ -90,7 +90,7 @@ async function open(
   tab.on('console', message => logs.push(message.text()));
   tab.on('pageerror', error => logs.push(String(error)));
   await tab.goto(`${origin}/?theme=${theme}${query}`);
-  await tab.locator('[data-choice-cards]').waitFor({ state: 'visible' });
+  await tab.locator('[data-choice-list]').waitFor({ state: 'visible' });
   return { tab, logs, close: () => context.close() };
 }
 
@@ -238,7 +238,7 @@ describe('the Warden first-run page: the Jev key is set up here', () => {
       await tab.locator('[data-step-next]').click();
       await tab.locator('[data-flow-commit-error]').waitFor({ state: 'visible' });
       expect(await tab.locator('[data-flow-commit-error]').innerText()).toContain('refused');
-      expect(await tab.locator('[data-choice-cards]').isVisible()).toBe(true);
+      expect(await tab.locator('[data-choice-list]').isVisible()).toBe(true);
       await tab.locator('[data-step-next]').click();
       await tab.locator('[data-next-page]').waitFor({ state: 'visible' });
       expect(((await fakeOf(tab)) as { writes: unknown[] }).writes.length).toBe(1);

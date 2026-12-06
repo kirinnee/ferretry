@@ -20,6 +20,11 @@
  *     "Step n of m · <label> — next: <label>", the segments over the column with Back and Finish later on its two edges, and the
  *     bar before the content before the actions. Every look also runs the geometry, overflow, contrast and focus-ring checks above.
  *
+ *  7. THE CHOICE LIST (onboarding O5a, `list` / `list-one` / `list-grid` / `list-loading` / `list-error` / `list-empty`): every row is
+ *     44-88px tall, its value line is at most two lines, no pill or text leaves its row, the tick sits on the right, the rows share
+ *     the column's edges; at 390 / 768 / 1440 / 1860, every style x its default palette x light + dark, through the same overflow,
+ *     contrast and focus-ring checks; and each state (loading, error, empty, grid) at 390 and 1440 on Studio.
+ *
  * `FY_STEP_FRAME_REPORT=<file>` writes the pass/fail table (markdown); `FY_STEP_FRAME_SHOTS_DIR=<dir>` keeps one PNG per
  * style (390 dark, 1440 light) and per geometry case.
  */
@@ -514,6 +519,159 @@ describe('O1 owner add (&F8214): every palette on one style', () => {
         await context.close();
       }
       expect(failed.join('\n'), 'palettes that failed a hard check').toBe('');
+    });
+});
+
+/** What a ChoiceList must hold on one look (design s08 `rowHeights`, s03 row anatomy). Failing lines are returned. */
+const listFails = async (tab: Page, expected: { readonly grid: boolean; readonly rows: number }): Promise<string[]> => {
+  const read = await tab.evaluate(() => {
+    const box = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, w: r.width, h: r.height };
+    };
+    const rows = [...document.querySelectorAll<HTMLElement>('.fy-cl__row')];
+    const list = document.querySelector<HTMLElement>('.fy-cl');
+    const lines = (el: Element | null): number =>
+      el === null ? 0 : el.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(el).lineHeight);
+    return {
+      list: list === null ? null : box(list),
+      rows: rows.map(row => {
+        const r = box(row);
+        const pills = [...row.querySelectorAll('.fy-cl__pill')].map(box);
+        const tick = row.querySelector('.fy-cl__tick');
+        return {
+          ...r,
+          pillCount: pills.length,
+          valueLines: lines(row.querySelector('.fy-cl__value')),
+          pillsOutside: pills.filter(p => p.right > r.right + 0.5 || p.left < r.left - 0.5).length,
+          tick: tick === null ? null : box(tick),
+          sideways: row.scrollWidth - row.clientWidth,
+        };
+      }),
+      skeletons: [...document.querySelectorAll('.fy-cl__skeleton')].map(box),
+    };
+  });
+  const fails: string[] = [];
+  if (read.list === null) return ['no .fy-cl on the page'];
+  if (read.rows.length !== expected.rows) fails.push(`${read.rows.length} rows, expected ${expected.rows}`);
+  for (const [index, row] of read.rows.entries()) {
+    // 88px is a title line + two value lines. A row that carries BOTH a status and a "Recommended" pill may wrap them under the
+    // title on a phone (measured: 106.6px in the wider styles at 390), so it is allowed one more pill line (112px).
+    const most = row.pillCount > 1 ? 112 : 88;
+    if (!expected.grid && (row.h < 44 || row.h > most)) fails.push(`row ${index} is ${row.h.toFixed(1)}px tall`);
+    if (expected.grid && row.h < 44) fails.push(`tile ${index} is ${row.h.toFixed(1)}px tall`);
+    if (row.valueLines > 2.01) fails.push(`row ${index} value is ${row.valueLines.toFixed(1)} lines`);
+    if (row.pillsOutside > 0) fails.push(`row ${index} has a pill outside the row`);
+    if (row.sideways > 0) fails.push(`row ${index} scrolls sideways by ${row.sideways}px`);
+    if (row.tick !== null && row.tick.left < row.left + row.w / 2)
+      fails.push(`row ${index}'s tick is not on the right`);
+    if (row.left < read.list.left - 0.5 || row.right > read.list.right + 0.5)
+      fails.push(`row ${index} leaves the list`);
+  }
+  if (!expected.grid) {
+    const [first] = read.rows;
+    for (const row of read.rows)
+      if (first !== undefined && (Math.abs(row.left - first.left) > 0.5 || Math.abs(row.w - first.w) > 0.5))
+        fails.push('rows do not share one width');
+  }
+  return fails;
+};
+
+const LIST_SCENES = [
+  { scene: 'list', rows: 6, grid: false },
+  { scene: 'list-one', rows: 3, grid: false },
+] as const;
+
+describe('O5a: the choice list in every style', () => {
+  for (const width of WIDTHS)
+    for (const mode of ['light', 'dark'] as const)
+      it(`${width}-${mode}: ${STYLES.length} styles through the row, overflow, contrast and focus-ring checks`, async () => {
+        const { context, tab } = await session({ width, height: width < 600 ? 800 : 900, scheme: mode });
+        const failed: string[] = [];
+        try {
+          for (const entry of STYLES)
+            for (const expected of LIST_SCENES) {
+              const row = await measureLook(
+                tab,
+                entry.id,
+                entry.defaultPalette,
+                mode,
+                width,
+                expected.scene,
+                entry.loud === true,
+              );
+              const own = await listFails(tab, expected);
+              const merged: Row = { ...row, fails: [...row.fails, ...own] };
+              rows.push(merged);
+              if (merged.fails.length > 0) failed.push(`${entry.id}/${expected.scene}: ${merged.fails.join('; ')}`);
+              if (shotsDir !== '' && ((width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light')))
+                await tab.screenshot({
+                  path: join(shotsDir, `list-${expected.scene}-${entry.id}-${width}-${mode}.png`),
+                });
+            }
+        } finally {
+          await context.close();
+        }
+        expect(failed.join('\n'), 'looks that failed a hard check').toBe('');
+      });
+
+  for (const [width, mode] of [
+    [390, 'dark'],
+    [390, 'light'],
+    [1_440, 'light'],
+    [1_440, 'dark'],
+  ] as const)
+    it(`${width}-${mode}: grid, loading, error and empty on Studio`, async () => {
+      const { context, tab } = await session({ width, height: width < 600 ? 800 : 900, scheme: mode });
+      const failed: string[] = [];
+      try {
+        const check = async (
+          scene: string,
+          expected: { grid: boolean; rows: number },
+          extra: () => Promise<string[]>,
+        ) => {
+          const row = await measureLook(tab, 'studio', 'studio', mode, width, scene, false);
+          const own = [...(expected.rows > 0 ? await listFails(tab, expected) : []), ...(await extra())];
+          const merged: Row = { ...row, fails: [...row.fails, ...own] };
+          rows.push(merged);
+          if (merged.fails.length > 0) failed.push(`${scene}: ${merged.fails.join('; ')}`);
+          if (shotsDir !== '')
+            await tab.screenshot({ path: join(shotsDir, `list-${scene}-studio-${width}-${mode}.png`) });
+        };
+        await check('list-grid', { grid: true, rows: 8 }, async () => {
+          const lefts = await tab.evaluate(() => [
+            ...new Set(
+              [...document.querySelectorAll('.fy-cl__item')].map(i => Math.round(i.getBoundingClientRect().left)),
+            ),
+          ]);
+          // A 600px column is 2-up (>= 560px of the list), a 390px phone is one column.
+          return lefts.length === (width >= 768 ? 2 : 1) ? [] : [`grid has ${lefts.length} columns`];
+        });
+        await check('list-loading', { grid: false, rows: 0 }, async () => {
+          const read = await tab.evaluate(() => ({
+            skeletons: [...document.querySelectorAll('.fy-cl__skeleton')].map(el => el.getBoundingClientRect().height),
+            inputs: document.querySelectorAll('.fy-cl input').length,
+            ticked: document.querySelectorAll('.fy-cl [data-selected="true"]').length,
+          }));
+          return [
+            ...(read.skeletons.length === 3 && read.skeletons.every(h => h >= 56)
+              ? []
+              : [`skeletons ${read.skeletons.join('/')}`]),
+            ...(read.inputs === 0 && read.ticked === 0 ? [] : ['loading drew inputs or ticks']),
+          ];
+        });
+        await check('list-error', { grid: false, rows: 6 }, async () =>
+          (await tab.locator('.fy-cl__error [role="alert"], .fy-cl [role="alert"]').count()) === 1
+            ? []
+            : ['no single alert line'],
+        );
+        await check('list-empty', { grid: false, rows: 6 }, async () =>
+          (await tab.locator('[data-empty]').count()) === 1 ? [] : ['no empty note'],
+        );
+      } finally {
+        await context.close();
+      }
+      expect(failed.join('\n'), 'states that failed a hard check').toBe('');
     });
 });
 

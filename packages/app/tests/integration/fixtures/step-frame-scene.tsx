@@ -16,13 +16,14 @@
  *   ?scene=bar-first|bar-middle|bar-last   the O3 step bar on the first (Connect, no Back), a middle (Passkey: the page's act + one quiet
  *                  action) and the last (Your setup, a list) of a 7-page run: Back and Finish later in the bar, ONE primary in the footer
  *   ?style=<id>&palette=<id>&mode=<light|dark>   the three theme axes instead of ?theme (the style matrix of onboarding O1)
+ *   ?scene=list|list-one|list-grid|list-loading|list-error|list-empty   the ChoiceList (onboarding O5a): choose-many with all four statuses in two groups,
+ *                  choose-one with a detail under the chosen row, the 2-up grid, and the loading / error / empty states
  *   ?scene=pending a FlowPage-shaped page: its slot is `hidden` behind a loading cover until the button is pressed
  */
 
-import { Monitor, PanelLeft, Smartphone } from 'lucide-react';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ChoiceCards } from '../../../src/compose/choice-cards.tsx';
+import { ChoiceList, type ChoiceListGroup } from '../../../src/compose/choice-list.tsx';
 import { StepDemo } from '../../../src/compose/step-demo.tsx';
 import { StepPageFrame } from '../../../src/compose/step-page-frame.tsx';
 import { Loading } from '../../../src/ui/loading.tsx';
@@ -38,13 +39,12 @@ if (params.has('style')) {
 const scene = params.get('scene') ?? 'stack';
 
 const OPTIONS = [
-  { id: 'auto', title: 'Auto mode', line: 'Claude asks before anything risky', icon: <PanelLeft size={18} /> },
-  { id: 'skip', title: 'Skip permissions', line: 'Runs everything without asking', icon: <Smartphone size={18} /> },
+  { id: 'auto', title: 'Auto mode', value: 'Claude asks before anything risky' },
+  { id: 'skip', title: 'Skip permissions', value: 'Runs everything without asking' },
   {
     id: 'plan',
     title: 'Plan only',
-    line: 'A much longer line that explains the choice in more words than one line can hold so it must clamp to two',
-    icon: <Monitor size={18} />,
+    value: 'A much longer line that explains the choice in more words than one line can hold so it must clamp to two',
   },
 ] as const;
 
@@ -185,7 +185,13 @@ const BarScene = ({ at }: { readonly at: 'first' | 'middle' | 'last' }) => {
           later={{ onClick: noop }}
           next={{ label: 'Bring it over', onClick: noop }}
         >
-          <ChoiceCards label="Bring" layout="stack" options={OPTIONS.slice(0, 2)} value="auto" onChange={noop} />
+          <ChoiceList
+            label="Bring"
+            mode="one"
+            groups={[{ id: 'bring', label: 'Bring', options: OPTIONS.slice(0, 2) }]}
+            value="auto"
+            onChange={noop}
+          />
         </StepPageFrame>
       )}
     </div>
@@ -222,7 +228,13 @@ const Short = () => (
       later={{ onClick: () => undefined }}
       next={{ label: 'Next', onClick: () => undefined }}
     >
-      <ChoiceCards label="Tools" layout="stack" options={OPTIONS.slice(0, 1)} value="auto" onChange={() => undefined} />
+      <ChoiceList
+        label="Tools"
+        mode="one"
+        groups={[{ id: 'tools', label: 'Tools', options: OPTIONS.slice(0, 1) }]}
+        value="auto"
+        onChange={() => undefined}
+      />
     </StepPageFrame>
   </div>
 );
@@ -249,7 +261,13 @@ const Page = () => {
         next={{ label: scene === 'long' ? 'Open this machine' : 'Next', busy, onClick: pressNext }}
         {...(noted ? { note: <p data-footer-note="">Sign in to continue, or press Later.</p> } : {})}
       >
-        <ChoiceCards label="Permission mode" layout="stack" options={OPTIONS} value={value} onChange={setValue} />
+        <ChoiceList
+          label="Permission mode"
+          mode="one"
+          groups={[{ id: 'mode', label: 'Permission mode', options: OPTIONS }]}
+          value={value}
+          onChange={setValue}
+        />
         {scene === 'stack' || scene === 'busy' || scene === 'pinned' ? (
           <StepDemo pinned={scene === 'pinned'}>
             <Demo />
@@ -275,6 +293,137 @@ const Page = () => {
   );
 };
 
+const TOOLS: readonly ChoiceListGroup[] = [
+  {
+    id: 'here',
+    label: 'On this computer',
+    options: [
+      { id: 'claude', title: 'Claude Code', status: 'ready', value: 'Installed 2.1.0 · signed in · 3 things to bring' },
+      {
+        id: 'codex',
+        title: 'Codex',
+        status: 'needs-sign-in',
+        value: 'Installed 0.71.0 · needs a ChatGPT sign-in or an API key',
+      },
+    ],
+  },
+  {
+    id: 'install',
+    label: 'We can install',
+    hint: 'Ticked tools are installed when you press Next.',
+    options: [
+      {
+        id: 'opencode',
+        title: 'OpenCode',
+        status: 'not-installed',
+        badge: 'Recommended',
+        value: 'Needs an API key · we install it (pinned)',
+      },
+      {
+        id: 'copilot',
+        title: 'Copilot',
+        status: 'not-installed',
+        value:
+          'Needs a GitHub sign-in · we install it (pinned) · a long second clause that must wrap to a second line and then be cut at two',
+      },
+      {
+        id: 'agy',
+        title: 'Antigravity',
+        status: 'not-installed',
+        value: 'Needs a Google sign-in · install it yourself: antigravity.google/download',
+      },
+      { id: 'gone', title: 'Gemini', status: 'unavailable', reason: 'Turned off in Settings › Plugins' },
+    ],
+  },
+];
+const GRID: readonly ChoiceListGroup[] = [
+  {
+    id: 'models',
+    label: 'Models',
+    options: ['Opus', 'Sonnet', 'Haiku', 'GPT-6', 'Codex', 'GLM', 'Kimi', 'MiniMax'].map(name => ({
+      id: name,
+      title: name,
+      value: `The ${name} family`,
+    })),
+  },
+];
+
+/** The ChoiceList on a frame: `list` is choose-many with every status; the others show one state each. */
+const ListPage = () => {
+  const [many, setMany] = useState<readonly string[]>(['claude', 'codex']);
+  const [one, setOne] = useState<string | null>('fresh');
+  const state =
+    scene === 'list-loading'
+      ? 'loading'
+      : scene === 'list-error'
+        ? 'error'
+        : scene === 'list-empty'
+          ? 'empty'
+          : 'ready';
+  const body =
+    scene === 'list-one' ? (
+      <ChoiceList
+        label="Start from"
+        mode="one"
+        value={one}
+        onChange={setOne}
+        groups={[
+          {
+            id: 'start',
+            label: 'Start from',
+            options: [
+              {
+                id: 'fresh',
+                title: 'Start fresh',
+                value: 'Step by step.',
+                detail: (
+                  <p style={{ margin: 0 }} data-detail="">
+                    Which harness runs it? Claude Code.
+                  </p>
+                ),
+              },
+              { id: 'clone', title: 'Copy from another machine', value: 'Settings only.' },
+              { id: 'later', title: 'Decide later', value: 'You can set up from Settings whenever you like.' },
+            ],
+          },
+        ]}
+      />
+    ) : scene === 'list-grid' ? (
+      <ChoiceList label="Models" mode="one" layout="grid" value={one} onChange={setOne} groups={GRID} />
+    ) : (
+      <ChoiceList
+        label="Which AI tools"
+        mode="many"
+        min={1}
+        state={state}
+        empty={
+          <p data-empty="" style={{ margin: 0 }}>
+            No AI tool is on this computer yet. Tick one below and we install it.
+          </p>
+        }
+        error={{ words: 'Couldn’t check this computer.', retry: () => undefined }}
+        value={many}
+        onChange={setMany}
+        groups={TOOLS}
+        more={{ title: 'Other models', line: '12 more', onOpen: () => undefined }}
+      />
+    );
+  return (
+    <div style={{ height: '100vh', overflow: 'auto' }} data-scroller="">
+      <StepPageFrame
+        title="Which AI tools?"
+        line="Pick the ones you use."
+        progress={BAR}
+        back={{ onClick: () => undefined }}
+        later={{ onClick: () => undefined }}
+        next={{ label: 'Next', onClick: () => undefined }}
+      >
+        {body}
+      </StepPageFrame>
+    </div>
+  );
+};
+
 const root = document.getElementById('root');
 if (root !== null)
   createRoot(root).render(
@@ -292,6 +441,8 @@ if (root !== null)
       <Narrow />
     ) : scene === 'short' ? (
       <Short />
+    ) : scene.startsWith('list') ? (
+      <ListPage />
     ) : scene === 'bar-first' ? (
       <BarScene at="first" />
     ) : scene === 'bar-middle' ? (

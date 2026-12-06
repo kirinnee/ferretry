@@ -25,7 +25,7 @@ describe('first-run › Lessons step', () => {
     // The shell's frame owns the title and the footer; the page draws neither, and no button of its own.
     expect(view.container.querySelector('h1, h2, h3, header, footer, [data-step-page], [data-step-footer]')).toBeNull();
     expect(view.container.querySelector('button')).toBeNull();
-    expect(view.container.querySelector('[data-choice-cards]')?.getAttribute('data-layout')).toBe('stack');
+    expect(view.container.querySelector('[data-choice-list]')?.getAttribute('data-layout')).toBe('list');
     expect(view.container.querySelectorAll('[data-choice]').length).toBe(2);
     expect(view.container.querySelectorAll('[data-selected="true"]').length).toBe(0);
     expect(harness.count('ready')).toBe(1);
@@ -48,7 +48,7 @@ describe('first-run › Lessons step', () => {
     expect(text).toContain('Rules are kept in Lessons, where you read each one before it is used.');
     expect(text.toLowerCase()).not.toContain('bun');
     // The page's words (the demo column is drawn apart, by the frame) stay under 160 characters.
-    const words = [...view.container.querySelectorAll('.fy-lessons-step-line, .fy-cc__title, .fy-cc__line')]
+    const words = [...view.container.querySelectorAll('.fy-lessons-step-line, .fy-cl__title, .fy-cl__value')]
       .map(node => node.textContent ?? '')
       .join(' ');
     expect(words.length).toBeLessThanOrEqual(160);

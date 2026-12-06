@@ -23,7 +23,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChoiceCards, StepDemo } from '@ferretry/app';
+import { ChoiceList, StepDemo } from '@ferretry/app';
 import type { StepHost } from '@ferretry/kernel/contract';
 import { fetchLessonsConfig, type LessonsConnection, lessonsErrorMessage, patchLessonsConfig } from '../../src/api.ts';
 import { LessonDemo } from './lessons-step-demo.tsx';
@@ -97,15 +97,21 @@ export function LessonsStep({ connection, step }: LessonsStepProps) {
   return (
     <div className="fy-lessons-step" data-lessons-step="">
       {read ? (
-        <ChoiceCards
+        <ChoiceList
           label="Learn from my corrections"
-          layout="stack"
+          mode="one"
           value={answer}
           onChange={choose}
           disabled={saving}
-          options={[
-            { id: 'on', title: 'Learn', line: 'Corrections become rules.' },
-            { id: 'off', title: 'Don’t learn', line: 'No rules. Change it in Settings.' },
+          groups={[
+            {
+              id: 'learn',
+              label: 'Learn from my corrections',
+              options: [
+                { id: 'on', title: 'Learn', value: 'Corrections become rules.' },
+                { id: 'off', title: 'Don’t learn', value: 'No rules. Change it in Settings.' },
+              ],
+            },
           ]}
         />
       ) : null}

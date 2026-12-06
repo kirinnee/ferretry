@@ -127,13 +127,13 @@ const measure = async (tab: Page) =>
       const r = node?.getBoundingClientRect() ?? new DOMRect();
       return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom };
     };
-    const cards = [...document.querySelectorAll('.fy-cc__card')].map(box);
+    const cards = [...document.querySelectorAll('.fy-cl__row')].map(box);
     const footer = ['[data-step-back]', '[data-step-later]', '[data-step-next]'].map(selector =>
       box(document.querySelector(selector)),
     );
     const bodyButtons = [...document.querySelectorAll('[data-in-body-buttons] .kt-btn')].map(box);
-    const cardTitles = [...document.querySelectorAll('.fy-cc__card')].map(card => {
-      const line = card.querySelector('.fy-cc__line');
+    const cardTitles = [...document.querySelectorAll('.fy-cl__row')].map(card => {
+      const line = card.querySelector('.fy-cl__value');
       return line === null
         ? 0
         : line.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(line).lineHeight);
@@ -187,8 +187,9 @@ describe('r11 O2: step page layout, stacked choices left and demo right', () => 
         for (const card of m.cards) {
           near(card.x, m.cards[0]?.x ?? 0, 0.5);
           near(card.w, m.cards[0]?.w ?? 0, 0.5);
-          expect(card.h).toBeGreaterThanOrEqual(64);
-          expect(card.h).toBeLessThanOrEqual(80);
+          // A ChoiceList row (onboarding O5a, design s03): 56px at least, 88px at most (a title and two value lines).
+          expect(card.h).toBeGreaterThanOrEqual(56);
+          expect(card.h).toBeLessThanOrEqual(88);
         }
         for (const [index, card] of m.cards.entries())
           if (index > 0) expect(card.y).toBeGreaterThan(m.cards[index - 1]?.y ?? 0);
@@ -446,8 +447,8 @@ describe('O11 R5 (O8-2): one column and one footer on every page', () => {
             const box = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
             return {
               title: box('.fy-spf__title')?.x ?? -1,
-              card: box('.fy-cc__card')?.x ?? -1,
-              cardRight: box('.fy-cc__card')?.right ?? -1,
+              card: box('.fy-cl__row')?.x ?? -1,
+              cardRight: box('.fy-cl__row')?.right ?? -1,
               nextRight: box('[data-step-next]')?.right ?? -1,
               nextWidth: box('[data-step-next]')?.width ?? -1,
               actions: box('.fy-spf__actions')?.x ?? -1,
@@ -481,7 +482,7 @@ describe('O11 R5 (O9-15): a footer note moves nothing', () => {
             const y = (selector: string) => document.querySelector(selector)?.getBoundingClientRect().y ?? -1;
             return {
               title: y('.fy-spf__title'),
-              card: y('.fy-cc__card'),
+              card: y('.fy-cl__row'),
               next: y('[data-step-next]'),
               footer: document.querySelector('[data-step-footer]')?.getBoundingClientRect().height ?? -1,
               note: document.querySelector('[data-footer-note]')?.getBoundingClientRect().bottom ?? null,

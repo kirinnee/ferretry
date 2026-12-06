@@ -10,7 +10,7 @@
  * saved asks ONCE, in the footer line, "Go on without a Jev key?": Next again says yes. The page is skipped
  * (`already-set`) when `warden.yaml` is already on the machine, so it never writes over what is saved.
  */
-import { ChoiceCards, StepDemo } from '@ferretry/app';
+import { ChoiceList, StepDemo } from '@ferretry/app';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { SpeedupsView } from '../../lib/speedups.ts';
@@ -200,10 +200,16 @@ export function WardenStepPage({ deps, step, keyRow }: WardenStepPageProps) {
 
   return (
     <div className="wd-step" data-onboarding-step="warden.warden">
-      <ChoiceCards
+      <ChoiceList
         label="How the Warden helps"
-        layout="stack"
-        options={WARDEN_CHOICES.map(({ id, title, line }) => ({ id, title, line }))}
+        mode="one"
+        groups={[
+          {
+            id: 'warden',
+            label: 'How the Warden helps',
+            options: WARDEN_CHOICES.map(({ id, title, line }) => ({ id, title, value: line })),
+          },
+        ]}
         value={choice}
         onChange={next => {
           // A new pick starts the key question over.

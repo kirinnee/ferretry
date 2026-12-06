@@ -7,7 +7,7 @@
  * unanswered step, this one is already answered, and the memory is empty. So a MISSING `importMode` means "the person has
  * not chosen in this run", never "everything": see {@link importModeOf}, which every import page must use.
  */
-import { ChoiceCards, type ChoiceOption, StepDemo } from '@ferretry/app';
+import { ChoiceList, type ChoiceListOption, StepDemo } from '@ferretry/app';
 import type { StepSegmentMemory } from '@ferretry/kernel/contract';
 import { useEffect, useRef, useState } from 'react';
 import type { ClaudeCodeClient } from '../../lib/client.ts';
@@ -29,18 +29,18 @@ export const importModeOf = (segment: StepSegmentMemory): ImportMode | undefined
   return isMode(value) ? value : undefined;
 };
 
-const OPTIONS: readonly ChoiceOption[] = [
+const OPTIONS: readonly ChoiceListOption[] = [
   {
     id: 'everything',
     title: 'Import everything',
-    line: 'Settings, CLAUDE.md, skills, MCP.',
+    value: 'Settings, CLAUDE.md, skills, MCP.',
   },
   {
     id: 'choose',
     title: 'Choose what to import',
-    line: 'One at a time. Leave out what you like.',
+    value: 'One at a time. Leave out what you like.',
   },
-  { id: 'fresh', title: 'Start fresh', line: 'Nothing. Import later from Settings.' },
+  { id: 'fresh', title: 'Start fresh', value: 'Nothing. Import later from Settings.' },
 ];
 
 export function ImportChoicePage({ step }: StepPageProps<ClaudeCodeClient>) {
@@ -64,7 +64,13 @@ export function ImportChoicePage({ step }: StepPageProps<ClaudeCodeClient>) {
 
   return (
     <div className="cc-step" data-onboarding-step="claude-code.import-choice">
-      <ChoiceCards label="What to bring over" layout="stack" options={OPTIONS} value={mode} onChange={pick} />
+      <ChoiceList
+        label="What to bring over"
+        mode="one"
+        groups={[{ id: 'import', label: 'What to bring over', options: OPTIONS }]}
+        value={mode}
+        onChange={pick}
+      />
       <StepDemo>
         <ImportDemo key={mode} mode={mode} />
       </StepDemo>
