@@ -12,7 +12,8 @@ import { type PasskeyHandler, type PasskeyNeed, type PromptOrigin, requestOrigin
 import { backoffKey, StepUpBackoff } from './step-up-backoff.ts';
 import { confirmedSocket } from './confirmed-socket.ts';
 import type { SurfaceEntry } from '../surfaces/registry.ts';
-import { fullJitter, onSlowLink, patient } from './link-patience.ts';
+import { currentLinkClass, LINK_BUDGETS, type LinkClass } from './link-class.ts';
+import { fullJitter } from './link-patience.ts';
 import { untilAborted } from './machine-deadline.ts';
 import { DEVICE_NOT_ACCEPTED_SENTENCE } from './sentences.ts';
 import {
@@ -118,7 +119,7 @@ export interface DaemonClientOptions {
    * How long (ms) each bootstrap read (the plugin list, then the health read) may wait for its answer. A carrier that is
    * healthy but never answers one would otherwise leave every call and socket waiting on the list for ever. On timeout the
    * plugin list is told as unreadable (and asked again by the same re-read plan as any failed read) and the health read as
-   * absent. Default 15 s.
+   * absent. Default: the link class's deadline (10 s clean, 30 s A, 60 s B).
    */
   readonly bootstrapDeadlineMs?: number;
   /**
@@ -147,8 +148,8 @@ export interface DaemonClientOptions {
    * poll, an effect re-run by a re-render — never opens the prompt (A555 r7).
    */
   readonly personActing?: () => boolean;
-  /** Whether this device is on a slow link: bootstrap reads then wait longer ({@link patient}). The link mode port when absent. */
-  readonly slowLink?: () => boolean;
+  /** The class of this device's link, which sets the bootstrap deadline when none is given. The device's own (`currentLinkClass`) when absent. */
+  readonly linkClass?: () => LinkClass;
   /** The draw behind the re-read's jitter ({@link fullJitter}), in [0, 1). `Math.random` when absent. */
   readonly random?: () => number;
 }
@@ -217,7 +218,6 @@ function refusal(answer: TransportAnswer): DaemonCallError {
 
 /** 1 s doubling to 30 s: a read that failed is asked again until it answers. */
 const DEFAULT_REREAD_AFTER_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
-const DEFAULT_BOOTSTRAP_DEADLINE_MS = 15_000;
 
 /** `work`, or a rejection once `ms` has passed without it: the bootstrap reads never wait for ever. */
 async function within<T>(work: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {
@@ -268,8 +268,8 @@ export class DaemonClient {
   readonly #refusedListeners = new Set<(why: RefusedWhy) => void>();
   #refused = false;
   readonly #rereadAfterMs: readonly number[];
-  readonly #bootstrapDeadlineMs: number;
-  readonly #slowLink: () => boolean;
+  readonly #bootstrapDeadlineMs: number | undefined;
+  readonly #linkClass: () => LinkClass;
   readonly #random: () => number;
   /** Sockets handed out before the live list answered: each is told once if this client stops first. */
   readonly #waitingSockets = new Set<() => void>();
@@ -297,8 +297,8 @@ export class DaemonClient {
     this.#transport = options.transport;
     this.#surfaces = options.surfaces;
     this.#rereadAfterMs = options.rereadAfterMs ?? DEFAULT_REREAD_AFTER_MS;
-    this.#bootstrapDeadlineMs = options.bootstrapDeadlineMs ?? DEFAULT_BOOTSTRAP_DEADLINE_MS;
-    this.#slowLink = options.slowLink ?? onSlowLink;
+    this.#bootstrapDeadlineMs = options.bootstrapDeadlineMs;
+    this.#linkClass = options.linkClass ?? currentLinkClass;
     this.#random = options.random ?? Math.random;
     this.#passkey = options.passkey;
     this.#learnName = options.learnName;
@@ -555,12 +555,16 @@ export class DaemonClient {
     });
   }
 
+  #bootstrapDeadline(): number {
+    return this.#bootstrapDeadlineMs ?? LINK_BUDGETS[this.#linkClass()].deadlineMs;
+  }
+
   async #read(): Promise<void> {
     let inventory: Inventory;
     try {
       const answer = await within(
         signal => this.#transport.request({ method: 'GET', path: parseRouteKey(INVENTORY_ROUTE).path, signal }),
-        patient(this.#bootstrapDeadlineMs, this.#slowLink()),
+        this.#bootstrapDeadline(),
       );
       inventory = inventoryFromAnswer(answer);
     } catch (error) {
@@ -571,7 +575,7 @@ export class DaemonClient {
     try {
       const health = await within(
         signal => this.#transport.request({ method: 'GET', path: parseRouteKey(HEALTH_ROUTE).path, signal }),
-        patient(this.#bootstrapDeadlineMs, this.#slowLink()),
+        this.#bootstrapDeadline(),
       );
       const parsed = HealthEnvelopeSchema.safeParse(health.body);
       this.#daemonVersion = parsed.success ? parsed.data.version : undefined;
