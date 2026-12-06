@@ -50,10 +50,15 @@ export interface LinkReading {
   readonly medianRttMs: number | undefined;
 }
 
-/** The class of one reading. Pure: B by round trip alone, A by round trip or the slow-link mode, otherwise clean. */
+/**
+ * The class of one reading. Pure: B by round trip alone, A by round trip or the slow-link mode, otherwise clean. A link
+ * with no round trip yet (a cold open: no ping has come back) is A, not clean: its first reads must not be cut at the
+ * clean deadline on a link that turns out to be bad, and A's 30 s costs a clean link nothing (its reads answer at once).
+ */
 export const classOfLink = ({ saver, medianRttMs }: LinkReading): LinkClass => {
-  if (medianRttMs !== undefined && medianRttMs >= CLASS_B_RTT_MS) return 'B';
-  if (saver || (medianRttMs !== undefined && medianRttMs >= CLASS_A_RTT_MS)) return 'A';
+  if (medianRttMs === undefined) return 'A';
+  if (medianRttMs >= CLASS_B_RTT_MS) return 'B';
+  if (saver || medianRttMs >= CLASS_A_RTT_MS) return 'A';
   return 'clean';
 };
 
@@ -71,14 +76,26 @@ export const linkClassReader = (
   read: () => LinkReading = readLinkPort,
   now: () => number = Date.now,
 ): (() => LinkClass) => {
-  let held: { readonly class: LinkClass; readonly saver: boolean; readonly at: number } | undefined;
+  let held:
+    | { readonly class: LinkClass; readonly saver: boolean; readonly measured: boolean; readonly at: number }
+    | undefined;
   return () => {
     const at = now();
     const reading = read();
+    // An unmeasured reading is never held: the first ping coming back must change the class at once, not 30 s later.
     const keep =
-      held !== undefined && at >= held.at && at - held.at < LINK_CLASS_RECHECK_MS && reading.saver === held.saver;
+      held !== undefined &&
+      held.measured &&
+      at >= held.at &&
+      at - held.at < LINK_CLASS_RECHECK_MS &&
+      reading.saver === held.saver;
     if (held !== undefined && keep) return held.class;
-    held = { class: classOfLink(reading), saver: reading.saver, at };
+    held = {
+      class: classOfLink(reading),
+      saver: reading.saver,
+      measured: reading.medianRttMs !== undefined,
+      at,
+    };
     return held.class;
   };
 };

@@ -21,9 +21,13 @@ import { FY_REQUEST_ID_HEADER } from '../../../src/client/request-id.ts';
 import { CORE, FakeTransport, inventoryOf, json, surface } from './fixtures.ts';
 
 describe('the class of a link', () => {
-  test('is clean with no measurement and no slow mode', () => {
-    expect(classOfLink({ saver: false, medianRttMs: undefined })).toBe('clean');
+  test('is clean from a measured fast round trip with no slow mode', () => {
     expect(classOfLink({ saver: false, medianRttMs: 40 })).toBe('clean');
+  });
+
+  test('is A with no round trip yet (a cold open reads patiently, 30 s, until a ping has come back)', () => {
+    expect(classOfLink({ saver: false, medianRttMs: undefined })).toBe('A');
+    expect(LINK_BUDGETS[classOfLink({ saver: false, medianRttMs: undefined })].deadlineMs).toBe(30_000);
   });
 
   test('is A from a 600 ms median or the slow-link mode, and B from a 1,300 ms median', () => {
@@ -68,10 +72,31 @@ describe('the reader holds a class for 30 s', () => {
   });
 
   test('the slow-link mode flipping is believed at once (the person’s own switch)', () => {
-    const link = setup({ saver: false, medianRttMs: undefined });
+    const link = setup({ saver: false, medianRttMs: 50 });
     expect(link.read()).toBe('clean');
-    link.set({ saver: true, medianRttMs: undefined });
+    link.set({ saver: true, medianRttMs: 50 });
     expect(link.read()).toBe('A');
+  });
+
+  test('no round trip yet reads A', () => {
+    const link = setup({ saver: false, medianRttMs: undefined });
+    expect(link.read()).toBe('A');
+  });
+
+  test('an unmeasured reading is never held: a 2,000 ms median 5 s later reads B at once', () => {
+    const link = setup({ saver: false, medianRttMs: undefined });
+    expect(link.read()).toBe('A');
+    link.set({ saver: false, medianRttMs: 2_000 });
+    link.advance(5_000);
+    expect(link.read()).toBe('B');
+  });
+
+  test('a fast round trip 5 s after the unmeasured open reads clean at once', () => {
+    const link = setup({ saver: false, medianRttMs: undefined });
+    expect(link.read()).toBe('A');
+    link.set({ saver: false, medianRttMs: 40 });
+    link.advance(5_000);
+    expect(link.read()).toBe('clean');
   });
 
   test('a clock that went backwards reads again rather than holding for ever', () => {
@@ -133,7 +158,16 @@ describe('the deadline follows the class', () => {
     } finally {
       withdraw();
     }
-    await withDeadline(Promise.resolve(1), undefined, schedule);
+    const withdrawClean = publishLinkMode({
+      linkMode: () => 'normal',
+      medianRttMs: () => 40,
+      subscribe: () => () => undefined,
+    });
+    try {
+      await withDeadline(Promise.resolve(1), undefined, schedule);
+    } finally {
+      withdrawClean();
+    }
     await withDeadline(Promise.resolve(1), 5_000, schedule);
     expect(delays).toEqual([60_000, 10_000, 5_000]);
   });
