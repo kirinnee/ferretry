@@ -38,6 +38,7 @@ export function joinProgress(entries: readonly OnboardingEntry[], progress: Prog
       ...(sideOf(entry) === 'daemon' ? {} : { side: sideOf(entry) }),
       ...(entry.group === undefined ? {} : { group: entry.group }),
       ...(entry.stepHost === true ? { stepHost: true as const } : {}),
+      ...(entry.asked === false ? { asked: false as const } : {}),
       state: known?.state ?? 'pending',
       ...(known === undefined ? {} : { at: known.at }),
       ...(known?.state === 'found' && known.linked === true ? { linked: true as const } : {}),

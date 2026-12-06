@@ -13,6 +13,7 @@
  *
  * The position is a step KEY (`<plugin>.<step>`), never an index, so a step list that changes under a run cannot move it.
  */
+import type { StepState } from '../../../contract/index.ts';
 import { askableSteps, type Flow, type FlowStep } from '../../lib/index.ts';
 import type { SummaryStep } from '../../views/steps-screen.tsx';
 
@@ -46,7 +47,7 @@ export const pagesOf = (flow: Flow): readonly FlowStep[] => [
 ];
 
 /** A daemon step the machine recorded an answer for, or a client step left for later, was answered before this run. */
-const isAnsweredBefore = (step: FlowStep, later: ReadonlySet<string>): boolean =>
+export const isAnsweredBefore = (step: FlowStep, later: ReadonlySet<string>): boolean =>
   step.phase === 'daemon' ? step.state !== undefined && step.state !== 'pending' : later.has(step.key);
 
 /** "Which AI do you want to use?": its answer (the pick) is memory of one run, never stored (see `answeredBefore`). */
@@ -242,13 +243,18 @@ export function applyPicked(
  */
 export const UNFINISHED_KEY = 'unfinished';
 
-/** The summary as the pages' own memory leaves it: a step answered `done` by a plugin that says it is unfinished is left for later. */
+/**
+ * The summary as the pages' own memory leaves it: a step answered `done` by a plugin that says it is unfinished is left for later.
+ * A step the setup never asks (`asked: false`) is exempt: nobody was shown it, so there is nothing the person left undone.
+ */
 export const withUnfinished = (
   summary: readonly SummaryStep[],
   memoryOf: (plugin: string) => Readonly<Record<string, unknown>>,
 ): readonly SummaryStep[] =>
   summary.map(step =>
-    step.state === 'done' && memoryOf(step.plugin)[UNFINISHED_KEY] === true ? { ...step, state: 'later' } : step,
+    step.asked !== false && step.state === 'done' && memoryOf(step.plugin)[UNFINISHED_KEY] === true
+      ? { ...step, state: 'later' }
+      : step,
   );
 
 /** The bar's label for every client page: they read as one stage, "This device". */
@@ -330,4 +336,65 @@ export function progressOf(
     pages: true,
     ...(nextLabel === undefined ? {} : { nextLabel }),
   };
+}
+
+/** The default with real authority (autonomous permissions) settles first, and is the closing summary's first row. */
+const AUTHORITY_FIRST = 'onboarding.permissions';
+export const byAuthority = (a: FlowStep, b: FlowStep): number =>
+  Number(b.key === AUTHORITY_FIRST) - Number(a.key === AUTHORITY_FIRST);
+
+/** What the summary reads of the run: the pages passed over, how each step ended, and which steps were answered before the run. */
+export interface SummaryInput {
+  readonly hidden: ReadonlySet<string>;
+  readonly outcomes: Readonly<Record<string, StepState>>;
+  /** The pages answered before the run (a daemon page the machine recorded, a device page left for later). */
+  readonly answered: ReadonlySet<string>;
+  /** The `asked: false` steps answered before the run (they are not pages, so `answered` does not hold them). */
+  readonly unaskedAnswered: ReadonlySet<string>;
+}
+
+/**
+ * The closing summary's steps: the machine's own steps and where each ended, then this device's own pages (set during this run,
+ * found on the device ledger, or left for later). A page that skipped itself is not in it; an offer this run never reached is
+ * not part of what was set up (nor of what was left); an `asked: false` step says so, so the page lists it as set for the person.
+ */
+export function summaryOf(
+  flow: Flow,
+  { hidden, outcomes, answered, unaskedAnswered }: SummaryInput,
+): readonly SummaryStep[] {
+  const daemon = flow.daemon.flatMap(segment =>
+    segment.steps
+      .filter(step => !hidden.has(step.key))
+      .map(step => ({
+        plugin: step.plugin,
+        id: step.id,
+        title: step.title,
+        group: segment.group,
+        phase: 'daemon' as const,
+        ...(step.asked === false ? { asked: false as const } : {}),
+        state: outcomes[step.key] ?? step.state ?? 'pending',
+      })),
+  );
+  const unreachedOffer = (step: FlowStep): boolean =>
+    isOffer(step.key) && !(step.key in outcomes) && !answered.has(step.key) && !unaskedAnswered.has(step.key);
+  const device = flow.client.flatMap(segment =>
+    segment.steps
+      .filter(step => !hidden.has(step.key) && !unreachedOffer(step))
+      .map(step => ({
+        plugin: step.plugin,
+        id: step.id,
+        title: step.title,
+        group: segment.group,
+        phase: 'client' as const,
+        ...(step.asked === false ? { asked: false as const } : {}),
+        state:
+          outcomes[step.key] ??
+          (step.skip === 'already-set'
+            ? 'found'
+            : answered.has(step.key) || unaskedAnswered.has(step.key)
+              ? 'later'
+              : 'pending'),
+      })),
+  );
+  return [...daemon, ...device];
 }

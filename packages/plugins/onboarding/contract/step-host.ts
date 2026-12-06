@@ -59,6 +59,17 @@
  *      own act in place of Next (and holds Next, rule 9); its one optional `quiet` action sits beside it. The body then draws no
  *      primary of its own. Back and *Finish later* are never the page's: the shell draws them in the step bar. `act(null)` (or
  *      leaving the page) gives the footer back to Next.
+ *  11. A STEP THAT IS NEVER ASKED (`asked: false` in its manifest entry, onboarding O6a): the shell draws no page for it, counts it in
+ *      neither the step bar nor its total, and answers it with its OWN default at the closing page. Its page is mounted where nobody
+ *      sees it (a detached node: no frame, no focus, no flash), calls `ready()` like any page, and the shell runs the save the page
+ *      registered with `commit` (rule 8) ONCE, then records the step `done` (the closing summary lists it as "Set for you" with a
+ *      Change link). So a page writes its default exactly as it writes a pick: nothing central knows what a default is. A page with
+ *      no save has live defaults and is simply recorded. `skip()` / `notNeeded()` are honoured (the step is `found` / `skipped`);
+ *      a save that is refused, or a page silent for {@link STEP_SILENCE_MS}, leaves the step for later with a Set up link, and a
+ *      refusal stops every step not yet started (they are left for later without running). At most three run at once, the first
+ *      alone, and `onboarding.permissions` always first. The page must not assume a person is looking: `busy()`, `act()`,
+ *      `holdNext()`, `next()` and `back()` do nothing here. An OFFER step (`projects.github`) is never settled: the closing page
+ *      offers it as a card, and nothing is written for the person.
  */
 import type { StepAct } from '@ferretry/kernel/contract';
 export type { StepAct, StepHost, StepSegmentMemory } from '@ferretry/kernel/contract';

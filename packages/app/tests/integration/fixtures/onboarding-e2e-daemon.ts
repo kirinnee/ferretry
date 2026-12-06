@@ -25,6 +25,8 @@ export interface FakeStep {
   readonly order: number;
   readonly side?: 'client';
   readonly group?: string;
+  /** `false`: the step is never asked; its own default answers it at the closing page. */
+  readonly asked?: false;
 }
 
 /** One answer the daemon recorded, in arrival order. */
@@ -67,14 +69,30 @@ const stepsOf = (plugin: string, rows: readonly (readonly [string, string, numbe
 /** What every machine carries. */
 const COMMON: readonly FakeStep[] = [
   { plugin: 'onboarding', id: 'agents', title: 'Which AI tools should your ferrets use?', order: 2, group: 'AI tools' },
-  { plugin: 'onboarding', id: 'name', title: 'Name this machine', order: 5, group: 'This machine' },
-  { plugin: 'onboarding', id: 'permissions', title: 'Permissions', order: 6, group: 'This machine' },
-  { plugin: 'onboarding', id: 'appearance', title: 'Appearance', order: 1, side: 'client', group: 'This device' },
-  { plugin: 'layouts', id: 'layout', title: 'Layout', order: 2, side: 'client' },
+  { plugin: 'onboarding', id: 'name', title: 'Name this machine', order: 5, group: 'This machine', asked: false },
+  { plugin: 'onboarding', id: 'permissions', title: 'Permissions', order: 6, group: 'This machine', asked: false },
+  {
+    plugin: 'onboarding',
+    id: 'appearance',
+    title: 'Appearance',
+    order: 1,
+    side: 'client',
+    group: 'This device',
+    asked: false,
+  },
+  { plugin: 'layouts', id: 'layout', title: 'Layout', order: 2, side: 'client', asked: false },
   ...stepsOf('claude-code', CLAUDE, 'Claude Code'),
-  { plugin: 'warden', id: 'warden', title: 'Let the Warden watch your ferrets?', order: 60, group: 'Warden' },
-  { plugin: 'lessons', id: 'lessons', title: 'Lessons', order: 70 },
-  { plugin: 'shells', id: 'nix', title: 'Shells', order: 80, group: 'Shells' },
+  {
+    plugin: 'warden',
+    id: 'warden',
+    title: 'Let the Warden watch your ferrets?',
+    order: 60,
+    group: 'Warden',
+    asked: false,
+  },
+  { plugin: 'lessons', id: 'lessons', title: 'Lessons', order: 70, asked: false },
+  { plugin: 'shells', id: 'nix', title: 'Shells', order: 80, group: 'Shells', asked: false },
+  { plugin: 'projects', id: 'github', title: 'Connect GitHub', order: 91, side: 'client', asked: false },
 ];
 
 export interface FakeMachine {
@@ -97,7 +115,7 @@ export const MACHINE_A: FakeMachine = {
   steps: [
     ...COMMON,
     ...stepsOf('codex', CODEX, 'Codex'),
-    { plugin: 'voice', id: 'voice', title: 'Voice', order: 3, side: 'client' },
+    { plugin: 'voice', id: 'voice', title: 'Voice', order: 3, side: 'client', asked: false },
   ],
 };
 /** The second machine: no Codex, no Voice, but a Passkey step only it carries. */

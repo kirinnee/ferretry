@@ -202,7 +202,15 @@ export default definePlugin({
   // same segment: a device step, so it never counts toward the machine's `complete` and cannot reopen a finished setup.
   onboarding: [
     { id: 'folders', title: 'Add your projects', order: 90, side: 'client', group: 'Projects', stepHost: true },
-    { id: 'github', title: 'Connect GitHub', order: 91, side: 'client', group: 'Projects', stepHost: true },
+    {
+      id: 'github',
+      title: 'Connect GitHub',
+      order: 91,
+      side: 'client',
+      group: 'Projects',
+      stepHost: true,
+      asked: false,
+    },
   ],
 
   data: {

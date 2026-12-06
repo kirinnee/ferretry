@@ -170,7 +170,8 @@ describe('<VoiceStep> over the real voice store', () => {
     expect(setup.textContent).toContain('Optional');
     expect(setup.textContent).toContain('Keep audio on this phone');
     expect(view.container.querySelectorAll('.fy-engine-card').length).toBeGreaterThan(0);
-    expect(save()).not.toBeNull();
+    // The shown default registers nothing: only a person's own press does.
+    expect(save()).toBeNull();
     await view.unmount();
   });
 
