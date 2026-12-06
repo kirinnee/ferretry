@@ -109,10 +109,14 @@ export function useDeviceTheme(): DeviceTheme | null {
   };
 }
 
-/** One paired machine as a device view sees it: which one and what it is called — never where it is or how it connects. */
+/**
+ * One paired machine as a device view sees it: which one, what it is called and WHEN it was paired (epoch ms: a view that
+ * welcomes a fresh pairing needs it, because the pairing page ends in a document load) — never where it is or how it connects.
+ */
 export interface DevicePairedMachine {
   readonly daemon: string;
   readonly title: string;
+  readonly pairedAt: number;
 }
 
 /** The paired machines and the selected id, narrowed to what a device view needs to tell "connecting" from "not paired". */
@@ -126,7 +130,9 @@ const NO_PAIRED: DevicePaired = Object.freeze({ daemons: Object.freeze([]), sele
 const project = (snapshot: DaemonListSnapshot): DevicePaired =>
   Object.freeze({
     daemons: Object.freeze(
-      snapshot.daemons.map(paired => Object.freeze({ daemon: paired.daemon, title: daemonTitle(paired) })),
+      snapshot.daemons.map(paired =>
+        Object.freeze({ daemon: paired.daemon, title: daemonTitle(paired), pairedAt: paired.pairedAt }),
+      ),
     ),
     selected: snapshot.selected,
   });

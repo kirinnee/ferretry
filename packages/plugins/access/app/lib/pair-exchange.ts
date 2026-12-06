@@ -51,7 +51,7 @@ const crossing = (via: PairedOver['via']): RelayCarrier | undefined => {
 };
 
 /**
- * Redeems the seed's code as `deviceName` (and hands the shell the `machineName` the person typed, if any, to save), keeps the key and the pairing, and answers the daemon now paired.
+ * Redeems the seed's code as `deviceName`, keeps the key and the pairing, and answers the daemon now paired.
  * Rejects with the shell's own errors untouched (a refusal is `RelayPairingRefusedError`, so the screen can tell it
  * from a transport failure); nothing is kept on any rejection.
  */
@@ -59,7 +59,6 @@ export async function exchangePairing(
   dependencies: PairingExchangeDependencies,
   seed: PairingSeed,
   deviceName: string,
-  machineName?: string,
 ): Promise<PairedDaemon> {
   const { ports, claims, store } = dependencies;
   // Read before the attempt: `save` replaces it, and a failure after `save` must not cost the person a working key.
@@ -76,7 +75,7 @@ export async function exchangePairing(
       code: seed.code,
       // The name rides the pairing itself: the daemon keeps it before it answers, so the answer, the Connected screen and
       // the first passkey (made before this device may change any setting) all carry it, never the host name.
-      key: { ...pairingKey, deviceName, ...(machineName === undefined ? {} : { machineName }) },
+      key: { ...pairingKey, deviceName },
     });
     const response = PairingResponseSchema.parse(outcome.response);
     const connection = pairedDaemonConnection(seed, response, undefined, crossing(outcome.via));

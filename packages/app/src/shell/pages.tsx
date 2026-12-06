@@ -3,7 +3,7 @@ import { distinctDaemonName } from '../daemons/machine-names.ts';
 import { daemonHomeHref, daemonSettingsHref, DEVICE_SETTINGS_HREF, HOME_HREF } from '../router/routes.ts';
 import { destinationPath, useRouter } from '../router/router.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
-import { firstRunEntry, ONBOARDING_SCREEN, PAIR_SCREEN } from './first-run.ts';
+import { firstRunEntry, PAIR_SCREEN } from './first-run.ts';
 import { UnsavedChangesGuard, useAskBeforeLeaving } from '../compose/unsaved-guard.tsx';
 import { DeviceSettingsBody } from './device-settings-page.tsx';
 import { Link } from './link.tsx';
@@ -22,8 +22,8 @@ export { DeviceSettingsPage } from './device-settings-page.tsx';
  * Home: every paired daemon, grouped by machine (§5.1). With a selected, still-paired daemon the app OPENS that machine
  * (`firstRunEntry`'s `fleet` answer, replacing this entry so Back does not return to a list the person skipped); with
  * pairings but no valid selection the list stays (the `picker` answer: never guess which machine they meant). With none
- * paired, FIRST RUN: the person goes to Onboarding's daemon-less `/onboarding` screen (replacing this entry, so Back
- * does not return to an empty home) — the shell draws no setup steps of its own. If no Onboarding is installed there is
+ * paired, FIRST RUN: the person goes to Access's daemon-less `/pair` screen, which is the Connect page (replacing this entry,
+ * so Back does not return to an empty home) — the shell draws no setup steps of its own. If no Access is installed there is
  * nowhere to send them, so the plain sentence stays.
  */
 export function DaemonListPage() {
@@ -37,7 +37,6 @@ export function DaemonListPage() {
     selectedDaemonId: snapshot.selected,
     setupJourney: false,
   });
-  const onboarding = views.screens.get(ONBOARDING_SCREEN);
   const pair = views.screens.get(PAIR_SCREEN);
   // WHEN THE APP IS OPENED (no entry behind this one: a fresh tab, a deep link, a first entry), a paired device with a
   // real selection goes straight to that machine. Reaching the list on purpose ("All daemons", the picker) pushes an
@@ -48,8 +47,8 @@ export function DaemonListPage() {
       ? opened
         ? daemonHomeHref(entry.daemonId)
         : undefined
-      : entry.kind === 'onboarding' && onboarding !== undefined
-        ? routes.href(onboarding, {})
+      : entry.kind === 'onboarding' && pair !== undefined
+        ? routes.href(pair, {})
         : undefined;
   useEffect(() => {
     if (sendTo !== undefined) router.navigate(sendTo, { replace: true });
@@ -93,17 +92,6 @@ export function DaemonListPage() {
       {pair === undefined ? null : (
         <p>
           <Link to={routes.href(pair, {})}>Pair another daemon, or forget one</Link>
-        </p>
-      )}
-      {/* The two repeat journeys, from inside the app: Onboarding's own page opens on them (`?journey=`), skipping its start screen. */}
-      {onboarding === undefined ? null : (
-        <p className="fy-onboarding-entries">
-          <Link to={`${routes.href(onboarding, {})}?journey=pair`} className="kt-btn">
-            Pair a device
-          </Link>{' '}
-          <Link to={`${routes.href(onboarding, {})}?journey=add-daemon`} className="kt-btn">
-            Set up a new daemon
-          </Link>
         </p>
       )}
     </section>

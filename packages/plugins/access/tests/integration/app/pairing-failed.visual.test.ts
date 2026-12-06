@@ -81,7 +81,7 @@ describe('Pairing failed', () => {
       const tab = await context.newPage();
       try {
         await tab.goto(`${origin}/?theme=studio-${variant.scheme}`);
-        await tab.getByRole('button', { name: 'Pair this device' }).click();
+        await tab.getByRole('button', { name: 'Connect' }).click();
         await tab.waitForSelector('[data-pairing-failure="transport"]');
         const lines = await tab.locator('[data-pairing-failure] p').allInnerTexts();
         expect(lines[0]).toStartWith('First, directly at 127.0.0.1:7617: no answer.');

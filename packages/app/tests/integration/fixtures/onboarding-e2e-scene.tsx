@@ -76,6 +76,8 @@ const transportOf = (id: string): FakeTransport => {
     if (latencyMs <= 0) return fake.answer(request, extraRoutes(fake));
     return new Promise(resolve => window.setTimeout(() => resolve(fake.answer(request, extraRoutes(fake))), latencyMs));
   });
+  // The machine is up: its event feed answers, so the shell reads it online (Onboarding's steps opener acts only on a live machine).
+  made.autoOpenFeed = true;
   fake.accounts.onChange = (loginId, change) =>
     window.setTimeout(() => made.emit({ name: 'logins.changed', payload: { loginId, change } }), 0);
   transports.set(id, made);

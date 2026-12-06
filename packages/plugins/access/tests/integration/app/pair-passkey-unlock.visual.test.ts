@@ -1,12 +1,12 @@
 /**
- * S-11, S-68 and S-8 IN A REAL BROWSER, over the pairing scene (`fixtures/pairing-scene.tsx`, fake data, the REAL `StepUpGate` and
+ * S-11 and S-68 IN A REAL BROWSER, over the pairing scene (`fixtures/pairing-scene.tsx`, fake data, the REAL `StepUpGate` and
  * unlock `StepUpDialog` with `&unlock=1`):
  *
  *  1. RIGHT AFTER "Passkey added" NO SECOND MODAL POPS UP. The unlock is the next step on the same card ("Touch it once more to
  *     unlock this device." and its own button); pressing it unlocks, and the card says so. No `[role=dialog]` is ever drawn.
  *  2. The unlock prompt (a request nobody pressed for, once the card lets go) is content-sized at 390, never the sheet's full width (C-6).
- *  3. The pair confirm and Connected screens hang off ONE left edge at every width: mascot, brand line, heading and field all
- *     start at the column's left edge (the heading used to be centred over start-aligned buttons at 390).
+ *
+ * (The pair confirm page's own geometry is proved in `connect-confirm.visual.test.ts`.)
  *
  * Set `FY_PAIR_UNLOCK_SHOTS_DIR` to keep `<viewport>-<scheme>-<case>.png`.
  */
@@ -90,7 +90,7 @@ describe('after "Passkey added" the unlock is the next step on the same card (S-
     it(`${variant.name}: no second modal; the card says touch once more, Unlock unlocks, the prompt never shows`, async () => {
       const { context, tab } = await open(variant, 'offer=open&unlock=1');
       try {
-        await tab.getByRole('button', { name: 'Pair this device' }).click();
+        await tab.getByRole('button', { name: 'Connect', exact: true }).click();
         await tab.waitForSelector('[data-first-passkey-add]');
         // Before the passkey: the machine\'s refusal is waiting, and the card holds it, so there is no modal.
         await tab.waitForTimeout(300);
@@ -145,7 +145,7 @@ describe('the unlock prompt, when it does show, is not full width at 390 (S-68, 
       // No card offers a passkey here (no `offer=open`), so the waiting request raises the prompt as it does anywhere else.
       const { context, tab } = await open(variant, 'unlock=1');
       try {
-        await tab.getByRole('button', { name: 'Pair this device' }).click();
+        await tab.getByRole('button', { name: 'Connect', exact: true }).click();
         await tab.waitForSelector('[data-step-up-confirm]');
         const dialog = (await tab.locator('[data-step-up-dialog]').boundingBox()) ?? { x: 0, width: 0 };
         const confirm = (await tab.locator('[data-step-up-confirm]').boundingBox()) ?? { x: 0, width: 0, height: 0 };
@@ -163,64 +163,4 @@ describe('the unlock prompt, when it does show, is not full width at 390 (S-68, 
         await context.close();
       }
     });
-});
-
-describe('the pair screens hang off one left edge at every width (S-8)', () => {
-  for (const variant of VARIANTS)
-    for (const stage of ['confirm', 'connected'] as const)
-      it(`${variant.name} ${stage}: the mascot is centred over the column; the heading and the first line start at its left edge`, async () => {
-        const { context, tab } = await open(variant, 'offer=open');
-        try {
-          await tab.waitForSelector('[data-pair-device-rename]');
-          if (stage === 'connected') {
-            await tab.getByRole('button', { name: 'Pair this device' }).click();
-            await tab.waitForSelector('[data-first-passkey-offer]');
-          }
-          const edges = await tab.evaluate(() => {
-            const left = (selector: string): number => {
-              const element = document.querySelector(selector) as HTMLElement;
-              return element.getBoundingClientRect().left;
-            };
-            const heading = document.querySelector('#pairing-title') as HTMLElement;
-            const range = document.createRange();
-            range.selectNodeContents(heading);
-            return {
-              column: left('.fy-pair-scene main'),
-              hero: (() => {
-                const box = (document.querySelector('.fy-pair-hero') as HTMLElement).getBoundingClientRect();
-                return (box.left + box.right) / 2;
-              })(),
-              heading: range.getBoundingClientRect().left,
-              headingAlign: getComputedStyle(heading).textAlign,
-              buttons: (document.querySelector('[data-action-row] .kt-btn') as HTMLElement).getBoundingClientRect()
-                .left,
-            };
-          });
-          const padding = await tab.evaluate(() =>
-            Number.parseFloat(
-              getComputedStyle(document.querySelector('.fy-pair-scene main') as HTMLElement).paddingLeft,
-            ),
-          );
-          const edge = edges.column + padding;
-          // &B211: the ferret is centred over the column (its content box), not hung off the column's left edge.
-          const columnRight = await tab.evaluate(() => {
-            const main = document.querySelector('.fy-pair-scene main') as HTMLElement;
-            return main.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(main).paddingRight);
-          });
-          expect(Math.abs(edges.hero - (edge + columnRight) / 2), 'mascot centred over the column').toBeLessThanOrEqual(
-            2,
-          );
-          expect(Math.abs(edges.heading - edge), 'heading at the left edge').toBeLessThanOrEqual(1);
-          expect(['left', 'start']).toContain(edges.headingAlign);
-          if (!(variant.phone === false && stage === 'connected'))
-            expect(
-              Math.abs(edges.buttons - edge) <= 1 || variant.phone === false,
-              'buttons at the left edge on a phone',
-            ).toBe(true);
-          if (shotsDir !== '')
-            await tab.screenshot({ path: join(shotsDir, `${variant.name}-${stage}.png`), fullPage: true });
-        } finally {
-          await context.close();
-        }
-      });
 });

@@ -12,7 +12,7 @@
  */
 
 import { Fingerprint } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { type CredentialsPort, type DeadlineSchedule, MACHINE_READ_DEADLINE_MS, withDeadline } from '@ferretry/app';
 import { ActionRow } from '@ferretry/app/ui';
@@ -50,8 +50,6 @@ export interface FirstPasskeyOfferProps {
   readonly onSettled?: (outcome: FirstPasskeyOutcome) => void;
   /** Told whether an unlock is the next step on this card (after "Passkey added"), so a host's own "Continue" can stand back from it. */
   readonly onUnlockPending?: (pending: boolean) => void;
-  /** Drawn beside the add button while the offer shows (the host's "Not now"), so the two answers sit in one row. */
-  readonly actions?: ReactNode;
 }
 
 export type FirstPasskeyOutcome = 'none' | 'offered' | 'added';
@@ -76,7 +74,6 @@ export function FirstPasskeyOffer({
   schedule,
   onSettled,
   onUnlockPending,
-  actions,
 }: FirstPasskeyOfferProps) {
   const [state, setState] = useState<State>({ kind: 'hidden' });
   const [busy, setBusy] = useState(false);
@@ -168,7 +165,6 @@ export function FirstPasskeyOffer({
       {/* The hint is a hint, not a label of the buttons: a clear gap (one row of its own) separates it from the answers. */}
       <ActionRow
         className="mt-3"
-        secondary={actions}
         primary={
           <button
             type="button"

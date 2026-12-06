@@ -138,18 +138,15 @@ rg -q '^/manifest\*\.webmanifest$' "${headers}"
 rg -q '^/assets/\*$' "${headers}"
 rg -q '^  Cache-Control: no-cache, no-store, must-revalidate$' "${headers}"
 rg -q '^  Cache-Control: public, max-age=31536000, immutable$' "${headers}"
-# The static landing owns `/`; the app and its durable daemon/pair/setup routes
+# The static landing owns `/`; the app and its durable daemon and pair routes
 # are selectively rewritten to the PWA entry before the landing fallback.
 rg -q '^/app/\* /app/ 200$' "${redirects}"
 rg -q '^/d/\* /app/ 200$' "${redirects}"
-rg -q '^/setup /app/ 200$' "${redirects}"
 rg -q '^/pair /app/ 200$' "${redirects}"
 rg -q '^/pair/\* /app/ 200$' "${redirects}"
 rg -q '^/join /app/ 200$' "${redirects}"
 rg -q '^/shared /app/ 200$' "${redirects}"
 rg -q '^/settings /app/ 200$' "${redirects}"
-rg -q '^/onboarding /app/ 200$' "${redirects}"
-rg -q '^/onboarding/\* /app/ 200$' "${redirects}"
 require_in_block "/join" '^  Cache-Control: no-store$'
 last_redirect="$(tail -n 1 "${redirects}")"
 [[ ${last_redirect} == '/* /index.html 200' ]]

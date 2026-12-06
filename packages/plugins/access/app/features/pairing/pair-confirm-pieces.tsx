@@ -1,42 +1,10 @@
 /**
- * THE SMALL PIECES OF THE PAIR SCREENS' LAYOUT (O2): the progress bar the first screens share with the setup pages, the
- * device-name line on the confirm card, and its two-button action row. Each is presentation over what the screen passes
- * in; what pressing a button DOES (`onPair`, `onCancel`) stays in `pairing-screen.tsx`.
+ * THE SMALL PIECES OF THE CONFIRM PAGE'S LAYOUT: the device-name line and the "line with a small Details link". Each is
+ * presentation over what the screen passes in; what pressing a button DOES stays in `pairing-screen.tsx`.
  */
-import { ActionRow } from '@ferretry/app/ui';
-import { StepProgress } from '@ferretry/app';
 import { type ReactNode, useId, useState } from 'react';
 
 import { PAIRING_DEVICE_NAME_MAX_LENGTH } from '../../../contract/index.ts';
-import { PairButton } from './pairing-back.tsx';
-
-/** THE SAME PROGRESS BAR the setup pages draw (`StepProgress`): the two stages of PAIRING; the setup flow counts its own steps after the hand-off, so no third segment that is never drawn here. */
-const PAIR_SEGMENTS = [
-  { id: 'pair', label: 'Pair' },
-  { id: 'connected', label: 'Connected' },
-] as const;
-const PROGRESS_AT: Readonly<Record<string, string | undefined>> = {
-  // The first screen ("Connect a daemon": scan, upload or paste a link) is step 1 too.
-  browse: 'pair',
-  confirm: 'pair',
-  pairing: 'pair',
-  failed: 'pair',
-  paired: 'connected',
-};
-
-/** The bar for a stage; nothing at a stage that is not a step of the run. */
-export function PairProgress({ stage }: { readonly stage: string }): ReactNode {
-  const current = PROGRESS_AT[stage];
-  if (current === undefined) return null;
-  return (
-    <StepProgress
-      segments={PAIR_SEGMENTS}
-      current={current}
-      step={PAIR_SEGMENTS.findIndex(segment => segment.id === current) + 1}
-      of={PAIR_SEGMENTS.length}
-    />
-  );
-}
 
 /** The device name as typed; only a wrap is steered: the "·" stays with the suffix after it (same text, so nothing reads or copies differently). */
 function DeviceNameText({ name }: { readonly name: string }) {
@@ -96,45 +64,6 @@ export function DeviceNameLine({ name, renaming, busy, onName, onRename }: Devic
         Rename
       </button>
     </p>
-  );
-}
-
-export interface ConfirmActionsProps {
-  readonly busy: boolean;
-  /** The pair button is not pressable (no usable device name, or a refused machine name). */
-  readonly pairDisabled: boolean;
-  readonly onPair: () => void;
-  readonly onCancel: () => void;
-}
-
-/**
- * "Not now" and "Pair this device", in the shared action row.
- *
- * `data-pair-confirm` names the one control that starts a redemption, so a harness presses it by identity rather than by
- * position or by a design-system attribute. Both fallbacks are wrong for the same reason in different ways: the first
- * structural button on this screen is a NAVIGATION control, and `data-variant="primary"` is a styling choice a restyle
- * may take away while leaving a journey silently pressing nothing.
- */
-export function ConfirmActions({ busy, pairDisabled, onPair, onCancel }: ConfirmActionsProps) {
-  return (
-    <ActionRow
-      secondary={
-        <PairButton type="button" onClick={onCancel} disabled={busy}>
-          Not now
-        </PairButton>
-      }
-      primary={
-        <PairButton
-          type="button"
-          data-variant="primary"
-          data-pair-confirm=""
-          onClick={onPair}
-          disabled={busy || pairDisabled}
-        >
-          {busy ? 'Pairing…' : 'Pair this device'}
-        </PairButton>
-      }
-    />
   );
 }
 

@@ -14,22 +14,9 @@ import { interact, mount } from '../../support/dom.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
 
 /**
- * S14: with no paired daemon the home page sends the person to Onboarding's daemon-less `/onboarding` screen (replacing
- * the entry); a paired device never goes; and with no Onboarding installed the old sentence stays.
+ * S14: with no paired daemon the home page sends the person to Access's daemon-less `/pair` screen, the one Connect page
+ * (replacing the entry); a paired device never goes; and with no Access installed the old sentence stays.
  */
-
-const onboardingManifest = {
-  id: 'onboarding',
-  title: 'Onboarding',
-  version: '5.0.0',
-  api: 5,
-  core: false,
-  kinds: ['view'],
-  ui: { screens: [{ id: 'onboarding', path: '/onboarding', daemonless: true }] },
-} as unknown as Manifest;
-const onboardingApp = provideToShell(implementApp(onboardingManifest, { build: () => ({}) }), {
-  daemonless: () => ({ onboarding: () => <p data-testid="first-run">First run</p> }),
-});
 
 const accessManifest = {
   id: 'access',
@@ -41,7 +28,7 @@ const accessManifest = {
   ui: { screens: [{ id: 'pair', path: '/pair', daemonless: true }] },
 } as unknown as Manifest;
 const accessApp = provideToShell(implementApp(accessManifest, { build: () => ({}) }), {
-  daemonless: () => ({ pair: () => <p data-testid="pair-page">Your daemons</p> }),
+  daemonless: () => ({ pair: () => <p data-testid="pair-page">Connect</p> }),
 });
 
 const entry = (manifest: Manifest, app: SurfaceEntry['app']): SurfaceEntry => ({
@@ -62,12 +49,8 @@ const settle = async (): Promise<void> => {
   for (let i = 0; i < 8; i += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
 };
 
-function setup(options: { paired: boolean; withOnboarding: boolean; withAccess?: boolean }) {
-  const surfaces: SurfaceEntry[] = [
-    ...CORE,
-    ...(options.withOnboarding ? [entry(onboardingManifest, onboardingApp)] : []),
-    ...(options.withAccess === true ? [entry(accessManifest, accessApp)] : []),
-  ];
+function setup(options: { paired: boolean; withAccess: boolean }) {
+  const surfaces: SurfaceEntry[] = [...CORE, ...(options.withAccess ? [entry(accessManifest, accessApp)] : [])];
   const transport = new FakeTransport(request => {
     if (request.path === '/v1/plugins') return json(inventoryOf(surfaces));
     return json({ protocol: 1, version: '5.0.0' });
@@ -99,30 +82,30 @@ const go = (path: string): void => window.history.replaceState({}, '', path);
 afterEach(() => go('/'));
 
 describe('S14 first run', () => {
-  test('S14 no daemon sends home to /onboarding, replacing the entry', async () => {
+  test('S14 no daemon sends home to /pair, replacing the entry', async () => {
     go('/app/');
     const before = window.history.length;
-    const view = await mount(setup({ paired: false, withOnboarding: true }));
+    const view = await mount(setup({ paired: false, withAccess: true }));
     await settle();
-    expect(window.location.pathname).toBe('/onboarding');
-    expect(view.container.querySelector('[data-testid="first-run"]')).not.toBeNull();
+    expect(window.location.pathname).toBe('/pair');
+    expect(view.container.querySelector('[data-testid="pair-page"]')).not.toBeNull();
     expect(window.history.length).toBe(before);
     await view.unmount();
   });
 
-  test('S14 a paired device never goes to /onboarding', async () => {
+  test('S14 a paired device never goes to /pair', async () => {
     go('/app/');
-    const view = await mount(setup({ paired: true, withOnboarding: true }));
+    const view = await mount(setup({ paired: true, withAccess: true }));
     await settle();
-    expect(window.location.pathname).not.toBe('/onboarding');
-    expect(view.container.querySelector('[data-testid="first-run"]')).toBeNull();
+    expect(window.location.pathname).not.toBe('/pair');
+    expect(view.container.querySelector('[data-testid="pair-page"]')).toBeNull();
     await view.unmount();
   });
 
   test('c58-07 opening the app on a paired device with a selected daemon lands on that machine, replacing the entry', async () => {
     go('/app/');
     const before = window.history.length;
-    const view = await mount(setup({ paired: true, withOnboarding: true }));
+    const view = await mount(setup({ paired: true, withAccess: true }));
     await settle();
     expect(window.location.pathname).toBe('/d/d1');
     expect(window.history.length).toBe(before);
@@ -132,7 +115,7 @@ describe('S14 first run', () => {
 
   test('c58-07 reaching the list on purpose from inside the app stays on the list', async () => {
     go('/nowhere');
-    const view = await mount(setup({ paired: true, withOnboarding: true }));
+    const view = await mount(setup({ paired: true, withAccess: true }));
     await settle();
     expect(window.location.pathname).toBe('/nowhere');
     await interact(() => {
@@ -147,7 +130,7 @@ describe('S14 first run', () => {
 
   test('E2-54 the daemons list links the pairing page, where a daemon is forgotten or another paired', async () => {
     go('/nowhere');
-    const view = await mount(setup({ paired: true, withOnboarding: true, withAccess: true }));
+    const view = await mount(setup({ paired: true, withAccess: true }));
     await settle();
     await interact(() => {
       view.container.querySelector<HTMLAnchorElement>('a[href="/app/"]')?.click();
@@ -162,43 +145,9 @@ describe('S14 first run', () => {
     await view.unmount();
   });
 
-  test('r10 O5 the daemons list offers the two repeat journeys, which open Onboarding on that journey', async () => {
-    go('/nowhere');
-    const view = await mount(setup({ paired: true, withOnboarding: true }));
-    await settle();
-    await interact(() => {
-      view.container.querySelector<HTMLAnchorElement>('a[href="/app/"]')?.click();
-    });
-    await settle();
-    const pair = view.container.querySelector<HTMLAnchorElement>('a[href="/onboarding?journey=pair"]');
-    const daemon = view.container.querySelector<HTMLAnchorElement>('a[href="/onboarding?journey=add-daemon"]');
-    expect(pair?.textContent).toBe('Pair a device');
-    expect(daemon?.textContent).toBe('Set up a new daemon');
-    // Buttons by look: the repeat journeys are the actions of this page, not two more sentences.
-    expect(pair?.className).toContain('kt-btn');
-    expect(daemon?.className).toContain('kt-btn');
-    await interact(() => daemon?.click());
-    await settle();
-    expect(window.location.pathname).toBe('/onboarding');
-    expect(window.location.search).toBe('?journey=add-daemon');
-    await view.unmount();
-  });
-
-  test('r10 O5 with no Onboarding installed the daemons list offers no repeat journeys', async () => {
-    go('/nowhere');
-    const view = await mount(setup({ paired: true, withOnboarding: false }));
-    await settle();
-    await interact(() => {
-      view.container.querySelector<HTMLAnchorElement>('a[href="/app/"]')?.click();
-    });
-    await settle();
-    expect(view.container.querySelector('a[href^="/onboarding"]')).toBeNull();
-    await view.unmount();
-  });
-
   test('E2-54 with no Access installed the daemons list offers no pairing link', async () => {
     go('/nowhere');
-    const view = await mount(setup({ paired: true, withOnboarding: true }));
+    const view = await mount(setup({ paired: true, withAccess: false }));
     await settle();
     await interact(() => {
       view.container.querySelector<HTMLAnchorElement>('a[href="/app/"]')?.click();
@@ -208,9 +157,9 @@ describe('S14 first run', () => {
     await view.unmount();
   });
 
-  test('S14 with no Onboarding installed the home keeps its sentence and goes nowhere', async () => {
+  test('S14 with no Access installed the home keeps its sentence and goes nowhere', async () => {
     go('/app/');
-    const view = await mount(setup({ paired: false, withOnboarding: false }));
+    const view = await mount(setup({ paired: false, withAccess: false }));
     await settle();
     expect(window.location.pathname).toBe('/app/');
     expect(view.container.textContent).toContain('No daemons yet');

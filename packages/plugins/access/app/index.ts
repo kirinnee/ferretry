@@ -1,4 +1,4 @@
-import { forSubject, provideToShell } from '@ferretry/app';
+import { forSubject, provideToShell, type ShellProvides } from '@ferretry/app';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { ACCESS_HOW_TO_ENABLE_LOCATION_HOOK } from '../contract/index.ts';
@@ -8,6 +8,7 @@ import { howToEnableLocationHook } from './lib/location-steps-hook.ts';
 import { accessPasskey } from './step-up-shell.tsx';
 import { EndMascotPanel } from './features/onboarding/end-mascot-panel.tsx';
 import { passkeyStepPanel } from './features/onboarding/passkey-step-panel.tsx';
+import { PairedToast } from './features/pairing/paired-toast.tsx';
 import { daemonlessPlaceholder, PAIR_SCREEN_ID, pairPage } from './pair-page.tsx';
 import { pairPhoneCommands } from './pair-phone-host.tsx';
 import {
@@ -55,6 +56,9 @@ export default provideToShell(
   }),
   {
     claims: ports => accessClaims(ports),
+    // "Connected to <machine>": the toast that replaced the bare Connected page, mounted once at the frame root so it shows on
+    // the page a pairing lands on (the line is left by `/pair` in session storage, `lib/paired-toast.ts`).
+    device: { 'paired-toast': PairedToast as unknown as NonNullable<ShellProvides['device']>[string] },
     // Unpairing a machine also drops this browser's push device id for it (S12).
     forget: accessForget(),
     passkey: ports => accessPasskey(ports),

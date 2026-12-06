@@ -53,7 +53,8 @@ describe('useDevicePaired', () => {
     );
     expect(seen.value?.selected).toBe(B);
     expect(seen.value?.daemons.map(machine => machine.daemon).sort()).toEqual([A, B]);
-    for (const machine of seen.value?.daemons ?? []) expect(Object.keys(machine).sort()).toEqual(['daemon', 'title']);
+    for (const machine of seen.value?.daemons ?? [])
+      expect(Object.keys(machine).sort()).toEqual(['daemon', 'pairedAt', 'title']);
     expect(Object.keys(seen.value ?? {}).sort()).toEqual(['daemons', 'selected']);
     // Nothing that says where a machine is or how to reach it reaches the view.
     const text = JSON.stringify(seen.value);

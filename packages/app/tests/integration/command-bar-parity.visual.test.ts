@@ -212,14 +212,14 @@ describe('the command bar ranks the best match first (E114, E159, E216, E231)', 
       }
     });
 
-    it(`${variant.name}: offers "Pair a device" as a destination, and Enter opens the pairing journey (E139b)`, async () => {
+    it(`${variant.name}: offers "Pair a device" as a destination, and Enter opens the Connect page (E139b)`, async () => {
       const { tab, close } = await typed(variant, 'pair a device');
       try {
         const labels = await options(tab);
         expect(labels[0]).toBe('Pair a device');
         await shotOf(tab, variant, 'search-pair');
         await tab.locator(`${BAR} input[role="combobox"]`).press('Enter');
-        expect(await tab.evaluate(() => document.body.getAttribute('data-went'))).toContain('journey=pair');
+        expect(await tab.evaluate(() => document.body.getAttribute('data-went'))).toContain('/pair');
       } finally {
         await close();
       }

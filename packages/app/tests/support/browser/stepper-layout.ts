@@ -4,7 +4,6 @@
  *
  *   - `gapUnderTitle`   the distance from the page title (and its one line) to the FIRST thing drawn in the body;
  *   - `underFooter`     scrolls every scroller to its end, then lists every visible thing that sits under the sticky footer;
- *   - `clippedBoxes`    every box that hides text it holds (sideways, or a clipped height) inside a root;
  *   - `footerButtons`   the footer's buttons in the order they are drawn, with their boxes;
  *   - `columnCentre`    where the reading column sits in its frame (0 when centred);
  *   - `actionsUnderColumn`  the footer's buttons against the column's edges.
@@ -110,27 +109,6 @@ export async function underFooter(tab: Page, footer: string): Promise<string[]> 
     window.scrollTo(0, before);
     return out;
   }, footer);
-}
-
-/** Every box inside `root` that hides some of what it holds: sideways (hidden, clipped or scrolling) or a clipped height. */
-export async function clippedBoxes(tab: Page, root: string): Promise<string[]> {
-  return await tab.evaluate(selector => {
-    const out: string[] = [];
-    for (const top of document.querySelectorAll(selector))
-      for (const el of top.querySelectorAll('*')) {
-        if (el.closest('[data-living-background], .fy-lb, [aria-hidden="true"], [hidden]') !== null) continue;
-        if (/^(textarea|input|html|body)$/iu.test(el.tagName)) continue;
-        const style = getComputedStyle(el);
-        if (style.display === 'none' || style.position === 'absolute') continue;
-        const sideways = ['hidden', 'clip', 'auto', 'scroll'].includes(style.overflowX);
-        const tall = ['hidden', 'clip'].includes(style.overflowY);
-        if ((sideways && el.scrollWidth > el.clientWidth + 1) || (tall && el.scrollHeight > el.clientHeight + 1))
-          out.push(
-            `${el.tagName.toLowerCase()}.${String(el.className).slice(0, 40)} (${el.scrollWidth}x${el.scrollHeight} in ${el.clientWidth}x${el.clientHeight})`,
-          );
-      }
-    return out;
-  }, root);
 }
 
 export interface FooterButton {
