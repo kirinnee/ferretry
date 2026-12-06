@@ -91,6 +91,8 @@ export interface SummaryStep {
   readonly state: StepState;
   /** A machine step is set up ON the machine; a client step is this device's own (named by its title: "Passkey"). */
   readonly phase?: 'daemon' | 'client';
+  /** `false`: the step is never asked; its own default answered it (`OnboardingDecl.asked`), so it is listed as set for the person, with a Change link. */
+  readonly asked?: false;
 }
 
 /** Where a machine's setup is: the flow, which resumes at the first page still to answer. */

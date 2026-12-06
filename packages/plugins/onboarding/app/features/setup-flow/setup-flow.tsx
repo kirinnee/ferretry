@@ -10,6 +10,7 @@ import { Button, LivingBackground, Loading } from '@ferretry/app/ui';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
 import { type ReactNode, useLayoutEffect, useRef } from 'react';
+import { DefaultsHost } from './defaults-host.tsx';
 import { EndPage } from './end-page.tsx';
 import { NextPagePrefetch } from './next-page-prefetch.tsx';
 import { type FlowDeps, useSetupFlow } from './use-setup-flow.ts';
@@ -74,6 +75,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
             runtimesRead={flow.runtimesRead}
             unsaved={flow.unsaved}
             onRetry={flow.retryStep}
+            offers={flow.offers.map(step => step.key)}
           />
         );
       }
@@ -106,11 +108,22 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
         />
       );
     })();
-    const { target, upcoming } = flow;
+    const { target, upcoming, toSettle } = flow;
     return (
       <div className="fy-sf-root" ref={root} data-setup-flow="" data-journey={flow.journey}>
         <LivingBackground />
         {body}
+        {target === undefined || toSettle.length === 0 ? null : (
+          // The steps the setup never asks answer themselves here, with their own defaults, where nobody sees them.
+          <DefaultsHost
+            steps={toSettle}
+            target={target}
+            segment={flow.memoryOf}
+            remember={flow.remember}
+            onSettled={flow.settled}
+            {...(deps.silenceMs === undefined ? {} : { silenceMs: deps.silenceMs })}
+          />
+        )}
         {target === undefined ? null : (
           // The next pages, drawn hidden while this one shows, so their first real draw does not wait out React's 300 ms hold.
           <NextPagePrefetch

@@ -251,6 +251,7 @@ export default definePlugin({
       side: 'daemon',
       group: 'Warden',
       stepHost: true,
+      asked: false,
     },
   ],
   doctor: ['warden-sweep'],
