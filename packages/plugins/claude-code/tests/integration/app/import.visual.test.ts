@@ -144,7 +144,11 @@ describe('the Claude import pages', () => {
             // A button is never the whole row on a desktop.
             if (!viewport.phone) expect(box?.width).toBeLessThan(viewport.width / 2);
           }
-          for (const card of await tab.locator('.fy-cc__card').all()) {
+          // The only choice this scene draws is the lost page's ChoiceCards (no page here has a ChoiceList row), so the loop
+          // below must find them there rather than pass over nothing.
+          const cards = await tab.locator('.fy-cc__card').all();
+          if (page === 'run-lost') expect(cards.length).toBeGreaterThan(0);
+          for (const card of cards) {
             const box = await card.boundingBox();
             // The cards are stacked (r11 O4), so one is as wide as the page body of the stand-in (880 less its padding), never the screen.
             if (!viewport.phone) expect(box?.width).toBeLessThanOrEqual(880);

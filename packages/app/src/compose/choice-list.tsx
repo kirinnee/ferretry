@@ -148,6 +148,7 @@ export function ChoiceList(props: ChoiceListProps) {
             checked={selected}
             disabled={disabled}
             tabIndex={props.mode === 'one' && option.id !== stop ? -1 : 0}
+            aria-labelledby={`${rowId}-title`}
             aria-describedby={describedBy === '' ? undefined : describedBy}
             aria-controls={showDetail ? `${rowId}-detail` : undefined}
             onChange={() => toggle(option.id)}
@@ -160,7 +161,9 @@ export function ChoiceList(props: ChoiceListProps) {
           )}
           <span className="fy-cl__text">
             <span className="fy-cl__head-line">
-              <span className="fy-cl__title">{option.title}</span>
+              <span className="fy-cl__title" id={`${rowId}-title`}>
+                {option.title}
+              </span>
               {pillWords === undefined ? null : (
                 <span className="fy-cl__pill" id={`${rowId}-pill`} data-status={option.status}>
                   {pillWords}

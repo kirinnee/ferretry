@@ -192,6 +192,17 @@ describe('ChoiceList', () => {
       );
     });
 
+    it('should name each radio by its title only, so the pill and value line are read once, as its description', async () => {
+      mounted = await mount(<One start={null} log={[]} />);
+      const codex = must(inputs(mounted.container)[1], 'codex');
+      const labelledBy = codex.getAttribute('aria-labelledby');
+      expect(words(labelledBy)).toBe('Codex');
+      expect(described(codex)).toBe('Sign in next | Installed 0.71.0 · needs a ChatGPT sign-in');
+      // The name never repeats the description's words.
+      expect(words(labelledBy)).not.toContain('Sign in next');
+      expect(words(labelledBy)).not.toContain('Installed');
+    });
+
     it('should let a row override its pill words and add a Recommended pill', async () => {
       mounted = await mount(
         <ChoiceList
