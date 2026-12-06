@@ -1,4 +1,4 @@
-import type { PluginCallHeaders, PluginClient } from './implement.ts';
+import type { HeldStore, PluginCallHeaders, PluginClient } from './implement.ts';
 
 /**
  * A POLLED READ THAT COSTS NOTHING WHEN NOTHING CHANGED. The page keeps the body each read last answered, with the
@@ -6,16 +6,19 @@ import type { PluginCallHeaders, PluginClient } from './implement.ts';
  * replaces it. One mechanism for every polled route (the fleet list's `conditional`), so no poller keeps a validator
  * of its own.
  *
- * In memory and per client, which is per daemon: nothing outlives the page or reaches another daemon. Bounded and
- * least-recently-used, keyed by the exact route, parameters and query. A client without `conditional`, or an answer
+ * WHERE THE BODY IS KEPT is a {@link HeldStore}. A route the manifest marks `keep: true` is held in the client's
+ * `heldStore` (the device's, which outlives the page); every other route, and a client that names no store, is held in
+ * memory for that client alone, which is per daemon: nothing outlives the page or reaches another daemon. Either way
+ * the key is the exact route, parameters, query and headers. {@link peekHeld} answers the held body at once, with no
+ * request, so a screen can draw before the daemon has said anything. A client without `conditional`, or an answer
  * that named no tag, is read whole every time, as before.
  */
 
-/** How many reads keep their validator. A few open chats and boards each; past that the oldest reads whole. */
+/** How many reads one memory store keeps. A few open chats and boards each; past that the oldest reads whole. */
 export const HELD_READ_LIMIT = 64;
 
 /** The slice of the client a held read goes through. */
-export type HeldReadClient = Pick<PluginClient, 'call' | 'conditional'>;
+export type HeldReadClient = Pick<PluginClient, 'call' | 'conditional' | 'heldStore' | 'keeps'>;
 
 /** What one held read asks: the same `params`, `query` and allow-listed `headers` as a call. */
 export interface HeldReadInit {
@@ -24,12 +27,55 @@ export interface HeldReadInit {
   readonly headers?: PluginCallHeaders;
 }
 
-interface Held {
-  readonly etag: string;
-  readonly body: unknown;
+/**
+ * Epoch milliseconds from the page's own monotonic clock. This SDK file runs in the daemon, the CLI and the browser
+ * and has no clock port, so it names the one clock every one of them has; a device store is given its own.
+ */
+const pageClock = (): number => performance.timeOrigin + performance.now();
+
+/** A memory {@link HeldStore}: bounded, least-recently-used (a `get` counts as use), and stamping `savedAt` itself. */
+export function memoryHeldStore(options: { readonly now?: () => number; readonly limit?: number } = {}): HeldStore {
+  const now = options.now ?? pageClock;
+  const limit = options.limit ?? HELD_READ_LIMIT;
+  const rows = new Map<string, { readonly etag: string; readonly body: unknown; readonly savedAt: number }>();
+  return {
+    async get(key) {
+      const row = rows.get(key);
+      if (row !== undefined) {
+        rows.delete(key);
+        rows.set(key, row);
+      }
+      return row;
+    },
+    async put(key, held) {
+      rows.delete(key);
+      rows.set(key, { ...held, savedAt: now() });
+      for (const oldest of rows.keys()) {
+        if (rows.size <= limit) break;
+        rows.delete(oldest);
+      }
+    },
+    async drop(key) {
+      rows.delete(key);
+    },
+    async wipe() {
+      rows.clear();
+    },
+  };
 }
 
-const memories = new WeakMap<object, Map<string, Held>>();
+/** The memory store of a client that has no device store for a route: one per client, gone with it. */
+const memories = new WeakMap<object, HeldStore>();
+
+function storeFor(client: HeldReadClient, route: string): HeldStore {
+  if (client.heldStore !== undefined && client.keeps?.(route) === true) return client.heldStore;
+  let memory = memories.get(client);
+  if (memory === undefined) {
+    memory = memoryHeldStore();
+    memories.set(client, memory);
+  }
+  return memory;
+}
 
 const keyOf = (route: string, init: HeldReadInit): string =>
   JSON.stringify([
@@ -39,6 +85,19 @@ const keyOf = (route: string, init: HeldReadInit): string =>
     Object.entries(init.headers ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)),
   ]);
 
+/**
+ * A store is a convenience, never a gate: one that cannot be read holds nothing, and one that cannot be written costs
+ * only that the next read is whole. It takes the call, not the promise, so a store that throws SYNCHRONOUSLY (an
+ * IndexedDB `transaction()` on a closing database) is caught too. The answer the daemon just gave is never lost to it.
+ */
+async function quietly<T>(work: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await work();
+  } catch {
+    return undefined;
+  }
+}
+
 /** The answer of one held read: the body (held or new) and whether the daemon said it is the one already held. */
 export interface HeldRead<Body> {
   readonly body: Body;
@@ -47,7 +106,8 @@ export interface HeldRead<Body> {
 
 /**
  * Reads `route` through `client`, sending the tag of the body this client last held for the same read. A `304` returns
- * that body (`unchanged`); a `200` replaces it. A `304` to a read that sent no tag has no body to stand for and throws.
+ * that body (`unchanged`) and holds it again, so its `savedAt` is the moment the daemon last confirmed it; a `200`
+ * replaces it. A `304` to a read that sent no tag has no body to stand for and throws.
  */
 export async function heldRead<Body = unknown>(
   client: HeldReadClient,
@@ -64,14 +124,10 @@ export async function heldRead<Body = unknown>(
       })) as Body,
       unchanged: false,
     };
-  let memory = memories.get(client);
-  if (memory === undefined) {
-    memory = new Map();
-    memories.set(client, memory);
-  }
+  const store = storeFor(client, route);
   const key = keyOf(route, init);
   // Captured BEFORE the request, so a read that evicts it meanwhile cannot leave a `304` with nothing to stand for.
-  const held = memory.get(key);
+  const held = await quietly(() => store.get(key));
   const answer = await conditional.call(client, route, init.params ?? {}, {
     ...(held === undefined ? {} : { ifNoneMatch: held.etag }),
     ...(init.query === undefined ? {} : { query: init.query }),
@@ -79,17 +135,26 @@ export async function heldRead<Body = unknown>(
   });
   if (answer.status === 304) {
     if (held === undefined) throw new Error('the daemon answered 304 Not Modified to a read that sent no validator');
-    memory.delete(key);
-    memory.set(key, held);
+    await quietly(() => store.put(key, { etag: held.etag, body: held.body }));
     return { body: held.body as Body, unchanged: true };
   }
-  memory.delete(key);
-  if (answer.etag !== undefined) {
-    memory.set(key, { etag: answer.etag, body: answer.body });
-    for (const oldest of memory.keys()) {
-      if (memory.size <= HELD_READ_LIMIT) break;
-      memory.delete(oldest);
-    }
-  }
+  await quietly(() =>
+    answer.etag === undefined ? store.drop(key) : store.put(key, { etag: answer.etag, body: answer.body }),
+  );
   return { body: answer.body as Body, unchanged: false };
+}
+
+/**
+ * The body this client holds for the read right now, and when the store saved it: no request, no wait on the daemon,
+ * so a screen can draw from it first and let {@link heldRead} confirm or replace it. Nothing when the read was never
+ * held (or is no longer), or the client holds nothing at all (no `conditional`).
+ */
+export async function peekHeld<Body = unknown>(
+  client: HeldReadClient,
+  route: string,
+  init: HeldReadInit = {},
+): Promise<{ readonly body: Body; readonly savedAt: number } | undefined> {
+  if (client.conditional === undefined) return undefined;
+  const held = await quietly(() => storeFor(client, route).get(keyOf(route, init)));
+  return held === undefined ? undefined : { body: held.body as Body, savedAt: held.savedAt };
 }
