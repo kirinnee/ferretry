@@ -181,6 +181,9 @@ export class FakeDaemon {
     // "Which AI do you want to use?" lists the provider catalog: the REAL one (the shipped built-in presets, as
     // `GET /v1/logins/presets` answers them), so the picker is walked over the harness ids the wire really carries.
     if (request.method === 'GET' && request.path === '/v1/logins/presets') return json(PROVIDER_PRESETS);
+    // A machine that is already set up stays on its live home (the second pairing), which reads these two lists: none yet.
+    if (request.method === 'GET' && request.path === '/v1/push/subscriptions') return json({ devices: [] });
+    if (request.method === 'GET' && request.path === '/v1/warden/verdicts') return json([]);
     const answered = /^\/v1\/onboarding\/steps\/([^/]+)\/([^/]+)$/u.exec(request.path);
     if (request.method === 'POST' && answered !== null) {
       const [, plugin = '', id = ''] = answered;

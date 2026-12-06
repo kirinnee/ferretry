@@ -233,7 +233,8 @@ export function PairingScreen({
     ...(readImage === undefined ? {} : { readImage }),
     onText: readText,
     onFailed: revealPaste,
-    autoStart: phone,
+    // A phone opens the camera by itself only on its first Connect page; one that already has a machine reaches this page by choice.
+    autoStart: phone && connections.length === 0,
   });
 
   const submitLink = (event?: FormEvent): void => {

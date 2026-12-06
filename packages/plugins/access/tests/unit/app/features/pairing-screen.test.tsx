@@ -163,6 +163,25 @@ describe('PairingScreen cold open (a phone)', () => {
     await screen.unmount();
   });
 
+  it('does not open the camera by itself on a phone that already has a machine (Your daemons, reached by choice)', async () => {
+    let started = 0;
+    const host: QrScanHost = {
+      supported: true,
+      scan: async () => {
+        started += 1;
+        return await new Promise<string>(() => {});
+      },
+    };
+    const screen = await screenWith({
+      device: 'mobile',
+      scanHost: host,
+      connections: records,
+      selectedDaemonId: alpha.daemonId,
+    });
+    expect(started).toBe(0);
+    await screen.unmount();
+  });
+
   it('makes Scan QR code the primary when the camera is not running, and falls back quietly when refused', async () => {
     const refused: QrScanHost = {
       supported: true,

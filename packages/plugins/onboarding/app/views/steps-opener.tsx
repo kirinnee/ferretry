@@ -62,8 +62,8 @@ export function createStepsOpener() {
       if (kind !== 'home' && kind !== 'daemon-home') return;
       const daemon = unfinishedProjectSetup(browserLedgerStorage());
       if (daemon === undefined || !paired.some(machine => machine.daemon === daemon)) return;
-      // At ANOTHER machine's home (a machine just paired lands there) the person is not taken to this one's setup.
-      if (landing !== undefined && landing !== daemon) return;
+      // At the home of a machine JUST PAIRED (not any other machine's home) the person is not taken to another machine's setup.
+      if (landing !== undefined && landing !== daemon && !(before.current?.has(landing) ?? true)) return;
       go.current(setupFlowHref(daemon, { phase: 'daemon', journey: 'add-daemon' }), { replace: true });
     }, [kind, launch, landing, paired]);
     useEffect(() => {

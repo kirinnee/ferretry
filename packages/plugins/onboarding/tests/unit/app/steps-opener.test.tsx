@@ -2,7 +2,7 @@
  * m2 — a just-paired machine with steps not looked at yet opens its steps page by itself (Onboarding's device view).
  * Drawn as the shell draws a device view: the rows and the paired list are the test's, the router is a real one.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import {
   deviceViewHarness,
   ensureDom,
@@ -14,7 +14,10 @@ import {
 } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { instantFromEpochMs } from '@ferretry/std';
 import half from '../../../app/index.ts';
+import { markProjectSetupShown } from '../../../app/features/setup-flow/project-resume.ts';
+import { browserLedgerStorage } from '../../../app/features/setup-flow/use-setup-flow.ts';
 import { createStepsOpener } from '../../../app/views/steps-opener.tsx';
 
 ensureDom();
@@ -238,5 +241,40 @@ describe('V-B43 unlocking a known machine with unfinished setup reopens the setu
     await interact(() => harness.setRows([fakeReachRow({ daemon: A, client: a.client })]));
     await settle();
     expect(went).toEqual([]);
+  });
+});
+
+describe('C59 O8-13 project setup left unfinished resumes on a relaunch, without taking a fresh pairing over', () => {
+  const flowOf = (daemon: string) => `/d/${daemon}/onboarding/setup?phase=daemon&journey=add-daemon`;
+  beforeEach(() => {
+    window.localStorage.clear();
+    markProjectSetupShown(browserLedgerStorage(), B, instantFromEpochMs(1_700_000_000_000));
+  });
+  afterEach(() => window.localStorage.clear());
+
+  it('a multi-machine device opened at A resumes the project setup it left unfinished on B', async () => {
+    const a = machineClient(A, 'done');
+    const b = machineClient(B, 'done');
+    const { harness, went, replaced } = await open([A, B], `/d/${A}`);
+    await pairNow(
+      harness,
+      [A, B],
+      [fakeReachRow({ daemon: A, client: a.client }), fakeReachRow({ daemon: B, client: b.client })],
+    );
+    // The stub navigate never moves the router, so the decision is repeated on the list change; the real one stops on the flow.
+    expect([...new Set(went)]).toEqual([flowOf(B)]);
+    expect(replaced.every(value => value === true)).toBe(true);
+  });
+
+  it('a machine just paired and landed on keeps its own steps page: setup left unfinished on an older machine does not take it over', async () => {
+    const a = machineClient(A, 'pending');
+    const b = machineClient(B, 'done');
+    const { harness, went } = await open([B, A], `/d/${A}`, true);
+    await pairNow(
+      harness,
+      [B, A],
+      [fakeReachRow({ daemon: B, client: b.client }), fakeReachRow({ daemon: A, client: a.client })],
+    );
+    expect(went).toEqual([flowOf(A)]);
   });
 });
