@@ -6,8 +6,13 @@
  *
  * The bar is decorative; the one text line is what a screen reader hears (`role="progressbar"` carries `n of m`).
  * Segments before the current one are filled, so the bar reads left to right. Colour comes from theme tokens.
- * With `pages` the segments ARE the pages (one each), so the words "page n of m" and the bar are one reading.
+ * With `pages` the segments ARE the pages (one each), so the words "Step n of m · <label> — next: <label>" and the bar are one
+ * reading, and the bar also carries the stepper's two exits (onboarding O3): the ‹ Back icon at the start and one quiet
+ * *Finish later* at the end. They are the only place either lives, never the action row. The segments span exactly the column.
  */
+import { ChevronLeft } from 'lucide-react';
+import { Button } from '../ui/primitives.tsx';
+import type { StepPageBack, StepPageLater } from './step-page-frame.tsx';
 
 export interface StepSegment {
   readonly id: string;
@@ -23,11 +28,17 @@ export interface StepProgressProps {
   readonly of: number;
   /** Set when each segment is one page (the setup flow): the words then say "page n of m", n being the lit segment's place. */
   readonly pages?: true;
+  /** With `pages`: the label of the page after this one (nothing on the last page), said as "— next: <label>". */
+  readonly nextLabel?: string;
+  /** The ‹ icon at the start of the bar (44 x 44, "Back"); absent on the first page. */
+  readonly back?: StepPageBack;
+  /** The one quiet *Finish later* at the end of the bar. */
+  readonly later?: StepPageLater;
 }
 
 /**
- * The words under the bar: "Claude Code · 3 of 7", or "Claude Code · page 3 of 7" when every segment is a page (`pages`, the
- * setup flow): the word says what is counted.
+ * The words by the bar: "Claude Code · 3 of 7", or "Step 3 of 7 · Claude Code — next: Codex" when every segment is a page
+ * (`pages`, the setup flow): the word says what is counted and where the person goes next.
  */
 export function stepProgressText(
   segments: readonly StepSegment[],
@@ -35,17 +46,59 @@ export function stepProgressText(
   step: number,
   of: number,
   pages?: true,
+  nextLabel?: string,
 ): string {
   const label = segments.find(segment => segment.id === current)?.label ?? '';
-  const count = pages === true ? `page ${step} of ${of}` : `${step} of ${of}`;
+  if (pages === true) {
+    const here = `Step ${step} of ${of}${label === '' ? '' : ` · ${label}`}`;
+    return nextLabel === undefined || nextLabel === '' ? here : `${here} — next: ${nextLabel}`;
+  }
+  const count = `${step} of ${of}`;
   return label === '' ? count : `${label} · ${count}`;
 }
 
-export function StepProgress({ segments, current, step, of, pages }: StepProgressProps) {
+export function StepProgress({ segments, current, step, of, pages, nextLabel, back, later }: StepProgressProps) {
   const at = segments.findIndex(segment => segment.id === current);
-  const text = stepProgressText(segments, current, step, of, pages);
+  const text = stepProgressText(segments, current, step, of, pages, nextLabel);
   return (
     <div className="fy-sp-progress" data-step-progress="">
+      {back === undefined && later === undefined && pages !== true ? null : (
+        <div className="fy-sp-progress__head">
+          <span className="fy-sp-progress__side">
+            {back === undefined ? null : (
+              <Button
+                variant="quiet"
+                className="fy-sp-progress__back"
+                aria-label={back.label ?? 'Back'}
+                title={back.label ?? 'Back'}
+                disabled={back.disabled === true}
+                onClick={back.onClick}
+                data-step-back=""
+              >
+                <ChevronLeft size={22} aria-hidden="true" />
+              </Button>
+            )}
+          </span>
+          <p className="fy-sp-progress__text" data-step-progress-text="">
+            {text}
+          </p>
+          <span className="fy-sp-progress__side" data-end="">
+            {later === undefined ? null : (
+              <Button
+                variant="quiet"
+                className="fy-sp-progress__later"
+                disabled={later.disabled === true}
+                onClick={later.onClick}
+                {...(later.title === undefined ? {} : { title: later.title })}
+                {...later.marks}
+                data-step-later=""
+              >
+                {later.label ?? 'Finish later'}
+              </Button>
+            )}
+          </span>
+        </div>
+      )}
       <div
         className="fy-sp-progress__bar"
         role="progressbar"
@@ -66,7 +119,9 @@ export function StepProgress({ segments, current, step, of, pages }: StepProgres
           </span>
         ))}
       </div>
-      <p className="fy-sp-progress__text">{text}</p>
+      {back === undefined && later === undefined && pages !== true ? (
+        <p className="fy-sp-progress__text">{text}</p>
+      ) : null}
     </div>
   );
 }

@@ -34,6 +34,11 @@ export interface ChangeApplyPanelProps {
    * the sibling at the left end and the submit at the right on a desktop (C59 audit). Off, they sit in a wrapping row.
    */
   readonly answerRow?: boolean;
+  /**
+   * Draw no submit button: the page's footer carries the act (onboarding O3, `StepHost.act`). The sentences (step-up, refusal) stay.
+   * The form still answers the Enter key.
+   */
+  readonly hideSubmit?: boolean;
 }
 
 export function ChangeApplyPanel({
@@ -49,6 +54,7 @@ export function ChangeApplyPanel({
   children,
   submitClassName,
   answerRow = false,
+  hideSubmit = false,
 }: ChangeApplyPanelProps) {
   const ready = authority !== null && authority.kind !== 'refused' && !disabled && !busy;
 
@@ -74,7 +80,11 @@ export function ChangeApplyPanel({
           {refusal}
         </p>
       )}
-      {answerRow ? (
+      {hideSubmit ? (
+        children === undefined ? null : (
+          <div className="flex flex-wrap gap-2">{children}</div>
+        )
+      ) : answerRow ? (
         <ActionRow
           secondary={children}
           primary={

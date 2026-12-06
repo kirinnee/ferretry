@@ -357,7 +357,7 @@ const inspect = async (
   tab: Page,
   variant: Variant,
   key: string,
-  opts: { first?: boolean; held?: boolean; later?: string; noNext?: boolean } = {},
+  opts: { first?: boolean; held?: boolean; later?: string; noNext?: boolean; footer?: readonly string[] } = {},
 ): Promise<void> => {
   const read = await tab.evaluate(chrome => {
     const rect = (el: Element) => el.getBoundingClientRect();
@@ -396,11 +396,14 @@ const inspect = async (
       })(),
     };
   }, CHROME);
-  // ONE counter meaning on every page: "<stage> · page n of m" says what the bar draws: m segments, one per page, the lit one
-  // the n-th, the ones before it done. So the words and the bar are one reading, and n is never past m.
-  const said = /^(.*) · page (\d+) of (\d+)$/u.exec(read.counter.text);
-  expect(said, `${key}: the counter reads '<segment> · page n of m' (read '${read.counter.text}')`).not.toBeNull();
-  const [, , saidN = '', saidM = ''] = said ?? [];
+  // ONE counter meaning on every page: "Step n of m · <segment> — next: <segment>" says what the bar draws: m segments, one per page,
+  // the lit one the n-th, the ones before it done. So the words and the bar are one reading, and n is never past m.
+  const said = /^Step (\d+) of (\d+) · (.*?)(?: — next: .+)?$/u.exec(read.counter.text);
+  expect(
+    said,
+    `${key}: the counter reads 'Step n of m · <segment> — next: <segment>' (read '${read.counter.text}')`,
+  ).not.toBeNull();
+  const [, saidN = '', saidM = ''] = said ?? [];
   expect([Number(saidN), Number(saidM)], `${key}: the counter and the progress bar say the same numbers`).toEqual([
     read.counter.now,
     read.counter.max,
@@ -415,7 +418,9 @@ const inspect = async (
     read.counter.states.every((state, index) => state === (index < at ? 'done' : index === at ? 'current' : 'ahead')),
     `${key}: the bar reads left to right (${read.counter.states.join(',')})`,
   ).toBe(true);
-  expect(read.counter.text.startsWith(read.counter.label), `${key}: the counter names the lit segment`).toBe(true);
+  expect(read.counter.text.includes(` · ${read.counter.label}`), `${key}: the counter names the lit segment`).toBe(
+    true,
+  );
   expect(read.counter.states.length, `${key}: the bar has one segment per counted page (m)`).toBe(read.counter.max);
   expect(at + 1, `${key}: the lit segment is the n-th`).toBe(read.counter.now);
   if (shotsDir !== '')
@@ -468,34 +473,42 @@ const inspect = async (
     40,
   );
   const row = await footerButtons(tab);
-  const wanted = [
-    ...(opts.first === true ? [] : ['Back']),
-    opts.later ?? 'Later',
-    ...(opts.noNext === true ? [] : ['Next']),
-  ];
+  // Onboarding O3: Back and Finish later live in the step bar, never in the footer, which holds ONE primary: Next, or the page's own act
+  // (with its one quiet action beside it, `opts.footer`).
+  const wanted = opts.footer ?? (opts.noNext === true ? [] : ['Next']);
   const labels = row.map(button => button.label);
   if (variant.width >= 600) {
-    expect(labels, `${key}: the footer row is Back · Later · Next`).toEqual(wanted);
-    expect(
-      Math.max(...row.map(button => button.y)) - Math.min(...row.map(button => button.y)),
-      `${key}: one row`,
-    ).toBeLessThan(2);
+    expect(labels, `${key}: the footer row is ${wanted.join(' · ') || 'empty'}`).toEqual([...wanted]);
+    if (row.length > 1)
+      expect(
+        Math.max(...row.map(button => button.y)) - Math.min(...row.map(button => button.y)),
+        `${key}: one row`,
+      ).toBeLessThan(2);
   } else {
-    // A phone stacks (design s02 §2.2): Next on top, full width; Back and Later share the row under it.
-    expect([...labels].sort(), `${key}: the footer holds Back · Later · Next`).toEqual([...wanted].sort());
-    const under = row.filter(button => button.label !== 'Next');
-    const next = row.find(button => button.label === 'Next');
-    expect(
-      Math.max(...under.map(button => button.y)) - Math.min(...under.map(button => button.y)),
-      `${key}: Back and Later share a row`,
-    ).toBeLessThan(2);
-    if (next !== undefined && under.length > 0)
-      expect(next.y + next.h, `${key}: Next is above them`).toBeLessThanOrEqual((under[0]?.y ?? 0) + 0.5);
+    // A phone stacks (design s02 §2.2): the primary on top, full width; the one quiet action under it.
+    expect([...labels].sort(), `${key}: the footer holds ${wanted.join(' · ') || 'nothing'}`).toEqual(
+      [...wanted].sort(),
+    );
+    const primary = row.find(button => button.label === wanted.at(-1));
+    const under = row.filter(button => button !== primary);
+    if (primary !== undefined && under.length > 0)
+      expect(primary.y + primary.h, `${key}: the primary is above the quiet action`).toBeLessThanOrEqual(
+        (under[0]?.y ?? 0) + 0.5,
+      );
   }
+  // The bar's two exits: one quiet Finish later (the page's own words when it has better ones), Back unless first; none in the footer.
   expect(
-    row.find(button => button.label === (opts.later ?? 'Later'))?.mark,
-    `${key}: Later is the frame's own button`,
-  ).toContain('data-step-later');
+    await tab.locator('[data-step-progress] [data-step-later]').count(),
+    `${key}: one Later, in the step bar`,
+  ).toBe(1);
+  expect(
+    ((await tab.locator('[data-step-progress] [data-step-later]').textContent()) ?? '').trim(),
+    `${key}: the bar's Later reads as the page words it`,
+  ).toBe(opts.later ?? 'Finish later');
+  expect(
+    await tab.locator('[data-step-footer] [data-step-later], [data-step-footer] [data-step-back]').count(),
+    `${key}: no Back or Later in the footer`,
+  ).toBe(0);
   expect(await tab.locator('.fy-spf__body [data-flow-later]').count(), `${key}: no Later link inside the page`).toBe(0);
   // Item 5: at the end of the scroll nothing the page draws sits under the sticky footer (every element measured, not one marker).
   expect(
@@ -735,7 +748,7 @@ const expectReady = async (tab: Page, daemon: string, tool: string, index: numbe
 /** The counter's words and the bar, read as numbers: "page n of m" and how many segments the bar draws. */
 const counterNumbers = async (tab: Page): Promise<{ n: number; of: number; bar: number }> => {
   const words = (await tab.locator('.fy-sp-progress__text').textContent()) ?? '';
-  const read = /page (\d+) of (\d+)$/u.exec(words);
+  const read = /^Step (\d+) of (\d+)/u.exec(words);
   return {
     n: Number(read?.[1]),
     of: Number(read?.[2]),
@@ -748,7 +761,7 @@ const countersOf = (variant: Variant): { key: string; n: number; of: number; bar
   seen.counters
     .filter(line => line.startsWith(`${variant.name}:`))
     .map(line => {
-      const read = /^[^:]+:(\S+): .* · page (\d+) of (\d+) \[(\d+) segments\]/u.exec(line);
+      const read = /^[^:]+:(\S+): Step (\d+) of (\d+) · .* \[(\d+) segments\]/u.exec(line);
       return { key: read?.[1] ?? '', n: Number(read?.[2]), of: Number(read?.[3]), bar: Number(read?.[4]) };
     });
 
@@ -1179,10 +1192,34 @@ describe('the first run, end to end', () => {
         // ── Claude: sign in (O9-6). The machine has NO login and NO runtime: the sign-in below is what makes them ────────────
         walked.push('claude-code.sign-in');
         expect((await daemonOf(tab, A)).runtimesMade, 'the machine starts with no runtime').toEqual([]);
-        await inspect(tab, variant, 'claude-code.sign-in', { held: true });
+        // Onboarding O3: the idle page's one answer is "Sign in to Claude Code" and it is the FOOTER's primary (no Next, no second
+        // primary in the body); Back and Finish later are the step bar's.
+        await inspect(tab, variant, 'claude-code.sign-in', { held: true, footer: ['Sign in to Claude Code'] });
         await shot(tab, variant, 'claude-code.sign-in');
-        // Next is NOT disabled here: pressing it shows the refusal on the page, stays on the sign-in and records nothing, while
-        // Back and Later stay live (O10 Q2, https://github.com/kirinnee/ferretry/pull/2413).
+        expect(
+          await tab.locator('[data-harness-sign-in="claude-code"] [data-change-submit]').count(),
+          'the body draws no sign-in button of its own',
+        ).toBe(0);
+        expect(
+          await tab
+            .locator('[data-step-footer] button')
+            .evaluateAll(buttons => buttons.map(button => (button as HTMLButtonElement).disabled)),
+          'the footer primary is enabled',
+        ).toEqual([false]);
+        // O12 S1: the idle page shows the how-to picture, and the heading stays where it is when the sign-in card replaces it.
+        expect(
+          await tab.locator('[data-harness-sign-in="claude-code"] [data-sign-in-demo]').count(),
+          'the idle sign-in page shows the how-to picture',
+        ).toBe(1);
+        const headTop = (): Promise<number> =>
+          tab.evaluate(() => (document.querySelector('.fy-spf__head') as HTMLElement).getBoundingClientRect().top);
+        const idleHeadTop = await headTop();
+        await tab.locator('[data-step-next]', { hasText: 'Sign in to Claude Code' }).click();
+        await tab.locator('[data-claude-login-code] input').waitFor({ state: 'visible' });
+        expect(await headTop(), 'the heading does not move when the link is shown').toBe(idleHeadTop);
+        await shot(tab, variant, 'claude-code.sign-in-link');
+        // While the sign-in runs the footer is Next again, and Next is NOT disabled: pressing it shows the refusal on the page, stays on
+        // the sign-in and records nothing, while Back and Later stay live (O10 Q2, https://github.com/kirinnee/ferretry/pull/2413).
         await tab.locator('[data-step-next]').click();
         await tab.locator('[data-flow-commit-error]').waitFor({ state: 'visible' });
         expect(
@@ -1192,26 +1229,14 @@ describe('the first run, end to end', () => {
         expect(await keyOf(tab), 'the refusal leaves the flow on the sign-in').toBe('claude-code.sign-in');
         expect(
           await tab
-            .locator('[data-step-footer] button')
+            .locator('[data-step-progress] button, [data-step-footer] button')
             .evaluateAll(buttons => buttons.map(button => (button as HTMLButtonElement).disabled)),
-          'Back, Later and Next are all enabled after the refusal',
+          'Back, Finish later and Next are all enabled after the refusal',
         ).toEqual([false, false, false]);
         expect(
           (await daemonOf(tab, A)).states['claude-code.sign-in'],
           'a refused Next records nothing',
         ).toBeUndefined();
-        // O12 S1: the idle page shows the how-to picture, and the heading stays where it is when the sign-in card replaces it.
-        expect(
-          await tab.locator('[data-harness-sign-in="claude-code"] [data-sign-in-demo]').count(),
-          'the idle sign-in page shows the how-to picture',
-        ).toBe(1);
-        const headTop = (): Promise<number> =>
-          tab.evaluate(() => (document.querySelector('.fy-spf__head') as HTMLElement).getBoundingClientRect().top);
-        const idleHeadTop = await headTop();
-        await tab.locator('[data-harness-sign-in="claude-code"] button', { hasText: 'Sign in to Claude Code' }).click();
-        await tab.locator('[data-claude-login-code] input').waitFor({ state: 'visible' });
-        expect(await headTop(), 'the heading does not move when the link is shown').toBe(idleHeadTop);
-        await shot(tab, variant, 'claude-code.sign-in-link');
         await tab.locator('[data-claude-login-code] input').fill('FAKE-CODE-0001');
         await tab.getByRole('button', { name: 'Finish sign-in' }).click();
         // Next is enabled before AND after the sign-in, so the sign-in's end is the machine holding its one runtime.
@@ -1350,9 +1375,14 @@ describe('the first run, end to end', () => {
         await reach(tab, 'codex.sign-in');
         walked.push('codex.sign-in');
         expect((await daemonOf(tab, A)).runtimesMade, 'only Claude has a runtime so far').toHaveLength(1);
-        await inspect(tab, variant, 'codex.sign-in');
+        // Onboarding O3: the one press is the footer's primary, not a button in the page.
+        await inspect(tab, variant, 'codex.sign-in', { footer: ['Sign in to Codex'] });
         await shot(tab, variant, 'codex.sign-in');
-        await tab.locator('[data-add-login-locked="codex"] button', { hasText: 'Sign in to Codex' }).click();
+        expect(
+          await tab.locator('[data-add-login-locked="codex"] [data-change-submit]').count(),
+          'the body draws no sign-in button of its own',
+        ).toBe(0);
+        await tab.locator('[data-step-next]', { hasText: 'Sign in to Codex' }).click();
         // The device grant is approved elsewhere: the second poll (2 s apart) finds it done, and the page ends by itself.
         await tab.waitForFunction(
           machine =>
@@ -1746,9 +1776,11 @@ describe('the first run, end to end', () => {
         expect(await tab.locator('[data-only-on]').textContent(), 'the chip names the machine').toBe(
           `Only on ${MACHINE_B.name}`,
         );
-        await inspect(tab, variant, 'access.passkey', { first: true });
+        await inspect(tab, variant, 'access.passkey', { first: true, footer: ['Not now', 'Add a passkey'] });
         await shot(tab, variant, 'access.passkey-chip');
-        await next(tab, 'end');
+        // The page's act is the footer primary ("Add a passkey"); "Not now" is its one quiet action and moves on.
+        await tab.locator('[data-step-quiet]').click();
+        await reach(tab, 'end');
         await endHeadingInView(tab, variant, 'passkey -> end');
         expect(Object.keys(await ledgerOf(tab))).toContain('access.passkey');
         expect((await ledgerOf(tab))['access.passkey']?.daemons, 'the passkey answer is for the new machine').toEqual([
@@ -1866,7 +1898,8 @@ describe('the End page of a Pair journey', () => {
           if (access === 'on') {
             // Access's own Passkey page is the one step this device has not answered.
             await reach(tab, 'access.passkey');
-            await next(tab, 'end');
+            await tab.locator('[data-step-quiet]').click();
+            await reach(tab, 'end');
             await endHeadingInView(tab, variant, 'passkey -> end');
             await endMascot(tab, variant, `short ${variant.name}`);
             if (shotsDir !== '') {

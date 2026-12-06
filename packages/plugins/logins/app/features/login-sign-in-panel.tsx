@@ -12,6 +12,7 @@ import { harnessName } from '../../contract/harness-words.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { readLogins } from '../lib/logins-api.ts';
 import { LoginSignIn } from './login-sign-in.tsx';
+import type { ActSink } from './step-act.ts';
 
 export interface LoginSignInPanelProps {
   readonly client: LoginsClient;
@@ -21,9 +22,11 @@ export interface LoginSignInPanelProps {
   readonly pollMs?: number;
   /** Told, with nothing, once the sign-in finished and the logins were re-read (Runtimes' Add runtime page). */
   readonly onSignedIn?: () => void;
+  /** A first-run page's footer takes the idle sign-in press (`StepHost.act`). */
+  readonly onAct?: ActSink;
 }
 
-export function LoginSignInPanel({ client, harness, subject, pollMs, onSignedIn }: LoginSignInPanelProps) {
+export function LoginSignInPanel({ client, harness, subject, pollMs, onSignedIn, onAct }: LoginSignInPanelProps) {
   const [list, setList] = useState<LoginList | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -65,6 +68,7 @@ export function LoginSignInPanel({ client, harness, subject, pollMs, onSignedIn 
         onSignedIn?.();
       }}
       {...(pollMs === undefined ? {} : { pollMs })}
+      {...(onAct === undefined ? {} : { onAct })}
     />
   );
 }

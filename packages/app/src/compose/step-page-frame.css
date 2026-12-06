@@ -372,6 +372,40 @@
   flex-direction: column;
   gap: 8px;
 }
+/* THE BAR'S HEAD (onboarding O3): the ‹ Back icon at the start, the words, one quiet Finish later at the end, all inside the column. The
+   segments under it span the column exactly (stepBarOverColumn). Back is 44 x 44; the words wrap on a phone and never push either button. */
+.fy-sp-progress__head {
+  align-items: center;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  min-height: 44px;
+}
+.fy-sp-progress__head .fy-sp-progress__text {
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.fy-sp-progress__side {
+  display: flex;
+  min-width: 0;
+}
+.fy-sp-progress__side[data-end] {
+  justify-content: flex-end;
+}
+.fy-sp-progress .fy-sp-progress__back {
+  align-items: center;
+  height: 44px;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0;
+  width: 44px;
+}
+.fy-sp-progress .fy-sp-progress__later {
+  min-height: 44px;
+  white-space: nowrap;
+}
 .fy-sp-progress__bar {
   display: flex;
   gap: 4px;

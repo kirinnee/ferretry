@@ -15,11 +15,13 @@
  *      with Next, and leaves Next ready to run it again;
  *   6. a step that does not declare `stepHost` is a LEGACY page (it never calls `ready()`): it is drawn with no cover, Next
  *      enabled and done recorded on Next, so a page not yet written against StepHost is never trapped behind a cover.
- * Next, Back and Later are the shell's and live in the frame's footer row (Back · Later · Next), so every page has the same footer.
+ * Back and Later are the shell's and live in the step bar (‹ Back at the start, one quiet *Finish later* at the end), never in the
+ * footer; the footer holds ONE primary: Next, or - when the page registered its own act (`act`, contract rule 10) - that act in Next's
+ * place, with the page's one quiet action beside it. So every page has the same bar and the same footer.
  */
 import { PanelSlot, StepPageFrame, useSlotPanels } from '@ferretry/app';
 import { Badge, Button, LOADING_DELAY_MS, Loading, useHeldLoading, useMotionAllowed } from '@ferretry/app/ui';
-import type { StepHost } from '@ferretry/kernel/contract';
+import type { StepAct, StepHost } from '@ferretry/kernel/contract';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
 import { STEP_SILENCE_MS } from '../../../contract/step-host.ts';
@@ -102,6 +104,8 @@ export function FlowPage(props: FlowPageProps): ReactNode {
   const [busy, setBusy] = useState<string | null>(null);
   // The page said its own button is the way on (`holdNext`): the footer draws no Next until it says otherwise.
   const [held, setHeld] = useState(false);
+  // The page's own act is the footer's primary (`act`): it replaces Next, so the page draws no primary of its own.
+  const [act, setAct] = useState<StepAct | null>(null);
   const [silent, setSilent] = useState(false);
   // The loader is drawn only once the cover has waited COVER_DELAY_MS; before that the cover only holds the page's room.
   const [loaderDue, setLoaderDue] = useState(false);
@@ -179,6 +183,10 @@ export function FlowPage(props: FlowPageProps): ReactNode {
         flagless('holdNext');
         setHeld(on);
       },
+      act: spec => {
+        flagless('act');
+        setAct(spec);
+      },
       busy: label => {
         flagless('busy');
         if (label !== null) {
@@ -241,7 +249,25 @@ export function FlowPage(props: FlowPageProps): ReactNode {
       title={step.title}
       {...(progress === undefined ? {} : { progress })}
       {...(canBack ? { back: { onClick: pressBack, disabled: busy !== null } } : {})}
-      next={{ label: 'Next', disabled: locked, busy: busy !== null, hidden: held, onClick: pressNext }}
+      next={
+        act === null
+          ? { label: 'Next', disabled: locked, busy: busy !== null, hidden: held, onClick: pressNext }
+          : {
+              label: act.busy === true && act.busyLabel !== undefined ? act.busyLabel : act.label,
+              disabled: locked || act.disabled === true,
+              busy: busy !== null || act.busy === true,
+              onClick: act.onClick,
+            }
+      }
+      {...(act?.quiet === undefined
+        ? {}
+        : {
+            quiet: {
+              label: act.quiet.label,
+              disabled: locked || act.quiet.disabled === true,
+              onClick: act.quiet.onClick,
+            },
+          })}
       {...(saveError === null
         ? {}
         : {

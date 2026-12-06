@@ -648,3 +648,29 @@ describe('LoginSignIn with a Codex link', () => {
     await view.unmount();
   });
 });
+
+describe('LoginSignIn handing its idle press to a first-run footer (onboarding O3)', () => {
+  it('with onAct: no start button in the card, the footer gets the press, and the footer is given back once it runs', async () => {
+    const calls: Call[] = [];
+    const acts: ({ label: string; onClick: () => void; disabled?: boolean } | null)[] = [];
+    const view = await mount(
+      <LoginSignIn
+        login={CODEX}
+        machineName="studio-mac"
+        client={scripted({ [GRANTS]: OPEN, [LOGIN]: codexFlow('awaiting-approval') }, calls)}
+        onSignedIn={() => undefined}
+        onAct={spec => acts.push(spec)}
+      />,
+    );
+    await settle();
+    expect(view.container.querySelector('[data-change-submit]')).toBeNull();
+    const act = acts.findLast(spec => spec !== null);
+    expect(act?.label).toBe('Sign in to Codex with a link');
+    expect(act?.disabled).toBe(false);
+    await interact(() => act?.onClick());
+    await settle();
+    expect(only(calls, LOGIN)).toHaveLength(1);
+    expect(acts.at(-1)).toBeNull();
+    await view.unmount();
+  });
+});

@@ -13,7 +13,10 @@
  * least 24px), so a page taller than the screen scrolls from the top. A demo sits in the right gutter from 1280px of the frame
  * (sticky, never moving the column); below that it is above the body, <= 140px tall. A page fills the demo with `demo` or,
  * from anywhere in its body, with `<StepDemo>` (`step-demo.tsx`); a page with neither draws no demo.
- * The actions (Back, an optional Later, Next, and one `note` line at their start) are the block's LAST child, 32px under the
+ * BACK AND LATER LIVE IN THE STEP BAR (onboarding O3): with a `progress` the ‹ Back icon and one quiet *Finish later* are the bar's,
+ * and the footer holds only the primary (Next, or the page's own act) with at most one `quiet` action beside it. A frame with no
+ * `progress` keeps Back and Later in the footer.
+ * The actions (the primary, an optional quiet one, and one `note` line at their start) are the block's LAST child, 32px under the
  * content: on a page that fits they sit there, on a long one they stick to the bottom edge with a hairline (`data-stuck`).
  * A phone stacks them, Next full width on top. While a phone's keyboard is up and a field has focus the frame sizes itself to
  * what is visible (`data-kb`, `--vvh`), top-aligns and rests the actions on the keyboard (use-step-frame-marks.ts).
@@ -72,6 +75,8 @@ export interface StepPageFrameProps {
   readonly later?: StepPageLater;
   /** One short line in the footer, above the buttons, so it stays on screen with them (a failed save, say). The caller draws and colours it. */
   readonly note?: ReactNode;
+  /** The one quiet action beside the primary ("Not now"): a page's own, never Back or *Finish later*. */
+  readonly quiet?: { readonly label: string; readonly disabled?: boolean; readonly onClick?: () => void };
   readonly progress?: StepProgressProps;
   /** A single-question page: the narrow column (440px) instead of the list column (600px). */
   readonly narrow?: boolean;
@@ -86,9 +91,12 @@ export function StepPageFrame({
   next,
   later,
   note,
+  quiet,
   progress,
   narrow,
 }: StepPageFrameProps) {
+  // With a step bar, Back and Later are the bar's; without one they stay in the footer.
+  const inBar = progress !== undefined;
   const locked = next.disabled === true || next.busy === true;
   // The in-button mark keeps its minimum on screen once shown (the same hold as the page loader); it sits in the button, over nothing.
   const marked = useHeldLoading(next.busy === true);
@@ -110,7 +118,11 @@ export function StepPageFrame({
       >
         {progress === undefined ? null : (
           <div className="fy-spf__bar">
-            <StepProgress {...progress} />
+            <StepProgress
+              {...progress}
+              {...(back === undefined ? {} : { back })}
+              {...(later === undefined ? {} : { later })}
+            />
           </div>
         )}
         {/* The stage is the centring box: a 2 : 3 spacer above and below the block (css), so the block sits at the optical centre. */}
@@ -133,7 +145,7 @@ export function StepPageFrame({
             <footer className="fy-spf__footer" data-step-footer="" ref={footer}>
               <div className="fy-spf__actions">
                 {note === undefined ? null : <div className="fy-spf__note">{note}</div>}
-                {back === undefined ? null : (
+                {back === undefined || inBar ? null : (
                   <Button
                     variant="ghost"
                     className="fy-spf__button"
@@ -144,7 +156,18 @@ export function StepPageFrame({
                     {back.label ?? 'Back'}
                   </Button>
                 )}
-                {later === undefined ? null : (
+                {quiet === undefined ? null : (
+                  <Button
+                    variant="quiet"
+                    className="fy-spf__button"
+                    disabled={quiet.disabled === true}
+                    onClick={quiet.onClick}
+                    data-step-quiet=""
+                  >
+                    {quiet.label}
+                  </Button>
+                )}
+                {later === undefined || inBar ? null : (
                   <Button
                     variant="outline"
                     className="fy-spf__button"

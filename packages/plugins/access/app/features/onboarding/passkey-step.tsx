@@ -1,12 +1,14 @@
 /**
  * THE `access.passkey` ONBOARDING STEP (side: client): "Add a passkey on this device", drawn through the setup flow's
- * `StepHost`, with two explicit buttons for the answer (never a selection: a radio fires on arrow keys).
+ * `StepHost`, with two explicit buttons for the answer (never a selection: a radio fires on arrow keys). The buttons are the
+ * footer's, not the body's (O3): "Add a passkey" is the footer primary through `step.act` (there is no Next) and "Not now" its one
+ * quiet action; the body draws only words.
  *
  * The page decides whether to show, never the shell: it reads this machine's passkeys once and
  *   - skips as `already-set` when this device already holds a passkey for the machine,
  *   - skips as `not-needed` when there is nothing it could do (no machine in scope, no browser support, no first-passkey
  *     window open, or a read that failed or never answered),
- *   - otherwise lifts the loading cover (`ready`) and offers two buttons: "Add a passkey", or "Not now".
+ *   - otherwise lifts the loading cover (`ready`) and offers two actions: "Add a passkey", or "Not now".
  * Pressing "Add a passkey" runs the existing `addPasskeyCeremony` (the window, who may register and the ceremony are
  * unchanged); the page holds the footer while the browser asks (`busy`) and records the answer (`done`) only when a
  * passkey was really added. "Not now" is the whole answer and moves on at once (`next`); the page itself records nothing, so
@@ -15,17 +17,9 @@
  * show the same sentence the inline offer shows.
  */
 
-import { Fingerprint } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import {
-  Button,
-  type CredentialsPort,
-  type DeadlineSchedule,
-  MACHINE_READ_DEADLINE_MS,
-  withDeadline,
-} from '@ferretry/app';
-import { ActionRow } from '@ferretry/app/ui';
+import { type CredentialsPort, type DeadlineSchedule, MACHINE_READ_DEADLINE_MS, withDeadline } from '@ferretry/app';
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { PasskeysView } from '../../../contract/index.ts';
 import { holdInlinePasskeyOffer } from '../../lib/inline-passkey-offer.ts';
@@ -152,6 +146,23 @@ export function PasskeyStep({
     step.next();
   };
 
+  // The answer is the footer's: the page hands it over, and takes it back once a passkey is added (Next then moves on).
+  const press = useRef({ addNow, notNow });
+  press.current = { addNow, notNow };
+  const offering = step !== undefined && offer !== null && !added;
+  useEffect(() => {
+    if (!offering) return undefined;
+    step.act?.({
+      label: 'Add a passkey',
+      busy: adding,
+      busyLabel: 'Waiting for your device…',
+      disabled: adding,
+      onClick: () => press.current.addNow(),
+      quiet: { label: 'Not now', disabled: adding, onClick: () => press.current.notNow() },
+    });
+    return () => step.act?.(null);
+  }, [offering, adding, step]);
+
   if (step === undefined || offer === null) return null;
   const left = registrationMinutesLeft(offer.view.registrationClosesAt, now());
   return (
@@ -160,24 +171,6 @@ export function PasskeyStep({
         <p className="m-0 text-ui leading-base text-fg">
           {`Confirm changes on this machine with your fingerprint, face or device PIN${left === null ? '' : ` — ${left}`}.`}
         </p>
-      )}
-      {added ? null : (
-        // The shared answer row: Not now at the left end and Add a passkey at the right on a desktop, stacked full width on a
-        // phone. They stay two explicit buttons around WebAuthn (never a choice a key can move, never a commit): the ceremony
-        // needs a press.
-        <ActionRow
-          secondary={
-            <Button type="button" data-passkey-later="" disabled={adding} onClick={notNow}>
-              Not now
-            </Button>
-          }
-          primary={
-            <Button type="button" variant="primary" data-passkey-add="" disabled={adding} onClick={addNow}>
-              <Fingerprint size={18} aria-hidden="true" />
-              Add a passkey
-            </Button>
-          }
-        />
       )}
       {added ? null : (
         <p className="m-0 text-ui leading-base text-muted">

@@ -56,6 +56,7 @@ export function stepHarness(options: StepHarnessOptions = {}): StepHarness {
       calls.push({ kind: 'commit' });
     },
     holdNext: held => void calls.push({ kind: 'holdNext', held }),
+    act: spec => void calls.push({ kind: 'act', spec }),
     next: () => void calls.push({ kind: 'next' }),
     back: () => void calls.push({ kind: 'back' }),
   };

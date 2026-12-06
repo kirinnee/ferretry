@@ -14,6 +14,12 @@
  *     geometry above plus no sideways overflow, text contrast >= 4.5:1 and the keyboard focus ring (hard for every style;
  *     a LOUD style's contrast is a warning, `StyleEntry.loud`); and every palette on one style.
  *
+ *  6. THE STEP BAR (onboarding O3, `bar-first` / `bar-middle` / `bar-last`): at 390 / 768 / 1440 / 1860, every style x its default
+ *     palette x light + dark, the first, a middle and the last page of a run: Back is a 44 x 44 icon at the start of the bar (none on
+ *     the first page) and never in the action row, one quiet Finish later at the end of the bar, ONE primary on the page, the words
+ *     "Step n of m · <label> — next: <label>", the segments over the column with Back and Finish later on its two edges, and the
+ *     bar before the content before the actions. Every look also runs the geometry, overflow, contrast and focus-ring checks above.
+ *
  * `FY_STEP_FRAME_REPORT=<file>` writes the pass/fail table (markdown); `FY_STEP_FRAME_SHOTS_DIR=<dir>` keeps one PNG per
  * style (390 dark, 1440 light) and per geometry case.
  */
@@ -313,6 +319,148 @@ const measureLook = async (
   if (walk.stops.length < 2) fails.push(`the keyboard reached ${walk.stops.length} controls`);
   return { style, palette, mode, width, scene, fails, warns };
 };
+
+/** The O3 bar scenes: what each page of the 7-page run must read and draw. */
+const BAR_SCENES = [
+  { scene: 'bar-first', words: 'Step 1 of 7 · Connect — next: AI tools', back: false, quiet: false },
+  { scene: 'bar-middle', words: 'Step 4 of 7 · Passkey — next: Look', back: true, quiet: true },
+  { scene: 'bar-last', words: 'Step 7 of 7 · Your setup', back: true, quiet: false },
+] as const;
+
+/** What the step bar must hold on one look: the O3 rules as measurements. Failing lines are returned. */
+const barFails = async (tab: Page, expected: (typeof BAR_SCENES)[number]): Promise<string[]> => {
+  const read = await tab.evaluate(() => {
+    const box = (el: Element | null) => {
+      const r = el?.getBoundingClientRect();
+      return r === undefined
+        ? null
+        : { left: r.left, right: r.right, top: r.top, bottom: r.bottom, w: r.width, h: r.height };
+    };
+    const bar = document.querySelector('[data-step-progress]');
+    const back = [...document.querySelectorAll('[data-step-back]')];
+    const later = [...document.querySelectorAll('[data-step-later]')];
+    const field = document.querySelector('.fy-spf__body');
+    const actions = document.querySelector('.fy-spf__actions');
+    const text = bar?.querySelector('.fy-sp-progress__text');
+    const segments = [...document.querySelectorAll('.fy-sp-progress__segment')].map(s => s.getBoundingClientRect());
+    const primaries = [...document.querySelectorAll('[data-variant="primary"]')].filter(
+      el => (el as HTMLElement).getBoundingClientRect().width > 0,
+    );
+    const before = (a: Element | null, b: Element | null): boolean =>
+      a !== null && b !== null && (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    return {
+      backCount: back.length,
+      backBox: box(back[0] ?? null),
+      backLabel: back[0]?.getAttribute('aria-label') ?? null,
+      backInBar: back.every(el => bar?.contains(el) === true),
+      backInActions: back.some(el => actions?.contains(el) === true),
+      laterCount: later.length,
+      laterBox: box(later[0] ?? null),
+      laterText: later[0]?.textContent?.trim() ?? null,
+      laterInBar: later.every(el => bar?.contains(el) === true),
+      laterInActions: later.some(el => actions?.contains(el) === true),
+      primaries: primaries.length,
+      primariesInActions: primaries.filter(el => actions?.contains(el) === true).length,
+      words: text?.textContent?.trim() ?? null,
+      textBox: box(text ?? null),
+      column: box(field),
+      segLeft: Math.min(...segments.map(s => s.left)),
+      segRight: Math.max(...segments.map(s => s.right)),
+      order:
+        before(bar, field) &&
+        before(field, actions) &&
+        before(later[0] ?? null, field) &&
+        (back[0] === undefined || before(back[0], later[0] ?? null)),
+    };
+  });
+  const fails: string[] = [];
+  if (read.backCount !== (expected.back ? 1 : 0)) fails.push(`Back count ${read.backCount}`);
+  if (expected.back) {
+    if (read.backBox === null || Math.abs(read.backBox.w - 44) > 0.5 || Math.abs(read.backBox.h - 44) > 0.5)
+      fails.push(`Back is ${read.backBox?.w}x${read.backBox?.h}, not 44x44`);
+    if (read.backLabel !== 'Back') fails.push(`Back is named "${read.backLabel}"`);
+    if (read.column !== null && read.backBox !== null && Math.abs(read.backBox.left - read.column.left) > 2)
+      fails.push("Back is not on the column's start edge");
+  }
+  if (!read.backInBar || read.backInActions) fails.push('Back is outside the bar or inside the action row');
+  if (read.laterCount !== 1) fails.push(`Finish later count ${read.laterCount}`);
+  if (read.laterText !== 'Finish later') fails.push(`Finish later reads "${read.laterText}"`);
+  if (!read.laterInBar || read.laterInActions) fails.push('Finish later is outside the bar or inside the action row');
+  if (read.column !== null && read.laterBox !== null && Math.abs(read.laterBox.right - read.column.right) > 2)
+    fails.push("Finish later is not on the column's end edge");
+  if (read.primaries !== 1 || read.primariesInActions !== 1)
+    fails.push(`primaries ${read.primaries} (${read.primariesInActions} in the row)`);
+  if (read.words !== expected.words) fails.push(`words "${read.words}"`);
+  if (read.column !== null) {
+    if (Math.abs(read.segLeft - read.column.left) > 2 || Math.abs(read.segRight - read.column.right) > 2)
+      fails.push('segments are not over the column');
+  }
+  if (!read.order) fails.push('keyboard order is not bar -> content -> actions');
+  if (read.textBox !== null && read.laterBox !== null && read.textBox.right > read.laterBox.left + 0.5)
+    fails.push('the words run under Finish later');
+  if (read.textBox !== null && read.backBox !== null && read.textBox.left < read.backBox.right - 0.5)
+    fails.push('the words run under Back');
+  const quiet = await tab.locator('[data-step-quiet]').count();
+  if (quiet !== (expected.quiet ? 1 : 0)) fails.push(`quiet count ${quiet}`);
+  return fails;
+};
+
+describe('O3: the step bar on the first, a middle and the last page, in every style', () => {
+  for (const width of [390, 768, 1_440, 1_860] as const)
+    for (const mode of ['light', 'dark'] as const)
+      for (const expected of BAR_SCENES)
+        it(`${width}-${mode}: ${expected.scene} in ${STYLES.length} styles`, async () => {
+          const { context, tab } = await session({ width, height: width < 600 ? 800 : 900, scheme: mode });
+          const failed: string[] = [];
+          try {
+            for (const entry of STYLES) {
+              const row = await measureLook(
+                tab,
+                entry.id,
+                entry.defaultPalette,
+                mode,
+                width,
+                expected.scene,
+                entry.loud === true,
+              );
+              const bar = await barFails(tab, expected);
+              const merged: Row = { ...row, fails: [...row.fails, ...bar] };
+              rows.push(merged);
+              if (merged.fails.length > 0) failed.push(`${entry.id}: ${merged.fails.join('; ')}`);
+              if (
+                shotsDir !== '' &&
+                ((width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light') || entry.id === 'studio')
+              )
+                await tab.screenshot({
+                  path: join(shotsDir, `bar-${expected.scene}-${entry.id}-${width}-${mode}.png`),
+                });
+            }
+          } finally {
+            await context.close();
+          }
+          expect(failed.join('\n'), 'looks that failed a hard check').toBe('');
+        });
+  for (const [width, mode] of [
+    [390, 'dark'],
+    [1_440, 'light'],
+  ] as const)
+    it(`${width}-${mode}: every palette on the Studio style, on the middle page`, async () => {
+      const { context, tab } = await session({ width, height: width < 600 ? 800 : 900, scheme: mode });
+      const failed: string[] = [];
+      try {
+        for (const palette of PALETTES) {
+          const row = await measureLook(tab, 'studio', palette.id, mode, width, 'bar-middle', false);
+          const bar = await barFails(tab, BAR_SCENES[1]);
+          const merged: Row = { ...row, fails: [...row.fails, ...bar] };
+          rows.push(merged);
+          if (merged.fails.length > 0) failed.push(`${palette.id}: ${merged.fails.join('; ')}`);
+        }
+      } finally {
+        await context.close();
+      }
+      expect(failed.join('\n'), 'palettes that failed a hard check').toBe('');
+    });
+});
 
 describe('O1 owner add (&F8214): every style x its default palette x light + dark', () => {
   for (const width of [390, 1_440] as const)
