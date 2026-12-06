@@ -243,13 +243,18 @@ export function applyPicked(
  */
 export const UNFINISHED_KEY = 'unfinished';
 
-/** The summary as the pages' own memory leaves it: a step answered `done` by a plugin that says it is unfinished is left for later. */
+/**
+ * The summary as the pages' own memory leaves it: a step answered `done` by a plugin that says it is unfinished is left for later.
+ * A step the setup never asks (`asked: false`) is exempt: nobody was shown it, so there is nothing the person left undone.
+ */
 export const withUnfinished = (
   summary: readonly SummaryStep[],
   memoryOf: (plugin: string) => Readonly<Record<string, unknown>>,
 ): readonly SummaryStep[] =>
   summary.map(step =>
-    step.state === 'done' && memoryOf(step.plugin)[UNFINISHED_KEY] === true ? { ...step, state: 'later' } : step,
+    step.asked !== false && step.state === 'done' && memoryOf(step.plugin)[UNFINISHED_KEY] === true
+      ? { ...step, state: 'later' }
+      : step,
   );
 
 /** The bar's label for every client page: they read as one stage, "This device". */

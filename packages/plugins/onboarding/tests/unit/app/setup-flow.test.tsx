@@ -296,6 +296,7 @@ const PAGES: Readonly<Record<string, (step: StepHost) => ReactNode>> = {
   'fake-pack.after': step => <ReadyPage step={step} />,
   'runtimes.start': step => <ReadyPage step={step} />,
   'lessons.choose': step => <UnfinishedPage step={step} />,
+  'lessons.lessons': step => <UnfinishedPage step={step} />,
   'fake-pack.legacy': () => <p>an old page that never calls ready</p>,
   'fake-pack.forgot': step => <ReadyPage step={step} />,
   'projects.folders': step => <ProjectSetupPage step={step} />,
@@ -2189,6 +2190,19 @@ describe('steps the setup never asks (asked: false)', () => {
     );
     expect(rowKeys()).not.toContain('projects.github');
     expect(run.store.get(CLIENT_LEDGER_KEY) ?? '').not.toContain('projects.github');
+  });
+
+  it('a page that is never drawn and remembers "unfinished" (Lessons headless) is set, not left: the heading reads "You\'re set."', async () => {
+    reset();
+    const base = machine();
+    const lessons = unasked('lessons', 'lessons', 'Lessons', 70);
+    const run = setup({ machines: [{ ...base, steps: [...base.steps, lessons] }] });
+    await reachEnd(run);
+    expect(view?.container.querySelector('[data-flow-end]')).not.toBeNull();
+    expect(view?.container.querySelector('.fy-spf__title')?.textContent).toBe("You're set.");
+    expect(
+      view?.container.querySelector('[data-defaults-row="lessons.lessons"]')?.getAttribute('data-defaults-state'),
+    ).toBe('set');
   });
 
   it('a reload after the defaults were recorded writes nothing again', async () => {

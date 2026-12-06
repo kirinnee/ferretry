@@ -152,14 +152,14 @@ describe('<VoiceStep>', () => {
     await view.unmount();
   });
 
-  it('Next on the preselected default saves it; a pick equal to what is saved saves nothing', async () => {
+  it('Next on the shown default saves nothing (dictation stays off until a person presses a card); a pick equal to what is saved saves nothing', async () => {
     const first = fakeHost();
     const patches: unknown[] = [];
     const fresh = await mount(
       <VoiceStep {...voiceProps({ step: first.host, update: patch => patches.push(patch) })} />,
     );
-    await first.save()?.();
-    expect(patches).toEqual([{ enabled: true, engine: 'parakeet-tdt-110m' }]);
+    expect(first.save()).toBeNull();
+    expect(patches).toEqual([]);
     await fresh.unmount();
     const second = fakeHost();
     const held = await mount(
@@ -200,6 +200,9 @@ describe('<VoiceStep>', () => {
           },
         })}
       />,
+    );
+    await interact(() =>
+      must(view.container.querySelector<HTMLInputElement>('[data-engine="browser"] input'), 'radio').click(),
     );
     await expect(save()?.()).rejects.toThrow('refused');
     await view.unmount();

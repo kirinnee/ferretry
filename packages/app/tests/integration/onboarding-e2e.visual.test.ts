@@ -1269,6 +1269,12 @@ describe('the first run, end to end', () => {
         expect(await recorded(tab, A, 'onboarding.permissions')).toBe('done');
         expect(await recorded(tab, A, 'warden.warden')).toBe('done');
         expect(await recorded(tab, A, 'shells.nix'), 'Shells recorded as found or skipped').toMatch(/found|skipped/u);
+        // The Voice default is OFF: the hidden settle must not turn dictation on for a person who never pressed a card.
+        const sttSettings = await tab.evaluate(() => window.localStorage.getItem('fy:voice:stt-settings'));
+        expect(
+          sttSettings !== null && (JSON.parse(sttSettings) as { enabled?: unknown }).enabled === true,
+          'dictation is not enabled on this device after the settle',
+        ).toBe(false);
         // What was set for you: Permissions is the FIRST row, every row has a Change link into its own Settings page.
         const defaultRows = await tab
           .locator('[data-defaults-row]')

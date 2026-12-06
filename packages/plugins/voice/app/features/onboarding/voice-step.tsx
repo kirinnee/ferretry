@@ -7,7 +7,8 @@
  * frame (the title, Back / Later / Next), so the page draws no title and no button of its own.
  *
  *   - What the device already holds is chosen on arrival; with nothing held, Parakeet 110M (this device's default, `engine-defaults.ts`)
- *     when this browser can run it.
+ *     is SHOWN chosen when this browser can run it, but only a person's own press registers a save: Next on that shown default
+ *     writes nothing, so dictation stays off until a card is pressed ("Off. Your first tap on the microphone offers it.").
  *   - A pick only REGISTERS the write (`step.commit`, contract rule 8): nothing is saved by a click or an arrow key. Next saves
  *     the pick on this device (Off switches dictation off and keeps the engine, exactly as the Dictation switch in Settings ›
  *     Voice does) and answers the step. A pick equal to what the device already holds saves nothing.
@@ -100,14 +101,14 @@ export function VoiceStep({
   useEffect(() => {
     const kept = writer.current.persisted?.() !== false;
     step?.commit(
-      pick === null || (pick === saved && kept)
+      pick === null || (pressed === null && saved === null) || (pick === saved && kept)
         ? null
         : async () => {
             writer.current.update(patchFor(pick));
             if (writer.current.persisted?.() === false) throw new Error(NOT_KEPT);
           },
     );
-  }, [pick, saved, step]);
+  }, [pick, pressed, saved, step]);
   const models = useMemo((): readonly OnDeviceModel[] => {
     if (all) return ON_DEVICE_MODELS;
     const wanted = shortListOf(deviceClass);
