@@ -115,7 +115,8 @@ const measure = async (tab: Page) =>
       return { x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom };
     };
     const groups = [...document.querySelectorAll<HTMLElement>('[data-choice-cards]')].map(group => ({
-      layout: group.dataset.layout ?? '',
+      // The cards' own group is a CSS grid (`.fy-cc__grid`); its computed display is the layout.
+      layout: getComputedStyle(group.querySelector('.fy-cc__grid') ?? group).display,
       cards: [...group.querySelectorAll('.fy-cc__card')].map(box),
     }));
     const slot = document.querySelector('.fy-sf-slot') as HTMLElement;
@@ -572,7 +573,7 @@ describe('the onboarding Appearance step (r11 G2)', () => {
           { heading: 'Size and motion', labels: ['Text size', 'Motion'] },
         ]);
         for (const group of seen.groups) {
-          expect(group.layout).toBe('row');
+          expect(group.layout).toBe('grid');
           for (const card of group.cards) {
             expect(card.right - card.x, 'a small card, not a bar').toBeLessThan(200);
             expect(card.bottom - card.y, 'a small card').toBeLessThan(140);
