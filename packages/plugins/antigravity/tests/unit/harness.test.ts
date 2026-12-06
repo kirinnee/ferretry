@@ -121,7 +121,7 @@ describe('Antigravity on one machine sign-in', () => {
     const f = await fixture({ binary: '/nonexistent/agy' });
     expect(await f.harness.discover()).toEqual({
       found: false,
-      reason: expect.stringContaining('Install the Antigravity CLI'),
+      reason: expect.stringContaining('install it yourself: antigravity.google/download'),
     });
     expect(await f.harness.runtime?.detect()).toMatchObject({ found: false });
     expect(await f.harness.start(f.spec, f.runner, emptyChildEnvironment())).toEqual({
@@ -153,9 +153,12 @@ describe('Antigravity on one machine sign-in', () => {
     expect(antigravityScreen.read({ visible: 'anything' })).toEqual({ working: true, atPrompt: false, composer: null });
     await f.host.stop();
   });
-  test('a missing binary says how to install and sign in, and a start is unavailable', async () => {
+  test('a missing binary says it needs a Google sign-in and how to install it, and a start is unavailable', async () => {
     const f = await fixture({ binary: '/nonexistent/agy' });
-    expect(await f.harness.discover()).toMatchObject({ found: false, reason: expect.stringContaining('sign in') });
+    expect(await f.harness.discover()).toMatchObject({
+      found: false,
+      reason: expect.stringContaining('Needs a Google sign-in'),
+    });
     expect(await f.harness.start(f.spec, f.runner, emptyChildEnvironment())).toEqual({
       ok: false,
       error: 'unavailable',
