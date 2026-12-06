@@ -122,8 +122,9 @@ describe('the setup flow', () => {
               })),
             );
             for (const size of widths) {
-              expect(size.w, `${scene}: a footer button is not full width`).toBeLessThan(
-                (viewport.phone ? 0.7 : 0.5) * viewport.width,
+              // Onboarding O1: a desktop button is as wide as its label; a phone's Next is the full column (width - 32).
+              expect(size.w, `${scene}: a footer button fits the column`).toBeLessThan(
+                viewport.phone ? viewport.width - 31 : 0.5 * viewport.width,
               );
               expect(size.h, `${scene}: a footer button is at least 44px tall`).toBeGreaterThanOrEqual(43.5);
             }

@@ -289,7 +289,7 @@ describe('the get-started pages: footer and body buttons', () => {
   ];
   for (const variant of VARIANTS) {
     for (const page of PAGES) {
-      it(`${variant.name} ${page.view}: footer is ${page.footer.join('+')} at 136 px (+-1), >= 44 tall, 12 px apart, one line; body buttons are >= 136`, async () => {
+      it(`${variant.name} ${page.view}: footer is ${page.footer.join('+')} as wide as their labels, >= 44 tall, 12 px apart, one line; body buttons are >= 44`, async () => {
         const { tab, close } = await open(variant, page.view, page.ready);
         try {
           const footer = await tab.locator('[data-onboarding-actions] .kt-btn:visible').evaluateAll(
@@ -313,11 +313,8 @@ describe('the get-started pages: footer and body buttons', () => {
             `${page.view}: the footer holds exactly ${page.footer.join(' + ')}`,
           ).toEqual([...page.footer]);
           for (const button of footer) {
-            // C59 audit: a desktop's buttons are 136 +-1 (the way back at the left end, the way on at the right); a phone's are
-            // equal tracks of the row (at least 136), so a lone Continue is the column's width.
-            expect(button.w, `${page.view}: footer ${button.label} is 136 or more`).toBeGreaterThanOrEqual(135);
-            if (!variant.phone)
-              expect(button.w, `${page.view}: footer ${button.label} is 136 +-1`).toBeLessThanOrEqual(137);
+            // Onboarding O1 (design s02): no fixed button width. A button is as wide as its label, never under a tap target.
+            expect(button.w, `${page.view}: footer ${button.label} is a tap target wide`).toBeGreaterThanOrEqual(44);
             expect(
               button.h,
               `${page.view}: footer ${button.label} is >= 44 tall and its label does not wrap`,
@@ -328,7 +325,6 @@ describe('the get-started pages: footer and body buttons', () => {
           if (first !== undefined && second !== undefined) {
             if (variant.phone) {
               expect(Math.abs(second.x - (first.x + first.w) - 12), `${page.view}: 12 px apart`).toBeLessThanOrEqual(1);
-              expect(Math.abs(second.w - first.w), `${page.view}: equal tracks`).toBeLessThanOrEqual(1);
             } else
               expect(
                 second.x - (first.x + first.w),
@@ -346,7 +342,7 @@ describe('the get-started pages: footer and body buttons', () => {
               COPY_EXEMPT,
             );
           for (const button of body)
-            expect(button.w, `${page.view}: body button "${button.label}" is >= 136`).toBeGreaterThanOrEqual(135.5);
+            expect(button.w, `${page.view}: body button "${button.label}" is >= 44`).toBeGreaterThanOrEqual(43.5);
           if (page.jumps) {
             const jumps = await tab.locator('[data-onboarding-jump]:visible').count();
             expect(jumps, `${page.view}: the rail has completed-step buttons to measure`).toBeGreaterThan(0);

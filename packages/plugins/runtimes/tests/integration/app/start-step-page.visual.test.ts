@@ -214,7 +214,11 @@ describe('r11 O14: the first-run Start from page', () => {
           // The frame's column gap is 32px; sub-pixel card widths leave it a hair under.
           expect(m.demo.x).toBeGreaterThanOrEqual(cardsRight + 31);
           expect(Math.abs(m.demo.y - (m.cards[0]?.y ?? 0))).toBeLessThanOrEqual(8);
-          for (const button of m.footer) expect(Math.abs(button.w - 136)).toBeLessThanOrEqual(1);
+          for (const button of m.footer)
+            expect(
+              button.w,
+              'a footer button is as wide as its label (onboarding O1: no fixed width)',
+            ).toBeGreaterThanOrEqual(44);
         }
         // The owner's words: short, nothing to press on the page itself.
         console.log(`O14 fresh ${viewport.name} ${mode}: ${String(m.pageText.length)} chars`);

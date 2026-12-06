@@ -318,7 +318,7 @@ describe('ChoiceCards motion in the real CSS', () => {
 
 describe('StepPageFrame in a real browser', () => {
   for (const variant of VARIANTS) {
-    it(`${variant.name}: footer buttons are fixed width, >= 44px tall, ${variant.phone ? 'sticky and in view' : 'right aligned'}`, async () => {
+    it(`${variant.name}: footer buttons are >= 44px tall, ${variant.phone ? 'sticky and in view' : 'right aligned'}`, async () => {
       const { tab, problems, close } = await open(variant, variant.phone ? '&scene=frame&tall=1' : '&scene=frame');
       try {
         const info = await tab.evaluate(() => {
@@ -374,9 +374,13 @@ describe('StepPageFrame in a real browser', () => {
         expect(info.paddingTop).toBeLessThanOrEqual(16);
         expect(info.paddingBottom).toBeGreaterThanOrEqual(12);
         expect(info.paddingBottom).toBeLessThanOrEqual(16);
-        // Fixed width (r11 O2 asserts the exact 136px): a small share of the page, never a stretched bar.
-        expect(info.next.width).toBeLessThan(info.viewportWidth * 0.5);
-        expect(info.back.width).toBeLessThan(info.viewportWidth * 0.5);
+        // Onboarding O1: as wide as the label on a desktop (a small share of the page, never a stretched bar); on a phone Next is the column
+        // wide and Back sits under it.
+        if (variant.phone) expect(info.next.width).toBeGreaterThanOrEqual(info.viewportWidth - 34);
+        else {
+          expect(info.next.width).toBeLessThan(info.viewportWidth * 0.5);
+          expect(info.back.width).toBeLessThan(info.viewportWidth * 0.5);
+        }
         expect(info.overflowX).toBe(false);
         // OptionBars inside the centred demo box keep a usable track, and the fill is its share of it (0.8, 0.5).
         expect(info.tracks).toHaveLength(2);

@@ -129,7 +129,11 @@ describe('the Warden first-run page: layout', () => {
           if (!viewport.phone) {
             expect(demo.x).toBeGreaterThan((cards[0]?.right ?? 0) + 32);
             expect(Math.abs(demo.y - (cards[0]?.y ?? 0))).toBeLessThanOrEqual(8);
-            for (const button of buttons) expect(Math.abs(button.w - 136)).toBeLessThanOrEqual(1);
+            for (const button of buttons)
+              expect(
+                button.w,
+                'a footer button is as wide as its label (onboarding O1: no fixed width)',
+              ).toBeGreaterThanOrEqual(44);
           }
           if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-rules.png`) });
         } finally {
