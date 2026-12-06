@@ -1,0 +1,644 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { DaemonCallError } from '@ferretry/app';
+import { ensureDom, mount, type Mounted, runAsync, WithSlotPanels } from '@ferretry/app/testing';
+import type { EventDef } from '@ferretry/kernel/contract';
+import { ChatScreen } from '../../../../app/chat/chat-screen.tsx';
+import { ConversationClientProvider } from '../../../../app/client.ts';
+import { FerretsChanged } from '@ferretry/core-ferrets/contract';
+import { QueueChanged } from '@ferretry/core-mailbox/contract';
+import { TurnPanel } from '../../../../app/toolbar/turn-panel.tsx';
+import { type FakeClient, fakeClient } from '../../../support/app/fake-client.ts';
+import { ferretSummary } from '../../../support/app/ferret-view.ts';
+
+ensureDom();
+
+/**
+ * THE CHAT SCREEN as the shell mounts it: `screens.chat` at `/ferrets/:ferret/chat`, inside the half's client. It reads
+ * the ferret (Ferrets' summary) and its transcript tail through the client, draws the chat once the ferret is read, and
+ * nudges its refresh on the half's own wake-ups. A ferret it cannot read still gets its page, with the reason said.
+ */
+
+const VIEW = 'GET /v1/ferrets/:ferretId';
+const LOG_PAGE = 'GET /v1/ferrets/:ferretId/log-page';
+const SENDS = 'GET /v1/ferrets/:ferretId/sends';
+const QUEUE = 'GET /v1/ferrets/:ferretId/queue';
+const QUESTION = 'GET /v1/ferrets/:ferretId/question';
+
+/** A client whose events the suite delivers by hand. */
+const withEvents = (client: FakeClient) => {
+  const listeners = new Map<string, Set<(payload: unknown) => void>>();
+  const subscribe = <Name extends string, Payload>(event: EventDef<Name, Payload>, listener: (p: Payload) => void) => {
+    const set = listeners.get(event.name) ?? new Set();
+    set.add(listener as (payload: unknown) => void);
+    listeners.set(event.name, set);
+    return () => void set.delete(listener as (payload: unknown) => void);
+  };
+  Object.assign(client, { subscribe });
+  return (name: string, payload: unknown) => {
+    for (const listener of listeners.get(name) ?? []) listener(payload);
+  };
+};
+
+const daemon = (log: () => string) =>
+  fakeClient(
+    {
+      // What Ferrets' route serves: its summary, built through Ferrets' own schema.
+      [VIEW]: call => ferretSummary(call.params['ferretId'] ?? ''),
+      [LOG_PAGE]: call => ({
+        v: 2,
+        ferret: call.params['ferretId'],
+        log: log(),
+        start: 0,
+        end: log().length,
+        file: 'f1',
+      }),
+      [SENDS]: () => ({ sends: [] }),
+      [QUEUE]: () => ({ messages: [] }),
+      [QUESTION]: () => ({ question: null }),
+    },
+    'alpha',
+  );
+
+/** Waits on the real clock (the refresh's nudge settles on a timer) until `ready`, at most two seconds. */
+const waitFor = async (ready: () => boolean, what: string, seen: () => string = () => ''): Promise<void> => {
+  for (let waited = 0; !ready(); waited += 10) {
+    if (waited >= 2_000) throw new Error(`waited 2s for ${what}; the screen said: ${seen()}`);
+    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 10)));
+  }
+};
+
+const views: Mounted[] = [];
+afterEach(async () => {
+  for (const view of views.splice(0)) await view.unmount();
+});
+
+const open = async (client: FakeClient, ferret: string | undefined) => {
+  const view = await mount(
+    <ConversationClientProvider client={client}>
+      <ChatScreen params={ferret === undefined ? {} : { ferret }} />
+    </ConversationClientProvider>,
+  );
+  views.push(view);
+  return view;
+};
+
+describe('the chat screen', () => {
+  test('says the link names no ferret when it has none, and reads nothing', async () => {
+    const client = daemon(() => '');
+    const view = await open(client, undefined);
+    expect(view.container.textContent).toContain('names no ferret');
+    expect(client.calls).toEqual([]);
+  });
+
+  test('reads the ferret’s view and transcript tail through the half’s client, then draws the chat', async () => {
+    const client = daemon(() => '[10:11:12] assistant/message: The daemon answered.');
+    const view = await open(client, 'shared');
+    await waitFor(
+      () => view.container.textContent?.includes('The daemon answered.') === true,
+      'the transcript to draw',
+      () => view.container.textContent ?? '',
+    );
+
+    expect(client.callsTo(VIEW)[0]?.params).toEqual({ ferretId: 'shared' });
+    expect(client.callsTo(LOG_PAGE)[0]?.params).toEqual({ ferretId: 'shared' });
+    expect(view.container.querySelector('[data-session-state]')?.getAttribute('data-session-state')).toBe('connected');
+  });
+
+  test('a QueueChanged wake-up for this ferret reads again at once; without waiting for the poll', async () => {
+    let text = '[10:11:12] assistant/message: first';
+    const client = daemon(() => text);
+    const emit = withEvents(client);
+    const view = await open(client, 'shared');
+    await waitFor(() => view.container.textContent?.includes('first') === true, 'the first read');
+    const before = client.callsTo(LOG_PAGE).length;
+
+    emit(QueueChanged.name, { ferret: 'other', message: 'm1', change: 'moved' });
+    text = '[10:11:13] assistant/message: second';
+    emit(QueueChanged.name, { ferret: 'shared', message: 'm1', change: 'moved' });
+    await waitFor(() => view.container.textContent?.includes('second') === true, 'the nudged read');
+
+    expect(client.callsTo(LOG_PAGE).length).toBeGreaterThan(before);
+  });
+});
+
+describe('a ferret the chat cannot read still gets its page (degrade, never blank)', () => {
+  test('the route answers a shape this build cannot read: the transcript and composer draw, and the issue names it', async () => {
+    const client = daemon(() => '[10:11:12] assistant/message: Still here.');
+    // A shape no build of the chat reads (the sweep's case was today's whole view, refused by the summary's schema).
+    client.on(VIEW, () => ({ unreadable: true }));
+    const view = await open(client, 'shared');
+    await waitFor(
+      () => view.container.textContent?.includes('Still here.') === true,
+      'the transcript to draw although the ferret could not be read',
+      () => view.container.textContent ?? '',
+    );
+
+    expect(view.container.querySelector('[data-session-input]')).not.toBeNull();
+    // Nothing was read about the ferret, so nothing may be sent to it.
+    expect(view.container.querySelector('[data-composer-unread]')?.textContent).toContain('could not be read');
+    expect(view.container.querySelector('[data-session-opening]')).toBeNull();
+    expect(view.container.querySelector('[data-session-error]')?.textContent).toContain('Conversation issue: Session:');
+    expect(view.container.querySelector('[data-session-state]')?.getAttribute('data-session-state')).toBe('failed');
+  });
+
+  test('a ferret Ferrets reads as stopped (its summary, not a view) opens connected, with no issue', async () => {
+    const client = daemon(() => '[10:11:12] assistant/message: Done.');
+    client.on(VIEW, call => ferretSummary(call.params['ferretId'] ?? '', { state: 'stopped' }));
+    const view = await open(client, 'shared');
+    await waitFor(() => view.container.textContent?.includes('Done.') === true, 'the transcript');
+
+    expect(view.container.querySelector('[data-session-state]')?.getAttribute('data-session-state')).toBe('connected');
+    expect(view.container.querySelector('[data-session-error]')?.textContent).toBe('');
+  });
+});
+
+describe('a question read that failed once', () => {
+  const ASKED = {
+    question: {
+      format: 1,
+      toolUseId: 'ask-recovered',
+      text: 'Recovered question',
+      options: [{ label: 'Yes' }],
+      multiple: false,
+      askedAt: '2026-11-13T18:48:06.695Z',
+    },
+  };
+
+  test('is read again when the ferret next refreshes, though its status is still running', async () => {
+    let state: 'working' | 'idle' = 'working';
+    let reads = 0;
+    const client = daemon(() => '');
+    client.on(VIEW, call => ferretSummary(call.params['ferretId'] ?? '', { state }));
+    client.on(QUESTION, () => {
+      if (reads++ === 0) throw new Error('temporary read failure');
+      return ASKED;
+    });
+    const emit = withEvents(client);
+    const view = await open(client, 'shared');
+    await waitFor(() => client.callsTo(QUESTION).length === 1, 'the first question read');
+    const before = client.callsTo(VIEW).length;
+
+    state = 'idle';
+    emit(FerretsChanged.name, { ferret: 'shared', change: 'state' });
+    await waitFor(
+      () => view.container.textContent?.includes('Recovered question') === true,
+      'the question read to be retried',
+      () => view.container.textContent ?? '',
+    );
+
+    expect(client.callsTo(VIEW).length).toBeGreaterThan(before);
+    expect(client.callsTo(QUESTION).length).toBeGreaterThan(1);
+  });
+
+  test('is NOT read again on every refresh once it has succeeded', async () => {
+    const client = daemon(() => '');
+    const emit = withEvents(client);
+    const view = await open(client, 'shared');
+    await waitFor(() => client.callsTo(QUESTION).length === 1, 'the first question read');
+    const before = client.callsTo(VIEW).length;
+
+    emit(FerretsChanged.name, { ferret: 'shared', change: 'state' });
+    await waitFor(
+      () => client.callsTo(VIEW).length > before,
+      'the refresh',
+      () => view.container.textContent ?? '',
+    );
+    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 50)));
+
+    expect(client.callsTo(QUESTION)).toHaveLength(1);
+  });
+});
+
+describe('the slot above the composer, as the screen feeds it', () => {
+  test('hands a panel the rows, a live turn and the daemon’s send ids from the screen’s own reads, never a send’s words', async () => {
+    const SECRET = 'sk-live-typed-secret';
+    const seen: Record<string, unknown>[] = [];
+    const client = daemon(() => '[10:11:12] assistant/message: The daemon answered.');
+    client.on(SENDS, () => ({
+      sends: [
+        {
+          v: 1,
+          sendId: 'send-1',
+          acceptedAt: '2026-11-04T11:00:00.000Z',
+          acceptedTurn: 1,
+          path: 'direct',
+          message: SECRET,
+          attachmentIds: [],
+          fate: 'queued',
+        },
+      ],
+    }));
+    const view = await mount(
+      <ConversationClientProvider client={client}>
+        <WithSlotPanels
+          slots={{
+            'conversation.above-composer': [
+              {
+                plugin: 'probe',
+                id: 'above',
+                view: props => {
+                  seen.push(props);
+                  return null;
+                },
+              },
+            ],
+          }}
+        >
+          <ChatScreen params={{ ferret: 'shared' }} />
+        </WithSlotPanels>
+      </ConversationClientProvider>,
+    );
+    views.push(view);
+    await waitFor(
+      () => seen.some(props => (props['sends'] as unknown[] | undefined)?.length === 1),
+      'the send ledger to reach the slot',
+      () => JSON.stringify(seen),
+    );
+
+    const last = seen.at(-1) as Record<string, unknown>;
+    expect(last['sends']).toEqual([{ sendId: 'send-1', acceptedAt: '2026-11-04T11:00:00.000Z' }]);
+    expect((last['rows'] as { text: string }[]).map(row => row.text)).toContain('The daemon answered.');
+    expect((last['turn'] as { live: boolean }).live).toBe(true);
+    expect(JSON.stringify(seen)).not.toContain(SECRET);
+  });
+});
+
+describe('the toolbar turn word, as the screen feeds it', () => {
+  const PROMPT = 'GET /v1/ferrets/:ferretId/prompt';
+
+  /** The chat screen with Conversation's turn panel placed in `ferret.toolbar`, as the shell lays it out. */
+  const openWithTurnPanel = async (client: FakeClient, placed = true) => {
+    const view = await mount(
+      <ConversationClientProvider client={client}>
+        <WithSlotPanels
+          slots={{
+            'ferret.toolbar': placed
+              ? [
+                  {
+                    plugin: 'probe',
+                    id: 'turn',
+                    view: props => <TurnPanel subject={props['subject'] as string | undefined} />,
+                  },
+                ]
+              : [],
+          }}
+        >
+          <ChatScreen params={{ ferret: 'shared' }} />
+        </WithSlotPanels>
+      </ConversationClientProvider>,
+    );
+    views.push(view);
+    return view;
+  };
+  const word = (view: Mounted): string | null =>
+    view.container.querySelector<HTMLElement>('[data-ferret-turn]')?.textContent ?? null;
+
+  /** Moves the turn needs-input <-> your-turn while the lifecycle stays idle; says the words, and how many reads it took. */
+  const idleTurnChanges = async (placed: boolean): Promise<number> => {
+    let turnState = 'your-turn';
+    const client = daemon(() => '');
+    // Idle throughout: the registry writes no change for a turn that moves inside `idle`.
+    client.on(VIEW, call => ferretSummary(call.params['ferretId'] ?? '', { state: 'idle' }));
+    client.on(PROMPT, () => ({ turnState }));
+    const emit = withEvents(client);
+    const view = await openWithTurnPanel(client, placed);
+    await waitFor(() => client.callsTo(PROMPT).length >= 1, 'the first read');
+    const said = async (expected: string | null, why: string) => {
+      if (placed)
+        await waitFor(
+          () => word(view) === expected,
+          why,
+          () => view.container.textContent ?? '',
+        );
+    };
+    await said(null, 'no turn word: the status mark says Your turn');
+
+    turnState = 'needs-input';
+    emit(FerretsChanged.name, { ferret: 'shared', change: 'state' });
+    await waitFor(() => client.callsTo(PROMPT).length >= 2, 'the second read');
+    await said('Needs you', 'Needs you');
+
+    turnState = 'your-turn';
+    emit(FerretsChanged.name, { ferret: 'shared', change: 'state' });
+    await waitFor(() => client.callsTo(PROMPT).length >= 3, 'the third read');
+    await said(null, 'no turn word again');
+    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 30)));
+    return client.callsTo(PROMPT).length;
+  };
+
+  test('follows needs-input <-> your-turn while the lifecycle stays idle, with no read of its own', async () => {
+    // The same reads happen with the panel in the toolbar as without it: the panel is no second poll.
+    const without = await idleTurnChanges(false);
+    const withPanel = await idleTurnChanges(true);
+    expect(withPanel).toBe(without);
+  });
+
+  test('a stopped ferret never shows Working because an older read landed late', async () => {
+    let state: 'working' | 'stopped' = 'working';
+    let hold = false;
+    const held: ((answer: unknown) => void)[] = [];
+    const client = daemon(() => '');
+    client.on(VIEW, call => ferretSummary(call.params['ferretId'] ?? '', { state }));
+    client.on(PROMPT, () =>
+      hold
+        ? new Promise(resolve => {
+            held.push(resolve);
+          })
+        : state === 'working'
+          ? { turnState: 'working' }
+          : {},
+    );
+    const emit = withEvents(client);
+    const view = await openWithTurnPanel(client);
+    await waitFor(
+      () => word(view) === 'Working',
+      'Working',
+      () => view.container.textContent ?? '',
+    );
+
+    // A read begun while it works is held; the ferret then stops and a newer read is asked for.
+    hold = true;
+    emit(FerretsChanged.name, { ferret: 'shared', change: 'state' });
+    await waitFor(() => held.length >= 1, 'the held read');
+    hold = false;
+    state = 'stopped';
+    emit(FerretsChanged.name, { ferret: 'shared', change: 'state' });
+    const reads = client.callsTo(VIEW).length;
+    await runAsync(async () => {
+      for (const release of held) release({ turnState: 'working' });
+    });
+    await waitFor(
+      () => client.callsTo(VIEW).length > reads,
+      'the newer read',
+      () => view.container.textContent ?? '',
+    );
+    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 50)));
+    expect(word(view)).toBeNull();
+  });
+
+  test('says nothing for a stopped ferret, whatever the observer last said', async () => {
+    const client = daemon(() => '');
+    client.on(VIEW, call => ferretSummary(call.params['ferretId'] ?? '', { state: 'stopped' }));
+    client.on(PROMPT, () => ({ turnState: 'working' }));
+    const view = await openWithTurnPanel(client);
+    await waitFor(() => client.callsTo(PROMPT).length > 0, 'the read');
+    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 20)));
+    expect(word(view)).toBeNull();
+  });
+});
+
+describe('the live event stream, as the screen wires it', () => {
+  const PROMPT = 'GET /v1/ferrets/:ferretId/prompt';
+  const EVENTS = 'GET /v1/events';
+
+  interface OpenedStream {
+    readonly key: string;
+    readonly params: Readonly<Record<string, string>>;
+    readonly query: Readonly<Record<string, string>> | undefined;
+    readonly listeners: { onFrame: (frame: string) => void; onClose: (reason: string, code?: number) => void };
+    closed: boolean;
+  }
+
+  /** Gives the client a socket the suite drives by hand: the journal streams opened, and the frames and closes it delivers (the composer's own draft stream is opened too, and is not listed). */
+  const withSocket = (client: FakeClient): OpenedStream[] => {
+    const opened: OpenedStream[] = [];
+    Object.assign(client, {
+      socket: (
+        key: string,
+        params: Readonly<Record<string, string>>,
+        listeners: OpenedStream['listeners'],
+        query?: Readonly<Record<string, string>>,
+      ) => {
+        const stream: OpenedStream = { key, params, query, listeners, closed: false };
+        if (key === EVENTS) opened.push(stream);
+        return {
+          send: () => undefined,
+          close: () => {
+            stream.closed = true;
+          },
+        };
+      },
+    });
+    return opened;
+  };
+
+  const liveFrame = (live: Record<string, unknown>, ferret = 'shared') =>
+    JSON.stringify({ kind: 'live', live: { sessionId: ferret, at: '2026-11-16T10:00:00.000Z', ...live } });
+  const RUNNING = {
+    compaction: { phase: 'running', startedAt: '2026-11-16T09:59:50.000Z', expectedMs: 60_000, basis: 'typical' },
+  };
+
+  const openWithToolbar = async (client: FakeClient) => {
+    const view = await mount(
+      <ConversationClientProvider client={client}>
+        <WithSlotPanels
+          slots={{
+            'ferret.toolbar': [
+              {
+                plugin: 'probe',
+                id: 'turn',
+                view: props => <TurnPanel subject={props['subject'] as string | undefined} />,
+              },
+            ],
+          }}
+        >
+          <ChatScreen params={{ ferret: 'shared' }} />
+        </WithSlotPanels>
+      </ConversationClientProvider>,
+    );
+    views.push(view);
+    return view;
+  };
+
+  test('opens the journal socket for the ferret on screen, asking for the live readout and the transcript signal', async () => {
+    const client = daemon(() => '');
+    const opened = withSocket(client);
+    const view = await open(client, 'shared');
+    await waitFor(() => opened.length > 0, 'the stream to open');
+
+    expect(opened).toHaveLength(1);
+    expect(opened[0]?.key).toBe(EVENTS);
+    expect(opened[0]?.query).toEqual({
+      sessionId: 'shared',
+      from: 'now',
+      live: '1',
+      transcript: '1',
+    });
+
+    await view.unmount();
+    views.splice(views.indexOf(view), 1);
+    expect(opened[0]?.closed).toBe(true);
+  });
+
+  test('a chat open asks for only new frames: from now, never the journal from the start and no cursor to scan to', async () => {
+    const client = daemon(() => '');
+    const opened = withSocket(client);
+    await open(client, 'shared');
+    await waitFor(() => opened.length > 0, 'the stream to open');
+
+    const query = opened[0]?.query ?? {};
+    // `from=now` starts at the end of the journal without reading it; any `after` makes the daemon scan to find the place.
+    expect(query['from']).toBe('now');
+    expect(query).not.toHaveProperty('after');
+    // `tail` is the fleet stream's: with a session id the daemon refuses it.
+    expect(query).not.toHaveProperty('tail');
+  });
+
+  test('journal events and idle proofs on the stream change nothing, and a reconnect asks from now again', async () => {
+    const realSetTimeout = globalThis.setTimeout;
+    const pauses: (() => void)[] = [];
+    globalThis.setTimeout = ((callback: () => void, ms?: number, ...rest: unknown[]) =>
+      ms === 5_000 ? (pauses.push(callback), 0) : realSetTimeout(callback, ms, ...rest)) as typeof setTimeout;
+    try {
+      const client = daemon(() => '[10:11:12] assistant/message: Quiet.');
+      const opened = withSocket(client);
+      const view = await open(client, 'shared');
+      await waitFor(() => opened.length === 1 && view.container.textContent?.includes('Quiet.') === true, 'the page');
+      const reads = client.callsTo(LOG_PAGE).length;
+
+      await runAsync(async () => {
+        opened[0]?.listeners.onFrame(
+          JSON.stringify({
+            kind: 'event',
+            event: {
+              sequence: 3,
+              time: '2026-11-16T10:00:00.000Z',
+              sessionId: 'shared',
+              type: 'turn',
+              source: 'x',
+              data: {},
+            },
+          }),
+        );
+        opened[0]?.listeners.onFrame(
+          JSON.stringify({ kind: 'idle', idleSeconds: 30, scope: { kind: 'session', sessionId: 'shared', after: 3 } }),
+        );
+      });
+      await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 60)));
+      expect(client.callsTo(LOG_PAGE).length).toBe(reads);
+      expect(view.container.querySelector('[data-compaction]')).toBeNull();
+
+      await runAsync(async () => opened[0]?.listeners.onClose('gone', 1006));
+      await runAsync(async () => pauses.shift()?.());
+      expect(opened).toHaveLength(2);
+      expect(opened[1]?.query).toEqual(opened[0]?.query);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+  });
+
+  test('a live frame reaches the page: the compaction chip shows, the toolbar says Compacting, and both clear with the sample', async () => {
+    const client = daemon(() => '');
+    client.on(VIEW, call => ferretSummary(call.params['ferretId'] ?? '', { state: 'working' }));
+    client.on(PROMPT, () => ({ turnState: 'working' }));
+    const opened = withSocket(client);
+    const view = await openWithToolbar(client);
+    await waitFor(() => opened.length > 0 && view.container.querySelector('[data-ferret-turn]') !== null, 'the page');
+    expect(view.container.querySelector('[data-compaction]')).toBeNull();
+
+    await runAsync(async () => opened[0]?.listeners.onFrame(liveFrame(RUNNING)));
+    await waitFor(
+      () => view.container.querySelector('[data-compaction="running"]') !== null,
+      'the compaction chip',
+      () => view.container.textContent ?? '',
+    );
+    expect(view.container.querySelector('[data-ferret-turn]')?.textContent).toBe('Compacting');
+
+    // A sample for another ferret is never this page's; one without the compaction takes it away.
+    await runAsync(async () => opened[0]?.listeners.onFrame(liveFrame(RUNNING, 'other')));
+    expect(view.container.querySelector('[data-ferret-turn]')?.textContent).toBe('Compacting');
+    await runAsync(async () => opened[0]?.listeners.onFrame(liveFrame({})));
+    await waitFor(
+      () => view.container.querySelector('[data-compaction="running"]') === null,
+      'the chip to clear',
+      () => view.container.textContent ?? '',
+    );
+    expect(view.container.querySelector('[data-ferret-turn]')?.textContent).toBe('Working');
+  });
+
+  test('a transcript frame for this ferret reads again at once; another ferret’s, and a frame it cannot read, do not', async () => {
+    let text = '[10:11:12] assistant/message: first';
+    const client = daemon(() => text);
+    const opened = withSocket(client);
+    const view = await open(client, 'shared');
+    await waitFor(() => view.container.textContent?.includes('first') === true, 'the first read');
+    const before = client.callsTo(LOG_PAGE).length;
+    const moved = (ferret: string) =>
+      JSON.stringify({ kind: 'transcript', transcript: { sessionId: ferret, at: '2026-11-16T10:00:00.000Z' } });
+
+    text = '[10:11:13] assistant/message: second';
+    await runAsync(async () => {
+      opened[0]?.listeners.onFrame(moved('other'));
+      opened[0]?.listeners.onFrame('not json');
+      opened[0]?.listeners.onFrame(JSON.stringify({ kind: 'transcript', transcript: { nope: true } }));
+    });
+    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 60)));
+    expect(client.callsTo(LOG_PAGE).length).toBe(before);
+
+    await runAsync(async () => opened[0]?.listeners.onFrame(moved('shared')));
+    await waitFor(() => view.container.textContent?.includes('second') === true, 'the nudged read');
+    expect(client.callsTo(LOG_PAGE).length).toBeGreaterThan(before);
+  });
+
+  test('a dropped stream is opened again after a pause; a refusal is not', async () => {
+    const realSetTimeout = globalThis.setTimeout;
+    const pauses: (() => void)[] = [];
+    // Only the stream's own five-second pause is held; every other timer runs as it would.
+    globalThis.setTimeout = ((callback: () => void, ms?: number, ...rest: unknown[]) =>
+      ms === 5_000 ? (pauses.push(callback), 0) : realSetTimeout(callback, ms, ...rest)) as typeof setTimeout;
+    try {
+      const client = daemon(() => '');
+      const opened = withSocket(client);
+      await open(client, 'shared');
+      await waitFor(() => opened.length === 1, 'the first stream');
+
+      await runAsync(async () => opened[0]?.listeners.onClose('gone', 1006));
+      expect(pauses).toHaveLength(1);
+      await runAsync(async () => pauses.shift()?.());
+      expect(opened).toHaveLength(2);
+
+      await runAsync(async () => opened[1]?.listeners.onClose('refused', 1008));
+      expect(pauses).toHaveLength(0);
+      expect(opened).toHaveLength(2);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+  });
+
+  test('a lost carrier keeps the last good view and says nothing; a refusal still says what failed', async () => {
+    let failing: Error | null = null;
+    const client = daemon(() => '[10:11:12] assistant/message: Still on screen.');
+    client.on(VIEW, call => {
+      if (failing !== null) throw failing;
+      return ferretSummary(call.params['ferretId'] ?? '', { state: 'idle' });
+    });
+    const emit = withEvents(client);
+    const view = await open(client, 'shared');
+    await waitFor(() => view.container.textContent?.includes('Still on screen.') === true, 'the first read');
+    const issue = () => view.container.querySelector('[data-session-error]')?.textContent;
+    const state = () => view.container.querySelector('[data-session-state]')?.getAttribute('data-session-state');
+
+    // The carrier dies: the call never got an answer.
+    failing = new DaemonCallError(0, 'carrier_lost', 'the carrier closed', undefined, true);
+    const reads = client.callsTo(VIEW).length;
+    emit(FerretsChanged.name, { ferret: 'shared', change: 'state' });
+    await waitFor(() => client.callsTo(VIEW).length > reads, 'the read that fails');
+    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 60)));
+    expect(issue()).toBe('');
+    expect(state()).toBe('connected');
+    expect(view.container.textContent).toContain('Still on screen.');
+
+    // The daemon answers and refuses: that is news, and the view still stays.
+    failing = new DaemonCallError(500, 'broken', 'the daemon broke');
+    const again = client.callsTo(VIEW).length;
+    emit(FerretsChanged.name, { ferret: 'shared', change: 'state' });
+    await waitFor(() => client.callsTo(VIEW).length > again, 'the refused read');
+    await waitFor(
+      () => (issue() ?? '') !== '',
+      'the issue line',
+      () => view.container.textContent ?? '',
+    );
+    expect(issue()).toContain('the daemon broke');
+    expect(view.container.textContent).toContain('Still on screen.');
+  });
+});

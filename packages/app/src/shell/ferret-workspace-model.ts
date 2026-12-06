@@ -1,0 +1,217 @@
+/**
+ * THE PHONE FERRET PAGE'S VOCABULARY (pure): which tabs it offers, in what order, under what names, and what "+" opens.
+ *
+ * On a desktop the ferret page draws the chat beside the `ferret.side` column, every panel at once. A phone has no room
+ * beside a chat, so v4's PhoneWorkspace showed ONE thing at a time behind a row of chips: Chat, Console, Processes, then
+ * the workspace tabs (terminals, browser pages, files), and a "+" that opened New terminal / New browser / Open file.
+ * 5.0 keeps that reach with the SAME providers: every panel the layout places in `ferret.side` is one chip (a panel is a
+ * plugin's, so its name and its place in the row are said here, once), and "+" is a request to the panel that owns
+ * the act (`PanelIntent`), never a second terminal list or a second browser.
+ */
+
+import type { PanelRef } from '../layout/engine.ts';
+
+/** The chat's own chip: always first, always there. */
+export const CHAT_TAB = 'chat';
+
+export interface PhoneTab {
+  /** `chat`, or a panel's `<plugin>.<id>`. */
+  readonly key: string;
+  readonly label: string;
+}
+
+/** A panel's key: the plugin that provides it and its id, as `PanelSlot` marks it (`data-panel`). */
+export const panelKey = (panel: Pick<PanelRef, 'plugin' | 'id'>): string => `${panel.plugin}.${panel.id}`;
+
+/** What v4's chips were called, in v4's order: Chat, Console, Processes, then terminals, browser pages, files. */
+const KNOWN: Readonly<Record<string, { readonly label: string; readonly rank: number }>> = {
+  console: { label: 'Console', rank: 1 },
+  processes: { label: 'Processes', rank: 2 },
+  terminals: { label: 'Terminals', rank: 3 },
+  browser: { label: 'Browser', rank: 4 },
+  files: { label: 'Files', rank: 5 },
+  'ferret-agenda': { label: 'Agenda', rank: 6 },
+  queue: { label: 'Queue', rank: 6 },
+  'cards-of-ferret': { label: 'Tasks', rank: 6 },
+  'ferret-warden': { label: 'Warden', rank: 6 },
+  'mcp-servers': { label: 'MCP', rank: 6 },
+  helpers: { label: 'Helpers', rank: 6 },
+  skills: { label: 'Skills', rank: 6 },
+  usage: { label: 'Usage', rank: 6 },
+  insights: { label: 'Insights', rank: 6 },
+};
+
+/** A panel nobody named here: its id, in words ("my-panel" → "My panel"). */
+const titleOf = (id: string): string => {
+  const words = id.replaceAll('-', ' ').trim();
+  return words === '' ? id : words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+/**
+ * A FERRET WITH NO PANE (its agent is an ACP process, not a tmux pane): there is no terminal to show or list processes under.
+ * The Console tab becomes the Agent process card (the Terminals plugin draws it in the same panel), and Processes is not offered.
+ * Whether a ferret has a pane is the page's to say (`paneless`); a layout that lists neither panel is unchanged.
+ */
+const PANE_ONLY_PANELS: readonly string[] = ['processes'];
+const PANELESS_LABELS: Readonly<Record<string, string>> = { console: 'Agent process' };
+
+/** The side panels a ferret can use: all of them, or without the ones that need a pane when it has none. */
+export const panelsOf = (panels: readonly PanelRef[], paneless: boolean): readonly PanelRef[] =>
+  paneless ? panels.filter(panel => !PANE_ONLY_PANELS.includes(panel.id)) : panels;
+
+/** The chip row: Chat first, then the panels the layout placed, v4's own first and the rest in the layout's order. */
+export function phoneTabs(placed: readonly PanelRef[], paneless = false): readonly PhoneTab[] {
+  const panels = panelsOf(placed, paneless);
+  const ranked = panels.map((panel, index) => ({
+    index,
+    rank: KNOWN[panel.id]?.rank ?? 6,
+    tab: {
+      key: panelKey(panel),
+      label: (paneless ? PANELESS_LABELS[panel.id] : undefined) ?? KNOWN[panel.id]?.label ?? titleOf(panel.id),
+    },
+  }));
+  ranked.sort((a, b) => a.rank - b.rank || a.index - b.index);
+  return [{ key: CHAT_TAB, label: 'Chat' }, ...ranked.map(entry => entry.tab)];
+}
+
+/** What "+" can open: a panel's own act. `action` is what the panel is asked (absent: showing the panel is the act). */
+export interface NewTabChoice {
+  readonly id: 'new-terminal' | 'new-browser' | 'open-file';
+  readonly label: string;
+  /** The panel that owns the act. */
+  readonly panel: string;
+  readonly action?: PanelAction;
+}
+
+/** The acts a host may ask a panel for. A panel answers the ones it owns and ignores the rest. */
+type PanelAction = 'new-terminal' | 'new-page';
+
+const CHOICES: readonly {
+  readonly id: NewTabChoice['id'];
+  readonly label: string;
+  readonly panelId: string;
+  readonly action?: PanelAction;
+}[] = [
+  { id: 'new-terminal', label: 'New terminal', panelId: 'terminals', action: 'new-terminal' },
+  { id: 'new-browser', label: 'New browser', panelId: 'browser', action: 'new-page' },
+  { id: 'open-file', label: 'Open file', panelId: 'files' },
+];
+
+/** v4's "+" menu, minus whatever the layout did not place: New terminal, New browser, Open file. */
+export function newTabChoices(panels: readonly PanelRef[]): readonly NewTabChoice[] {
+  const choices: NewTabChoice[] = [];
+  for (const choice of CHOICES) {
+    const panel = panels.find(candidate => candidate.id === choice.panelId);
+    if (panel === undefined) continue;
+    choices.push({
+      id: choice.id,
+      label: choice.label,
+      panel: panelKey(panel),
+      ...(choice.action === undefined ? {} : { action: choice.action }),
+    });
+  }
+  return choices;
+}
+
+/** The tab a chip key names, or Chat when it names nothing now (a panel the layout no longer places). */
+export const tabOrChat = (tabs: readonly PhoneTab[], key: string): string =>
+  tabs.some(tab => tab.key === key) ? key : CHAT_TAB;
+
+/**
+ * WHICH TABS A ROW OF A GIVEN WIDTH CAN SHOW WHOLE. A phone's row is one line and never shows half a label: the tabs that fit
+ * stay (in order), the rest go behind a "More" button, and the tab on show is always among those drawn, taking the place of the
+ * last one that fits (so choosing a tab from "More" puts it in the row). `widths` are the tabs' own widths, `gap` the space between
+ * two, `room` the width the row has once the button (`more`, with its own gap) is reserved. A row not measured yet (`room` of 0
+ * or less) shows every tab, and the first tab is never hidden.
+ */
+export function fitTabs(
+  tabs: readonly PhoneTab[],
+  widths: ReadonlyMap<string, number>,
+  active: string,
+  { room, gap, more }: { readonly room: number; readonly gap: number; readonly more: number },
+): { readonly shown: readonly PhoneTab[]; readonly hidden: readonly PhoneTab[] } {
+  const widthOf = (tab: PhoneTab): number => widths.get(tab.key) ?? 0;
+  const span = (list: readonly PhoneTab[]): number =>
+    list.reduce((sum, tab) => sum + widthOf(tab), 0) + gap * Math.max(0, list.length - 1);
+  if (room <= 0 || span(tabs) <= room + more + gap) return { shown: tabs, hidden: [] };
+  const budget = room;
+  const chosen: PhoneTab[] = [];
+  for (const tab of tabs) {
+    if (chosen.length > 0 && span([...chosen, tab]) > budget) break;
+    chosen.push(tab);
+  }
+  const current = tabs.find(tab => tab.key === active);
+  if (current !== undefined && !chosen.includes(current)) {
+    while (chosen.length > 1 && span([...chosen, current]) > budget) chosen.pop();
+    chosen.push(current);
+  }
+  return { shown: chosen, hidden: tabs.filter(tab => !chosen.includes(tab)) };
+}
+
+/** WAI-ARIA tab keys over the chips. No wrap: the row has two real ends. */
+export function nextTab(tabs: readonly PhoneTab[], current: string, key: string): string | null {
+  const index = tabs.findIndex(tab => tab.key === current);
+  if (index === -1) return null;
+  const at = (target: number): string | null => tabs[target]?.key ?? null;
+  switch (key) {
+    case 'ArrowRight':
+      return at(index + 1);
+    case 'ArrowLeft':
+      return at(index - 1);
+    case 'Home':
+      return at(0);
+    case 'End':
+      return at(tabs.length - 1);
+    default:
+      return null;
+  }
+}
+
+/** Whether the layout placed the panel with this id (`insights`) in the side column. */
+export const panelPlaced = (panels: readonly PanelRef[], panelId: string): boolean =>
+  panels.some(candidate => candidate.id === panelId);
+
+/**
+ * Beside the chat every panel of an OPEN side column is on screen, so asking for one only scrolls the column to it (a
+ * column taller than the window would otherwise leave a click with nothing to show); the workspace opens a closed column
+ * first (`ferret-workspace.tsx`). A panel nobody placed is ignored.
+ */
+export function revealPanel(panels: readonly PanelRef[], panelId: string): void {
+  const panel = panels.find(candidate => candidate.id === panelId);
+  if (panel === undefined) return;
+  document
+    .querySelector(`[data-slot="ferret.side"] [data-panel="${panelKey(panel)}"]`)
+    ?.scrollIntoView?.({ block: 'nearest' });
+}
+
+/**
+ * Whether an address asks the ferret page to show one of the ferret's files (`?file=<path>`, how Projects' file finder
+ * lands on a file). The Files panel reads and checks the path itself; the page only needs to bring that panel on screen.
+ */
+export const addressNamesFile = (search: string): boolean => (new URLSearchParams(search).get('file') ?? '') !== '';
+
+/**
+ * THE WIDE SIDE COLUMN'S TABS: the same chips the phone has, without Chat (the chat is the page beside the column). Console
+ * comes first, so it is the tab the column opens on and the first thing the owner finds.
+ */
+export const sideTabs = (panels: readonly PanelRef[], paneless = false): readonly PhoneTab[] =>
+  phoneTabs(panels, paneless).slice(1);
+
+/** The side tab a key names, or the first one when it names nothing now (nothing chosen yet, or a panel no longer placed). */
+export const sideTabOrFirst = (tabs: readonly PhoneTab[], key: string | undefined): string =>
+  tabs.find(tab => tab.key === key)?.key ?? tabs[0]?.key ?? '';
+
+/**
+ * WHAT THE AGENT PROCESS CARD SAYS about a ferret that has no pane. The chat reads the ferret, so it hands these over (as the
+ * `agentProcess` prop of the side panels); the panel that draws the card narrows them again. Instants are ISO-8601 strings.
+ */
+export interface AgentProcessFacts {
+  /** Ferrets' four states: the process is `starting`, `working` a turn, `idle` between turns, or `stopped`. */
+  readonly state: 'starting' | 'working' | 'idle' | 'stopped';
+  /** When the ferret was started. */
+  readonly startedAt?: string;
+  /** When its last turn began or ended, as the turn watch recorded it. */
+  readonly lastTurnAt?: string;
+  /** The runner's own sentence for a turn a daemon restart cut off, while it is still the ferret's last word. */
+  readonly interrupted?: string;
+}

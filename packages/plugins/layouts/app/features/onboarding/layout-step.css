@@ -1,0 +1,169 @@
+/* ============================================================================
+   The layout step (features/onboarding/layout-step.tsx): two stacked lists of ChoiceCards on the left and ONE mini-window
+   demo in the frame's demo column. A part of the demo moves ONCE, when its answer is picked (the part is re-mounted with
+   `data-moves`), and rests on its final picture otherwise. Theme tokens only.
+   ========================================================================== */
+
+.fy-lstep {
+  display: flex;
+  flex-direction: column;
+  gap: 24px; /* between questions; the cards inside a list keep their own gap */
+  min-width: 0;
+}
+.fy-lstep__row {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.fy-lstep__name {
+  color: var(--fg);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  margin: 0;
+}
+.fy-lstep__note {
+  color: var(--muted);
+  font-size: calc(var(--font-size-base) - 1.5px);
+  margin: 0;
+}
+
+/* The mini window fills the demo column: 120px tall on a phone (the frame allows 140), taller beside the cards. */
+.fy-lstep-demo {
+  --lstep-demo-h: 120px;
+  box-sizing: border-box;
+  inline-size: 100%;
+  margin: 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  display: flex;
+  height: var(--lstep-demo-h);
+  overflow: hidden;
+}
+.fy-lstep-demo__drawer {
+  background: var(--surface-2);
+  border-inline-end: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  justify-content: flex-end;
+  padding: 8px 6px;
+  width: 52px;
+}
+.fy-lstep-demo__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.fy-lstep-demo__page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  justify-content: flex-start;
+  padding: 8px;
+}
+.fy-lstep-demo[data-density='compact'] .fy-lstep-demo__page {
+  gap: 3px;
+}
+.fy-lstep-demo__row {
+  background: var(--muted);
+  background: color-mix(in srgb, var(--muted) 50%, var(--bg));
+  border-radius: 3px;
+  flex: 0 0 auto;
+  height: 7px;
+}
+.fy-lstep-demo[data-density='compact'] .fy-lstep-demo__row {
+  height: 6px;
+}
+/* The dock at the drawer's foot: small squares in a row for icons, wide bars in two columns for words. */
+.fy-lstep-demo__dock {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.fy-lstep-demo__dock span {
+  background: var(--muted);
+  background: color-mix(in srgb, var(--muted) 50%, var(--bg));
+  border-radius: 3px;
+  height: 7px;
+  width: 7px;
+}
+.fy-lstep-demo[data-labels='words'] .fy-lstep-demo__dock span {
+  flex: 1 0 40%;
+  width: auto;
+}
+.fy-lstep-demo__dock span[data-on] {
+  background: var(--accent);
+}
+
+@container (min-width: 1280px) {
+  .fy-lstep-demo {
+    --lstep-demo-h: 340px;
+  }
+  .fy-lstep-demo__drawer {
+    padding: 12px 10px;
+    width: 104px;
+  }
+  .fy-lstep-demo__page {
+    gap: 16px;
+    padding: 16px;
+  }
+  .fy-lstep-demo[data-density='compact'] .fy-lstep-demo__page {
+    gap: 4px;
+  }
+  .fy-lstep-demo__dock {
+    gap: 6px;
+  }
+  .fy-lstep-demo__dock span {
+    border-radius: 4px;
+    height: 14px;
+    width: 14px;
+  }
+  .fy-lstep-demo__row {
+    height: 12px;
+  }
+  .fy-lstep-demo[data-density='compact'] .fy-lstep-demo__row {
+    height: 9px;
+  }
+}
+
+@keyframes fy-lstep-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fy-lstep-demo__dock[data-moves] {
+    animation: fy-lstep-rise 280ms ease-out;
+  }
+  .fy-lstep-demo__page[data-moves] .fy-lstep-demo__row {
+    animation: fy-lstep-rise 240ms ease-out backwards;
+  }
+  .fy-lstep-demo__page[data-moves] .fy-lstep-demo__row:nth-child(2) {
+    animation-delay: 40ms;
+  }
+  .fy-lstep-demo__page[data-moves] .fy-lstep-demo__row:nth-child(3) {
+    animation-delay: 80ms;
+  }
+  .fy-lstep-demo__page[data-moves] .fy-lstep-demo__row:nth-child(4) {
+    animation-delay: 120ms;
+  }
+  .fy-lstep-demo__page[data-moves] .fy-lstep-demo__row:nth-child(5) {
+    animation-delay: 160ms;
+  }
+  .fy-lstep-demo__page[data-moves] .fy-lstep-demo__row:nth-child(6) {
+    animation-delay: 200ms;
+  }
+}
+:root[data-motion='reduced'] .fy-lstep-demo__dock,
+:root[data-motion='reduced'] .fy-lstep-demo__row {
+  animation: none;
+}

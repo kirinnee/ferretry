@@ -1,0 +1,22 @@
+[test]
+root = "packages"
+# The DOM leak guard comes first, so it captures the NATIVE fetch/Response/WebSocket before any file registers happy-dom:
+# a file that leaves its DOM registered now fails loudly (naming it) instead of handing its fake `fetch` to every later file.
+preload = ["./packages/app/tests/support/int-dom-leak-guard.ts", "./packages/app/tests/support/browser/chromium.ts"]
+pathIgnorePatterns = ["**/tests/unit/**", "**/tests/sit/**", "**/tests/realworld/**", "**/tests/perf/**"]
+# THE PER-TEST TIMEOUT IS NOT SET HERE, and it is not an omission.
+#
+# `timeout` under `[test]` is IGNORED by Bun 1.3.13: a tier that believes it has two minutes and has five
+# seconds is a tier whose slowest honest test fails as a timeout rather than as an assertion. So the real
+# budget travels on the command line, as `--timeout`, from the two places this tier is invoked:
+# `Taskfile.yaml` (the `int` include) and `scripts/ci/test.sh`. Do not restore the key here — a value that
+# is read by nothing is worse than no value, because the next reader believes it.
+coverageReporter = ["text", "lcov"]
+coverageDir = "coverage/int"
+coverageSkipTestFiles = true
+# Int ledger = the adapters tier only: every `adapters/` directory of a workspace package, at any depth
+# (scripts/ci/coverage-ledger.sh judges only those). tests/** never counts.
+coveragePathIgnorePatterns = [
+  "packages/**/tests/**",
+  "scripts/**",
+]

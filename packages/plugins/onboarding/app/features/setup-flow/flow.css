@@ -1,0 +1,156 @@
+/* The setup flow's own touches on the shared step frame (compose/step-page-frame.css owns the frame itself).
+   Theme tokens only. The page slides in 12px and fades over 180ms; Back reverses it; nothing moves under reduced motion. */
+
+.fy-sf-root {
+  display: flex;
+  flex-direction: column;
+  isolation: isolate;
+  min-height: var(--app-h, 100dvh);
+  position: relative;
+}
+/* The frame fills the screen and centres its block (compose/step-page-frame.css owns the stage, the 2 : 3 spacers and the actions). */
+.fy-sf-root > .fy-spf {
+  flex: 1 1 auto;
+}
+/* Next keeps its width while it works (the busy mark would otherwise move Back). */
+.fy-sf-root .fy-spf__button {
+  min-width: 6.5rem;
+}
+
+.fy-sf-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.fy-sf-page[data-motion] {
+  animation: fy-sf-in-forward 180ms ease-out both;
+}
+.fy-sf-page[data-motion][data-direction='back'] {
+  animation-name: fy-sf-in-back;
+}
+@keyframes fy-sf-in-forward {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+}
+@keyframes fy-sf-in-back {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+}
+
+/* The cover and the page never show together: the page is `hidden` while the cover is up. */
+.fy-sf-cover {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  justify-content: center;
+  min-height: 240px;
+}
+/* C59 O8-4: THE WAIT SITS IN THE MIDDLE of the space between the title and the footer (owner: "very top heavy"). While the
+   cover is up, every box from the frame's main column down to the cover grows to fill that space, and the cover centres its
+   loader in it; the page itself is hidden, so nothing else is in that space. */
+.fy-spf__main:has(.fy-sf-cover),
+.fy-spf__body:has(.fy-sf-cover),
+.fy-sf-page:has(> .fy-sf-cover) {
+  align-self: stretch;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+.fy-sf-page > .fy-sf-cover {
+  flex: 1 1 auto;
+}
+/* "Still checking." is a HINT (small, muted, one line under the loader) and "Skip this step" is a LINK on that line
+   (`.fy-inline-action`: underlined, no fill, a 44px target over the text): a quiet way out, not a second button. */
+.fy-sf-silent {
+  margin: 0;
+  text-align: center;
+}
+.fy-sf-hint {
+  color: var(--muted);
+  font-size: max(13px, calc(var(--font-size-base) * 0.875));
+}
+.fy-sf-note {
+  color: var(--muted);
+  font-size: var(--font-size-base);
+  margin: 0;
+}
+.fy-sf-chip {
+  align-self: flex-start;
+}
+/* The loader is a short block inside the centred cover, so the hint sits right under the spinner it belongs to. */
+.fy-sf-cover .fy-loading {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+.fy-sf-unsaved {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fy-sf-slot[hidden] {
+  display: none;
+}
+
+.fy-sf-fail {
+  align-items: flex-start;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-inline: auto;
+  max-width: calc(var(--col) + 32px);
+  padding: 24px 16px;
+}
+
+.fy-sf-unsaved--end {
+  align-items: flex-start;
+  flex-direction: column;
+}
+.fy-sf-unsaved__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fy-sf-unsaved__list li {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fy-sf-unsaved button {
+  min-height: 44px;
+}
+
+/* THE DEAD BAND UNDER THE TITLE. The page's slot holds one panel per plugin that places one, and only the panel for THIS
+   step's subject draws: the others are empty boxes, and the slot's 8px flex gap between boxes stacked up (five plugins = 40px,
+   nine = 80px of nothing between the title and the page). Only one panel ever draws here, so the slot needs no gap at all. */
+.fy-sf-slot > .fy-slot {
+  gap: 0;
+}
+
+/* r11 O1: the STEP cover (`data-flow-cover`) itself waits (page-frame.tsx mounts the loader only after the 300 ms threshold), so
+   the loader it draws fades in at once instead of waiting a second time. The machine-discovery cover (`data-flow-loading`,
+   setup-flow.tsx) mounts its loader immediately and keeps the shared threshold, so it is NOT matched here. */
+.fy-sf-cover[data-flow-cover] .fy-loading--page {
+  animation-delay: 0s;
+}
+/* The same under Settings > Motion > Reduced: the app's shared rule (ui/loading.css) restates the threshold with !important, which
+   would add a SECOND 300 ms here while the hold clock (useHeldLoading) already runs: a 340 ms answer sat behind a blank cover and the
+   loader showed ~130 ms. The loader and its hold share one delay (none), so this beats that rule on specificity. */
+:root[data-motion='reduced'] .fy-sf-cover[data-flow-cover] .fy-loading--page.fy-loading--page {
+  animation-delay: 0s !important;
+}
+
+/* r11 O1: a save Next could not make says so in the error colour (the theme's --err, light and dark). */
+.fy-sf-note[data-flow-commit-error] {
+  color: var(--err);
+}

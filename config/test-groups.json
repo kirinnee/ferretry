@@ -1,0 +1,123 @@
+{
+  "schemaVersion": 1,
+  "unit": [
+    {
+      "name": "runtimes",
+      "prefixes": ["packages/plugins/runtimes/"]
+    },
+    {
+      "name": "kernel-host-config",
+      "prefixes": ["packages/core/kernel/tests/unit/host-config/"]
+    },
+    {
+      "name": "conversation-voice",
+      "prefixes": ["packages/plugins/conversation/", "packages/plugins/voice/"]
+    },
+    {
+      "name": "kernel",
+      "prefixes": ["packages/core/kernel/"]
+    },
+    {
+      "name": "plugins-a",
+      "prefixes": [
+        "packages/plugins/catalogs/",
+        "packages/plugins/browsers/",
+        "packages/plugins/terminals/",
+        "packages/std/"
+      ]
+    },
+    {
+      "name": "everything-else",
+      "prefixes": ["packages/"]
+    }
+  ],
+  "int": [
+    {
+      "name": "shard-4",
+      "prefixes": ["packages/app/tests/integration/round-safe-"]
+    },
+    {
+      "name": "shard-1",
+      "prefixes": [
+        "packages/app/tests/integration/o",
+        "packages/core/asks/",
+        "packages/plugins/acp/",
+        "packages/plugins/browsers/",
+        "packages/plugins/codex/",
+        "packages/plugins/connections/",
+        "packages/plugins/lessons/",
+        "packages/plugins/logins/",
+        "packages/plugins/terminals/",
+        "packages/plugins/voice/"
+      ]
+    },
+    {
+      "name": "shard-2",
+      "prefixes": [
+        "packages/app/tests/integration/f",
+        "packages/core/gate/",
+        "packages/plugins/access/",
+        "packages/plugins/accounts/",
+        "packages/plugins/agenda/",
+        "packages/plugins/catalogs/",
+        "packages/plugins/dsh/",
+        "packages/plugins/layouts/",
+        "packages/plugins/mcp/",
+        "packages/plugins/pulls/",
+        "packages/plugins/search/"
+      ]
+    },
+    {
+      "name": "shard-3",
+      "prefixes": [
+        "packages/app/tests/integration/a",
+        "packages/app/tests/integration/b",
+        "packages/cli/",
+        "packages/plugins/board/",
+        "packages/plugins/claude-code/",
+        "packages/plugins/packs/",
+        "packages/plugins/projects/",
+        "packages/plugins/runtimes/",
+        "packages/plugins/skills/",
+        "packages/plugins/updates/",
+        "packages/plugins/usage/",
+        "packages/app/tests/integration/d",
+        "packages/app/tests/integration/e",
+        "packages/app/tests/integration/p",
+        "packages/app/tests/integration/ra",
+        "packages/app/tests/integration/re",
+        "packages/plugins/connector/",
+        "packages/plugins/warden/"
+      ]
+    },
+    {
+      "name": "shard-5",
+      "prefixes": [
+        "packages/app/tests/integration/c",
+        "packages/app/tests/integration/l",
+        "packages/app/tests/integration/m",
+        "packages/app/tests/integration/n",
+        "packages/app/tests/integration/s",
+        "packages/core/ferrets/",
+        "packages/core/vault/",
+        "packages/plugins/git-accounts/",
+        "packages/plugins/relocate/"
+      ]
+    },
+    {
+      "name": "shard-6",
+      "prefixes": [
+        "packages/app/tests/integration/g",
+        "packages/app/tests/integration/h",
+        "packages/app/tests/integration/t",
+        "packages/app/tests/integration/u",
+        "packages/app/tests/integration/z",
+        "packages/core/kernel/",
+        "packages/core/mailbox/",
+        "packages/plugins/conversation/",
+        "packages/plugins/onboarding/",
+        "packages/plugins/shells/"
+      ]
+    }
+  ]
+}

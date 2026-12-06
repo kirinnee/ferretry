@@ -1,0 +1,59 @@
+{
+  "B": {
+    "boardReads": {
+      "kind": "count",
+      "values": [1, 0, 1],
+      "failures": []
+    },
+    "boardSessions": {
+      "kind": "text",
+      "values": ["519 KB", "492 KB", "543 KB"],
+      "failures": []
+    },
+    "openCurrent": {
+      "kind": "ms",
+      "values": [253992.92075199998, 308640.54178800003, 237909.92301200004],
+      "failures": []
+    },
+    "bytesSiteDown": {
+      "kind": "bytes",
+      "values": [53843, 94204, 52833],
+      "failures": []
+    },
+    "bytesSiteUp": {
+      "kind": "bytes",
+      "values": [1416, 1893, 1416],
+      "failures": []
+    },
+    "bytesDaemonDown": {
+      "kind": "bytes",
+      "values": [504198, 507714, 503738],
+      "failures": []
+    },
+    "bytesDaemonUp": {
+      "kind": "bytes",
+      "values": [6852, 12226, 6047],
+      "failures": []
+    },
+    "offeredSiteDown": {
+      "kind": "bytes",
+      "values": [53843, 94204, 53843],
+      "failures": []
+    },
+    "offeredSiteUp": {
+      "kind": "bytes",
+      "values": [1416, 1893, 1416],
+      "failures": []
+    },
+    "offeredDaemonDown": {
+      "kind": "bytes",
+      "values": [508781, 510524, 508176],
+      "failures": []
+    },
+    "offeredDaemonUp": {
+      "kind": "bytes",
+      "values": [7055, 12256, 6237],
+      "failures": []
+    }
+  }
+}

@@ -1,0 +1,141 @@
+#!/usr/bin/env bun
+/**
+ * Bumps the pinned release of an npm-distributed harness (`bun scripts/local/pin-npm-harness.ts <harness> <version>`).
+ *
+ * Each harness ships its program as one self-contained native binary inside a per-platform npm package. The daemon downloads
+ * that package's tarball straight from the registry and checks its size and SHA-256 before `tar` runs; npm and Node never
+ * run. This script is the only place those numbers are produced: for every platform package it reads the registry's version
+ * document, downloads the tarball, REFUSES it unless its SHA-512 equals the registry's `dist.integrity`, then rewrites the
+ * plugin's `daemon/lib/release.ts` with the exact version, URL, byte size and SHA-256. Nothing is installed or executed.
+ * A bump is a reviewed PR: nothing updates by itself.
+ */
+import { createHash } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const REGISTRY = 'https://registry.npmjs.org';
+
+interface Harness {
+  /** The plugin folder under `packages/plugins`. */
+  readonly plugin: string;
+  /** The constant prefix in that plugin's `release.ts` (`COPILOT` gives `COPILOT_VERSION`). */
+  readonly prefix: string;
+  readonly label: string;
+  /** The one program inside every platform tarball. */
+  readonly member: string;
+  /** Target (`<linux|darwin>-<x64|arm64>`) to the platform package that carries it. */
+  readonly packages: Readonly<Record<string, string>>;
+}
+
+const HARNESSES: Readonly<Record<string, Harness>> = {
+  copilot: {
+    plugin: 'copilot',
+    prefix: 'COPILOT',
+    label: 'GitHub Copilot CLI',
+    member: 'package/copilot',
+    packages: {
+      'linux-x64': '@github/copilot-linux-x64',
+      'linux-arm64': '@github/copilot-linux-arm64',
+      'darwin-x64': '@github/copilot-darwin-x64',
+      'darwin-arm64': '@github/copilot-darwin-arm64',
+    },
+  },
+  opencode: {
+    plugin: 'opencode',
+    prefix: 'OPENCODE',
+    label: 'OpenCode',
+    member: 'package/bin/opencode',
+    // x64 pins the `-baseline` build: it runs on every x64 CPU, so no AVX2 detection is needed.
+    packages: {
+      'linux-x64': '@opencode/cli-linux-x64-baseline',
+      'linux-arm64': '@opencode/cli-linux-arm64',
+      'darwin-x64': '@opencode/cli-darwin-x64-baseline',
+      'darwin-arm64': '@opencode/cli-darwin-arm64',
+    },
+  },
+};
+
+interface Row {
+  readonly target: string;
+  readonly url: string;
+  readonly bytes: number;
+  readonly sha256: string;
+}
+
+async function pin(
+  name: string,
+  version: string,
+): Promise<{ readonly url: string; readonly bytes: number; readonly sha256: string }> {
+  const metaResponse = await fetch(`${REGISTRY}/${name.replace('/', '%2f')}/${version}`, { redirect: 'error' });
+  if (!metaResponse.ok) throw new Error(`${name}@${version}: the registry answered ${metaResponse.status}`);
+  const meta = (await metaResponse.json()) as {
+    readonly version?: string;
+    readonly dist?: { readonly tarball?: string; readonly integrity?: string };
+  };
+  const url = meta.dist?.tarball;
+  const integrity = meta.dist?.integrity;
+  if (meta.version !== version || url === undefined || integrity?.startsWith('sha512-') !== true)
+    throw new Error(`${name}@${version}: the registry gave no exact version with a sha512 integrity`);
+  const expected = `${REGISTRY}/${name}/-/${name.split('/')[1]}-${version}.tgz`;
+  if (url !== expected) throw new Error(`${name}@${version}: unexpected tarball address ${url}`);
+  const response = await fetch(url, { redirect: 'error' });
+  if (!response.ok) throw new Error(`${name}@${version}: download answered ${response.status}`);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const sha512 = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+  if (sha512 !== integrity) throw new Error(`${name}@${version}: SHA-512 does not match the registry's dist.integrity`);
+  return { url, bytes: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex') };
+}
+
+function render(harness: Harness, version: string, rows: readonly Row[]): string {
+  const { prefix } = harness;
+  const entries = rows
+    .map(
+      row => `    {
+      target: '${row.target}',
+      url: '${row.url}',
+      bytes: ${String(row.bytes).replace(/\B(?=(\d{3})+$)/gu, '_')},
+      sha256: '${row.sha256}',
+    },`,
+    )
+    .join('\n');
+  return `// Written by scripts/local/pin-npm-harness.ts — run it to bump; never edit by hand.
+import type { PinnedProgram } from '@ferretry/core-ferrets/contract';
+
+/**
+ * The exact ${harness.label} release this plugin installs. Every platform tarball below was downloaded from the npm registry
+ * and its SHA-512 matched the registry's own \`dist.integrity\` before the size and SHA-256 here were taken. The daemon checks
+ * both before \`tar\` starts; npm and Node never run.
+ */
+export const ${prefix}_VERSION = '${version}';
+
+/** Where the unpacked tarball puts the program. */
+export const ${prefix}_MEMBER = '${harness.member}';
+
+export const ${prefix}_PROGRAM: PinnedProgram = {
+  key: '${harness.plugin}',
+  label: '${harness.label}',
+  version: ${prefix}_VERSION,
+  member: ${prefix}_MEMBER,
+  releases: [
+${entries}
+  ],
+};
+`;
+}
+
+const [key, version] = process.argv.slice(2);
+const harness = key === undefined ? undefined : HARNESSES[key];
+if (harness === undefined || version === undefined || !/^\d+\.\d+\.\d+$/u.test(version)) {
+  console.error(
+    `usage: bun scripts/local/pin-npm-harness.ts <${Object.keys(HARNESSES).join('|')}> <exact x.y.z version>`,
+  );
+  process.exit(2);
+}
+const rows: Row[] = [];
+for (const [target, name] of Object.entries(harness.packages)) {
+  console.error(`pinning ${name}@${version} ...`);
+  rows.push({ target, ...(await pin(name, version)) });
+}
+const out = join(import.meta.dir, '..', '..', 'packages', 'plugins', harness.plugin, 'daemon', 'lib', 'release.ts');
+writeFileSync(out, render(harness, version, rows));
+console.error(`wrote ${out}`);

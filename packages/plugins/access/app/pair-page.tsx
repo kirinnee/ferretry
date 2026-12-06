@@ -1,0 +1,220 @@
+/**
+ * ACCESS'S DAEMON-LESS `/pair` SCREEN: where the QR a machine shows lands on a device that has no daemon yet, and where
+ * a person who already has some adds another.
+ *
+ * It is handed the shell's {@link DaemonlessPorts} and nothing else — NO daemon client, because it has no daemon to
+ * talk to. Its only way to one is the pairing exchange (`lib/pair-exchange.ts`), which rides the `pair` session the
+ * shell opens over the carriers Connections' walk gives (the daemon's own address first, then the one discovered
+ * rendezvous; protocol §14). Today's `ConnectionPicker` (`pwa/src/App.tsx`), moved.
+ *
+ * THE CODE: Access declares the `/pair` fragment (`{ form: 'path', screen: 'pair' }`), so the SHELL takes it off the
+ * address bar and the history entry before the first render and before this chunk loads (shell contract S3) and holds
+ * it in memory; this screen takes it once (`useFragment('pair').take()`, in an effect), drawing "Opening link…" until
+ * then. A SECOND link opened on the open page (a `hashchange`, or the router's new entry for the same path) bumps the
+ * arrival and restarts the screen for that link; the old code is not kept. The code lives only in this screen's state:
+ * never logged, never in a live region, never in an error sentence, never stored. A sealed refusal ends the attempt:
+ * nothing here retries.
+ */
+import {
+  type DaemonlessPorts,
+  type DaemonlessScreenProps,
+  daemonHomeHref,
+  distinctDaemonName,
+  useFragment,
+} from '@ferretry/app';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { accessClaims, accessKeyStore } from './connect.ts';
+import { DeviceRefusedNotice } from './features/pairing/device-refused-notice.tsx';
+import type { FirstPasskeyClientFactory } from './features/pairing/first-passkey-offer.tsx';
+import { PairingScreen, type PairingScreenProps } from './features/pairing/pairing-screen.tsx';
+import { pairedPasskeyClient } from './pair-passkey.ts';
+import { exchangePairing } from './lib/pair-exchange.ts';
+import { type QrScanHost, browserQrScanHost, type QrDetectorLike } from './lib/pair-scan.ts';
+import { loadSoftwareDecoder } from './features/pairing/qr-image.ts';
+import { type PairingArrival, pairingArrival } from './lib/pairing.ts';
+import { type DecodePixels, frameQrDetector } from './lib/qr-frame-decoder.ts';
+import type { DeviceKeyStore } from './lib/device-keys.ts';
+import { connectionRecord } from './daemon-scope.tsx';
+import { daemonConnection, daemonId } from './shell-pairing.ts';
+
+/** The browser objects a scan reads; the page's own unless a suite hands others in. */
+export interface PairPageEnvironment {
+  readonly scanHost?: () => QrScanHost | null;
+  /**
+   * The software QR decoder for a browser with no `BarcodeDetector` (WebKit), fetched only when somebody taps Scan.
+   * `jsqr` (`loadSoftwareDecoder`) unless a suite hands another.
+   */
+  readonly loadDecoder?: () => Promise<DecodePixels>;
+  /** Reads a QR picture to its text (the upload way); the page's own decoder unless a suite hands another. */
+  readonly readImage?: (file: Blob) => Promise<string>;
+  readonly defaultName?: () => string;
+  /** Where the device keys live; the page's IndexedDB unless a suite hands one in. */
+  readonly store?: DeviceKeyStore;
+  /**
+   * How the success screen reaches the machine just paired with, to offer its first passkey while that window is open;
+   * the shell's own (`pair-passkey.ts`) unless a suite hands another. Without a way to reach it the screen moves on.
+   */
+  readonly passkeyClient?: FirstPasskeyClientFactory;
+  /** The offer's test seams (credentials, origin, browser support, clock). */
+  readonly passkeyOffer?: PairingScreenProps['passkeyOffer'];
+  /**
+   * How a finished pairing leaves the page: a real document load of the address, not a router move. The document a pairing
+   * link opened is a pairing screen for as long as it lives (an agent's browser refuses to show it, docs/pairing.md), so
+   * the page the person lands on after a pairing is a new document. The browser's own `location.assign` unless a suite
+   * hands another.
+   */
+  readonly openDocument?: (href: string) => void;
+}
+
+/** The camera, or `null` where this browser has no QR decoder of its own to offer (the paste path stays). */
+function browserQrScan(loadDecoder: () => Promise<DecodePixels> = loadSoftwareDecoder): QrScanHost | null {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return null;
+  const native = (window as { BarcodeDetector?: new (options: { formats: string[] }) => QrDetectorLike })
+    .BarcodeDetector;
+  const host = browserQrScanHost({
+    media: navigator.mediaDevices,
+    detector:
+      native === undefined
+        ? () =>
+            frameQrDetector({
+              createCanvas: () => document.createElement('canvas'),
+              loadDecoder,
+            })
+        : () => new native({ formats: ['qr_code'] }),
+    delay: async milliseconds => await new Promise(resolve => setTimeout(resolve, milliseconds)),
+  });
+  return host.supported ? host : null;
+}
+
+/** What `/pair` draws while a link arrived and its code is not taken yet: never the code itself. */
+export const OPENING_LINK = 'Opening link…';
+
+/** The screen id the pairing fragment is declared for (the manifest's `pair`). */
+export const PAIR_SCREEN_ID = 'pair';
+
+const NO_LINK: PairingArrival = Object.freeze({ kind: 'none' });
+
+/**
+ * A plain absolute path: letters, digits and `. _ ~ -` in segments. No scheme, host, query, fragment or `//`, and no dot
+ * segment (`.` or `..` as a whole segment), which a browser would resolve away from the path it was given.
+ */
+const PLAIN_PATH = /^(?!(?:.*\/)?\.{1,2}(?:\/|$))\/(?:[\w.~-]+(?:\/[\w.~-]+)*)?$/u;
+
+/**
+ * Where `/pair?return=<path>` asks to land after a pairing (the first run opens this page and comes back to its
+ * journey). Only a plain same-origin path is honoured, so the query can never send a person to another site; it never
+ * holds a code (those ride the fragment) and is read from the page's address, not from anything the exchange returns.
+ */
+export const returnPathOf = (href: string): string | undefined => {
+  const asked = new URL(href).searchParams.get('return');
+  return asked !== null && PLAIN_PATH.test(asked) ? asked : undefined;
+};
+
+/** The arrival a taken fragment reads as, on this page's own (already stripped) address. */
+const arrivalOf = (location: string, fragment: string): PairingArrival => {
+  const url = new URL(location);
+  url.hash = fragment;
+  return pairingArrival(url.href);
+};
+
+/** The per-machine slot of a daemon-less screen: never drawn (its route is under no `/d/<machine>/`), so it draws nothing. */
+export const daemonlessPlaceholder = (): null => null;
+
+/** The `/pair` view over the shell's ports. */
+export function pairPage(ports: DaemonlessPorts, environment: PairPageEnvironment = {}) {
+  const store = environment.store ?? accessKeyStore(ports);
+  const claims = accessClaims(ports, { store });
+  const passkeyClient = environment.passkeyClient ?? pairedPasskeyClient();
+  const openDocument = environment.openDocument ?? ((href: string) => window.location.assign(href));
+  return function PairPage({ navigate, location }: DaemonlessScreenProps) {
+    // The code is taken once per arrival, never re-read from an address the shell already emptied, so a plain render
+    // cannot resurrect a code the reader declined. Each new arrival restarts the screen (the new key) for that link.
+    const fragment = useFragment(PAIR_SCREEN_ID);
+    const { take } = fragment;
+    const [link, setLink] = useState<{ readonly arrival: PairingArrival; readonly nonce: number } | null>(null);
+    useEffect(() => {
+      if (fragment.arrival === 0) return;
+      const taken = take();
+      // Nothing to take (it expired, or this effect ran again): keep what is open, or open the cold page.
+      if (taken === undefined) setLink(held => held ?? { arrival: NO_LINK, nonce: 0 });
+      else setLink(held => ({ arrival: arrivalOf(location(), taken), nonce: (held?.nonce ?? 0) + 1 }));
+    }, [fragment.arrival, take, location]);
+    // The query names a non-secret machine and WHY it needs pairing; a code never rides it.
+    const [recovery] = useState(() => new URL(location()).searchParams);
+    const [refusedBy, setRefusedBy] = useState<string | null>(
+      () => recovery.get('replaced') ?? recovery.get('refused') ?? recovery.get('unreachable'),
+    );
+    const scanHost = useMemo(() => (environment.scanHost ?? (() => browserQrScan(environment.loadDecoder)))(), []);
+    const snapshot = useSyncExternalStore(ports.daemons.subscribe, ports.daemons.snapshot);
+    // Each row is named by the same helper every other list uses, so same-named twins read apart here too.
+    const connections = useMemo(
+      () =>
+        snapshot.daemons.map(entry => ({
+          ...connectionRecord(entry),
+          daemonName: distinctDaemonName(entry, snapshot.daemons),
+        })),
+      [snapshot],
+    );
+    // Where the success screen goes on to: set by the exchange, read when the offer is settled or declined.
+    const landing = useRef<string | undefined>(undefined);
+    const backTo =
+      returnPathOf(location()) ??
+      (snapshot.selected === null ? undefined : daemonHomeHref(String(daemonId(snapshot.selected))));
+    const refused = refusedBy === null ? undefined : snapshot.daemons.find(entry => entry.daemon === refusedBy);
+    if (link === null && fragment.arrival > 0)
+      return (
+        <p role="status" className="m-0 p-4 text-cell text-muted" data-pair-opening="">
+          {OPENING_LINK}
+        </p>
+      );
+    return (
+      <>
+        {refused === undefined ? null : (
+          <DeviceRefusedNotice
+            reason={recovery.has('replaced') ? 'replaced' : recovery.has('unreachable') ? 'unreachable' : 'refused'}
+            machineName={distinctDaemonName(refused, snapshot.daemons)}
+            onPairAgain={() => setRefusedBy(null)}
+          />
+        )}
+        <PairingScreen
+          key={link?.nonce ?? 0}
+          arrival={link?.arrival ?? NO_LINK}
+          scanHost={scanHost}
+          {...(environment.readImage === undefined ? {} : { readImage: environment.readImage })}
+          connections={connections}
+          selectedDaemonId={snapshot.selected === null ? null : daemonId(snapshot.selected)}
+          {...(environment.defaultName === undefined ? {} : { defaultName: environment.defaultName })}
+          passkeyClient={passkeyClient}
+          {...(environment.passkeyOffer === undefined ? {} : { passkeyOffer: environment.passkeyOffer })}
+          // The page draws no shell chrome, so it carries its own way back: where it was asked to return to (the first run,
+          // a Settings link), else the machine this tab works on. A cold first visit has neither, and draws no Back.
+          {...(backTo === undefined ? {} : { onClose: () => navigate(backTo) })}
+          onContinue={() => {
+            if (landing.current !== undefined) openDocument(landing.current);
+          }}
+          onPair={async (seed, deviceName, machineName) => {
+            const paired = await exchangePairing({ ports, claims, store }, seed, deviceName, machineName);
+            // The screen says "Connected" and navigates here once the first-passkey offer has been settled (or at once
+            // when there is none to make): never away from a button the person could still press.
+            landing.current = returnPathOf(location()) ?? daemonHomeHref(paired.daemon);
+            return {
+              machine: paired.machine,
+              via: paired.pairedOver === 'direct' ? 'direct' : 'relay',
+              connection: daemonConnection({
+                daemonId: paired.daemon,
+                baseUrl: paired.address,
+                deviceId: paired.deviceId,
+                daemonName: paired.machine,
+              }),
+            };
+          }}
+          onSelect={id => {
+            ports.daemons.select(String(id));
+            navigate(daemonHomeHref(String(id)));
+          }}
+          onRemove={id => ports.daemons.remove(String(id))}
+        />
+      </>
+    );
+  };
+}

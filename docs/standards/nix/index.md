@@ -1,0 +1,581 @@
+---
+id: nix
+title: Nix Flake Configuration
+---
+
+# Nix Flake Configuration
+
+Every tool this repository needs — Bun, go-task, GoReleaser, shellcheck, treefmt, jq — comes
+from the Nix flake. Local development, CI, and CD all run the same pinned versions, so "works
+on my machine" and "works in the pipeline" mean the same thing.
+
+The configuration uses a **modular flake architecture**: `flake.nix` orchestrates, and each
+concern lives in its own file under `nix/`.
+
+## Quick reference
+
+```
+nix/
+├── packages.nix   # aggregate packages from registries
+├── bun.nix        # pin Bun ahead of nixpkgs (the one owner of its version)
+├── ferretry.nix   # build the shipped fy and fyd Bun executables
+├── env.nix        # group packages by purpose
+├── shells.nix     # define dev environments
+├── fmt.nix        # configure formatters (treefmt)
+├── pre-commit.nix # configure git hooks
+└── git-hooks.nix  # install those hooks across linked worktrees
+    └── git-hooks/ # the installer and its worktree regression proof
+
+flake.nix          # main flake (orchestrator)
+.envrc             # direnv (watches nix files, loads the default shell)
+```
+
+## File structure
+
+### flake.nix — the orchestrator
+
+**Purpose**: define inputs (package registries) and export outputs (packages, devShells,
+formatter, checks).
+
+Inputs today:
+
+| Input              | Provides                                      |
+| ------------------ | --------------------------------------------- |
+| `nixpkgs`          | every tool package (`nixos-unstable`)         |
+| `flake-utils`      | `eachSystem` — per-platform outputs           |
+| `treefmt-nix`      | the multi-formatter wrapper used by `fmt.nix` |
+| `pre-commit-hooks` | the hook runner used by `pre-commit.nix`      |
+
+The outputs use `with rec { ... }` so modules can reference each other. `eachSystem` enumerates
+the release targets (linux amd64/arm64 and macOS arm64), so the flake does not advertise an
+unsupported Intel macOS binary. Each module is
+imported with only the parameters it needs, and the hook installer's `shellHook` is threaded into
+`shells.nix`:
+
+```nix
+devShells = import ./nix/shells.nix {
+  inherit pkgs env packages;
+  shellHook = gitHooks.shellHookFor {
+    configFile = pre-commit.config.configFile;
+    generatedConfigPath = pre-commit.config.configPath;
+    installStages = pre-commit.config.installStages;
+  };
+};
+```
+
+That is what installs the git hooks when you enter the shell. `checks.pre-commit-check.shellHook`
+is deliberately **not** used for it — see
+[Linting](../linting/index.md#hook-installation-across-worktrees) for why, and note that
+`shellHookFor` asserts its own launchers agree with the stages and config filename
+`nix/pre-commit.nix` declares, rather than restating them. Exported outputs are `checks`
+(`pre-commit-check`, `format`), `formatter`, `packages`, `apps`, and `devShells`.
+
+`packages.default` joins the `fy` CLI and `fyd` daemon, so
+`nix profile install github:kirinnee/ferretry` puts both commands on `PATH`. The named
+`packages.fy` and `packages.fyd` outputs and matching apps are available for one-binary use.
+
+**The 5.0 preview has its own output, `packages.preview`** (with `fy-preview` and `fyd-preview`):
+the deployed preview installs with
+
+```
+nix profile install github:kirinnee/ferretry/rebuild/preview#preview
+```
+
+which builds the same binaries linked to the preview's hosted app instead of production's. As soon as this is merged
+(before the preview branch moves) the same output is reachable from the branch it merged into:
+
+```
+nix profile install github:kirinnee/ferretry/rebuild/5.0-after#preview
+```
+
+A nix build is pure (no environment from the caller), so the preview cannot be a switch on `default`, and `default` must stay what it was because this code lands on main.
+The preview's origin is the one the preview workflow (`.github/workflows/pwa-pages-v5.yaml`) already sets as
+`FY_HOSTED_APP_ORIGIN` (the line must sit under the workflow-level `env:` block, exactly once, or the
+build and the gate both fail); `nix/ferretry.nix` reads that line, never spells an origin, and the output exists only
+where that workflow does. Its build then asks `scripts/ci/hosted-app-origin.sh --defines` exactly as
+`scripts/release/compile.sh` does, so the daemon also carries the preview app's release key. The `default`
+build runs none of this and is unchanged. `scripts/validate/hosted-app-origin.sh` evaluates both build scripts
+and fails when `default` gains a define or `preview` loses one.
+
+### nix/packages.nix — package aggregation
+
+**Purpose**: combine packages from every registry into one flat attribute set that `env.nix`
+consumes.
+
+Only `nixpkgs` is wired today, so the file is a single `inherit (pkgs) ...` block:
+`actionlint bash git go go-task goreleaser jq nodejs_24 pre-commit ripgrep
+shellcheck treefmt wrangler yq-go`, plus `bun`, which comes from `nix/bun.nix` (below). When more
+than one registry is in play, each registry gets its own group in a
+`let all = { ... }` block and the groups merge with `//` in priority order — later groups win.
+
+The shipped executables are built in `nix/ferretry.nix`: a fixed-output Bun dependency derivation
+feeds native `bun build --compile` builds for `fy` and `fyd`. This keeps profile installs
+hermetic without adding product packages to development-shell package aggregation. Both are built
+with the same pinned Bun the shells run: `flake.nix` passes `devPackages.bun` in, and
+`nix/ferretry.nix` never names `pkgs.bun`.
+
+**The dependency derivation's name is a digest of its inputs.** A fixed-output derivation's store
+path is its name plus its `outputHash` and nothing else, so a store that already holds that path
+never re-runs `bun install`. With a hand-bumped name, a lockfile change that kept the old hash
+passed on every warm CI cache volume and failed only on a cold one: an intermittent
+`hash mismatch in fixed-output derivation` that a rerun "fixed". So `ferretry-bun-deps` is built:
+
+- **from only its install inputs** — `bun.lock`, the root `package.json` and each
+  `packages/*/package.json` — so nothing else can move its output;
+- **under a name carrying a digest of those inputs**, the Bun version and the install command, so
+  changing any of them is a path no store holds yet, and the next build re-runs the install. A
+  stale hash fails on the PR that made it stale, on every builder, every time. Each manifest's
+  `version` is left out of the digest, because the release commit restamps it and it never reaches
+  `node_modules`;
+- **with `--production --ignore-scripts`**: the binaries need no devDependency, and the native
+  prebuilds arrive as optional packages, so no lifecycle script runs. A test-only dependency
+  therefore re-runs the install but leaves the hash alone.
+
+When the build reports a mismatch, take the `got:` hash into `outputHash`. Never rerun it away: the
+`got:` hash is the same on every builder, so a rerun that passes only found a stale cache.
+
+**A stale hash is caught in seconds, not in the build.** The digest in that name is also exposed as
+`ferretry-bun-deps`'s `installDigest`, and `nix/bun-deps.inputs` holds the digest `outputHash` was last
+taken at. `scripts/validate/bun-deps-hash.sh` (the `a-bun-deps-hash` hook, so pre-commit and the
+`gates` part of Quick Checks, which starts beside the Nix build and ends long before it) asks Nix for
+the digest of the inputs as they are now and fails when it differs from the pin. It never lists the
+inputs itself: it evaluates the one list in `nix/ferretry.nix`, so the check and the build cannot
+disagree about what counts. Change `bun.lock`, a manifest (other than `version`), a vendored file,
+the Bun version or the install command, and the hook fails with the steps to take:
+
+1. `nix build .#default --no-link`; it fails with `got: sha256-…`;
+2. put that hash in `outputHash` in `nix/ferretry.nix`;
+3. put the new digest (the hook prints it) in `nix/bun-deps.inputs`;
+4. build again, which must pass, and commit all of it together.
+
+A change that leaves the hash alone (a test-only dependency) still needs step 3.
+
+### nix/bun.nix — the pinned Bun
+
+**Purpose**: own the one Bun version every shell, every CI job, the release build and the flake's
+own `fy`/`fyd` build run, when that version is ahead of the one `flake.lock`'s nixpkgs carries.
+
+It is nixpkgs' own `bun` recipe with `overrideAttrs` replacing only `version`, `src` and the
+per-system release archives in `passthru.sources` — one per `eachSystem` platform, hashed against
+the release's `SHASUMS256.txt`. The recipe downloads and patches a prebuilt binary, so the override
+costs one download and a patchelf (about 3 s), not a compile.
+
+- **A leaf, not an overlay.** Overriding `bun` where this flake uses it changes no nixpkgs
+  package's hash, so the rest of the closure still substitutes from cache.nixos.org (the comment
+  on `pkgs` in `flake.nix` is why that matters). `nix build --dry-run .#devShells.<system>.ci`
+  lists Bun (its archive and its package) and this flake's own derivations under "will be built",
+  and nothing else. A cold store downloads about what it did with the stock Bun: the archive
+  replaces the substituted binary, and autoPatchelf's build tools come from the cache.
+- **Not a second nixpkgs input.** A newer nixpkgs just for Bun would substitute, but only at the
+  version that nixpkgs happens to carry, and it adds a whole second nixpkgs to evaluate and to keep
+  current.
+- **Bumping it**: change `version` and the three hashes. The Bun version is part of
+  `ferretry-bun-deps`'s name (above), so the next `nix build .#default` re-runs `bun install` under
+  the new Bun; a hash mismatch there means the dependency tree moved and needs the `got:` hash.
+- **Deleting it**: once `flake.lock`'s nixpkgs carries the pinned version or later, delete the
+  file and put `bun` back in the `inherit (pkgs)` block.
+
+### nix/env.nix — environment groups
+
+**Purpose**: organize packages into functional groups so each shell includes only what it
+needs.
+
+| Group      | Contents                                                   | Why it exists                               |
+| ---------- | ---------------------------------------------------------- | ------------------------------------------- |
+| `main`     | `bash bun git go-task jq nodejs_24 ripgrep wrangler yq-go` | run and build the workspace                 |
+| `lint`     | `actionlint pre-commit ripgrep shellcheck treefmt yq-go`   | the gates in [Linting](../linting/index.md) |
+| `dev`      | `git go-task jq`                                           | interactive convenience                     |
+| `releaser` | `git go goreleaser`                                        | release-only tooling                        |
+
+The `releaser` group and the `.#releaser` shell are named after their job — running
+[GoReleaser](https://goreleaser.com) at release time. There is no tool of that name in this
+repository; `go` is present only because GoReleaser compiles a Go stub per target, over which a
+post-build hook swaps the real Bun binary.
+
+**When to create a new group**: when a set of packages belongs in some shells but not others.
+Release-only tooling is the archetype — `goreleaser` and `go` have no business in the CI lint
+lane, so they live in their own group.
+
+### One toolchain: nothing falls through to the runner image
+
+A package in the flake is only half of "pinned": `PATH` decides which binary a script runs. Several
+`node_modules/.bin` tools — `vite`, `tsc`, `biome`, `knip` — are `#!/usr/bin/env node`, so a devshell
+without Node resolves the **runner image's** Node. That is how the PWA build passed on GitHub's
+`ubuntu-latest` and failed on a Namespace image: `vite` loaded `packages/pwa/vite.config.ts` under a
+Node that cannot strip TypeScript types (`ERR_UNKNOWN_FILE_EXTENSION: Unknown file extension ".ts"
+for packages/relay/src/lib/index.ts`). The same commit built on two machines with two different
+Nodes.
+
+- `nodejs_24` is in `main`, so every shell that has `bun` has the flake's Node, and `flake.lock`
+  decides its version. Node 24 strips types by default, which the Vite config load relies on.
+- `scripts/validate/pinned-toolchain.sh` fails if `node` or `bun` resolves (after `readlink -f`)
+  outside `/nix/store`. `scripts/ci/test.sh` and `scripts/ci/build-pwa.sh` run it first, so every CI
+  test lane and both PWA builds (`ci.yaml` `pwa-bundle`, `pwa-pages.yaml` `build`) refuse a drifted
+  `PATH` before doing any work. The Pages release build must stay that script, not a bare `task`.
+- On Linux every shell also sets `FONTCONFIG_FILE` to a flake-built fonts configuration over DejaVu
+  (`nix/shells.nix`), so Chrome in the browser tiers has fonts on a host that has none; the same script
+  fails when it is missing. The file is **hermetic**: one `/nix/store` font root, no `<include>` of `/etc`,
+  no home, XDG or host font directory, so a font planted on the machine cannot change what the tests
+  measure. `scripts/validate/fonts-config.ts` (run by the guard) fails on any `<include>` or non-store
+  `<dir>`, and when `fc-list` resolves a font outside the store.
+- Do not add a tool to a workflow with `actions/setup-node` or rely on the image's Node. If a new
+  script needs another runtime, add it to the flake and to the guard's list.
+
+### nix/shells.nix — development environments
+
+**Purpose**: define environments by composing groups with `++`.
+
+| Shell      | Composition                       | Used by                                            |
+| ---------- | --------------------------------- | -------------------------------------------------- |
+| `default`  | `main ++ lint ++ dev ++ releaser` | direnv / `nix develop` — everything                |
+| `ci`       | `lint ++ main`                    | every CI job (`nix develop .#ci -c ./scripts/...`) |
+| `releaser` | `lint ++ main ++ releaser`        | `cd.yaml` — GoReleaser publish                     |
+
+**IMPORTANT**: every shell must use `inherit shellHook;`. Do not override or customize
+`shellHook` in `shells.nix` — the inherited hook is what installs the git hooks, and
+downstream nix-resolvers do not understand custom modifications.
+
+**Usage**: `nix develop` for the default shell, `nix develop .#ci` or `.#releaser` for a
+named one.
+
+### nix/fmt.nix — formatters
+
+**Purpose**: configure multi-language formatting through treefmt. Most formatters are enabled
+with `program-name.enable = true`; Biome is a custom `settings.formatter.biome` that runs the
+workspace's `node_modules/.bin/biome`. The config is evaluated with
+`treefmt-nix.lib.evalModule`.
+
+Enabled today: `actionlint`, `nixfmt`, `prettier` (Markdown/YAML/HTML), `shfmt`, and Biome
+(TS/JS/JSON/CSS). `prettier` excludes `Changelog.md` and `Changelog.old.md` — those are generated
+by semantic-release and reformatting them would churn the release commit.
+
+treefmt therefore needs `bun install` done and node on PATH. The devshell provides both; outside
+it treefmt fails loudly.
+
+Supported programs: https://github.com/numtide/treefmt-nix#supported-programs
+
+### nix/pre-commit.nix — git hooks
+
+**Purpose**: declare every repository gate. Hooks are defined with `pre-commit-lib.run` and
+the treefmt formatter hook comes first. The full inventory and the rules for adding one live
+in [Linting](../linting/index.md); this section covers only the nix mechanics.
+
+Three helpers keep the hooks honest:
+
+- `validator` wraps a repo shell script in an explicit `PATH` built from a
+  `pkgs.buildEnv` (bash, git, jq, ripgrep, yq-go, coreutils, findutils, grep, sed, awk). A
+  validator therefore cannot accidentally depend on a host-installed binary.
+- `bun-tool` invokes `./node_modules/.bin/<name>` for the JS/TS gates (Biome, Knip,
+  `tsc`).
+- `hook-proof` does the same for `nix/git-hooks/worktree-proof.sh`, the one gate that proves the
+  devshell's own hook installation rather than a repository fact — which is why it lives beside
+  the installer under `nix/` rather than in `scripts/validate/`, and why its `PATH` adds `cmp`.
+
+**Deliberate trade-off**: the JS/TS hooks use the workspace's own `node_modules` (installed by
+`task setup`) rather than a nix-built fixed-output tooling derivation. That keeps the flake
+hash-free, at the cost that `nix flake check` cannot run those hooks hermetically. Run
+`pre-commit run --all-files` inside the devshell instead.
+
+**Hook naming convention**: prefix custom hook names with `a-` (`a-shellcheck`, `a-biome`,
+`a-cli-contracts`). The prefix sorts repository-owned hooks together, ahead of the
+upstream-named ones. Two hooks do not carry it: `treefmt`, which is the upstream formatter hook,
+and `typecheck`.
+
+Hook types:
+
+| Type      | Purpose             | Example in this repo                 |
+| --------- | ------------------- | ------------------------------------ |
+| Formatter | Runs treefmt        | `treefmt`                            |
+| Linter    | Checks file quality | `a-shellcheck`, `a-biome`            |
+| Enforcer  | Validates policies  | `a-cli-contracts`, `a-action-pins-*` |
+
+### nix/git-hooks.nix — hook installation
+
+**Purpose**: put the hooks `pre-commit.nix` declares into the Git common directory, from any of
+this repository's mandatory linked worktrees, concurrently, without writing anything once the
+state is already right. The full design and the decisions behind it are in
+[Linting](../linting/index.md#hook-installation-across-worktrees); this section covers only the
+nix mechanics.
+
+- `launchers` is a directory of one small launcher per installed stage, built with `writeText`
+  rather than `writeShellScript` **because the latter writes a store path as the shebang**. A
+  launcher must be byte-identical on every revision, or two worktrees on two `flake.lock`s
+  rewrite each other's on every entry.
+- `shellHookFor` takes `configFile`, `configPath` and `installStages` from
+  `checks.pre-commit-check.config` and asserts the last two match what the launchers baked in, so
+  a stage added in `pre-commit.nix` fails evaluation instead of silently never being installed.
+- `runtime` is this module's `validator`-equivalent `PATH`, used by both the installer and the
+  proof gate.
+- `nix/git-hooks/install.sh` holds the logic, so it is a real `*.sh` — shellcheck-clean and
+  executable under the same gates as every other script — rather than an inline nix string.
+
+**Deliberate trade-off**: `a-git-hooks-worktree` runs the working tree's `install.sh` but the
+_store's_ launchers, so a change to `nix/git-hooks.nix` needs a `direnv reload` before the gate
+measures it. `install.sh` is where the behaviour lives; the launcher is six lines and no store
+path.
+
+### .envrc — direnv configuration
+
+**Purpose**: load the default dev shell automatically and reload it when the nix files change.
+
+```bash
+watch_file "./nix/bun.nix" "./nix/env.nix" "./nix/ferretry.nix" "./nix/fmt.nix" "./nix/git-hooks.nix" "./nix/git-hooks/install.sh" "./nix/packages.nix" "./nix/shells.nix" "./nix/pre-commit.nix" "./flake.nix"
+use flake
+```
+
+1. `watch_file` — every nix module plus `flake.nix`, so editing any of them triggers a reload.
+   `nix/git-hooks/install.sh` is listed too: it reaches the store through the flake, so an edit
+   is invisible to the running shell until a reload copies it there.
+2. `use flake` — loads the default shell.
+3. Optional `PATH_add` — for repo-local paths only (see below).
+
+**PATH_add rules**: you may add `PATH_add` entries for paths whose existence is **declared by
+a file checked into the repository**. The path need not be inside the repo, but the reason it
+exists must be traceable to repo config. These are a dev convenience only; all primary tool
+installation stays in nix.
+
+```bash
+# OK — existence declared by repo config files
+PATH_add node_modules/.bin           # declared by package.json
+
+# NOT OK — arbitrary external paths not traceable to repo config
+# PATH_add /usr/local/custom-tool/bin
+# export TOOL_HOME=/some/path
+```
+
+This repo currently adds nothing to `PATH`: scripts and hooks call `./node_modules/.bin/<tool>`
+explicitly, which is unambiguous and works identically in CI.
+
+**Do not** use `.envrc` to install tools, export environment variables, or add arbitrary
+external paths.
+
+## Data flow
+
+```
+Registries (flake.nix inputs)
+           |
+    packages.nix (aggregate into attrset, merge with //)
+           |
+       env.nix (group into named lists)
+           |
+     shells.nix (compose lists with ++)
+           |
+    flake.nix (export as devShells, checks, formatter)
+```
+
+## Common operations
+
+### Adding a package
+
+1. **Add it in `nix/packages.nix`** — extend the `inherit (pkgs) ...` list (or the right
+   registry group if more registries are wired):
+
+```nix
+{ pkgs }:
+{
+  inherit (pkgs)
+    # ... existing packages ...
+    new-package
+    ;
+}
+```
+
+2. **Add it to an environment group** in `nix/env.nix`:
+
+```nix
+lint = [ existing-package new-package ];
+```
+
+3. **Apply**: `direnv reload`.
+
+### Removing a package
+
+1. Remove the name from `nix/packages.nix`.
+2. Remove it from every group in `nix/env.nix`.
+3. Apply: `direnv reload`.
+
+### Adding an environment group
+
+**When**: a set of packages belongs in some shells but not others.
+
+1. **Add the group** in `nix/env.nix`:
+
+```nix
+{ pkgs, packages }:
+with packages;
+{
+  # ... existing groups ...
+  my-new-group = [ package1 package2 ];
+}
+```
+
+2. **Use it in shells** in `nix/shells.nix`:
+
+```nix
+my-shell = pkgs.mkShell {
+  buildInputs = main ++ my-new-group;
+  inherit shellHook;
+};
+```
+
+### Adding a shell
+
+**When**: a distinct workflow needs a different package combination — a new pipeline lane, for
+example.
+
+```nix
+{ pkgs, packages, env, shellHook }:
+with env;
+{
+  # ... existing shells ...
+  my-shell = pkgs.mkShell {
+    buildInputs = lint ++ main;
+    inherit shellHook;
+  };
+}
+```
+
+**IMPORTANT**: always `inherit shellHook;`. Then use it: `nix develop .#my-shell`. If a CI or
+CD job needs the new shell, wire it in the workflow as
+`nix develop .#my-shell -c ./scripts/ci/<script>.sh` — see [CI/CD](../ci-cd/index.md).
+
+### Adding a formatter
+
+1. **Enable it in `nix/fmt.nix`**:
+
+```nix
+programs = {
+  formatter-name.enable = true;
+};
+```
+
+2. **Optionally exclude files**:
+
+```nix
+programs.formatter-name.excludes = [ "pattern" ];
+```
+
+### Adding a pre-commit hook
+
+**Convention**: prefix custom hook names with `a-`, and route repo scripts through the
+`validator` wrapper so the hook's `PATH` stays explicit.
+
+```nix
+# In nix/pre-commit.nix, add to hooks:
+hooks = {
+  a-my-linter = {
+    enable = true;
+    name = "Display Name";
+    entry = "${packages.my-tool}/bin/my-tool --args";
+    files = "\\.(ext)$";
+    pass_filenames = true;
+    language = "system";
+  };
+
+  a-my-enforcer = {
+    enable = true;
+    name = "Policy Check";
+    entry = validator "scripts/validate/my-check.sh";
+    files = "^config/.*$";
+    pass_filenames = false;
+    language = "system";
+  };
+};
+```
+
+New policy enforcers belong in `scripts/validate/` — see [Contracts](../contracts/README.md).
+
+### Adding a registry
+
+1. **Add the input** in `flake.nix`:
+
+```nix
+inputs = {
+  # ... existing inputs ...
+  my-registry.url = "github:myorg/nix-registry";
+};
+```
+
+2. **Wire it** in the outputs function parameters and pass it to `packages.nix`.
+
+3. **Use it in `nix/packages.nix`** — add the parameter and create a group:
+
+```nix
+{ pkgs, my-registry }:
+let
+  all = {
+    nixpkgs-group = { inherit (pkgs) bun jq; };
+    my-org = with my-registry; { inherit tool1 tool2; };
+  };
+in
+with all;
+nixpkgs-group // my-org
+```
+
+### Adding a binary to PATH
+
+**All tool binaries must be managed through nix.** That is what makes local dev, CI, and CD
+reproducible.
+
+1. Find the package that provides it (`nix search nixpkgs <name>`).
+2. Add it to `nix/packages.nix` → `nix/env.nix`.
+3. It lands on `PATH` in every shell whose groups include it.
+
+**If a binary cannot be packaged in nix** (it only exists via `npm`/`bun install`, say), either
+add its path via `.envrc` `PATH_add` when the path is repo-declared, or invoke it explicitly
+from the task runner or hook — this repo's convention is the explicit
+`./node_modules/.bin/<tool>` call.
+
+## Usage commands
+
+| Action            | Command                        |
+| ----------------- | ------------------------------ |
+| Enter shell       | `nix develop` or `cd` (direnv) |
+| Specific shell    | `nix develop .#ci`             |
+| Update registries | `nix flake update`             |
+| Search packages   | `nix search nixpkgs <name>`    |
+| Show flake info   | `nix flake show`               |
+| Reload direnv     | `direnv reload`                |
+
+## Key concepts
+
+### Modularity
+
+Each file has a single responsibility:
+
+- `packages.nix` = what packages exist (aggregation)
+- `bun.nix` = which Bun every shell and build runs, while it is ahead of nixpkgs
+- `env.nix` = how packages are grouped (purpose)
+- `shells.nix` = which shells include which groups (composition)
+- `fmt.nix` = how files are formatted
+- `pre-commit.nix` = what runs before commits
+- `git-hooks.nix` = how those hooks reach every linked worktree
+- `.envrc` = watches nix files and loads the default shell
+
+### Composability
+
+Groups are defined once and composed into multiple shells:
+
+```nix
+# Define groups once in env.nix
+lint = [ pkg1 pkg2 ];
+releaser = [ pkg3 pkg4 ];
+
+# Compose differently in shells.nix
+default = main ++ lint ++ dev ++ releaser;
+ci = lint ++ main;                          # no release tooling
+```
+
+### Separation of concerns
+
+- **Package source** (where it comes from) vs **group** (what it is for) vs **shell** (when it
+  is available).
+- **Formatter** (how to format) vs **hook** (when to run).
+- **Definition** (in `nix/`) vs **orchestration** (in `flake.nix`).
+- **Default shell** (direnv, `nix develop`) vs **named shells** (`.#ci`, `.#releaser`).
+
+## See also
+
+- [Linting](../linting/index.md) — the hook inventory and how gates run.
+- [CI/CD](../ci-cd/index.md) — which shell each pipeline job uses.
+- [Taskfile Conventions](../taskfile/index.md) — the task surface that runs inside the shell.

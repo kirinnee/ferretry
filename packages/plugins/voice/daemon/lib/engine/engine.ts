@@ -1,0 +1,1128 @@
+import type { Clock } from '@ferretry/kernel/contract';
+import { minutes, seconds } from '@ferretry/std';
+import {
+  type VoiceEngineApi,
+  VoiceEngineError,
+  type VoiceEngineFailureCode,
+  type VoiceEngineSelfTest,
+  type VoiceEngineView,
+  type VoiceRuntime,
+  type VoiceSpan,
+  type VoiceTranscription,
+  type VoiceTurn,
+} from '../../../contract/index.ts';
+import {
+  GOOGLE_CHOICES,
+  GOOGLE_LIB_ROLE,
+  type GoogleChoice,
+  type GoogleLibrary,
+  type GoogleParts,
+} from '../google/catalog.ts';
+import { installLibrary } from '../google/install.ts';
+import { GoogleTurns, type GoogleThread } from '../google/turns.ts';
+import { OfflineTurn } from './offline-turn.ts';
+import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
+import { asUnavailable, installNativeFirst, NativeUnavailable, reasonOf, type RuntimeKind } from '../native/install.ts';
+import { isPinned, unverified } from '../native/verify.ts';
+import { MAX_CONSECUTIVE_STOPS, StopLedger, wasStopped } from '../native/stopped.ts';
+import { ENGINE_FILES, ENGINE_LABEL, type EngineFile } from './catalog.ts';
+import { ensureRoom, installFiles, missingOf } from './installer.ts';
+import type { EnginePathsPort, HttpPort, SpeechThread } from './ports.ts';
+import { LOAD_ROLES, type LoadRole, NATIVE_LOAD_ROLES, type NativeLoadRole, SPEECH_SAMPLE_RATE } from './protocol.ts';
+
+/** The models leave memory this long after the last use. */
+export const IDLE_UNLOAD = minutes(10);
+
+/** How long the native engine is given to let go of its models before its thread is ended regardless. */
+const RELEASE_WAIT = seconds(8);
+
+/** What loading needs free beyond the files themselves: the graphs' own copies and the worker's working memory. */
+export const LOAD_HEADROOM_BYTES = 1_500_000_000;
+
+export interface EngineParts {
+  readonly http: HttpPort;
+  readonly files: EnginePathsPort;
+  readonly clock: Pick<Clock, 'after'>;
+  /** What this machine is called, read at each use (the owner can rename it while the daemon runs). */
+  readonly machine: () => string;
+  /** Starts one speech thread: a worker thread for WebAssembly, a child process for the native engine (so its library cannot end the daemon). */
+  readonly start: (kind: RuntimeKind) => SpeechThread;
+  /** Memory the machine could give a new process, in bytes. `undefined` when it cannot say (no check is made). */
+  readonly availableMemory: () => number | undefined;
+  readonly log: {
+    info(message: string, fields?: Readonly<Record<string, string | number | boolean | null | undefined>>): void;
+    warn(message: string, fields?: Readonly<Record<string, string | number | boolean | null | undefined>>): void;
+  };
+  /** The WebAssembly engine's files, which are all of them on a machine with no native build. */
+  readonly catalog?: readonly EngineFile[];
+  /** The native engine: this machine's pinned library and its thread budget. Absent: WebAssembly only. */
+  readonly native?: NativeParts;
+  /** Google's engine: this machine's pinned library. Absent: today's engine only. */
+  readonly google?: GoogleParts;
+  /** Starts Google's speech child (a process of its own, so a fault in its library ends it and not the daemon). */
+  readonly startGoogle?: () => GoogleThread;
+  /** Which Google model the person picked, read at each use (a pick in Settings is heard from the next load). Absent or `google`: the larger one, today's. */
+  readonly choice?: () => GoogleChoice | undefined;
+}
+
+/** What Google's engine needs on this machine, all at once: its library, its model and how to start its child. Absent: this machine cannot run it. */
+interface GoogleKit {
+  readonly library: GoogleLibrary;
+  readonly model: EngineFile;
+  readonly choice: GoogleChoice;
+  /** What loading needs free, when it is not the larger model's (files plus headroom). */
+  readonly memoryBytes: number | undefined;
+  readonly start: () => GoogleThread;
+}
+
+/** Which engine is loaded: Google's streaming one, or one of today's two (the fallbacks). */
+type EngineKind = 'google' | RuntimeKind;
+
+const SUPERSEDED = 'Speech was stopped while it was loading.';
+const GOOGLE_LABELS: Record<GoogleChoice, string> = {
+  google: "Parakeet TDT 0.6B v3 on Google's speech engine, with Silero voice detection",
+  'google-small': "Parakeet TDT-CTC 110M (small) on Google's speech engine, with Silero voice detection",
+};
+
+const SENTENCES: Record<VoiceEngineFailureCode, string> = {
+  download_failed: 'The speech files could not be downloaded. Check this machine’s internet and try again.',
+  hash_mismatch: 'A downloaded speech file was not the file this version expects, so nothing was kept. Try again.',
+  write_failed: 'The speech files could not be saved on this machine. Check its free disk space and try again.',
+  // The installer words this one itself (it knows the sizes); this is only the fallback.
+  no_disk: 'This machine does not have enough free disk space for the speech files.',
+  no_memory: 'This machine does not have enough free memory to load speech right now.',
+  load_failed: 'The speech files are saved but the engine could not start with them.',
+};
+
+interface Loaded {
+  /** What detects voice (and, for today's engines, decodes it): a worker thread, or the native child. */
+  readonly thread: SpeechThread;
+  readonly kind: EngineKind;
+  /** Google's child, when it is the engine: it decodes, `thread` only detects voice. */
+  readonly google?: { readonly thread: GoogleThread; readonly turns: GoogleTurns };
+  /** The Google model that was chosen when this was loaded: a loaded Google engine is stale once the pick moves. */
+  readonly choice: GoogleChoice;
+  readonly loadMs: number;
+  readonly memoryMb: number;
+}
+
+/** The two small files voice detection (Silero) needs: every engine, Google's included, detects the pause with it. */
+const VAD_ROLES: readonly string[] = ['ort-wasm', 'vad'];
+
+/** The roles only the WebAssembly engine reads (everything else is read by both). */
+const WASM_ONLY_ROLES: readonly string[] = ['sherpa-wasm'];
+
+/** The one line that says why a native start failed (a refused hash or the loader's own words). */
+const reasonFor = (error: unknown): string =>
+  error instanceof VoiceEngineError && error.code === 'hash_mismatch'
+    ? 'its saved files were not the pinned ones, so they were deleted'
+    : reasonOf(error);
+
+/** What Settings says when an Install ends on this error: its own code, or a failed download when it is none of ours. */
+function failureOf(error: unknown): { code: VoiceEngineFailureCode; sentence: string } {
+  const code = error instanceof VoiceEngineError && error.code !== 'not_ready' ? error.code : 'download_failed';
+  return { code, sentence: code === 'no_disk' && error instanceof Error ? error.message : SENTENCES[code] };
+}
+
+/**
+ * The machine speech engine (owner decision O2, and what it was measured to need): sherpa-onnx in a worker thread,
+ * NATIVE where the machine can run its compiled library (Parakeet decodes about six times faster, on several threads) and
+ * WebAssembly where it cannot. It owns three things: what is installed (read from disk, so a restart forgets nothing), the
+ * background install, and the one worker thread, started on first use and ended after {@link IDLE_UNLOAD} without a call
+ * so its memory is freed.
+ *
+ * WHICH ENGINE is decided as the reply voice's is (`../reply/engine.ts`): the native files complete and not failed here
+ * (native), else the WebAssembly files complete (WebAssembly). Install tries native first and falls to WebAssembly only
+ * when the library would not START.
+ */
+export class SpeechEngine implements VoiceEngineApi {
+  private installing: Promise<void> | undefined;
+  private doneBytes = 0;
+  private failure: { code: VoiceEngineFailureCode; sentence: string } | undefined;
+  private selfTest: VoiceEngineSelfTest | undefined;
+  private thread: SpeechThread | undefined;
+  private loading: Promise<SpeechThread> | undefined;
+  private cancelIdle: (() => void) | undefined;
+  /** Bumped by every {@link unload}: a load that began before it is superseded and ends its own thread. */
+  private generation = 0;
+  /** Why the native library is not what runs, once this process saw it fail; forgotten at a restart. */
+  private nativeFailure: string | undefined;
+  /** Why Google's engine is not what runs, once this process saw it fail (said once here and once in the log); forgotten at a restart or a new Install. */
+  private googleFailure: string | undefined;
+  /** Why the last Install did not finish, when an installed engine kept carrying speech anyway: said beside that engine, never a failed state. */
+  private installFailure: string | undefined;
+  /** Whether an engine was READY (installed, and not failed) when the running Install began: files saved by an Install that failed its proof are not one. */
+  private carrying = false;
+  /** What the running Install's last proof threw: a failure that already IS a proof is not proved a second time. */
+  private proofError: unknown;
+  /** The native host's stops since a call last succeeded: a few in a row give the engine up for the WebAssembly one. */
+  private readonly stops = new StopLedger();
+  /** What an install in flight is fetching, so the progress bar's total follows a fall to WebAssembly. */
+  private installKind: EngineKind | undefined;
+
+  constructor(private readonly parts: EngineParts) {}
+
+  private get catalog(): readonly EngineFile[] {
+    return this.parts.catalog ?? ENGINE_FILES;
+  }
+
+  private get nativeAddonFiles(): readonly EngineFile[] {
+    return this.parts.native?.target?.files ?? [];
+  }
+
+  /** The files both engines read. */
+  private get shared(): readonly EngineFile[] {
+    return this.catalog.filter(file => !WASM_ONLY_ROLES.includes(file.role));
+  }
+
+  private get wasmOnly(): readonly EngineFile[] {
+    return this.catalog.filter(file => WASM_ONLY_ROLES.includes(file.role));
+  }
+
+  /** Google's files: its library, its model and the two small voice-detection files. Empty when this machine cannot run Google's engine at all. */
+  private get googleSet(): readonly EngineFile[] {
+    const kit = this.googleKit;
+    return kit === undefined ? [] : this.setOf(kit);
+  }
+
+  /** THE file set of one captured kit: its library, its model and the voice-detection files. Every check, the memory ask, the hash and the child's paths of one load or Install read this set and no other. */
+  private setOf(kit: GoogleKit): readonly EngineFile[] {
+    return [kit.library, kit.model, ...this.catalog.filter(file => VAD_ROLES.includes(file.role))];
+  }
+
+  /** The Google model in use: the small one only when the person picked it and this build has it; everything else is the larger one. */
+  private get googleChoice(): GoogleChoice {
+    return this.parts.google?.small !== undefined && this.parts.choice?.() === 'google-small'
+      ? 'google-small'
+      : 'google';
+  }
+
+  private get googleKit(): GoogleKit | undefined {
+    const { google, startGoogle } = this.parts;
+    if (google?.target === undefined || startGoogle === undefined) return undefined;
+    const small = this.googleChoice === 'google-small' ? google.small : undefined;
+    return {
+      library: google.target.library,
+      model: small?.model ?? google.model,
+      choice: this.googleChoice,
+      memoryBytes: small?.memoryBytes,
+      start: startGoogle,
+    };
+  }
+
+  /** The pick moved since it was last seen: what was said about the other model (a failure, a stop count, its self-test) is not said about this one. */
+  private seenChoice: GoogleChoice | undefined;
+  private noteChoice(): void {
+    const now = this.googleChoice;
+    const moved = this.seenChoice !== undefined && this.seenChoice !== now;
+    this.seenChoice = now;
+    if (!moved || this.installing !== undefined) return;
+    this.googleFailure = undefined;
+    this.failure = undefined;
+    this.installFailure = undefined;
+    this.selfTest = undefined;
+    this.stops.clear();
+  }
+
+  /** Whether what is loaded was loaded for another pick and nothing is using it (a turn open keeps the engine it began on). */
+  private async staleLoad(pin?: GoogleKit): Promise<boolean> {
+    const loaded = this.loadedAt;
+    if (
+      loaded === undefined ||
+      loaded.choice === (pin?.choice ?? this.googleChoice) ||
+      loaded.google?.turns.busy === true
+    )
+      return false;
+    return loaded.kind === 'google' || (await this.installedKind()) === 'google';
+  }
+
+  /** Empty when this machine has no native build: then there is no native set to be ready. */
+  private get nativeSet(): readonly EngineFile[] {
+    return this.nativeAddonFiles.length === 0 ? [] : [...this.shared, ...this.nativeAddonFiles];
+  }
+
+  private async has(files: readonly EngineFile[]): Promise<boolean> {
+    return files.length > 0 && (await missingOf(this.parts.files, files)).length === 0;
+  }
+
+  /**
+   * Whether every one of Google's files is on disk, AT ANY SIZE. Google's set is not judged by size alone (as `has` does): a file that is
+   * there at the wrong size is a Google engine that fails its check at the next load, which says why and deletes it, not an absent one
+   * that quietly hands the speech to the built-in engine with nothing said.
+   */
+  private async googleOnDisk(set: readonly EngineFile[] = this.googleSet): Promise<boolean> {
+    if (set.length === 0) return false;
+    for (const file of set) if ((await this.parts.files.size(file)) === undefined) return false;
+    return true;
+  }
+
+  private async installedKind(): Promise<EngineKind | undefined> {
+    if (this.googleFailure === undefined && (await this.googleOnDisk())) return 'google';
+    if (this.nativeFailure === undefined && (await this.has(this.nativeSet))) return 'native';
+    if (await this.has(this.catalog)) return 'wasm';
+    return undefined;
+  }
+
+  /** Whether one of today's engines is installed whole: what Install may try next when Google's does not run. Never a reason to call an Install done: see {@link carries}. */
+  private async fallbackInstalled(): Promise<boolean> {
+    return (await this.has(this.nativeSet)) || (await this.has(this.catalog));
+  }
+
+  /**
+   * THE meaning of "a working engine": one was READY (loaded and serving) when this Install began, and its files are still there. Files
+   * alone are never that: an Install that saved every file and then failed its proof leaves files and no engine. Every place that
+   * reports ready, or ends an Install as a success without proving an engine, asks this; files only choose what to try next.
+   */
+  private async carries(): Promise<boolean> {
+    return this.carrying && (await this.installedKind()) !== undefined;
+  }
+
+  /** {@link carries} for today's engines: what keeps speech going, with Google's reason said, when Google's files would not install or start. */
+  private async carriesFallback(): Promise<boolean> {
+    return (await this.carries()) && (await this.fallbackInstalled());
+  }
+
+  /** What Settings says when Google's engine was given up on and nothing else is installed to take over. */
+  private strandedFailure(): { code: VoiceEngineFailureCode; sentence: string } {
+    return {
+      code: 'load_failed',
+      sentence: `Google's speech engine could not start on ${this.parts.machine()} (${this.googleFailure ?? 'it stopped'}). Install again to fetch the built-in engine.`,
+    };
+  }
+
+  private planOf(kind: EngineKind): readonly EngineFile[] {
+    return kind === 'google' ? this.googleSet : kind === 'native' ? this.nativeSet : this.catalog;
+  }
+
+  /** Whether Install would try Google's engine now: this machine has a build of it and it has not failed here. */
+  private get googleWanted(): boolean {
+    return this.googleSet.length > 0 && this.googleFailure === undefined;
+  }
+
+  /** The sentence that says why Google's engine is not what runs (once it was tried or could not be), or nothing when it was never ruled out. */
+  private googleWhy(): string | undefined {
+    const google = this.parts.google;
+    if (google === undefined) return undefined;
+    const machine = this.parts.machine();
+    if (google.target === undefined) return `There is no Google speech engine for ${google.platform}`;
+    return this.googleFailure === undefined
+      ? undefined
+      : `Google's speech engine could not start on ${machine} (${this.googleFailure})`;
+  }
+
+  private async bytesPresent(files: readonly EngineFile[]): Promise<number> {
+    let total = 0;
+    for (const file of files) if ((await this.parts.files.size(file)) === file.bytes) total += file.bytes;
+    return total;
+  }
+
+  private runtimeOf(kind: EngineKind, upgradeBytes: number | undefined): VoiceRuntime {
+    const machine = this.parts.machine();
+    const upgrade = this.installFailure;
+    if (kind === 'google') {
+      // The library sizes its own thread pool and has no setting for it, so no thread count is said here.
+      return {
+        kind,
+        sentence:
+          this.stops.latest !== undefined
+            ? `Google's speech engine stopped on ${machine}: ${this.stops.latest}. It starts again the next time speech is needed.`
+            : `Google's speech engine${this.googleChoice === 'google-small' ? ', small model,' : ''} is turning your speech into words on ${machine}, as you speak.${upgrade === undefined ? '' : ` The last Install did not finish: ${upgrade}`}`,
+      };
+    }
+    const lead = this.googleWhy();
+    const said = (sentence: string): string => {
+      const head = lead === undefined ? sentence : `${lead}. ${sentence}`;
+      return upgrade === undefined ? head : `${head} The last Install did not finish: ${upgrade}`;
+    };
+    if (kind === 'native') {
+      const threads = this.parts.native?.threads() ?? 1;
+      return {
+        kind,
+        threads,
+        sentence: said(
+          this.stops.latest !== undefined
+            ? `The fast native engine stopped on ${machine}: ${this.stops.latest}. It starts again the next time speech is needed.`
+            : `The fast native engine is turning your speech into words on ${machine}, on up to ${threads} ${threads === 1 ? 'thread' : 'threads'}.`,
+        ),
+        ...(upgradeBytes === undefined ? {} : { upgradeBytes }),
+      };
+    }
+    const native = this.parts.native;
+    const why =
+      native === undefined
+        ? 'The built-in engine is turning your speech into words.'
+        : native.target === undefined
+          ? `There is no native engine for ${native.platform}, so ${machine} turns your speech into words on the slower built-in engine.`
+          : this.nativeFailure !== undefined
+            ? `The fast native engine could not start on ${machine} (${this.nativeFailure}), so it runs on the slower built-in engine.`
+            : `${machine} runs it on the slower built-in engine. ${this.googleWanted ? "Google's speech engine" : 'The fast native engine'} can be installed in its place.`;
+    return { kind, threads: 1, sentence: said(why), ...(upgradeBytes === undefined ? {} : { upgradeBytes }) };
+  }
+
+  async view(): Promise<VoiceEngineView> {
+    this.noteChoice();
+    // An idle engine loaded for the other pick is let go now (the next use would): what is said below is about what serves next.
+    if (this.installing === undefined && (await this.staleLoad())) await this.unload();
+    const installed = await this.installedKind();
+    const kind = this.installing === undefined ? installed : undefined;
+    const plan = this.planOf(
+      this.installing !== undefined && this.installKind !== undefined
+        ? this.installKind
+        : (installed ?? (this.googleWanted ? 'google' : this.nativeSet.length === 0 ? 'wasm' : 'native')),
+    );
+    const sizeBytes = plan.reduce((sum, file) => sum + file.bytes, 0);
+    const present = await this.bytesPresent(plan);
+    // Saved is not ready: a failure after the download (the models would not load) keeps it `failed` until a retry.
+    // Google's engine was given up on and nothing else is installed: failed, with the reason, not a bare "not installed".
+    const stranded =
+      this.installing === undefined &&
+      this.failure === undefined &&
+      installed === undefined &&
+      this.googleFailure !== undefined &&
+      (await this.googleOnDisk());
+    // Ready is "a turn would open": an engine that is saved but whose load this machine has not the memory for right now is not.
+    const short =
+      this.installing === undefined &&
+      this.failure === undefined &&
+      installed !== undefined &&
+      (await this.memoryShort());
+    const failure =
+      this.failure ??
+      (stranded
+        ? this.strandedFailure()
+        : short
+          ? { code: 'no_memory' as const, sentence: SENTENCES.no_memory }
+          : undefined);
+    const state =
+      this.installing !== undefined
+        ? 'installing'
+        : failure !== undefined
+          ? 'failed'
+          : kind !== undefined
+            ? 'ready'
+            : 'not_installed';
+    // A machine on today's engine is offered the better one: Google's when it can run here, else the native sherpa one.
+    const better =
+      kind === undefined || kind === 'google'
+        ? []
+        : this.googleWanted
+          ? this.googleSet
+          : kind === 'wasm' && this.nativeFailure === undefined
+            ? this.nativeSet
+            : [];
+    const upgradable =
+      (await missingOf(this.parts.files, better)).reduce((sum, file) => sum + file.bytes, 0) || undefined;
+    return {
+      state,
+      machine: this.parts.machine(),
+      label:
+        this.googleSet.length > 0 && this.googleFailure === undefined && kind !== 'native' && kind !== 'wasm'
+          ? GOOGLE_LABELS[this.googleChoice]
+          : ENGINE_LABEL,
+      sizeBytes,
+      doneBytes: state === 'installing' ? Math.max(this.doneBytes, present) : present,
+      loaded: this.thread !== undefined && this.loading === undefined,
+      ...(failure !== undefined && state === 'failed' ? { failure } : {}),
+      ...(this.selfTest !== undefined && state === 'ready' ? { selfTest: this.selfTest } : {}),
+      ...(kind !== undefined && state === 'ready' ? { runtime: this.runtimeOf(kind, upgradable) } : {}),
+      ...this.choiceView(),
+    };
+  }
+
+  /** What loading asks to be free: the one rule {@link load} and the view both read, so they never disagree. */
+  private needOf(files: readonly EngineFile[], need?: number): number {
+    return need ?? LOAD_HEADROOM_BYTES + files.reduce((sum, file) => sum + file.bytes, 0);
+  }
+
+  /** Whether the next load would be refused for memory (nothing loaded now; a loaded engine already holds its memory and serves). */
+  private async memoryShort(): Promise<boolean> {
+    const available = this.parts.availableMemory();
+    if (available === undefined || this.loadedAt !== undefined) return false;
+    const live = this.googleKit;
+    const kit =
+      this.googleFailure === undefined && live !== undefined && (await this.googleOnDisk(this.setOf(live)))
+        ? live
+        : undefined;
+    if (kit === undefined) return available < this.needOf(this.catalog);
+    // Files of another size are refused (and said so) by the load, which asks no memory for them.
+    const set = this.setOf(kit);
+    return (await this.has(set)) && available < this.needOf(set, kit.memoryBytes);
+  }
+
+  /** The Google models a person can pick between, when this machine can run Google's engine and this build has the small one. */
+  private choiceView(): Pick<VoiceEngineView, 'choice'> {
+    const { google } = this.parts;
+    if (this.googleKit === undefined || google?.small === undefined) return {};
+    const models: Record<GoogleChoice, EngineFile> = { google: google.model, 'google-small': google.small.model };
+    return {
+      choice: {
+        selected: this.googleChoice,
+        options: (Object.keys(models) as GoogleChoice[]).map(id => ({
+          id,
+          ...GOOGLE_CHOICES[id],
+          sizeBytes: models[id].bytes,
+        })),
+      },
+    };
+  }
+
+  async install(): Promise<VoiceEngineView> {
+    this.noteChoice();
+    if (this.installing === undefined) {
+      // Whether the engine was READY (installed and not in a failed state) as this Install began. Saved files are not that: a first
+      // Install that saved everything and then failed its proof leaves files on disk and a failed state, and a retry must not read them
+      // as a working engine.
+      const wasReady = this.failure === undefined;
+      this.failure = undefined;
+      this.installFailure = undefined;
+      this.proofError = undefined;
+      this.doneBytes = 0;
+      this.installKind = this.googleWanted ? 'google' : this.nativeSet.length === 0 ? 'wasm' : 'native';
+      const run = this.runInstall(wasReady)
+        .catch(async (error: unknown) => {
+          const failed = failureOf(error);
+          this.parts.log.warn('voice.engine.install_failed', { code: failed.code });
+          // ONE RULE for every step of an Install (Google's fetch, verify or probe; the native disk check, download, verify or probe; the
+          // memory check): an engine that was ready and still loads keeps carrying speech, so it stays READY and the reason is said beside
+          // it. With none, the files saved so far are only what to try: the engine they make is PROVED, and it is ready only if it loads
+          // (the reason said beside it); otherwise the Install ends failed, with the real code of the step that failed.
+          if (await this.carries()) this.installFailure = failed.sentence;
+          else await this.settleUnproven(failed, error);
+        })
+        .finally(() => {
+          this.installing = undefined;
+          this.installKind = undefined;
+        });
+      this.installing = run;
+    }
+    return await this.view();
+  }
+
+  /**
+   * Ends an Install that failed a step with no engine ready before it. The files saved so far only say what to try: that engine is
+   * PROVED, and it is ready (the failed step's reason said beside it) only if it loads; if it does not, the Install ends failed with the
+   * proof's real code. A failure that already was a proof, or nothing saved to prove, ends failed with the failed step's own.
+   */
+  private async settleUnproven(
+    failed: { code: VoiceEngineFailureCode; sentence: string },
+    error: unknown,
+  ): Promise<void> {
+    const kind = error === this.proofError ? undefined : await this.installedKind();
+    if (kind === undefined) {
+      this.failure = failed;
+      return;
+    }
+    try {
+      await this.proveItLoads(kind);
+      this.installFailure = failed.sentence;
+    } catch (proof) {
+      // The proof's own code (no_memory, load_failed...) says why voice cannot run; anything else keeps the step that failed.
+      this.failure = proof instanceof VoiceEngineError ? failureOf(proof) : failed;
+    }
+  }
+
+  private async runInstall(wasReady: boolean): Promise<void> {
+    this.carrying = wasReady && (await this.installedKind()) !== undefined;
+    const { files, http } = this.parts;
+    const count = (received: number): void => {
+      this.doneBytes += received;
+    };
+    const fetchSet = async (set: readonly EngineFile[]): Promise<void> => await installFiles(http, files, count, set);
+    // Google's engine is tried again by an Install when another engine is installed to carry speech if it fails again, or when its
+    // files are gone (they are fetched anew). With neither, its saved files are the ones that just stopped it: Install fetches today's
+    // engine instead (Google's stays given up, and the sentence keeps saying why) rather than loop on them.
+    // The one exception is the advertised native upgrade: WebAssembly carries speech, Google already failed on this machine, and
+    // Settings offers "Switch to the fast engine" (the native addon). That Install selects native and leaves Google's failure said.
+    const nativeOffered =
+      this.googleFailure !== undefined &&
+      this.nativeFailure === undefined &&
+      this.nativeSet.length > 0 &&
+      (await this.installedKind()) === 'wasm';
+    if (
+      !nativeOffered &&
+      this.googleFailure !== undefined &&
+      ((await this.fallbackInstalled()) || !(await this.googleOnDisk()))
+    ) {
+      this.googleFailure = undefined;
+      this.installKind = this.googleWanted ? 'google' : this.installKind;
+    }
+    // The choice is captured ONCE here: the download, the proof and the cleanup of this Install all stay on it, whatever the pick does meanwhile.
+    const kit = this.googleKit;
+    if (kit !== undefined && this.googleFailure === undefined && (await this.installGoogle(kit, count, fetchSet)))
+      return;
+    this.installKind = this.nativeSet.length === 0 ? 'wasm' : 'native';
+    this.doneBytes = 0;
+    if (this.nativeSet.length === 0) {
+      await fetchSet(this.catalog);
+      await this.proveItLoads('wasm');
+      return;
+    }
+    // A voice that is loaded (the normal case: the WebAssembly one) is ended first, so the proof below loads the NATIVE engine
+    // rather than finding the running WebAssembly thread and mistaking that for a native engine that would not start.
+    await this.unloadIfFree();
+    // The room for the whole native plan is asked for before anything is downloaded, not file by file as it goes.
+    await ensureRoom(files, await missingOf(files, this.nativeSet));
+    this.nativeFailure = undefined;
+    this.stops.clear();
+    const result = await installNativeFirst({
+      fetchAddon: async () => {
+        await fetchSet(this.nativeAddonFiles);
+      },
+      probe: async () => await this.probeNative(),
+      fetchRest: async kind => {
+        this.installKind = kind;
+        if (kind === 'native') await fetchSet(this.nativeSet);
+        else {
+          // The bar restarts on the smaller plan; the files the native one fetched do not count toward it.
+          this.doneBytes = 0;
+          await fetchSet(this.catalog);
+        }
+      },
+      prove: async kind => await this.proveItLoads(kind),
+      dropNative: async () => {
+        await this.unloadIfFree();
+        for (const file of this.nativeAddonFiles) await files.remove(file);
+      },
+      dropWasm: async () => {
+        for (const file of this.wasmOnly) await files.remove(file);
+      },
+    });
+    if (result.reason !== undefined) {
+      this.nativeFailure = result.reason;
+      this.parts.log.warn('voice.engine.native_unavailable', { reason: result.reason });
+    }
+  }
+
+  /**
+   * Installs Google's engine: its library first and alone (the smallest part), loaded in a throwaway child BEFORE the model is
+   * downloaded, so a machine that cannot run it learns that in seconds and fetches today's engine instead of both. Then the model,
+   * and the engine proves itself by decoding once. Answers whether the install is SETTLED (nothing more to fetch): Google's engine
+   * now runs, or an engine that already carries speech was kept because Google's failed (its reason said in Settings and the log:
+   * nothing else is fetched then, so a follow-on download or disk failure can never gate out the engine that works; that holds when
+   * Google's library would not even load as much as when a file would not verify). A machine that
+   * could not start it with nothing installed keeps the reason and answers false, so the install goes on with today's engine.
+   * Anything else that fails (a download, a hash, the disk) with nothing installed is the person's to see and is thrown.
+   */
+  private async installGoogle(
+    kit: GoogleKit,
+    count: (received: number) => void,
+    fetchSet: (set: readonly EngineFile[]) => Promise<void>,
+  ): Promise<boolean> {
+    const { files, http } = this.parts;
+    const { library } = kit;
+    const set = this.setOf(kit);
+    // An engine a turn holds is left running: the proof below waits for the turn to end before it swaps.
+    await this.unloadIfFree();
+    this.stops.clear();
+    let libraryProved = false;
+    try {
+      await ensureRoom(files, await missingOf(files, set));
+      await installLibrary(http, files, count, library);
+      await this.probeGoogle(kit);
+      libraryProved = true;
+      await fetchSet(set.filter(file => file.role !== GOOGLE_LIB_ROLE));
+      await this.proveItLoads('google', kit);
+      return true;
+    } catch (error) {
+      if (!(error instanceof NativeUnavailable)) {
+        // An engine was ready and carries speech: a Google file that would not download, verify or save is Google's failure, said as
+        // that, and that engine stays ready. Otherwise it is the person's to see (the Install's own handler proves what is saved).
+        if (!(await this.carriesFallback())) throw error;
+        this.googleFailure = reasonOf(error);
+        this.parts.log.warn('voice.engine.google_unavailable', { reason: this.googleFailure });
+        return true;
+      }
+      this.googleFailure = error.reason;
+      // A start that failed while proving the engine said it in `failure` (nothing was installed to fall back to): Install is falling back now.
+      this.failure = undefined;
+      this.parts.log.warn('voice.engine.google_unavailable', { reason: error.reason });
+      await this.unloadIfFree();
+      // A model that would not load is deleted; the library that PROVED it loads is shared with the other model, which still works with it.
+      for (const file of set)
+        if (!VAD_ROLES.includes(file.role) && (file !== library || !libraryProved)) await files.remove(file);
+      // An engine that was ready stays the installed one: nothing else is fetched (a native plan's disk check could gate it out).
+      // Saved files that were never proven are not one: the Install goes on to prove them.
+      return await this.carriesFallback();
+    }
+  }
+
+  /** Loads Google's library alone in a child of its own, after its bytes were hashed: whether this machine can run it at all. */
+  private async probeGoogle({ library, start }: GoogleKit): Promise<void> {
+    const bad = await unverified(this.parts.files, [library]);
+    if (bad.length > 0) {
+      for (const file of bad) await this.parts.files.remove(file);
+      throw new VoiceEngineError('hash_mismatch', SENTENCES.hash_mismatch);
+    }
+    const thread = start();
+    try {
+      await thread.call({ kind: 'probe', lib: this.parts.files.pathOf(library) });
+      this.parts.log.info('voice.engine.google_probe', {});
+    } catch (error) {
+      asUnavailable(error);
+    } finally {
+      await thread.terminate();
+    }
+  }
+
+  /** Resolves when the running install has ended (a test and the route's own follow-up wait on it). */
+  async settled(): Promise<void> {
+    await this.installing;
+  }
+
+  /** Loads the native library alone in a worker of its own: whether this machine can run it, before the models are fetched. */
+  private async probeNative(): Promise<void> {
+    const bad = await unverified(this.parts.files, this.nativeAddonFiles);
+    if (bad.length > 0) {
+      for (const file of bad) await this.parts.files.remove(file);
+      throw new VoiceEngineError('hash_mismatch', SENTENCES.hash_mismatch);
+    }
+    const thread = this.parts.start('native');
+    try {
+      const addon = this.nativeAddonFiles.find(file => file.role === NATIVE_ADDON_ROLE);
+      if (addon === undefined) throw new Error('this machine has no native engine');
+      const reply = await thread.call({ kind: 'probe', addon: this.parts.files.pathOf(addon) });
+      if (reply.kind !== 'probe') throw new Error('unexpected reply');
+      this.parts.log.info('voice.engine.native_probe', { version: reply.version });
+    } catch (error) {
+      asUnavailable(error);
+    } finally {
+      await thread.terminate();
+    }
+  }
+
+  /**
+   * Install ends by loading once and decoding a second of silence: "Ready" means it ran, not only that it is saved.
+   * The models are then UNLOADED again, pass or fail: the proof is not a use, so nothing stays resident (about 1.8 GB
+   * on WebAssembly) for ten idle minutes. The first real call loads them again. A NATIVE proof that could not load or
+   * decode says so as {@link NativeUnavailable}, which sends the install to WebAssembly.
+   */
+  private async proveItLoads(kind: EngineKind, pin?: GoogleKit): Promise<void> {
+    try {
+      // A native proof starts from nothing loaded: models woken meanwhile (they would be WebAssembly) are not the engine on trial.
+      // A turn that is open is never cut off for it: the swap waits for the turn to end.
+      if (kind !== 'wasm') await this.unloadWhenFree();
+      const loadedAt = await this.ensureLoaded(pin);
+      if (kind !== 'wasm' && loadedAt.kind !== kind)
+        throw new NativeUnavailable(
+          (kind === 'google' ? this.googleFailure : this.nativeFailure) ?? `the ${kind} engine did not start`,
+        );
+      const decodeMs = (await this.transcribeOn(loadedAt, new Float32Array(SPEECH_SAMPLE_RATE))).decodeMs;
+      this.selfTest = { loadMs: loadedAt.loadMs, decodeMs, memoryMb: loadedAt.memoryMb };
+      this.parts.log.info('voice.engine.ready', { ...this.selfTest, engine: loadedAt.kind });
+    } catch (error) {
+      let thrown = error;
+      if (kind !== 'wasm')
+        try {
+          asUnavailable(error);
+        } catch (converted) {
+          thrown = converted;
+        }
+      this.proofError = thrown;
+      throw thrown;
+    } finally {
+      await this.unloadIfFree();
+    }
+  }
+
+  async remove(): Promise<VoiceEngineView> {
+    if (this.installing !== undefined) throw new VoiceEngineError('not_ready', 'Wait for the install to finish first.');
+    await this.unload();
+    const { google } = this.parts;
+    const models =
+      google === undefined ? [] : [google.model, ...(google.small === undefined ? [] : [google.small.model])];
+    for (const file of new Set([...this.catalog, ...this.nativeAddonFiles, ...this.googleSet, ...models]))
+      await this.parts.files.remove(file);
+    this.selfTest = undefined;
+    this.failure = undefined;
+    this.installFailure = undefined;
+    this.nativeFailure = undefined;
+    this.googleFailure = undefined;
+    this.stops.clear();
+    return await this.view();
+  }
+
+  async transcribe(samples: Float32Array): Promise<VoiceTranscription> {
+    return await this.transcribeOn(await this.ensureLoaded(), samples);
+  }
+
+  private async transcribeOn({ thread, google }: Loaded, samples: Float32Array): Promise<VoiceTranscription> {
+    if (google !== undefined) {
+      // Google's engine hears a take as a turn of one push.
+      const turn = await this.guard(google.turns, await google.turns.open());
+      try {
+        await turn.push(samples);
+        return await turn.finish();
+      } finally {
+        turn.cancel();
+      }
+    }
+    const audioSeconds = samples.length / SPEECH_SAMPLE_RATE;
+    const copy = samples.slice();
+    try {
+      const reply = await thread.call({ kind: 'transcribe', samples: copy }, [copy.buffer]);
+      if (reply.kind !== 'transcribe') throw new VoiceEngineError('load_failed', SENTENCES.load_failed);
+      this.stops.clear();
+      return {
+        text: reply.text,
+        decodeMs: reply.decodeMs,
+        realTimeFactor: audioSeconds === 0 ? 0 : reply.decodeMs / 1000 / audioSeconds,
+      };
+    } finally {
+      this.touch();
+    }
+  }
+
+  /**
+   * A turn heard as it is spoken. On Google's engine it is a stream (one at a time: the next waits for this one to finish or be
+   * given up). On today's engines it is the take so far, decoded when it ends. Either way `cancel` frees the engine at once.
+   */
+  async openTurn(): Promise<VoiceTurn> {
+    const { thread, google } = await this.ensureLoaded();
+    if (google !== undefined) return await this.guard(google.turns, await google.turns.open());
+    return new OfflineTurn({
+      transcribe: async samples => await this.transcribe(samples),
+      // A decode that does not come back cannot be interrupted: its thread is ended, and the next use starts a new one.
+      abandon: () => {
+        if (this.thread === thread) void this.unload();
+      },
+    });
+  }
+
+  /** A Google turn that notes the engine answered (so stops are "in a row") and keeps it from unloading while it is open. */
+  private async guard(_turns: GoogleTurns, turn: VoiceTurn): Promise<VoiceTurn> {
+    this.touch();
+    return {
+      push: async samples => {
+        this.touch();
+        return await turn.push(samples);
+      },
+      finish: async () => {
+        try {
+          const heard = await turn.finish();
+          this.stops.clear();
+          return heard;
+        } finally {
+          this.touch();
+        }
+      },
+      cancel: () => turn.cancel(),
+    };
+  }
+
+  async detectSpeech(samples: Float32Array): Promise<readonly VoiceSpan[]> {
+    const { thread } = await this.ensureLoaded();
+    const copy = samples.slice();
+    try {
+      const reply = await thread.call({ kind: 'detect', samples: copy }, [copy.buffer]);
+      if (reply.kind !== 'detect') throw new VoiceEngineError('load_failed', SENTENCES.load_failed);
+      return reply.spans;
+    } finally {
+      this.touch();
+    }
+  }
+
+  /**
+   * Ends the worker now, freeing its memory. A later call loads again. A load still in flight is SUPERSEDED: it ends
+   * its own thread when it lands and never publishes it, so no worker is left behind and no second load is started here.
+   */
+  async unload(): Promise<void> {
+    this.generation += 1;
+    this.cancelIdle?.();
+    this.cancelIdle = undefined;
+    const thread = this.thread;
+    const google = this.loadedAt?.google?.thread;
+    const native = this.loadedAt?.kind === 'native';
+    this.thread = undefined;
+    this.loadedAt = undefined;
+    this.loading = undefined;
+    // A native engine is asked to free its models first: a thread that is only ended keeps them (see `collectNative`).
+    if (thread !== undefined && native) await this.release(thread);
+    await Promise.all([thread?.terminate(), google?.terminate()]);
+  }
+
+  /** {@link unload}, except while a turn holds the engine: that engine is left to the turn (and to the idle timer after it). */
+  private async unloadIfFree(): Promise<void> {
+    if (this.loadedAt?.google?.turns.busy !== true) await this.unload();
+  }
+
+  /** {@link unload} once no turn holds the engine: waits for the open turn to release the line, so its final decode is never cut off. */
+  private async unloadWhenFree(): Promise<void> {
+    for (let host = this.loadedAt?.google; host?.turns.busy === true; host = this.loadedAt?.google)
+      await host.turns.idle();
+    await this.unload();
+  }
+
+  /** Asks the thread to let go of the native handles, and waits for that (or the clock) before the thread is ended. */
+  private async release(thread: SpeechThread): Promise<void> {
+    let cancel: (() => void) | undefined;
+    const late = new Promise<void>(resolve => {
+      cancel = this.parts.clock.after(RELEASE_WAIT, resolve);
+    });
+    await Promise.race([
+      thread.call({ kind: 'release' }).then(
+        () => undefined,
+        () => undefined,
+      ),
+      late,
+    ]);
+    cancel?.();
+  }
+
+  /** A native host ended on its own: said in Settings, and after too many in a row the slower engine takes over. */
+  private noteStopped(reason: string, kind: 'google' | 'native'): void {
+    this.parts.log.warn('voice.engine.native_stopped', { reason, engine: kind });
+    if (this.stops.note(reason)) {
+      const why = `it stopped ${MAX_CONSECUTIVE_STOPS} times in a row; the last time ${reason}`;
+      if (kind === 'google') this.googleFailure = why;
+      else this.nativeFailure = why;
+      this.parts.log.warn('voice.engine.native_given_up', { reason: why, engine: kind });
+    }
+  }
+
+  private touch(): void {
+    this.cancelIdle?.();
+    this.cancelIdle = this.parts.clock.after(IDLE_UNLOAD, () => {
+      this.cancelIdle = undefined;
+      this.parts.log.info('voice.engine.idle_unload');
+      void this.unload();
+    });
+  }
+
+  private loadedAt: Loaded | undefined;
+
+  private async ensureLoaded(pin?: GoogleKit): Promise<Loaded> {
+    this.noteChoice();
+    if (await this.staleLoad(pin)) await this.unload();
+    if (this.thread !== undefined && this.loadedAt?.thread === this.thread) {
+      this.touch();
+      return this.loadedAt;
+    }
+    if (this.loading === undefined) {
+      const run: Promise<SpeechThread> = this.load(pin).finally(() => {
+        // Only the load that is still current clears it: a superseded one finishing must not hide a newer one.
+        if (this.loading === run) this.loading = undefined;
+      });
+      this.loading = run;
+    }
+    await this.loading;
+    this.touch();
+    if (this.loadedAt === undefined) throw new VoiceEngineError('load_failed', SENTENCES.load_failed);
+    return this.loadedAt;
+  }
+
+  private async load(pin?: GoogleKit): Promise<SpeechThread> {
+    const generation = this.generation;
+    const available = this.parts.availableMemory();
+    const enough = (files: readonly EngineFile[], need?: number): void => {
+      if (available !== undefined && available < this.needOf(files, need))
+        throw new VoiceEngineError('no_memory', SENTENCES.no_memory);
+    };
+    // The kit is captured BEFORE anything is awaited, and its one file set is what is checked, counted, hashed and handed to the child:
+    // a pick that moves while the disk is read changes the next load, never this one.
+    const live = pin ?? this.googleKit;
+    const set = live === undefined ? [] : this.setOf(live);
+    const kit =
+      this.googleFailure === undefined && live !== undefined && (await this.googleOnDisk(set)) ? live : undefined;
+    // Google's memory is asked for only when its files are the pinned size: files of another size are rejected (and said so) by the
+    // load below, and the engine that works carries on, rather than a memory check for a plan that cannot load blocking it first.
+    if (kit === undefined) enough(this.catalog);
+    else if (await this.has(set)) enough(set, kit.memoryBytes);
+    if (kit !== undefined) {
+      try {
+        return await this.loadGoogle(generation, kit);
+      } catch (error) {
+        // Google's engine failed to start here: today's engine, when its files are there, carries on.
+        if (error instanceof VoiceEngineError && error.code === 'not_ready') throw error;
+        // A host that STOPPED (a crash, a deadline) is given another start at the next use, until it has stopped too often in a row.
+        if (wasStopped(error) && this.googleFailure === undefined) throw error;
+        this.googleFailure ??= reasonFor(error);
+        this.parts.log.warn('voice.engine.google_failed', { reason: this.googleFailure });
+        if (!(await this.has(this.nativeSet)) && !(await this.has(this.catalog))) {
+          // Nothing to fall back to is installed: say why, once, and that Install fetches today's engine (Google's is not tried again until then).
+          this.failure = this.strandedFailure();
+          throw error;
+        }
+        enough(this.catalog);
+      }
+    }
+    if (this.nativeFailure === undefined && (await this.has(this.nativeSet))) {
+      try {
+        return await this.loadWith('native', generation);
+      } catch (error) {
+        // The native library failed to start here: the WebAssembly files, when they are there, carry on.
+        if (error instanceof VoiceEngineError && error.code === 'not_ready') throw error;
+        // A host that STOPPED (a crash, a deadline) is given another start at the next use, until it has stopped too often in a row.
+        if (wasStopped(error) && this.nativeFailure === undefined) throw error;
+        this.nativeFailure ??= reasonFor(error);
+        this.parts.log.warn('voice.engine.native_failed', { reason: this.nativeFailure });
+        if (!(await this.has(this.catalog))) throw error;
+      }
+    }
+    if (!(await this.has(this.catalog)))
+      throw new VoiceEngineError('not_ready', 'Speech is not installed on this machine yet.');
+    return await this.loadWith('wasm', generation);
+  }
+
+  /** Reads the small files a load sends; the three big graphs are never read here by the native engine. */
+  private async bytesOf<R extends string>(roles: readonly R[]): Promise<Record<R, ArrayBuffer>> {
+    const out = {} as Record<R, ArrayBuffer>;
+    for (const role of roles) {
+      const file = this.catalog.find(candidate => candidate.role === role);
+      const bytes = file === undefined ? undefined : await this.parts.files.read(file);
+      if (bytes === undefined) throw new VoiceEngineError('not_ready', 'Speech is not installed on this machine yet.');
+      // The bytes sent to the worker are hashed as they stand: a file changed on disk since it was saved is not loaded, and is deleted.
+      if (file !== undefined && !isPinned(bytes, file)) {
+        await this.parts.files.remove(file);
+        throw new VoiceEngineError('hash_mismatch', SENTENCES.hash_mismatch);
+      }
+      // The state read hands over a whole buffer: transfer it as it is, never a second 650 MB copy.
+      out[role] =
+        bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+          ? (bytes.buffer as ArrayBuffer)
+          : (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+    }
+    return out;
+  }
+
+  /**
+   * Loads Google's engine: its CHILD (library and model, prewarmed) and, beside it, the worker that detects the pause (Silero, from
+   * the two small files). Every load re-hashes the library AND the model first, and loads them from those paths and no others.
+   */
+  private async loadGoogle(generation: number, kit: GoogleKit): Promise<SpeechThread> {
+    const { library, model, start, choice } = kit;
+    const files = this.parts.files;
+    const bad = await unverified(files, this.setOf(kit));
+    if (bad.length > 0) {
+      for (const file of bad) await files.remove(file);
+      throw new VoiceEngineError('hash_mismatch', SENTENCES.hash_mismatch);
+    }
+    const small = await this.bytesOf<NativeLoadRole>(NATIVE_LOAD_ROLES);
+    if (generation !== this.generation) throw new VoiceEngineError('not_ready', SUPERSEDED);
+    const voice = this.parts.start('wasm');
+    let google: GoogleThread | undefined;
+    const end = async (): Promise<void> => void (await Promise.all([voice.terminate(), google?.terminate()]));
+    try {
+      // Starting the child is inside the same cleanup as loading it: a spawn that throws must not leave the voice-detection worker behind.
+      const child = start();
+      google = child;
+      child.onEnd(stopped => {
+        if (this.loadedAt?.google?.thread === child) {
+          this.thread = undefined;
+          this.loadedAt = undefined;
+          this.loading = undefined;
+          void voice.terminate();
+        }
+        if (stopped !== undefined) this.noteStopped(stopped, 'google');
+      });
+      const [detect, decode] = await Promise.all([
+        voice.call({ kind: 'load', engine: 'vad', files: small }, Object.values(small)),
+        child.call({
+          kind: 'load',
+          lib: files.pathOf(library),
+          model: files.pathOf(model),
+        }),
+      ]);
+      if (detect.kind !== 'load' || decode.kind !== 'load') throw new Error('unexpected reply');
+      if (generation !== this.generation) {
+        await end();
+        throw new VoiceEngineError('not_ready', SUPERSEDED);
+      }
+      this.thread = voice;
+      this.loadedAt = {
+        thread: voice,
+        kind: 'google',
+        choice,
+        loadMs: Math.max(detect.loadMs, decode.loadMs),
+        memoryMb: decode.memoryMb,
+        google: {
+          thread: child,
+          turns: new GoogleTurns(child, this.parts.clock, () => {
+            if (this.loadedAt?.google?.thread === child) void this.unload();
+          }),
+        },
+      };
+      this.parts.log.info('voice.engine.loaded', {
+        loadMs: Math.round(this.loadedAt.loadMs),
+        memoryMb: decode.memoryMb,
+        engine: 'google',
+      });
+      return voice;
+    } catch (error) {
+      if (error instanceof VoiceEngineError && error.code === 'not_ready') throw error;
+      await end();
+      this.parts.log.warn('voice.engine.load_error', {
+        reason: String((error as Error)?.message ?? error).slice(0, 400),
+        engine: 'google',
+      });
+      throw new VoiceEngineError('load_failed', SENTENCES.load_failed, { cause: error });
+    }
+  }
+
+  private async loadWith(kind: RuntimeKind, generation: number): Promise<SpeechThread> {
+    const files = this.parts.files;
+    let call: Parameters<SpeechThread['call']>;
+    if (kind === 'native') {
+      // EVERY native load re-hashes the addon, both shared libraries AND the models (a second or two on top of the model
+      // load): the files sit in a folder other programs of this user can write, and what is hashed here is what is loaded next.
+      const bad = await unverified(files, this.nativeSet);
+      if (bad.length > 0) {
+        // Not the pinned bytes: not loaded, and deleted, so the next Install fetches them again.
+        for (const file of bad) await files.remove(file);
+        throw new VoiceEngineError('hash_mismatch', SENTENCES.hash_mismatch);
+      }
+      const addon = this.nativeAddonFiles.find(file => file.role === NATIVE_ADDON_ROLE);
+      if (addon === undefined) throw new VoiceEngineError('not_ready', 'Speech is not installed on this machine yet.');
+      const path = (role: string): string => files.pathOf({ role });
+      const small = await this.bytesOf<NativeLoadRole>(NATIVE_LOAD_ROLES);
+      call = [
+        {
+          kind: 'load',
+          engine: 'native',
+          addon: files.pathOf(addon),
+          threads: this.parts.native?.threads() ?? 1,
+          paths: { encoder: path('encoder'), decoder: path('decoder'), joiner: path('joiner'), tokens: path('tokens') },
+          files: small,
+        },
+        Object.values(small),
+      ];
+    } else {
+      const loaded = await this.bytesOf<LoadRole>(LOAD_ROLES);
+      call = [{ kind: 'load', engine: 'wasm', files: loaded }, Object.values(loaded)];
+    }
+    if (generation !== this.generation) throw new VoiceEngineError('not_ready', SUPERSEDED);
+    const thread = this.parts.start(kind);
+    thread.onEnd(stopped => {
+      if (this.thread === thread) {
+        this.thread = undefined;
+        this.loadedAt = undefined;
+        this.loading = undefined;
+      }
+      if (stopped !== undefined && kind === 'native') this.noteStopped(stopped, 'native');
+    });
+    try {
+      const reply = await thread.call(...call);
+      if (reply.kind !== 'load') throw new Error('unexpected reply');
+      if (generation !== this.generation) {
+        // Unloaded or removed while this was loading: this thread was never published, so it ends here.
+        await thread.terminate();
+        throw new VoiceEngineError('not_ready', SUPERSEDED);
+      }
+      this.thread = thread;
+      this.loadedAt = { thread, kind, choice: this.googleChoice, loadMs: reply.loadMs, memoryMb: reply.memoryMb };
+      this.parts.log.info('voice.engine.loaded', {
+        loadMs: Math.round(reply.loadMs),
+        memoryMb: reply.memoryMb,
+        engine: kind,
+      });
+      return thread;
+    } catch (error) {
+      if (error instanceof VoiceEngineError && error.code === 'not_ready') throw error;
+      await thread.terminate();
+      this.parts.log.warn('voice.engine.load_error', {
+        reason: String((error as Error)?.message ?? error).slice(0, 400),
+        engine: kind,
+      });
+      throw new VoiceEngineError('load_failed', SENTENCES.load_failed, { cause: error });
+    }
+  }
+}

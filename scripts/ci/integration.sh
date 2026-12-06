@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root_dir="$(git rev-parse --show-toplevel)"
+cd "${root_dir}"
+./scripts/ci/setup.sh
+export FY_CI_SETUP_DONE=1
+mapfile -t groups < <(jq -r '.int[].name' config/test-groups.json)
+# A tier with no group holds no test file: scripts/validate/test-tiers.sh refuses an integration test that
+# no group would run. So an empty list is the honest "nothing to run yet", never a skipped suite.
+if [[ ${#groups[@]} -eq 0 ]]; then
+  echo "✅ No integration test group is configured and no integration test exists yet: nothing to run" |
+    tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  exit 0
+fi
+./scripts/ci/warm-chrome.sh
+export FY_CI_CHROME_WARM=1
+rm -rf coverage/int/groups
+status=0
+# THE MEMORY LOG. Run 47508378700 had Chromium renderers crash ("Target crashed") and then the whole step SIGKILLed (exit
+# 137) at 33 min, all six shards at once: nothing below could say why, because the shells that would have said it died too.
+# Every 15 s: available memory, the job cgroup's OOM-kill count, and the six biggest commands by summed RSS, appended line by
+# line to coverage/ci/int/memory.log (uploaded with the shard logs; nightly-int-verdict.sh reports its low point).
+mkdir -p coverage/ci/int
+sample_memory() {
+  set +eo pipefail # a sample that cannot read something writes '?' or less; it never ends the loop
+  local events cgroup
+  cgroup="$(sed -n 's|^0::||p' /proc/self/cgroup 2>/dev/null || true)"
+  events="/sys/fs/cgroup${cgroup}/memory.events"
+  while :; do
+    printf '%s\tavail_mb=%s\toom_kill=%s\ttop=%s' "$(date -u +%H:%M:%S)" \
+      "$(awk '$1 == "MemAvailable:" { print int($2 / 1024) }' /proc/meminfo)" \
+      "$(awk '$1 == "oom_kill" { print $2 }' "${events}" 2>/dev/null || echo '?')" \
+      "$(ps -eo rss=,comm= | awk '{ s[$2] += $1 } END { for (k in s) print int(s[k] / 1024), k }' | sort -rn | head -6 |
+        awk '{ printf "%s%s:%sMB", (NR > 1 ? "," : ""), $2, $1 }')"
+    # Per group: `<group>:<tree MB>/<runner MB>` — everything under that group's `test.sh int <group>` (its bun test runner,
+    # Chromium, scene servers, daemons), then the `bun test` runner alone, so a runner that grows from file to file shows.
+    ps -eo pid=,ppid=,rss=,args= | awk '
+      { pid = $1; parent[pid] = $2; rss[pid] = $3; $1 = $2 = $3 = ""; args[pid] = $0
+        if (match(args[pid], /scripts\/ci\/test\.sh int [A-Za-z0-9_-]+/)) { split(substr(args[pid], RSTART, RLENGTH), w, " "); root[pid] = w[3] } }
+      END {
+        for (pid in rss) {
+          for (p = pid; p in parent && !(p in root); p = parent[p]) {}
+          if (!(p in root)) continue
+          tree[root[p]] += rss[pid]
+          if (args[pid] ~ /^ *bun test /) runner[root[p]] += rss[pid]
+        }
+        line = ""; for (g in tree) line = line (line == "" ? "" : ",") g ":" int(tree[g] / 1024) "/" int(runner[g] / 1024)
+        printf "\tgroups=%s", line
+      }'
+    echo
+    sleep 15
+  done
+}
+sample_memory >>coverage/ci/int/memory.log 2>/dev/null &
+sampler=$!
+# test.sh writes each group's own LCOV/config. Its swept.sh makes a unique /tmp/fyt.* root,
+# sealed HOME, Chrome profiles and tmux sockets; ports are OS-assigned (test-tiers contract).
+./scripts/ci/parallel.sh coverage/ci/int 6 ./scripts/ci/test.sh int -- "${groups[@]}" || status=1
+kill "${sampler}" 2>/dev/null || true
+./scripts/ci/coverage-ledger.sh int --groups coverage/int/groups || status=1
+# THE GUARANTEE PROOF (redesign §10.5), integration half: the rows with a test in tests/integration/ passed in the
+# JUnit reports this job just wrote (the unit rows are proven by quick.sh from the unit reports). Only the `guarantees` check
+# runs here: `guarantee-owner` reads source alone and quick.sh already judges it.
+# STRICT MODE is required here too (see quick.sh): the rows of still-pending packages count.
+bun scripts/validate/guarantees.ts --strict --tier int --results coverage/int || status=1
+bun scripts/validate/parity-ticks.ts --tier int --results coverage/int || status=1
+exit "${status}"

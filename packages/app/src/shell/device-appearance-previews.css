@@ -1,0 +1,149 @@
+/* ============================================================================
+   The Look previews (shell/device-appearance-previews.tsx): colour mode, text size, motion. Each scene fills the
+   160 x 100 `.fy-sp` frame. Theme tokens only; the only literals are sizes. A scene's own movement hangs off
+   `.fy-sp:not([data-sp-state='still'])` (kept in the paused state too, so a pause holds its phase) and only ever animates `transform`/`opacity`.
+   ========================================================================== */
+
+.fy-dap-frame {
+  background: var(--surface-2);
+  inset: 0;
+  position: absolute;
+}
+
+/* ---- colour mode: one tiny chat per tone; its `data-swatch` re-declares that tone's tokens ---- */
+/* ONE OUTLINE for the whole scene, over both tones: the half that matches the page has the page's own colour and would have no edge
+   (L280b). It is the page's own muted ink, so it reads against a light page and a dark one, and it is drawn above the halves. */
+.fy-dap-frame[data-dap-mode]::after {
+  border-radius: var(--radius-control);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--muted) 60%, transparent);
+  content: '';
+  inset: 0;
+  pointer-events: none;
+  position: absolute;
+  z-index: 1;
+}
+.fy-dap-pane {
+  background: var(--bg);
+  color: var(--fg);
+  display: flex;
+  gap: 6px;
+  inset: 0;
+  padding: 8px;
+  position: absolute;
+}
+.fy-dap-half {
+  clip-path: inset(0 0 0 50%);
+  inset: 0;
+  position: absolute;
+}
+.fy-dap-rail {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  flex: 0 0 22px;
+}
+.fy-dap-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.fy-dap-line {
+  background: var(--muted);
+  border-radius: 2px;
+  display: block;
+  height: 4px;
+  opacity: 0.6;
+  width: 40%;
+}
+.fy-dap-bubble {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  display: block;
+  height: 18px;
+  width: 78%;
+}
+.fy-dap-bubble--mine {
+  align-self: flex-end;
+  background: var(--accent-soft);
+  border-color: var(--accent-border, var(--accent));
+  width: 56%;
+}
+.fy-dap-chip {
+  background: var(--accent);
+  border-radius: 999px;
+  display: block;
+  height: 8px;
+  margin-top: auto;
+  width: 32px;
+}
+
+/* ---- text size: the lines scale, the button does not ---- */
+.fy-dap-frame--text {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  padding: 0 10px;
+}
+.fy-dap-frame--text {
+  --dap-scale: 1;
+}
+.fy-dap-frame--text[data-dap-scale='large'] {
+  --dap-scale: 1.12;
+}
+.fy-dap-frame--text[data-dap-scale='larger'] {
+  --dap-scale: 1.25;
+}
+.fy-dap-type {
+  color: var(--fg);
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  font-family: var(--font-ui);
+  gap: 2px;
+  min-width: 0;
+}
+.fy-dap-type__title {
+  font-size: calc(18px * var(--dap-scale));
+  line-height: 1.1;
+}
+.fy-dap-type__line {
+  color: var(--muted);
+  font-size: calc(9px * var(--dap-scale));
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+/* A touch target: the same 20 x 14 at every size. */
+.fy-dap-button {
+  background: var(--accent);
+  border-radius: 4px;
+  flex: none;
+  height: 14px;
+  width: 20px;
+}
+
+/* ---- motion: the style's own spinner, moving or at rest ----
+   The mark is the real `Spinner`, so it wears whatever the page's style draws (a bar sweep, blocks, a ring...). "Still" holds
+   it with no running animation at all (a still preview is a decision, so it beats a style's own animation rules). A moving
+   one keeps turning after the preview's one play has settled: a busy mark that froze would read as a hung one. */
+.fy-dap-frame--motion {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  justify-content: center;
+}
+.fy-dap-caption {
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: 10px;
+}
+/* `:root` and a doubled class lift this over the spinner's own reduced-motion pulse (`:root[data-motion='reduced'] .fy-spinner.fy-spinner`). */
+:root .fy-dap-frame--motion[data-dap-motion='still'] :is(.fy-spinner.fy-spinner, .fy-spinner.fy-spinner *) {
+  animation: none !important;
+}

@@ -1,0 +1,163 @@
+/**
+ * Which CLIs a login drives, and what each one is given (docs/provider-presets.md § One login, both
+ * CLIs).
+ *
+ * A sign-in login drives the one CLI it signed in to. An ENVIRONMENT login drives one CLI too — its
+ * `harness`, with its `env` and (Codex) its `codexProvider` at the top of the file — unless it has
+ * HALVES: `claude:` and/or `codex:`, each with its own `env` (and, for Codex, its `codexProvider`). A
+ * provider that serves both an Anthropic-compatible endpoint and a Responses endpoint is one login with
+ * one secret and two halves, and a runtime on it runs whichever CLI it is for.
+ *
+ * With halves, the top-level `env` is SHARED: every half gets it, and a half's own variable of the same
+ * name wins. `harness` still names one of the halves: the CLI a runtime on the login runs when nothing
+ * else says (`./scope.ts` `runtimeHarness`).
+ *
+ * Pure.
+ */
+import { type HarnessKind, harnessKey, supportedKinds } from './harness.ts';
+import type { CodexProvider } from './environment.ts';
+import { keyToolsOf } from './key-tools.ts';
+
+/** What one CLI is given by a login: its variables, and — Codex — the model provider it points at. */
+export interface CredentialHalf {
+  readonly env: Readonly<Record<string, string>>;
+  readonly codexProvider?: CodexProvider;
+}
+
+/** The fields of a login this module reads. */
+export interface HalvedCredential {
+  readonly harness: HarnessKind;
+  readonly store: 'host' | 'ferretry' | 'environment';
+  /** The preset the login was made from, when it was. */
+  readonly preset?: string;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly codexProvider?: CodexProvider;
+  readonly claude?: { readonly env?: Readonly<Record<string, string>>; readonly codexProvider?: CodexProvider };
+  readonly codex?: { readonly env?: Readonly<Record<string, string>>; readonly codexProvider?: CodexProvider };
+}
+
+const ORDER: readonly HarnessKind[] = supportedKinds();
+
+/** Whether the login is written with `claude:` / `codex:` halves. */
+export const hasHalves = (credential: HalvedCredential): boolean =>
+  credential.store === 'environment' && (credential.claude !== undefined || credential.codex !== undefined);
+
+/** Each CLI the login drives, with what that CLI is given. */
+export function credentialHalves(credential: HalvedCredential): Partial<Record<HarnessKind, CredentialHalf>> {
+  if (credential.store !== 'environment') return { [credential.harness]: { env: {} } };
+  const shared = credential.env ?? {};
+  if (!hasHalves(credential)) {
+    return {
+      [credential.harness]: {
+        env: shared,
+        ...(credential.codexProvider === undefined ? {} : { codexProvider: credential.codexProvider }),
+      },
+    };
+  }
+  const halves: Partial<Record<HarnessKind, CredentialHalf>> = {};
+  for (const harness of ORDER) {
+    const half = credential[harness];
+    if (half === undefined) continue;
+    halves[harness] = {
+      env: { ...shared, ...half.env },
+      ...(half.codexProvider === undefined ? {} : { codexProvider: half.codexProvider }),
+    };
+  }
+  return halves;
+}
+
+/** The CLIs a login drives, Claude Code first. */
+export const credentialHarnesses = (credential: HalvedCredential): readonly HarnessKind[] => {
+  const halves = credentialHalves(credential);
+  return ORDER.filter(harness => halves[harness] !== undefined);
+};
+
+/**
+ * The tools beyond Claude Code and Codex that spend ONE key of their own (GitHub Copilot's token, Kiro's API key): the preset a login
+ * for that tool is made from, and the one credential variable the tool is given.
+ */
+const EXCLUSIVE: readonly { readonly tool: string; readonly preset: string; readonly variable: string }[] = [
+  { tool: 'copilot', preset: 'github-copilot-api-key', variable: 'COPILOT_GITHUB_TOKEN' },
+  { tool: 'kiro', preset: 'kiro-api-key', variable: 'KIRO_API_KEY' },
+];
+
+/** Those tools: the registered tools beyond Claude Code and Codex that a login can be made for by its key. */
+export const SPENDER_TOOLS: readonly string[] = EXCLUSIVE.map(item => item.tool);
+
+/** The tool whose key this variable is; absent for any other name. */
+export const variableOwner = (name: string): string | undefined => EXCLUSIVE.find(item => item.variable === name)?.tool;
+
+/** The one credential variable an exclusive tool is given; absent for any other harness. */
+export const exclusiveVariable = (tool: string): string | undefined =>
+  EXCLUSIVE.find(item => item.tool === tool)?.variable;
+
+/**
+ * The one tool whose key any of these variables is; absent when none, and absent when two tools' keys are named (nothing here
+ * can say which one the login is for).
+ */
+export const variableSpender = (names: Iterable<string>): string | undefined => {
+  const tools = new Set([...names].flatMap(name => variableOwner(name) ?? []));
+  return tools.size === 1 ? [...tools][0] : undefined;
+};
+
+/** The one plain sentence a login that names two tools' keys and no preset is refused with. */
+export const ambiguousLoginSentence = (login: string): string =>
+  `Login ${login} holds keys for two different tools and was not made from a preset, so it is not clear which tool it is for; give each key its own login`;
+
+/**
+ * Who owns an environment login: an exclusive `tool` (its preset says so), the `shared` provider harnesses (Claude Code, Codex, OpenCode),
+ * or nobody clearly (`ambiguous`). The DECLARED preset decides — never which variables the login happens to carry, so a supplemental
+ * key cannot take a login over. Only a login with no preset falls back to its variable names, and two tools' keys there are ambiguous.
+ */
+export function loginOwner(
+  credential: HalvedCredential,
+): { readonly kind: 'tool'; readonly tool: string } | { readonly kind: 'shared' | 'ambiguous' } {
+  if (credential.store !== 'environment') return { kind: 'shared' };
+  if (credential.preset !== undefined) {
+    const declared = EXCLUSIVE.find(item => item.preset === credential.preset);
+    return declared === undefined ? { kind: 'shared' } : { kind: 'tool', tool: declared.tool };
+  }
+  const tools = new Set(
+    [credential.env, credential.claude?.env, credential.codex?.env].flatMap(env =>
+      Object.keys(env ?? {}).flatMap(name => variableOwner(name) ?? []),
+    ),
+  );
+  if (tools.size > 1) return { kind: 'ambiguous' };
+  const [tool] = tools;
+  return tool === undefined ? { kind: 'shared' } : { kind: 'tool', tool };
+}
+
+/**
+ * Registered harnesses that can spend this login; OpenCode accepts environment logins only, Copilot and Kiro the login made for them.
+ * An ambiguous login advertises what a keyless login would (a login must name a harness); every launch of it is refused instead.
+ */
+export const credentialHarnessKeys = (credential: HalvedCredential): readonly string[] => {
+  const owner = loginOwner(credential);
+  return owner.kind === 'tool'
+    ? [owner.tool]
+    : [
+        ...credentialHarnesses(credential).map(harnessKey),
+        // A tool of a SHARED provider key (dsh, on a DeepSeek login) comes in addition to these, never instead of one (`key-tools.ts`).
+        ...(credential.store === 'environment'
+          ? ['opencode', ...(owner.kind === 'shared' ? keyToolsOf(credential) : [])]
+          : []),
+      ];
+};
+
+/** What `harness` is given by the login, or `undefined` when the login does not drive it. */
+export const credentialHalf = (credential: HalvedCredential, harness: HarnessKind): CredentialHalf | undefined =>
+  credentialHalves(credential)[harness];
+
+/**
+ * Every variable the login sets for any CLI, a half's own winning over the shared ones and Claude
+ * Code's over Codex's for one name. For what judges the WHOLE login — which secrets it names, where it
+ * sends a key, its Test and its quota — never for a launch, which reads one half.
+ */
+export function credentialVariables(credential: HalvedCredential): Readonly<Record<string, string>> {
+  const halves = credentialHalves(credential);
+  return Object.assign({}, ...ORDER.toReversed().map(harness => halves[harness]?.env ?? {}));
+}
+
+/** The login's Codex model provider, whichever shape it is written in. */
+export const credentialCodexProvider = (credential: HalvedCredential): CodexProvider | undefined =>
+  credentialHalves(credential).codex?.codexProvider;

@@ -1,0 +1,26 @@
+{
+  "name": "@ferretry/plugin-kiro",
+  "version": "5.0.0",
+  "private": true,
+  "description": "Kiro CLI harness: pinned official release, private per-ferret KIRO_HOME, never the cloud sandbox",
+  "type": "module",
+  "ferretry": {
+    "id": "kiro",
+    "manifest": "./manifest.ts"
+  },
+  "exports": {
+    "./contract": "./contract/index.ts",
+    "./manifest": "./manifest.ts",
+    "./daemon": "./daemon/index.ts",
+    "./app": "./app/index.ts",
+    "./cli": "./cli/index.ts"
+  },
+  "dependencies": {
+    "@ferretry/kernel": "workspace:*",
+    "@ferretry/core-ferrets": "workspace:*",
+    "@ferretry/plugin-logins": "workspace:*",
+    "@ferretry/std": "workspace:*",
+    "zod": "4.4.3"
+  },
+  "sideEffects": false
+}

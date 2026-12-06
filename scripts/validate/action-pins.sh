@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+mode="${1:-}"
+map_file="config/action-trust.json"
+
+[ "${mode}" != "trusted" ] && [ "${mode}" != "non-trusted" ] && echo "❌ mode must be 'trusted' or 'non-trusted'" >&2 && exit 1
+[ ! -f "${map_file}" ] && echo "❌ '${map_file}' is missing" >&2 && exit 1
+jq -e '.schemaVersion == 1 and (.actions | type == "object") and ([.actions[] | select(. != "trusted" and . != "non-trusted")] | length == 0)' "${map_file}" >/dev/null || {
+  echo "❌ '${map_file}' has an invalid schema or classification" >&2
+  exit 1
+}
+
+tmp="$(mktemp)"
+seen="$(mktemp)"
+trap 'rm -f "${tmp}" "${seen}"' EXIT
+rg -n --no-heading '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+[^[:space:]]+' .github --glob '*.yml' --glob '*.yaml' >"${tmp}" || true
+
+while IFS=: read -r file line body; do
+  [ -n "${body}" ] || continue
+  raw="$(echo "${body#*uses:}" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+  [ "${raw#./}" != "${raw}" ] && continue
+  reference="$(echo "${raw%%#*}" | sed -E 's/[[:space:]]+$//')"
+  reference="${reference#\"}"
+  reference="${reference%\"}"
+  reference="${reference#\'}"
+  reference="${reference%\'}"
+  action="${reference%@*}"
+  ref="${reference##*@}"
+  printf '%s\n' "${action}" >>"${seen}"
+  classification="$(jq -r --arg action "${action}" '.actions[$action] // empty' "${map_file}")"
+  [ -z "${classification}" ] && echo "❌ ${file}:${line}: action '${action}' has no authored trust classification" >&2 && exit 1
+  [ "${classification}" != "${mode}" ] && continue
+  # EVERY external action is pinned to a full 40-hex commit SHA with its tag as a trailing comment,
+  # trusted or not: a tag (even a major) can be moved, a SHA cannot (docs/standards/ci-cd/index.md).
+  [[ ${ref} =~ ^[0-9a-fA-F]{40}$ ]] || {
+    echo "❌ ${file}:${line}: ${classification} action '${action}' must use an exact 40-hex SHA, got '${ref}'" >&2
+    exit 1
+  }
+  comment="${raw#*#}"
+  [ "${comment}" = "${raw}" ] && echo "❌ ${file}:${line}: SHA pin needs its tag as a trailing comment" >&2 && exit 1
+  [[ ${comment} =~ v[0-9]+([.][0-9x]+)* ]] || {
+    echo "❌ ${file}:${line}: trailing comment must name the source tag" >&2
+    exit 1
+  }
+done <"${tmp}"
+
+sort -u -o "${seen}" "${seen}"
+while IFS= read -r action; do
+  rg -qxF "${action}" "${seen}" || {
+    echo "❌ '${map_file}' classifies unused action '${action}'" >&2
+    exit 1
+  }
+done < <(jq -r '.actions | keys[]' "${map_file}")
+
+echo "✅ ${mode} action pins conform"

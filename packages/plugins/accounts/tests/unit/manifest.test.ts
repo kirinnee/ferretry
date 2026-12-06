@@ -1,0 +1,99 @@
+import { describe, expect, test } from 'bun:test';
+import { AUDIT, CONFIGURE, NARROW_CONFIGURE, SKIP_READ, USE } from '../../contract/index.ts';
+import { STEP_UP_ACTS } from '@ferretry/core-gate/contract';
+import manifest from '../../manifest.ts';
+
+const routes = manifest.actions.routes;
+const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
+  allowed.some(each => JSON.stringify(each) === JSON.stringify(given));
+
+describe('accounts manifest', () => {
+  test("declares today's account, rule, secure-copy, task-plan and phone-approval routes", () => {
+    expect(routes).toHaveLength(65);
+  });
+  test('the removed saved-login routes and secret entry verbs are not declared (S84)', () => {
+    expect(routes.some(entry => entry.key.includes('/v1/secrets/logins'))).toBe(false);
+    expect(manifest.actions.cli.some(entry => entry.verb.startsWith('secret'))).toBe(false);
+  });
+  test('only the hint is a ferret route; every other account route is a person on the operator minimum', () => {
+    const ferretRoutes = routes.filter(entry => entry.caller === 'any').map(entry => entry.key);
+    expect(ferretRoutes).toEqual(['GET /v1/accounts/hint']);
+    for (const entry of routes) expect(entry.minimum).toBe('operator');
+  });
+  test('I178 login routes need secrets use to list and secrets configure to change, and each change is a kept secrets.changed', () => {
+    const login = routes.filter(
+      entry =>
+        entry.key.includes(' /v1/accounts') &&
+        !entry.key.includes('/v1/accounts/plans') &&
+        !entry.key.includes('/sign-in-rules/'),
+    );
+    expect(login.length).toBeGreaterThan(20);
+    const list = login.find(entry => entry.key === 'GET /v1/accounts');
+    expect(list?.capability).toEqual(USE.secrets);
+    for (const entry of login) {
+      if (entry.key.startsWith('GET ')) {
+        // A read: never recorded as a change, never below secrets use (a stage read is the owner's configure).
+        expect(oneOf(entry.capability, [USE.secrets, CONFIGURE.secrets])).toBe(true);
+        expect(entry.audit).toEqual(SKIP_READ);
+      } else {
+        // A change: secrets configure (the default's line may narrow), and a kept secrets.changed record.
+        expect(oneOf(entry.capability, [CONFIGURE.secrets, NARROW_CONFIGURE.secrets])).toBe(true);
+        expect(entry.audit).toEqual({ record: AUDIT.secretsChanged });
+      }
+    }
+  });
+  test('lists the agent tools (account_hint, the four secure-copy tools and the asking tools, signin_plan with its old name task_plan), none showing a value', () => {
+    expect(manifest.actions.agentTools.map(entry => entry.name)).toEqual([
+      'account_hint',
+      'secure_copy',
+      'secure_list',
+      'secure_discard',
+      'secure_paste',
+      'account_propose',
+      'signin_plan',
+      'task_plan',
+    ]);
+    for (const entry of manifest.actions.agentTools) expect(entry.guard).not.toBe('secrets');
+  });
+  test('needs the Vault, its sealed documents and Asks, and takes the phone-approval, secure-copy, saved-login, sign-in-approval and four step-up stage hooks', () => {
+    expect(Object.keys(manifest.needs ?? {}).sort()).toEqual(['asks', 'gate', 'sealed', 'vault']);
+    expect(manifest.hooks.takes.map(take => `${take.hook.name}:${take.key}`)).toEqual([
+      'redaction.sources:source',
+      'input.phone-approval:phone',
+      'input.secure-copy:copy',
+      'input.saved:saved',
+      'ask.sources:sign-in-approval',
+      'step-up.stages:add-2fa-key',
+      'step-up.stages:approve-task-plan',
+      'step-up.stages:approve-sign-in-rule',
+      'step-up.stages:approve-paste-rule',
+    ]);
+  });
+  test('viewing sign-in plans asks to show them, never to open a terminal', () => {
+    const claim = routes.find(route => route.key === 'GET /v1/accounts/plans')?.capability;
+    expect(claim?.act).toBe(STEP_UP_ACTS.showSignInPlans);
+  });
+});
+
+describe('accounts manifest: where each account lives (G4 U8)', () => {
+  test('the graph is read with secrets use and forgotten with secrets configure, by a person only, and no value is its answer', () => {
+    const read = routes.find(route => route.key === 'GET /v1/accounts/identity-links');
+    expect(read).toMatchObject({ minimum: 'operator', caller: 'person', capability: USE.secrets, audit: SKIP_READ });
+    const again = routes.find(
+      route => route.key === 'POST /v1/accounts/sign-ins/:signIn/identity-links/:identity/link-again',
+    );
+    expect(again).toMatchObject({
+      minimum: 'operator',
+      caller: 'person',
+      capability: CONFIGURE.secrets,
+      audit: { record: AUDIT.secretsChanged },
+    });
+    const forget = routes.find(route => route.key === 'DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity');
+    expect(forget).toMatchObject({
+      minimum: 'operator',
+      caller: 'person',
+      capability: CONFIGURE.secrets,
+      audit: { record: AUDIT.secretsChanged },
+    });
+  });
+});

@@ -1,0 +1,121 @@
+# A Go stub is built per target and the shim swaps the prebuilt Bun binary in (prebuilt builder
+# is Pro-only); GoReleaser owns archives, checksums, the cask, and the GitHub release.
+# Two-name model: project_name is the PRODUCT (matches root package.json name), binary/archive
+# names are the BINARY (matches the CLI package's bin key). scripts/local/rename.sh rewrites both.
+version: 2
+
+project_name: ferretry
+
+builds:
+  - id: bun-cli
+    main: ./goreleaser.go
+    binary: fy
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    # Only darwin arm64 ships (no intel mac).
+    ignore:
+      - goos: darwin
+        goarch: amd64
+    hooks:
+      post:
+        - cmd: ./scripts/release/goreleaser-shim.sh "{{ .Path }}" "{{ .Os }}" "{{ .Arch }}"
+  - id: bun-daemon
+    main: ./goreleaser.go
+    binary: fyd
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    # Only darwin arm64 ships (no intel mac).
+    ignore:
+      - goos: darwin
+        goarch: amd64
+    hooks:
+      post:
+        - cmd: ./scripts/release/goreleaser-shim.sh "{{ .Path }}" "{{ .Os }}" "{{ .Arch }}"
+  # The daemon's browser worker: the Browsers package's bin entry (the kernel never points into a plugin),
+  # run from beside the daemon. Every channel below ships it, or the browser pane and the agents' browser
+  # tools cannot start.
+  - id: bun-browser-worker
+    main: ./goreleaser.go
+    binary: fyd-browser-worker
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    ignore:
+      - goos: darwin
+        goarch: amd64
+    hooks:
+      post:
+        - cmd: ./scripts/release/goreleaser-shim.sh "{{ .Path }}" "{{ .Os }}" "{{ .Arch }}"
+
+archives:
+  - id: archive
+    ids: [bun-cli, bun-daemon, bun-browser-worker]
+    formats: [tar.gz]
+    name_template: 'fy_{{ .Os }}_{{ .Arch }}'
+
+checksum:
+  name_template: 'checksums.txt'
+
+# Linux packages are named after the BINARY and pushed to Gemfury (apt.fury.io/yum.fury.io,
+# account kirinnee) by scripts/release/fury.sh — see INSTALLATION.md.
+nfpms:
+  - id: packages
+    ids: [bun-cli, bun-daemon, bun-browser-worker]
+    package_name: fy
+    # Derives from package_name so rename.sh --bin only has to rewrite the line above.
+    file_name_template: '{{ .PackageName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}'
+    formats: [deb, rpm]
+    maintainer: kirinnee <kirinnee97@gmail.com>
+    homepage: https://github.com/kirinnee/ferretry
+    description: Command-line client for the per-host agent daemon
+    # The daemon's hosted tunnel carrier runs `cloudflared` (docs/relay-protocol.md §15). Neither
+    # Debian nor Fedora ships it in the default repositories (Cloudflare publishes its own), so it is a
+    # weak dependency here: installed when a configured repository has it, never a reason the install
+    # fails. Without it the tunnel carrier is off and `fyd --check` names the remedy.
+    recommends:
+      - cloudflared
+    bindir: /usr/bin
+
+release:
+  # replace: CD reruns must be idempotent — a rerun re-uploads the same tag's assets
+  mode: replace
+  github:
+    owner: kirinnee
+    name: ferretry
+  # install.sh is served from the GitHub release (see INSTALLATION.md's one-line installer).
+  extra_files:
+    - glob: scripts/release/install.sh
+
+# The cask is committed INTO THIS REPO under Casks/ (no separate homebrew-tap repo):
+#   brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry && brew install --cask ferretry
+homebrew_casks:
+  - &release_cask
+    name: ferretry
+    conflicts:
+      - cask: ferretry@4
+    ids: [archive]
+    binaries: [fy, fyd, fyd-browser-worker]
+    repository:
+      owner: kirinnee
+      name: ferretry
+    directory: Casks
+    homepage: https://github.com/kirinnee/ferretry
+    description: Command-line client for the per-host agent daemon
+    # The daemon's hosted tunnel carrier runs `cloudflared` (docs/relay-protocol.md §15). It is a
+    # DEPENDENCY, never a download: Homebrew installs it beside the daemon, and Ferretry never fetches
+    # a binary itself. Without it the tunnel carrier is off and `fyd --check` says so.
+    dependencies:
+      - formula: cloudflared
+    # The Bun binary ships unsigned; strip the macOS quarantine attribute on install.
+    hooks:
+      post:
+        install: |
+          if OS.mac?
+            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/fy", "#{staged_path}/fyd", "#{staged_path}/fyd-browser-worker"]
+          end
+  # Every v4 release refreshes this cask from its real archives and checksums.
+  # Releases of every other major leave the committed Casks/ferretry@4.rb untouched.
+  - <<: *release_cask
+    name: ferretry@4
+    conflicts:
+      - cask: ferretry
+    skip_upload: '{{ ne .Major 4 }}'

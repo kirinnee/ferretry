@@ -1,0 +1,101 @@
+/* THE ANSWER ROW (`action-row.tsx`): layout only, no colour, so every style family keeps its own buttons.
+   Q6 (owner ruling C-6, "dont make the button take the full width"): an answer is CONTENT-SIZED with a sensible minimum
+   (12rem), on a phone too, never stretched to the container; a long label grows its button, and the label stays on one line.
+   Phone: stacked, the way on first, each answer at its own width at the start edge. The component puts the answers in the DOM in the
+   order they are drawn (phone: primary, secondary; desktop: secondary, primary), so Tab and a screen reader follow the
+   picture: nothing here reverses a direction. Desktop: one row, the answers side by side at the container's right edge. */
+.fy-action-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+.fy-action-row > .kt-btn {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  inline-size: auto;
+  /* Never wider than the column, never narrower than 12rem (or the column when that is narrower still). */
+  max-inline-size: 100%;
+  min-inline-size: min(12rem, 100%);
+  height: auto;
+  min-block-size: 44px;
+  padding-block: 0.75rem;
+  white-space: nowrap;
+}
+/* THE ROW FITS ITS CONTAINER, NOT THE WINDOW. A panel in a wide window can be narrow (a Settings panel at a 1280 window holds
+   this row in a 309px column), so the side-by-side group is chosen by the row's OWN width: the row is its own size container
+   and its answers go side by side only when both fit (2 x 12rem and the 12px gap, 24.75rem). Narrower, they wrap
+   and are the phone's: one per line, each at its own width, in the same DOM order (so Tab still follows the picture). */
+.fy-action-row {
+  container-type: inline-size;
+}
+@media (min-width: 640px) {
+  .fy-action-row {
+    flex-direction: row;
+    flex-wrap: wrap;
+    /* Stretch, so the two answers are one height even when one carries an icon (a centred row let a taller button sit off the other's top). */
+    align-items: stretch;
+    /* C59 O8-2: ONE GROUP at the container's right edge (the way out beside the way on), not one answer on each edge: the
+       Linear / Stripe onboarding pattern. Two buttons 396px apart read as two unrelated halves of a wide page; side by side
+       they read as one question with its two answers. A lone answer (primary or secondary) is the same group of one. */
+    justify-content: flex-end;
+  }
+  /* A container too narrow for the group: the row wraps, each answer on its own line at the phone's start edge (an auto end
+     margin pushes it left; the row itself cannot be queried, only what is inside it). */
+  @container (max-width: 24.74rem) {
+    .fy-action-row > .kt-btn {
+      margin-inline-end: auto;
+    }
+  }
+}
+
+/* AN INLINE ACTION is text, not a button ("Rename" on the "This device will be called X" line, "Let an agent do it" after a sentence): it sits ON the line at the line's own size and
+   height, so the sentence stays one even line. On a touch screen its 44 px target is an invisible layer over the text (the
+   transcript's rule in design-system.css), never a taller box that makes the line uneven. */
+.fy-inline-action {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.fy-inline-action:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+:root .fy-inline-action {
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+}
+:root .fy-inline-action::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, 44px);
+  height: 44px;
+  transform: translate(-50%, -50%);
+}
+
+/* A GROUP OF RECOVERY ACTIONS (three or more, in an alert): one column on a phone, equal tracks on a desktop, every button the same
+   size, never a ragged set of content-sized buttons. */
+.fy-action-stack {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+.fy-action-stack > .kt-btn {
+  box-sizing: border-box;
+  height: auto;
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding-block: 0.75rem;
+  white-space: normal;
+}

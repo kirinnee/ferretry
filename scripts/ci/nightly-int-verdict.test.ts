@@ -1,0 +1,283 @@
+import { afterEach, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+// nightly-int-verdict.sh decides two things for int-after.yaml: whether the full integration set runs (`gate`), and
+// whether the night is red (`verdict`). Both run in a throwaway git repository with two shards and a fake `gh` that
+// applies the script's own `--jq` filter to a fixture, so the real filters are what is under test.
+const SCRIPT = join(import.meta.dir, 'nightly-int-verdict.sh');
+const GROUP_FILES = join(import.meta.dir, 'group-files.sh');
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const FAKE_GH = `#!/usr/bin/env bash
+# Records every call; \`api\` and \`issue list\` answer from a fixture through the caller's own --jq filter.
+echo "$*" >>"$FAKE_DIR/calls"
+[[ -n \${FAKE_GH_FAIL:-} ]] && exit 1
+jq_expr=""
+args=("$@")
+for ((i = 0; i < \${#args[@]}; i++)); do [[ \${args[i]} == --jq ]] && jq_expr=\${args[i + 1]}; done
+case "$1 $2" in
+api\\ *)
+  if [[ $2 == */jobs ]]; then fixture=jobs.json; else fixture=runs.json; fi
+  jq -r "$jq_expr" "$FAKE_DIR/$fixture" ;;
+issue\\ list) jq -r "$jq_expr" "$FAKE_DIR/issues.json" ;;
+*) exit 0 ;;
+esac
+`;
+
+const setup = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fy-nightly-'));
+  dirs.push(dir);
+  const repo = join(dir, 'repo');
+  const bin = join(dir, 'bin');
+  const parts = join(dir, 'parts');
+  for (const path of [join(repo, 'scripts/ci'), join(repo, 'config'), bin, parts]) mkdirSync(path, { recursive: true });
+  copyFileSync(SCRIPT, join(repo, 'scripts/ci/nightly-int-verdict.sh'));
+  copyFileSync(GROUP_FILES, join(repo, 'scripts/ci/group-files.sh'));
+  for (const file of [
+    'a/tests/integration/x',
+    'a/tests/integration/y',
+    'a/tests/integration/z',
+    'b/tests/integration/w',
+  ]) {
+    mkdirSync(join(repo, 'packages/plugins', file, '..'), { recursive: true });
+    writeFileSync(join(repo, 'packages/plugins', `${file}.test.ts`), '');
+  }
+  writeFileSync(
+    join(repo, 'config/test-groups.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      unit: [],
+      int: [
+        { name: 'shard-1', prefixes: ['packages/plugins/a/'] },
+        { name: 'shard-2', prefixes: ['packages/plugins/b/'] },
+      ],
+    }),
+  );
+  spawnSync('git', ['init', '-q'], { cwd: repo });
+  writeFileSync(join(dir, 'gh'), FAKE_GH);
+  copyFileSync(join(dir, 'gh'), join(bin, 'gh'));
+  chmodSync(join(bin, 'gh'), 0o755);
+  writeFileSync(join(dir, 'issues.json'), '[]');
+  writeFileSync(join(dir, 'runs.json'), '{"workflow_runs":[]}');
+  writeFileSync(join(dir, 'jobs.json'), '{"jobs":[]}');
+  const run = (args: string[], env: Record<string, string> = {}) =>
+    spawnSync('bash', ['scripts/ci/nightly-int-verdict.sh', ...args], {
+      cwd: repo,
+      encoding: 'utf8',
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        HOME: dir,
+        FAKE_DIR: dir,
+        GITHUB_REPOSITORY: 'o/r',
+        GITHUB_RUN_ID: '100',
+        GITHUB_SHA: 'abc',
+        GITHUB_OUTPUT: join(dir, 'output'),
+        GITHUB_STEP_SUMMARY: join(dir, 'summary'),
+        ...env,
+      },
+    });
+  const calls = () => {
+    try {
+      return readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n');
+    } catch {
+      return [];
+    }
+  };
+  const output = () => {
+    try {
+      return readFileSync(join(dir, 'output'), 'utf8');
+    } catch {
+      return '';
+    }
+  };
+  return { dir, parts, run, calls, output };
+};
+const group = (file: string, ...lines: string[]) => [
+  `::group::packages/plugins/${file}.test.ts:`,
+  ...lines,
+  '::endgroup::',
+];
+const finishedShard1 = [
+  ...group('a/tests/integration/x', '(pass) one'),
+  ...group('a/tests/integration/y', '(pass) two'),
+  ...group('a/tests/integration/z', '(pass) three'),
+  'Ran 3 tests across 3 files.',
+];
+const finishedShard2 = [...group('b/tests/integration/w', '(pass) one'), 'Ran 1 tests across 1 files.'];
+
+test('a green night closes the open issue and opens nothing', () => {
+  const t = setup();
+  writeFileSync(join(t.parts, 'shard-1.log'), finishedShard1.join('\n'));
+  writeFileSync(join(t.parts, 'shard-2.log'), finishedShard2.join('\n'));
+  for (const shard of ['shard-1', 'shard-2']) writeFileSync(join(t.parts, `${shard}.tsv`), `${shard}\t0\t10\n`);
+  writeFileSync(
+    join(t.dir, 'issues.json'),
+    '[{"number":7,"title":"Nightly full CI red"},{"number":8,"title":"other"}]',
+  );
+  const result = t.run(['verdict', t.parts, 'success']);
+  expect(result.stderr).not.toContain('❌');
+  expect(result.status).toBe(0);
+  expect(t.calls().some(call => call.startsWith('issue close 7 '))).toBe(true);
+  expect(t.calls().some(call => call.startsWith('issue create') || call.startsWith('issue comment'))).toBe(false);
+});
+
+test('a skipped integration job is no night: exit 0, no issue opened, commented on or closed', () => {
+  const t = setup();
+  writeFileSync(join(t.dir, 'issues.json'), '[{"number":7,"title":"Nightly full CI red"}]');
+  const result = t.run(['verdict', t.parts, 'skipped']);
+  expect(result.status).toBe(0);
+  expect(result.stderr).not.toContain('❌');
+  expect(t.calls().some(call => call.startsWith('issue'))).toBe(false);
+});
+
+test('a timeout is red: it names the files that never started, per shard, and opens the issue', () => {
+  const t = setup();
+  // shard-1 started x (finished) and y (never finished) and never reached z; its exit file was never written.
+  writeFileSync(
+    join(t.parts, 'shard-1.log'),
+    [
+      ...group('a/tests/integration/x', '(pass) one'),
+      '::group::packages/plugins/a/tests/integration/y.test.ts:',
+      '(pass) two',
+    ].join('\n'),
+  );
+  writeFileSync(join(t.parts, 'shard-2.log'), finishedShard2.join('\n'));
+  writeFileSync(join(t.parts, 'shard-2.tsv'), 'shard-2\t0\t10\n');
+  const result = t.run(['verdict', t.parts, 'cancelled']);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('shard-1: exit missing, files never started: 1');
+  expect(result.stderr).toContain('shard-2: exit 0, all 1 files started and finished');
+  const files = readFileSync(join(t.parts, 'shard-1.files.tsv'), 'utf8').trim().split('\n').sort();
+  expect(files).toEqual([
+    'packages/plugins/a/tests/integration/x.test.ts\tfinished',
+    'packages/plugins/a/tests/integration/y.test.ts\tinterrupted',
+    'packages/plugins/a/tests/integration/z.test.ts\tnever-started',
+  ]);
+  expect(readFileSync(join(t.dir, 'summary'), 'utf8')).toContain('Files never started (1):');
+  const create = t.calls().find(call => call.startsWith('issue create'));
+  expect(create).toContain('--title Nightly full CI red');
+  expect(create).toContain('--label nightly-red');
+});
+
+test('a red night comments on the open issue instead of opening a second one', () => {
+  const t = setup();
+  writeFileSync(join(t.parts, 'shard-1.log'), '');
+  writeFileSync(join(t.dir, 'issues.json'), '[{"number":7,"title":"Nightly full CI red"}]');
+  const result = t.run(['verdict', t.parts, 'failure']);
+  expect(result.status).toBe(1);
+  expect(t.calls().some(call => call.startsWith('issue comment 7 '))).toBe(true);
+  expect(t.calls().some(call => call.startsWith('issue create'))).toBe(false);
+});
+
+test('a failing test is counted once: the summary bun prints after the last file repeats it', () => {
+  const t = setup();
+  writeFileSync(
+    join(t.parts, 'shard-1.log'),
+    [
+      ...group('a/tests/integration/x', '(fail) it breaks [5ms]'),
+      ...group('a/tests/integration/y'),
+      ...group('a/tests/integration/z'),
+      '1 tests failed:',
+      '(fail) it breaks [5ms]',
+    ].join('\n'),
+  );
+  writeFileSync(join(t.parts, 'shard-2.log'), finishedShard2.join('\n'));
+  for (const shard of ['shard-1', 'shard-2'])
+    writeFileSync(join(t.parts, `${shard}.tsv`), `${shard}\t${shard === 'shard-1' ? 1 : 0}\t10\n`);
+  const result = t.run(['verdict', t.parts, 'failure']);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('files with a failing test: 1');
+  expect(readFileSync(join(t.parts, 'shard-1.files.tsv'), 'utf8')).toContain('x.test.ts\tfailed');
+});
+
+test('a killed job reports the memory low point and the last sample from integration.sh memory log', () => {
+  const t = setup();
+  writeFileSync(join(t.parts, 'shard-1.log'), group('a/tests/integration/x', '(pass) one').slice(0, 2).join('\n'));
+  writeFileSync(join(t.parts, 'shard-2.log'), '');
+  writeFileSync(
+    join(t.parts, 'memory.log'),
+    [
+      '10:15:58\tavail_mb=12000\toom_kill=0\ttop=bun:2000MB',
+      '10:40:13\tavail_mb=310\toom_kill=3\ttop=bun:7000MB,chrome:5000MB',
+      '10:48:28\tavail_mb=1020\toom_kill=4\ttop=bun:6000MB',
+    ].join('\n'),
+  );
+  const result = t.run(['verdict', t.parts, 'failure']);
+  expect(result.status).toBe(1);
+  const report = readFileSync(join(t.parts, 'report.md'), 'utf8');
+  expect(report).toContain('## Memory');
+  expect(report).toContain('lowest available: `10:40:13\tavail_mb=310\toom_kill=3');
+  expect(report).toContain('last sample: `10:48:28\tavail_mb=1020');
+});
+
+const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+const gateWith = (
+  t: ReturnType<typeof setup>,
+  startedHoursAgo: number,
+  job: string | null,
+  env: Record<string, string> = {},
+) => {
+  writeFileSync(
+    join(t.dir, 'runs.json'),
+    JSON.stringify({ workflow_runs: [{ id: 5, run_started_at: hoursAgo(startedHoursAgo) }] }),
+  );
+  writeFileSync(
+    join(t.dir, 'jobs.json'),
+    JSON.stringify({
+      jobs: [
+        { name: 'Gate', conclusion: 'success' },
+        ...(job === null ? [] : [{ name: 'Integration Tests', conclusion: job === 'active' ? null : job }]),
+      ],
+    }),
+  );
+  const result = t.run(['gate'], { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'rebuild/5.0-after', ...env });
+  return { result, run: /run=(true|false)/.exec(t.output())?.[1] };
+};
+
+test('gate: a push is skipped when a run started the full set in the last 22 hours, finished or still going', () => {
+  for (const job of ['success', 'failure', 'cancelled', 'active']) expect(gateWith(setup(), 3, job).run).toBe('false');
+});
+
+test('gate: a push runs when the last run is older than 22 hours, or its job was itself skipped', () => {
+  expect(gateWith(setup(), 30, 'success').run).toBe('true');
+  expect(gateWith(setup(), 3, 'skipped').run).toBe('true');
+  expect(gateWith(setup(), 3, null).run).toBe('true');
+});
+
+test('gate: the current run never counts, and a schedule or a plain dispatch always runs', () => {
+  const t = setup();
+  writeFileSync(
+    join(t.dir, 'runs.json'),
+    JSON.stringify({ workflow_runs: [{ id: 100, run_started_at: hoursAgo(1) }] }),
+  );
+  writeFileSync(
+    join(t.dir, 'jobs.json'),
+    JSON.stringify({ jobs: [{ name: 'Integration Tests', conclusion: 'success' }] }),
+  );
+  t.run(['gate'], { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'rebuild/5.0-after' });
+  expect(t.output()).toContain('run=true');
+  expect(gateWith(setup(), 3, 'success', { GITHUB_EVENT_NAME: 'schedule' }).run).toBe('true');
+  expect(
+    gateWith(setup(), 3, 'success', { GITHUB_EVENT_NAME: 'workflow_dispatch', FY_NIGHTLY_GATE_INPUT: 'false' }).run,
+  ).toBe('true');
+  expect(
+    gateWith(setup(), 3, 'success', { GITHUB_EVENT_NAME: 'workflow_dispatch', FY_NIGHTLY_GATE_INPUT: 'true' }).run,
+  ).toBe('false');
+});
+
+test('gate: a gate that cannot ask GitHub runs the set rather than skip a night', () => {
+  const t = setup();
+  const result = t.run(['gate'], {
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_REF_NAME: 'rebuild/5.0-after',
+    FAKE_GH_FAIL: '1',
+  });
+  expect(result.status).toBe(0);
+  expect(t.output()).toContain('run=true');
+});

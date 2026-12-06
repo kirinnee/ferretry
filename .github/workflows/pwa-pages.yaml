@@ -1,0 +1,210 @@
+name: Deploy PWA to Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: pwa-pages-production
+  cancel-in-progress: false
+
+env:
+  # The ONE wrangler version the token-holding job installs (exact, never a range or a tag).
+  # scripts/validate/release-guards.sh holds that it is exact and equals pwa-pages-v5.yaml's.
+  WRANGLER_VERSION: 4.93.0
+
+# FOUR JOBS, BECAUSE THE SIGNING KEY MUST NEVER SHARE A RUNNER WITH THE BUILD, AND THE CLOUDFLARE TOKEN MUST NEVER SHARE
+# ONE WITH CHECKOUT CODE (docs/pwa-release-signing.md).
+#
+#   build   installs dependencies and builds the release. Holds NO secret: any dependency's install
+#           script or build plugin runs here, so NOTHING it produces is trusted downstream.
+#   sign    holds the signing key, and nothing else. It installs nothing and runs no build — only
+#           openssl and jq, through scripts/ci/sign-pwa-release.sh. Before it signs, that script
+#           proves the list says only what THIS run decided (scripts/ci/check-pwa-release.sh): this
+#           run's number and commit, the checkout's next key or none, no Pages server code, and
+#           exactly the built files. A compromised build therefore cannot get a real signature on an
+#           attacker's next key or a frozen sequence; at worst it spoils one release's app code.
+#   verify  holds NO secret and has the checkout. It runs the same check and proves the signature
+#           (scripts/ci/verify-pwa-release.sh) before anything is uploaded, and hands the verified bytes on as an
+#           artifact.
+#   deploy  holds only the Cloudflare token and has NO checkout, no nix, no bun: it downloads the verified artifact
+#           and runs the exactly-pinned wrangler (scripts/validate/release-guards.sh holds that).
+#
+# Every action in this workflow is pinned to an exact SHA, because two of its jobs hold long-lived
+# secrets (docs/standards/ci-cd/index.md).
+jobs:
+  build:
+    timeout-minutes: 15
+    name: Build PWA release
+    # Production is main-only: `push` is already filtered to main, and this guard stops a
+    # workflow_dispatch on any other ref from deploying it. Every job repeats it.
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          # The published model catalog is versioned by the commits that changed its model lists
+          # (docs/model-catalog.md), which needs the history a shallow checkout leaves out.
+          fetch-depth: 0
+      - uses: ./.github/actions/install-nix
+      - name: Build static PWA bundle
+        env:
+          # What orders releases: a counter GitHub owns and only ever raises. A re-run keeps its run's
+          # number, so re-running an old run republishes an OLD release, which installed copies refuse.
+          # Renaming this workflow file restarts the counter at 1 — see docs/pwa-release-signing.md.
+          PWA_RELEASE_SEQUENCE: ${{ github.run_number }}
+          # A shallow checkout here would publish one catalog version forever; fail instead.
+          MODEL_CATALOG_REQUIRE_HISTORY: '1'
+        run: nix develop .#ci -c ./scripts/ci/build-pwa.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pwa-dist
+          path: packages/app/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    timeout-minutes: 10
+    name: Sign PWA release
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    # The release signing key lives ONLY in this protected environment. Restrict its deployment
+    # branches to `main` in the repository settings, so no other workflow or ref can read the secret.
+    environment: pwa-release
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      # Only for scripts/ci/sign-pwa-release.sh and the committed public key; nothing is installed.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: pwa-dist
+          path: ${{ runner.temp }}/dist
+      # An installed copy of the app refuses any release it cannot verify, so an unsigned deploy
+      # would strand every reader on their current version. A missing secret fails here instead.
+      # The key reaches the signer on STDIN: `printf` is a shell builtin, so no process's arguments
+      # carry it, and the signer itself runs without it in its environment.
+      - name: Sign the release list
+        env:
+          PWA_RELEASE_SIGNING_KEY: ${{ secrets.PWA_RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z ${PWA_RELEASE_SIGNING_KEY} ]]; then
+            echo "❌ PWA_RELEASE_SIGNING_KEY is not set; refusing to deploy an unsigned PWA release" >&2
+            echo "   Add it to the protected 'pwa-release' environment (docs/pwa-release-signing.md)." >&2
+            exit 1
+          fi
+          printf '%s\n' "${PWA_RELEASE_SIGNING_KEY}" |
+            env -u PWA_RELEASE_SIGNING_KEY ./scripts/ci/sign-pwa-release.sh \
+              --sequence "${GITHUB_RUN_NUMBER}" --commit "${GITHUB_SHA}" "${RUNNER_TEMP}/dist"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pwa-release-signature
+          path: ${{ runner.temp }}/dist/release-manifest.sig
+          if-no-files-found: error
+          retention-days: 1
+
+  # THE CLOUDFLARE TOKEN NEVER MEETS CHECKOUT CODE. `deploy` holds it and runs no `actions/checkout`, no local action, no
+  # `nix develop`, no `bun` or `bunx` (scripts/validate/release-guards.sh holds that), so no flake shellHook, bun resolution or
+  # script from the pushed commit ever runs with the token in its environment. `verify` has the checkout and holds no
+  # secret: it proves the signed release and hands the verified bytes to `deploy` as an artifact. Wrangler is installed
+  # from npm at ONE exact version, in a step that holds no token, and only then run in a step that does.
+  verify:
+    timeout-minutes: 10
+    name: Verify PWA release
+    needs: [build, sign]
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: pwa-dist
+          path: packages/app/dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: pwa-release-signature
+          path: ${{ runner.temp }}/signature
+      - name: Verify the signed release
+        run: |
+          set -euo pipefail
+          cp "${RUNNER_TEMP}/signature/release-manifest.sig" packages/app/dist/release-manifest.sig
+          ./scripts/ci/check-pwa-release.sh --sequence "${GITHUB_RUN_NUMBER}" --commit "${GITHUB_SHA}" packages/app/dist
+          ./scripts/ci/verify-pwa-release.sh packages/app/dist
+      # The bytes `deploy` uploads are exactly the ones proved above: signed list included, nothing else downloaded.
+      # Uploaded under a name of its own: a build that pre-uploaded the same name makes this step fail (artifacts are
+      # not overwritten), never deploy its bytes.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pwa-release-verified
+          path: packages/app/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    timeout-minutes: 10
+    name: Deploy PWA
+    needs: [build, sign, verify]
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      deployments: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: pwa-release-verified
+          path: ${{ runner.temp }}/dist
+      # No token in this step: the install scripts of wrangler's dependencies are not run at all (`--ignore-scripts`), and
+      # nothing is read from the repository (there is no checkout in this job).
+      - name: Install the pinned wrangler
+        run: |
+          set -euo pipefail
+          npm install --prefix "${RUNNER_TEMP}/wrangler" --ignore-scripts --no-audit --no-fund --save-exact "wrangler@${WRANGLER_VERSION}"
+          installed="$(node -p "require(process.argv[1]).version" "${RUNNER_TEMP}/wrangler/node_modules/wrangler/package.json")"
+          if [[ ${installed} != "${WRANGLER_VERSION}" ]]; then
+            echo "❌ installed wrangler ${installed}, not the pinned ${WRANGLER_VERSION}" >&2
+            exit 1
+          fi
+      # Wrangler runs from that install, not through `nix develop` and not through cloudflare/wrangler-action (which
+      # installs with whichever package manager it detects). Wrangler reads both credentials from the
+      # environment, so neither is ever passed as an argument.
+      #
+      # The project is created on first run: Cloudflare merged Workers and Pages into one flow whose
+      # direct-upload path wants files before it will create a project, which a repository that
+      # deploys its own build cannot supply from a browser. `project create` fails when the project
+      # exists, so the list is checked first rather than swallowing the error — a create that fails
+      # for any OTHER reason must still stop the deploy.
+      - name: Ensure the Pages project exists
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          export PATH="${RUNNER_TEMP}/wrangler/node_modules/.bin:${PATH}"
+          projects="$(wrangler pages project list)"
+          if grep -qE '(^|[[:space:]])ferretry([[:space:]]|$)' <<<"${projects}"; then
+            echo "project ferretry already exists"
+          else
+            wrangler pages project create ferretry --production-branch=main
+          fi
+      - name: Deploy production bundle
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          export PATH="${RUNNER_TEMP}/wrangler/node_modules/.bin:${PATH}"
+          wrangler pages deploy "${RUNNER_TEMP}/dist" \
+            --project-name=ferretry --branch=main --commit-hash="${GITHUB_SHA}"

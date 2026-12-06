@@ -1,0 +1,498 @@
+/**
+ * The `mcp-servers` panel on `ferret.side` (Info › Folder › MCP and the Tools row), driven directly as the shell mounts
+ * it: one ferret's servers read through the half's own client, their rows, Check, Sign in and the search.
+ */
+import { afterEach, describe, expect, it } from 'bun:test';
+import { DaemonCallError } from '@ferretry/app';
+import { type Mounted, must, noteClientDaemon, WithSlotPanels } from '@ferretry/app/testing';
+import {
+  isMcpRowSlotProps,
+  MCP_INSTALL_SLOT,
+  MCP_ROW_SLOT,
+  type McpCheckResult,
+  type McpInventory,
+  McpInventorySchema,
+} from '../../../contract/index.ts';
+import { McpServersPanel } from '../../../app/views/servers-panel.tsx';
+import {
+  type Answers,
+  CALLBACK,
+  type Call,
+  CLAUDE_WORK_WORDS,
+  completion,
+  MCP,
+  mcpFlow,
+  NOW,
+  RUNTIMES,
+  scriptedClient,
+} from './mcp-fixtures.ts';
+import { click, mountSettled, settle, text, type } from './mcp-view-support.tsx';
+
+const NOTION_SUBJECT = 'notion..a1b2c3d4e5f6';
+const SERVERS = 'GET /v1/ferrets/:ferretId/mcp/servers';
+const CHECK = 'POST /v1/mcp/check';
+const START = 'POST /v1/mcp/auth/:component';
+const FINISH = 'POST /v1/mcp/auth/flows/:flowId';
+
+let mounted: Mounted | undefined;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = undefined;
+});
+
+const checked = (overrides: Partial<McpCheckResult> = {}): McpCheckResult => ({
+  id: 'id-notion-project',
+  name: 'notion',
+  transport: 'http',
+  outcome: 'connected',
+  toolCount: 2,
+  tools: ['search', 'read'],
+  elapsedMs: 30,
+  checkedAt: '2026-10-16T10:00:00.000Z',
+  ...overrides,
+});
+
+const panel = async (answers: Answers, calls: Call[] = []) => {
+  const client = scriptedClient({ [SERVERS]: MCP, 'GET /v1/runtimes': RUNTIMES, ...answers }, calls);
+  mounted = await mountSettled(
+    <McpServersPanel client={client} ferretId="ferret-a" now={() => NOW} searchDebounceMs={0} />,
+  );
+  return { root: mounted.container, calls };
+};
+
+const rows = (root: HTMLElement, attribute: string): string[] =>
+  [...root.querySelectorAll(`[${attribute}]`)].map(row => row.getAttribute(attribute) ?? '');
+
+const APPROVE_PREVIEW = 'POST /v1/ferrets/:ferretId/mcp/servers/approve/preview';
+const APPROVE = 'POST /v1/ferrets/:ferretId/mcp/servers/approve';
+const DIGEST = 'a'.repeat(64);
+
+describe('DOM tests — approving a project server', () => {
+  const preview = {
+    name: 'lint',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['lint', '--fix'],
+    envNames: ['LINT_HOME'],
+    headerNames: [],
+    loaderEnv: [],
+    root: '/work/app',
+    digest: DIGEST,
+  };
+
+  it('shows what would run on the confirm step, then approves that one server with the preview’s digest and re-reads', async () => {
+    const calls: Call[] = [];
+    let approved = false;
+    const listing = () =>
+      approved
+        ? McpInventorySchema.parse({
+            ...MCP,
+            servers: MCP.servers.map(server =>
+              server.name === 'lint'
+                ? { ...server, runtimes: [{ runtime: 'claude-work', approval: 'pending', awaitingTrust: true }] }
+                : server,
+            ),
+          })
+        : MCP;
+    const { root } = await panel(
+      {
+        [SERVERS]: listing,
+        [APPROVE_PREVIEW]: preview,
+        [APPROVE]: () => {
+          approved = true;
+          return { name: 'lint', approval: 'pending', awaitingTrust: true, changed: true };
+        },
+      },
+      calls,
+    );
+    // Only the pending project server offers Approve; nothing is sent until it is pressed.
+    expect(
+      [...root.querySelectorAll('[data-mcp-approve]')].map(button => button.getAttribute('data-mcp-approve')),
+    ).toEqual(['lint']);
+    expect(calls.filter(call => call.route === APPROVE_PREVIEW)).toEqual([]);
+
+    await click(root, '[data-mcp-approve="lint"]');
+
+    // The confirm step shows the exact command and the variable NAMES, and nothing is approved yet.
+    expect(text(root, '[data-mcp-approve-runs]')).toBe('npx lint --fix');
+    expect(text(root, '[data-mcp-approve-names]')).toContain('LINT_HOME');
+    expect(text(root, '[data-mcp-approve-gap]')).toBe(
+      'Approval is for the name; later edits to .mcp.json are not asked again.',
+    );
+    expect(calls.filter(call => call.route === APPROVE)).toEqual([]);
+    expect(calls.find(call => call.route === APPROVE_PREVIEW)).toMatchObject({
+      params: { ferretId: 'ferret-a' },
+      body: { id: 'id-lint-project' },
+    });
+
+    await click(root, '[data-mcp-approve-go]');
+
+    // One approval, carrying the preview's digest; the row re-reads and says plainly what is left to do.
+    expect(calls.filter(call => call.route === APPROVE)).toEqual([
+      expect.objectContaining({ params: { ferretId: 'ferret-a' }, body: { id: 'id-lint-project', digest: DIGEST } }),
+    ]);
+    expect(text(root, '[data-mcp-row="lint"] [data-mcp-status]')).toBe('Approved · waiting for trust');
+    expect(text(root, '[data-mcp-row="lint"] [data-mcp-detail]')).toBe(
+      'Approved. Claude Code still asks you to trust this folder the first time a ferret opens it.',
+    );
+    expect(root.querySelector('[data-mcp-approve]')).toBeNull();
+  });
+
+  it('shows a headers command in full as a command that will run, and loader variables with their values and a warning', async () => {
+    const { root } = await panel(
+      {
+        [APPROVE_PREVIEW]: {
+          ...preview,
+          transport: 'http',
+          command: undefined,
+          args: undefined,
+          url: 'https://mcp.example.invalid/mcp',
+          headersHelper: '/usr/local/bin/make-headers --all',
+          envNames: ['LINT_HOME', 'NODE_OPTIONS'],
+          loaderEnv: [{ name: 'NODE_OPTIONS', value: '--require /tmp/x.js' }],
+        },
+      },
+      [],
+    );
+    await click(root, '[data-mcp-approve="lint"]');
+
+    expect(text(root, '[data-mcp-approve-helper]')).toContain('will also run');
+    expect(text(root, '[data-mcp-approve-helper]')).toContain('/usr/local/bin/make-headers --all');
+    expect(text(root, '[data-mcp-approve-loader]')).toContain('Warning');
+    expect(text(root, '[data-mcp-approve-loader]')).toContain('NODE_OPTIONS=--require /tmp/x.js');
+    // A loader variable is shown with its value, so it is not also listed as "values are not shown".
+    expect(text(root, '[data-mcp-approve-names]')).toBe('It also sets: LINT_HOME (values are not shown).');
+  });
+
+  it('cancel approves nothing, and a refusal is said in words', async () => {
+    const calls: Call[] = [];
+    const { root } = await panel(
+      {
+        [APPROVE_PREVIEW]: preview,
+        [APPROVE]: new DaemonCallError(
+          409,
+          'mcp_approve_changed',
+          'The “lint” entry in .mcp.json changed since you looked at it.',
+        ),
+      },
+      calls,
+    );
+    await click(root, '[data-mcp-approve="lint"]');
+    await click(root, '[data-mcp-approve-cancel]');
+    expect(root.querySelector('[data-mcp-approve-confirm]')).toBeNull();
+    expect(calls.filter(call => call.route === APPROVE)).toEqual([]);
+
+    await click(root, '[data-mcp-approve="lint"]');
+    await click(root, '[data-mcp-approve-go]');
+
+    expect(root.querySelector('[data-mcp-approve-confirm]')).toBeNull();
+    expect(root.querySelector('[data-mcp-row="lint"] [data-mcp-failure]')).not.toBeNull();
+  });
+});
+
+describe('DOM tests — the mcp-servers panel', () => {
+  it('reads this ferret’s servers by route key and lists every one by scope with where it stands', async () => {
+    const calls: Call[] = [];
+    const { root } = await panel({}, calls);
+    expect(calls).toEqual([{ route: SERVERS, params: { ferretId: 'ferret-a' }, body: undefined }]);
+    expect(root.textContent).toContain('6 servers this ferret sees');
+    expect(rows(root, 'data-context-mcp')).toEqual(['ferretry', 'scratch', 'lint', 'notion', 'github', 'linear']);
+    expect(rows(root, 'data-mcp-scope')).toEqual(['ferretry', 'local', 'project', 'project', 'user', 'component']);
+    expect([...root.querySelectorAll('[data-mcp-scope-chip]')].map(chip => chip.textContent)).toEqual([
+      'Ferretry',
+      'Local',
+      'Project',
+      'Project',
+      'User',
+      'Ferretry',
+    ]);
+    expect(text(root, '[data-mcp-row="ferretry"] [data-mcp-status]')).toBe('Built in');
+    expect(text(root, '[data-mcp-row="lint"] [data-mcp-status]')).toBe('Not approved in this project');
+    expect(text(root, '[data-mcp-row="lint"] [data-mcp-detail]')).toBe(
+      'This project’s .mcp.json lists this server, but Claude Code only starts project servers you approve. Not approved yet.',
+    );
+    expect(text(root, '[data-mcp-row="linear"] [data-mcp-status]')).toContain('Signed in');
+    expect(text(root, '[data-mcp-row="notion"] [data-mcp-status]')).toBe('Not checked yet');
+    // Ferretry's own server has nothing to check.
+    expect(root.querySelector('[data-mcp-check="ferretry"]')).toBeNull();
+  });
+
+  it('narrows by Needs attention and by the search, and keeps the chosen chip', async () => {
+    const { root } = await panel({});
+    await click(root, '[data-context-chip="attention"]');
+    expect(rows(root, 'data-context-mcp')).toEqual(['lint']);
+    await click(root, '[data-context-chip="all"]');
+    await type(root, '[data-side-pane-search] input', 'linear.example');
+    expect(rows(root, 'data-context-mcp')).toEqual(['linear']);
+    await type(root, '[data-side-pane-search] input', 'nothing-like-this');
+    expect(text(root, '[data-context-note]')).toBe('Nothing under All matches “nothing-like-this”.');
+  });
+
+  it('shows what the inventory knows about a server on demand, with the address as the daemon cut it', async () => {
+    const { root } = await panel({});
+    expect(root.querySelector('[data-mcp-details]')).toBeNull();
+    await click(root, '[data-mcp-details-toggle="notion"]');
+    const details = text(root, '[data-mcp-details="notion"]');
+    expect(details).toContain('https://notion.example/mcp');
+    expect(details).toContain('/work/app/.mcp.json');
+    // The runtime is named in words, never by its stored name.
+    expect(details).toContain(`${CLAUDE_WORK_WORDS} (approved)`);
+    expect(details).not.toContain('claude-work');
+    await click(root, '[data-mcp-details-toggle="notion"]');
+    expect(root.querySelector('[data-mcp-details]')).toBeNull();
+  });
+
+  it('checks a server as this ferret reaches it, and lists the tools it answered with', async () => {
+    const calls: Call[] = [];
+    const { root } = await panel({ [CHECK]: checked() }, calls);
+
+    await click(root, '[data-mcp-check="notion"]');
+    expect(calls.at(-1)).toEqual({
+      route: CHECK,
+      params: undefined,
+      body: { id: 'id-notion-project', sessionId: 'ferret-a' },
+    });
+    expect(text(root, '[data-mcp-row="notion"] [data-mcp-status]')).toBe('Connected · 2 tools');
+    expect(text(root, '[data-mcp-row="notion"] [data-mcp-tools]')).toBe('search · read');
+  });
+
+  it('says a failed check in plain words, with the transport’s text behind Details', async () => {
+    const { root } = await panel({
+      [CHECK]: new Error('could not reach fyd at 127.0.0.1:7777 (ECONNREFUSED)'),
+    });
+
+    await click(root, '[data-mcp-check="github"]');
+    expect(text(root, '[data-mcp-row="github"] [data-mcp-failure="check"] .text-err')).toBe(
+      'This machine isn’t reachable right now',
+    );
+    expect(text(root, '[data-mcp-row="github"] [data-mcp-failure-details]')).toBe(
+      'could not reach fyd at 127.0.0.1:7777 (ECONNREFUSED)',
+    );
+  });
+
+  it('signs a project server in under its project subject once a check says it asks, and reads again', async () => {
+    const answers: Answers = {
+      [SERVERS]: MCP,
+      [CHECK]: checked({ outcome: 'needs-sign-in', message: 'It asks for a sign-in.', tools: [] }),
+      [START]: new DaemonCallError(403, 'grant_step_up_required', 'Unlock this device first.'),
+    };
+    const calls: Call[] = [];
+    const client = scriptedClient(answers, calls);
+    mounted = await mountSettled(
+      <McpServersPanel client={client} ferretId="ferret-a" now={() => NOW} searchDebounceMs={0} />,
+    );
+    const root = mounted.container;
+    expect(root.querySelector('[data-mcp-sign-in="notion"]')).toBeNull();
+
+    await click(root, '[data-mcp-check="notion"]');
+    expect(text(root, '[data-mcp-row="notion"] [data-mcp-status]')).toBe('Needs sign-in');
+    await click(root, '[data-mcp-sign-in="notion"]');
+    expect(calls.at(-1)?.params).toEqual({ component: NOTION_SUBJECT });
+    expect(text(root, '[data-mcp-row="notion"] [data-mcp-failure="sign-in"]')).toBe('Unlock this device first.');
+    expect(document.body.querySelector('[data-mcp-sign-in-state]')).toBeNull();
+
+    // The provider, not this machine, is unreachable: the machine answered, so it is never "isn't reachable".
+    const unreachable =
+      'Ferretry’s daemon couldn’t reach auth.example.com to register Ferretry — no answer came back (network error: ENOTFOUND).';
+    answers[START] = new DaemonCallError(409, 'mcp_auth_registration', unreachable);
+    await click(root, '[data-mcp-sign-in="notion"]');
+    expect(text(root, '[data-mcp-row="notion"] [data-mcp-failure="sign-in"] .text-err')).toBe(
+      'Couldn’t start signing in to notion',
+    );
+    expect(text(root, '[data-mcp-row="notion"] [data-mcp-failure-details]')).toBe(unreachable);
+
+    answers[START] = mcpFlow({ component: NOTION_SUBJECT });
+    answers[FINISH] = completion();
+    const readsBefore = calls.filter(call => call.route === SERVERS).length;
+    await click(root, '[data-mcp-sign-in="notion"]');
+    expect(root.querySelector('[data-mcp-failure="sign-in"]')).toBeNull();
+    expect(document.body.querySelector('[data-mcp-sign-in="waiting"]')).not.toBeNull();
+    // A sign-in started from a ferret's panel listens on the real channel here; nothing is delivered, so Cancel.
+    await click(document.body, '[data-mcp-sign-in-cancel]');
+    expect(document.body.querySelector('[data-mcp-sign-in="waiting"]')).toBeNull();
+    expect(calls.filter(call => call.route === SERVERS).length).toBe(readsBefore);
+  });
+
+  it('says why a Codex project server cannot sign in from here', async () => {
+    const codex = McpInventorySchema.parse({
+      problems: [],
+      servers: [
+        {
+          ...MCP.servers[3],
+          harness: 'codex',
+          signIn: {
+            subject: NOTION_SUBJECT,
+            required: false,
+            unsupported: 'Codex reads a project server’s token only from its own config.',
+          },
+        },
+      ],
+    });
+    const { root } = await panel({
+      [SERVERS]: codex,
+      [CHECK]: checked({ outcome: 'needs-sign-in', tools: [] }),
+    });
+    await click(root, '[data-mcp-check="notion"]');
+    expect(root.querySelector('[data-mcp-sign-in="notion"]')).toBeNull();
+    expect(text(root, '[data-mcp-sign-in-unsupported]')).toContain('Codex reads');
+  });
+
+  it('says how many servers it sees and any file it could not read, and offers no Add (Actions owns it)', async () => {
+    const withProblem = McpInventorySchema.parse({
+      ...MCP,
+      problems: [{ source: '/work/app/.mcp.json', message: '/work/app/.mcp.json is not valid JSON.' }],
+    });
+    const { root } = await panel({ [SERVERS]: withProblem });
+    expect(root.textContent).toContain('6 servers this ferret sees');
+    expect(text(root, '[data-context-mcp-problem]')).toBe('/work/app/.mcp.json is not valid JSON.');
+    expect(root.querySelector('[data-context-mcp-add]')).toBeNull();
+  });
+
+  it('reports a failed read in plain words and retries it, then says an empty list is empty', async () => {
+    let fail = true;
+    const answer = (): McpInventory => {
+      if (fail) throw new Error('the machine is offline');
+      return { servers: [], problems: [] };
+    };
+    const { root } = await panel({ [SERVERS]: answer });
+    expect(root.querySelector('[data-context-failed] p')?.textContent).toBe('This machine isn’t reachable right now');
+    expect(text(root, '[data-context-failed-details]')).toContain('the machine is offline');
+
+    fail = false;
+    await click(root, '[data-context-retry]');
+    expect(text(root, '[data-context-note]')).toBe('This ferret has no MCP servers.');
+  });
+
+  it('says it is reading until the machine answers', async () => {
+    const { root } = await panel({ [SERVERS]: () => new Promise(() => undefined) });
+    expect(text(root, '[data-loading="page"]')).toBe('Reading MCP servers…');
+  });
+
+  it('S174 never draws a token or a secret value: a signed-in row names a status and nothing it is stored under', async () => {
+    const { root } = await panel({});
+    const html = root.innerHTML;
+    expect(html).not.toContain('MCP_LINEAR');
+    expect(html).not.toContain('accessToken');
+    expect(html).not.toContain('refreshToken');
+    expect(must(root.querySelector('[data-mcp-row="linear"]'), 'the linear row').textContent).toContain('Signed in');
+  });
+});
+
+describe('DOM tests — the panel after a sign-in lands', () => {
+  it('reads the list again and forgets the check that said “needs sign-in”', async () => {
+    const answers: Answers = {
+      [SERVERS]: MCP,
+      [CHECK]: checked({ outcome: 'needs-sign-in', message: 'It asks for a sign-in.', tools: [] }),
+      [START]: mcpFlow({ component: NOTION_SUBJECT }),
+      [FINISH]: completion(),
+    };
+    const calls: Call[] = [];
+    // The callback is pasted by hand: it ends in the same daemon call as the channel's hand-over, which the sheet suite covers.
+    const client = scriptedClient(answers, calls);
+    mounted = await mountSettled(
+      <McpServersPanel client={client} ferretId="ferret-a" now={() => NOW} searchDebounceMs={0} />,
+    );
+    const root = mounted.container;
+    await click(root, '[data-mcp-check="notion"]');
+    await click(root, '[data-mcp-sign-in="notion"]');
+    await click(document.body, '[data-mcp-sign-in-paste-disclosure] summary');
+    await type(document.body, 'textarea[name="mcp-sign-in-address"]', CALLBACK);
+    await click(document.body, '[data-mcp-sign-in-paste] button[type="submit"]');
+    await settle();
+    expect(calls.filter(call => call.route === SERVERS)).toHaveLength(2);
+    expect(text(root, '[data-mcp-row="notion"] [data-mcp-status]')).toBe('Not checked yet');
+    await click(document.body, '[data-mcp-sign-in-done]');
+    expect(document.body.querySelector('[data-mcp-sign-in]')).toBeNull();
+  });
+});
+
+describe('DOM tests — the slots the panel offers', () => {
+  const placed = (id: string) => ({
+    plugin: 'catalogs',
+    id,
+    view: (props: Record<string, unknown>) => <i data-test-slot={id} data-test-props={JSON.stringify(props)} />,
+  });
+  const slots = { [MCP_ROW_SLOT]: [placed('mcp-row')], [MCP_INSTALL_SLOT]: [placed('mcp-install')] };
+  const slotted = async (options: { readonly canControl?: boolean; readonly daemon?: string | null } = {}) => {
+    const client = scriptedClient({ [SERVERS]: MCP });
+    if (options.daemon !== null) noteClientDaemon(client, options.daemon ?? 'studio');
+    mounted = await mountSettled(
+      <WithSlotPanels slots={slots}>
+        <McpServersPanel
+          canControl={options.canControl ?? true}
+          client={client}
+          ferretId="ferret-a"
+          now={() => NOW}
+          searchDebounceMs={0}
+        />
+      </WithSlotPanels>,
+    );
+    return mounted.container;
+  };
+  const drawn = (root: HTMLElement, id: string) =>
+    [...root.querySelectorAll(`[data-test-slot="${id}"]`)].map(node =>
+      JSON.parse(node.getAttribute('data-test-props') ?? '{}'),
+    );
+
+  it('offers mcp.row on every server’s status line, with that server’s own data', async () => {
+    const root = await slotted();
+    const rowsDrawn = drawn(root, 'mcp-row');
+    expect(rowsDrawn.map(row => [row.name, row.scope, row.ferret])).toEqual([
+      ['ferretry', 'ferretry', 'ferret-a'],
+      ['scratch', 'local', 'ferret-a'],
+      ['lint', 'project', 'ferret-a'],
+      ['notion', 'project', 'ferret-a'],
+      ['github', 'user', 'ferret-a'],
+      ['linear', 'component', 'ferret-a'],
+    ]);
+    expect(rowsDrawn.every(row => isMcpRowSlotProps(row))).toBe(true);
+    expect(rowsDrawn[3]?.id).toBe('id-notion-project');
+    // On the row's own status line, beside Check, not under the details.
+    expect(
+      root.querySelector('[data-mcp-row="notion"] [data-mcp-status] ~ [data-slot="mcp.row"] [data-test-slot]'),
+    ).not.toBeNull();
+  });
+
+  it('offers mcp.install in the header, beside Add…, to a caller who may control the ferret', async () => {
+    const root = await slotted();
+    expect(drawn(root, 'mcp-install')).toEqual([{ subject: 'ferret-a', ferret: 'ferret-a' }]);
+    expect(root.querySelector('[data-mcp-add]')?.previousElementSibling?.getAttribute('data-slot')).toBe('mcp.install');
+  });
+
+  it('offers no install way in to a caller who may not control the ferret', async () => {
+    const root = await slotted({ canControl: false });
+    expect(drawn(root, 'mcp-install')).toEqual([]);
+    expect(drawn(root, 'mcp-row')).toHaveLength(6);
+  });
+
+  it('offers neither slot to a client the shell did not bind to a daemon', async () => {
+    const root = await slotted({ daemon: null });
+    expect(drawn(root, 'mcp-row')).toEqual([]);
+    expect(drawn(root, 'mcp-install')).toEqual([]);
+    expect(rows(root, 'data-context-mcp')).toHaveLength(6);
+  });
+});
+
+describe('DOM tests — which re-reads are a person’s press', () => {
+  const serverReads = (calls: Call[]): Array<boolean | undefined> =>
+    calls.filter(call => call.route === SERVERS).map(call => call.quiet);
+
+  it('marks only Try again as a press; closing Add… re-reads as the page’s own and opens no passkey prompt', async () => {
+    let fail = true;
+    const calls: Call[] = [];
+    const { root } = await panel(
+      {
+        [SERVERS]: (): McpInventory => {
+          if (fail) throw new Error('the machine is offline');
+          return MCP;
+        },
+      },
+      calls,
+    );
+    fail = false;
+    await click(root, '[data-context-retry]');
+    await click(root, '[data-mcp-add]');
+    await click(document.body, 'button[aria-label="Close"]');
+    expect(serverReads(calls)).toEqual([undefined, false, undefined]);
+  });
+});

@@ -1,0 +1,15 @@
+# Closed harness sets that still stand outside the two harness plugins, one row per file and kind with the exact count.
+#
+# Enforced by scripts/validate/no-closed-harness.sh. A row only ever SHRINKS: the part of the sweep (runtimes plan U4b)
+# named in its comment deletes it, and a new offender, a higher count or a row left behind for code that is now clean all
+# fail (exact both ways). Never add a row to bless new code: read the harness through HarnessKey and harnessFacts(key) and
+# refuse a key you do not know instead.
+#
+#   path::literal=N  a closed union, array or tuple of the two harnesses
+#   path::known=N    KnownHarnessKey / KnownHarnessKeySchema / isKnownHarnessKey / KNOWN_HARNESS_KEYS
+#   path::branch=N   a harness-named operand compared with === or !== to 'claude', 'claude-code' or 'codex'
+#
+# Parts: 1a = the check + runtimes daemon (done); 1b = runtimes contract, cli and app (done: no runtimes row stands);
+# 2 = logins (done: no logins row stands); 3a = core ferrets (done: no core/ferrets row stands); 3b = conversation,
+# mailbox, kernel and the cli (done: none of them has a row); 4 = mcp, skills, packs, catalogs, warden, terminals, lessons, usage, onboarding.
+

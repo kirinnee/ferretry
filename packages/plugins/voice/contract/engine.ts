@@ -1,0 +1,173 @@
+import { z } from 'zod';
+import { NonNegativeFiniteSchema } from '@ferretry/std';
+
+/**
+ * The machine speech engine: the speech-to-text and voice detection voice mode runs on the daemon's own host (design
+ * `docs/design/voice-modes.md` §2; owner decision O2: the sherpa-onnx WebAssembly runtime first, in a worker thread).
+ *
+ * NOTHING SECRET AND NOTHING SPOKEN TRAVELS ON THIS WIRE: a state, a size, counters and one fixed sentence. Audio
+ * reaches the engine only through the daemon port ({@link VoiceEngineApi.transcribe}), never through a route.
+ */
+
+/** `not_installed` → `installing` → `ready` (or `failed`, which says why and can be retried). */
+export const VoiceEngineStateSchema = z.enum(['not_installed', 'installing', 'ready', 'failed']);
+export type VoiceEngineState = z.infer<typeof VoiceEngineStateSchema>;
+
+/** Why an install or a load stopped. `hash_mismatch` is a download that is not the pinned file: nothing of it is kept. */
+export const VoiceEngineFailureCodeSchema = z.enum([
+  'download_failed',
+  'hash_mismatch',
+  'write_failed',
+  'no_disk',
+  'no_memory',
+  'load_failed',
+]);
+export type VoiceEngineFailureCode = z.infer<typeof VoiceEngineFailureCodeSchema>;
+
+/**
+ * WHICH ENGINE RUNS THE FILES, in words a person reads (owner decision O2: WebAssembly first, native when measured too
+ * slow; the measurement is in `docs/design/voice-modes.md`). `google` is Google's AudioTranscriber (`libmediapipe`) on its Parakeet
+ * model, streaming, fetched at Install; `native` is sherpa-onnx's own compiled library and `wasm` the slower built-in engine,
+ * the fallbacks for a machine that cannot run Google's. Never anything spoken or heard: a kind, a thread count and one fixed sentence.
+ */
+export const VoiceRuntimeSchema = z.strictObject({
+  kind: z.enum(['google', 'native', 'wasm']),
+  /**
+   * The threads the engine decodes with (1 for the built-in engine, which has no more to give). Absent for Google's engine, whose
+   * library sizes its own pool and has no setting for it: no number is claimed that nothing sets.
+   */
+  threads: z.number().int().positive().optional(),
+  /** One plain sentence: what runs, and when it is the slower one, why. */
+  sentence: z.string().min(1).max(400),
+  /**
+   * Present when this machine runs the slower engine only because it was installed that way (no native engine was ever
+   * tried): the bytes Install would download to switch. Absent when native is running or has already failed here.
+   */
+  upgradeBytes: z.number().int().positive().optional(),
+});
+export type VoiceRuntime = z.infer<typeof VoiceRuntimeSchema>;
+
+/** One self-test: the model loaded and decoded one second of silence. */
+export const VoiceEngineSelfTestSchema = z.strictObject({
+  loadMs: NonNegativeFiniteSchema,
+  decodeMs: NonNegativeFiniteSchema,
+  /** The speech runtime's own memory once the models are loaded, in MiB (a worker thread cannot see its own share of the process). */
+  memoryMb: NonNegativeFiniteSchema,
+});
+export type VoiceEngineSelfTest = z.infer<typeof VoiceEngineSelfTestSchema>;
+
+/**
+ * WHICH GOOGLE MODEL THE MACHINE USES: the one engine (Google's AudioTranscriber) with the larger Parakeet model (`google`, the
+ * default) or the smaller one (`google-small`). A person picks it; nothing else ever does. Stored as `machineEngine` in voice.yaml.
+ */
+export const VoiceGoogleChoiceSchema = z.enum(['google', 'google-small']);
+export type VoiceGoogleChoice = z.infer<typeof VoiceGoogleChoiceSchema>;
+
+/** The choice offered on a machine that can run Google's engine: what is picked now, and each option in one plain line. */
+export const VoiceEngineChoiceSchema = z.strictObject({
+  selected: VoiceGoogleChoiceSchema,
+  options: z
+    .array(
+      z.strictObject({
+        id: VoiceGoogleChoiceSchema,
+        label: z.string().min(1).max(60),
+        /** One plain line: the download, the memory and the accuracy, with where the numbers were measured. */
+        description: z.string().min(1).max(300),
+        /** The model's credit and licence, and who built this file (CC-BY-4.0 asks for it), shown with the option. */
+        credit: z.string().min(1).max(400),
+        /** This model's own download, in bytes (the library is shared). */
+        sizeBytes: z.number().int().positive(),
+      }),
+    )
+    .min(2),
+});
+export type VoiceEngineChoice = z.infer<typeof VoiceEngineChoiceSchema>;
+
+export const VoiceEngineViewSchema = z.strictObject({
+  state: VoiceEngineStateSchema,
+  /** What this machine is called, for "Install on <machine>". */
+  machine: z.string().min(1).max(100),
+  /** What it is, in words a person reads. */
+  label: z.string().min(1).max(200),
+  /** Everything Install downloads, in bytes (the number the button shows). */
+  sizeBytes: z.number().int().nonnegative(),
+  /** Bytes already downloaded and checked against their pinned hash. */
+  doneBytes: z.number().int().nonnegative(),
+  /** Whether the models are in memory now. They are unloaded after ten idle minutes. */
+  loaded: z.boolean(),
+  failure: z.strictObject({ code: VoiceEngineFailureCodeSchema, sentence: z.string().min(1).max(400) }).optional(),
+  selfTest: VoiceEngineSelfTestSchema.optional(),
+  /** Which engine runs the models; present once they are installed. */
+  runtime: VoiceRuntimeSchema.optional(),
+  /** Present when this machine can run Google's engine with more than one model. */
+  choice: VoiceEngineChoiceSchema.optional(),
+});
+export type VoiceEngineView = z.infer<typeof VoiceEngineViewSchema>;
+
+/** What one decode answers. Never stored: the text goes to whoever asked. */
+export interface VoiceTranscription {
+  readonly text: string;
+  readonly decodeMs: number;
+  /** `decodeMs` divided by the audio's length: below 1 is faster than real time. */
+  readonly realTimeFactor: number;
+}
+
+/** Voice found in 16 kHz audio, as `[start, end)` sample offsets. */
+export interface VoiceSpan {
+  readonly start: number;
+  readonly end: number;
+}
+
+/**
+ * One turn of speech, heard as it is spoken: the voice stream feeds it the audio as it arrives and asks for the words when the
+ * pause comes. A turn holds the engine until it is finished or given up.
+ */
+export interface VoiceTurn {
+  /** The next audio of the turn (16 kHz mono, [-1, 1]). Answers the words heard so far when they changed, else `undefined`. */
+  push(samples: Float32Array): Promise<string | undefined>;
+  /** The turn is over: every word of it. */
+  finish(): Promise<VoiceTranscription>;
+  /** The turn is given up (too slow, or its stream ended). The engine is free for the next turn at once; a late answer is dropped. */
+  cancel(): void;
+}
+
+/** The engine seen from the daemon: other plugins' code (the voice stream) and the routes. */
+export interface VoiceEngineApi {
+  view(): Promise<VoiceEngineView>;
+  /** Starts the download in the background and answers at once; poll {@link view}. Idempotent while installing. */
+  install(): Promise<VoiceEngineView>;
+  /** Unloads, then deletes the downloaded files. */
+  remove(): Promise<VoiceEngineView>;
+  /** One whole take of 16 kHz mono samples in [-1, 1]. Loads the models first if they are not in memory. */
+  transcribe(samples: Float32Array): Promise<VoiceTranscription>;
+  /** Begins a turn that is heard as it is spoken. Loads the models first if they are not in memory. */
+  openTurn(): Promise<VoiceTurn>;
+  /** Where the voice is in 16 kHz mono samples (Silero VAD), for the pause that ends a turn. */
+  detectSpeech(samples: Float32Array): Promise<readonly VoiceSpan[]>;
+}
+
+/** The engine's refusal: a stable code and a sentence a person reads. */
+export class VoiceEngineError extends Error {
+  constructor(
+    readonly code: VoiceEngineFailureCode | 'not_ready',
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = 'VoiceEngineError';
+  }
+}
+
+/**
+ * The hosts Install reaches (the manifest's `permissions.network`): the file hosts, the CDN Hugging Face redirects to, PyPI's file host
+ * (Google's library, inside the `mediapipe` wheel), and GitHub's release download with the host it redirects to (the small Google model,
+ * a published release of our litert-torch fork).
+ */
+export const ENGINE_HOSTS = [
+  'huggingface.co',
+  '*.hf.co',
+  'cdn.jsdelivr.net',
+  'files.pythonhosted.org',
+  'github.com',
+  'release-assets.githubusercontent.com',
+] as const;

@@ -1,0 +1,215 @@
+/* ═══ THE ONE LOADING SYSTEM (ui/loading.tsx) ═══════════════════════════════════════════════════
+   page: a full-area orb (two rings breathing out from the busy mark) over a shimmering label.
+   bar:  a 3px strip across the top of the window with a soft run travelling along it.
+   Both stay invisible for --loading-delay (300 ms, loading-gate.ts), so a read that answers quickly paints nothing (no
+   flash). Any other element that stands for a wait wears .fy-wait-gate for the same threshold.
+   Colour is the theme's: --accent for the mark, --fg-soft/--muted for the words. Reduced motion (OS or
+   Settings › Appearance › Motion) keeps them shown and still. */
+
+@keyframes fy-loading-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* THE GATE for anything else that stands for a wait (a status pill, a spinner with `wait`): invisible for the threshold,
+   then faded in. Its space is held from the first frame, so showing it moves nothing. */
+.fy-wait-gate {
+  animation: fy-loading-in var(--loading-fade, 160ms) var(--ease-out) var(--loading-delay, 300ms) both;
+}
+.fy-spinner-wait {
+  display: inline-flex;
+  line-height: 0;
+}
+
+.fy-loading--page {
+  align-items: center;
+  animation: fy-loading-in var(--loading-fade, 160ms) var(--ease-out) var(--loading-delay, 300ms) both;
+  color: var(--fg-soft);
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 18px;
+  justify-content: center;
+  /* A modest minimum, never a share of the parent: a page that draws its own header above the loader (the Board) would be pushed past
+     its box by it, and a loader must never make the page scroll. Inside a flex column the loader's own `flex: 1` fills what is left. */
+  min-height: min(46vh, 22rem);
+  padding: 32px 16px;
+  text-align: center;
+}
+
+/* The shell's own loader, drawn straight in the page area (nothing above it): it fills that area so the mark sits in its vertical
+   middle. Border-box, so its padding is inside the area and adds no height of its own. */
+.fy-loading--fill {
+  box-sizing: border-box;
+  min-height: 100%;
+}
+
+/* Compact: for a small container (popover, dialog, card, panel). No minimum height, a smaller orb, so it never makes the
+   container jump tall while it waits. */
+.fy-loading--compact {
+  gap: 8px;
+  min-height: 0;
+  padding: 14px 12px;
+}
+.fy-loading--compact .fy-loading__orb {
+  height: 48px;
+  width: 48px;
+}
+
+.fy-loading__orb {
+  align-items: center;
+  display: inline-flex;
+  height: 76px;
+  justify-content: center;
+  position: relative;
+  width: 76px;
+}
+.fy-loading__ring {
+  animation: fy-loading-ring var(--motion-loading-ring) var(--ease-loading-ring) infinite;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  inset: 0;
+  opacity: 0;
+  position: absolute;
+}
+.fy-loading__ring--late {
+  animation-delay: calc(var(--motion-loading-ring) / 2);
+}
+@keyframes fy-loading-ring {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.4);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+.fy-loading__label {
+  animation: fy-loading-shimmer var(--motion-loading-shimmer) var(--ease-in-out) infinite;
+  background: linear-gradient(
+    90deg,
+    var(--muted) 0%,
+    var(--muted) 35%,
+    var(--fg) 50%,
+    var(--muted) 65%,
+    var(--muted) 100%
+  );
+  background-clip: text;
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  color: transparent;
+  font-size: 0.95rem;
+}
+@keyframes fy-loading-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+/* The bar: fixed to the top of the window, above the frame, never in flow, so showing it moves nothing. */
+.fy-loading-bar {
+  animation: fy-loading-in var(--loading-fade, 160ms) var(--ease-out) var(--loading-delay, 300ms) both;
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  box-shadow: 0 1px 6px color-mix(in srgb, var(--accent) 45%, transparent);
+  height: 3px;
+  inset: 0 0 auto 0;
+  overflow: hidden;
+  pointer-events: none;
+  position: fixed;
+  z-index: 70;
+}
+.fy-loading-bar__run {
+  animation: fy-loading-run var(--motion-loading-run) var(--ease-loading-run) infinite;
+  background: linear-gradient(90deg, transparent, var(--accent) 45%, var(--accent) 55%, transparent);
+  display: block;
+  height: 100%;
+  width: 40%;
+}
+@keyframes fy-loading-run {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+/* Reduced motion: still, but present. The label keeps its colour, the bar becomes a steady full strip,
+   the rings a faint steady halo. These outrank index.css's global stills by specificity. */
+@media (prefers-reduced-motion: reduce) {
+  .fy-loading__ring.fy-loading__ring {
+    animation: none !important;
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+  .fy-loading__label.fy-loading__label {
+    animation: none !important;
+    background: none;
+    color: var(--fg-soft);
+    -webkit-text-fill-color: var(--fg-soft);
+  }
+  .fy-loading-bar__run.fy-loading-bar__run {
+    animation: none !important;
+    width: 100%;
+    opacity: 0.7;
+  }
+}
+:root[data-motion='reduced'] .fy-loading__ring.fy-loading__ring {
+  animation: none !important;
+  opacity: 0.25;
+  transform: scale(0.8);
+}
+:root[data-motion='reduced'] .fy-loading__label.fy-loading__label {
+  animation: none !important;
+  background: none;
+  color: var(--fg-soft);
+  -webkit-text-fill-color: var(--fg-soft);
+}
+:root[data-motion='reduced'] .fy-loading-bar__run.fy-loading-bar__run {
+  animation: none !important;
+  width: 100%;
+  opacity: 0.7;
+}
+
+/* DARK: a mid-tone accent on a dark page is the faintest the bar can be, so the dark families lift all three parts: a
+   track that is a LIGHTENED accent (not a tint of it, so the page cannot swallow it), a head that is nearly the
+   foreground colour with a firm edge (the brightest thing on the strip, readable even at phone width), and a glow that
+   reaches below the strip. Kept at 4px: thin, not heavy. */
+:root[data-mode='dark'] .fy-loading-bar,
+[data-swatch][data-mode='dark'] .fy-loading-bar {
+  background: color-mix(in srgb, var(--accent) 65%, var(--fg));
+  box-shadow:
+    0 1px 14px color-mix(in srgb, var(--accent) 90%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent);
+  height: 4px;
+}
+:root[data-mode='dark'] .fy-loading-bar__run,
+[data-swatch][data-mode='dark'] .fy-loading-bar__run {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 80%, var(--bg)) 0%,
+    var(--fg) 14%,
+    var(--fg) 86%,
+    color-mix(in srgb, var(--accent) 80%, var(--bg)) 100%
+  );
+  box-shadow: 0 0 10px color-mix(in srgb, var(--fg) 70%, transparent);
+}
+
+/* THE THRESHOLD SURVIVES REDUCED MOTION. Settings › Motion › Reduced stills EVERY animation with `animation: none
+   !important` (index.css), which would also drop the fade's delay and show every loader at once, the opposite of a
+   threshold. These restate the gate as a near-instant fade that still starts after the delay; the extra specificity beats
+   the global rule, and only the movement is still. */
+:root[data-motion='reduced'] .fy-loading--page.fy-loading--page,
+:root[data-motion='reduced'] .fy-loading-bar.fy-loading-bar,
+:root[data-motion='reduced'] .fy-wait-gate.fy-wait-gate {
+  animation: fy-loading-in 1ms linear var(--loading-delay, 300ms) both !important;
+}

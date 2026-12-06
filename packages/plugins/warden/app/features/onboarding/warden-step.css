@@ -1,0 +1,129 @@
+/* The Warden's first-run page: the cards (the shell's stacked ChoiceCards), Voice's Jev key row under them, and a small demo in
+   the frame's right column. Colour and shape come from the shell's tokens. The demo plays once and rests on its last
+   frame; with motion off it is only that frame. */
+.wd-step {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.wd-step__line {
+  color: var(--muted);
+  font-size: var(--font-size-base);
+  line-height: var(--leading-base);
+  margin: 0;
+  max-width: 60ch;
+}
+.wd-step__note {
+  align-items: flex-start;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 60ch;
+}
+.wd-step__note p {
+  color: var(--fg);
+  font-size: var(--font-size-meta, 0.875em);
+  line-height: var(--leading-base);
+  margin: 0;
+}
+.wd-step__note a {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+}
+.wd-step__note button {
+  min-height: 44px;
+  padding: 12px 16px;
+  width: auto;
+}
+.wd-demo {
+  align-items: center;
+  background: var(--surface-2);
+  border: var(--stroke-control, 1px) solid var(--border);
+  border-radius: var(--card-radius);
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--font-size-meta, 0.875em);
+  gap: 8px 16px;
+  min-height: 160px;
+  width: 100%;
+  padding: 12px 16px;
+}
+.wd-demo__ferret {
+  color: var(--muted);
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+.wd-demo__layers {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.wd-demo__layer {
+  align-items: center;
+  display: inline-flex;
+  gap: 8px;
+  grid-area: 1 / 1;
+}
+.wd-demo__dot {
+  background: currentcolor;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+  height: 8px;
+  width: 8px;
+}
+.wd-demo__layer--flag {
+  color: var(--warn);
+  opacity: 0;
+}
+.wd-demo__layer--result {
+  color: var(--ok);
+  opacity: 1;
+}
+.wd-demo__layer--result[data-result='open'] {
+  color: var(--warn);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wd-demo__layer--flag {
+    animation: wd-flag 1500ms ease-out both;
+  }
+  .wd-demo__layer--result {
+    animation: wd-result 1500ms ease-out both;
+  }
+}
+:root[data-motion='reduced'] .wd-demo__layer {
+  animation: none;
+}
+@keyframes wd-flag {
+  0% {
+    opacity: 0;
+  }
+  15%,
+  45% {
+    opacity: 1;
+  }
+  /* The flag is fully gone before the result starts to appear: the two labels never share the row half-faded (C59 audit). */
+  58%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes wd-result {
+  0%,
+  58% {
+    opacity: 0;
+  }
+  78%,
+  100% {
+    opacity: 1;
+  }
+}
+/* Voice's key row, as the Warden page draws it: its buttons are one fixed width, like every button in a step. */
+[data-warden-key-row] .fy-vs-field > button {
+  inline-size: 8.5rem;
+}
+[data-warden-key-row] .fy-vs-body {
+  padding-inline: 0;
+}

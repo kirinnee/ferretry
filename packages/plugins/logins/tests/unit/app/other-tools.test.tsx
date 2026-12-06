@@ -1,0 +1,155 @@
+/**
+ * Add a login lists every tool the daemon's registry has beyond Claude Code and Codex (`GET /v1/logins/presets` `tools`):
+ * a tool that signs in with a login opens the providers it can spend, and a tool whose own CLI holds the machine's one
+ * sign-in says there is no login to add. The login of a Copilot token is written under Codex's file kind, never Copilot's.
+ */
+import { describe, expect, it } from 'bun:test';
+import { AddLoginPanel } from '../../../app/features/add-login-panel.tsx';
+import { loginKindOf } from '../../../app/lib/logins-view.ts';
+import { REAL_PROVIDER_PRESET_CATALOG } from '../../../contract/testing/index.ts';
+import type { ProviderPresetCatalog } from '../../../contract/index.ts';
+import { login, loginList } from '../cli/fakes.ts';
+import { RouterProvider } from '@ferretry/app/testing';
+import { interact, mount, must } from '../support/dom.ts';
+import { scripted } from './support/client.ts';
+
+const OPEN = { capabilities: [{ capability: 'fleet', use: true, configure: true, configureRefusal: 'granted' }] };
+const settle = async (): Promise<void> => {
+  for (let elapsed = 0; elapsed < 300; elapsed += 10)
+    await interact(() => new Promise(resolve => setTimeout(resolve, 10)));
+};
+
+const catalog = (): ProviderPresetCatalog => ({
+  presets: REAL_PROVIDER_PRESET_CATALOG.presets.map(preset =>
+    preset.id === 'github-copilot-api-key'
+      ? { ...preset, halves: preset.halves.map(half => ({ ...half, harness: 'copilot' })) }
+      : preset,
+  ),
+  tools: [
+    { key: 'claude-code', label: 'Claude Code' },
+    { key: 'codex', label: 'Codex' },
+    { key: 'copilot', label: 'GitHub Copilot' },
+    { key: 'antigravity', label: 'Google Antigravity', machine: true },
+    { key: 'opencode', label: 'OpenCode' },
+  ],
+});
+
+describe('Add a login: the other tools on this machine', () => {
+  it('lists each registered tool beyond Claude Code and Codex, and says a machine sign-in has no login to add', async () => {
+    const client = scripted({
+      'GET /v1/logins/presets': catalog(),
+      'GET /v1/logins': loginList(login()),
+      'GET /v1/grants': OPEN,
+    });
+    const view = await mount(<AddLoginPanel client={client} />);
+    await settle();
+    const tools = [...view.container.querySelectorAll('[data-other-tool]')].map(node =>
+      node.getAttribute('data-other-tool'),
+    );
+    expect(tools).toEqual(['copilot', 'antigravity', 'opencode']);
+    const note = must(view.container.querySelector('[data-other-tool-note="antigravity"]'), 'the Antigravity note');
+    expect(note.textContent).toContain('Google Antigravity signs in once for the whole machine');
+    expect(note.textContent).toContain('no login to add here');
+    expect(view.container.querySelector('[data-other-tool-note="opencode"]')?.textContent).toContain('any key login');
+    expect(view.container.querySelector('[data-other-tool-note="copilot"]')?.textContent).toContain(
+      'GitHub Copilot token',
+    );
+    await view.unmount();
+  });
+
+  it('opens the one provider a tool can spend, and the Copilot token tile no longer says Codex only', async () => {
+    const client = scripted({
+      'GET /v1/logins/presets': catalog(),
+      'GET /v1/logins': loginList(login()),
+      'GET /v1/grants': OPEN,
+    });
+    const view = await mount(<AddLoginPanel client={client} />);
+    await settle();
+    const tile = must(
+      view.container.querySelector('[data-provider-tile-cell="github-copilot-api-key"]'),
+      'the Copilot token tile',
+    );
+    expect(tile.textContent).not.toContain('Codex');
+    await interact(() =>
+      must(view.container.querySelector<HTMLElement>('[data-other-tool-button="copilot"]'), 'tile').click(),
+    );
+    await settle();
+    expect(view.container.querySelector('[data-add-login-preset="github-copilot-api-key"]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('writes a login under the CLI the provider is written for, unless this page signs in to the tool itself', () => {
+    const preset = { harness: 'codex' } as const;
+    expect(loginKindOf('copilot', preset)).toBe('codex');
+    expect(loginKindOf('claude-code', preset)).toBe('claude-code');
+  });
+});
+
+describe('Add a login: a tool that signs in once for the machine', () => {
+  it('opens its runtime setup on the same machine (Settings › Runtimes, the tool picked), not the general page', async () => {
+    window.history.pushState({}, '', '/d/box/settings/logins');
+    const client = scripted({
+      'GET /v1/logins/presets': catalog(),
+      'GET /v1/logins': loginList(login()),
+      'GET /v1/grants': OPEN,
+    });
+    const view = await mount(
+      <RouterProvider>
+        <AddLoginPanel client={client} />
+      </RouterProvider>,
+    );
+    await settle();
+    const tile = must(
+      view.container.querySelector<HTMLAnchorElement>('a[data-other-tool-button="antigravity"]'),
+      'the Antigravity tile as a link',
+    );
+    expect(tile.getAttribute('href')).toBe('/d/box/settings/runtimes/runtimes#machines/box/runtimes/add%3Aantigravity');
+    expect(tile.getAttribute('aria-disabled')).toBeNull();
+    expect(must(tile.querySelector('[data-other-tool-action]'), 'the action').textContent).toBe(
+      'Set up the Google Antigravity runtime',
+    );
+    await interact(() => tile.click());
+    expect(window.location.pathname).toBe('/d/box/settings/runtimes/runtimes');
+    expect(window.location.hash).toBe('#machines/box/runtimes/add%3Aantigravity');
+    await view.unmount();
+  });
+});
+
+describe('Add a login: dsh, a tool of DeepSeek’s shared key', () => {
+  const withDsh = (): ProviderPresetCatalog => ({
+    ...catalog(),
+    tools: [...(catalog().tools ?? []), { key: 'dsh', label: 'DeepSeek dsh' }],
+  });
+
+  it('is a tile that says it signs in with DeepSeek, and opens the DeepSeek provider', async () => {
+    const client = scripted({
+      'GET /v1/logins/presets': withDsh(),
+      'GET /v1/logins': loginList(login()),
+      'GET /v1/grants': OPEN,
+    });
+    const view = await mount(<AddLoginPanel client={client} />);
+    await settle();
+    expect(view.container.querySelector('[data-other-tool-note="dsh"]')?.textContent).toBe(
+      'DeepSeek dsh signs in with DeepSeek.',
+    );
+    await interact(() =>
+      must(view.container.querySelector<HTMLElement>('[data-other-tool-button="dsh"]'), 'the dsh tile').click(),
+    );
+    await settle();
+    expect(view.container.querySelector('[data-add-login-preset="deepseek"]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('leaves Claude Code and Codex on the same DeepSeek provider: its scope still reads as both', async () => {
+    const client = scripted({
+      'GET /v1/logins/presets': withDsh(),
+      'GET /v1/logins': loginList(login()),
+      'GET /v1/grants': OPEN,
+    });
+    const view = await mount(<AddLoginPanel client={client} />);
+    await settle();
+    const tile = must(view.container.querySelector('[data-provider-tile-cell="deepseek"]'), 'the DeepSeek tile');
+    expect(tile.querySelector('[data-login-scope]')?.getAttribute('data-login-scope')).toBe('both');
+    await view.unmount();
+  });
+});

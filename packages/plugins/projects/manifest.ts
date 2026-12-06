@@ -1,0 +1,226 @@
+import {
+  FerretsChanged,
+  FerretsPort,
+  FerretStarted,
+  LaunchRoots,
+  NEW_FERRET_PROJECT_SLOT,
+} from '@ferretry/core-ferrets/contract';
+import { appAction, definePlugin, panel, route, screen, verb } from '@ferretry/kernel/manifest';
+import {
+  filesystemConfigure,
+  filesystemUse,
+  PROJECT_ACCOUNTS_AUDIT,
+  PROJECT_FOLDER_CREATED_AUDIT,
+  PROJECT_REGISTERED_AUDIT,
+  PROJECT_REPO_CLONED_AUDIT,
+  PROJECT_REMOVED_AUDIT,
+  ProjectRegistered,
+  ProjectRemoved,
+  ProjectsFileSchema,
+  ProjectsPort,
+} from './contract/index.ts';
+import { defineState, TREE_GIT_READS } from '@ferretry/kernel/contract';
+
+/** `state/projects/projects.json`: the registry, `format: 1` first (§9.2). Damaged = the subsystem fails closed. */
+const PROJECTS_STATE = defineState({
+  name: 'projects',
+  path: 'projects.json',
+  store: 'json',
+  format: 1,
+  schema: ProjectsFileSchema,
+});
+
+/**
+ * Projects (§2.3): the repositories Ferretry knows by name. A list of folders, kept by a small code plugin. It grants
+ * nothing: which folder a ferret may open is checked by the core (`WorkFolders`).
+ */
+export default definePlugin({
+  id: 'projects',
+  title: 'Projects',
+  version: '5.0.0',
+  api: 5,
+  core: false,
+  kinds: ['command', 'view'],
+  words: [{ word: 'project', means: 'a repository Ferretry knows by name', insteadOf: ['repo'] }],
+
+  provides: { projects: ProjectsPort },
+
+  // `launch.roots`: which folders are known projects decides whether a governed device's start is an ordinary act or
+  // terminal access. `ferret.started`: a ferret started in an unregistered repository registers it. Neither grants anything.
+  hooks: { takes: [{ hook: LaunchRoots, key: 'projects' }, { hook: FerretStarted }] },
+
+  /**
+   * How a ferret makes a worktree (docs/project-worktrees.md): every ferret, lead or helper, Claude or Codex, so the
+   * checkout lands in the project's worktree root. `role: 'any'`, no `harness`.
+   */
+  instructions: [{ id: 'worktrees', text: 'instructions/worktrees.md', when: { role: 'any' } }],
+
+  actions: {
+    routes: [
+      // Today's `catalogs` mount (`GET|POST /v1/projects`), descriptors copied. Paths are private daemon state: operator.
+      route('GET /v1/projects', {
+        minimum: 'operator',
+        caller: 'any',
+        noStore: true,
+        audit: { skip: 'a read of the project list' },
+        guard: { none: 'folder names and paths only; no pane, page or vault text' },
+      }),
+      route('POST /v1/projects', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: filesystemConfigure,
+        noStore: true,
+        audit: { record: PROJECT_REGISTERED_AUDIT },
+        guard: { none: 'answers the registered record; no pane, page or vault text' },
+      }),
+      // NEW in 5.0 (`fy project remove`, §2.3): a person's act, never a ferret's.
+      route('DELETE /v1/projects/:id', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        audit: { record: PROJECT_REMOVED_AUDIT },
+        guard: { none: 'answers the removed record; no pane, page or vault text' },
+      }),
+      // NEW in r9 (B6): the folder explorer behind the project picker. Names anywhere the skip list allows, never a private
+      // folder (`daemon/features/folders/fence.ts`); a person's act, never a ferret's. The home is `filesystem.use`; a place
+      // outside it is `filesystem.configure` (passkey step-up for a remote device), asked by the handler.
+      route('GET /v1/projects/folders', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemUse,
+        noStore: true,
+        audit: { skip: 'a read of folder names; outside the home folder it also needs filesystem.configure' },
+        guard: { none: 'folder names, kinds and times only; no file content, no pane, page or vault text' },
+      }),
+      route('POST /v1/projects/folders', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        audit: { record: PROJECT_FOLDER_CREATED_AUDIT },
+        guard: { none: 'answers the new folder path; no pane, page or vault text' },
+      }),
+      // NEW in r9 (B5): which git accounts a project uses, and the repositories found inside its folder. A person's act.
+      route('PUT /v1/projects/:id/accounts', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        audit: { record: PROJECT_ACCOUNTS_AUDIT },
+        guard: { none: 'answers the project record: account ids and repository names; no pane, page or vault text' },
+      }),
+      route('GET /v1/projects/:id/repos', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemUse,
+        noStore: true,
+        audit: { skip: 'a read of repository folder names and remote addresses inside a registered project' },
+        guard: {
+          none: 'folder names and remote addresses (never with a password); no file content, no pane, page or vault text',
+        },
+      }),
+      // NEW in F-101: clone another repository into a project that already exists. A person's act that writes the disk.
+      route('POST /v1/projects/:id/repos', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        audit: { record: PROJECT_REPO_CLONED_AUDIT },
+        guard: {
+          none: 'answers repository folder names and remote addresses (never with a password); no pane, page or vault text',
+        },
+      }),
+      // NEW in &F6061 U5: the project's file finder, names only. A person's read of a registered folder, like the repos scan:
+      // `filesystem.use` (a rescan reads and changes nothing on the host, so it is `use` too).
+      route('GET /v1/projects/:id/files', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemUse,
+        noStore: true,
+        audit: { skip: 'a read of file names inside a registered project folder' },
+        guard: 'secrets',
+      }),
+      route('GET /v1/projects/:id/files/status', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemUse,
+        noStore: true,
+        audit: { skip: 'a read of counts and folder names about a project file index' },
+        guard: 'secrets',
+      }),
+      route('POST /v1/projects/:id/files/rescan', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemUse,
+        noStore: true,
+        audit: { skip: 'starts a rebuild of an in-memory index; reads the folder, writes nothing on the host' },
+        guard: 'secrets',
+      }),
+    ],
+    cli: [
+      verb('project add', {
+        summary: 'register a folder as a project; a folder already registered prints the one it is',
+        args: [{ name: 'path', help: 'the folder, such as `.`' }],
+        options: [
+          { flag: '--name <name>', help: "the project's name; default: the folder's name" },
+          { flag: '--json', help: 'print the project as JSON, with whether it was created' },
+        ],
+      }),
+      verb('project list', {
+        summary: 'every registered project: name, id and folder',
+        args: [],
+        options: [{ flag: '--json', help: 'print the registry as JSON' }],
+      }),
+      verb('project remove', {
+        summary: 'forget a registered project; the folder itself is left alone',
+        args: [{ name: 'project', help: 'the project’s name, id or folder' }],
+        options: [{ flag: '--json', help: 'print the answer as JSON' }],
+      }),
+    ],
+    app: [appAction('project.remove', { on: 'project', label: 'Remove', calls: 'DELETE /v1/projects/:id' })],
+  },
+
+  ui: {
+    screens: [
+      screen('projects', { path: 'projects', nav: { label: 'Projects', icon: 'folder', order: 35 } }),
+      screen('project', { path: 'projects/:id' }),
+    ],
+    // The registered-projects picker Ferrets' New ferret page offers as a slot above its Folder box: Projects contributes,
+    // Ferrets imports nothing of it.
+    panels: [
+      panel(NEW_FERRET_PROJECT_SLOT, { id: 'new-ferret-projects', order: 10 }),
+      // The setup flow's last page: pick the folders you work in (the same registration "Add project" sends).
+      panel('onboarding.step', { id: 'onboarding-step', order: 90 }),
+      // The page after it: connect GitHub accounts (Git accounts' own card, mounted through `projects.connect-account`).
+      panel('onboarding.step', { id: 'github-step', order: 91 }),
+    ],
+  },
+
+  // The setup flow ends in project setup: a device page (so it is the LAST page, after the machine's and this device's own),
+  // with its own bar segment. It is left unasked on a machine that already has a project. "Connect GitHub" follows it in the
+  // same segment: a device step, so it never counts toward the machine's `complete` and cannot reopen a finished setup.
+  onboarding: [
+    { id: 'folders', title: 'Add your projects', order: 90, side: 'client', group: 'Projects', stepHost: true },
+    { id: 'github', title: 'Connect GitHub', order: 91, side: 'client', group: 'Projects', stepHost: true },
+  ],
+
+  data: {
+    state: [PROJECTS_STATE],
+    readModels: ['projects'],
+    publishes: [ProjectRegistered, ProjectRemoved],
+    // The file finder's index is refreshed when a ferret stops working in a project, or a project is registered or removed.
+    subscribes: [FerretsChanged, ProjectRegistered, ProjectRemoved],
+  },
+
+  // Which folder a ferret works in, to tell which project a turn end touched. Soft: with no Ferrets, nothing refreshes early.
+  uses: { ferrets: FerretsPort },
+
+  // Registering touches only the folder the owner named, once (`imports` root, §7.7); `git` clones and initialises.
+  permissions: {
+    roots: ['imports'],
+    spawn: ['git', 'mkdir', 'rmdir'],
+    readOnlySpawn: TREE_GIT_READS,
+    writePins: [{ root: 'imports', capability: filesystemConfigure.capability }],
+  },
+});

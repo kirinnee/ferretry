@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Strict, synthetic Kiro contract double. No real account, credential file or network is used.
+# It knows exactly the flags `kiro-cli chat --help` documents for 3.8.1 and refuses anything else, so a launch that drifts
+# (a cloud flag, an unknown option, a flag with no value) fails loudly here.
+set -euo pipefail
+if [[ ${1:-} == --version ]]; then echo "kiro-cli 3.8.1"; exit 0; fi
+[[ ${1:-} == chat ]] || { echo "error: unknown command" >&2; exit 2; }
+shift
+resume="" model="" effort="" trust_all=no trust_ws=no
+while (($#)); do
+  case "$1" in
+  --trust-workspace) trust_ws=yes ;;
+  --trust-all-tools) trust_all=yes ;;
+  --cloud | --repo | --repo=* | --cloud=*) echo "REFUSED: cloud sessions run without approvals" >&2; exit 9 ;;
+  --resume-id | --model | --effort)
+    [[ $# -ge 2 && $2 != --* && -n $2 ]] || { echo "missing option value" >&2; exit 2; }
+    case "$1" in --resume-id) resume="$2" ;; --model) model="$2" ;; --effort) effort="$2" ;; esac
+    shift ;;
+  *) echo "error: unknown option" >&2; exit 2 ;;
+  esac
+  shift
+done
+[[ ${KIRO_DISABLE_TELEMETRY:-} == 1 && ${KIRO_NO_AUTO_UPDATE:-} == 1 ]] || { echo "telemetry or auto-update left on" >&2; exit 3; }
+[[ -n ${KIRO_DATA_DIR:-}${KIRO_DEFAULT_SETTINGS:-}${KIRO_SESSION_ID:-}${CLAUDE_CONFIG_DIR:-}${CODEX_HOME:-} ]] && { echo "host environment leaked" >&2; exit 3; }
+[[ -n ${KIRO_HOME:-} && -n ${XDG_DATA_HOME:-} && -n ${HOME:-} ]] || { echo "no private home" >&2; exit 5; }
+mkdir -p "$XDG_DATA_HOME/kiro-cli" "$XDG_RUNTIME_DIR/kiro-log"
+printf 'synthetic data\n' > "$XDG_DATA_HOME/kiro-cli/data.sqlite3"
+# Measured on the real binary 3.8.1: signed out, the TUI asks to log in and the plain chat refuses.
+[[ ${KIRO_API_KEY:-} == kiro-SYNTHETIC-vault-canary-0001 ]] || { printf '  You are not logged in. Login now?\n❯ Yes\n  No\n'; exit 4; }
+printf 'trust_workspace=%s trust_all=%s model=%s effort=%s resume=%s\n' "$trust_ws" "$trust_all" "$model" "$effort" "$resume"

@@ -1,0 +1,699 @@
+/* The first-run Voice pages: one line, the body on the left, a picture in the frame's right column (`StepDemo`). The shell owns
+   the page frame (title, width, footer). Colour and shape come from the shell's tokens. */
+.fy-voice-step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md, 12px);
+  min-width: 0;
+}
+.fy-voice-step-line {
+  color: var(--muted);
+  font-size: var(--text-md);
+  margin: 0;
+}
+
+/* The engine cards as a stacked list: one column, and a card sized for it: the name and line on top, the bars beside the
+   Install button underneath. The chips ("Live words", "On device") stay in the card's "i" text; the card is 108 px, so five fit
+   in a laptop window with the footer. */
+.fy-voice-step .fy-engine-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.fy-voice-step .fy-engine-card {
+  --fy-engine-height: 108px;
+}
+.fy-voice-step .fy-engine-body {
+  align-content: start;
+  column-gap: 10px;
+  display: grid;
+  /* The right column is one width on every card, so every card's bars end in the same place whatever its Install slot says. */
+  grid-template-columns: minmax(0, 1fr) 9.5rem;
+  grid-template-rows: 18px 18px 44px;
+  row-gap: 3px;
+}
+.fy-voice-step .fy-engine-head,
+.fy-voice-step .fy-engine-line {
+  grid-column: 1 / -1;
+}
+.fy-voice-step .fy-engine-bars[data-option-bars],
+.fy-voice-step .fy-engine-none {
+  grid-column: 1;
+  grid-row: 3;
+}
+/* A card with no bars (the browser's voice, Off) sets its sentence in the middle of the row the bars would fill. */
+.fy-voice-step .fy-engine-none {
+  align-self: center;
+  margin: 0;
+}
+.fy-voice-step .fy-engine-foot {
+  grid-column: 2;
+  grid-row: 3;
+  justify-content: flex-end;
+  margin-top: 0;
+}
+.fy-voice-step .fy-engine-chips {
+  display: none;
+}
+.fy-voice-step .fy-engine-line {
+  min-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 520px) {
+  .fy-voice-step .fy-engine-bars [data-option-bar] {
+    grid-template-columns: 66px minmax(0, 1fr) 64px;
+  }
+}
+
+/* The cards' Install and Resume fill the right column (9.5rem = 152 px), so every one is the same width, and never under the
+   footer's 136 px (r11-1b G3); the longest label ("Install (683 MB)", 143 px) fits. `:root` outranks the engine card's own
+   `min-width: 0`; the icon-only cancel has no data-state. */
+:root .fy-voice-step .fy-engine-mini[data-state='idle'],
+:root .fy-voice-step .fy-engine-mini[data-state='partial'] {
+  inline-size: 9.5rem;
+  min-width: 136px;
+}
+
+/* "Show every engine": a disclosure (summary), not a button, as tall as a button to press. Its ring is drawn 4 px outside, and
+   it is the last thing on the page at a phone's width: Tab scrolls the summary flush with the bottom of the frame, so its
+   scroll margin (and the room under the disclosure) keeps the ring inside it, never cut (r11-1b G3). */
+.fy-voice-more {
+  padding-block-end: 8px;
+}
+.fy-voice-more > summary {
+  scroll-margin-block-end: 8px;
+  align-items: center;
+  color: var(--accent);
+  cursor: pointer;
+  display: inline-flex;
+  min-height: 44px;
+  text-decoration: underline;
+}
+.fy-voice-more > summary:focus-visible {
+  outline: var(--focus-width, 2px) solid var(--focus-color, var(--accent));
+  outline-offset: var(--focus-offset, 2px);
+}
+
+/* The key cards sit in the left column; their buttons are one row that wraps. */
+.fy-voice-step [data-device-key] .fy-vs-field > button {
+  min-inline-size: 136px;
+}
+
+/* The Speed-ups page names itself once: the group's own heading and its intro row repeat the page's line. */
+.fy-voice-step[data-speedups-step] [data-setting-group] > h3,
+.fy-voice-step[data-speedups-step] [data-setting-group] > ul > li:first-child {
+  display: none;
+}
+
+/* A key card's (i) sits at the row's top corner, not alone on a line of its own under the name. */
+.fy-voice-step [data-device-key] {
+  position: relative;
+}
+.fy-voice-step [data-device-key] [data-setting-controls] {
+  flex: none;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  min-width: 0;
+  position: absolute;
+}
+.fy-voice-step [data-device-key] [data-setting-controls] ~ * {
+  margin-block-start: 0;
+}
+
+/* The demo: drawn inside the frame's own panel (no second border), centred; it plays once when it mounts (the Voice page
+   re-keys it on a new pick) and rests on its last frame. */
+.fy-vd {
+  align-items: center;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  font-size: var(--text-lg);
+  gap: 12px;
+  justify-content: center;
+  min-height: 140px;
+  padding: 20px;
+  text-align: center;
+  width: 100%;
+}
+.fy-vd__mic {
+  align-items: center;
+  background: var(--accent-soft);
+  border-radius: var(--radius-dot, 50%);
+  color: var(--accent);
+  display: inline-flex;
+  flex: none;
+  height: 48px;
+  justify-content: center;
+  width: 48px;
+}
+.fy-vd__said {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--faint, var(--muted));
+}
+.fy-vd__cleaned {
+  color: var(--fg);
+  font-weight: var(--weight-strong, 600);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fy-vd--clean .fy-vd__cleaned {
+    animation: fy-vd-word 320ms ease-out 700ms both;
+  }
+}
+:root[data-motion='reduced'] .fy-vd *,
+:root[data-motion='reduced'] .fy-vd {
+  animation: none;
+}
+@keyframes fy-vd-word {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Off has no bars and nothing to install, so its sentence takes the whole row. */
+.fy-voice-step .fy-engine-card[data-engine='off'] .fy-engine-none {
+  grid-column: 1 / -1;
+}
+
+/* The two cards with no bars (the browser's voice, Off) say nothing under their name here, so they are as tall as a name and its
+   reserved line (an unavailable engine's reason or an error needs it), not as tall as a card with bars. */
+.fy-voice-step .fy-engine-card[data-engine='browser'],
+.fy-voice-step .fy-engine-card[data-engine='off'] {
+  --fy-engine-height: 58px;
+}
+.fy-voice-step .fy-engine-card[data-engine='browser'] .fy-engine-body,
+.fy-voice-step .fy-engine-card[data-engine='off'] .fy-engine-body {
+  grid-template-rows: 18px 18px;
+}
+/* Their foot (chips are hidden here, nothing to install) is drawn only when it has something to say, an unavailable engine's
+   reason, and then beside the reserved line, so the card never grows a third row. */
+.fy-voice-step .fy-engine-card[data-engine='browser'] .fy-engine-foot,
+.fy-voice-step .fy-engine-card[data-engine='off'] .fy-engine-foot {
+  grid-row: 2;
+  height: 18px;
+}
+.fy-voice-step .fy-engine-card[data-engine='browser'] .fy-engine-foot:not(:has(.fy-engine-state)),
+.fy-voice-step .fy-engine-card[data-engine='off'] .fy-engine-foot:not(:has(.fy-engine-state)) {
+  display: none;
+}
+.fy-voice-step .fy-engine-none:empty {
+  display: none;
+}
+
+/* C59 audit, a phone: the key card's Save, Test and Remove are ONE row of three equal tracks under the key (Remove no longer sits
+   alone on a second row), and the demo is a short strip that starts with its example text, not a 140 px block holding one microphone. */
+@media (max-width: 520px) {
+  .fy-voice-step [data-device-key] .fy-vs-field {
+    display: grid;
+    gap: 8px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .fy-voice-step [data-device-key] .fy-vs-field > .fy-vs-input {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+  .fy-voice-step [data-device-key] .fy-vs-field > button {
+    min-inline-size: 0;
+  }
+  .fy-vd {
+    gap: 6px;
+    min-height: 72px;
+    padding: 12px;
+  }
+  .fy-vd__mic {
+    height: 32px;
+    width: 32px;
+  }
+}
+
+/* ---- O8 item 8: the Voice picture (a sound wave that turns into text over the engine's radar) ------------------------------
+   Wide column: two rows (the wave and its words, then the radar). A phone's strip (the frame keeps it <= 140 px): the wave and
+   words on the left, the radar on the right. One loop of 6 s: the wave speaks (0-52%), settles to a line, the words arrive
+   (as spoken for live engines, at once after Stop for the others) and hold, then fade as the next take begins. Motion off:
+   one still frame, the wave in mid-speech and the words in full. */
+.fy-wd {
+  box-sizing: border-box;
+  container-type: inline-size;
+  display: grid;
+  gap: 0;
+  grid-template-columns: minmax(0, 1fr);
+  text-align: center;
+  width: 100%;
+}
+.fy-wd__speech {
+  align-items: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+  gap: 8px;
+  justify-items: center;
+  padding: 20px 20px 14px;
+}
+.fy-wd__wave {
+  align-items: center;
+  block-size: 44px;
+  color: var(--accent);
+  display: flex;
+  gap: 4px;
+  justify-content: center;
+  inline-size: 100%;
+}
+.fy-wd__bar {
+  background: currentColor;
+  block-size: 100%;
+  border-radius: 99px;
+  flex: 0 0 6px;
+  max-inline-size: 6px;
+  opacity: 0.85;
+  transform: scaleY(var(--h));
+}
+.fy-wd__muted-mic {
+  color: var(--muted);
+}
+.fy-wd__arrow {
+  border-block-end: 2px solid var(--muted);
+  border-inline-end: 2px solid var(--muted);
+  block-size: 9px;
+  inline-size: 9px;
+  rotate: 45deg;
+  margin-block: -2px 0;
+}
+.fy-wd__text {
+  color: var(--fg);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-strong, 600);
+  margin: 0;
+  max-inline-size: 100%;
+  white-space: nowrap;
+}
+.fy-wd[data-voice-demo='off'] .fy-wd__text {
+  color: var(--muted);
+  font-weight: normal;
+}
+.fy-wd__spec {
+  align-items: center;
+  border-block-start: 1px solid var(--border);
+  display: grid;
+  gap: 2px;
+  justify-items: center;
+  padding: 10px 16px 14px;
+}
+/* The chart is the SVG with its four spoke names as real text around it (top, right, bottom, left), so the names never scale
+   down with the drawing: 13 px here, 12 px on a phone's strip. */
+.fy-wd__chart {
+  align-items: center;
+  column-gap: 6px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 150px) auto;
+  justify-content: center;
+  justify-items: center;
+  row-gap: 2px;
+}
+.fy-wd__radar {
+  aspect-ratio: 1;
+  block-size: auto;
+  grid-area: 2 / 2;
+  inline-size: 100%;
+  overflow: visible;
+}
+.fy-wd__axis[data-at='top'] {
+  grid-area: 1 / 2;
+}
+.fy-wd__axis[data-at='right'] {
+  grid-area: 2 / 3;
+}
+.fy-wd__axis[data-at='bottom'] {
+  grid-area: 3 / 2;
+}
+.fy-wd__axis[data-at='left'] {
+  grid-area: 2 / 1;
+}
+.fy-wd__ring {
+  fill: none;
+  stroke: color-mix(in srgb, var(--fg) 24%, transparent);
+  stroke-width: 1;
+}
+.fy-wd__spoke {
+  stroke: color-mix(in srgb, var(--fg) 24%, transparent);
+  stroke-width: 1;
+}
+.fy-wd__shape {
+  fill: color-mix(in srgb, var(--accent) 34%, transparent);
+  stroke: var(--accent);
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+.fy-wd__vertex {
+  fill: var(--accent);
+}
+.fy-wd__axis {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.fy-wd__radar[data-radar='none'] .fy-wd__ring {
+  stroke-dasharray: 3 4;
+}
+.fy-wd__caption {
+  color: var(--muted);
+  font-size: var(--text-sm, 13px);
+  margin: 0;
+  /* Two lines are reserved (the numbers wrap in the wide column for some engines, not others), so a pick redraws inside the box and
+     never changes its height; the phone strip hides the caption. */
+  line-height: 1.3;
+  min-block-size: 2.6em;
+  overflow-wrap: anywhere;
+}
+
+@container fy-spf (max-width: 1279.98px) {
+  .fy-wd {
+    align-items: center;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    max-block-size: 140px;
+  }
+  .fy-wd__speech {
+    gap: 4px;
+    padding: 10px 6px 10px 12px;
+  }
+  .fy-wd__wave {
+    block-size: 32px;
+    gap: 2px;
+  }
+  .fy-wd__bar {
+    flex-basis: 3px;
+    max-inline-size: 3px;
+  }
+  .fy-wd__text {
+    font-size: var(--text-md);
+    text-wrap: balance;
+    white-space: normal;
+  }
+  .fy-wd__spec {
+    border-block-start: 0;
+    border-inline-start: 1px solid var(--border);
+    padding: 6px 8px;
+  }
+  /* The names are 12 px text beside and above the drawing; the drawing takes what is left of the half-width, at most 80 px. */
+  .fy-wd__chart {
+    grid-template-columns: auto minmax(0, 80px) auto;
+    row-gap: 0;
+  }
+  .fy-wd__axis {
+    font-size: 12px;
+  }
+  /* "Live words" is the one two-word name and it sits beside the drawing: stack its second word under the first so the whole
+     name fits the half-width strip and takes less room than it would on one line. */
+  .fy-wd__more {
+    display: block;
+    white-space: normal;
+  }
+  .fy-wd__axis[data-at='left'] {
+    text-align: end;
+  }
+  .fy-wd__caption {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduced']) .fy-wd:not([data-voice-demo='off']) .fy-wd__bar {
+    animation: fy-wd-wobble 0.62s ease-in-out infinite alternate;
+    animation-delay: calc(var(--i) * -83ms);
+  }
+  :root:not([data-motion='reduced']) .fy-wd:not([data-voice-demo='off']) .fy-wd__wave {
+    animation: fy-wd-envelope 6s ease-in-out infinite;
+  }
+  :root:not([data-motion='reduced']) .fy-wd[data-voice-demo='live'] .fy-wd__text {
+    animation: fy-wd-type-live 6s ease-in-out infinite;
+  }
+  :root:not([data-motion='reduced']) .fy-wd[data-voice-demo='after'] .fy-wd__text {
+    animation: fy-wd-type-after 6s ease-in-out infinite;
+  }
+  :root:not([data-motion='reduced']) .fy-wd__shape {
+    animation: fy-wd-grow 640ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    transform-origin: 120px 66px;
+  }
+  :root:not([data-motion='reduced']) .fy-wd__vertex {
+    animation: fy-wd-fade 640ms ease-out both;
+  }
+}
+@keyframes fy-wd-wobble {
+  from {
+    transform: scaleY(calc(var(--h) * 0.45));
+  }
+  to {
+    transform: scaleY(var(--h));
+  }
+}
+/* The wave speaks, then settles to a line while its words are written. */
+@keyframes fy-wd-envelope {
+  0%,
+  4% {
+    transform: scaleY(0.2);
+  }
+  10%,
+  52% {
+    transform: scaleY(1);
+  }
+  62%,
+  92% {
+    transform: scaleY(0.2);
+  }
+  100% {
+    transform: scaleY(0.2);
+  }
+}
+/* The words are typed in (a step per character), hold, then fade out; the fade hides the reset, so no frame is half a letter. */
+@keyframes fy-wd-type-live {
+  0%,
+  6% {
+    animation-timing-function: steps(27, end);
+    clip-path: inset(0 100% 0 0);
+    opacity: 1;
+  }
+  50%,
+  88% {
+    clip-path: inset(0 0 0 0);
+    opacity: 1;
+  }
+  96% {
+    clip-path: inset(0 0 0 0);
+    opacity: 0;
+  }
+  97%,
+  100% {
+    clip-path: inset(0 100% 0 0);
+    opacity: 0;
+  }
+}
+@keyframes fy-wd-type-after {
+  0%,
+  56% {
+    animation-timing-function: steps(27, end);
+    clip-path: inset(0 100% 0 0);
+    opacity: 1;
+  }
+  64%,
+  88% {
+    clip-path: inset(0 0 0 0);
+    opacity: 1;
+  }
+  96% {
+    clip-path: inset(0 0 0 0);
+    opacity: 0;
+  }
+  97%,
+  100% {
+    clip-path: inset(0 100% 0 0);
+    opacity: 0;
+  }
+}
+@keyframes fy-wd-grow {
+  from {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes fy-wd-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ---- O8 item 8: "Test your audio" (voice-test.tsx): permission, record a line, hear a sample ----------------------------- */
+.fy-vt {
+  background: var(--surface-2);
+  border: var(--stroke-panel, 1px) solid var(--border);
+  border-radius: var(--radius-panel, 12px);
+  display: grid;
+  gap: 14px;
+  padding: 14px;
+}
+.fy-vt__title {
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong, 600);
+  margin: 0;
+}
+.fy-vt__block {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.fy-vt__block + .fy-vt__block {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 12px;
+}
+.fy-vt__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.fy-vt__status,
+.fy-vt__live {
+  align-items: flex-start;
+  color: var(--fg);
+  display: flex;
+  gap: 8px;
+  margin: 0;
+}
+.fy-vt__dot {
+  background: var(--muted);
+  block-size: 10px;
+  border-radius: 50%;
+  flex: none;
+  inline-size: 10px;
+  margin-block-start: 0.45em;
+}
+.fy-vt__status[data-mic='granted'] .fy-vt__dot {
+  background: var(--ok, #1a7f37);
+}
+.fy-vt__status[data-mic='denied'] .fy-vt__dot,
+.fy-vt__status[data-mic='unavailable'] .fy-vt__dot {
+  background: var(--warn, #b54708);
+}
+.fy-vt__status[data-mic='prompt'] .fy-vt__dot {
+  background: var(--accent);
+}
+.fy-vt__note {
+  color: var(--muted);
+  margin: 0;
+}
+.fy-vt__note[data-tone='warn'] {
+  color: var(--warn, #b54708);
+}
+.fy-vt__words {
+  color: var(--muted);
+  margin: 0;
+}
+.fy-vt__said {
+  background: var(--accent-soft);
+  border-radius: var(--radius-control, 8px);
+  color: var(--fg);
+  display: grid;
+  font-size: var(--text-lg);
+  gap: 2px;
+  margin: 0 0 6px;
+  padding: 8px 12px;
+}
+.fy-vt__said-label {
+  color: var(--muted);
+  font-size: var(--text-sm, 13px);
+}
+.fy-vt__live svg {
+  color: var(--accent);
+  flex: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduced']) .fy-vt__live[data-listening] svg {
+    animation: fy-wd-pulse 1s ease-in-out infinite alternate;
+  }
+}
+@keyframes fy-wd-pulse {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* O9-1, a phone's strip: the example words wrap onto two or three lines in their half, and a typed reveal (a clip that grows from the left)
+   cuts every line at the same x, so mid-take the words read as clipped at the right edge. Here they ARRIVE (a fade) at the same moments
+   instead, and are never clipped. The wide column keeps the typed reveal: one line, nothing to cut across. */
+@keyframes fy-wd-words-live {
+  0%,
+  6% {
+    opacity: 0;
+  }
+  22%,
+  88% {
+    opacity: 1;
+  }
+  96%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes fy-wd-words-after {
+  0%,
+  56% {
+    opacity: 0;
+  }
+  66%,
+  88% {
+    opacity: 1;
+  }
+  96%,
+  100% {
+    opacity: 0;
+  }
+}
+@container fy-spf (max-width: 1279.98px) {
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-motion='reduced']) .fy-wd[data-voice-demo='live'] .fy-wd__text {
+      animation-name: fy-wd-words-live;
+    }
+    :root:not([data-motion='reduced']) .fy-wd[data-voice-demo='after'] .fy-wd__text {
+      animation-name: fy-wd-words-after;
+    }
+  }
+  .fy-wd__text {
+    clip-path: none;
+    overflow-wrap: break-word;
+  }
+}
+
+/* Voice mode's set-up under the audio test: a section of its own (a rule above it, its own heading with an "Optional" tag),
+   so it never reads as one more row of the dictation card above. The settings group's own small label repeats the heading. */
+.fy-vm-setup {
+  border-block-start: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm, 8px);
+  margin-block-start: var(--gap-lg, 20px);
+  padding-block-start: var(--gap-lg, 20px);
+}
+.fy-vm-setup-head {
+  align-items: center;
+  display: flex;
+  font-size: var(--text-lg, 1.125rem);
+  font-weight: 600;
+  gap: 8px;
+  margin: 0;
+}
+.fy-vm-setup [data-setting-group] > h3 {
+  display: none;
+}

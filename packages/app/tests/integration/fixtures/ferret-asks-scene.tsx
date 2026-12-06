@@ -1,0 +1,216 @@
+/**
+ * The browser entry for "a ferret with a pending ask shows it": the REAL `App` over ONE FAKE machine whose plugins are the
+ * REAL generated surfaces — the real Conversation page and composer, the real Agenda line above the composer, the real side
+ * toggle — answered by a fake transport. No daemon, no network. Everything on screen is fake data.
+ *
+ *   /d/ws/ferrets/zoe/chat      the ferret's chat
+ *   ?agenda=on|off              whether the ferret works in agenda mode (the line above the composer draws only when on)
+ *   ?asks=<n>                   how many open asks wait on the owner (default 1)
+ *   ?state=<state>              the ferret's state: idle (default), working, stopped
+ *   ?theme=<family>-<mode>
+ */
+
+import { createRoot } from 'react-dom/client';
+import type { TransportAnswer, TransportRequest } from '../../../src/client/transport.ts';
+import { type DaemonlessPorts, registeredDaemonless } from '../../../src/connect/provides.ts';
+import { DaemonList } from '../../../src/daemons/daemon-list.ts';
+import { generated } from '../../../src/generated/surfaces.ts';
+import { DeviceLayoutStore } from '../../../src/layout/device-layout.ts';
+import type { PasskeyHandler, PasskeyProvision } from '../../../src/passkey/passkey.ts';
+import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
+import { App } from '../../../src/shell/app.tsx';
+import { ShellRuntime } from '../../../src/shell/runtime.ts';
+import { memoryStore } from '../../../src/storage/records.ts';
+import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
+import { FakeTransport, inventoryOf, json } from '../../unit/client/fixtures.ts';
+
+const params = new URLSearchParams(window.location.search);
+document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
+const agendaOn = params.get('agenda') !== 'off';
+const asks = Number(params.get('asks') ?? '1');
+
+const AT = '2026-11-18T09:00:00.000Z';
+const surfaces = generated.surfaces;
+
+const summary = {
+  id: 'zoe',
+  name: 'zoe',
+  role: 'lead',
+  harness: 'claude-code',
+  runtime: 'main',
+  runner: 'tmux',
+  folder: '/work/project',
+  state: params.get('state') ?? 'idle',
+  createdAt: AT,
+  stateAt: AT,
+  title: 'Fixture running',
+};
+
+const item = (n: number) => ({
+  id: `A${n}`,
+  source: 'agent-raised',
+  sourceRef: null,
+  sourceSeq: n,
+  subject: n === 1 ? 'Which fix should I apply?' : `Fake ask number ${n}`,
+  why: 'Two fixes would work; the owner picks.',
+  waitingSince: '2026-11-18T08:30:00.000Z',
+  howToResolve: 'Pick one.',
+  raisedBy: 'agent',
+  raisedBySession: 'zoe',
+  raisedByName: 'zoe',
+  kind: 'choice',
+  ask: { kind: 'multiple-choice', options: [{ label: 'Patch it' }, { label: 'Rewrite it' }] },
+});
+
+const board = {
+  v: 1,
+  sessionId: 'zoe',
+  items: Array.from({ length: asks }, (_, i) => item(i + 1)),
+  resolved: [],
+  count: asks,
+  parseErrors: 0,
+  updatedAt: AT,
+};
+
+/** What runs under the fake ferret (the Processes panel reads it): made-up commands, one of each look. */
+const secondsAgo = (seconds: number): string => new Date(Date.parse(AT) - seconds * 1000).toISOString();
+const fakeProcess = (id: number, command: string, kind: string, state: string, age: number, parentId?: number) => ({
+  id: `${id}.${id}`,
+  pid: id,
+  ...(parentId === undefined ? {} : { parentId: `${parentId}.${parentId}` }),
+  command,
+  commandTruncated: false,
+  kind,
+  state,
+  startedAt: secondsAgo(age),
+  output: { source: 'file' },
+  stoppable: true,
+});
+const processes = {
+  sessionId: 'zoe',
+  observedAt: AT,
+  available: true,
+  processes: [
+    fakeProcess(100, 'bun test --watch', 'command', 'running', 134),
+    fakeProcess(200, 'bun run dev', 'background', 'sleeping', 3_900),
+    fakeProcess(201, 'vite --port 5173', 'server', 'sleeping', 3_899, 200),
+    fakeProcess(300, 'sleep 600', 'background', 'running', 20),
+  ],
+};
+
+const grants = {
+  capabilities: ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets'].map(capability => ({
+    capability,
+    use: true,
+    configure: true,
+    granted: { use: true, configure: true },
+    useRefusal: 'granted',
+    configureRefusal: 'granted',
+    mayGrant: false,
+    origin: 'default',
+  })),
+  governed: true,
+  hostLocal: false,
+  steppedUp: false,
+};
+
+/** What the Console pane shows: a made-up agent screen whose lines are as wide as a real pane's (a long path included). */
+const consolePane = [
+  'Fake Agent v0.0.0',
+  '~/projects/demo-app',
+  '',
+  '> Read the file /work/fixture/state/session-0001/turns/turn-001.md now, then carefully follow every instruction in',
+  '  it. This is your complete task for this turn.',
+  '  Waiting for the fixture to answer.',
+  '',
+  '────────────────────────────────────────────────────────────────────────────────────────────────────',
+  '> Once fixed, resend your message',
+  '────────────────────────────────────────────────────────────────────────────────────────────────────',
+].join('\n');
+
+(window as unknown as { __unanswered: string[] }).__unanswered = [];
+const transport = new FakeTransport((request: TransportRequest): TransportAnswer => {
+  const path = request.path.split('?')[0] ?? request.path;
+  if (path === '/v1/plugins') return json(inventoryOf(surfaces));
+  if (path === '/v1/health') return json({ protocol: 1, version: '5.0.0' });
+  if (path === '/v1/grants') return json(grants);
+  if (path === '/v1/ferrets/zoe') return json(summary);
+  if (path === '/v1/ferrets') return json([summary]);
+  if (path === '/v1/ferrets/zoe/agenda-mode')
+    return json({
+      enabled: agendaOn,
+      restartRequired: false,
+      note: 'Agenda mode applies from the ferret’s next launch.',
+    });
+  if (path === '/v1/ferrets/zoe/agenda') return json(board);
+  if (path === '/v1/agenda/open') return json({ sessions: [{ sessionId: 'zoe', items: board.items }] });
+  if (path === '/v1/ferrets/zoe/snapshot') return json(consolePane);
+  if (path === '/v1/ferrets/zoe/processes') return json(processes);
+  if (path === '/v1/ferrets/zoe/terminals')
+    return json({
+      sessionId: 'zoe',
+      terminals: [],
+      limits: { perSession: 4, global: 12, runningGlobal: 0, idleTimeoutSeconds: 1_800, scrollbackLines: 5_000 },
+    });
+  // The ferret's Browser panel reads this: one running page, so the revealed panel shows a page rather than an error.
+  if (path === '/v1/ferrets/zoe/browser' && request.method === 'GET')
+    return json({
+      sessionId: 'zoe',
+      state: 'running',
+      url: 'https://example.invalid/invoices/88',
+      title: 'Invoice 88',
+      pages: [{ id: 'p2', url: 'https://example.invalid/invoices/88', title: 'Invoice 88' }],
+      activePageId: 'p2',
+      canGoBack: false,
+      canGoForward: false,
+      pageState: 'ready',
+      viewport: { width: 640, height: 480 },
+      viewers: 1,
+      persistentProfile: true,
+      idleTimeoutSeconds: 900,
+      capacity: { running: 1, maximum: 3 },
+    });
+  if (path === '/v1/browser/login' && request.method === 'GET') return json({ state: 'closed', profilePrimed: true });
+  if (path === '/v1/ferrets/zoe/log-page')
+    return json({ v: 2, ferret: 'zoe', log: '', start: 0, end: 0, file: 'zoe.jsonl', offsets: [] });
+  (window as unknown as { __unanswered: string[] }).__unanswered.push(`${request.method} ${path}`);
+  return json({ ok: true });
+});
+/** A test reaches the fake daemon's event feed from the page (`ferret-page-reveal.visual.test.ts`). */
+(window as unknown as { __emit: (name: string, payload: unknown) => void }).__emit = (name, payload) =>
+  transport.emit({ name, payload });
+const handler: PasskeyHandler = {
+  need: () => undefined,
+  confirm: async () => true,
+  ask: async () => false,
+  focus: () => undefined,
+  locked: () => [],
+  subscribe: () => () => undefined,
+};
+const provision = { handler, Prompts: () => null } as unknown as PasskeyProvision;
+const list = new DaemonList({ storage: memoryStore(), now: () => 1 });
+list.add({ daemon: 'ws', machine: 'workshop-host', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
+const runtime = new ShellRuntime({
+  appVersion: '5.0.0',
+  surfaces,
+  daemons: list,
+  connect: async () => transport,
+  passkey: () => provision,
+  daemonless: {
+    views: registeredDaemonless(surfaces, {} as DaemonlessPorts).views,
+    location: () => window.location.href,
+  },
+});
+const storage = memoryStore();
+
+const root = document.getElementById('root');
+if (root !== null)
+  createRoot(root).render(
+    <App
+      runtime={runtime}
+      themes={new ThemePreferenceStore(storage)}
+      layouts={new DeviceLayoutStore(storage)}
+      browser={window}
+      scroll={new ScrollMemory(null)}
+    />,
+  );

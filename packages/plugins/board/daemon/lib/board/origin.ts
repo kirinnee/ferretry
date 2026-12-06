@@ -1,0 +1,164 @@
+/**
+ * WHO A TASK IS FOR: the owner's ask, or an agent's own work (`docs/board.md` § Human and agent tasks). The
+ * Board shows the owner's tasks and folds the rest under them, so this is the one place that decides it.
+ *
+ * A task is **human** when the owner asked for it:
+ *
+ * 1. the owner made it (the Board page, a paired device, the admin CLI);
+ * 2. its ask's source names the owner (`owner`, "owner via lead jaeda", "owner (board move)"), whoever wrote
+ *    the task down;
+ * 3. a ferret recorded it from a session the OWNER started (`session:<id>`, or the recording ferret itself
+ *    when the source names no session): only the owner talks in such a session.
+ *
+ * Everything else is **agent**: the task of a helper a lead started (`fy new` and `fy start` from a
+ * ferret, ask `session:<lead>`), the daemon's own tasks (the board import's untriaged asks), and a task a
+ * helper recorded from its own brief. A session this daemon does not know reads as owner-started: a
+ * task is never hidden from the owner on a guess.
+ *
+ * The rule cannot tell a top-level ferret's own idea from the owner's words in that ferret's chat; both read
+ * as human, which errs toward showing the owner a task.
+ */
+import type { Task, TaskAskedBy, TaskId, TaskOrigin, TaskRef } from '../../../contract/index.ts';
+import type { TaskAudience } from './authority.ts';
+import type { BoardIndex } from './graph.ts';
+
+/** An ask source that names the owner, in any of the ways ferrets write it down. */
+const NAMES_OWNER = /\bowner\b/iu;
+
+/** The session an ask source names: `session:<id>`, maybe followed by more words. */
+const SESSION_SOURCE = /^session:([^\s(),]+)/u;
+
+/** What the rule needs to know about sessions: whether a ferret started this one (`config.parent`). */
+export interface OriginFacts {
+  readonly startedByFerret: (ferret: string) => boolean;
+}
+
+/**
+ * The session whose words a ferret-made task records, when it takes a session's lineage to decide the
+ * task's origin; `undefined` when the task decides without one (the owner made it, its source names the
+ * owner, or the daemon made it).
+ */
+export const askFerretOf = (task: Pick<Task, 'createdBy' | 'ask'>): string | undefined => {
+  if (task.createdBy.kind !== 'ferret' || NAMES_OWNER.test(task.ask.source)) return undefined;
+  return SESSION_SOURCE.exec(task.ask.source.trim())?.[1] ?? task.createdBy.ferret;
+};
+
+/** Whether the owner asked for this task (see the file header). Pure and total. */
+export const taskOrigin = (task: Pick<Task, 'createdBy' | 'ask'>, facts: OriginFacts): TaskOrigin => {
+  if (task.createdBy.kind === 'owner' || NAMES_OWNER.test(task.ask.source)) return 'human';
+  if (task.createdBy.kind === 'daemon') return 'agent';
+  const session = askFerretOf(task);
+  return session !== undefined && facts.startedByFerret(session) ? 'agent' : 'human';
+};
+
+/**
+ * The nearest ancestor of a task on this machine whose origin is `human`, never the task itself; `null`
+ * when none is (a parent on another machine ends the walk, and a loop in `parent` is walked once).
+ */
+export const humanParentOf = (
+  task: Pick<Task, 'id' | 'parent'>,
+  index: BoardIndex,
+  originOf: (task: Task) => TaskOrigin,
+): TaskRef | null => {
+  const seen = new Set<TaskId>([task.id]);
+  let parent = task.parent === null ? undefined : index.get(task.parent);
+  while (parent !== undefined && !seen.has(parent.id)) {
+    if (originOf(parent) === 'human') return { id: parent.id };
+    seen.add(parent.id);
+    parent = parent.parent === null ? undefined : index.get(parent.parent);
+  }
+  return null;
+};
+
+/**
+ * Whether a PERSON asked for this task, for the surfaces that wait on the owner (the Inbox's cards to test): the
+ * stricter sibling of {@link taskOrigin}. The task stores the answer ({@link decideAskedBy}, at creation); this
+ * reads it from the ask's source alone, which is all a task without a stored one has: a person's only when the source
+ * names the owner (the Board page's `owner (board)`, "owner via lead jaeda"). A top-level ferret's own follow-up
+ * (`session:<lead>`, a review finding) reads as `agent` here although `taskOrigin` shows it; it stays on the Board.
+ */
+export const taskAskedBy = (task: Pick<Task, 'ask'>): TaskAskedBy =>
+  NAMES_OWNER.test(task.ask.source) ? 'person' : 'agent';
+
+/** The fewest normalized characters a match may rest on: a shorter ask ("fix it") could sit in any message. */
+export const MIN_OWNER_MATCH = 24;
+
+/**
+ * The letters and digits alone, case ignored. A ferret that files the owner's message as a task joins its lines
+ * with a full stop, drops a dash or mends a split word ("can yo uhelp"), and that is still the owner's ask.
+ */
+const normalized = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/** Where an ask leaves some of the owner's words out (`...`, `…`) or joins two of their messages (` / `). */
+const JOINS = /\.{3,}|…|\s\/\s/u;
+
+/**
+ * Whether an ask is words the owner said, comparing letters and digits alone ({@link normalized}): the ask contains
+ * one of `words`, or one of them contains the ask (the first turn wraps the owner's message in text of its own), each
+ * side at least {@link MIN_OWNER_MATCH} long; or the ask is pieces of the owner's messages joined by `...` or
+ * ` / `, every piece found in one of them and the longest at least that long. A paraphrase does not match.
+ */
+export const ownerWordsMatch = (askText: string, words: readonly string[]): boolean => {
+  const said = words.map(normalized).filter(word => word.length >= MIN_OWNER_MATCH);
+  const ask = normalized(askText);
+  if (ask.length >= MIN_OWNER_MATCH && said.some(word => word.includes(ask) || ask.includes(word))) return true;
+  const pieces = askText
+    .split(JOINS)
+    .map(normalized)
+    .filter(piece => piece !== '');
+  return (
+    pieces.length > 1 &&
+    pieces.some(piece => piece.length >= MIN_OWNER_MATCH) &&
+    pieces.every(piece => said.some(word => word.includes(piece)))
+  );
+};
+
+/** A session id written anywhere in an ask's source: `session:<id>`, `session <id>`, a turn document's path. */
+const SESSION_IN_SOURCE = /\b([a-z0-9]{8}-[a-f0-9]{8})\b/u;
+
+/**
+ * The session whose owner's words can prove a task's ask, whoever wrote the task down: the session its source
+ * names, else the recording ferret's own. A ferret on the admin token is stored as the owner and the board
+ * import as the daemon, and both still copy an ask from a session the owner talks in.
+ */
+export const wordsFerretOf = (task: Pick<Task, 'createdBy' | 'ask'>): string | undefined =>
+  SESSION_SOURCE.exec(task.ask.source.trim())?.[1] ??
+  SESSION_IN_SOURCE.exec(task.ask.source)?.[1] ??
+  (task.createdBy.kind === 'ferret' ? task.createdBy.ferret : undefined);
+
+/**
+ * Who asked for a task that is being written, from the facts known once: the owner's own app (an owner caller
+ * that is not the admin token, which a ferret can hold too), an ask source that names the owner, or an ask that
+ * matches a message the owner sent the session it came from. `words` is read only when the first two do not
+ * decide. Anything else, an unknown session included, is the agent's.
+ */
+export const decideAskedBy = async (
+  task: Pick<Task, 'createdBy' | 'ask'>,
+  ownerApp: boolean,
+  said: (ferret: string) => Promise<readonly string[]>,
+): Promise<TaskAskedBy> => {
+  if (ownerApp || taskAskedBy(task) === 'person') return 'person';
+  // A task the daemon wrote is one it wrote for a session it started (`fy new`, `fy start`: `BoardService.spawn`, the
+  // only writer of a daemon-made task), so it is that ferret's errand: the brief is a ferret's words, and a long quote
+  // of the owner inside it proves nothing. Only a source naming the owner (the app's New session) makes it a person's,
+  // and that was decided above.
+  if (task.createdBy.kind === 'daemon') return 'agent';
+  const session = wordsFerretOf(task);
+  return session !== undefined && ownerWordsMatch(task.ask.text, await said(session)) ? 'person' : 'agent';
+};
+
+/**
+ * Who a task's gates ask: the ONE reading the gates use (docs/board.md § Tasks show progress), and the CONSERVATIVE
+ * one, because it decides who may pass them. A task is INTERNAL — its owner ferret and leads pass its gates, and the
+ * owner is never asked — only when it is positively a ferret's own errand: the daemon made it, or the session that
+ * REALLY wrote it (`createdBy`, never the ask's source, which the ferret writes) was started by a ferret; AND no
+ * person asked for it (`askedBy`). `startedByFerret` answers for `createdBy`'s session alone. Anything else — a
+ * top-level ferret's task, whatever its ask says; a lineage that could not be read — is EXTERNAL: the owner decides.
+ */
+export const taskAudience = (
+  task: Pick<Task, 'createdBy' | 'ask' | 'askedBy'>,
+  startedByFerret: boolean,
+): TaskAudience => {
+  const own = task.createdBy.kind === 'daemon' || (task.createdBy.kind === 'ferret' && startedByFerret);
+  return own && (task.askedBy ?? taskAskedBy(task)) !== 'person' ? 'internal' : 'external';
+};

@@ -1,0 +1,129 @@
+/* r11 S9: a registered project is a CARD. The whole face is one link (the title's ::after covers it); "Open" and "Start a
+   ferret here" sit above that cover. The ring is drawn INSIDE the card's border box so no clipping ancestor cuts it. */
+.fy-pcards {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+@media (min-width: 900px) {
+  .fy-pcards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.fy-pc {
+  align-items: center;
+  background: var(--surface);
+  border: var(--stroke-panel, 1px) solid var(--border);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-control);
+  column-gap: 12px;
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  min-width: 0;
+  padding: 14px;
+  position: relative;
+  row-gap: 12px;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease,
+    translate 80ms ease;
+}
+.fy-pc:hover {
+  background: var(--surface-2);
+  border-color: var(--accent);
+}
+.fy-pc:active {
+  translate: var(--press-translate, 1px) var(--press-translate, 1px);
+}
+.fy-pc:has(.fy-pc__link:focus-visible) {
+  outline: var(--focus-width, 2px) solid var(--focus-color);
+  outline-offset: calc(-1 * var(--focus-width, 2px));
+}
+.fy-pc__icon {
+  align-items: center;
+  background: var(--accent-soft);
+  border-radius: var(--radius-control);
+  color: var(--accent);
+  display: inline-flex;
+  height: 40px;
+  justify-content: center;
+  width: 40px;
+}
+.fy-pc__text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.fy-pc__title {
+  font-size: var(--text-md, 1rem);
+  font-weight: 600;
+  line-height: 1.25;
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fy-pc__link {
+  color: var(--fg);
+  text-decoration: none;
+}
+.fy-pc__link::after {
+  content: '';
+  inset: 0;
+  position: absolute;
+}
+.fy-pc__link:focus-visible {
+  outline: none;
+}
+/* THE RING IS THE CARD'S, BUT THE BROWSER SCROLLS THE LINK (r11 FR1). Tab scrolls the focused element into view and the link is just the
+   title, so at 390 the card's own ring (drawn on `.fy-pc`) could sit half below the scroller's edge (35px of it cut). The link
+   asks for room around itself: a card padding above it, and below it the meta line and the action row (the card's remaining height,
+   with a margin), so a focused card arrives whole. On wider rows the card is shorter and the extra room is only a little more scroll. */
+.fy-pc__link {
+  scroll-margin-block: 1rem 7rem;
+}
+.fy-pc__meta {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.35;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-pc__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  grid-column: 1 / -1;
+  pointer-events: none; /* the wrapper's gaps and empty area belong to the card face (the link); only the controls catch clicks */
+  position: relative;
+}
+:root .fy-pc__actions .kt-btn {
+  /* `:root` so the coarse-pointer 44px floor on every link (`:root a[href]`, design-system.css) cannot win over the minimum below. */
+  height: auto;
+  pointer-events: auto;
+  /* Q6 (ruling C-6): content-sized with a sensible minimum, on a phone too (never stretched to the card). The label stays on
+     ONE line at every width, so the button grows to its words; when two do not fit, the row wraps a button as a whole. */
+  inline-size: auto;
+  justify-content: center;
+  min-block-size: 44px;
+  min-inline-size: 8.5rem;
+  padding-inline: 0.75rem;
+  text-align: center;
+  white-space: nowrap;
+}
+/* One column, wide enough: the actions move to the right of the text. Two columns keep them underneath. */
+@media (min-width: 600px) and (max-width: 899px) {
+  .fy-pc {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .fy-pc__actions {
+    flex-wrap: nowrap;
+    grid-column: auto;
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "name": "ferretry",
+  "private": true,
+  "version": "5.0.0",
+  "description": "Bun workspaces monorepo — this name field is the product name; the CLI package's bin key is the binary name",
+  "type": "module",
+  "repository": "github:kirinnee/ferretry",
+  "workspaces": [
+    "packages/*",
+    "packages/core/*",
+    "packages/plugins/*"
+  ],
+  "scripts": {
+    "postinstall": "./scripts/local/gen.sh"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.5.6",
+    "@semantic-release/changelog": "^7.0.0",
+    "@semantic-release/exec": "^7.1.0",
+    "@semantic-release/git": "^11.0.1",
+    "@semantic-release/release-notes-generator": "^14.1.1",
+    "@types/bun": "^1.4.4",
+    "@types/node": "^26.1.2",
+    "conventional-changelog-conventionalcommits": "^9.3.1",
+    "knip": "^6.29.0",
+    "oxc-parser": "0.140.0",
+    "semantic-release": "^25.0.8",
+    "should": "^13.2.3",
+    "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "chart.js": "4.6.1",
+    "onnxruntime-web": "1.24.1",
+    "onnxruntime-node": "file:./packages/plugins/voice/vendor/onnxruntime-node",
+    "sharp": "file:./packages/plugins/voice/vendor/sharp"
+  }
+}

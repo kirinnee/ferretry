@@ -1,0 +1,611 @@
+name: Deploy Hosted Relay
+
+# Running a relay of your own — plans, token scopes, verification, teardown and costs — is
+# docs/cloudflare-relay-self-hosting.md. What this deployment can and cannot observe, and the wire
+# contract it serves, are docs/relay-protocol.md §13. None of this is part of ordinary product setup.
+
+# A DEPLOY IS AN OUTAGE FOR EVERY CONNECTED USER. Publishing restarts the Worker and its Durable
+# Objects, which drops every live WebSocket on both ends — every daemon's rendezvous claim and every
+# phone's session. This ran on every push to main, so a day of unrelated merges disconnected everybody
+# dozens of times. Two filters now stand in front of it: `paths` skips pushes that cannot change the
+# Worker, and the deploy job compares the built bundle's fingerprint with the version Cloudflare is
+# serving and publishes only when they differ (a dependency or Wrangler bump inside these paths that
+# leaves the bundle identical is skipped too). A manual `deploy` always publishes: it is how the
+# operator bearer is reinstalled after CLOUDFLARE_API_TOKEN rotates.
+on:
+  push:
+    branches: [main]
+    paths:
+      - packages/plugins/connections/**
+      - bun.lock
+      - package.json
+      - flake.nix
+      - flake.lock
+      - nix/**
+      - scripts/ci/relay-bundle-fingerprint.sh
+      - scripts/validate/relay-config.sh
+      - .github/workflows/relay-hosted.yaml
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: >-
+          Deploy, change the runtime kill switch, read operator metrics, change the ceilings, read or
+          configure the tunnel service, or reinstall the tunnel pool without a deploy
+        required: true
+        default: deploy
+        type: choice
+        options:
+          - deploy
+          - enable
+          - disable
+          - metrics
+          - limits
+          - tunnels
+          - tunnel-accounts
+      relay_url:
+        description: Optional relay origin for enable; blank uses this Worker's workers.dev origin
+        required: false
+        type: string
+      # `limits` only. Each is a whole number; blank keeps the value the relay holds now.
+      daemon_gib_per_day:
+        description: 'limits: bytes one machine may relay per UTC day, in GiB (blank keeps it)'
+        required: false
+        type: string
+      daemon_mib_per_minute:
+        description: 'limits: bytes one machine may relay per minute, in MiB (blank keeps it)'
+        required: false
+        type: string
+      global_gib_per_day:
+        description: 'limits: bytes the whole relay may carry per UTC day, in GiB (blank keeps it)'
+        required: false
+        type: string
+      global_gib_per_minute:
+        description: 'limits: bytes the whole relay may carry per minute, in GiB (blank keeps it)'
+        required: false
+        type: string
+      # `tunnels` only: blank reads the tunnel service status and changes nothing.
+      reclaim_after_days:
+        description: 'tunnels: days a tunnel may go unrenewed before it is deleted, 1-365 (blank only reads)'
+        required: false
+        type: string
+
+env:
+  # The ONE wrangler version the token-holding jobs install (exact, never a range or a tag): the version the
+  # devshell pins. scripts/validate/release-guards.sh holds that it is exact and equal in every workflow
+  # that holds a Cloudflare token.
+  WRANGLER_VERSION: 4.93.0
+  # The ONLY keys a handed-over wrangler configuration may carry (a JSON array, never a secret). `build` projects the
+  # repository's configuration onto them and `deploy` re-checks the handed-over file against them BEFORE any step that
+  # has the token. Nothing that makes wrangler run or read something at deploy time is on it: no `build`, no
+  # `data_blobs`, `wasm_modules`, `text_blobs`, `rules` or `no_bundle`. scripts/validate/release-guards.sh holds the
+  # exact list, and scripts/validate/relay-config.sh holds that the repository's configurations stay inside it.
+  HANDOFF_CONFIG_KEYS: '["$schema","compatibility_date","durable_objects","main","migrations","name","observability","services","vars","workers_dev"]'
+  # Exact reviewed resources: no script_name, foreign service, transfer or surprise migration from a build artifact.
+  HANDOFF_RESOURCES: >-
+    {"services":[{"binding":"LINK_STORE","service":"ferretry-hosted-link-store"}],
+    "durable_objects":{"bindings":[{"name":"RENDEZVOUS","class_name":"RendezvousDurableObject"},{"name":"RELAY_CONTROL","class_name":"HostedRelayControlDurableObject"},{"name":"TUNNEL_CONTROL","class_name":"HostedTunnelControlDurableObject"}]},
+    "migrations":[{"tag":"v1","new_sqlite_classes":["RendezvousDurableObject","HostedRelayControlDurableObject"]},{"tag":"v2","new_sqlite_classes":["HostedTunnelControlDurableObject"]}]}
+
+# THE CLOUDFLARE TOKEN NEVER MEETS CHECKOUT CODE (the same rule as pwa-pages.yaml; scripts/validate/release-guards.sh
+# holds it for every workflow that reads a CLOUDFLARE secret). A job that holds the token has no `actions/checkout`,
+# no local action, no `nix`, no `bun`, no `bunx`, no `npx`: otherwise the checkout's flake shellHook, bun resolution or
+# a script from the pushed commit would run with the token in its environment.
+#
+#   build              checks out, installs and bundles with `wrangler deploy --dry-run` in a nix shell. It holds NO
+#                      secret, so whatever runs there can read none. It hands `deploy` ONE artifact: the bundle, the
+#                      hosted configuration pointing at it, and the fingerprint of both.
+#   deploy             holds the token and has NO checkout: it downloads that artifact, VERIFIES it (in a step with no token:
+#                      exactly the three files, a configuration whose keys are the allow-list `HANDOFF_CONFIG_KEYS`, whose
+#                      `main` is the bundle and whose `name` is the pinned Worker), installs the exactly-pinned wrangler
+#                      (in a step with no token) and publishes the bundle as it came (`--no-bundle`). The artifact is
+#                      NOT trusted: a configuration's `build` command, `data_blobs`/`wasm_modules`/`text_blobs` (which
+#                      read any path, `/proc/self/environ` included) or a different `name` would otherwise act with the
+#                      token in the environment, and build-time code can rewrite the file before it is copied.
+#   control            reads and writes runtime state with curl and jq alone.
+#   tunnel-accounts    holds the token and the pool, has no checkout: the pinned wrangler puts the secret by Worker name.
+#
+# A DECLARED GAP: the bytes `deploy` publishes are the ones `build` produced, and `build` runs the pushed commit's code.
+# That is the point of a deploy (the Worker IS that commit's code), but it means a compromised `build` can publish a
+# Worker of its choosing, which never sees the token. What it can no longer do is read the token itself. Wrangler's
+# dependencies come from npm at install time (there is no lockfile in a checkout-less job); their install scripts are
+# not run. Putting the token in a protected GitHub environment is still an owner setting, not something a workflow can do.
+#
+# Concurrency is deliberately per job rather than workflow-wide. A deploy publishes code; runtime
+# control flips one Durable Object value and touches no build artifact. Sharing a single group put
+# `disable` — the emergency stop — in a queue behind whatever deploy happened to be running. Each
+# group still serialises its own kind, so two deploys never race and two control writes never race.
+# A build is no part of that group (it has no side effect), so two pushes build side by side and their
+# deploys queue; `deploy` therefore refuses to publish over a version that a NEWER run already published.
+jobs:
+  build:
+    timeout-minutes: 20
+    name: Build Worker bundle
+    # The same condition as `deploy`: a build nobody will publish is not made.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || inputs.operation == 'deploy')
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      # Cheap, credential-free, and the last chance to catch a config that would deploy a relay
+      # nobody can enable. It reads only files already in the checkout.
+      - name: Validate hosted relay configuration
+        run: nix develop .#ci -c ./scripts/validate/relay-config.sh
+      # Fingerprints go through files, not `$(nix develop …)`: whatever the dev shell prints on entry must never be
+      # mistaken for a fingerprint. The hand-off holds exactly three files: the bundle, the configuration that
+      # points at it, and the fingerprint of both.
+      - name: Bundle the hosted relay
+        run: |
+          set -euo pipefail
+          handoff="${RUNNER_TEMP}/relay-bundle"
+          built="${RUNNER_TEMP}/relay-built"
+          mkdir -p "${handoff}" "${built}"
+          # shellcheck disable=SC2016 # expanded by the inner shell, on purpose
+          RELAY_BUILT="${built}" RELAY_FINGERPRINT="${GITHUB_WORKSPACE}/scripts/ci/relay-bundle-fingerprint.sh" nix develop .#ci -c bash -c '
+            set -euo pipefail
+            cd packages/plugins/connections/worker
+            bun install --frozen-lockfile
+            "$RELAY_FINGERPRINT" --outdir "$RELAY_BUILT/out" >"$RELAY_BUILT/fingerprint"
+          '
+          [[ "$(tr -d '[:space:]' <"${built}/fingerprint")" =~ ^bundle-[0-9a-f]{16}$ ]] || {
+            echo "could not fingerprint the hosted relay bundle" >&2
+            exit 1
+          }
+          # One module: the bundle Wrangler built from the Worker entry. Anything else in the output is a surprise.
+          bundles=("${built}"/out/*.js)
+          [[ ${#bundles[@]} -eq 1 && -f ${bundles[0]} ]] || {
+            echo "expected exactly one bundled module, found: ${bundles[*]}" >&2
+            exit 1
+          }
+          cp "${bundles[0]}" "${handoff}/worker.js"
+          cp "${built}/fingerprint" "${handoff}/fingerprint"
+      # The configuration is PROJECTED onto the allow-list, never copied whole: a key outside it does not leave this job.
+      # (`deploy` re-checks the file anyway; build-time code can rewrite the repository's copy before this step.)
+      - name: Hand over the hosted configuration
+        run: |
+          set -euo pipefail
+          jq --argjson keys "$HANDOFF_CONFIG_KEYS" \
+            'with_entries(select(.key as $k | $keys | index($k))) | .main = "worker.js"' \
+            packages/plugins/connections/worker/wrangler.hosted.json >"${RUNNER_TEMP}/relay-bundle/wrangler.hosted.json"
+      # Uploaded under a name of its own and of this attempt: a re-run of `deploy` alone finds no earlier attempt's
+      # bundle and fails closed; re-run the whole workflow.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: relay-hosted-bundle-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/relay-bundle
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    timeout-minutes: 20
+    name: Deploy Worker and Durable Objects
+    needs: build
+    # Production operations are main-only. `push` is already filtered to main; the guard is what
+    # stops a workflow_dispatch on an arbitrary ref from deploying that ref to production.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || inputs.operation == 'deploy')
+    concurrency:
+      group: hosted-relay-production-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: relay-hosted-bundle-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/relay-bundle
+      # No token in this step, and it runs before every step that has one. The artifact came from a job that ran the
+      # pushed commit's code, so NOTHING in it is trusted: the directory holds exactly the bundle, the configuration and
+      # the fingerprint (hidden files included: wrangler reads a `.env` or a `.dev.vars` beside the configuration), and
+      # the configuration holds only allow-listed keys, publishes `worker.js` and names the pinned Worker.
+      - name: Verify the handed-over bundle
+        run: |
+          set -euo pipefail
+          cd "${RUNNER_TEMP}/relay-bundle"
+          # shellcheck disable=SC2012 # `ls -A` is the exact listing release-guards.sh pins: hidden files count
+          listing="$(ls -A | LC_ALL=C sort | tr '\n' ' ')"
+          if [[ ${listing} != 'fingerprint worker.js wrangler.hosted.json ' ]]; then
+            echo "❌ the hand-off must hold exactly fingerprint, worker.js and wrangler.hosted.json, found: ${listing}" >&2
+            exit 1
+          fi
+          if [[ -n "$(find . -mindepth 1 -maxdepth 1 ! -type f -print)" ]]; then
+            echo "❌ every entry of the hand-off must be a regular file" >&2
+            exit 1
+          fi
+          # shellcheck disable=SC2016 # jq variables, not shell expansions
+          if ! jq -e --argjson keys "$HANDOFF_CONFIG_KEYS" --argjson resources "$HANDOFF_RESOURCES" --arg name ferretry-hosted-relay \
+            'type == "object" and ((keys - $keys) == []) and .main == "worker.js" and .name == $name
+             and ({services: (.services // []), durable_objects: (.durable_objects // {}), migrations: (.migrations // [])} == $resources)' \
+            wrangler.hosted.json >/dev/null 2>&1; then
+            echo "❌ wrangler.hosted.json must hold only allow-listed keys, main worker.js, name ferretry-hosted-relay and the exact reviewed resources" >&2
+            exit 1
+          fi
+      # No token in this step: the install scripts of wrangler's dependencies are not run at all (`--ignore-scripts`),
+      # and nothing is read from the repository (there is no checkout in this job).
+      - name: Install the pinned wrangler
+        run: |
+          set -euo pipefail
+          npm install --prefix "${RUNNER_TEMP}/wrangler" --ignore-scripts --no-audit --no-fund --save-exact "wrangler@${WRANGLER_VERSION}"
+          installed="$(node -p "require(process.argv[1]).version" "${RUNNER_TEMP}/wrangler/node_modules/wrangler/package.json")"
+          if [[ ${installed} != "${WRANGLER_VERSION}" ]]; then
+            echo "❌ installed wrangler ${installed}, not the pinned ${WRANGLER_VERSION}" >&2
+            exit 1
+          fi
+      # Wrangler runs from that install, not through `nix develop` and not through a third-party action, and reads
+      # both Cloudflare credentials from the environment.
+      - name: Publish hosted relay
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # The tunnel pool (docs/cloudflare-tunnel-pool.md). Optional: unset, the deploy installs nothing
+          # and the Worker keeps whatever pool it already holds, because a secrets file is additive.
+          HOSTED_TUNNEL_ACCOUNTS: ${{ secrets.HOSTED_TUNNEL_ACCOUNTS }}
+          HOSTED_RELAY_ORIGIN: ${{ vars.HOSTED_RELAY_ORIGIN }}
+          # A manual deploy is an operator decision and always publishes (it reinstalls the operator
+          # bearer after a token rotation); a push publishes only a Worker that changed.
+          FORCE_DEPLOY: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          set -euo pipefail
+          export PATH="${RUNNER_TEMP}/wrangler/node_modules/.bin:${PATH}"
+          # What `build` produced: the bundle, the configuration pointing at it, and the fingerprint of both.
+          cd "${RUNNER_TEMP}/relay-bundle"
+
+          built="$(tr -d '[:space:]' <fingerprint)"
+          [[ "$built" =~ ^bundle-[0-9a-f]{16}$ ]] || {
+            echo "could not fingerprint the hosted relay bundle (got '${built}')" >&2
+            exit 1
+          }
+
+          # What Cloudflare is serving now: the version carrying the most traffic (during a gradual rollout that is
+          # still the old one, and redeploying over a rollout is not this step's decision to skip). Anything this cannot
+          # tell comes back empty, and unknown means "deploy": skipping on a guess would leave a stale Worker serving.
+          serving="$(
+            wrangler deployments status --config wrangler.hosted.json --json 2>/dev/null |
+              jq -r '[.versions[]?] | max_by(.percentage) | .version_id // empty' 2>/dev/null
+          )" || serving=""
+          view=""
+          if [[ -n "$serving" ]]; then
+            view="$(wrangler versions view "$serving" --config wrangler.hosted.json --json 2>/dev/null)" || view=""
+          fi
+          deployed="$(jq -r '.annotations["workers/tag"] // empty | select(startswith("bundle-"))' <<<"${view:-null}" 2>/dev/null || true)"
+          serving_message="$(jq -r '.annotations["workers/message"] // empty' <<<"${view:-null}" 2>/dev/null || true)"
+          # Two pushes build side by side and their deploys queue, so an OLDER run can reach this step after a newer one
+          # published. Every version carries its run number in its message; an older run does not publish over a newer one.
+          serving_run=0
+          message_re='\(run ([0-9]+)\)$'
+          if [[ "$serving_message" =~ $message_re ]]; then serving_run="${BASH_REMATCH[1]}"; fi
+
+          if [[ "$FORCE_DEPLOY" != "true" && "$built" == "$deployed" ]]; then
+            echo "hosted relay ${built} is already serving; not redeploying, because a deploy drops" \
+              "every live daemon and browser session"
+          elif [[ "$FORCE_DEPLOY" != "true" ]] && ((serving_run > GITHUB_RUN_NUMBER)); then
+            # A warning, not a green echo: a skipped publish is a decision an operator may need to see in the summary
+            # (re-running an old run never rolls back, and a reset run number skips every automatic deploy until a manual
+            # `deploy`: packages/plugins/connections/worker/README.md, "Operating the hosted deployment").
+            echo "::warning::run ${serving_run} already published a newer hosted relay than this run (${GITHUB_RUN_NUMBER});" \
+              "not publishing an older build over it"
+          else
+            echo "publishing hosted relay ${built} (serving: ${deployed:-unknown}; manual: ${FORCE_DEPLOY})"
+
+            # Derive a relay-only bearer from the existing high-entropy GitHub secret. The raw
+            # Cloudflare token is never installed in the Worker; only this domain-separated digest
+            # is stored as a Worker secret. The same derivation authenticates the control-only job.
+            operator_token="$({
+              printf 'ferretry-relay-operator-v1\0'
+              printf '%s' "$CLOUDFLARE_API_TOKEN"
+            } | sha256sum | awk '{print $1}')"
+            # A derived value is not a registered secret, so GitHub masks nothing about it on its
+            # own. Register it the instant it exists, before it is used, so no later edit to this
+            # file — a `set -x`, a `curl -v`, a debugging echo — can print a live operator bearer
+            # into a log that anybody can read.
+            echo "::add-mask::$operator_token"
+
+            # ONE VERSION, ONE RESTART. The secret travels with the deploy instead of a separate
+            # `wrangler secret put`, which published a second version and dropped every session a
+            # second time. The file is private to the runner and removed whatever happens next.
+            secrets_file="$RUNNER_TEMP/relay-secrets.json"
+            trap 'rm -f "$secrets_file"' EXIT
+            # The tunnel pool rides the same file, read by jq from its ENVIRONMENT rather than passed as
+            # an argument: an argument vector is visible to every process on the runner, and this one is
+            # a list of Cloudflare API tokens. Unset or blank, the file carries no `TUNNEL_ACCOUNTS` and
+            # the Worker keeps the pool it has.
+            # shellcheck disable=SC2016 # $token is a jq variable
+            (umask 077 && jq -n --arg token "$operator_token" \
+              '{RELAY_OPERATOR_TOKEN: $token} + (if (env.HOSTED_TUNNEL_ACCOUNTS // "") == "" then {} else {TUNNEL_ACCOUNTS: env.HOSTED_TUNNEL_ACCOUNTS} end)' \
+              >"$secrets_file")
+            # `--no-bundle`: the module in this directory is published as `build` produced it and fingerprinted it.
+            wrangler deploy --config wrangler.hosted.json --no-bundle --tag "$built" \
+              --message "hosted relay $built (run $GITHUB_RUN_NUMBER)" --secrets-file "$secrets_file"
+            rm -f "$secrets_file"
+          fi
+
+          if [[ -z "$HOSTED_RELAY_ORIGIN" ]]; then
+            worker_subdomain="$(
+              curl --fail --silent --show-error \
+                --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
+                | jq -er '.result.subdomain'
+            )"
+            HOSTED_RELAY_ORIGIN="https://ferretry-hosted-relay.$worker_subdomain.workers.dev"
+          fi
+
+          # Only a deploy that just published can find the control object uninitialised; a skipped
+          # one changed nothing and derived no operator bearer.
+          if [[ -n "${operator_token-}" ]]; then
+            current="$(
+              curl --fail --silent --show-error --retry 6 --retry-all-errors --retry-delay 2 \
+                --header "Authorization: Bearer $operator_token" \
+                "$HOSTED_RELAY_ORIGIN/v1/operator/config"
+            )"
+            if [[ "$(jq -r '.configured' <<<"$current")" == "false" ]]; then
+              # The endpoint parses a STRICT input document — {version, relayUrl, limits} and
+              # nothing else — while GET returns the stored document, which also carries the
+              # server-owned `updatedAt`. Echoing GET back would be rejected, so project the three
+              # fields the operator actually owns. Projection rather than a delete: a field added
+              # server-side later must not silently start being sent back.
+              initial="$(jq -c --arg relay_url "$HOSTED_RELAY_ORIGIN" \
+                '.configuration | {version, relayUrl: $relay_url, limits}' <<<"$current")"
+              curl --fail --silent --show-error \
+                --request PUT \
+                --header "Authorization: Bearer $operator_token" \
+                --header 'Content-Type: application/json' \
+                --data-binary "$initial" \
+                "$HOSTED_RELAY_ORIGIN/v1/operator/config" \
+                | jq -e '.configured == true and .configuration.relayUrl != null' >/dev/null
+            else
+              echo "preserving existing hosted relay runtime configuration"
+            fi
+          fi
+
+          # Smoke the route that matters. Discovery answering 200 proved nothing the day every
+          # rendezvous upgrade threw (Cloudflare 1101) and the advertisement kept pointing devices at
+          # it. The Worker answers EVERY well-formed upgrade with 101 — a session, or an in-band
+          # refusal such as "no daemon holds this rendezvous" — so anything else is this deploy broken.
+          # The fingerprint is a fixed fake: no real daemon's identity belongs in a public log.
+          smoke_daemon_id="fy_daemon_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          smoke_status=""
+          for _ in 1 2 3 4 5 6; do
+            # A successful upgrade holds the socket open, so curl exits on --max-time; the status
+            # line it already received is what --write-out reports.
+            smoke_status="$(
+              curl --http1.1 --silent --output /dev/null --max-time 5 --write-out '%{http_code}' \
+                --header 'Connection: Upgrade' --header 'Upgrade: websocket' \
+                --header 'Sec-WebSocket-Version: 13' --header 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+                "$HOSTED_RELAY_ORIGIN/v1/rendezvous/$smoke_daemon_id/client" || true
+            )"
+            [[ "$smoke_status" == "101" ]] && break
+            sleep 5
+          done
+          if [[ "$smoke_status" != "101" ]]; then
+            echo "hosted relay rendezvous upgrade answered ${smoke_status:-nothing}, not 101:" \
+              "no daemon or browser can hold a session on this deploy" >&2
+            exit 1
+          fi
+          echo "hosted relay rendezvous upgrade answered 101"
+
+  control:
+    timeout-minutes: 20
+    name: Runtime Control
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.operation != 'deploy' &&
+      inputs.operation != 'tunnel-accounts'
+    # Its own group: `disable` is the emergency stop and must never wait on a deploy. Two control
+    # runs still serialise against each other, so a read never straddles a half-applied write.
+    concurrency:
+      group: hosted-relay-production-control
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read or change runtime state
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          HOSTED_RELAY_ORIGIN: ${{ vars.HOSTED_RELAY_ORIGIN }}
+          OPERATION: ${{ inputs.operation }}
+          REQUESTED_RELAY_URL: ${{ inputs.relay_url }}
+          # Through the environment, never interpolated into the script: an input is untrusted text.
+          DAEMON_GIB_PER_DAY: ${{ inputs.daemon_gib_per_day }}
+          DAEMON_MIB_PER_MINUTE: ${{ inputs.daemon_mib_per_minute }}
+          GLOBAL_GIB_PER_DAY: ${{ inputs.global_gib_per_day }}
+          GLOBAL_GIB_PER_MINUTE: ${{ inputs.global_gib_per_minute }}
+          RECLAIM_AFTER_DAYS: ${{ inputs.reclaim_after_days }}
+        run: |
+          set -euo pipefail
+
+          operator_token="$({
+            printf 'ferretry-relay-operator-v1\0'
+            printf '%s' "$CLOUDFLARE_API_TOKEN"
+          } | sha256sum | awk '{print $1}')"
+          # Same reasoning as the deploy job: mask the derived bearer before it is ever used.
+          # It is only in sync with the Worker's stored secret while CLOUDFLARE_API_TOKEN is
+          # unchanged — after rotating that token, run `deploy` once to reinstall the derived
+          # secret, or every operation here answers 401.
+          echo "::add-mask::$operator_token"
+          if [[ -z "$HOSTED_RELAY_ORIGIN" ]]; then
+            worker_subdomain="$(
+              curl --fail --silent --show-error \
+                --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
+                | jq -er '.result.subdomain'
+            )"
+            HOSTED_RELAY_ORIGIN="https://ferretry-hosted-relay.$worker_subdomain.workers.dev"
+          fi
+
+          if [[ "$OPERATION" == "tunnels" ]]; then
+            # The tunnel service (docs/relay-protocol.md §15). Its status names accounts by label and
+            # zone and never carries a token; the account ids of orphaned rows are left out of this
+            # public log all the same.
+            if [[ -n "$RECLAIM_AFTER_DAYS" ]]; then
+              if [[ ! "$RECLAIM_AFTER_DAYS" =~ ^[1-9][0-9]{0,2}$ ]] || ((RECLAIM_AFTER_DAYS > 365)); then
+                echo "reclaim_after_days must be a whole number from 1 to 365 (got '${RECLAIM_AFTER_DAYS}');" \
+                  "nothing was changed" >&2
+                exit 1
+              fi
+              curl --fail --silent --show-error \
+                --request PUT \
+                --header "Authorization: Bearer $operator_token" \
+                --header 'Content-Type: application/json' \
+                --data-binary "$(jq -cn --arg days "$RECLAIM_AFTER_DAYS" '{reclaimAfterDays: ($days | tonumber)}')" \
+                "$HOSTED_RELAY_ORIGIN/v1/operator/tunnels" >/dev/null
+            fi
+            curl --fail --silent --show-error \
+              --header "Authorization: Bearer $operator_token" \
+              "$HOSTED_RELAY_ORIGIN/v1/operator/tunnels" \
+              | jq '{available, pool, poolProblem, settings, accounts, orphaned: [.orphaned[] | {account, tunnels}], pendingDeletions, damagedRows}'
+            exit 0
+          fi
+
+          if [[ "$OPERATION" == "metrics" ]]; then
+            # The API stays daemon-keyed; this LOG does not. A fingerprint is public one at a time —
+            # it is printed in a pairing QR — but the full inventory of them is the list of everyone
+            # using this relay, and an Actions log on a public repository is readable by anyone. So
+            # print the operator summary and leave the per-daemon rows to the authenticated endpoint.
+            echo "per-daemon rows are omitted here on purpose; read them from" \
+              "GET \$HOSTED_RELAY_ORIGIN/v1/operator/metrics with the operator bearer"
+            curl --fail --silent --show-error \
+              --header "Authorization: Bearer $operator_token" \
+              "$HOSTED_RELAY_ORIGIN/v1/operator/metrics" \
+              | jq '{configured, configuration, global, observedAt, daemonCount: (.daemons | length)}'
+            exit 0
+          fi
+
+          current="$(
+            curl --fail --silent --show-error \
+              --header "Authorization: Bearer $operator_token" \
+              "$HOSTED_RELAY_ORIGIN/v1/operator/config"
+          )"
+          # Both branches project the strict input document — {version, relayUrl, limits}. The stored
+          # document GET returns also carries the server-owned `updatedAt`, which the endpoint
+          # refuses, so the fields are named rather than echoed back.
+          if [[ "$OPERATION" == "limits" ]]; then
+            # Validate every input BEFORE anything is written, and say which one is wrong. The relay
+            # refuses an inconsistent document too, but only as a bare 400 that curl --fail hides.
+            for name in DAEMON_GIB_PER_DAY DAEMON_MIB_PER_MINUTE GLOBAL_GIB_PER_DAY GLOBAL_GIB_PER_MINUTE; do
+              value="${!name}"
+              if [[ -n "$value" && ! "$value" =~ ^[1-9][0-9]{0,5}$ ]]; then
+                echo "${name,,} must be a whole number from 1 to 999999, or blank to keep it (got '${value}');" \
+                  "nothing was changed" >&2
+                exit 1
+              fi
+            done
+            if [[ -z "$DAEMON_GIB_PER_DAY$DAEMON_MIB_PER_MINUTE$GLOBAL_GIB_PER_DAY$GLOBAL_GIB_PER_MINUTE" ]]; then
+              echo "limits needs at least one value; nothing was changed" >&2
+              exit 1
+            fi
+            next="$(jq -c \
+              --arg daemon_day "$DAEMON_GIB_PER_DAY" --arg daemon_minute "$DAEMON_MIB_PER_MINUTE" \
+              --arg global_day "$GLOBAL_GIB_PER_DAY" --arg global_minute "$GLOBAL_GIB_PER_MINUTE" '
+                def gib: tonumber * 1073741824;
+                def mib: tonumber * 1048576;
+                .configuration
+                | {version, relayUrl, limits}
+                | if $daemon_day == "" then . else .limits.maxBytesPerDayPerDaemon = ($daemon_day | gib) end
+                | if $daemon_minute == "" then . else .limits.maxBytesPerMinutePerDaemon = ($daemon_minute | mib) end
+                | if $global_day == "" then . else .limits.maxBytesPerDayGlobal = ($global_day | gib) end
+                | if $global_minute == "" then . else .limits.maxBytesPerMinuteGlobal = ($global_minute | gib) end
+              ' <<<"$current")"
+            # The same orderings the relay enforces, said in the units the operator typed.
+            problems="$(jq -r '.limits
+              | [ if .maxBytesPerDayGlobal < .maxBytesPerDayPerDaemon then "the global day ceiling is below one machine'"'"'s" else empty end,
+                  if .maxBytesPerMinuteGlobal < .maxBytesPerMinutePerDaemon then "the global minute ceiling is below one machine'"'"'s" else empty end,
+                  if .maxBytesPerDayPerDaemon < .maxBytesPerMinutePerDaemon then "one machine'"'"'s day ceiling is below its minute ceiling" else empty end,
+                  if .maxBytesPerDayGlobal < .maxBytesPerMinuteGlobal then "the global day ceiling is below its minute ceiling" else empty end ]
+              | join("; ")' <<<"$next")"
+            if [[ -n "$problems" ]]; then
+              echo "refusing these limits: ${problems}; nothing was changed" >&2
+              exit 1
+            fi
+          elif [[ "$OPERATION" == "disable" ]]; then
+            next="$(jq -c '.configuration | {version, relayUrl: null, limits}' <<<"$current")"
+          else
+            relay_url="${REQUESTED_RELAY_URL:-$HOSTED_RELAY_ORIGIN}"
+            # An operator-supplied origin is probed BEFORE anything is written. There is no health
+            # check behind the advertisement, so a typo would point every browser at nothing until
+            # somebody noticed. Probing first means a bad address changes no state at all: the check
+            # either passes and one PUT follows, or it fails and the stored configuration is exactly
+            # what it was. It asks only that the origin already serve this Worker — it does not ask
+            # for a deploy, and the default (this Worker's own origin) is not probed twice.
+            if [[ -n "$REQUESTED_RELAY_URL" ]]; then
+              curl --fail --silent --show-error "$relay_url/v1/default-relay" \
+                | jq -e '.version == 1 and has("relayUrl")' >/dev/null || {
+                echo "refusing to advertise ${relay_url}: it does not serve this Worker's" \
+                  "/v1/default-relay, so nothing was changed" >&2
+                exit 1
+              }
+            fi
+            next="$(jq -c --arg relay_url "$relay_url" \
+              '.configuration | {version, relayUrl: $relay_url, limits}' <<<"$current")"
+          fi
+          curl --fail --silent --show-error \
+            --request PUT \
+            --header "Authorization: Bearer $operator_token" \
+            --header 'Content-Type: application/json' \
+            --data-binary "$next" \
+            "$HOSTED_RELAY_ORIGIN/v1/operator/config" \
+            | jq
+
+  # THE TUNNEL POOL, REINSTALLED WITHOUT A DEPLOY. `HOSTED_TUNNEL_ACCOUNTS` is the source of truth
+  # (docs/cloudflare-tunnel-pool.md); this copies it into the Worker secret `TUNNEL_ACCOUNTS`. A secret
+  # change publishes a new Worker version, which restarts the Worker and drops live sessions exactly as
+  # a deploy does, so it shares the deploy job's queue and is something an operator runs on purpose.
+  tunnel-accounts:
+    timeout-minutes: 20
+    name: Install Tunnel Pool
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.operation == 'tunnel-accounts'
+    concurrency:
+      group: hosted-relay-production-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      # No checkout and no nix: this job holds the token and the pool, so it runs nothing from the repository. The
+      # Worker is addressed by name (scripts/validate/relay-config.sh holds that the name is the hosted configuration's).
+      # No token in the install step: the install scripts of wrangler's dependencies are not run at all (`--ignore-scripts`).
+      - name: Install the pinned wrangler
+        run: |
+          set -euo pipefail
+          npm install --prefix "${RUNNER_TEMP}/wrangler" --ignore-scripts --no-audit --no-fund --save-exact "wrangler@${WRANGLER_VERSION}"
+          installed="$(node -p "require(process.argv[1]).version" "${RUNNER_TEMP}/wrangler/node_modules/wrangler/package.json")"
+          if [[ ${installed} != "${WRANGLER_VERSION}" ]]; then
+            echo "❌ installed wrangler ${installed}, not the pinned ${WRANGLER_VERSION}" >&2
+            exit 1
+          fi
+      - name: Install the tunnel pool secret
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          HOSTED_TUNNEL_ACCOUNTS: ${{ secrets.HOSTED_TUNNEL_ACCOUNTS }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${HOSTED_TUNNEL_ACCOUNTS}" ]]; then
+            echo "the GitHub secret HOSTED_TUNNEL_ACCOUNTS is not set; nothing was changed" \
+              "(docs/cloudflare-tunnel-pool.md)" >&2
+            exit 1
+          fi
+          # A shape check only, before anything is written: the Worker validates every field itself.
+          # jq reads the value from its environment and its own error output is discarded, because a
+          # parse error quotes the text around the fault — and that text is API tokens.
+          if ! jq -en 'env.HOSTED_TUNNEL_ACCOUNTS | fromjson | type == "array"' >/dev/null 2>&1; then
+            echo "HOSTED_TUNNEL_ACCOUNTS is not a JSON array; nothing was changed" \
+              "(docs/cloudflare-tunnel-pool.md)" >&2
+            exit 1
+          fi
+          # The value reaches Wrangler on stdin from a shell builtin: never an argument, never a file.
+          export PATH="${RUNNER_TEMP}/wrangler/node_modules/.bin:${PATH}"
+          printf "%s" "$HOSTED_TUNNEL_ACCOUNTS" | wrangler secret put TUNNEL_ACCOUNTS --name ferretry-hosted-relay
+          echo "installed TUNNEL_ACCOUNTS; run this workflow with operation: tunnels to read what the Worker made of it"

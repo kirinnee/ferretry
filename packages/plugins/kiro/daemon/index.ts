@@ -1,0 +1,29 @@
+import { implementDaemon } from '@ferretry/kernel/manifest';
+import manifest from '../manifest.ts';
+import { KIRO_CONFIG, HarnessConfigSchema } from '../contract/index.ts';
+import { kiroHarness } from './harness.ts';
+
+/** What a start without a Kiro login answers, instead of starting a ferret that prints "Not logged in". */
+const KIRO_NO_LOGIN =
+  'Kiro needs a Kiro API key: choose a Kiro API-key login for it (Kiro’s own browser sign-in is not used)';
+
+export default implementDaemon(manifest, {
+  build(ctx) {
+    const config = () => HarnessConfigSchema.parse(ctx.kernel.config.file(KIRO_CONFIG) ?? {});
+    return {
+      hooks: {
+        'harnesses:kiro': kiroHarness(ctx.kernel, config),
+        'start.decide': async input => {
+          if (input.harness !== 'kiro') return { allow: true };
+          const logins = ctx.uses.logins.current();
+          if (input.login === undefined || logins === undefined) return { allow: false, reason: KIRO_NO_LOGIN };
+          const reason = await logins.launchRefusal(input.login, input.harness);
+          if (reason !== undefined) return { allow: false, reason };
+          if (input.fast === true)
+            return { allow: false, reason: 'Kiro does not offer Ferretry fast mode', code: 'unservable_model' };
+          return { allow: true };
+        },
+      },
+    };
+  },
+});

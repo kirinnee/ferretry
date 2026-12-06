@@ -1,0 +1,1047 @@
+# Configuration files
+
+A machine's settings are **human-editable YAML files** under `<FY_HOME>/config/`, one per building
+block. The files are the source of truth: the app, `fy` and agents are all editors of them, and the daemon
+watches the directory, checks every file, and keeps the last good version of a file in effect while a newer
+one is broken. This page is the design note; the code is the kernel's `packages/core/kernel/host/config/` (the checker and the
+files' state), each plugin's `contract/` (its file's schema and what a loosening is), and the agent-reach table in
+`packages/core/kernel/host/config/agent-reach.ts`.
+
+## Layout
+
+| File                                                                                                                                                                                                                                                                                                    | Holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `host.yaml`                                                                                                                                                                                                                                                                                             | what the owner calls this machine (`name`); absent, the host name is the name. A v4 home's `machine.yaml` is not read — the 5.0 code does not use it                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `plugins.yaml`, `gate.yaml`, `catalogs.yaml`                                                                                                                                                                                                                                                            | person-only files: which plugins are on or off (turning one on is held), Gate's unlock, step-up and member settings, and the catalog publisher settings                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `logins/<id>.yaml`                                                                                                                                                                                                                                                                                      | one login (a credential): `harness`, `store`, `label`, `env`, `disabled` ([disabling.md](disabling.md)), `budget` ([budgets.md](budgets.md))                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `profiles/<name>.yaml`                                                                                                                                                                                                                                                                                  | `contents:` — components and other profiles, in order; a later entry overrides an earlier one; optional `compactAt` ([compact-at.md](compact-at.md))                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `runtimes/<name>.yaml`                                                                                                                                                                                                                                                                                  | one runtime: `login`, `profile`, `disabled` ([disabling.md](disabling.md)), `compactAt` ([compact-at.md](compact-at.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `endpoints/<id>.yaml`                                                                                                                                                                                                                                                                                   | a provider preset of this machine's own, or one replacing a built-in ([provider-presets.md](provider-presets.md)); a preset is a template and editing one changes no login                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `runtimes.yaml`                                                                                                                                                                                                                                                                                         | which runtime is the machine's default, and the other single-file Runtimes settings                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `mcp/<name>.yaml`, `skills/<name>.yaml`, `instructions/<name>.yaml`, `model-sets/<name>.yaml`, `models/<name>.yaml`                                                                                                                                                                                     | one component (a profile's `contents:` names them); 4.x called these `components/<kind>/<name>.yaml`, and there is no `components/` folder in 5.0                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `claude-code/settings/`, `claude-code/hooks/`, `codex/settings/`, `codex/hooks/`                                                                                                                                                                                                                        | a harness's own settings documents and hooks, one file each                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `harness-claude-code.yaml`, `harness-codex.yaml` (and `harness-copilot.yaml`, `harness-opencode.yaml`, `harness-kiro.yaml`, `harness-antigravity.yaml`, `harness-dsh.yaml`)                                                                                                                             | one harness: the permission mode, the program `binary` and `searchPaths` (any change held for the owner); see [Agents](#agents)                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `warden.yaml`                                                                                                                                                                                                                                                                                           | the Warden: on, its layers (rules always; Jev and LLM opt-in) and their caps — see [The Warden](#the-warden)                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `lessons.yaml`                                                                                                                                                                                                                                                                                          | lessons: `passiveDefault` for new ferrets, the schedule, the miner's agent and the scan miner ([lessons.md](lessons.md)); 4.x called it `learning.yaml`                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `packs.yaml`                                                                                                                                                                                                                                                                                            | Pack mode: on/off, who picks a sub-ferret's model, the sub-ferret `limits`, the start `probe`, and the routing prompt (its `routing` block; 4.x kept that in `models-guide.yaml`) ([pack-mode.md](pack-mode.md))                                                                                                                                                                                                                                                                                                                                                                        |
+| `limits.yaml`                                                                                                                                                                                                                                                                                           | how much of the machine the ferrets may take: `enabled`, `ionice`, `fleet` and `perFerret` caps (`memoryHigh`, `memoryMax`, `swapMax`, `tasksMax`, `cpuWeight`, `cpuPercent`); on by default, every number computed from the machine; a raise, a removed cap, `enabled: false` or `ionice: false` is held for the owner ([ferret-limits.md](ferret-limits.md))                                                                                                                                                                                                                          |
+| `accounts.yaml`                                                                                                                                                                                                                                                                                         | which account a sign-in input offers first (4.x: `account-defaults.yaml`) — see [Default accounts](#default-accounts)                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `voice.yaml`                                                                                                                                                                                                                                                                                            | who cleans up dictated text (provider, style, your own prompts, conversation context), and `defaultEngine` — the speech engine (`parakeet` or `browser`) a device uses until it picks its own ([voice.md](voice.md)); transcription always runs on the device                                                                                                                                                                                                                                                                                                                           |
+| `search.yaml`                                                                                                                                                                                                                                                                                           | web search for ferrets whose runtime has none: `providers` (an ordered list, tried first to last, each `provider` (one of serper, firecrawl, brave, perplexity, exa, tavily) with its own `key`, only that provider's `${secret:NAME}` reference; there is no default provider, an agent's write that adds a key is held for the owner, and without it nothing is sent) and `dailyCap` (searches a day over all the providers, a fall-through to the next provider counting as a search; default 200; its own cap, outside the creative-tools spend cap; a raise is held for the owner) |
+| `agenda.yaml`, `board.yaml`, `browsers.yaml`, `usage.yaml`, `conversation.yaml`, `archive.yaml`, `terminals.yaml`, `layout.yaml`, `pulls.yaml`, `git-accounts.yaml`, `connections.yaml`, `connector.yaml`, `create.yaml`, `tidy.yaml`, `updates.yaml`, `vault.yaml`, `asks.yaml`, `warden-dialogs.yaml` | one file per plugin that has settings, each named for the plugin; the agent-reachable ones and what they replaced are in the table under [Agents](#agents)                                                                                                                                                                                                                                                                                                                                                                                                                              |
+
+Every file Ferretry writes starts with `# yaml-language-server: $schema=…`, pointing at
+`config/.schema/<kind>.json`, which the daemon writes from the same zod schemas it checks with
+(`fy config schema <kind>` prints one). A file keeps its stem (`runtimes.yaml` is `runtimes.json`); a folder's schema
+describes one item, so it ends `--item` (`runtimes/` is `runtimes--item.json`). Two declarations that would publish one
+name are refused at start, in a sentence. `config/daemon.json` and `config/routing.json` live in the same
+directory and are not configuration files in this sense: they are the daemon's own documents. The shell
+terminals open is one of them (`terminals.shell`, [terminals.md](terminals.md)).
+
+`fy config guide` needs no daemon, and neither do `path` and `schema <name>` (with no `FY_URL`: they answer from this home,
+`schema` only for a name the daemon listed in `config/.schema/.published.json`, read as a regular file). Every other verb
+asks it, because the daemon owns the checker and the files' state (any `fy` command starts one): `check` and `status`
+read `GET /v1/config/status`, the schema list too, and a pinned `FY_URL` sends `path` and `schema` to the daemon it names;
+`show` one file with its etag, `write` and `confirm` change
+one. `fy config write <file> [--if-match <etag>]` reads the text from stdin and is refused whole unless it checks, with
+every located problem said, and `fy config confirm <file>` names the etag it reviewed. A bare `fy config` is
+`check`. (Declared GAP: `check` and the schema list need the daemon; v4 ran them with it stopped.)
+
+One item of a component folder has its own verbs, composed over the same routes: `fy mcp ls|show|add|edit|rm <name>` and
+`fy harness claude-code|codex settings|hooks ls|show|add|edit|rm <name>`. An item is a file, so an `add` or `edit`
+writes against the etag it read (`--file <path>`, or `--command`, `--arg`, `--url`, `--env` for an MCP server, which
+edit only those keys and keep comments and hidden values), an edit or `rm` asks first unless `--yes`, and a held edit
+says how to confirm it. Declared GAPs: `show` does not list which profiles use the item, and `rm
+--remove-from-profiles` is refused (take it out of the profiles first).
+
+## Daemon archive setting
+
+The automatic session archive pass is **off by default**. Its existing switch is the daemon environment variable
+`FYD_SESSION_ARCHIVE_AFTER_HOURS`: unset, empty or `off` disables automatic passes; `24` enables archiving finished
+autonomous sessions after 24 hours. Archive routes, revival, `fy` commands and the app's archive footer stay available.
+This is not a key in `machine.yaml` or `config/daemon.json`.
+Changing it takes effect at the **next daemon start**; a release update restarts the daemon anyway.
+
+On Linux, put `[Service]` followed by `Environment="FYD_SESSION_ARCHIVE_AFTER_HOURS=24"` in
+`~/.config/systemd/user/fyd.service.d/archive.conf` (under `$XDG_CONFIG_HOME` instead of `~/.config` when set),
+then run `systemctl --user daemon-reload` and `fy daemon restart`. On macOS, use
+`launchctl setenv FYD_SESSION_ARCHIVE_AFTER_HOURS 24` and `fy daemon restart`; reapply after logout or reboot.
+See [session archive](session-archive.md#setting) for the full examples and how to switch it off again.
+The owner plans to enable it on **2026-11-07 after a clean day**; nothing activates itself on that date.
+
+## How a file is read
+
+Each file is checked on its own — YAML syntax, then the raw-secret detector, then its schema — and the
+fleet's files are then assembled into one account model and checked together (a profile naming a component
+that is not there). Three rules, in order:
+
+1. **Last good wins.** A file that fails a check is reported with its path, line, column and a plain fix
+   (`GET /v1/config/status`, `fy config check`, the daemon log, the app's Files panel), and the version the
+   daemon accepted before stays in effect. Nothing half-applies. When the fleet does not assemble, every
+   fleet change of that round is held back and the machine keeps the fleet it had. A YAML problem is said in
+   a fixed sentence with its line — never the parser's own words, which quote the file. A YAML alias (`*name`)
+   that names no anchor set before it, sits inside its own anchor, or reads out too large is such a problem:
+   read out in full, the file may weigh no more than 10 000 plus two per character of its text, where each value
+   weighs 1 and a string weighs its length more (an alias bomb, or one long string aliased many times, does not
+   fit). So is a key that is a mapping or a list, and a YAML 1.1 tag (`!!omap`, `!!set`, `!!binary`, …) is not
+   resolved: its value reads as the plain list, mapping or string it is written as. Every file is read in one pass
+   whatever its aliases do. One answer lists at most 50 problems, and one more sentence counts the rest. A key
+   set by `setConfigKey` does not expand aliases: an edit hands an alias bomb on as written, and the read refuses
+   it, so the last good version stays in effect (v4's `setConfigKey` had no bounds at all, so this is no wider than v4).
+2. **Loosening waits for the owner.** An edit that loosens what the machine may spend or what agents may do
+   is HELD and the tighter version stays in effect: a Warden layer that spends switched on (Jev, LLM),
+   a cap raised, something it may now do alone, its concurrency raised or its cadence shortened; lesson mining turned on or its caps raised; Pack mode switched on, Jev choosing sub-ferret models, a sub-ferret limit or depth raised; an agent control turned on (Ferretry
+   settings and Page scripts included); Agent permissions set to `skip`; the public usage feed switched on; dictated text sent to a provider; a login's budget limit raised or removed, a budgeted login deleted or a runtime moved off one, or `timeZone` set or changed ([budgets.md](budgets.md)). Tightening always
+   applies at once. A plugin's own write holds every `${secret:NAME}` reference it adds; its one exception is
+   `ConfigPort.writeAsCaller`, judged exactly as `write` except that the reference goes into effect when the
+   ambient call (read by the kernel, never passed by the plugin, and judged from the standing as it is when the write
+   happens — the scope includes work the call spawns) is the owner: the host admin where the request arrived on the
+   host, or a governed device holding the file's `configure` and a passkey that already existed when its call was
+   admitted, which the add claims once — what `PUT /v1/config/file` asks of an add (`loosen-config`; the unlock alone is
+   not enough). A passkey proved after the call was admitted is never taken by that call or by work it spawns, even
+   after a lock and an unlock: the add stays held and the later proof stays for the act it was given for. The same
+   bound applies to a plain `write` loosening from work a call spawned. Only
+   the references the caller's own edit adds are the owner's to answer for: one that only an edit already held names
+   keeps the whole write held (a PATCH of a file with an edit held is made to both versions, rule 3, so the caller's
+   one field never puts that held edit into effect; a WHOLE text is the caller's whole text). An agent's session credential, a job and a member call keep the hold. Deleting a file is an edit to its defaults and is judged the same way. The owner confirms
+   a held edit by its etag — at the machine with `fy config confirm <file>`, in the app with a passkey
+   proved for that act (`loosen-config`), or by answering **Allow** on the agenda item a ferret raised with
+   `fy agenda add --confirms <file>` ([agenda.md](agenda.md#confirming-a-configuration-change)) — so a
+   confirmation can never put into effect an edit nobody saw. The same item's **Discard change** drops a held
+   edit: the file goes back to the version in effect, or is removed when it never was in effect.
+   A staged login add or environment edit that names a secret reference asks for `loosen-config` bound to that
+   immutable staged id, including credential changes applied through Runtimes' Logins port. Its challenge records
+   that id; an unbound proof, another staged id or another act is refused before the change lands. Import and clone
+   acts keep their existing unbound `loosen-config` confirmation (rule 4).
+3. **The daemon's own writes are acknowledged.** A reviewed fleet change, a first-run import, a clone and
+   the Warden settings form record the text they write as accepted before writing it, so the owner's own
+   act is never held as if somebody else made it. **A save never discards a held edit:** while an edit to
+   `warden.yaml` waits for confirmation, a save from the Warden settings form makes the owner's change to
+   BOTH versions — the held edit, changed, stays in the file and stays held; the version in effect, changed,
+   is what is recorded as accepted — and the form sends only the keys that changed, never a whole section.
+   (On 2026-10-29 a save of the daily caps rendered the version in effect over the file and put a held price
+   correction, $2 → $0.042, back to $2 a minute after it was written.) In the kernel this is
+   `ConfigPort.writeAsOwner`, and a section save names its section in `within`: for each top-level key named
+   there, the owner's mapping is merged into the mapping already in each version **one level deep** — a sub-key
+   it names is replaced whole (`undefined` removes it), and every sub-key it does not name is kept, so the held
+   version's own sub-keys survive. A named key whose new or current value is not a mapping is replaced, as any
+   patch replaces a key. The schema, the loosening hold and the judge see the merged versions. The two versions
+   are two writes (the version in effect is recorded as accepted, then the held text is written), so a crash
+   between them keeps the held edit held and never puts it into effect.
+   Every PATCH of a file with an edit held for the owner — `ConfigPort.write`, `writeAsCaller`, `writeAsOwner` and
+   Gate's own `gate.yaml` saves — is made to BOTH versions: the caller's change is judged against the version in
+   effect alone, and the held edit, changed, stays held. A WHOLE text is the caller's whole text and replaces the held
+   edit. The lessons settings and the default-account lines (`accounts.yaml`) go through `writeAsOwner` (with only
+   the changed keys, or lines, beside a held edit). In every case the caller's change is judged against the version
+   in effect alone. The held edit, changed too, is then judged afresh against the new version in effect and stays held
+   while it still loosens it, so a person changing one field puts another caller's held edit into effect only by making
+   it harmless — never by confirming it. Beside a held REMOVAL that happens when the change leaves removing the file no
+   longer a loosening (a confirmed raise of a limit, after which removing the file would lower it): the caller's change
+   is answered written, naming what it loosened, but it does not stay in effect — the other caller's held removal goes
+   into effect instead, the file stays gone and the defaults apply, never anything looser than the caller's change. A
+   patch made beside a held NEW file (no version in effect yet) is judged against no version, as the new file was. When
+   it is not held, it creates the version in effect from the defaults plus that patch, and the held new file, patched
+   too, stays held while it still loosens that version; when it is held, it waits with the held new file and nothing is
+   in effect. What is asked of that change differs by call. `writeAsCaller`: a loosening of its own asks Gate's judge, a secret reference it
+   adds asks the owner question, and one that only the held version names is never the caller's to confirm. `write`
+   and `writeAsOwner`: a loosening of their own asks Gate's judge, and a secret reference they add is always held
+   (they ask no owner question). Gate's own `gate.yaml` saves: Gate's routes have already decided the caller may
+   make the change and pass it as confirmed (`confirmedLoosening`), so the kernel asks no judge. When the caller
+   changes the very field the held edit staged, the caller's value is the value in both versions.
+4. **A change of several files lands whole or not at all.** A change that spans files — a runtime, its profile
+   and its model set — is ONE act in the kernel, `ConfigPort.writeAll`, never several writes a reader could see
+   half of. Every document of the set is checked as a single write checks one (its own file, its name, YAML, a
+   raw secret, the schema, its own `ifMatch`) and judged as a single write is judged — against the version in
+   effect, by the same Gate judge with the caller's actor, an added `${secret:NAME}` held for the owner whatever
+   the judge says — **before anything is written**. So one document refused refuses the set and names it; one
+   stale is a conflict that names it; and **one document that would be held holds the whole set**: nothing in it
+   is written or takes effect, and the answer names that document, what it loosens, and says the set is held, so
+   the owner makes the change in an act Gate's judge lets through. A set that touches a file with another edit
+   held is refused until that edit is confirmed or discarded (a set never discards a held edit and never carries
+   one into effect), as is one that touches a file the kernel cannot read back.
+
+   **What a crash does.** Before the first file is touched, the kernel writes an intent record
+   (`state/kernel/config-write-set.json`: every file of the set and its accepted record as they were) atomically
+   and synced. Files are then written one by one (each atomically, as a single write is), then their accepted
+   records, and the record's removal is the commit. A daemon that stops anywhere before that removal — between
+   two files included — finds the record on its next load (boot loads first) and puts every file and every
+   accepted record of the set back as they were before anything is evaluated: the last good version of every
+   document is in effect and none of the set is. A disk failure the daemon survives is put back the same way at
+   once, and the write throws. What it does not promise: the removal itself is not synced, so a power loss just
+   after a set was answered `written` can bring the record back and put the WHOLE set back — never half of it. A
+   record that cannot be read is said once in the log and left alone, and its files are judged as they are.
+
+   Gate's judge spends a remote device's one step-up proof on the first loosening it lets through, so a set with
+   **two** loosening documents is held for a remote device (the second ask finds the proof spent). It fails
+   closed. **An import and a clone are ONE act** (Gate's `openLooseningAct`, opened by
+   `POST /v1/runtimes/proposals/:proposalId/apply` for `setup.import` and `clone.import`): they write several owners'
+   files (a login, Claude Code's settings, Runtimes' own set), so a remote device's passkey proof is claimed **before
+   anything is written** and covers every loosening of that one request until it ends. The proof is the one PROVED FOR
+   `loosen-config` (a passkey proved for another act, or for none, never confirms an import), and the route names
+   that act on its very first `403 grant_step_up_required`, so one ceremony completes it, a machine that asks a passkey
+   per act with a `0`-minute window included ([grants.md](grants.md#the-unlock-and-the-passkey-step-up-inside-it)). A device with no such proof
+   (an unlock is never one) is answered `403` with the `loosen-config` act and nothing written, the change still
+   pending, so the app asks for the passkey and sends the same apply again. The act opens **inside the service's
+   serialised apply**, once the change is resolved and before any work (an apply that raced another is judged on the
+   change as it really is, never on a read taken before its turn), and it is bound to the **request's own lifecycle**:
+   a request that ended while it waited its turn (a carried session that closed aborts its requests) consumes nothing,
+   takes no passkey and writes nothing (`499 request_aborted`), and one that ends mid-way closes the act, so a later
+   loosening of that request is held. Before this, a phone's import wrote the settings, then Runtimes' set (a new
+   instructions item loosens) was held and thrown: a `409` after a partial write. Every refused, held or unfinished
+   apply is one daemon log line (`runtimes: a change was not fully applied`: the change id only when this daemon minted
+   it, its kind, the status and a FIXED code — never a path segment, an error's name, a sentence or a value); what an
+   executor leaves held or refused behind a `200` is read from structured state it reports, never parsed from its words.
+   A login's or Vault's earlier write is not undone when a later owner refuses (accepted scope limit: the `409` lists
+   the settings and components that landed, not those). Any other request that writes two loosening documents still holds
+   the second (declared GAP).
+
+What is in effect is recorded in the state home (`state/config-accepted.json`), file by file with its text,
+so a last good version survives a restart and a confirmed loosening is not asked about again. A missing or
+unreadable record reads as empty — every file judged against the defaults — which holds back any loosening
+until it is confirmed again.
+
+The watcher reads a fingerprint of the tree (size, modification time and inode per file) when one of the
+tree's directories reports a file event, and every 30 seconds anyway for an event the platform lost — once
+a second where there are no file events — and loads after a 300 ms quiet period. Every directory is
+watched on its own, because a platform watcher that follows a tree misses a file created in a new
+directory, and a missed save is a broken file nobody is told about.
+
+Readers that run on a timer — the fleet and credential catalogues, presets, model catalogs, the usage
+feed, the Warden — answer from the last load and never scan the directory themselves. A load happens on
+their first read, after a file event in the tree (which marks the last load stale at once, before the
+watcher's debounce), when the watcher settles on a change, and after this daemon's own writes and
+confirmations (a reviewed fleet change loads as soon as it is applied). Decisions about authority still
+load first: an agent-control switch, Pack mode's limits, a launch, and judging a reviewed change stale —
+so a tightening is in effect the moment it is saved and an edit made just before an apply is never missed.
+
+A link is never followed — not by the daemon, not by `fy config check`. `GET /v1/config/file` returns a
+file's text to a caller off the machine, so a link planted in the directory would otherwise read any file
+the user can. A link, or a file over 256 KiB, is reported as unreadable and keeps its last good version; a
+text over 256 KiB from an agent (`config_validate`, `config_write`) is refused in one fixed sentence before any
+of it is read.
+
+A file that is not UTF-8 still reads and keeps its last good version, but every write over it (single, owner,
+held, set) is refused (re-save it as UTF-8): saving would replace the bytes nobody edited with U+FFFD. A set
+refuses it even when the set only removes it, because the set's intent record keeps each file as decoded text, so
+a roll-back would put U+FFFD back; the removal of the whole file by itself is not refused, as it journals
+nothing. Discarding a held edit over such a file is the owner's own act and is not refused: it restores the
+version in effect as UTF-8, and the held bytes go.
+
+## Secrets never go in a file
+
+A secret lives in the secret store (`fy secret set NAME`) and a file names it as `${secret:NAME}`
+([secrets.md](secrets.md)). A file holding anything that looks like a raw key — a known provider prefix
+(`sk-`, `sk-ant-`, `sk-or-`, `AKIA…`, `ghp_`, `github_pat_`, `xox…-`, `gsk_`, `csk-`, `AIza…`, `glpat-`)
+anywhere, or a high-entropy value under a key ending `KEY`, `TOKEN`, `SECRET`, `PASSWORD` or `CREDENTIALS`
+— is refused like a file that does not parse, and the issue never repeats the value. The text is scanned
+line by line as well as by value, so a key left in a YAML comment or a tag is refused the same way, its issue
+naming only the line. Before 5.0 a comment was not scanned and such a file was accepted.
+A shell default (`${NAME:-literal}`, with `-` `=` `+` as well) is judged by its LITERAL alone, by the same tests, whatever its NAME: an empty one, a path, and a `${NAME:?message}` message are not secrets, and a random literal is one under a long plain NAME too; `$NAME`, `${NAME}` and `${secret:NAME}` stay pure pointers.
+
+## What a read shows
+
+`GET /v1/config/file` and the agent's `config_read` ask one function, so every caller is shown the same text: a
+ferret's token, a `--limited` device, the owner's paired device and the host admin alike. Who may read a file is the
+grant's answer; what a read shows has no "raw" class. The owner at the machine reads the raw file in their editor.
+
+- **A value that looks like a credential is replaced by `‹hidden›`.** A launch flag or an MCP argument holding a
+  token, a value after a secret-named flag or key (`--token v`, `API_KEY=v`, `Authorization: Bearer v`), a URL's
+  password and a URL's secret-named query parameter are cut, value only: the flag, the key, the URL's user and host
+  and every `${secret:NAME}` pointer stay. The rule is the one the Runtimes screens follow for a component's flags
+  ([secrets.md](secrets.md#secret-shaped-values-in-a-files-text)).
+- **Comments, key order and layout stay.** Only the changed scalars are rewritten. The YAML library's round trip
+  normalises the spacing of a flow list and the spacing before a trailing comment. A text with nothing to hide is
+  returned byte for byte.
+- **The etag is a keyed digest (HMAC-SHA256) of the text on disk**, not of what is shown, so a read of a masked file
+  still names the file a write must match (`If-Match`). The key is the daemon's own and no reader holds it, so an
+  etag cannot be used to test a guess at a hidden value (`docs/secrets.md`).
+- **A masked text saved back is refused.** A write that holds more `‹hidden›` than the file on disk, or a value that
+  holds one where the disk value at the same place does not, is refused as a `schema` issue at its line ("a value hidden
+  from the device or agent that read this file is still ‹hidden› here; nothing was written"), so the mask is never
+  written over a real value. The fix is to type the real value at the machine or replace the mark with
+  `${secret:NAME}`. A patch of another key of such a file is still applied.
+- **A name is read the way the write rule reads it.** A flag or key is a credential's when its name ENDS in `key`,
+  `token`, `secret`, `password`, `passwd` (plural too) or `credential(s)`, dashes ignored (`--key`, `--tokens`,
+  `--apitoken`, `--clientsecret`, `--ssh-key`, `SIGNING_KEY`), or holds a word such as `AUTH` or a pair such as
+  `API_KEY`. It over-hides on purpose (`--model-key v` is cut; so are a path after `--ssh-key`, `--public-key` or
+  `--signing-key`, `--monkey`, `--hockey`, `--key <anything of 8 or more characters>` and `--keys a,b,c`), and every
+  flag secret the write rule refuses is cut, or the file is withheld (`unmaskable`).
+- **Text glued to a `${secret:NAME}` pointer is cut.** `API_KEY=prefix${secret:X}`, `--token prefix${secret:X}`,
+  `API_KEY=${secret:X}?model=short` and `Authorization: Bearer v${secret:X}` hide the whole value (the raw part is a
+  credential written next to a pointer); one pointer alone, quoted or not, stays shown. A `,`, `;` or `&` right after
+  the pointer ends the key's value, and the text after it is cut too (`--key ${secret:X},v`), unless a key of its own
+  starts there (`--set=a=1,API_KEY=${secret:X},b=2` is shown). A key of its own followed by another `,`, `;` or `&`
+  and text with no key (`--key ${secret:X},b=2,v`, also with several keys or quotes) is cut whole; this over-cuts
+  innocent text of that shape too (`${secret:X},b=2,c`); keys only (`${secret:X},a=1,b=2`) or a trailing separator
+  (`${secret:X},b=2,`) stay shown where the write rule accepts them (`--set=a=1,API_KEY=${secret:X},a=1,b=2`); under a
+  credential flag (`--key ${secret:X},a=1,b=2`) it refuses them, so they are cut whole. A value that holds a pointer and raw text in any piece of it and that the write rule
+  refuses whole is cut whole, value start to word end, so this over-cuts the pointer and innocent text in it too (a
+  credential-named `--key prefix${secret:X},v`). A URL password glued to a pointer
+  (`https://u:${secret:X}abcdefgh@h/p`) is shown, and the write rule accepts it too: a shared GAP.
+- **Some texts are withheld whole.** The route (`GET /v1/config/file`) answers one comment line (a save of it is
+  refused, so it never wipes the file) and `config_read` answers an empty `text` with the reason in its summary; the
+  route's issues say why too. The reasons: `raw_secret` (it holds a raw secret, which is also refused on write),
+  `too_large` (over the cap), `unmaskable` (a value in it could not be hidden safely: a cut value still written
+  somewhere, or a text in which the write rule still finds a raw flag secret after the mask, so a mask that missed
+  something shows nothing) and `unparsed` (the file does not parse as YAML, so the values to hide cannot be told, but
+  only when the raw text holds a word the cutter would cut or a credential after a secret-named key; any other
+  unparsed text is shown as it is).
+
+What this does not do: a word shorter than 7 characters is never searched for a cut (`MIN_CUT_WORD`), and a value
+under 8 characters is no credential by a secret name (a URL's password is cut at any length); a password stuck to `-p`
+that holds a plain `=` or blank is not cut; and a text that does not parse can
+show what neither check recognised. The full list is in [secrets.md](secrets.md#secret-shaped-values-in-a-files-text).
+
+## Editing
+
+Every program that writes a file computes the value it wants and edits the existing text with the `yaml`
+package's Document API: only the keys whose value changes are rewritten, a removed key is deleted, a list is
+edited item by item, and the owner's comments and key order survive. A default the file leaves out stays
+left out.
+
+| Editor                           | How                                                                                   |
+| -------------------------------- | ------------------------------------------------------------------------------------- |
+| Any text editor                  | edit, then `fy config check`                                                          |
+| A script                         | `fy config show <file>` for the etag, then `fy config write <file> --if-match <etag>` |
+| The app                          | Settings › a machine › **Files**: status, issues, Open file path, **Edit as YAML**    |
+| `fy component\|profile\|login …` | reviewed fleet changes, written into the files                                        |
+| An agent                         | the `config_read`, `config_validate` and `config_write` Ferretry tools                |
+
+## Routes
+
+| Route                          | Grant                                                                                                                                | Does                                                   |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ |
+| `GET /v1/config/status`        | `fleet.use`                                                                                                                          | every file, its state, every issue, every held edit    |
+| `GET /v1/config/file?path=`    | the file's capability, `use`                                                                                                         | one file (or the starter a new one begins with) + etag |
+| `PUT /v1/config/file`          | the file's capability, `configure`; `If-Match: <etag>`                                                                               | write a file that checks; a loosening may be held      |
+| `DELETE /v1/config/file?path=` | the file's capability, `configure`; `If-Match: <etag>` (or `?etag=`) required                                                        | remove one declared file; a loosening removal is held  |
+| `POST /v1/config/confirm`      | the file's capability, `configure`; fresh passkey remotely                                                                           | confirm one held edit by its etag                      |
+| `PUT /v1/accounts/defaults`    | `secrets.configure`, and the file's `configure` (fleet); fresh passkey remotely to set or change a line, none to remove one (!A243)¹ | the owner sets or clears one default account line      |
+| `POST /v1/agent/config`        | the agent's session credential; Ferretry settings on                                                                                 | the `config.*` tools                                   |
+
+**What `GET /v1/config/file` says differs in three values from the fixed file-kind list it replaces**: `kind` is the id of the
+plugin that declares the file (it was a file-kind name such as `machine`), `schema` is the schema file's name
+(`updates.json`; it was a schema id such as `warden`), and a file that is not there yet begins as its modeline alone
+(there are no per-kind starter texts). The members, their types and the other values are unchanged, and no consumer reads
+`kind` or `schema`. A confirmation names the held edit by its path and its FULL etag, and the daemon compares that etag
+with the disk inside its write queue, so a file that changed after the review is never confirmed.
+
+¹ Removing one default can still change which account an input offers first: a narrower line (a project or a folder)
+that is removed lets a broader `sites` line for the same place apply. Removing never adds an account or a line, and
+owner decision !A243 accepts it as tap-free.
+
+The file's capability is `warden` for `warden.yaml` and `fleet` for everything else. A loosening `PUT` is in
+effect at once only for somebody at the machine or a device that proved a passkey for the act; anyone
+else's is written and held. `DELETE /v1/config/file` is bounded the same way: a declared file only, Gate asked per file
+as for a write, the etag it was read at required (`428` without one, `409` when the file moved), and a removal that
+loosens (a budget, a rule) is held with the file still in effect unless somebody at the machine asked. GAP: a remote
+device's passkey proof is never spent on a removal, so its loosening removal is held. `PUT /v1/config/file` is a person's route (`caller: 'person'`): a ferret's
+credential, or the admin token naming a ferret's session, is refused with `403 owner_only` before the body is read,
+so `fy config write` from inside a ferret is refused too. A ferret's one write door is `config.write`
+(`POST /v1/agent/config`), where every loosening is held. An agent never confirms. The agenda's Allow
+([agenda.md](agenda.md#confirming-a-configuration-change)) is a third door to the same act and asks exactly
+what `POST /v1/config/confirm` asks: one rule, `heldEditRefusal` in `runtime/mounts/config-files.ts`.
+
+## Default accounts
+
+`account-defaults.yaml` says which account a sign-in input offers first, for a place where more than one account
+could sign in. Three maps, each from a **place key** (a site's host such as `app.clickup.com`, or `tool@host` for a
+terminal) to an **account handle**:
+
+```yaml
+sites:
+  app.clickup.com: CLICKUP_A # every session on this machine
+projects:
+  ferretry: # a project's id, or its exact name
+    app.clickup.com: CLICKUP_B
+folders:
+  ~/Workspace/personal/scratch: # an absolute folder, or ~/…, for a session on no project
+    github.com: GITHUB_WORK
+```
+
+The daemon feeds this file to the input and to `account_hint` ([which account is first](input-requests.md#which-account-is-first-and-why)):
+the project is the asking session's board project and the folder its recorded working directory (Unfiled only), both
+read by the daemon and never given by a ferret. A site line also accepts a place named by an account's `match` hosts.
+Changing a line is one queued read-modify-write step, so two changes made at once cannot lose one.
+
+The input chooses by the ferret's own hint, then the project line, then the folder line, then the site line, then
+the only sign-in matched ([input-requests.md](input-requests.md#the-next-time-one-tap)). A default only ever
+chooses among the sign-ins the daemon already matched; it never adds one.
+
+**Every change is the owner's.** (Honest-client until the ferret wall RF-2/RF-5: a ferret that calls the admin-token
+routes without its session id is treated as the owner at the machine, and could also write `state/config-accepted.json`
+directly. The held rule is a wall for the `config.write` door and the owner's route for a paired device.) Adding, changing or removing a line is a loosening in the sense of rule 2 — it
+changes which account the owner is offered first, in the owner's name — so a ferret's `config.write` to this file
+is only ever a **held suggestion**, removals included (!A162) ("changes which account an input offers first for `<key>` in <scope>"), and the
+version in effect stays as the owner last confirmed it. The owner sets one line with `PUT /v1/accounts/defaults`
+(`{ scope, within?, key, account }`; `account: null` clears it): at the machine it is direct, from a paired device
+it asks the passkey step-up that confirming a held edit asks, except that **taking a default away needs no passkey** (owner decision !A243). The same holds for the owner's raw write of the file, `PUT /v1/config/file`: the daemon compares the version in effect with the new text, and a write that adds no line and changes no line's account puts the removal into effect at once; the comparison is the daemon's own and the caller's door decides who is writing, never anything a client sends. A write that removes one line and changes or adds another still asks, and nothing of it is in effect until it is confirmed. Every other door stays held: a ferret's `config.write` (any touch of this file, removals and emptying it included), and an edit made on the disk or a deletion of the file, which the daemon cannot attribute to the owner. The held item says why in its own words, "Ferretry can't tell who edited the file, so it waits for you", and a removal made through the app or `fy` takes effect at once instead. That one write goes through the comment-keeping
+editor, is in effect at once, and **does not confirm anything else** — a ferret's other held lines stay held. A
+defaults file that does not check is never written over; fix it first (`409 defaults_file_invalid`). A line for an
+account that does not exist, or has no sign-in on that key, is refused (`409 no_sign_in_here`); clearing a line is
+always allowed. The answer is the lines actually in effect after the write.
+
+**Lines follow the accounts.** An account's rename rewrites its lines to the new handle, its delete removes them,
+and a merge points the merged account's lines at the one that kept the sign-ins (the kept account's own line for
+the same place wins) — all in the owner's same act. A handle that is created, or renamed to, also has any line
+already naming it dropped first, so **a new account never inherits a default left behind for an old account of
+the same handle** (the account's immutable key, not its handle, says whether it is the same account). Whatever the
+file on disk says — a ferret's held suggestion that lacks the line, a held deletion of the file, even a file that does
+not check — the version in effect is corrected in the same act, so a deleted account's line never stays in effect; a
+file that does not check is left as it is for the owner to fix.
+
+**What the daemon cannot see is a warning, not an error.** `fy config check` fails only the shape (an unknown map, a
+bad host, a lower-case handle, a relative folder). The daemon adds warnings to `GET /v1/config/status` for a line
+in effect that names an account that does not exist, an account with no sign-in on that key, or a project that is
+not registered (or named by two). Such a line is ignored.
+
+## The Warden
+
+`warden.yaml` decides how the supervisor watches every ferret and what it may spend. A flag passes through
+**layers**, cheapest first:
+
+| Layer             | Key          | What it does to a flag                                                                   | Spends         |
+| ----------------- | ------------ | ---------------------------------------------------------------------------------------- | -------------- |
+| Rules             | — (always)   | deterministic checks raise it; what nothing settles reaches you as a Warden notification | nothing        |
+| Jev               | `layers.jev` | Jev answers first: leaves it, acts on it alone when sure enough, or hands it on          | Jev            |
+| LLM investigation | `layers.llm` | a read-only investigation (an assigned warden), rotated across `accounts`, as kteam does | investigations |
+
+The rules always run while `enabled` is on. Jev and the LLM investigation are switched on independently, and
+both are off on a new machine. A flag Jev did not clear — or every flag, with Jev off — goes to an
+investigation while `layers.llm` is on, and **to you** while it is off: never to a spend you did not switch on.
+Jev is asked once about a flag and remembered for as long as that flag stands in the same status, so a flag
+waiting for you is not paid for every sweep.
+
+**Older files.** A `warden.yaml` from before the layers says `triage:`. It is still read: `rules` is both
+layers off, `llm` is `layers.llm` alone, and `jev` is both on (Jev in front of an investigation). An explicit
+`layers:` wins over it field by field, and the next write leaves `triage` out.
+
+**Jev is the first responder, and it answers yes/no questions.** Instead of picking one act from seven
+with one confidence — which spread its confidence so thin it was rarely sure of any — Jev walks a short
+**decision tree** (`packages/daemon/src/lib/warden/jev-tree.ts`). The daemon answers every **fact**
+question itself, from what it already observes, and never asks Jev; Jev answers only the **judgement**
+questions, each a yes or a no with its own confidence. Each leaf is one act:
+
+```mermaid
+flowchart TB
+  A{Is the agent program running?<br/>fact} -->|no| B{Did it finish on purpose?<br/>Jev}
+  B -->|yes| L1[Leave]
+  B -->|no| C{Out of quota or provider down?<br/>fact}
+  C -->|yes| F[Resume after the reset, or failover]
+  C -->|no| R1[Restart]
+  A -->|yes| D{Has its output changed lately?<br/>fact}
+  D -->|yes| E{Is it doing new things,<br/>not repeating itself?<br/>Jev}
+  E -->|yes| L2[Leave]
+  E -->|no| G{Already nudged about this?<br/>fact}
+  G -->|no| N1[Nudge: you seem to be looping]
+  G -->|yes| S1[Stop]
+  D -->|no| H{Is it waiting on something real?<br/>a build, tests, a reply, you<br/>Jev + facts}
+  H -->|yes| I{Is the wait still reasonable?<br/>Jev}
+  I -->|yes| L3[Leave]
+  I -->|no| N2[Nudge: check on the wait]
+  H -->|no| J{Is a prompt or dialog on screen?<br/>fact}
+  J -->|yes| N3[Nudge or answer the dialog:<br/>yours, never alone]
+  J -->|no| R2[Restart]
+```
+
+Where each fact comes from:
+
+| Fact (node id)                                        | Answered from                                                                                                                                  |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Is the agent program running? (`running`)             | the daemon holds a live monitor on its pane, and its status is neither finished nor a turn the harness cut off (`interrupted`, `rate_limited`) |
+| Out of quota or provider down? (`quota_or_provider`)  | `rate_limited`, a recorded quota reset, a quota-reset or provider flag; a reset that has passed means **resume**, otherwise **failover**       |
+| Has its output changed lately? (`output_changed`)     | the transcript, the token counter or the meaningful pane moved within `susThinkingSeconds`                                                     |
+| Already nudged about this? (`already_nudged`)         | a nudge that took — Jev's or an investigation's — on this ferret for this kind of flag in the last day (the Warden's Recent triggers)          |
+| Is a prompt or dialog on screen? (`dialog_on_screen`) | the ferret is parked on a question or permission prompt (`needs-input`, or an `awaiting_*` status)                                             |
+
+"Is it waiting on something real?" is Jev's, but it is shown the facts that bear on it — how long a
+command has run, a declared wait, its condition and whether it is overdue, the peer it waits on.
+
+**One call per flag.** The facts settle every branch up to Jev's first question, so a flag leaves at most
+two of Jev's questions open (waiting on something real, and whether the wait is reasonable). They go in
+**one** request, each its own yes/no question phrased to stand alone, so no answer leans on another, and
+the cost is what one answer cost before. When the open branches can end in a nudge Jev may send, the same
+request asks which of that leaf's messages fits ("a command you started has run a long time with no
+output…"); no message, no nudge. The daily and hourly Jev caps and the provider back-off apply as before.
+
+**Acting.** An act is carried out only when **every** Jev answer on the path is at least as sure as the bar
+of the leaf it reaches — the act's own `jevActs` bar, or `guard.threshold` (0.30–0.95, default 0.70) for a leave
+— and the rest of the gates still hold: only the acts that fit the flag are offered (a stuck or frozen
+ferret may be nudged, restarted or stopped, one whose quota came back resumed; a question waiting for you,
+a finished ferret or a fault of the daemon is never acted on), an act must be allowed alone, and Jev acts
+on one situation once. A dialog on screen is **always yours**: Jev's nudge there is only a recommendation.
+
+| Jev's answers on the path                                         | What happens                                                              |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| a leave, every answer at or above `guard.threshold`               | the flag is cleared, exactly like an investigation's LEAVE                |
+| an act, every answer at or above its `jevActs` bar, allowed alone | **done at once**, through the same remedies as an investigation           |
+| an act it is sure of but you keep for yourself, or a dialog       | handed on; shown to you as _Jev recommends …_ if no investigation follows |
+| failover                                                          | handed on — Jev cannot name the login to move to                          |
+| any answer below the bar                                          | handed on, **naming that question** ("Is the wait still reasonable?")     |
+| any failure, or a reply that left a question unanswered           | handed on                                                                 |
+
+Every check records its **path** — each node, who answered it, yes or no, and Jev's confidence — on the Jev
+check (`warden/jev-checks/<day>.jsonl`), on what an investigation says Jev did first, and on the
+hand-on the owner's notification is written from. A notification for a flag Jev was not sure of says which
+question it could not answer, what the daemon saw for itself, and every answer Jev gave.
+
+**Handed on** means an investigation while `layers.llm` is on and under its cap, and otherwise **you**, as a
+Warden notification (below).
+Every failure hands on — no key, a timeout, a refusal, an answer it cannot read, the Jev cap, a provider
+back-off, an act that did not take — so an unsure or broken Jev costs money or your time and never acts on
+noise or hides a stuck ferret. An investigation that fails tells you, as a Warden notification.
+Without a Jev key every flag is handed on.
+
+**When the Warden needs you, it sends a notification** from "Warden" — a plain notification in your Inbox
+(a notice — an agenda-route item marked `notice` — with `ping` so the phone buzzes), on the machine the ferret lives on, so
+the Inbox shows every paired machine's. It is sent whenever a standing flag is yours to decide: an
+investigation's explicit `Verdict: NEEDS_HUMAN`, a confident act held for your yes, an investigation that
+finished without a readable verdict, a flag Jev handed on with no investigation to follow (the layer is off,
+capped or has no login), or one nothing could look at. It is **one per ferret and kind of trouble**
+(`warden:ask:<kind>`, on that ferret, so a tap opens its chat), refreshed while it is open rather than
+repeated; a fault that names several ferrets — a daemon or liveness monitor that watches none, a provider
+outage — is **one for the machine** (`warden:ask:fleet:<kind>:<key>`). It says which ferret on which machine,
+what was seen, why now ("Jev could not answer “Is the wait still reasonable?” surely enough", "today's investigation budget is spent") and the recommended
+remedy in plain words ("The Warden recommends a nudge"); it has no answers — you act from the ferret's chat.
+**It is sent once per episode**: reading it clears it, and the Warden remembers it told you
+(`notified` in its state) for as long as the flag keeps a reason, so it says nothing more until the flag
+clears and comes back. It clears itself the moment the flag clears, the ferret finishes, or the Warden is
+handling it again (blessed, investigating), and none is sent while the Warden is off. **Before notifications**,
+an explicit NEEDS_HUMAN verdict wrote a durable item (`warden:<kind>`); the first sweep after upgrading
+resolves any still open, with a note, and tells you as a notification instead. Insights › Warden links to the
+Inbox's Warden notifications; nothing else lists them.
+
+**How sure Jev must be to act alone** is `jevActs`, one bar per act, from 0.30 to 1, default 0.70 for
+`nudge`, `resume` and `restart` and 0.80 for `stop`, a notch higher because it is the most disruptive. **`1` means Jev never does that act
+alone.** A bar is only half the permission: the matching `mayActAlone` must be on too, and `stop` is off by
+default, so out of the box a confident stop is a recommendation, not an act. Lowering a bar lets Jev act on
+less certainty, so an edit that lowers one is held until you confirm it, like any loosening.
+
+**One try per situation.** Jev acts on a ferret once per situation. The act is given its rung of the backoff
+(`assignedCooldownMinutes` the first time, at least 10 minutes) to land, and meanwhile **nothing on that
+ferret** is acted on, looked at or shown to you — whatever kind of flag it is. After that, the same kind of
+trouble on that ferret is not put to Jev again: on the same **subject** (see below) for as long as the ferret
+lives, and on a new one for a day — an act changes the subject by its own effect (a nudge starts a new turn),
+so a ferret that stalls again soon after Jev's act needs someone stronger, not the same act again. It goes to
+an investigation, or to you. Jev does not touch a ferret an assigned warden is investigating or waiting to.
+An act that did not settle its flag is taken back out of the savings line.
+
+**What leaves the machine.** With Jev on, a short summary of the flagged ferret — the anomaly, the sweep's
+one sentence, its recent transcript lines and the tail of its screen — is sent to TypeSafe AI (Jev). Every
+string in it passes the vault redactor first, the same one every operator read uses, and a snapshot that
+cannot be redacted is never sent (that flag is passed on instead). The Jev key itself is spent only
+through the outbound holder ([docs/secrets.md](secrets.md)); `guard.endpoint` cannot move it to another host.
+Investigations run on your own login and read the transcript, pane, diffs and CI. The rules send nothing.
+
+**What may act on a ferret: an investigation, and Jev when it is sure enough.** An investigation's explicit
+`Verdict:` line is what acts — never prose — and, like Jev, only as far as `mayActAlone` allows: `nudge`,
+`resume`, `restart` and `failover` default on, **`stop` defaults off**.
+(The one rule that acts without an investigation, `closeLeftovers`, closes a leftover browser and never
+touches the ferret — see below.)
+`restart` relaunches a dead or frozen process with its conversation intact — the resume path, replacing a
+pane that still looks alive — when the report recommends `RESTART`; a file that names `resume` but not
+`restart` gives `restart` the same answer. An act it may not
+do alone is held, and a Warden notification tells you what it recommends. Every act, every hold and every Jev leave is
+listed under Recent triggers and in the journal with who decided it — Jev's with how sure it was and why.
+
+**Which login investigates.** `accounts` is the order of logins, head first, and `failover.policy` says how
+they share the work: `fallback` uses the first and moves on only when it is unhealthy, `round_robin` takes
+turns — across logins on different providers too. A login that fails to start an investigation hands it to
+the next one within the same sweep (at most three tries), and each failure still counts against its login.
+Ferretry compiles no login in: a file that leaves `accounts` out (or sets it to `[]`) runs investigations on
+this machine's **default runtime** — whatever `machine.yaml` names when the investigation starts — and never
+writes that name back, so changing the default moves the Warden with it. A machine with neither has **no
+investigation login**: the LLM layer is off, the status says `no_login`, and Settings › Warden asks you to
+choose one (Jev needs no login). A login named here that this machine does not have — a `warden.yaml` copied
+from another machine — is shown as **unknown login '‹name›' — choose one** and is skipped; the file is never
+rewritten to hide it. A login is always spelled by its **runtime name** (`claude-default`), never by the opaque id the fleet manifest keeps for it: a file that stored an id, or a name the runtime had before, is read as the runtime's current name and written back as that name on the next save.
+
+**Caps, per UTC day, per layer.** `caps.jevUsdPerDay` (default $0.50) is Jev's and
+`caps.investigationUsdPerDay` (default $2) the investigations'; `caps.maxInvestigationsPerHour` (default 6)
+spaces investigations. A cap that is reached turns off **only its own layer** until midnight UTC — with the
+Jev cap hit, flags go straight to an investigation; with the investigation cap hit, Jev still clears what it
+can and the rest wait for you — and the Warden page says so (_Jev paused: daily cap reached_).
+
+**Paced through the day.** No layer may spend more than **a quarter of its daily cap in one UTC hour**
+($0.125 of Jev's default $0.50, $0.50 of the investigations' $2), so one burst of flags cannot spend the
+day before most of it has happened. A layer that reaches its share is off until the top of the next hour —
+the status lists it in `spend.capsPaced` with `pacedUntil`, and the Warden page says _Jev paused until 07:00 UTC — new flags go to a full check_
+rather than _until midnight_. An investigation it holds back is queued, never dropped; a flag Jev is not
+asked about is passed on as it would be with the cap hit. Jev is priced at
+`guard.usdPerMillionInputTokens` (default **$0.042** per million input tokens, output free, per docs.typesafe.ai/models.md as of 2026-10-29; a setting because the price can change). An investigation is
+priced from its own transcript once analytics has read it; until then it counts at the average priced
+investigation, for the cap only. The status's savings line — (Jev's leaves + the acts it did alone) × that
+average, minus Jev's own cost — appears only once an investigation has been priced. The caps are unchanged by
+Jev acting: an act costs the one Jev answer it came from.
+
+**Daily history, and who acted.** The state keeps a rollup per UTC day (`daily`, the last 14 days; the status's
+`history` is the last 7, oldest first, today last, and only days the daemon recorded). Each action is counted as
+it is recorded, under what became of the flag — **moved** (a nudge, resume, restart or failover), **cleared**
+(a bless), **stopped**, or **asked** (anything held for you) — and under who acted: **auto** (a rule: the liveness
+reflex, a leftover browser) · **jev** (Jev acting alone) · **llm** (an investigation's verdict) · **owner** (_Leave it
+longer_). A failed attempt and a closed leftover browser count as none. Each day also counts **Jev's checks** (`jev`, below)
+as they happen. Flags raised, Jev's decisions and spend, and
+investigations and their cost are folded in from the counters above, and a number only ever goes up, so a record
+pruned from the capped list does not take a day's count down. A cost priced the next day lands on the day its
+investigation started. An action that came from an investigation also names it (`investigator`).
+
+**Every Jev check is kept and counted.** A flag Jev was not sure of and handed on is in none of the outcomes
+above — on 2026-10-29 Jev answered 102 flags, handed every one to an investigation, and the Warden page said it
+did nothing. So each check is written beside the reports, one JSON line in
+`warden/jev-checks/<UTC day>.jsonl` (owner-only; the last **30 days** kept, older days dropped on the next
+write): the ferret, the flag, the verdict — **healthy** (left), **acted** (done alone), **handed on** (to an
+investigation or to you: not sure, below the bar, the act is yours, the call failed, the act did not take) or
+**skipped** (not asked, because the day's cap or this hour's share of it is spent) — with why, where the flag
+went, how sure Jev was and what the call cost. **No text**: never Jev's reason, a transcript line or the
+screen. A check is written once per standing flag, and a skip once while the flag stands. A call that was never
+made (a back-off, a snapshot that could not be masked) is no check. The day counts them as `jev`: `checks`
+(= healthy + acted + handed on), each verdict, and `skippedForCap`; the status carries the newest 50 as
+`jevChecks`. The Warden page reads them: the Flagged tile says _Jev checked N_, Jev's line spells out the
+checks (_6 checks: 1 healthy · 0 acted · 5 handed on_) and says **Jev paused: daily cap reached** while it is,
+the chart draws Jev's bar as its checks, and Recent triggers lists every check that settled nothing as a
+_Handed to LLM_ or _Skipped_ row of Jev's. A day from before this has no `jev` and reads as it did.
+
+**Beside every LLM result, what Jev did first.** Jev being on does not mean Jev ran: its cap may be spent,
+the flag may be one it never judges, the run may be forced. So the Warden keeps Jev's last word on each
+standing flag it did not settle (`jevBefore` in its state) and an investigation records it when it starts, as
+`jev` on the investigation and on every act its verdict leads to: **handed on** (with why, the act Jev
+chose if any, how sure it was, what the call cost and the check's time — which, with the ferret and the flag,
+names its line in the check record), **skipped** (the cap), **not asked** (the owner asked for it, a forced
+run, a kind Jev never judges, a back-off, a snapshot that could not be masked, Jev's own earlier act on the
+same trouble) or **off**. An investigation queued before this was kept says **no record**; a fleet triage
+carries one answer only when Jev said the same about every flag it covers. Still no text. The Warden page
+puts it as one line in the timeline of every trigger Jev handed on, every investigation and the report —
+_Jev: not sure (21%) · $0.0041 → investigated_, _Jev: skipped — daily cap spent → investigated_, _Jev: off_ —
+and says today's spend at a glance (_Today: Jev $0.0055 · LLM $1.20 · together $1.21_; an amount under a
+cent is shown to four places, never rounded to $0.00), what one Jev check costs, and each day's Jev and LLM
+spend in the chart.
+
+**Recent triggers: one row per trigger.** The Warden page lists a TRIGGER, not a record: one flag on one
+ferret together with everything that followed — Jev's check, the investigation Jev handed it to and the final
+act are ONE row. A row says **when** (time and "1h ago"), **which ferret** (callsign · task, opening its
+chat), **what flagged it** (_stuck 20m_, _usage limit_, _ferret died_ …), **who** handled it (_Rule_, _Jev_,
+_Jev → LLM_, _LLM_), **the runtime** of the investigation (its login and model, only when an LLM ran) and
+**the result** (_Left alone_, _Nudged_, _Resumed_, _Restarted_, _Moved login a → b_, _Stopped_, _Asked you_,
+_Held: reason_, _Failed: reason_; _Queued_ and _Investigating_ while an investigation is open). _Handed to LLM_ appears only for a check no investigation ever followed, and a check the cap or the hourly share skipped reads _Skipped: daily cap_ or _Skipped: hourly share_. Opening a row
+shows only that trigger's timeline: flag → Jev's verdict and cost → the LLM's report → the act. Identical
+repeats on one ferret fold into _3×_ only when every column is the same. The list filters by **Who** and by
+**Result**, and by machine as before; it keeps the 20 newest and reveals more on request.
+
+There is no new record on the wire. The page joins what the daemon already wrote, by the links it already
+keeps: an act's `reportPath` and `investigator` name its investigation's `reportPath` and `wardenName`, and the
+`jev` block on both names Jev's check by its time (`jev.at` = the check's `at`, on the same ferret and flag). An
+act Jev took itself belongs to the check of the same sweep on the same ferret and flag. A record from before
+those links existed falls back to the same ferret within a two-hour window, and is never joined to a report
+that names a different investigation. An investigation that is only queued or still running joins the check that
+handed it on the same way: by the time its `jev` names, else by the nearest handed-on check on that ferret and
+flag before it (two-hour window), so a Jev check and the investigation it started are never two rows. The runtime is the investigation's `agent` and `model`.
+
+**Investigators are named `warden-000001` … `warden-FFFFFF`**, from a counter in `warden/state.json`
+(`investigatorSequence`) that wraps to 1 and skips a name a live session still holds — never from the first-name
+pool, which is for real ferrets. The name is stored lowercase and shown with its digits uppercase
+(`warden-00002A`) in the status, notifications, logs, and the report's provenance sidecar. If the name is taken by
+the time the session starts, the next free one is tried once, without counting against the account.
+
+**A cleared flag stays quiet until its situation changes.** Every flag on a ferret carries a **subject** —
+which episode of trouble it is: its turn and the moment the episode began (the transcript last grew, the
+ferret froze, it went idle), and for a stuck command that process itself, across turns. When Jev or an
+investigation clears a flag, that kind of flag on that ferret is left alone **until its subject changes** —
+the ferret moves and stalls again, a different command is the stuck one — for 24 hours at most, however its
+status flickers meanwhile; a different kind of trouble on the same ferret
+is never covered. The `blessMinutes` blessing (default 15, doubling per re-clear up to 4 hours) still
+records the clear for the Warden page and _Leave it longer_, and still ends at once when the ferret changes
+status — but it is no longer what keeps a cleared ferret from being looked at again.
+
+**Each look at the same situation waits longer.** An investigation that did not clear its flag (a nudge, a
+recommendation it held for you, a report it could not finish) is not repeated on a timer either: the next
+automatic look at the same subject waits `assignedCooldownMinutes` (default 30), then four times that, then
+sixteen, then a day — **30 min → 2 h → 8 h → 24 h**. A new subject starts again at once, so a new situation
+is never hidden behind an old answer; the owner's own _Investigate_ and a forced run are never held. The
+looks are remembered in `warden/state.json` (`backoff`), so a restart does not re-investigate the fleet.
+
+**Leave it longer.** On a flagged or cleared ferret, Insights › Warden offers _Leave it longer_: an hour,
+four, or until its status changes (at most a week). It covers the kinds flagged or cleared there now, never
+shortens a quiet stretch already in force, takes the ferret out of the investigation queue, and counts into
+no streak. It is `POST /v1/warden/leave {sessionId, duration}` — `warden.configure`, because it switches the
+Warden's supervision of that ferret off for a while ([grants.md](grants.md)).
+
+**The liveness check.** Every 30 s the Warden looks at each working ferret — a digest of its screen and
+of its transcript tail, the work counters its harness paints, and which processes run under its pane — and
+keeps a per-ferret ledger of when each last moved. That ledger is what the long-think and stuck-command
+rules (`susThinkingSeconds`, `susSubprocessSeconds`) read, and a working ferret that **three on-time looks in a
+row** could not see is flagged `dead_monitor`. It is counted in looks, not minutes: a ferret started since the
+last tick has missed no look, and a tick the host starved (one that started or finished well late) or one
+blind to every ferret at once is the monitor's failure, not the ferrets' — when no tick has seen anything for
+five minutes (ten ticks) the sweep raises **one** `dead_monitor` for the whole daemon (`daemon:liveness-stalled`) instead
+of one per ferret. Jev is never asked about `dead_monitor`: it is a fact about the daemon that no transcript
+can confirm, so it goes straight to an investigation or to you. A ferret with no sign of life of any kind for its
+`nudgeAfterSeconds` (default 300) is nudged once — only while `mayActAlone.nudge` is on — and one with no
+transcript, counter or subprocess sign for its `killAfterSeconds` (default 900; read as "frozen", since the
+Warden never kills) after that is flagged **frozen**: a restart candidate that goes through the layers like
+any other flag. A ferret parked with `signal waiting`, an interactive ferret, or a tick that ran late on a
+starved host is never nudged or flagged. The ledger is kept in memory: a restarted daemon starts every
+clock again rather than judging silence it did not see — the long-think and stuck-command rules measure
+silence from no earlier than the daemon's **first look** at the ferret, so a restart never flags a ferret on
+the last-output time its documents carried over from before it.
+
+**What counts as a running command.** Only a **tool command**: what the harness runs for the agent through
+a shell (`zsh -c …`, `bash -c …`), and everything under it. The harness's own **helpers** — `fy mcp serve`,
+an MCP or language server, Codex's app server, and anything they start (a Chrome an MCP server drives) — are
+not, however long they live; nor is a server the agent left **listening** on a port (a dev or board server),
+nor a **browser**. Only processes under the ferret's own pane are ever looked at, so another session's
+process or the daemon's own tmux reader can never be blamed on it. A different command running is a new
+episode, so one short command after another never reads as one long one.
+
+**Waiting on you is never investigated.** While a ferret's turn is over (`your-turn`) with no command of
+its own still running, or it is parked on a question or permission prompt (`needs-input`), no long-think or
+stuck-command flag is raised — and it is never nudged — because the next move is yours; a question nobody
+answers is `unattended_question`, which reaches you as a Warden notification unless its board already asks you. Detection resumes by itself once it works again. A
+turn that ended while a command it started still runs is **not** waiting on you: it is waiting on that
+command, and a command that can never finish is exactly what the stuck rule is for.
+
+**Stuck mid-turn.** `sus_subprocess` is raised when a tool command has run for `susSubprocessSeconds`
+(default **600**, 10 min) **and nothing moved for that long**: no transcript growth, no token advance, and no
+screen change once the harness's own spinner, elapsed clocks and status line are masked out. The old rule
+fired on any child process alive for 15 min, so it needed the slack; requiring every progress signal to be
+flat is what makes the shorter time safe — a build that prints, a watch loop that refreshes, a ferret
+writing about what it is doing all count as moving. Climbing tokens still exempt a long think.
+
+**Leftover browsers are closed by rule.** A ferret whose turn is over (or whose done marker is written),
+with no command of its own running, whose pane has had a browser it launched for 10 minutes since the turn
+ended, gets that browser closed — the browser only, never the ferret, and the pane's processes are read again at the moment
+of closing. No Jev, no investigation, nothing spent. It is `mayActAlone.closeLeftovers` (default **on**);
+with it off the Warden lists the recommendation once under Recent triggers instead. Every close is listed
+there too, and journalled as `fleet.warden_leftover_closed`.
+
+### Moving a ferret that hit a limit
+
+**On by default** (owner ruling 2026-11-15; v4 shipped it off). Unless `warden.yaml` says `enabled: false` under
+this section — an explicit `false` is kept exactly as written, including in a home converted from v4 — a ferret
+whose login runs out is moved to another login — the
+same session, the same chat, the same task and lineage; only the login changes. It is the migration `fy migrate`
+makes, through the same safety check, never with a smaller context window, and the turn the ferret is handed
+opens with why, drawn as Ferretry · Warden. A rule: no Jev, no investigation, nothing spent. (In 5.0 the section is
+spelled `autoMove`; the converter carries every key of v4's `autoMigrate` across unchanged.)
+
+```yaml
+autoMigrate:
+  enabled: true
+  when: [rate_limited, budget_exceeded] # a usage limit; the login's hard spend budget
+  targets: [] # empty: any ready login of the same harness and provider; or runtimes, in order
+  forceStopBackground: false
+  waitMinutes: 10 # how long the ferret has to stop its own background jobs
+  maxMovesPerHour: 1 # 1 to 6, per ferret
+  minHeadroomPercent: 20 # 0 to 90: a target must have at least this share of its quota left
+```
+
+- **When.** `rate_limited`: the sweep finds the ferret waiting on a usage limit. `budget_exceeded`: the budget
+  check ([budgets.md](budgets.md)) offers the ferret to the Warden before it would stop it.
+- **Where.** Only a login of the same harness that `fy recommend` calls ready: an agent runtime, its CLI
+  installed, signed in, not switched off, not holding spend, not out of quota — and never the login that ran out,
+  or another runtime on it. `targets: []` stays within the provider (a catalog's provider, the harness's own for
+  a native login; a hand-made environment login is its own provider) and takes the one with most headroom. A
+  named list is tried in order and is the only way a move crosses to another provider. **A non-empty `targets` is
+  a hard list:** a ferret goes to a login on it or nowhere, however much room another login has — a work login
+  you did not list is never a candidate. When nothing qualifies
+  the owner is told once, in one line naming every login tried and why it was refused.
+- **Nowhere to go.** The ferret stays where it is and **resumes by itself at the reset time its login showed**, with Jev and
+  investigations off (a rule, listed as an `auto` resume under Recent triggers; once per reset; only while
+  `mayActAlone.resume` is on, and never under something of yours). The same one notice says when, in Pacific time.
+  A ferret whose limit shows no reset time waits for you.
+- **Never** while the ferret has an input open, a sign-in waiting on your phone, a sign-in plan waiting for you,
+  holds a secure copy, handed a terminal or browser to the owner, or waits on a permission prompt or a dialog; never a Warden or anything a Warden started; never more than
+  `maxMovesPerHour` times an hour.
+- **Headroom.** A target with less than `minHeadroomPercent` of its tightest window left is refused, with the
+  reason, so a ferret is never moved onto a login that is about to run out too. A login whose usage is unknown
+  is not refused on this rule. The same check applies to a login the Warden's Jev names for a move.
+- **Jev's `MIGRATE`.** When the Warden's Jev decides a ferret should move, the login it names goes through the
+  same rules as a rule-made move: ready, same harness, enough headroom, and inside `targets` when the owner
+  listed any (a login outside a non-empty list is refused, same provider or not). A named login that fails them is
+  replaced by the best candidate, and the action says so; with no candidate, the move is refused with the
+  reason. The sweep prompt lists every candidate with the reason it was or was not usable. When no
+  mover is wired in, the move is refused, never done unchecked.
+- **Background jobs.** Off (`forceStopBackground: false`): the ferret is asked, with `fy migrate`'s own message,
+  to stop the jobs in the way, and given `waitMinutes`; still running after that, the owner is told and the
+  ferret stays. A budget stop does not wait. On: the Warden stops only the jobs the ferret started from its own
+  tool shell, under its own tmux pane — children first, SIGTERM then SIGKILL. Each one is followed by its pid and
+  start time wherever it goes (a child its dying shell left behind included), and signalled only while it is
+  still the same process, so a reused pid is never hit; init, the daemon and its parent are never signalled. Any
+  job that survives keeps the ferret where it is. **The move is never forced**: after the jobs are stopped the
+  migration's safety check reads the pane afresh, and anything else in the way — work it cannot see, a blocker
+  that is not one of the ferret's jobs — still keeps the ferret where it is. The ferret is told the stopped jobs'
+  commands; your notice and Recent triggers name only their pids and programs, since a command line can carry a
+  credential. **A command you run yourself in the ferret's pane with the harness's `!` shell escape looks exactly
+  like one of the ferret's jobs, and is stopped too.**
+- **Held for the owner:** switching it on, switching `forceStopBackground` on, adding a trigger or a target
+  (including a named target where any login was allowed, or going back from a list to any login), raising
+  `maxMovesPerHour`, and lowering `minHeadroomPercent`.
+
+Every move, hold and failure is a `failover` under Recent triggers by `auto`, with the login it left and the one
+it went to, and is counted in Insights › Warden. The moves are kept in the Warden's own `auto-migrate.json`, which the sweep and the budget stop
+share under one lock, so the hourly limit counts every move however the two meet. The ferret's own log gets `warden.auto_migrated`,
+`warden.auto_migrate_asked` or `warden.auto_migrate_stopped_jobs`.
+
+### Auto-revive
+
+**A ferret that died abnormally is started again by rule.** No Jev, no investigation, nothing spent. A ferret is
+revived only when it is `failed` and its last ending was `session.exited` with status `failed`: its terminal
+disappeared, it was killed by a signal, or it exited non-zero. A non-zero exit is revived **once ever** per ferret.
+
+**Never revived:** one that was stopped (by anyone), one that completed, one that failed to start or failed a
+revive, one that exited 0, a Warden investigator, or a ferret whose lead was stopped.
+
+**How it is paced.**
+
+- Only deaths from the last `windowMinutes` (15); at most once per ferret per `cooldownMinutes` (30), kept across restarts.
+- Never more than 3 revives of one ferret in a rolling hour; the next death is left stopped and you get one notice per
+  ferret per hour. With the default 30-minute cooldown a ferret can be revived at most twice an hour, so this cap only
+  binds when `cooldownMinutes` is set below 20.
+- A death that happened while the machine's "Auto-resume after restart" switch was off is not revived when it is turned
+  back on: only deaths after the switch-on count. A switch that cannot be read counts as neither on nor off.
+  The switch going off and coming back on are each journalled once (`fleet.warden_revive_switched_off` /
+  `fleet.warden_revive_switched_on`), so a gap in revives has a trace.
+- 3 or more deaths within 10 s are a fleet-wide death (a guess at a tmux crash, so the notice says only that "several terminals ended together"): the Warden waits until the
+  tmux server answers, then revives in waves of `waveSize` (max 3), at least `waveGapSeconds` (min 10) apart.
+  Interactive ferrets and leads go first; children of a revived lead go in a later wave.
+- **Circuit breaker:** if a revived ferret dies abnormally again within 2 minutes, or more than half of a wave
+  does, all auto-revives stop for `breakerMinutes` (30) and you get one notice. Open and close are journalled
+  (`fleet.warden_revive_breaker_opened` / `_closed`).
+
+**What the ferret is told.** An automatic ferret is told why in plain words and to re-read its last turn file and
+continue. An interactive one gets only a notice ("Ferretry started your terminal again: it ended because ...", with the time in Pacific) and
+its turn, with no instruction to act. Each ferret's own log gets `warden.revive_planned`, `warden.revived` or
+`warden.revive_refused` (`stopped`, `cooldown`, `breaker_open`, `too_old`, `parent_stopped`, `refused:<reason>`);
+each revive is a row under Recent triggers and a `fleet.warden_revived` line.
+
+**GAP — no out-of-memory data.** Nothing records whether the kernel's OOM killer ended a process, so the Warden
+never says "out of memory"; an OOM kill shows as a signal (SIGKILL). Archived ferrets are not yet excluded by a
+flag of their own. A death refused by the breaker is not retried when it lapses.
+
+**Turn it off:** `revive: { enabled: false }` in `warden.yaml`. It is also off whenever `mayActAlone.resume` is
+`false`: a revive is a resume of a dead agent, so a Warden that may not resume alone may not revive alone. Other keys: `windowMinutes`, `cooldownMinutes`,
+`waveSize`, `waveGapSeconds`, `breakerMinutes`.
+
+**When it sweeps.** Every `intervalMinutes` (1, 2, 5, 10 or 15; default 2), and also soon after a turn ends,
+a question is waiting or a pane dies (`events.turnEnd`, `events.question`, `events.paneDied`), at most one
+extra sweep a minute.
+
+```yaml
+# yaml-language-server: $schema=.schema/warden.json
+enabled: true
+layers: { jev: true, llm: true }
+guard: { threshold: 0.7 }
+jevActs: { nudge: 0.7, resume: 0.7, restart: 0.7, stop: 0.8 }
+caps: { jevUsdPerDay: 0.5, investigationUsdPerDay: 2 }
+mayActAlone: { stop: false }
+investigation: { effort: low }
+failover: { policy: round_robin }
+blessMinutes: 15
+accounts:
+  - agent: claude-default
+    model: claude-haiku-5-5
+  - agent: codex-default
+```
+
+`POST /v1/warden/investigate {sessionId, note?}` is the owner asking for an investigation: it skips Jev
+and the blessing, joins the queue ahead of the sweep's own flags, and still waits for a slot and counts
+against today's cap — even with the LLM layer off, because the owner asked. `GET /v1/warden/agenda` (the Warden's notifications route) is
+a thin read of the Warden's own open notifications on this machine's live ferrets — never a second list —
+with a degraded banner when a board, the reports or the sweep could not be read.
+
+## Copy and Export
+
+Because the files are the settings, moving settings between machines is moving files — minus secrets, which
+no file holds and no route returns.
+
+- **Copy settings from another machine** (Settings › a machine › Runtimes › Export & copy, and New machine setup's
+  _Start from…_ step) runs in the browser, which holds both pairings. It reads `warden.yaml`, `learning.yaml`
+  and `voice.yaml` from the source with `GET /v1/config/file`. **A first copy writes each here with
+  `PUT /v1/config/file`** against this machine's current etag; **a repeat copy merges them key by key**
+  (below). Either way the loosening rule applies exactly as to any other editor: a copied file that loosens (a
+  Warden that turns on the Jev guard) is written and **held** until the owner confirms it. Profiles,
+  components, runtimes and logins travel as the reviewed `clone.import` change, and agent controls and the
+  default runtime as one `machine.settings` change — `machine.yaml` is not copied whole, because its
+  `advanced` block names this machine's own paths. Before anything is written the preview lists
+  every secret and sign-in the copied settings need (`${secret:NAME}` references, the Jev, Groq or Cerebras key
+  a copied Warden or voice setting spends, a login that arrives empty), each marked when this machine already
+  holds it, with a field to store it through `POST /v1/secrets`. The keys of the copied API-key logins and
+  settings are not left to that field: they travel sealed, for one passkey on the source, in the same Copy
+  ([secrets.md](secrets.md#sign-ins-are-not-copied-api-keys-are)); a sign-in never does.
+- **A repeat copy merges settings per key, never whole-file.** `POST /v1/fleet/clone/review` and
+  `clone.import` in `update` mode take the source's `warden.yaml`, `learning.yaml`, `voice.yaml` (as text; a file
+  the source has none of is the empty text) and its **controls** (`agentPermissions`, `agentControl.*`,
+  `defaultRuntime`, as JSON) and compare them with this machine's own, key by key, against what the source held
+  at the last copy (a record of digests: [design §3.8](design/account-model.md#the-last-copied-record)).
+  - A **key** is a dotted path down to a scalar. A list (`accounts`) is **one value**: a reordered or edited
+    list is one change. Keys both sides agree on are not shown.
+  - The same table as for items: changed only on the source → **take** by default; changed only here →
+    **keep**; changed on **both** → **no default, the person chooses each one** and the apply is refused until
+    every one has a choice; new on the source → take; dropped by the source → keep (taking it removes the key);
+    removed here since the last copy → stays removed (taking it adds it back).
+  - The merged text is **this machine's own file with only the taken keys changed** (`editConfigText`), so its
+    comments and key order survive. A key nobody took is never touched; a file with nothing taken is not written.
+    A file this machine has none of is added as the source wrote it.
+  - It is written through the **same door as `PUT /v1/config/file`** — validated, refused if the file moved
+    since it was read, and **held if it loosens** — and each carried file passes the **same per-file grant
+    check** (`warden` for `warden.yaml`, `fleet` for the rest) as writing it directly, so cloning cannot write
+    `warden.yaml` for a device that could not. A relayed browser is a governed device for all of it. Review rows
+    carry `loosens`, judged per key against what is in effect now. A loosening write is put into effect only
+    when the caller is at the machine; from any other device it is **written and held** and confirmed as any held
+    edit is. The controls are a smaller `machine.settings` change with only the taken fields, in the copy's own
+    batch; turning something agents may control back **on** from a remote device still needs a passkey proved for
+    that act, and a ferret never can.
+  - The record then holds the **digest of every key the source's document holds** (digests only, never a value;
+    a `${secret:NAME}` stays a reference), once each write has landed or been held. A held change turned down
+    later shows next time as _changed here_ — correct.
+  - It never reads, writes or re-points a credential, a secret-store entry or the target of a
+    `${secret:NAME}` reference (design §14.4).
+- **Export settings** zips every file `GET /v1/config/status` lists, read one by one, under `config/`. A file
+  the daemon refused is **left out and named**: a pasted key is exactly what makes a file invalid, and an
+  invalid file is still on disk as typed. So is a file the daemon does not show whole (a value in it is hidden
+  or its text is withheld): the zip never carries masked text with a gap in it. (Settings › a machine › Runtimes ›
+  Export & copy.)
+
+## Agents
+
+"What agents may control › **Ferretry settings**" decides whether an agent may use the `config.*` tools. It
+is **off by default**, and turning it on from another device needs a passkey like the other controls. It is a
+kill switch, not a boundary: an agent with plain file access can edit the files too. The real guard is rule
+2 — an agent's loosening waits for the owner either way, and so does a `${secret:NAME}` reference it adds: an
+agent's write is as untrusted as a plugin's own. Every call is recorded in the security log as **Agent settings
+were changed** (`fleet.configured`, `action: agent-config`), naming the ferret and never the file's text,
+whether it came through a tool or through `POST /v1/agent/config` (that route's call is recorded as the tool it
+names). Every loosening the hold held before 5.0 is still held for an agent, in every file below; a test runs each
+one, extracted from the code before 5.0, through the agent's door. A runtime newly entering a shell is held too:
+that key is new in 5.0, and no agent had it before.
+
+The tools reach the files that now hold what they always reached, and no more:
+
+| Before 5.0                                                        | The file the tools reach                                                                                                 |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `warden.yaml`, `voice.yaml`, `limits.yaml`                        | the same files (`limits.yaml` also holds the agent-control switches)                                                     |
+| `learning.yaml`                                                   | `lessons.yaml`                                                                                                           |
+| `pack.yaml`, `models-guide.yaml`                                  | `packs.yaml` (the routing prompt is its `routing` block)                                                                 |
+| `account-defaults.yaml`                                           | `accounts.yaml`                                                                                                          |
+| `machine.yaml`: the default runtime, agenda mode                  | `runtimes.yaml`, `agenda.yaml`                                                                                           |
+| `machine.yaml`: keep conversations in sync                        | `conversation.yaml` (its `keepInSync` was `conversations.listComputer`)                                                  |
+| `logins/`, `profiles/`, `runtimes/`, `models/`                    | the same folders                                                                                                         |
+| `components/mcp/`, `components/skills/`                           | `mcp/`, `skills/`                                                                                                        |
+| `components/settings/`, `components/hooks/`                       | `claude-code/settings/`, `codex/settings/`, `claude-code/hooks/`                                                         |
+| `machine.yaml`: browser mode and proxy, time zone and public feed | `browsers.yaml` (a new or re-aimed proxy is held), `usage.yaml` (any time-zone change, and the public feed on, are held) |
+| `machine.yaml`: the agent permission mode                         | `harness-claude-code.yaml`, `harness-codex.yaml` (see below)                                                             |
+| `components/modelSets/`                                           | `model-sets/`                                                                                                            |
+
+Any other file, and every person-only one (`gate.yaml`, `plugins.yaml`, `catalogs.yaml`), is refused on read,
+check and write. A file whose text holds anything shaped like a secret — parsed or not, in a comment or a tag
+included — is never shown, and an agent's text that holds one is refused.
+
+`harness-claude-code.yaml` and `harness-codex.yaml` are reached by owner decision: they also hold the harness
+`binary` and `searchPaths`, which before 5.0 lived in `daemon.json`, out of an agent's reach. A path names the
+program every new ferret launches, so **any change** to either (added, changed, reordered or removed), and a
+looser permission mode, is **written and held** for the owner like every other loosening; the earlier version
+stays in effect until the owner confirms or discards it. An owner's own edit is not held. **A file that says no
+`permissionMode` means `skip`** (owner decision !A525: Claude runs with `--permission-mode bypassPermissions`, Codex
+with `approval_policy=never` and `sandbox_mode=danger-full-access`); a file that says `auto` keeps `auto`, and nothing
+rewrites an explicit value. The permission hold therefore judges explicit values: `auto` turned into `skip`, or `auto`
+with the key removed (which reads as `skip`), is held; no value turned into `auto` asks more and is not held.
+
+Neither file has a question-tool setting (owner !A527, again 2026-11-17): no ferret has the harness's question tool,
+so none stops on a form only the pane shows and each asks through the agenda. A file that names `questionTool` is a
+broken file (unknown key), so its last good version stays in effect.
+
+`harness-claude-code.yaml` also takes `channels` (unset by default): whether a Claude ferret gets Ferretry's message
+channel (the tools server loaded as a development channel). Unset, it follows each ferret's login (**on** for a `claude_max`
+login, **off** for every other type or an unreadable one); `true` or `false` wins for every login. Read at each launch;
+not a loosening, so never held ([launch-settings.md](launch-settings.md#the-claude-channel)).
+
+`harness-claude-code.yaml` also takes `hostHistory` (default `true`): whether Ferretry READS the conversations Claude holds in
+the person's own `~/.claude` on this machine (listing them, previewing them, copying one into the shared pool). `false` stops
+all of it, checked at every call (a source already handed to the conversation index refuses too), with no restart; ferrets' own
+homes and the shared pool are not affected, and Ferretry never changes or deletes anything in `~/.claude` either way. Turning it
+**on** (`false` to `true`, or removing the key so it reads as the default `true`) is a loosening, since those are the owner's private
+conversations: an agent's edit is **held** for the owner and the owner's own edit is not. Turning it off is a tightening and is never held. It **fails closed**: while `harness-claude-code.yaml` is broken (invalid or unreadable) the switch reads as OFF, even though the kernel keeps the last good version in effect for everything else, and it comes back on when the file is repaired.
+
+`harness-claude-code.yaml` also takes `dangerousRmWaiver: true` (default `false`): with it AND
+bypass mode (`permissionMode: skip`) a launch sets `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`, which waives Claude's
+dangerous-`rm` guard. It is a loosening, so an agent's edit turning it on is **held** for the owner like a looser permission
+mode (docs/harness-dialogs.md). Not reached yet, each a declared GAP:
+
+- `presets/` (no successor declared yet).
+
+`instructions/<name>.yaml` (Runtimes) and `codex/hooks/<name>.yaml` (Codex) ARE reached, by owner ruling: an agent may
+write them, but **every add and every change is held** for the owner (each file's rule holds all of them, not only a
+loosening), because instructions are what a ferret is told and a hook is a shell command. The owner's write through `fy`, the app or
+`PUT /v1/config/file` is never held; a hand edit or a file copied onto disk is held like any unacknowledged edit until
+`fy config confirm`.
+
+`agenda.yaml` also holds `deadlineWarnHours`, which before 5.0 lived in `daemon.json`, out of an agent's reach. It
+only moves when a deadline warning buzzes: no spend and no authority, so an agent may change it.
+
+The built-in **Set up Ferretry** skill teaches any agent the layout, the schemas, the commands and the rules.
+Every agent runtime's system prompt carries its short form (where the files are, no secret values,
+`fy config check` after every edit, a loosening waits for the owner) and points at `fy config guide`, which
+prints the whole skill as a `SKILL.md` to drop into any skills directory.
+
+## Live changes
+
+An open app never needs a reload to see a change made somewhere else. The daemon counts every change to
+what a screen shows as configuration, from **any** source, and tells every open app which kinds moved:
+
+| Source                                                                      | How the daemon notices                                                                   |
+| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| A hand edit, `fy`, an agent, the app, another device                        | the next load finds a file different (the watcher loads within about a second of a save) |
+| A reviewed fleet change applied                                             | its apply route, at once                                                                 |
+| Check now, a speed-up key or test, a secret, a tool install, an MCP sign-in | the route that made it (`ANNOUNCED_ROUTES`)                                              |
+| A harness sign-in finishing in the background                               | the sign-in flow completing                                                              |
+
+`GET /v1/events?topic=config` (a WebSocket, like the session feed) sends where the revision stands first, then
+one frame per change: `{ kind: "config", epoch, revision, kinds }`, `kinds` drawn from `files`, `machine`,
+`credentials`, `components`, `profiles`, `runtimes`, `speedups`, `warden`, `learning`, `voice`, `presets`.
+Announcements within 100 ms are merged into one revision. A quiet stream sends an `idle` proof every thirty
+seconds. The frame carries kinds and a counter, never a value from a file.
+
+The app keeps one stream for the machine on screen and re-reads only the screens whose kinds moved, keeping
+what is shown until the new answer lands; an unsaved edit in a form or the file editor is kept. Nothing is read
+on a timer. The revision is per boot (`epoch`), and it is how the app learns what it missed: the stream reopens
+whenever the app returns to the foreground or the network comes back, and if the first frame's revision moved —
+or names another boot — every screen reads again.
+
+**The fleet is published from the files, not only from a write.** The published runtimes (each runtime's home, its
+wrapper and `fleet/manifest.json`) are derived data, and the daemon derives them from `config/` **once after start and
+again after every change to a runtime, profile, model-set or `runtimes.yaml` file** (and when a login changes), as v4
+did after each configuration load. A machine whose files an owner wrote by hand, converted or copied therefore has its
+runtimes — and with them the MCP inventory, `fy mcp ls`, Settings › MCP and a ferret's launch facts — the moment the
+daemon is up, with no write through a route first. A fleet that would publish identically is left exactly as it is, a
+machine with no fleet files publishes nothing, and a refusal (a file that does not parse, a login that stands in) is
+said in the log once and keeps the last published fleet in effect. A COMPONENT file a profile names wakes it too: Runtimes
+watches its own instruction files, and each owner (MCP, Skills, Claude Code and Codex settings and hooks) offers a `watch`
+on its component source that it answers from its own configuration, so adding only the missing `config/mcp/<name>.yaml`
+after a refused start publishes with no other edit — no plugin reads another's files and nothing polls.
+
+**In the 5.0 kernel** a plugin that must pin an edit to what a caller read asks `ConfigPort.etag(def, name?)` for the
+disk etag of one of its OWN files (the one `write` and `writeAll` compare an `ifMatch` with, or `absent`): the etag only,
+never the text, and another plugin's file or a name that is no file of the def is refused.
+
+A file's own moves are their own signal. `ConfigPort.watch` still fires only when the version
+in effect moves; `ConfigPort.watchState` fires when one of the plugin's OWN files moves on disk or in state — an edit
+written or held for the owner, a held edit confirmed or discarded, a file broken or fixed, one removed — with the
+file's state (`absent`, `valid`, `invalid`, `held`) and its disk etag, never its text, a value or a sentence. The same
+moves reach an open app as one `kernel.config-changed` frame each on `GET /v1/bus` — `{ plugin, path, state, etag }`,
+the etag the one `GET /v1/config/file` answers — so a held edit arriving or a broken file wakes a settings panel or a
+file editor at once. A frame reaches only a caller `GET /v1/config/file` would let read that file (that route's
+admission, then the per-file read judge, so `warden.yaml` asks for `warden`, and anything undetermined shows nothing),
+and no plugin hears the event in-process. Like every bus event it is a wake-up, at most once: the reader still reads
+the file.
+
+## Declared gaps
+
+- The fleet's own files apply as written; a component or profile change is not judged for loosening,
+  because it changes what an agent runs with, which every editor may already change.
+- A reviewed change in the app is made against the configuration IN EFFECT. If `machine.yaml` holds a
+  loosening that is waiting, a change saved from the app rewrites that file from the version in effect,
+  which drops the waiting edit — confirm or revert it first.
+- There is no back-compat: a `fleet/config.yaml` is ignored, never read, converted or refused ([account-model.md](account-model.md)).
+- Live changes ([above](#live-changes)) cover the screens that show configuration. The session page's
+  "This folder" rail reads its MCP sign-ins when it opens, not when one changes elsewhere.
+- A login's status that moves on its own — a token refreshed or expired by the harness, with no route
+  or sign-in in between — is not announced; it shows at the next read or Check now.

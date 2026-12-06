@@ -1,0 +1,175 @@
+---
+id: semantic-release
+title: Semantic Release
+---
+
+# Semantic Release
+
+Versioning is fully automated: commit subjects decide the number, semantic-release stamps it and
+tags it, and GoReleaser publishes the artifacts. `.releaserc.yaml` is the single source of truth
+for the version calculation and the release commit; nobody edits a version by hand.
+
+## Division of labour
+
+| Concern                                          | Owner            |
+| ------------------------------------------------ | ---------------- |
+| Version number from commit types                 | semantic-release |
+| `Changelog.md` and release-note text             | semantic-release |
+| `VERSION`, `packages/cli/package.json` version   | semantic-release |
+| The `release: x.y.z` commit and the `vX.Y.Z` tag | semantic-release |
+| Binaries, archives, checksums, installer, cask   | GoReleaser       |
+| The GitHub Release object itself                 | GoReleaser       |
+
+**`@semantic-release/github` is forbidden in this repository.** GoReleaser creates the GitHub
+release when the tag lands, so adding the plugin would produce two publishers racing over one
+release. `scripts/validate/cli-contracts.sh release-backup-order` fails the commit if the plugin
+reappears ([Contracts](../contracts/README.md)).
+
+## Configuration
+
+`.releaserc.yaml`: `branches: [main]`, `tagFormat: v${version}`, and a plugin chain whose
+**order is load-bearing**:
+
+| #   | Plugin                                      | Effect                                                         |
+| --- | ------------------------------------------- | -------------------------------------------------------------- |
+| 1   | `@semantic-release/commit-analyzer`         | `conventionalcommits` preset → next version                    |
+| 2   | `@semantic-release/release-notes-generator` | `conventionalcommits` preset → note text (see below)           |
+| 3   | `@semantic-release/exec`                    | `prepareCmd: ./scripts/release/backup-changelog.sh`            |
+| 4   | `@semantic-release/changelog`               | prepends the new section to `Changelog.md`                     |
+| 5   | `@semantic-release/exec`                    | `prepareCmd: ./scripts/release/bump.sh ${nextRelease.version}` |
+| 6   | `@semantic-release/git`                     | commits the assets as `release: ${version}` and tags it        |
+
+Step 3 must precede step 4. `backup-changelog.sh` copies `Changelog.md` to `Changelog.old.md`
+_before_ the changelog plugin rewrites it, which is what lets `publish.sh` recover exactly this
+version's section later by diffing the two files. Both files are `@semantic-release/git` assets,
+alongside `packages/cli/package.json` and `VERSION`.
+
+Committing `Changelog.old.md` is not incidental: CD is a separate workflow that checks the tag
+out fresh, so the diff basis has to exist in the tagged commit. The `changelog-asset` contract
+enforces both halves — the asset in `.releaserc.yaml` and the `--release-notes` flag in
+`publish.sh`.
+
+## Release notes
+
+The note text is what a person reads: `Changelog.md`, the GitHub release body and the app's
+**What's new** page (Settings → About). It lists three sections, in this order, one line per change
+with its PR link:
+
+```
+### Features      feat
+### Fixes         fix
+### Performance   perf
+```
+
+A `revert` adds a **Reverts** section and a breaking change adds **⚠ BREAKING CHANGES**. Every other
+type (`docs`, `chore`, `refactor`, `test`, `build`, `ci`, `dep`, `config`, `amend`), the `release:` commit
+and subjects that are not conventional commits at all (GoReleaser's "Brew cask update …") stay out.
+The section names and hidden types are `presetConfig.types` in `.releaserc.yaml`, on the notes
+plugin only.
+
+**`conventional-changelog-conventionalcommits` must stay on the 9.x line.** `release-notes-generator`
+14.x renders with the Handlebars writer (`conventional-changelog-writer` 8.x); the preset's 10.x line
+returns function templates that writer silently ignores, so every release rendered as a bare version
+header and Changelog.md, the GitHub release and the in-app page were empty for 460 releases. Upgrade the
+preset only together with a notes generator that drives function templates. The
+`release-notes-render` contract renders sample commits through the real configuration and fails if
+the notes come out empty.
+
+### The in-app page
+
+The PWA reads `Changelog.md` at build time: `vite.config.ts` stamps the newest 40 sections into
+`__FY_CHANGELOG__`, and `packages/pwa/src/lib/changelog.ts` parses them (no run-time fetch, so the
+page works offline and always matches the build). The parser depends on the format above — a
+`## [version](compare-link) (date)` heading, `###` group titles, and `* **scope:** subject ([#PR](…))
+([hash](…))` bullets — so changing the notes layout means changing that parser and its test
+(`packages/pwa/tests/unit/changelog.test.ts` parses the whole real file and fails on an unreadable
+heading).
+
+The page is written for people using the app, so it reads the file with two small rules: every line starts
+with a capital, and a line scoped `test`, `ci` or `build` is left out (`Changelog.md` and the GitHub
+release keep it).
+
+### Rebuilding history
+
+`bun scripts/release/backfill-changelog.ts --write` re-renders every section of `Changelog.md` from the
+tags with the live configuration (dates and headers are kept). `scripts/release/backfill-release-notes.sh`
+copies those sections onto the already-published GitHub releases; it is a dry run unless `--apply`
+is passed, and is for the owner to run because it edits public releases.
+
+## Scripts
+
+| Script                                | Role                                                                     |
+| ------------------------------------- | ------------------------------------------------------------------------ |
+| `scripts/release/backup-changelog.sh` | snapshots `Changelog.md` → `Changelog.old.md` (or creates it empty)      |
+| `scripts/release/bump.sh <version>`   | stamps `packages/cli/package.json` and `VERSION`                         |
+| `scripts/ci/release.sh`               | the workflow entry point: setup, disable git hooks, run semantic-release |
+| `scripts/release/publish.sh`          | GoReleaser side: compile, package, publish, release notes                |
+| `scripts/release/fury.sh [dist]`      | Gemfury push of the deb/rpm packages, in parallel (CD's `fury` job)      |
+
+`bump.sh` restores both version-bearing files from `HEAD` before writing, so a re-run or a
+partly dirty tree cannot compound a version. It strips a leading `v`, so the file contents are
+plain semver while the tag keeps its `v` prefix.
+
+`scripts/ci/release.sh` runs semantic-release with **no git hooks at all**: the automated
+`release: x.y.z` commit must not be blocked by, or reformatted by, the local hooks
+([Linting](../linting/index.md)). It deletes `.git/hooks/*` and, because `scripts/ci/setup.sh` has already
+pointed `core.hooksPath` at the repo's hooks (so deleting alone left the full pre-commit gate set running on a
+commit that touches only generated assets: **100 s**, measured 2026-11-16), exports
+`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n=core.hooksPath`/`GIT_CONFIG_VALUE_n=/dev/null`. That is command-scope
+config, which outranks repo, worktree and global files; an inherited `GIT_CONFIG_COUNT` is extended.
+`packages/cli/tests/integration/release-script.test.ts` proves a hook in the configured hooks path does not run.
+
+## Pipeline
+
+1. `CI` passes on `main` ([CI/CD](../ci-cd/index.md)).
+2. `release.yaml` starts via `workflow_run`, in the `release` concurrency group, authenticated
+   with a PAT — a tag pushed with the default `GITHUB_TOKEN` would not trigger CD.
+3. `nix develop .#ci -c ./scripts/ci/release.sh` runs semantic-release, which computes the
+   version, rewrites the changelog, stamps the version files, commits, and pushes the `vX.Y.Z`
+   tag.
+4. The tag fires `cd.yaml`, which first proves the darwin-arm64 binary on a macOS runner (required, re-queued
+   up to 3 times if GitHub has no runner; see [CI/CD](../ci-cd/index.md#macos-runner-shortage); with the
+   owner's `MACOS_SMOKE=skip` switch both the smoke and the `compile` that feeds it are skipped), then runs
+   `nix develop .#releaser -c ./scripts/release/publish.sh`. After it, `sign` and `fury` (Gemfury) run as
+   separate jobs; neither blocks the other nor the GitHub release.
+5. `publish.sh` compiles the standalone binaries into `prebuilt/` (it survives GoReleaser's
+   `--clean`), diffs `Changelog.md` against `Changelog.old.md` into `IncrementalChangelog.md`,
+   and hands that to `goreleaser release --release-notes`. It does not push to Gemfury.
+
+A no-release cycle simply stops after step 3 with no tag, and CD never runs.
+
+### A push that lands mid-release
+
+`@semantic-release/git` pushes the release commit to `main` before the tag exists, so anything that
+reached `main` after the run checked it out gets that push rejected ("fetch first") with nothing
+tagged. `scripts/ci/release.sh` reads what landed against CI's own `paths-ignore`. When only ignored
+files landed (CD's cask commit, a release stamp), no CI run, and so no Release, will follow, and it
+releases again from the new head, at most three times. When code landed, that commit's own CI run
+releases it, so this run stops green with a notice rather than ship code no CI run has passed.
+
+## Acceptance gate
+
+```bash
+./scripts/release/publish.sh --snapshot
+```
+
+This is the offline test for any release-machinery change: it compiles, packages, and builds
+every artifact into `dist/` with publishing skipped, requires no tokens, and asserts the
+artifacts it expects. Run it before touching `.goreleaser.yaml`, `.releaserc.yaml`, or anything
+under `scripts/release/`.
+
+To see what the version calculation would do without releasing:
+
+```bash
+./node_modules/.bin/semantic-release --dry-run --no-ci
+```
+
+## Rules
+
+- Never hand-edit `Changelog.md`, `Changelog.old.md`, `VERSION`, or the CLI package version (regenerate
+  history with `backfill-changelog.ts`).
+  Prettier deliberately skips the changelog files so formatting never churns a release commit.
+- Never add `@semantic-release/github`.
+- Never reorder the plugin chain; the backup-before-changelog order is a contract.
+- Version-relevant behavior comes from commit subjects only — see
+  [Conventional Commits](../conventional-commits/index.md).

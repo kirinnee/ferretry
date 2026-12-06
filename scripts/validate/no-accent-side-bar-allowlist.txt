@@ -1,0 +1,4 @@
+# Stylesheets whose accent side bar is still owned by an open r11 theme unit (the unit that removes the bar deletes its line).
+#
+# Enforced by scripts/validate/no-accent-side-bar.sh, exact both ways: a listed file with no bar left fails too.
+

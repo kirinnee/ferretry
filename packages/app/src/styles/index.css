@@ -1,0 +1,271 @@
+@import './themes.css';
+@import './highlight.css';
+@import './shell.css';
+@import './drawer.css';
+/* Every plugin app half's own stylesheets (GENERATED from each `app/styles.css`), before Tailwind's layers exactly as today's
+   PWA imported every feature stylesheet here. The shared component classes are `ui/design-system.css`, loaded after. */
+@import '../generated/plugin-styles.css';
+
+/* Tailwind's layers, before the base elements below, as in today's PWA. The component classes are
+   `ui/design-system.css`, loaded after this file. */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ============================================================================
+   The app shell's base elements — token-driven only (copied from today's PWA `styles/index.css`, base section).
+   THEME TOKENS LIVE IN `themes.css`; the frame's own rules are in `shell.css`. Plugin stylesheets come with their
+   app halves. Nothing here hardcodes a colour.
+   ============================================================================ */
+* {
+  box-sizing: border-box;
+}
+
+/* ---- THE app's scrollbar, ONE place (O9-7) -------------------------------------------------------------------------------
+   Every scroll area — the page, panes, modals, lists, code blocks, tables, the xterm viewport — is thin and takes its colours from
+   the palette: the thumb is the palette's `--muted`, so light, dark and every palette pack follow with no per-palette rule. The tokens
+   are written on `:root` AND on a swatch so a look preview recolours its own. The standard properties are what Chromium and current
+   Safari/Firefox read; the `::-webkit-scrollbar` rules below are for older Safari (Chromium ignores them once `scrollbar-color` is set).
+   A component that must hide its own strip (a tab row) names `scrollbar-width: none` itself; nothing else restyles a scrollbar.
+   No `scrollbar-gutter` on the page: the shell does not scroll, so a reserved strip would be an empty margin; the chat transcript measures
+   and reserves its own (`use-chat-scrollbar-gutter`). */
+:root,
+[data-swatch] {
+  --scrollbar-thumb: color-mix(in srgb, var(--muted) 55%, transparent);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--muted) 80%, transparent);
+  --scrollbar-track: transparent;
+  /* The same thumb for a surface that paints its OWN background (below): drawn from that surface's ink, not the page's. The terminal
+     reads these two (its slider is xterm's own element, not a native bar), so they are named on the root as well. */
+  --scrollbar-code-thumb: color-mix(in srgb, var(--code-fg) 60%, transparent);
+  --scrollbar-code-thumb-hover: color-mix(in srgb, var(--code-fg) 85%, transparent);
+}
+
+/* A code block, a terminal, a diff or process body is dark in a light page (and the reverse): the page's `--muted` thumb sinks into
+   it (1.5:1 on Briefing light's navy), so each takes its thumb from its own `--code-fg`, which is the ink drawn on that fill. */
+.hljs,
+.md pre,
+.kt-code-block,
+.bg-code-bg,
+.kt-fs-code,
+.fy-diff,
+.fy-proc-body-wrap,
+.kt-webterm__stage {
+  --scrollbar-thumb: var(--scrollbar-code-thumb);
+  --scrollbar-thumb-hover: var(--scrollbar-code-thumb-hover);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner {
+  background: var(--scrollbar-track);
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  /* theme-literal-ok: a transparent inset that insets the thumb inside the track; not a drawn stroke */
+  border: 3px solid transparent;
+  background-clip: padding-box;
+  border-radius: var(--radius-dot);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+  background-clip: padding-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg);
+  /* The pattern is the first layer (tiled every `--bg-pattern-size`; `none` in Studio, so it draws nothing); the wash and the mesh
+     keep their own size and no-repeat. The grain is `body::after` below. (r11 T2; tokens in tokens/base-style.css)
+     `--surface-mesh` is a LIST of glows (a palette draws four), so it is several layers, not one: every list below is written out for
+     pattern + wash + up to six glows. A shorter list would REPEAT from its start and tile the second glow in the pattern's
+     32px squares (a pink checkerboard over the page); a list longer than the layers is harmless. */
+  background-image: var(--bg-pattern), var(--body-wash), var(--surface-mesh);
+  background-size:
+    var(--bg-pattern-size) var(--bg-pattern-size),
+    auto,
+    auto,
+    auto,
+    auto,
+    auto,
+    auto,
+    auto;
+  background-attachment: fixed;
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: var(--font-size-base);
+  line-height: var(--leading-base);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* The screen overlay (Mission Control's scanlines; `none` everywhere else).
+   Fixed and inert, and deliberately BELOW the app's modal/drawer layers
+   (FolderSidebar drawer z-30, WardenVerdicts z-50) so it can never sit on top
+   of a dialog's own scrim. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  background-image: var(--overlay);
+  opacity: var(--overlay-opacity);
+  mix-blend-mode: var(--overlay-blend);
+}
+
+/* THE GRAIN (r11 T2; tokens in tokens/base-style.css): a fixed inert layer over the page (z 19, below the overlay and every
+   modal) at `--grain-alpha`. Studio sets none, so it draws nothing. It is an inline data URI, so it makes no request and
+   needs no CSP source, and it goes away for a reader who asked for less transparency. */
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 19;
+  pointer-events: none;
+  background-image: var(--grain-image);
+  background-size: calc(160px * var(--grain-scale)) calc(160px * var(--grain-scale));
+  opacity: var(--grain-alpha);
+  mix-blend-mode: var(--grain-blend);
+}
+@media (prefers-reduced-transparency: reduce) {
+  body::after {
+    display: none;
+  }
+  /* The pattern is the other see-through layer: it goes too, and the wash and the mesh keep their own two entries. */
+  body {
+    background-image: none, var(--body-wash), var(--surface-mesh);
+  }
+}
+
+::selection {
+  background: var(--selection-bg);
+  color: var(--selection-fg);
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+button {
+  cursor: pointer;
+}
+/* A `.kt-btn` says "unavailable" with a flat fill and a muted ink, never a fade (a fade under a label fails contrast;
+   design-system.css). A raw button that is not one keeps the old fade until the O9 sweep moves it onto `Button`. */
+button:disabled {
+  cursor: not-allowed;
+}
+button:disabled:not(.kt-btn) {
+  opacity: 0.55;
+}
+
+input,
+textarea {
+  background: var(--surface);
+  color: var(--fg);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+}
+/* NO `outline: none` HERE.
+   It used to be, and it made the translucent `--ring` glow the ONLY focus
+   indicator on every text field in the app — measured at 1.5-2.9:1 against the
+   surface in all ten themes, under a 3:1 floor (a11y audit, WCAG 2.4.11/1.4.11).
+   That silently voided the Neo-AA and Contrast-AAA claims for anyone navigating
+   by keyboard. The `:focus-visible` rule below already draws a real, tokenised,
+   ≥3:1 outline in every theme; the ring and the accent border stay as the
+   decorative half. */
+input:focus,
+textarea:focus {
+  border-color: var(--focus-color);
+}
+/* A text field inside a surface that is itself the focus context (the finder, a dialog, a sheet) draws NO ring of its
+   own: the surface already says "you are typing here", and a second ring around the field is the double ring the owner
+   called over-highlighting. A thin keyboard-only outline survives only on a field that has a visible edge of its own. */
+:is([role='dialog'], .kt-overlay) :is(input, textarea):focus-visible {
+  outline: none;
+}
+
+/* A native dropdown wears the same edge as a text field (the control edge, >=3:1), so it is a visible control on every page
+   rather than the browser's default grey bar. Element selector on purpose: a select a feature styles with a class wins. */
+select {
+  background: var(--surface);
+  color: var(--fg);
+  border: var(--stroke-control) solid var(--border-strong);
+  border-radius: var(--radius-input);
+  padding: 4px 8px;
+  min-height: var(--control-h);
+}
+select:focus {
+  border-color: var(--accent);
+}
+
+/* Every theme keeps a visible focus ring — at least 2px, 3px in High Contrast.
+   THE RING IS DRAWN INSIDE THE CONTROL'S BORDER BOX (r11 S13): a negative offset of its own width puts every pixel of it
+   within the element, so no `overflow` ancestor, whatever its padding, can cut it (it was cut on the first and last row of
+   every scrolling list, and on a control at a card's edge). A text field keeps its border-colour change beside it. */
+:focus-visible {
+  outline: var(--focus-width) var(--focus-line) var(--focus-color);
+  outline-offset: calc(-1 * var(--focus-width));
+}
+
+code,
+pre,
+.mono {
+  font-family: var(--font-mono);
+  font-feature-settings: 'liga' 0;
+}
+
+/* Themes with an overlay or a glow are the ones that lean on effects; a reader
+   who asked for less motion/effect gets the flat version. */
+/* `:root[data-style]` (not bare `:root`) on purpose: the per-theme blocks above
+   are attribute-qualified, so a bare `:root` override here would lose on
+   specificity and silently leave Mission Control's scanlines running. Equal
+   specificity + later source order wins. */
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  :root[data-style] {
+    --overlay-opacity: 0;
+    --glow-alpha: 0;
+  }
+}
+
+/* Settings › Appearance › Motion › Reduced: the same flat version, whatever the OS says, and every
+   animation and transition stilled — spinners included. `<html data-motion="reduced">` is set by
+   the shell. */
+:root[data-motion='reduced'],
+:root[data-motion='reduced'][data-style] {
+  --overlay-opacity: 0;
+  --glow-alpha: 0;
+}
+:root[data-motion='reduced'] *,
+:root[data-motion='reduced'] *::before,
+:root[data-motion='reduced'] *::after {
+  animation: none !important;
+  scroll-behavior: auto !important;
+  transition: none !important;
+}

@@ -1,0 +1,533 @@
+/* ============================================================================
+   Conversation tab previews (send key, editor style, suggestions, chat width).
+   Every scene is drawn in a 160 x 100 `SettingPreview` frame (the chat-width one in its own wide strip) from divs, theme
+   tokens only. The RESTING style of every piece is its FINAL state, so with the animation removed (reduced motion,
+   a stylesheet that never matches) a scene still shows the answer.
+   The moving parts hang off `.fy-sp[data-sp-state]` (the frame's ONE play per chosen value, `--sp-loop`) and are timed
+   against the frame's cross-fade (setting-preview.css): the BEFORE layer is fully opaque until 54%, the AFTER layer fades
+   in over it from 18% and is fully in from 54%. What happens in the before layer (typing, the key press) is done by ~42%;
+   what happens in the after layer (the bubble flying, the second line typing, a menu popping open) starts at ~40% and
+   settles by 100%. Every keyframe set ENDS on the piece's resting style: nothing repeats, and the frame rests.
+   ========================================================================== */
+
+/* A scene draws its own boxes (the message box, the page), so the preview behind them has no filled panel: one shape, not a box on a box. */
+.fy-sp:has(.fy-cvp),
+.fy-sp:has(.fy-cvp) .fy-sp__layer {
+  /* The layers must stay opaque (the cross-fade covers `before` with `after`), so they take the page's own colour. */
+  background: var(--bg);
+}
+.fy-cvp {
+  font-family: var(--font-body);
+  font-size: 9px;
+  inset: 0;
+  line-height: 1.25;
+  position: absolute;
+}
+.fy-cvp-mono {
+  font-family: var(--font-mono);
+}
+.fy-cvp-faint {
+  color: var(--faint);
+}
+.fy-cvp-bar {
+  background: var(--border-strong);
+  border-radius: 3px;
+  height: 5px;
+}
+.fy-cvp-box {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  bottom: 8px;
+  left: 8px;
+  padding: 5px 24px 5px 6px;
+  position: absolute;
+  right: 8px;
+}
+.fy-cvp-box--active {
+  border-color: var(--accent);
+}
+.fy-cvp-line {
+  color: var(--fg);
+  /* Clip the line INSIDE the box: text that is too long is cut at the edge together with the caret that follows it,
+     so the caret is never drawn to the right of clipped text, outside the box. */
+  min-height: 11px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.fy-cvp-hint {
+  color: var(--faint);
+}
+.fy-cvp-typed {
+  display: inline-block;
+  vertical-align: bottom;
+}
+.fy-cvp-typed--skill {
+  display: inline-block;
+  vertical-align: bottom;
+}
+.fy-cvp-caret {
+  background: var(--accent);
+  display: inline-block;
+  height: 9px;
+  margin-left: 1px;
+  opacity: 0; /* resting: no caret; it only appears (blinking) while the loop plays */
+  vertical-align: bottom;
+  width: 1px;
+}
+.fy-cvp-key {
+  align-items: center;
+  background: var(--surface-3);
+  border: 1px solid transparent;
+  border-radius: 4px;
+  bottom: 12px;
+  color: var(--fg);
+  display: inline-flex;
+  font-size: 8px;
+  height: 14px;
+  justify-content: center;
+  min-width: 16px;
+  padding: 0 3px;
+  position: absolute;
+  right: 12px;
+}
+.fy-cvp-key--pressed {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--surface);
+}
+.fy-cvp-bubble {
+  background: var(--accent-soft);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--accent);
+  padding: 2px 6px;
+  position: absolute;
+  right: 8px;
+  top: 10px;
+}
+.fy-cvp-pop {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  bottom: 38px;
+  left: 8px;
+  padding: 3px;
+  position: absolute;
+  right: 40px;
+  transform-origin: 12px 100%;
+}
+/* The agents menu that a Skills menu follows rests hidden: the still frame (motion off) shows the Skills menu alone. */
+.fy-cvp-pop--agents {
+  opacity: 0;
+}
+.fy-cvp-pop-title {
+  color: var(--faint);
+  font-size: 7px;
+  letter-spacing: 0.04em;
+  padding: 0 3px 2px;
+  text-transform: uppercase;
+}
+.fy-cvp-row {
+  align-items: center;
+  border-radius: 4px;
+  display: flex;
+  gap: 4px;
+  height: 11px;
+  padding: 0 3px;
+}
+.fy-cvp-row--hot {
+  background: var(--accent-soft);
+}
+.fy-cvp-dot {
+  background: var(--accent);
+  border-radius: 50%;
+  flex: none;
+  height: 6px;
+  width: 6px;
+}
+.fy-cvp-row .fy-cvp-bar {
+  flex: 1;
+}
+.fy-cvp-h {
+  color: var(--fg);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.fy-cvp-b {
+  font-weight: 700;
+}
+.fy-cvp-tools {
+  display: flex;
+  gap: 3px;
+  left: 8px;
+  position: absolute;
+  top: 7px;
+}
+.fy-cvp-tool {
+  background: var(--surface-3);
+  border-radius: 3px;
+  color: var(--muted);
+  font-size: 8px;
+  height: 11px;
+  line-height: 11px;
+  text-align: center;
+  width: 14px;
+}
+.fy-cvp-page {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  bottom: 8px;
+  left: 8px;
+  display: flex;
+  flex-direction: column;
+  font-size: 11px;
+  gap: 4px;
+  justify-content: center;
+  padding: 5px 8px;
+  position: absolute;
+  right: 8px;
+  top: 8px;
+}
+.fy-cvp-page--tools {
+  top: 22px;
+}
+/* Inside a settings card's ChoiceSample frame the page is the sample's own picture: the card and the frame already draw the boxes, so no third border. */
+.fy-cs .fy-cvp-page {
+  border: 0;
+}
+/* The Button layout samples draw the real composer: its frame and its Send stroke stay (so the box keeps its size) but are not drawn,
+   the row's own fill and Send's fill carry the shape. */
+.fy-cs .fy-composer-row,
+.fy-cs .fy-composer-send {
+  border-color: transparent;
+}
+
+/* --- The chat-width strip: a pane, and the text column inside it writing lines. ------------------------------- */
+.fy-cvp-write {
+  background: var(--accent);
+  border-radius: 1px;
+  display: block;
+  height: 2px;
+  opacity: 0.5;
+  transform-origin: 0 50%;
+}
+.fy-cvp-write:nth-child(1) {
+  width: 90%;
+}
+.fy-cvp-write:nth-child(2) {
+  width: 70%;
+}
+.fy-cvp-write:nth-child(3) {
+  width: 82%;
+}
+
+/* --- Movement: ONE play per chosen value, only where motion is allowed (the OS query AND Settings › Motion), parked while
+   the frame is paused. Every keyframe set ENDS on the piece's resting style (100% = rest), because the play is a single
+   pass of `--sp-loop` and the frame then rests: nothing here repeats. The BEFORE layer stays opaque until 54%, so what it
+   shows (typing, the key press) happens in 0-50%; the AFTER layer fades in over it (18-54%) and stays, so what it shows
+   (a bubble flying, a second line, a menu opening) starts at ~40% and settles by 100%. */
+@keyframes fy-cvp-type {
+  0% {
+    clip-path: inset(0 100% 0 0);
+  }
+  36%,
+  100% {
+    clip-path: inset(0 0 0 0);
+  }
+}
+@keyframes fy-cvp-type-late {
+  0%,
+  54% {
+    clip-path: inset(0 100% 0 0);
+  }
+  88%,
+  100% {
+    clip-path: inset(0 0 0 0);
+  }
+}
+@keyframes fy-cvp-type-first {
+  0% {
+    clip-path: inset(0 100% 0 0);
+  }
+  24%,
+  100% {
+    clip-path: inset(0 0 0 0);
+  }
+}
+@keyframes fy-cvp-type-mid {
+  0%,
+  16% {
+    clip-path: inset(0 100% 0 0);
+  }
+  44%,
+  100% {
+    clip-path: inset(0 0 0 0);
+  }
+}
+/* The caret blinks while the play runs, and is gone (its resting style) when it ends. */
+@keyframes fy-cvp-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+/* Pressed while the typing layer is fully visible (0-50%): down at 24%, held to 36%, up by 42%. */
+@keyframes fy-cvp-press {
+  0%,
+  22% {
+    background: var(--surface-3);
+    border-color: var(--border-strong);
+    color: var(--fg);
+    transform: scale(1);
+  }
+  26%,
+  36% {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--surface);
+    transform: scale(0.88);
+  }
+  42%,
+  100% {
+    background: var(--surface-3);
+    border-color: var(--border-strong);
+    color: var(--fg);
+    transform: scale(1);
+  }
+}
+/* The bubble travels up while the result layer arrives (40-72%) and rests where the result puts it. */
+@keyframes fy-cvp-fly {
+  0%,
+  40% {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  46% {
+    opacity: 1;
+    transform: translateY(16px);
+  }
+  72%,
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+/* The menu pops open as the result layer arrives (40-64%) and stays open. */
+@keyframes fy-cvp-pop {
+  0%,
+  40% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.86);
+  }
+  64%,
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+/* With skills on there are two menus, one after the other: Agents pops open (40-58%), closes (66-72%), and `$` opens
+   the separate Skills menu (72-86%), which is where the frame rests. */
+@keyframes fy-cvp-pop-agents {
+  0%,
+  40% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.86);
+  }
+  58%,
+  66% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  72%,
+  100% {
+    opacity: 0;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes fy-cvp-pop-skills {
+  0%,
+  72% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.86);
+  }
+  86%,
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+/* `$` is typed right as the Agents menu closes. */
+@keyframes fy-cvp-type-skill {
+  0%,
+  66% {
+    clip-path: inset(0 100% 0 0);
+  }
+  74%,
+  100% {
+    clip-path: inset(0 0 0 0);
+  }
+}
+/* The chat-width strip: each line writes across once when a width is chosen, and rests written. */
+@keyframes fy-cvp-write {
+  0%,
+  8% {
+    transform: scaleX(0);
+  }
+  60%,
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='playing'] .fy-cvp-typed,
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='paused'] .fy-cvp-typed {
+    animation: fy-cvp-type var(--sp-loop) steps(10, end) 1;
+  }
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='playing'] .fy-cvp-typed--late,
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='paused'] .fy-cvp-typed--late {
+    animation-name: fy-cvp-type-late;
+  }
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='playing'] .fy-cvp-typed--first,
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='paused'] .fy-cvp-typed--first {
+    animation-name: fy-cvp-type-first;
+  }
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='playing'] .fy-cvp-typed--mid,
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='paused'] .fy-cvp-typed--mid {
+    animation-name: fy-cvp-type-mid;
+  }
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='playing'] .fy-cvp-caret,
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='paused'] .fy-cvp-caret {
+    animation: fy-cvp-blink 500ms steps(1, end) 2;
+  }
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='playing'] .fy-cvp-key--press,
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='paused'] .fy-cvp-key--press {
+    animation: fy-cvp-press var(--sp-loop) ease-in-out 1;
+  }
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='playing'] .fy-cvp-bubble,
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='paused'] .fy-cvp-bubble {
+    animation: fy-cvp-fly var(--sp-loop) ease-out 1;
+  }
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='playing'] .fy-cvp-pop,
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='paused'] .fy-cvp-pop {
+    animation: fy-cvp-pop var(--sp-loop) cubic-bezier(0.25, 0.8, 0.35, 1.15) 1;
+  }
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='playing'] .fy-cvp-pop--agents,
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='paused'] .fy-cvp-pop--agents {
+    animation-name: fy-cvp-pop-agents;
+  }
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='playing'] .fy-cvp-pop--skills,
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='paused'] .fy-cvp-pop--skills {
+    animation-name: fy-cvp-pop-skills;
+  }
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='playing'] .fy-cvp-typed--skill,
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='paused'] .fy-cvp-typed--skill {
+    animation: fy-cvp-type-skill var(--sp-loop) steps(3, end) 1;
+  }
+  /* The strip: one write per chosen width (`data-cvp-write="play"`), 1.4 s, then the lines rest written. */
+  :root:not([data-motion='reduced']) [data-cvp-write='play'] .fy-cvp-write {
+    animation: fy-cvp-write 1400ms ease-in-out 1;
+  }
+  :root:not([data-motion='reduced']) [data-cvp-write='play'] .fy-cvp-write:nth-child(2) {
+    animation-delay: 160ms;
+  }
+  :root:not([data-motion='reduced']) [data-cvp-write='play'] .fy-cvp-write:nth-child(3) {
+    animation-delay: 320ms;
+  }
+  /* Hidden tab or off-screen: a play holds where it is, like the frames do. */
+  :root:not([data-motion='reduced']) [data-cvp-motion='paused'] .fy-cvp-write {
+    animation-play-state: paused !important;
+  }
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='paused'] .fy-cvp-typed,
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='paused'] .fy-cvp-caret,
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='paused'] .fy-cvp-key,
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='paused'] .fy-cvp-bubble,
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='paused'] .fy-cvp-pop,
+  :root:not([data-motion='reduced']) .fy-sp[data-sp-state='paused'] .fy-cvp-typed--skill {
+    animation-play-state: paused;
+  }
+}
+
+/* ============================================================================
+   Button layout samples (dock-layout-sample.tsx): the REAL phone composer (chat.css draws `.fy-composer` by its
+   `data-composer-layout` / `data-composer-dock-layout` attributes), drawn in a 300 x 120 `ChoiceSample` box. The composer is
+   centred in the box and never reaches its edge, so a taller layout (stacked) and a slimmer one (one row) share one frame.
+   Auto draws its two looks (empty, typed) one above the other and, when its card is chosen, plays once: the typed one arrives.
+   Every keyframe set ends on the resting style. Theme tokens only.
+   ========================================================================== */
+.fy-dls {
+  display: block;
+  height: 100%;
+  position: relative;
+  width: 100%;
+}
+.fy-dls__layer {
+  align-items: center;
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  padding: 0 16px;
+  position: absolute;
+}
+.fy-dls__composer {
+  width: 100%;
+}
+.fy-dls__field {
+  align-self: center;
+  color: var(--fg);
+  font-size: 13px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.fy-dls__hint {
+  color: var(--faint);
+}
+/* Auto: two pictures, one above the other (side by side while empty, then stacked once typed), each at 0.62 so both fit the box with room. */
+.fy-dls--auto {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  justify-content: center;
+  padding: 0 16px;
+}
+.fy-dls__half {
+  width: 100%;
+  zoom: 0.62;
+}
+.fy-dls__then {
+  color: var(--faint);
+  flex: none;
+}
+@keyframes fy-dls-arrive {
+  0%,
+  15% {
+    opacity: 0.1;
+    translate: 0 6px;
+  }
+  60%,
+  100% {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fy-cc__card[data-pulse='true'] .fy-dls__half--typed {
+    animation: fy-dls-arrive 900ms ease-out;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fy-dls__half--typed {
+    animation: none;
+  }
+}
+:root[data-motion='reduced'] .fy-dls__half--typed {
+  animation: none;
+}

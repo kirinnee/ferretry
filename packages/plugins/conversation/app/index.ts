@@ -1,0 +1,155 @@
+import type {
+  AppComponent,
+  PanelProps,
+  PluginClient,
+  RendererProps,
+  ScreenProps,
+  SettingsProps,
+} from '@ferretry/kernel/manifest';
+import { type BackgroundViewProps, type ProseProps, provideToShell, type ShellProvides } from '@ferretry/app';
+import { implementApp } from '@ferretry/kernel/manifest';
+import manifest from '../manifest.ts';
+import { CONVERSATION_ADD_TO_CHAT_HOOK, CONVERSATION_DEVICE_OUTBOX_HOOK } from '../contract/app-hooks.ts';
+import { addToChatFor } from './composer/add-to-chat.ts';
+import { clearAttachmentCaches } from './composer/attachment-blob-cache.ts';
+import { deviceOutboxFor } from './composer/device-outbox-hook.ts';
+import { documentDraftStore, documentRestoreStore } from './composer/drafts.ts';
+import { forgetOutbox } from './composer/send-outbox-wiring.ts';
+import { offlineCopy } from './features/offline-copy/offline-copy.ts';
+import { lazyComponent } from './lazy.ts';
+import { queueCommands } from './queue/queue-commands.ts';
+import { workSearchCommandSource } from './search/work-search-commands.ts';
+
+type Surfaces = {
+  readonly screens: Record<string, AppComponent<ScreenProps>>;
+  readonly panels: Record<string, AppComponent<PanelProps>>;
+  readonly settings: Record<string, AppComponent<SettingsProps>>;
+  readonly renderers: Record<string, AppComponent<RendererProps>>;
+};
+
+/**
+ * The view module (React), loaded on first use. The specifier is a Vite dynamic-import variable, which keeps this file
+ * free of React so anything that only inspects the half (the registry generator, `manifest-match`) can load it.
+ */
+const loadSurfaces = (): Promise<Record<string, unknown>> => import(`./${'surfaces'}.tsx`);
+
+/** A `device.settings` panel (no daemon, no client), loaded on first use with the rest of the surfaces. */
+const deviceSetting = (id: 'chat-width' | 'message-marks') =>
+  lazyComponent<Record<string, never>>(async () => {
+    const panels = (await loadSurfaces()).deviceSettingsPanels as Record<string, AppComponent<Record<string, never>>>;
+    return panels[id] as AppComponent<Record<string, never>>;
+  }) as NonNullable<ShellProvides['deviceSettings']>[string];
+
+/**
+ * The half's typed `panels` still name every panel the manifest declares, a `device.settings` one included; those two
+ * are drawn from `shell.deviceSettings` (no daemon), never from a machine's half, so their per-daemon entry draws nothing.
+ */
+const notDrawnPerDaemon: AppComponent<PanelProps> = () => null;
+
+/**
+ * Conversation's app half: the chat as a screen, the past-conversation list in New ferret's slot, the attachment entry, the queue and the compaction
+ * setting as panels in the slots Ferrets' screen and the composer offer, the Conversation Settings tab and the renderer
+ * for a ferret's question. Every surface reads through the one generated client and the client context (`client.ts`).
+ * Bodies arrive by area: composer (`composer/`), chat and transcript (`chat/`, `transcript/`), queue, questions,
+ * search and links (`queue/`, `questions/`, `search/`, `links/`); a surface whose body has not arrived draws one line.
+ */
+export default provideToShell(
+  implementApp(manifest, {
+    build: ({ client }) => {
+      let surfaces: Promise<Surfaces> | undefined;
+      const surfacesOf = (): Promise<Surfaces> => {
+        surfaces ??= loadSurfaces().then(module =>
+          (module.createSurfaces as (client: PluginClient) => Surfaces)(client),
+        );
+        return surfaces;
+      };
+      const screen = (id: 'chat' | 'queues') =>
+        lazyComponent<ScreenProps>(async () => (await surfacesOf()).screens[id] as AppComponent<ScreenProps>);
+      const panel = (
+        id:
+          | 'attachments'
+          | 'queue'
+          | 'compact-at'
+          | 'hypermedia'
+          | 'turn'
+          | 'files-search'
+          | 'interrupt-row'
+          | 'fork-row'
+          | 'stuck-messages-row'
+          | 'agenda-conversation'
+          | 'new-ferret-continue',
+      ) => lazyComponent<PanelProps>(async () => (await surfacesOf()).panels[id] as AppComponent<PanelProps>);
+      return {
+        screens: { chat: screen('chat'), queues: screen('queues') },
+        panels: {
+          attachments: panel('attachments'),
+          queue: panel('queue'),
+          'compact-at': panel('compact-at'),
+          hypermedia: panel('hypermedia'),
+          turn: panel('turn'),
+          'chat-width': notDrawnPerDaemon,
+          'message-marks': notDrawnPerDaemon,
+          'files-search': panel('files-search'),
+          'interrupt-row': panel('interrupt-row'),
+          'fork-row': panel('fork-row'),
+          'stuck-messages-row': panel('stuck-messages-row'),
+          'agenda-conversation': panel('agenda-conversation'),
+          'new-ferret-continue': panel('new-ferret-continue'),
+        },
+        settings: {
+          conversation: lazyComponent<SettingsProps>(
+            async () => (await surfacesOf()).settings.conversation as AppComponent<SettingsProps>,
+          ),
+        },
+        renderers: {
+          'ask:question': lazyComponent<RendererProps>(
+            async () => (await surfacesOf()).renderers['ask:question'] as AppComponent<RendererProps>,
+          ),
+        },
+      };
+    },
+  }),
+  // Lead decision Q10: the shell's command bar lists the cards and asks the daemon's work search finds, and (G6) a "Queue" place that opens All queues.
+  {
+    commands: context => [workSearchCommandSource(context), queueCommands(context)],
+    // S15: the shared "Add to chat" any surface calls (Board's cards today), over this plugin's own daemon.
+    hooks: {
+      [CONVERSATION_ADD_TO_CHAT_HOOK]: ({ daemon }) => addToChatFor(daemon),
+      // This device's unsent words for a ferret, read only (Agenda's History draws "Saved on this device" from it).
+      [CONVERSATION_DEVICE_OUTBOX_HOOK]: ({ daemon }) => deviceOutboxFor(daemon),
+    },
+    // S12: a later pairing that mints the same daemon id must not read this machine's unsent words back,
+    forget: (daemon: string) => {
+      documentDraftStore.clearDaemon(daemon);
+      documentRestoreStore.clearDaemon(daemon);
+      // ...and neither may it read the cached attachment images (object URLs) of that machine.
+      clearAttachmentCaches(daemon);
+      // ...nor the offline copy of its chats, nor the messages typed for it and not yet sent (the person's own unpair only:
+      // a `4403` wipes the copy, never the outbox).
+      return Promise.all([offlineCopy().wipe(daemon), forgetOutbox(daemon)]).then(() => undefined);
+    },
+    // C1 (4403): the machine no longer accepts this device. A refused machine draws the shell's stop page, so the chat
+    // never mounts to learn it: the shell tells every plugin instead. The offline COPY goes; the outbox NEVER does (words the
+    // person typed are not lost on a refusal, which a relay can forge) — it waits for the person's own unpair (`forget`).
+    refused: (daemon: string) => offlineCopy().wipe(daemon),
+    // B12: each paired machine's saved messages are retried with no chat open (today's boot drain). The host's module
+    // loads on first mount, so this file still holds no view code.
+    background: {
+      outbox: lazyComponent<BackgroundViewProps>(
+        async () => (await import('./composer/outbox-host.ts')).OutboxHost,
+      ) as NonNullable<ShellProvides['background']>[string],
+    },
+    // How a ferret's text is drawn for a surface that is not the chat's (the agenda): Durian hypermedia, loaded on
+    // first draw so this file still holds no view code. The shell shows its Markdown until it arrives.
+    // Durian's stylesheet comes with it: it is otherwise loaded by the chat's surfaces, which an agenda may open first.
+    prose: lazyComponent<ProseProps>(async () => {
+      await import('./hypermedia/dh-styles.ts');
+      return (await import('./hypermedia/demoting-prose.tsx')).DemotingProse;
+    }) as NonNullable<ShellProvides['prose']>,
+    // Settings › Appearance (S4): this device's conversation width and the key to a message's marks. No machine, no client.
+    deviceSettings: {
+      'chat-width': deviceSetting('chat-width'),
+      'message-marks': deviceSetting('message-marks'),
+    },
+  },
+);

@@ -1,0 +1,386 @@
+:root,
+[data-swatch] {
+  /* ═══ structural token layer ═══ */
+  /* ---- typography ---- */
+  --font-ui: var(--font-body);
+  --font-prose: var(--font-body);
+  --text-2xs: 10px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 12.5px;
+  --text-md: 13.5px;
+  --text-lg: 15px;
+  --text-display: 1.15rem;
+  --text-input-desktop: 13.5px;
+  --weight-normal: 400;
+  --weight-medium: 500;
+  --weight-strong: 600;
+  --weight-display: 650;
+  /* The shell page heading (`.fy-page h1`). Defaults to 400, the weight an h1 had before this token existed (the page sets no body weight, so it inherited the initial one), so a style that does not set it draws the same; Briefing sets its display weight. */
+  --weight-heading: 400;
+  --leading-tight: 1.3;
+  --tracking-label: 0.1em;
+  --tracking-body: 0;
+  --label-transform: uppercase;
+  --label-variant: normal;
+  --label-size: 10px;
+  --label-weight: 600;
+  --display-transform: none;
+  --prose-measure: 90ch;
+  /* ---- geometry roles (components consume THESE, never the raw ramp) ---- */
+  --radius-control: var(--radius-sm);
+  --radius-panel: var(--radius-lg);
+  --radius-badge: var(--radius-xs);
+  --radius-tab: var(--radius-sm);
+  --radius-input: var(--radius-sm);
+  /* The LARGEST corner of the two roles, as ONE length, for the padding floor below (a calc cannot take a four-corner list). A style whose role
+     tokens are a list of corners (Anti-Posh) states the largest one here; every other style inherits the role itself. */
+  --radius-control-max: var(--radius-control);
+  --radius-panel-max: var(--radius-panel);
+  --radius-dot: 9999px; /* never themed — shape is a non-colour status signal */
+  --notch: 0px;
+  --clip-control: none;
+  --clip-panel: none;
+  --bracket-size: 0px;
+  /* ---- stroke ---- */
+  --stroke: var(--border-width);
+  --stroke-heavy: var(--border-width-heavy);
+  --stroke-control: 1px;
+  --stroke-panel: 1px;
+  --divider-width: 1px;
+  --divider-color: var(--border-soft);
+  --rule-inset: none;
+  --shadow-control: var(--shadow-sm);
+  --shadow-panel: var(--shadow-md);
+  --shadow-popover: var(--shadow-lg);
+  --shadow-active: none;
+  --press-translate: 0px;
+  --rail-active: none;
+  /* ONE highlight cue per row, app-wide: a light NEUTRAL fill (ink-over-transparent, so it reads on any surface and in
+   every theme). Selected and hovered rows, chips, tabs and nav entries all take these two; none adds a rail, an accent
+   border, a ring or a weight change on top. Keyboard focus is the separate `--focus-*` ring. */
+  --hover-fill: color-mix(in srgb, var(--fg) 6%, transparent);
+  --select-fill: color-mix(in srgb, var(--fg) 11%, transparent);
+  /* ---- menu roles: every dropdown, context menu, picker list and the Modes menu reads THESE ----
+   One surface, one edge, one shadow, and the row states a keyboard or a pointer reaches. The edge is the
+   control edge (>=3:1 against the page in every theme, >=7:1 in High Contrast), so a menu never melts into
+   the page whatever its shadow does. The hover wash is the page ink mixed into the menu surface, so it is
+   visible on a white menu and on a near-black one alike; a dark theme raises the surface (below). */
+  --menu-bg: var(--surface);
+  --menu-edge: var(--border-strong);
+  --menu-shadow: var(--shadow-popover);
+  --menu-radius: var(--radius-panel);
+  --menu-item-h: 34px;
+  --menu-item-hover: var(--hover-fill);
+  --menu-item-active: var(--select-fill);
+  --menu-item-active-fg: var(--fg);
+  --menu-sep: var(--border);
+  /* ---- density ---- */
+  --space-unit: 4px;
+  --control-h-desktop: 28px;
+  --control-h-sm-desktop: 24px;
+  --row-min-h-desktop: 34px;
+  /* ROUND-SAFE PADDING (see "ROUND-SAFE GEOMETRY" under the radius ramp): a style states the padding it WANTS; what a control or a
+     panel really gets is never less than half its own corner radius, so text never meets the curve. Styles set the
+     `-want` pair and never the derived one. */
+  --pad-control-x-want: 10px;
+  --pad-control-x: max(var(--pad-control-x-want), calc(var(--radius-control-max) * 0.5));
+  --pad-badge-x: 8px;
+  --pad-panel-want: 10px;
+  --pad-panel: max(var(--pad-panel-want), calc(var(--radius-panel-max) * 0.5));
+  --pad-row-y: 6px;
+  --pad-cell-x: 8px;
+  --gap-xs: 4px;
+  --gap-sm: 6px;
+  --gap-md: 10px;
+  /* ---- surface treatment ---- */
+  --panel-bg: var(--surface);
+  --body-wash: none;
+  --panel-texture: none;
+  --panel-texture-size: auto;
+  /* The blur a floating surface draws and how strong its colour field is; a swatch preview reads both. Only a frosted style sets them. */
+  --surface-blur: none;
+  --surface-field: 0;
+  /* ---- accessibility ---- */
+  --focus-shadow: none;
+  --outline-always: none;
+  --underline-links: none;
+  /* ---- MOBILE ACCESSIBILITY FLOOR — declared ONCE, here (lead ruling).
+   Freddie CONSUMES these; he does not declare them. Families set the
+   `*-desktop` tokens; var() substitution is lazy and per-element, so when a
+   family block below changes --control-h-desktop on :root these four
+   re-resolve automatically. max() means no theme can drop below the floor. */
+  --target-floor: 0px;
+  --input-font-floor: 0px;
+  --control-h: max(var(--control-h-desktop), var(--target-floor));
+  --control-h-sm: max(var(--control-h-sm-desktop), var(--target-floor));
+  --row-min-h: max(var(--row-min-h-desktop), var(--target-floor));
+  --text-input: max(var(--text-input-desktop), var(--input-font-floor));
+  /* ---- typography ---- */
+  --font-body: 'Inter var', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  --font-display: 'Inter var', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, 'JetBrains Mono', 'SFMono-Regular', 'Cascadia Mono', Menlo, Consolas, monospace;
+  --font-size-base: 13.5px;
+  --leading-base: 1.55;
+  --tracking-display: -0.01em;
+  --md-font-size: 13.75px;
+  --md-leading: 1.62;
+  --code-font-size: 12.5px;
+  --chrome-font-size: 11px;
+  /* ---- vertical flow: ONE spacing scale for reading surfaces ----
+   The transcript, the lists and the headers space themselves from these, never from literals, so a
+   family that re-tunes its type re-tunes its rhythm in the same place. The steps are 4px multiples;
+   the paragraph and list gaps are `em`, so they follow the text they separate. The phone ramp
+   (styles/index.css DENSITY RAMP) re-tunes the same names for a 17px body. */
+  --flow-1: 4px;
+  --flow-2: 8px;
+  --flow-3: 12px;
+  --flow-4: 16px;
+  --flow-5: 24px;
+  /* Between two machine rows (tools, commands, notices): tight, so a run of them reads as one block. */
+  --flow-chrome: 2px;
+  /* Machine rows that follow a message belong to it. */
+  --flow-chrome-after: 6px;
+  /* Between two messages, and the stronger gap where the speaker changes. */
+  --flow-message: 14px;
+  --flow-turn: 18px;
+  /* The live "Pontificating… 42s" row stands apart from the last thing that happened. */
+  --flow-live: 10px;
+  --flow-paragraph: 0.55em;
+  --flow-list: 0.25em;
+  /* ---- geometry ---- */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 9px;
+  --radius-lg: 13px;
+  /* ROUND-SAFE GEOMETRY (owner, 2026-11-25: "for high rounded, we need to take that into consideration when writing").
+     Every surface is written for the HIGHEST rounding. Two halves, both here, so a card, banner, toast, dialog, input
+     or tile inherits them and nothing is patched per component:
+       1. CAP. "Fully round" is `--radius-round`: half the 44px touch target. A single-line control (28-44px tall) is still
+          a full pill (the browser clamps the radius to half the height); a box taller than that, a multi-line banner or a
+          tile, gets an ordinary 22px corner and is NEVER a stadium. Styles say `var(--radius-round)`, never `999px`.
+          `--radius-pill` is the same value; the literal `rounded-full` stays 9999px for dots and avatars, which are
+          square boxes and so circles at any size (never for a box that can grow tall).
+       2. INSET. The inline padding of a control or panel grows with its radius (`--pad-control-x` / `--pad-panel` above).
+     Authoring rule: a container takes `rounded-panel`, a control `rounded-control`, with theme padding (`px-control-x`,
+     `p-panel`); a literal radius or a literal padding smaller than those is a bug at the highest rounding.
+     `tests/support/browser/round-safe.ts` is the geometric gate that fails when content leaves a box's inner rounded rect. */
+  --radius-cap: 22px;
+  --radius-round: var(--radius-cap);
+  --radius-pill: var(--radius-round);
+  --border-width: 1px;
+  --border-width-heavy: 2px;
+  --bubble-fg: var(--fg);
+  --bubble-border: var(--border-soft);
+  --bubble-stroke: var(--border-width);
+  --bubble-radius: var(--radius-panel);
+  --bubble-shadow: var(--shadow-sm);
+  /* ---- transcript card roles ----
+   Everything the transcript draws as a card of its own rather than as prose — a peer message, a
+   "Sent to", a sub-ferret start, a question, a harness dialog, compaction, the dictation review —
+   wears the SAME stroke and shadow as the human bubble, so a Neo transcript is inked and offset
+   throughout and a Studio one stays hairlined and soft. The radius is the panel's, with a smaller
+   `--card-tail-radius` on the corner nearest the speaker. Cards carry no accent rail on their
+   leading side. Families restate the bubble/radius/stroke ramp these read
+   from, never these names, so a new family inherits cards that already match it.
+   Declared on :root/[data-swatch] alongside the values they read, so each resolves per theme. */
+  --card-bg: var(--surface);
+  --card-border: var(--border);
+  --card-stroke: var(--bubble-stroke);
+  --card-radius: var(--radius-panel);
+  --card-tail-radius: var(--radius-xs);
+  --card-shadow: var(--bubble-shadow);
+  /* ---- icon-only ghost controls (the composer's attach and mic) ----
+   Quiet by default: no fill, no edge, no shadow. A family whose every control is an inked block
+   (Neo) or must never be invisible (High Contrast) restates these, so a bare icon is never the one
+   unstyled control in a row of themed ones. */
+  --ghost-bg: transparent;
+  --ghost-edge: transparent;
+  --ghost-shadow: none;
+  /* The data-visualisation series (`--viz-1` … `--viz-8`) are COLOURS, so they live in `base-palette.css`. */
+  --glow-alpha: 0;
+  --shadow-glow: 0 0 30px rgb(var(--accent-rgb) / var(--glow-alpha));
+  --shadow-sm: 0 1px 1px var(--shadow-sm-1);
+  --shadow-md: 0 1px 2px var(--shadow-md-1), 0 4px 12px var(--shadow-md-2);
+  --shadow-lg: 0 2px 4px var(--shadow-lg-1), 0 16px 40px var(--shadow-lg-2);
+  --overlay: none;
+  --overlay-opacity: 0;
+  --overlay-blend: normal;
+  /* ---- motion: how long and how eased a change is; a style may be calm or snappy, a palette never decides ---- */
+  --motion-fast: 120ms;
+  --motion-base: 200ms;
+  --motion-slow: 360ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-emphasis: cubic-bezier(0.3, 0, 0.2, 1.25);
+  /* How far a selected choice pops (scale) when it is chosen; 1 is no pop. */
+  --select-pop: 1.04;
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  /* ---- navigation, tabs, stepper, grouped cards ----
+   The Settings rail marks its selected row as a soft FILLED pill — never a
+   side bar — so these are fill/ink/edge triples rather than a rail colour.
+   Every family restates the literal ones in its own mode blocks: the compact
+   families 6–11 do not declare --surface-3 / --border-strong / --accent-strong,
+   so a baseline literal or one of those references would leak Studio indigo
+   into them. tests/unit/theme-navigation-tokens.test.ts resolves all 22 themes
+   and gates every pairing below (text >=4.5:1, >=7:1 in High Contrast;
+   graphics >=3:1). */
+  /* Owner ruling: NO all-caps on navigation or buttons, in any family.
+   --label-transform still shouts eyebrows and badges; this one never does. */
+  --control-transform: none;
+  --nav-sel-shadow: none;
+  --tab-fg: var(--muted);
+  --tab-sel-fg: var(--accent);
+  --tab-underline: var(--accent);
+  --tab-underline-width: 2px;
+  --tab-rule: var(--border);
+  --appnav-fg: var(--muted);
+  --appnav-sel-fg: var(--fg);
+  --appnav-underline: var(--accent);
+  --step-done-bg: var(--accent);
+  --step-done-fg: var(--accent-fg);
+  --step-now-edge: var(--accent);
+  --step-now-fg: var(--accent);
+  --step-todo-fg: var(--muted);
+  --step-rail-done: var(--accent);
+  --step-seg-done: var(--accent);
+  /* ═══ r11 T2 · THE COMPONENT STYLE CONTRACT ═══
+   A style is every component, so each slot below has ONE consumer and a default that draws what Studio drew before the
+   slot existed. A style file restates only the slots it changes; colour always comes from the palette, never from here.
+   Where a slot is a choice between shapes (a rule, a frame, a marker) it is stated as the CSS value itself — a border
+   shorthand, a radius, a list-style — because a custom property cannot branch on a keyword. */
+  /* ---- background pattern + grain (index.css `html::before` / `body::after`) ----
+   `--bg-pattern` (the first layer of the body's background) is one of the images below (`none` | `grid` | `dots` | `lines` | `scan`), drawn in the palette's own
+   `--texture-ink`, repeated every `--bg-pattern-size`, at `--bg-pattern-alpha` of that ink. The grain is an inline SVG
+   fractal-noise data URI (no request, no image file); a style turns it on with `--grain-image: var(--grain-noise)` and
+   sets how much (`--grain-alpha`, 0 to 0.08), how coarse (`--grain-scale`) and how it blends. */
+  --bg-pattern: var(--bg-pattern-none);
+  --bg-pattern-size: 32px;
+  --bg-pattern-alpha: 100%;
+  --bg-pattern-ink: color-mix(in srgb, var(--texture-ink) var(--bg-pattern-alpha), transparent);
+  --bg-pattern-none: none;
+  --bg-pattern-grid: conic-gradient(from 90deg at 1px 1px, transparent 90deg, var(--bg-pattern-ink) 0);
+  --bg-pattern-dots: radial-gradient(circle at 50% 50%, var(--bg-pattern-ink) 1px, transparent 1.6px);
+  --bg-pattern-lines: linear-gradient(
+    135deg,
+    transparent calc(50% - 0.5px),
+    var(--bg-pattern-ink) calc(50% - 0.5px),
+    var(--bg-pattern-ink) calc(50% + 0.5px),
+    transparent calc(50% + 0.5px)
+  );
+  --bg-pattern-scan: linear-gradient(180deg, var(--bg-pattern-ink) 1px, transparent 1px);
+  --grain-image: none;
+  --grain-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  --grain-alpha: 0;
+  --grain-scale: 1;
+  --grain-blend: normal;
+  /* ---- markdown (`.md` in ui/design-system.css reads ONLY these; the defaults are the values it hard-coded) ----
+   Headings: size, weight, case, and a RULE under h1/h2 (a border shorthand, `none` = no rule) with its gap. Code: the
+   frame is `--md-code-border` (box) and/or `--md-code-bar` (the leading edge; equal to the box by default, a thick bar
+   when the box is `0 solid transparent`), with radius and an offset shadow. Quote: bar | indent | mark by the bar's
+   width, the padding and a tinted fill. Table: grid | rules | zebra by which cell edges are drawn and the stripe fill.
+   Link: underline | weight | box by decoration, weight and a tinted pill. Lists: the marker shape and its colour. */
+  --md-h1-size: 1.34em;
+  --md-h1-weight: 650;
+  --md-h1-case: none;
+  --md-h1-rule: none;
+  --md-h1-rule-pad: 0em;
+  --md-h2-size: 1.19em;
+  --md-h2-weight: 650;
+  --md-h2-case: none;
+  --md-h2-rule: none;
+  --md-h2-rule-pad: 0em;
+  --md-code-border: var(--border-width) solid var(--code-border);
+  --md-code-bar: var(--md-code-border);
+  --md-code-radius: var(--radius-md);
+  --md-code-shadow: none;
+  --md-quote-bar: var(--stroke-heavy) solid var(--border);
+  --md-quote-pad: 0.95em;
+  --md-quote-bg: transparent;
+  --md-quote-radius: 0px;
+  --md-quote-font-style: normal;
+  --md-cell-border-x: var(--border-width) solid var(--border);
+  --md-cell-border-y: var(--border-width) solid var(--border);
+  --md-th-bg: var(--surface-2);
+  --md-th-case: none;
+  --md-th-weight: 600;
+  --md-zebra: color-mix(in srgb, var(--surface-2) 55%, transparent);
+  --md-link-decoration: underline;
+  --md-link-weight: inherit;
+  --md-link-bg: transparent;
+  --md-link-pad: 0;
+  --md-link-radius: 0px;
+  /* Stacked table (the phone's default reading of a wide table): its OWN slots, so a style shapes the record cards too —
+   the outer frame, the divider between records and the fill of a record. The defaults are what the stack drew before. */
+  --md-stack-frame: var(--stroke) solid var(--border);
+  --md-stack-radius: var(--radius-sm);
+  --md-stack-row-rule: var(--divider-width) solid var(--divider-color);
+  --md-stack-row-fill: transparent;
+  --md-stack-label-weight: 600;
+  --md-ul-marker: disc;
+  --md-ol-marker: decimal;
+  --md-list-marker-color: var(--faint);
+  /* ---- spinner (ui/spinner.tsx + spinner.css) ----
+   The markup is fixed: a ring (arc + track) and four generic parts `.fy-spinner__p1…p4` (a 2×2 of squares in the
+   16-unit box). A style shows the ring (`--spinner-ring: inline`) or hides it (`none`), shows the parts
+   (`--spinner-parts: inline`) and shapes/animates them in its own file; the parts turn on `--spinner-parts-speed` /
+   `--spinner-parts-timing` by default. Studio: ring only. */
+  --spinner-ring: inline;
+  --spinner-parts: none;
+  --spinner-parts-speed: 1s;
+  --spinner-parts-timing: steps(4, end);
+  /* The ring's hand (ui/spinner.css draws it from these): Studio's soft round arc. A style overrides what differs. */
+  --spinner-stroke: 2;
+  --spinner-cap: round;
+  --spinner-sweep: 32;
+  --spinner-speed: 0.9s;
+  --spinner-timing: cubic-bezier(0.45, 0.15, 0.55, 0.85);
+  --spinner-glow: none;
+  --spinner-track-dash: none;
+  /* ---- motion ---- */
+  --motion-pop: 160ms;
+  --ease-in: ease-in;
+  --ease-out: ease-out;
+  --ease-in-out: ease-in-out;
+  /* The loading system's own motion (ui/loading.css): the orb's ring, the bar's run, the label's shimmer. Durations and
+     curves only — when it appears (`--loading-delay`, `--loading-fade`) is set by ui/loading.tsx and is not a style's. */
+  --motion-loading-ring: 2.2s;
+  --motion-loading-run: 1.3s;
+  --motion-loading-shimmer: 2.4s;
+  --ease-loading-ring: cubic-bezier(0.2, 0.6, 0.35, 1);
+  --ease-loading-run: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-spring: var(--ease-emphasis);
+  /* ---- surfaces: the two slots that were missing ---- */
+  --focus-line: solid;
+  --panel-edge-line: solid;
+  /* How a panel's edge is drawn: line | shadow | offset | bevel | none. Studio's panels float on a shadow. */
+  --panel-edge: shadow;
+  /* ---- hypermedia (r11 T5; the renderer reads these from the page in r12 H5) ----
+     Defaults are Studio's SHAPED set: filled, rounded nodes, curved edges and a banded header. A style overrides the set
+     in its own file (Geist: flat). */
+  --hm-shape: shaped;
+  --hm-radius: var(--radius-md);
+  --hm-stroke: 1px;
+  --hm-font: var(--font-body);
+  --hm-node-fill-alpha: 0.85;
+  --hm-edge: curve;
+  --hm-header: band;
+}
+
+:root[data-mode='dark'],
+[data-swatch][data-mode='dark'] {
+  --menu-bg: var(--surface-2);
+}
+
+@media (max-width: 640px) {
+  :root[data-style] {
+    --text-2xs: 12.5px;
+    --text-xs: 13.5px;
+    --text-sm: 14.5px;
+    --text-base: 15.5px;
+    --text-md: 16.5px;
+    --text-lg: 18.5px;
+    --text-display: 1.4rem;
+    --label-size: 12.5px;
+  }
+}

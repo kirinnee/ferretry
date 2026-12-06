@@ -1,0 +1,251 @@
+import { ALLOW, type StateFileDef } from '@ferretry/kernel/contract';
+import { implementDaemon, type ToolHandler } from '@ferretry/kernel/manifest';
+import { milliseconds, type Result } from '@ferretry/std';
+import type { ConfigFileDef } from '@ferretry/kernel/contract';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
+import {
+  type BoardApi,
+  type BoardRefusal,
+  CardAskRefSchema,
+  type Task,
+  type TaskActionRequest,
+  BoardProjectIdSchema,
+  CardMoved,
+  CardMoving,
+  CardProgressToolInputSchema,
+  TaskProgressToolInputSchema,
+  type TaskView,
+} from '../contract/index.ts';
+import type { BoardConfig } from '../contract/index.ts';
+import manifest from '../manifest.ts';
+import { boardArchiveKeeps } from './adapters/archive-keeps.ts';
+import { boardCompactionParts } from './lib/compaction.ts';
+import { TASK_SOURCE } from './adapters/asks.ts';
+import { BoardReferenceCatalog } from './adapters/reference-catalog.ts';
+import { boardAgendaContext } from './adapters/agenda-context.ts';
+import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
+import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS } from './lib/board/index.ts';
+import { boardRoutes } from './routes/board.ts';
+import { boardProjectRoutes } from './routes/lanes.ts';
+import { reraiseBoardError } from './routes/http.ts';
+
+const stateOf = (name: string): StateFileDef =>
+  manifest.data.state.find(file => file.name === name) as unknown as StateFileDef;
+
+const refusalOf = (error: unknown): BoardRefusal => {
+  if (error instanceof BoardError) {
+    const code: BoardRefusal['code'] =
+      error.code === 'not-found'
+        ? 'not-found'
+        : error.code === 'forbidden' || error.code === 'owner-gate'
+          ? 'forbidden'
+          : error.code === 'invalid'
+            ? 'invalid'
+            : 'refused';
+    return { code, message: error.message };
+  }
+  throw error;
+};
+
+/** The parts of a progress write, without the id it names (`task` or, from an old instruction, `task`). */
+const progressParts = ({ now, doneSoFar, next }: { now?: string; doneSoFar?: string; next?: string }) => ({
+  ...(now === undefined ? {} : { now }),
+  ...(doneSoFar === undefined ? {} : { doneSoFar }),
+  ...(next === undefined ? {} : { next }),
+});
+
+/**
+ * Board's daemon half (§2.3): tasks and lanes for the work you ask for, with each task's progress and its PRs.
+ *
+ * #1552: a task is read-only status. It never asks; its gate entry is an obligation Asks shows (`ask.sources:card`),
+ * and an answer to it moves the task first, as the owner, before the ask is closed.
+ */
+export default implementDaemon(manifest, {
+  build: ctx => {
+    const { kernel } = ctx;
+    const defs: BoardDefs = {
+      cards: stateOf('cards') as BoardDefs['cards'],
+      counters: stateOf('counters') as BoardDefs['counters'],
+      boards: stateOf('boards') as BoardDefs['boards'],
+      sweep: stateOf('sweep') as BoardDefs['sweep'],
+      focus: stateOf('focus') as BoardDefs['focus'],
+      config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
+    };
+    const world = assemble({
+      kernel,
+      asks: ctx.needs.asks,
+      ferrets: ctx.needs.ferrets,
+      projects: () => ctx.uses.projects.current(),
+      conversation: () => ctx.uses.conversation.current(),
+      // `card.moving`: takers say yes or no to a task changing lanes, asked by the service at its one write, whatever
+      // moved the task; the first no wins, with its reason.
+      moving: async ({ card: task, ...rest }) => await ctx.hooks.decide(CardMoving, { task: task, ...rest }),
+      moved: ({ card: task, ...rest }) => kernel.events.publish(CardMoved, { task: task, ...rest }),
+      product: 'ferretry',
+      version: manifest.version,
+      defs,
+    });
+    const { service } = world;
+
+    const acting = {
+      board: (query: Parameters<typeof service.board>[0]) => service.board(query),
+      ids: () => service.ids(),
+      mergeGate: (pr: string) => service.mergeGate(pr),
+      card: (id: Task['id']) => service.card(id),
+      create: (request: Parameters<typeof service.create>[0], caller: BoardCaller) => service.create(request, caller),
+      act: async (id: Task['id'], request: TaskActionRequest, caller: BoardCaller) =>
+        await service.act(id, request, caller),
+      skip: (request: Parameters<typeof service.skip>[0], caller: BoardCaller) => service.skip(request, caller),
+      start: world.start,
+    };
+
+    const api: BoardApi = {
+      card: async id => {
+        try {
+          return (await service.card(id)).card;
+        } catch (error) {
+          if (error instanceof BoardError && error.code === 'not-found') return undefined;
+          throw error;
+        }
+      },
+      cards: async query => (await service.board(query)).cards,
+      cardsPage: async query => {
+        const page = await service.board(query);
+        return { cards: page.cards, nextCursor: page.nextCursor };
+      },
+      laneSets: world.laneSets,
+      orphanedCards: world.orphanedCards,
+      focusOf: world.focusCard,
+      create: async (by, request) => await settle(async () => (await service.create(request, callerOf(by))).card),
+      act: async (by, id, request) => await settle(async () => (await acting.act(id, request, callerOf(by))).card),
+      progress: async (by, id, parts) =>
+        await settle(async () => (await acting.act(id, { action: 'edit', progress: parts }, callerOf(by))).card),
+      heldBy: world.heldBy,
+      switchOf: async project => await world.switches.read(BoardProjectIdSchema.parse(project)),
+      projectOf: async ferret => await world.lanes.projectOf(ferret),
+    };
+
+    // ── jobs: the sweep, the gates' reconcile, the GitHub watch ─────────────────────────────────────────────────
+    kernel.jobs.add({
+      id: 'board-sweep',
+      schedule: { every: milliseconds(BOARD_SWEEP_INTERVAL_MS) },
+      run: async signal => {
+        await world.sweepTick(signal);
+      },
+    });
+    kernel.jobs.add({
+      id: 'board-gates',
+      schedule: { onceAfterStart: true },
+      run: async signal => {
+        await world.gateReconcile(signal);
+      },
+    });
+    // The GitHub watch: a first tick 20 s after start, then one 30 s (±10%) after each tick finishes. The Unfiled
+    // refile also runs once a second after start, whether or not the watch is on.
+    const github = world.watch.jobs(async (ms, signal) => {
+      await kernel.clock.sleep(milliseconds(ms), signal);
+    });
+    if (world.watchEnabled()) kernel.jobs.add(github.watch);
+    kernel.jobs.add(github.refile);
+
+    const lanes = boardProjectRoutes(world.lanes, world.switches, {
+      nameOf: async ferret => (await ctx.needs.ferrets.get(ferret as FerretId))?.name ?? ferret,
+      helperRefusal: async ferret => {
+        const lead = await world.helpers.leadOf(ferret);
+        return lead === undefined ? null : "You are a helper, so you can't edit the board lanes. Ask your lead.";
+      },
+    });
+
+    const writeProgress: ToolHandler = async (call, input) => {
+      const asked = TaskProgressToolInputSchema.safeParse(input);
+      const asOld = asked.success ? undefined : CardProgressToolInputSchema.safeParse(input);
+      const wanted = asked.success
+        ? { id: asked.data.task, ...progressParts(asked.data) }
+        : asOld?.success === true
+          ? { id: asOld.data.card, ...progressParts(asOld.data) }
+          : undefined;
+      if (wanted === undefined)
+        return { text: 'task_progress takes a task and any of now, doneSoFar, next', isError: true };
+      if (call.credential?.tokenClass !== 'ferret')
+        return { text: 'only a ferret writes a task’s progress', isError: true };
+      const { id, ...parts } = wanted;
+      const result = await api.progress(call.credential.ferret, id, parts);
+      return result.ok ? { text: `${id} progress written` } : { text: result.error.message, isError: true };
+    };
+
+    return {
+      routes: { ...boardRoutes(acting), ...lanes },
+      tools: {
+        task_progress: writeProgress,
+        // The old name of `task_progress`, on the same handler: it takes the input an old instruction hands it.
+        card_progress: writeProgress,
+      },
+      provides: { board: api },
+      hooks: {
+        'ask.sources:card': { schema: CardAskRefSchema, title: '{card}', form: false, apply: world.applyAnswer },
+        'start.decide': () => ALLOW,
+        'agenda.context:board': boardAgendaContext({
+          focusOf: async ferret => await world.focus.focusOf(ferret),
+          card: async id => await service.card(id).catch(() => undefined),
+          asking: async id => await world.gates.asking(id),
+          machineId: () => machineIdOf(kernel),
+        }),
+        'sitrep.lines': () => [{ id: 'board', order: 50, item: { lines: async ferret => await world.lines(ferret) } }],
+        // Board's tasks are work Conversation's search finds (`fy search`, `search_work`).
+        // read-scoped: none — Board hands over its tasks raw; Conversation scrubs every text through the read-scoped redaction before it indexes or shows it
+        'search.sources': () => [{ id: 'board', item: world.workSource }],
+        // The `&` menu of a ferret's composer (reference.catalog): the ferret's tasks. Read-scoped: none — Conversation masks the answer.
+        'reference.catalog:&': new BoardReferenceCatalog(service),
+        // The session archive (Ferrets): every task's owner, assignee, drop and lane category, read afresh each pass.
+        // Off until the owner names an age; a read that fails keeps every ferret live.
+        'session.archive-keeps': () => [{ id: 'board', item: boardArchiveKeeps(service) }],
+        // What a launch's compaction texts say of the ferret's task (core's frame, Board's words), only while Board is on.
+        'launch.parts': () => [{ id: 'board-compaction', item: boardCompactionParts() }],
+        // A turn ended (Conversation): the turn-end and gate checks of today (fyd.ts:10727-10783).
+        'turn.ended': async payload => {
+          await world.turnEnded(payload.ferret);
+        },
+        // A ferret started (Ferrets): its task, as today's SessionCards made it.
+        'ferret.started': async payload => {
+          await world.ferretStarted(payload);
+        },
+      },
+      subscribers: {
+        // Any ask raised, closed or changed: the tasks' asks are read once more, then kept until the next one.
+        'asks.changed': payload => world.asksChanged(payload.ferret),
+        'asks.answered': async wake => {
+          // A task answer was applied by the source's own `apply` before Asks recorded it; now that it is recorded (and
+          // Asks' turn is over), the task's asks follow the task.
+          if (wake.source === TASK_SOURCE) {
+            // Asks says `asks.answered` before `asks.changed`: the answered ledger is read again before the task follows it.
+            world.asksChanged(wake.ferret);
+            return await world.gates.recorded(wake.entry);
+          }
+          const answers = await ctx.needs.asks.answers({ source: wake.source, entry: wake.entry });
+          const answer = answers.find(each => each.id === wake.answerId);
+          if (answer === undefined) return;
+          // A lane proposal's Accept (a daemon ask whose entry names the project and version).
+          await world.proposalAcceptance.answered({
+            source: answer.source,
+            entry: answer.entry,
+            effect: answer.effect,
+            choice: answer.choice,
+          });
+        },
+      },
+    };
+  },
+});
+
+const callerOf = (by: string): BoardCaller => (by === 'owner' ? { kind: 'owner' } : { kind: 'ferret', ferret: by });
+
+const settle = async <T>(work: () => Promise<T>): Promise<Result<T, BoardRefusal>> => {
+  try {
+    return { ok: true, value: await work() };
+  } catch (error) {
+    return { ok: false, error: refusalOf(error) };
+  }
+};
+
+void reraiseBoardError;
+export type { TaskView };

@@ -1,0 +1,55 @@
+/** Shared app test harnesses, copied from today's PWA. */
+export {
+  fakeCarrier,
+  fakeDeviceClaims,
+  type FakeCarrier,
+  type FakeDeviceClaims,
+  type FakeDeviceClaimsOptions,
+  connector,
+  pairOnLeg,
+  pairOverCarriers,
+  WebCryptoRelayCrypto,
+} from '../connect/testing.ts';
+export { noteClientDaemon } from '../connect/daemon-of.ts';
+export { DaemonClient } from '../client/daemon-client.ts';
+export { ensureDom, interact, type Mounted, mount, must, pressKey } from './dom.ts';
+export { render, run, runAsync, runUntil } from './react.ts';
+export { settleUntil } from './settle.ts';
+export { readCssWithImports, readStyleFile, readThemeCss, themeStylesDir } from './theme-css.ts';
+export { RouterProvider } from './router.tsx';
+export { WithAppHooks } from './app-hooks.tsx';
+export { type PlacedPanel, WithSlotPanels } from './slot-panels.tsx';
+/** A per-daemon view's place (shell contract S1) set by hand, for a plugin suite that draws a view outside the shell. */
+export { WithViewPlace } from '../shell/view-place.tsx';
+/** A plugin's device view drawn as the shell draws it, over the real fragment taker (shell contract S3). */
+export { type DeviceViewHarness, deviceViewHarness, fakeReachRow } from './device-view.tsx';
+export { manualScheduler } from './live-scheduler.ts';
+/** The real compiled manifests' slot wiring and dependency graph, read-only, for a plugin's own slot suite. */
+export {
+  consumesOf,
+  contributedSlots,
+  dependenciesOf,
+  panelsInSlot,
+  pluginIds,
+  reachFrom,
+  slotsPlacedBy,
+} from './slot-wiring.ts';
+/** The pill the shell draws on a nav entry over a plugin's `navBadges`, and the context it reads the runtime from: a plugin suite reads the real count. */
+export { ShellContext } from '../shell/context.tsx';
+export { NavCount } from '../shell/device-panels.tsx';
+export {
+  LEASE_ENDS,
+  newDaemonIdentity,
+  readyFrame,
+  relayCrypto,
+  ScriptedDaemon,
+  settle as settleRelay,
+  testDevice,
+  testSessionId,
+} from './relay.ts';
+export {
+  type RotatingDaemonOptions,
+  type RotatingDial,
+  type RotatingRequest,
+  rotatingDial,
+} from './rotating-daemon.ts';

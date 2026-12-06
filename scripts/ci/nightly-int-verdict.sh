@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# The two decisions of int-after.yaml (the full integration set on `rebuild/5.0-after`), kept out of the workflow
+# (docs/standards/ci-cd: a workflow step is a one-liner, the logic is a script). Plain bash, jq and gh: both jobs run on
+# a stock GitHub runner with no Nix.
+#
+#   nightly-int-verdict.sh gate
+#       Decide whether the full set runs. A PUSH (and a dispatch that asks for it with `gate: true`) runs it only when
+#       no run of this workflow on this branch STARTED its integration job in the last FY_NIGHTLY_GATE_HOURS (22) hours.
+#       Every other event (schedule, plain dispatch) always runs. Writes `run=true|false` to $GITHUB_OUTPUT.
+#       A gate that cannot ask GitHub says so and RUNS: a broken gate must never skip a night.
+#
+#   nightly-int-verdict.sh verdict <parts-dir> <int-job-result>
+#       Judge the night from the logs of the `integration-parts` artifact. RED when the job did not succeed, a shard
+#       exited non-zero or left no exit file, a test file failed, or any file never started or never finished: a
+#       timeout or a cancel is red, never "cancelled", and it says "files never started: N" per shard.
+#       Writes <parts-dir>/<shard>.files.tsv (file, state) and <parts-dir>/report.md, then opens or comments on
+#       ONE issue titled "Nightly full CI red" (label nightly-red) on red, and closes it on green.
+#
+# How a file is found in a log: bun (under GITHUB_ACTIONS) opens every test file with a `::group::<path>:` line and
+# closes it with `::endgroup::`; a `(fail)` line between them is that file's. The summary bun prints at the very end
+# repeats every `(fail)` AFTER the last endgroup, so it is never counted twice.
+
+root_dir="$(git rev-parse --show-toplevel)"
+cd "${root_dir}"
+
+issue_title="Nightly full CI red"
+issue_label="nightly-red"
+workflow="${FY_NIGHTLY_WORKFLOW:-int-after.yaml}"
+job_name="${FY_NIGHTLY_INT_JOB:-Integration Tests}"
+summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
+run_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-unknown}/actions/runs/${GITHUB_RUN_ID:-0}"
+
+emit_output() {
+  [[ -n ${GITHUB_OUTPUT:-} ]] && printf '%s\n' "$1" >>"${GITHUB_OUTPUT}"
+  return 0
+}
+
+gate() {
+  local event="${GITHUB_EVENT_NAME:-}" hours="${FY_NIGHTLY_GATE_HOURS:-22}" branch="${GITHUB_REF_NAME:-}"
+  local repo="${GITHUB_REPOSITORY:-}" current="${GITHUB_RUN_ID:-0}"
+  if [[ ${event} != "push" && ! (${event} == "workflow_dispatch" && ${FY_NIGHTLY_GATE_INPUT:-false} == "true") ]]; then
+    echo "📝 gate: ${event} always runs the full set" | tee -a "${summary}"
+    emit_output "run=true"
+    return 0
+  fi
+  local cutoff runs
+  cutoff="$(date -u -d "${hours} hours ago" +%Y-%m-%dT%H:%M:%SZ)"
+  if ! runs="$(gh api "repos/${repo}/actions/workflows/${workflow}/runs?branch=${branch}&per_page=50" \
+    --jq "[.workflow_runs[] | select(.id != ${current}) | select(.run_started_at >= \"${cutoff}\") | .id] | .[]")"; then
+    echo "⚠️ gate: could not list the runs of ${workflow}; running the full set rather than skipping a night" | tee -a "${summary}"
+    emit_output "run=true"
+    return 0
+  fi
+  local id state
+  for id in ${runs}; do
+    if ! state="$(gh api "repos/${repo}/actions/runs/${id}/jobs" \
+      --jq "[.jobs[] | select(.name == \"${job_name}\") | (.conclusion // \"active\")] | first // \"none\"")"; then
+      echo "⚠️ gate: could not read the jobs of run ${id}; running the full set" | tee -a "${summary}"
+      emit_output "run=true"
+      return 0
+    fi
+    # `skipped` (a gated run) and `none` (a run that never reached the job) do not count: only a run whose integration
+    # job started, finished or is still going has "taken the day".
+    if [[ ${state} != "skipped" && ${state} != "none" ]]; then
+      echo "📝 gate: run ${id} on ${branch} started the full set in the last ${hours} h (${state}); this run is skipped" | tee -a "${summary}"
+      emit_output "run=false"
+      return 0
+    fi
+  done
+  echo "📝 gate: no run of ${workflow} on ${branch} started the full set in the last ${hours} h; running it" | tee -a "${summary}"
+  emit_output "run=true"
+}
+
+# Files named by a log: STARTED, FINISHED and FAILING, one path per line each, in the order bun printed them.
+log_files() {
+  local log=$1 out=$2
+  : >"${out}.started" && : >"${out}.finished" && : >"${out}.failing"
+  [[ -f ${log} ]] || return 0
+  awk -v out="${out}" '
+    /^::group::.*\.test\.tsx?:$/ { f = $0; sub(/^::group::/, "", f); sub(/:$/, "", f); sub(/^\.\//, "", f); cur = f; print f >> (out ".started"); next }
+    /^::endgroup::/ { if (cur != "") print cur >> (out ".finished"); cur = ""; next }
+    /^\(fail\) / { if (cur != "") print cur >> (out ".failing") }
+  ' "${log}"
+}
+
+# One markdown bullet per line of a file, the path in code ticks.
+bullets() {
+  awk '{ print "- `" $0 "`" }' "$1"
+}
+
+verdict() {
+  local dir=${1:?usage: $0 verdict <parts-dir> <int-job-result>} int_result=${2:?usage: $0 verdict <parts-dir> <int-job-result>}
+  local groups="config/test-groups.json" red=0 report="${dir}/report.md"
+  # A skipped integration job is not a night: nothing ran, so there is nothing to judge, no issue to open or close.
+  if [[ ${int_result} == "skipped" ]]; then
+    echo "📝 the integration job was skipped (the once-a-day gate); nothing to judge, no issue opened or closed" | tee -a "${summary}"
+    return 0
+  fi
+  # Global on purpose: the EXIT trap runs after this function's locals are gone.
+  work="$(mktemp -d)"
+  trap 'rm -rf "${work}"' EXIT
+  mkdir -p "${dir}"
+  {
+    echo "# Full integration set: ${run_url}"
+    echo
+    echo "Integration job: **${int_result}**. Commit \`${GITHUB_SHA:-unknown}\`, event \`${GITHUB_EVENT_NAME:-unknown}\`."
+    echo
+    echo "| Shard | Exit | Files | Started | Finished | Failing | Never started |"
+    echo "| --- | --- | --- | --- | --- | --- | --- |"
+  } >"${report}"
+  [[ ${int_result} == "success" ]] || red=1
+  local detail="${work}/detail.md"
+  : >"${detail}"
+  local shard
+  while IFS= read -r shard; do
+    local files="${work}/${shard}" exit_code
+    if ! ./scripts/ci/group-files.sh int "${shard}" 2>/dev/null | sed 's|^\./||' >"${files}.expected" || [[ ! -s ${files}.expected ]]; then
+      echo "❌ ${shard}: group-files.sh could not list the files of the group" >&2
+      : >"${files}.expected"
+      red=1
+    fi
+    log_files "${dir}/${shard}.log" "${files}"
+    sort -u "${files}.expected" >"${files}.e"
+    sort -u "${files}.started" >"${files}.s"
+    sort -u "${files}.finished" >"${files}.f"
+    sort -u "${files}.failing" >"${files}.x"
+    comm -23 "${files}.e" "${files}.s" >"${files}.never"
+    comm -23 "${files}.s" "${files}.f" >"${files}.open"
+    exit_code="missing"
+    if [[ -f ${dir}/${shard}.tsv ]]; then
+      exit_code="$(awk -F'\t' 'NR == 1 { print $2 }' "${dir}/${shard}.tsv")"
+    fi
+    {
+      awk '{ print $0 "\tfailed" }' "${files}.x"
+      comm -23 <(comm -12 "${files}.s" "${files}.f") "${files}.x" | awk '{ print $0 "\tfinished" }'
+      awk '{ print $0 "\tinterrupted" }' "${files}.open"
+      awk '{ print $0 "\tnever-started" }' "${files}.never"
+    } >"${dir}/${shard}.files.tsv"
+    local n_expected n_started n_finished n_failing n_never n_open
+    n_expected="$(wc -l <"${files}.e" | tr -d ' ')"
+    n_started="$(wc -l <"${files}.s" | tr -d ' ')"
+    n_finished="$(wc -l <"${files}.f" | tr -d ' ')"
+    n_failing="$(wc -l <"${files}.x" | tr -d ' ')"
+    n_never="$(wc -l <"${files}.never" | tr -d ' ')"
+    n_open="$(wc -l <"${files}.open" | tr -d ' ')"
+    echo "| ${shard} | ${exit_code} | ${n_expected} | ${n_started} | ${n_finished} | ${n_failing} | ${n_never} |" >>"${report}"
+    if [[ ${exit_code} != "0" || ${n_failing} -gt 0 || ${n_never} -gt 0 || ${n_open} -gt 0 ]]; then
+      red=1
+      {
+        echo "## ${shard}: exit ${exit_code}, files never started: ${n_never}"
+        echo
+        if [[ ${n_open} -gt 0 ]]; then
+          echo "Started and never finished (${n_open}):"
+          bullets "${files}.open"
+          echo
+        fi
+        if [[ ${n_failing} -gt 0 ]]; then
+          echo "Files with a failing test (${n_failing}):"
+          bullets "${files}.x"
+          echo
+        fi
+        if [[ ${n_never} -gt 0 ]]; then
+          echo "Files never started (${n_never}):"
+          bullets "${files}.never"
+          echo
+        fi
+      } >>"${detail}"
+      echo "❌ ${shard}: exit ${exit_code}, files never started: ${n_never}, started but not finished: ${n_open}, files with a failing test: ${n_failing}" >&2
+    else
+      echo "✅ ${shard}: exit 0, all ${n_expected} files started and finished" >&2
+    fi
+  done < <(jq -r '.int[].name' "${groups}")
+  {
+    echo
+    cat "${detail}"
+    # integration.sh's memory log (a sample every 15 s): its low point and its last sample, so a job the kernel killed for
+    # memory reads as that, not as six shards that "never finished" a file.
+    if [[ -s ${dir}/memory.log ]]; then
+      echo "## Memory (integration.sh samples every 15 s: memory.log in the integration-parts artifact)"
+      echo
+      echo "- lowest available: \`$(sort -t$'\t' -k2.10n "${dir}/memory.log" | head -1)\`"
+      echo "- last sample: \`$(tail -1 "${dir}/memory.log")\`"
+      echo
+    fi
+  } >>"${report}"
+  cat "${report}" >>"${summary}"
+
+  if [[ ${red} -eq 0 ]]; then
+    echo "✅ the full integration set is green: ${run_url}"
+    settle_issue green "${report}"
+    return 0
+  fi
+  echo "❌ the full integration set is RED (a timeout or cancel counts): ${run_url}" >&2
+  settle_issue red "${report}"
+  return 1
+}
+
+# One open issue carries the red nights. Red: comment on it, or open it. Green: close it. Every `gh` here uses the
+# job's GITHUB_TOKEN (GH_TOKEN) and `issues: write` on the verdict job only.
+settle_issue() {
+  local state=$1 report=$2
+  local number body="${report}.issue"
+  number="$(gh issue list --state open --label "${issue_label}" --limit 100 --json number,title \
+    --jq "[.[] | select(.title == \"${issue_title}\") | .number] | first // empty")"
+  if [[ ${state} == "green" ]]; then
+    [[ -z ${number} ]] && return 0
+    gh issue close "${number}" --comment "Green again: ${run_url}"
+    echo "📝 closed issue #${number}"
+    return 0
+  fi
+  # GitHub caps an issue body at 65,536 characters; the whole report stays in the run summary and the artifact.
+  {
+    head -c 60000 "${report}"
+    echo
+    echo "(full lists: the run summary and the \`integration-files\` artifact of ${run_url})"
+  } >"${body}"
+  if [[ -n ${number} ]]; then
+    gh issue comment "${number}" --body-file "${body}"
+    echo "📝 commented on issue #${number}"
+    return 0
+  fi
+  gh label create "${issue_label}" --color B60205 --description "The nightly full integration set is red" 2>/dev/null || true
+  gh issue create --title "${issue_title}" --label "${issue_label}" --body-file "${body}"
+}
+
+case "${1:-}" in
+gate) gate ;;
+verdict) shift && verdict "$@" ;;
+*) echo "usage: $0 gate | verdict <parts-dir> <int-job-result>" >&2 && exit 2 ;;
+esac

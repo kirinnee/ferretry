@@ -1,0 +1,428 @@
+# When a setting reaches a running ferret
+
+A ferret is a CLI process — Claude Code or Codex — and a process keeps what it read when it started. So
+every setting reaches a ferret at one of three moments: **live** (the next thing the ferret does already
+uses it), **on restart** (its CLI has to be relaunched), or **only for new ferrets** (it is decided once,
+when a ferret is created).
+
+## Live
+
+| Setting                                                           | Why it is live                                                                           |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Model and effort switched from Info › Change, `/model`, `/effort` | sent to the running CLI; the daemon records what the CLI then reports                    |
+| Fast mode, from the ⚡ switch or `/fast`                          | sent to the running CLI and confirmed by what it reports ([fast-mode.md](fast-mode.md))  |
+| What other devices may do (grants, operator password)             | the daemon decides every request with the document as it is now ([grants.md](grants.md)) |
+| What agents may control (terminals, browsers, files, …)           | the daemon asks the policy on every agent call ([agent-tools.md](agent-tools.md))        |
+| Passive learning, per ferret (Actions)                            | re-instructs the running ferret with a queued message ([lessons.md](lessons.md))         |
+| Warden, speed-up keys, secrets in the secret store                | the daemon reads them when it uses them, never the CLI                                   |
+
+The model, effort and fast switches go through `POST /v1/ferrets/:id/runtime` (Runtimes mounts it, Ferrets serves it over the
+ferret's own harness). **A person may switch any ferret; a ferret may switch only itself and its helpers (its descendants), never its lead** — anyone else
+is refused `403 forbidden`. A harness that cannot be switched while it runs answers `422 runtime_control_unsupported`.
+
+Which models a ferret may be switched to is what **the runtime it was started on** serves, read from the ferret's own record
+(never from the request). Claude Code switches by typed command, so a request names a model **or** an effort **or** fast mode,
+not two of them; a model the runtime does not serve is refused unless its catalog takes custom ids. A ferret with no recorded
+runtime, or whose runtime serves no model, answers `503 runtime_catalog_unavailable` rather than guessing.
+
+## On restart
+
+Everything the CLI itself reads at launch. **Restart CLI** (Actions, or Info › Runtime's Settings row), a
+revive of a stopped ferret, the relaunch of a pane that died with `fy daemon restart`, and a migration onto
+another login all apply them, because all four build the launch the same way:
+
+| Setting                                                           | Where it lives                                                                                                       |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| The login's agent permission mode                                 | the generated wrapper (`--permission-mode`)                                                                          |
+| The login's profile: its environment and credential               | the generated wrapper, and the credential resolved again at launch                                                   |
+| The fixed layer: Ferretry tools, its instructions, fixed settings | the generated wrapper and `<harness home>/.fy/fixed.json`                                                            |
+| MCP servers, skills and instruction files the CLI loads           | the harness home and the project, read by the CLI when it starts                                                     |
+| The arguments Ferretry launches with                              | built by the daemon at every launch (below)                                                                          |
+| Ferret limits (`limits.yaml`)                                     | the file in effect, read at launch; a ferret keeps the limits it started with ([ferret-limits.md](ferret-limits.md)) |
+| Compact memory at, per ferret or per runtime                      | the launch's `--settings` (Claude) or `-c` (Codex) ([compact-at.md](compact-at.md))                                  |
+
+A restart **keeps the conversation, the model, the effort and fast mode** the ferret is on — including a model the
+owner switched to with `/model` — unless the person restarting it picks another.
+
+### The conversation
+
+Restart CLI, and a move onto another login of the **same harness**, relaunch the CLI into the conversation the
+ferret is bound to — as if only the process had restarted:
+
+- Claude relaunches with `--resume <the same id>`; Codex with `resume <the same thread>`.
+- Moving to another login copies the transcript into that login's harness home first, at the path its CLI
+  resumes from (`projects/<folder>/<id>.jsonl` for Claude, the same `sessions/…` path for Codex). It is a copy,
+  never a link, so the login left behind keeps only what it had.
+- When the conversation **cannot** go with it — nothing records one, Codex has not yet proved which rollout
+  is this ferret's, or the target login declares no harness home — the daemon refuses with
+  `409 conversation_unresumable` and changes nothing. It never quietly starts a new conversation.
+  **Start fresh** (`conversation: "fresh"`, `fy migrate … --conversation fresh`) is the person's explicit way
+  past.
+- A relaunch on the **same login** (resume, Restart CLI, a queued restart) whose conversation the harness
+  **proves is not in the ferret's home** (`Harness.hasConversation` answers `false`: Claude finds `<id>.jsonl` in NO
+  `projects/*` folder of the home, after listing them all, because its own folder spelling can differ from Ferretry's
+  for a folder reached through a link or one spelled over 200 characters; Codex walks every rollout under `sessions/`
+  and none names it) starts a NEW
+  conversation instead of a `--resume` the CLI would fail ("No conversation found…"), and says so out loud: the
+  ferret's history gets `session.conversation_not_found` naming the old id, and an autonomous ferret's revive turn
+  is typed after a fixed sentence telling it so and pointing at its assigned task (`turn-001.md`). The old id and
+  transcript pointer are dropped from the record. Any doubt (a link, an unreadable file, a capped walk) resumes as
+  asked. The case this exists for is a ferret converted from Ferretry 4, whose chats were left behind.
+- **A Codex conversation is recorded once it is proved.** Codex names its conversation after launch, so a start
+  records none. When the ferret stops, and again before a plain resume or Restart (never a move, which names its own),
+  Ferrets asks the harness for the conversation its last launch PROVABLY wrote (`Harness.provedConversation`: the one
+  new rollout carrying the correlation marker only that launch typed, or the native id it resumed; any doubt answers
+  nothing) and writes it to the record as `harnessConversation` and a `correlated` transcript, journalled once as
+  `session.conversation_recorded`. The relaunch then runs `codex resume <id>`. Claude Code names its conversation on
+  the launch argv and is never asked. A record that names one is never re-proved.
+- A relaunch with **no conversation to resume at all** (nothing was ever proved: a Codex ferret stopped before its
+  first turn wrote a rollout, or a v4 ferret whose rollout v4 never found) starts a NEW one and says so the same way:
+  history `session.conversation_not_found` with `{ unknown: true }`, and a fixed sentence before an autonomous
+  ferret's revive turn, so it never forgets everything in silence.
+- **Go back to the earlier conversation** (Actions, or `--conversation previous`) is **not built yet (GAP)**. The
+  harness's finder lists the owner's own history, never the ferret's home, so answering it would unbind the ferret's
+  real conversation for one of the person's. A Restart that asks for it is refused `unavailable` (503 `agent_unavailable`: "going back to an
+  earlier conversation is not built yet") before anything is written or killed, as `convert` does; it waits for a
+  reader the harness scopes to the ferret's own home.
+
+Moving between harnesses is not a restart: a plain move stays refused (`harness_mismatch`). It is done by
+**converting** the conversation (Move to Codex…/Move to Claude…, `--convert`) — see
+[migration-cross-harness.md](migration-cross-harness.md).
+
+**Info › Runtime › Settings** says whether a restart would change anything: "Running with older settings —
+Restart to apply", with the reason, and a one-tap Restart. It reads
+`GET /v1/ferrets/:ferretId/relaunch-settings`, which answers `{ current, reasons }`:
+
+- **settings** — the ferret's own harness says what it launched the process under differs from what it would
+  launch it under now. Ferrets never reads a harness's files: Claude Code and Codex each keep, per ferret, one
+  fingerprint per section of their OWN launch settings (`state/<harness>/launch-settings/<ferret>.json`, written
+  at every start and resume) and compare it with their configuration on each read (`Harness.launchSettings`).
+  The sections are the permission mode and the fixed layer, and for Claude Code also its settings and hooks
+  items. Only hashes are kept, never a value, a path or an environment value, and the answer names a kind of
+  drift and nothing else. The hashes are plain SHA-256 with no salt, so a low-entropy input (the permission
+  mode, or a short secret in a settings item) could be confirmed by guessing it: accepted, because the record is
+  0600 in the daemon's own state and no route serves it. A harness reads the configuration once per launch and
+  records exactly the settings it launched with.
+- **arguments** — today's second reason (the launch arguments a relaunch would build differ from the recorded
+  ones) is not answered yet in 5.0: each harness builds the argv from the launch at each launch, and nothing
+  records one to compare (declared gap below).
+
+A ferret may read only its own and its helpers' answer, as for every move route. A harness that is not loaded,
+offers no comparison, has no record for the ferret (launched before this, or its record could not be written),
+or cannot read it answers `{ current: true, reasons: [] }`: nothing to say, so no Restart is offered on it.
+
+**Info › Runtime › Instructions** says what the running process was told: which Ferretry sections of its
+appended system prompt it carries (the tools, the settings rules, the Notify rule, the Board rules, and each of Hypermedia, Pack mode, Agenda mode and
+Learning whose switch was on) with each one's size, its mode, and whether it may ask the owner a question.
+It reads `state.launchInstructions` (`SessionLaunchInstructionsSchema`), which the daemon records from the
+environment each pane is launched with — at every start, restart and revive — so a switch flipped since
+shows in its own row and here only after the next launch. It holds section names and sizes, never the
+prompt text. A ferret last launched before the field existed has none, and the row says "Recorded from the
+next launch".
+
+### Where a plugin's instruction words come from
+
+A plugin declares an instruction in its manifest (`instructions: [{ id, text: 'instructions/<file>.md', when }]`). The kernel
+snapshot reads the words through `instructionText`, and `fyd` answers it from `packages/core/kernel/src/generated/instructions.ts`:
+`scripts/gen/registries.ts` writes one text import per declared file, keyed `<plugin id>/<path>`, so the compiled `fyd` carries the
+words. A declaration without that map reaches no ferret, and a file the map cannot read is left out rather than guessed.
+`scripts/gen/tests/instruction-texts.test.ts` pins it over the real workspace.
+
+### Instructions that changed since the launch
+
+A harness reads its appended system prompt once, at launch, and neither Claude Code nor Codex can re-read
+it mid-conversation. So a rule Ferretry tightens would otherwise reach a long-running ferret only when it
+restarted. The four sections every agent gets (the tools, the settings rules, the Notify rule and the Board rules
+([board.md](board.md#the-board-rules)), `ALWAYS_ON_SECTIONS` in `@ferretry/fleet`) depend on nothing but the binary's name. Each launch now records
+a fingerprint of each one (`digest`, `instructionDigest`) beside its size.
+
+When the owner next writes to a ferret, the daemon compares those fingerprints with the words every agent
+is told now (`packages/daemon/src/lib/session/launch/instruction-refresh.ts`). For each section that
+changed, it queues the new words once as a replacement for the matching part of the system prompt. The note
+opens with a plain sentence ("Ferretry changed part of the instructions you were started with…"), never a
+bracketed tag: who sent it and what it is about are metadata. Once the note is durably queued, the launch record marks those sections as told,
+so the next message queues nothing. The Instructions row then shows the new sizes.
+
+- **The owner's message triggers it and goes out exactly as typed.** The note is its own message in the
+  ferret's durable queue, right behind the owner's, under the id `instructions-<digest>` (made from the
+  note's words, so the same note is never queued twice). Its `by` is `{ kind: 'ferretry', feature:
+'Instructions', sections: [...] }`: the app's sender chip, and the names of the sections it restates
+  (`Tools`, `Settings`, `Notify`, `Board`, `Sub-ferret`), so the app can draw it as one compact row. It is
+  queued as the person's (`human`), so an interactive session receives it too, where a daemon notice would
+  go to the board instead; the owner's send only makes it durable and never waits on it. With the queue
+  switched off it falls back to the agenda outbox, under the key `instructions~<digest>`
+  ([agenda.md](agenda.md#delivery)). Only an owner's message triggers it: a release must not start a turn for every ferret on the
+  machine, and a teammate's message never does. If the note cannot be queued it is not marked as told, so
+  the next owner message offers it again.
+- **A record with no fingerprint** (launched before they were kept) compares sizes. A session with no
+  record at all is told nothing, because nothing says what it has.
+- **The per-ferret sections** (Hypermedia, Pack mode, Agenda mode, Learning) still change only at a restart. They depend
+  on switches and on the routing prompt. The Settings row's "Running with older settings — Restart to apply"
+  still covers every change, because the wrapper that carries all the sections is part of its digest.
+
+## Restarting ferrets whose instructions are out of date
+
+The live note above reaches only the four always-on sections. Everything else a launch hands a ferret
+(Hypermedia, Pack mode, Agenda mode, Learning, and the wrapper around them) changes only at a restart. A
+ferret that has not had one is **outdated**: the instructions it would get if it were launched now differ
+from those it launched with, and the live note has not already delivered the difference.
+
+### What "outdated" means
+
+The daemon asks the very renderer a launch uses (`launchInstructions` in `@ferretry/fleet`) what a
+relaunch would hand this ferret now, with the environment a relaunch would build, and compares that with
+the ferret's launch record (`packages/daemon/src/lib/session/launch/outdated.ts`). A section differs when
+it is on in one and not the other, or its fingerprint changed. A section the live note already told is
+re-recorded, so it does not count. Every section carries a fingerprint, not only the always-on four; a
+record made before fingerprints compares sizes, and a ferret with no record is never outdated, because
+nothing says what it has.
+
+The result is `outdated: { sections: [ids] }` on the session view (`SessionOutdatedSchema`). It is absent on
+a current ferret, never an empty list. It is computed daemon-side and cached for a few seconds; the PWA only
+counts the marks, it never re-derives the comparison.
+
+### Restarting is never forced
+
+A restart here is the same-login migrate with the conversation resumed. It goes through the migrate's
+in-flight inventory and is **never forced past it**: a running test, a held process or an unanswered
+question all refuse it. A refusal is not an error; the ferret is **queued** and restarted at its next idle
+moment (its turn is the owner's, or it declared a wait), once the inventory agrees.
+
+| Outcome   | Meaning                                                                                                           |
+| --------- | ----------------------------------------------------------------------------------------------------------------- |
+| restarted | idle, and the inventory agreed: restarted now                                                                     |
+| queued    | `mid-turn`, `in-flight` (the inventory refused), `own-session` (see below), or `blocked` (below); restarted later |
+| skipped   | not found, or not running                                                                                         |
+| failed    | the restart itself failed; the others carry on                                                                    |
+
+- **A restart never stops a ferret it cannot start again.** It is ONE relaunch that replaces the live pane (as a
+  move is): the runtime and its login, the folder, the start gate and the harness are judged first, and only then is
+  the old harness stopped. When the runtime cannot start (a login that needs sign-in, a runtime switched off) the
+  ferret keeps running untouched and the restart is **queued `blocked`**; its history says why once
+  (`session.restart_blocked`, with the reason), not on every try, and the drain tries again on the backoff below, so it
+  restarts by itself once the owner signs the login in (`fy login signin <login>`). Any other refusal (a folder the
+  fence refuses never clears by itself) also leaves the ferret running, and gives up (`session.restart_gave_up`, with
+  the reason), as does a launch that fails after the stop.
+- **`when: "now"` is the owner's choice to interrupt.** The request's optional `when` is `idle` (the default, and
+  what an absent field means) or `now`: with `now` a ferret that is mid-turn is restarted at once instead of
+  queued `mid-turn`, its turn interrupted and its conversation resumed. Everything else above still holds (the
+  runtime is proved first, a `blocked` restart is queued, the caller's own session waits). The Add MCP form
+  offers the choice and asks before sending `now`.
+- **The caller's own session is always queued.** A ferret that runs `fy restart` never restarts itself
+  mid-turn: the CLI sends its own session id and the daemon waits until its turn has ended.
+- **The queue is durable** (`FileRestartQueue`, in the daemon state home), so a daemon restart does not
+  lose it. A timer drains it every ten seconds. An entry made by `--outdated` is dropped, not restarted, if
+  the ferret is current by the time it is idle.
+- **The drain is cheap.** The daemon holds the queue in memory after its first read, so an empty queue costs
+  nothing; a pass reads only the queued ferrets, never the fleet; and a ferret the inventory refused is
+  asked again after a backoff (10 s, doubling to at most 2 min) rather than on every tick — at once,
+  though, when its turn, wait, open tools or subprocess change. A queue that kept everything is not
+  rewritten.
+- **A repeat is harmless.** The request id is optional (a repeat restarts nothing that is already current),
+  and the same id answers the same result.
+
+### The surface
+
+`POST`, `GET` and `DELETE /v1/restarts` (operator scope, as the migrate it drives is).
+
+```text
+fy restart                       # show what is out of date and what is waiting
+fy restart --outdated            # restart every ferret whose instructions are out of date
+fy restart --all                 # restart every running ferret
+fy restart <id|callsign>...      # restart these
+fy restart --cancel              # clear the restarts that are waiting
+```
+
+Each prints what restarted now, then what is queued and why. `--json` prints the result as it is.
+
+### In the app
+
+An **Outdated** mark sits on the ferret list's row and in **Info › Overview**, beside Restart, of every outdated ferret (a reader who may not restart it still sees it), and a
+**Restart outdated (N)** row in the ferret list's **⋯** menu (the ⋯ wears the count as a badge while any ferret is outdated, so it is found without hunting) offers the restart. It sends the same request as `fy restart
+--outdated` and shows the same result, restarted now and queued, until it is dismissed. Nothing restarts
+automatically: a restart interrupts a ferret, so the owner presses it.
+
+The rows answer the press at once, before the list refreshes: a ferret that restarted now drops its mark, one
+that is queued reads **Queued** in a muted chip, and the count falls by both (the row and the badge disappear at 0,
+leaving the result line). **Dismiss** forgets the answer and the rows go back to what the daemon says. The
+daemon's `outdated` flag stays the source of truth: the page's memory of the press only bridges the gap.
+
+The action is in the sessions bar rather than the header or Settings because the owner scans that list to
+choose a ferret and sees the marks there, so the action is beside the thing it acts on and shows its own
+count. It covers the ferrets of the machine whose page it is, even in the all-machines view.
+
+## Only new ferrets
+
+| Setting                                                                                                                 | Decided                                |
+| ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| The default runtime for new agents                                                                                      | when a start names no runtime          |
+| The machine's passive-learning default                                                                                  | at start ([lessons.md](lessons.md))    |
+| What the start asked for: mode, board access, remote control, the owner's harness flags, name, parent, folder, timeouts | at start, then kept for every relaunch |
+
+## How a launch is built
+
+One builder (`buildLaunchArgv`, `packages/daemon/src/lib/session/launch/`) makes every launch argv, in this
+order: the login's wrapper; the remote-control arguments if the ferret has that surface; the arguments that
+name its conversation (Claude `--session-id`, turned into `--resume` once the CLI has written it; Codex
+`resume <thread>` once its rollout is known); the `Read(...)`
+rules for its hand-off folders; `--model` and the effort; the owner's harness flags last, so an explicit
+flag still wins.
+
+A start builds it from the request. A revive and a restart build it from the ferret's own documents and the
+fleet **as it is now** — never by replaying the argv the start recorded — and record what they built and
+the settings digest they launched under, which is what the Settings row compares against.
+
+Fast mode is built the same way, and only when it was ever decided: a ferret launched with `fast` (or switched
+since) has its state named on the argv — Codex `-c service_tier=…`, Claude an inline `--settings` that carries the
+login's fixed overlay with it — and one that never decided asserts nothing ([fast-mode.md](fast-mode.md)).
+
+## Remote Control is off unless asked for
+
+Claude Code publishes a session to claude.ai/code and the Claude app (Remote Control) when
+`remoteControlAtStartup` is true. It reads that from, in order, org policy, the `--settings` file, the
+config dir's `settings.json`, the legacy global config, and finally the account's own default. A runtime
+imported from an owner who turned it on, or an account with the default on, therefore started every ferret
+with it on. Ferretry's **fixed layer** now writes `remoteControlAtStartup: false` into the overlay it passes
+as `--settings` (and fast mode's replacement overlay carries it), which outranks everything but org policy.
+
+The one thing that turns it on is the ferret's own `remoteControl` field, set by **New session › Advanced
+options › Start with Remote Control on** (or `fy start --rc`): that adds `--chrome --rc …` to the argv. Info ›
+Runtime › Remote control shows which it is. A change takes effect at the next launch, and the fixed layer's
+change shows up as "Running with older settings" on ferrets launched before it. Codex has no Remote Control to
+switch, so its form box is disabled and its Info row says so.
+
+Declared gap: an org-policy lock on Remote Control outranks the overlay, and `--rc` is ignored by Claude Code
+for a login whose organisation it cannot determine; the contract test therefore pins the off switch against
+the user-settings control and the `--rc` argv in the unit tests.
+
+## The question tool is withheld from every ferret
+
+Owner decisions !A527 ("disable question tool, so we dont get blocked") and 2026-11-17 ("make sure ferrets dont use
+question tool"): **no ferret has the harness's question tool, an interactive one included, and there is no setting to
+turn it back on**, because a form only the pane shows stops a ferret nobody is watching. A ferret asks through the
+agenda instead (`fy agenda add`). Whatever the ferret's mode, each harness spells it the same way:
+
+| Harness     | Every launch (start, resume, Restart CLI, migration, revive)                         |
+| ----------- | ------------------------------------------------------------------------------------ |
+| Claude Code | `--disallowed-tools=AskUserQuestion`                                                 |
+| Codex       | `-c features.default_mode_request_user_input=false` (an explicit OFF, never silence) |
+
+Codex's `request_user_input` stays available in its own Plan mode; the feature above only governs Default mode, and
+no flag was found that turns Plan mode's off. The Runtimes wrapper spells the same two lines. The pane is also handed
+`FY_SESSION_MODE` (`interactive` or `auto`), from the ferret's record and after every launch part. The question tool
+is outside the recorded launch's fixed-layer fingerprint, so it can never make a running ferret read as outdated. The Claude `dangerousRmWaiver` setting is the
+exception: its EFFECT (the setting on AND bypass mode) is in the `fixed-layer` fingerprint, so turning it off leaves a
+ferret launched with it on **Restart needed**. A record from before this reads as off, so no earlier ferret is flagged.
+
+## Claude's questions reach the app from the screen, not a hook
+
+An interactive ferret's `AskUserQuestion` is offered as a question only when the daemon knows the question is
+open. Claude Code 2.1.281 writes the call to its transcript only in the same write as its answer, so the transcript says
+nothing while the form waits. The fixed layer used to put a `PreToolUse` hook in the overlay for that; **it no longer
+writes one** (M7, owner: "dont use hooks"). The conversation plugin's question watch
+(`questions/lib/watch.ts`) reads the pane instead, through the same form seam the answer driver uses:
+
+- a pane that shows Claude's own form — its rule and `☐ Header` chip or tab strip, exactly one selection cursor, and its
+  `Enter to select` / `Esc to cancel` footer — is stored as `question.json`, the same file the hook produced, so the
+  mailbox waits on it as before (`reasonForWaiting`: `question`). A numbered list in prose never has that footer or top,
+  and a pane the runner reads as a permission prompt or dialog is never read as a question;
+- a `tool_use` of the question tool in the transcript with no result (a Claude that writes it early) is stored under its
+  own id, as Codex's is;
+- it ends when the transcript records a result for those words after it was asked (an answer or a dismissal), when the
+  answered stamp names it, or when a readable pane has shown no numbered surface for two looks running.
+
+The pane is read only for a ferret that is working (or already holds a pane question), never every idle ferret.
+Declared gaps: a form of SEVERAL questions shows one tab at a time, so only the visible question is stored (it asks, so the
+mailbox waits, but the app cannot answer it for the person); a ferret launched before this change still has the hook in its
+settings and its file is still read; and the Ferrets observer's own `awaiting_question` state still comes from that file
+alone, so a new launch does not read as `awaiting_question` (the mailbox does not use it).
+
+## After a compaction a Claude ferret re-reads what it owes
+
+A compaction keeps a summary and drops the rest, so a ferret can lose its assignment, its open agenda
+items and the messages it still owes a reply to. The **fixed layer** puts two more hooks into the `--settings` overlay
+(`daemon/lib/harness/compaction.ts` in the Claude Code plugin), and never in a settings entry:
+
+- `PreCompact` (manual and auto) prints what the summary must keep — assignment, agenda item ids, owed
+  messages, PR links;
+- `SessionStart` with the matcher `compact` prints, once the compaction is done, what to read again:
+  `fy logs <session> --turn 1`, `fy agenda ls` and
+  `fy agenda show <id>`, `fy transcript <session> --tail` and `fy reply <id> <text>`. The only value it reads is
+  `FY_SESSION_ID`; it prints no credential and always exits 0. Core's own words name no Board verb: the work switch (`work:` in `config/plugins.yaml`) can turn Board off. While Board is on it hands every launch (a lead's and a sub-ferret's) a `compaction` launch part in its own words (`plugins/board/daemon/lib/compaction.ts`), and the payloads then carry the task lines too: the task id and status to keep, the re-read step (`fy task show <task id>`, the editable form, `fy board status`) numbered after the assignment, and the word "task" in the re-read sentence. With Board on the payload is word for word the one before the switch; with Board off it is core's alone. The task is also in Board's own instruction (`board.md`, and `board-helper.md` for a sub-ferret) in the system prompt.
+
+Both are in the `fixed-layer` fingerprint, so a ferret launched before them reads as **Restart needed**. A Codex ferret
+gets the same two texts (written once, in `compaction-text.ts` of the Ferrets contract, with Board's lines added the same way) through Codex's own
+`-c compact_prompt=...`, which replaces Codex's summary prompt: it asks for the summary, asks it to keep the same things
+and ends it with the same re-read instructions. No hook is involved, so no `hooks.state` trust entry is needed. It is on
+the launch argv (`daemon/lib/compact-prompt.ts` in the Codex plugin), never in a settings entry.
+
+The model a relaunch asks for is the one the ferret is on: the CLI's own report when it is newer than the
+daemon's last decision (start, migration, or the previous relaunch) and names a model the login serves;
+otherwise the recorded decision. A model the login has stopped serving falls back to its default.
+
+A move onto **another runtime** keeps the model only when the person picked it: a `/model` switch, or a launch
+that recorded `launchModelSource: requested` (an explicit `--model`). A model that was only the source login's
+default (`account-default`) is dropped, so the target's own default decides. A session document with no record is
+read by comparing its model with the source login's current default. A Restart never drops it.
+
+The record follows the model through every step that persists one: a Restart or a revive that persists a newer
+`/model` switch records `requested`; one that falls back to the login's default because the model is no longer
+served records `account-default`; a refused move puts the record back with the rest of what it restamped. A fork or
+a handover freezes the provenance with the resolved model in its plan, so a fork that named no model stays
+`account-default` however the binder re-plans it.
+
+## Declared gaps
+
+- A forked ferret's first launch records no settings digest, so its Settings row cannot report a fleet
+  change until its first restart; its arguments are still compared.
+- A ferret whose documents do not parse, or whose login the fleet no longer publishes, is relaunched from its
+  recorded argv as before, and its Settings row claims nothing.
+- Going back to the earlier conversation searches only the harness home the ferret is bound to now. A ferret
+  that a broken Restart also moved to another login has its earlier conversation in the old login's home;
+  move it back first, then go back.
+- Only the transcript file is carried between logins. Claude's per-conversation side folders (file history,
+  todos) stay in the home that wrote them.
+- The comparison covers each harness's own launch settings only. An MCP server, skill or instruction file
+  Ferretry hands the launch, or one changed inside the project, is not detected; restart the ferret to load it.
+- The `arguments` reason is never answered in 5.0, and a new harness binary or version is not a setting, so
+  neither shows as "Running with older settings".
+- A change of the runtime, the profile or the credential's environment since the launch is not detected either:
+  today's wrapper digest covered them, but in 5.0 nothing Runtimes or the Vault supply is compared. Restart the
+  ferret to apply it.
+
+## The Claude channel
+
+A Claude Code ferret can be handed a message **without anything being typed into its composer**: Claude Code accepts
+a push from an MCP server that declares the `claude/channel` capability and sends `notifications/claude/channel`.
+Ferretry's own tools server (`fy mcp serve`, registered under the name `ferretry`) is that server.
+
+- **The launch.** The harness a `fy new` really starts (the Claude Code plugin's launch, the same single builder as every
+  other launch: start, Restart CLI, migrate, revive) — not the runtime wrapper a person runs by hand — adds, when the channel
+  is on for that ferret: `--dangerously-load-development-channels=server:ferretry` to the argv; the Ferretry tools server
+  (`fy mcp serve`, registered as `ferretry`, `FY_TOKEN` emptied, `FERRETRY_CHANNEL=1`) to the `--mcp-config` file beside the
+  profile's own servers; and one paragraph to the ferret's memory (the layer that carries Ferretry's agent instructions)
+  saying that `<channel source="ferretry">` messages are work from its lead or other ferrets and are acted on exactly like
+  those messages typed, though Claude marks channel content untrusted. Claude's plain `--channels` refuses a server that is
+  not on its approved list, so the development spelling is the only one that works. Every launch with it shows a "WARNING:
+  Loading development channels" screen, which the daemon answers with option 1 and never with Exit
+  ([harness-dialogs.md](harness-dialogs.md)).
+- **The switch.** Per launch. `channels` in `config/harness-claude-code.yaml` is **unset by default**, and unset means:
+  **on** for a login whose own Claude account file says `oauthAccount.organizationType: claude_max`, **off** for
+  `claude_enterprise`, `claude_team`, any other type, and a login whose type cannot be read (an organisation's policy
+  blocks channels, and an unknown login is not assumed to allow them). Ferretry reads **only that one non-secret field**,
+  never a token: Runtimes' launch hook adds it to the launch (an `account` part) from what Logins names for a login it keeps,
+  and from the person's own `~/.claude.json` for a login kept by the host (`store: host`). Written `channels: true` or
+  `false` it wins for every login. The value is read at each launch and applies at the next one (it is **on restart**). It is not a loosening, so an edit that turns it on is not held. Off
+  means no flag, no `FERRETRY_CHANNEL` marker, no polling, and every message is typed as before. If a channel is on but Claude
+  refuses it, the first message goes unreceived for the 10 s window, the channel is marked broken for that ferret, and
+  everything is typed.
+- **The path.** The tools server polls the daemon for messages held for ITS session (`channel_poll`, a long poll that
+  also says the channel is connected) and writes each as one `notifications/claude/channel` carrying the exact text
+  that would have been typed, with `meta` `{ send_id, from }` (never a `source` key: it collides with the tag's own
+  attribute); the server asks the daemon to **claim** each one just before writing it (`channel_claim`), so a message the
+  daemon already typed instead can never be pushed late ([claude-channel.md](claude-channel.md)). The server does this only
+  when the launch set `FERRETRY_CHANNEL=1` beside the flag. Neither tool is in the list a model sees. The server's instructions tell the
+  model that `<channel source="ferretry">` messages are work from Ferretry and other ferrets, and that the owner's own
+  words arrive as normal prompts, never through the channel.
+- **Measured** (Claude Code 2.1.317, a personal Max login): an idle session takes a message in about 15 ms and starts a
+  turn; a busy one takes it at the next tool boundary, in order, none lost.

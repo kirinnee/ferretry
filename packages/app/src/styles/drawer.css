@@ -1,0 +1,296 @@
+/* ============================================================================
+   THE LEFT DRAWER (shell/drawer.tsx): the shell's one side of navigation. Top to bottom: the machine item (2+ machines),
+   Find with the collapse toggle, the destinations, and the list slot. Wide: a column that collapses to a slim icon rail.
+   Phone: an overlay over the page, opened by the menu button. Token-driven; sizes multiply by `--fy-text-scale`.
+   ============================================================================ */
+.fy-drawer {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  width: var(--fy-w-drawer, calc(var(--fy-text-scale, 1) * 280px));
+  min-height: 0;
+  padding: 8px;
+  overflow-y: auto;
+  background: var(--bar-bg);
+  color: var(--chrome-fg);
+  border-right: var(--border-width) solid var(--border);
+}
+.fy-drawer--rail {
+  align-items: center;
+  width: calc(var(--fy-text-scale, 1) * 56px);
+  padding-inline: 6px;
+}
+/* The phone's overlay: above the page and its bottom bar, under the shell's dialogs (the command bar is z-50). */
+.fy-drawer--overlay {
+  position: fixed;
+  z-index: 40;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: min(calc(var(--fy-text-scale, 1) * 320px), 86vw);
+  /* Opaque: the bar colour is translucent, and the page must not show through the overlay. */
+  background: var(--surface);
+  padding-top: calc(var(--inset-top, 0px) + 8px);
+  padding-bottom: calc(var(--safe-bottom, 0px) + 8px);
+  border-right: var(--border-width) solid var(--border-strong, var(--border));
+}
+.fy-drawer-scrim {
+  position: fixed;
+  z-index: 39;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  background: var(--scrim, rgb(0 0 0 / 0.4));
+  cursor: default;
+}
+
+/* Find and the collapse toggle share one row; in the rail they stack. */
+.fy-drawer__bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.fy-drawer--rail .fy-drawer__bar {
+  flex-direction: column;
+  gap: 8px;
+}
+.fy-drawer .fy-search {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+}
+.fy-drawer__find--rail {
+  flex: none;
+  justify-content: center;
+  width: 44px;
+  padding: 0;
+}
+.fy-drawer__toggle {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  min-height: var(--control-h);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-input);
+  background: transparent;
+  color: var(--muted);
+}
+.fy-drawer__toggle:hover {
+  background: var(--nav-hover, var(--surface-2));
+  color: var(--fg);
+}
+@media (max-width: 767.98px) {
+  .fy-drawer__toggle {
+    width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* The machine item: a quiet name with a status dot (the rail keeps the dot alone). */
+.fy-drawer__machine {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  max-width: 100%;
+}
+.fy-drawer__machine .fy-daemon-picker {
+  flex: 1;
+}
+.fy-drawer__machine--rail .fy-daemon-picker {
+  flex: none;
+  justify-content: center;
+  padding: 0;
+  width: 44px;
+}
+.fy-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.fy-dot[data-reach='up'] {
+  background: var(--ok);
+}
+.fy-dot[data-reach='pending'] {
+  background: var(--warn);
+}
+.fy-dot[data-reach='down'] {
+  background: var(--err);
+}
+
+/* The destinations: icon + label rows (the rail: the icon alone). */
+.fy-nav--drawer {
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0;
+  background: transparent;
+}
+.fy-nav--drawer .fy-nav__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 6px 10px;
+}
+@media (max-width: 767.98px) {
+  .fy-nav--drawer .fy-nav__item {
+    min-height: 44px;
+  }
+}
+.fy-nav--rail.fy-nav--drawer {
+  align-items: center;
+}
+.fy-nav--rail .fy-nav__item {
+  justify-content: center;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+.fy-nav__icon {
+  flex: none;
+  color: var(--muted);
+}
+.fy-nav__item[aria-current='page'] .fy-nav__icon {
+  color: inherit;
+}
+.fy-nav__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-nav__item .fy-nav__badge {
+  margin-left: auto;
+}
+.fy-nav--rail .fy-nav__item .fy-nav__badge {
+  position: absolute;
+  top: 4px;
+  right: 4px; /* in from the item's corner: a count that sat on the curve poked out of it at the roundest looks */
+  margin-left: 0;
+}
+.fy-nav__initial {
+  font-weight: 600;
+}
+
+/* THE LIST SLOT: what draws here (the ferret list, with its own header) takes the rest of the column and scrolls inside it. */
+.fy-drawer__list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding-top: 8px;
+  border-top: var(--border-width) solid var(--border);
+  overflow-y: auto;
+}
+
+/* The shortcut hint has a box of its own size, so the mono font arriving a moment later never moves it (no layout shift). */
+.fy-drawer .fy-search kbd {
+  flex: none;
+  display: inline-block;
+  font-family: inherit;
+  width: 3.5rem;
+  text-align: right;
+}
+
+/* A MID-WIDTH WINDOW (768–1099px): the drawer is leaner (240px, as `fitWidthsToViewport` assumes) so the settings panel keeps
+   its room beside it. A width the person dragged it to still wins (`--fy-w-drawer`). */
+@media (min-width: 768px) and (max-width: 1099.98px) {
+  .fy-drawer:not(.fy-drawer--rail) {
+    width: var(--fy-w-drawer, calc(var(--fy-text-scale, 1) * 240px));
+  }
+}
+
+/* THE DOCK (r11 S1): the places at the FOOT of the drawer, under the ferret list; it pins itself there (`margin-top: auto`) when
+   the list is short or put away. Icons: a row of equal cells, the name being the tooltip and the accessible name. Words: a grid of
+   icon + word cells. Rail: the icons stacked. The current place reads by fill and weight; there is no bar beside it. */
+.fy-nav--dock {
+  flex: none;
+  margin-top: auto;
+  padding: 8px 0 0;
+  gap: 2px;
+  background: transparent;
+  border-top: var(--border-width) solid var(--border);
+}
+/* Icons: ONE row of equal cells however many places there are (never a lone icon wrapped onto a second row). */
+.fy-nav--dock-icons {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+.fy-nav--dock-icons .fy-nav__item {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 36px;
+  padding: 6px 0;
+}
+.fy-nav--dock-words {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.fy-nav--dock-words .fy-nav__item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 3px;
+  font-size: calc(var(--fy-text-scale, 1) * 0.75rem);
+}
+.fy-nav--dock-words .fy-nav__icon {
+  width: 14px;
+  height: 14px;
+}
+/* Two columns in the lean 240px drawer leave a cell about 110px: the padding, gap and size above are what let "Conversations", the
+   longest word, show whole even when it is the current place (600 weight, the widest it gets). */
+/* An odd one out takes the whole last row, so no word sits alone beside an empty cell. */
+.fy-nav--dock-words .fy-nav__item:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+.fy-nav--dock-rail {
+  flex-direction: column;
+  align-items: center;
+}
+.fy-nav--dock-rail .fy-nav__item {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+.fy-nav--dock .fy-nav__item[aria-current='page'] {
+  font-weight: 600;
+}
+.fy-nav--dock-icons .fy-nav__badge,
+.fy-nav--dock-rail .fy-nav__badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  margin-left: 0;
+}
+/* A finger needs a 44px cell (design-system.css floors every link under a coarse pointer), and seven of them are wider than a drawer:
+   a phone's icons are a grid of four to a row, evenly spaced, the last row short. */
+@media (max-width: 767.98px), (pointer: coarse) {
+  .fy-nav--dock-icons {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .fy-nav--dock-icons .fy-nav__item {
+    min-height: 44px;
+  }
+}
+@media (max-width: 767.98px) {
+  .fy-nav--dock-words .fy-nav__item {
+    min-height: 44px;
+  }
+}

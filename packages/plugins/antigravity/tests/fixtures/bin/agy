@@ -1,0 +1,9 @@
+#!/bin/sh
+# A stand-in for the `agy` binary in tests: it answers only what Ferretry asks without a sign-in, from documented output
+# (antigravity.google/docs/cli/headless). Anything else is refused loudly, so a test that needs more says so.
+here="$(dirname "$0")"
+case "$1" in
+  --version) echo "agy 1.5.7" ;;
+  models) cat "$here/../agy-models.txt" ;;
+  *) echo "fake agy: $1 is not available without a sign-in" >&2; exit 64 ;;
+esac

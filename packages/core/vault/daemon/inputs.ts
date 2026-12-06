@@ -1,0 +1,264 @@
+import { type AskSourceSpec, type AsksApi, EntryIdSchema } from '@ferretry/core-asks/contract';
+import type { GateApi } from '@ferretry/core-gate/contract';
+import type { FerretId, KernelPorts } from '@ferretry/kernel/contract';
+import type { HookInvoker, ToolHandler } from '@ferretry/kernel/manifest';
+import { milliseconds } from '@ferretry/std';
+import {
+  InputAskRefSchema,
+  InputPhoneApprovals,
+  InputSavedLogins,
+  InputSecureCopies,
+  type InputTargetAdapter,
+  InputRequestFiles,
+  InputTargets,
+  PHONE_APPROVAL_KEY,
+  type PhoneApprovalProvider,
+  SAVED_LOGINS_KEY,
+  type SavedLoginsProvider,
+  SECURE_COPY_KEY,
+  type SecureCopyProvider,
+} from '../contract/index.ts';
+import { INPUT_ASK_SOURCE, InputAgentNotifierAdapter, InputAsksAdapter } from './adapters/inputs/asks.ts';
+import { InputGateAudit } from './adapters/inputs/audit.ts';
+import { PhoneApprovalReach } from './adapters/inputs/phone-reach.ts';
+import { SignInGrantsThroughHook } from './adapters/inputs/grants.ts';
+import { ScriptRecordOnState } from './adapters/inputs/script-record.ts';
+import { SavedLoginsThroughHook } from './adapters/inputs/saved-logins.ts';
+import { SecureCopiesThroughHook } from './adapters/inputs/secure-copy.ts';
+import { type BoundInputHolds, HeardActs, InputHoldsOverService } from './adapters/inputs/holds.ts';
+import { InputStateJournal } from './adapters/inputs/journal.ts';
+import { LoginProbeThroughHook, PageTargetThroughHook, TerminalTargetThroughHook } from './adapters/inputs/targets.ts';
+import type { SignInGrantSource } from './lib/inputs/borrowed-grants.ts';
+import { MachineScripts } from './lib/inputs/machine-scripts.ts';
+import type { EphemeralValues } from './lib/inputs/ephemeral-values.ts';
+import { type LoginFactSink, LoginObserver } from './lib/inputs/login-observer.ts';
+import type { InputChoicePort, InputLoginPort, InputPasteRules, InputSealedPort } from './lib/inputs/ports.ts';
+import type { QuarantineRegistry } from './lib/inputs/quarantine.ts';
+import { type SecretStoreDirectory, SecretStoreTarget } from './lib/inputs/secret-store-target.ts';
+import { InputRequestService } from './lib/inputs/service.ts';
+import { INPUT_REQUEST_SWEEP_MS } from './lib/inputs/sweep.ts';
+import { InputTargetRouter } from './lib/inputs/target-router.ts';
+import { TypedIdentities } from './lib/inputs/typed-identities.ts';
+import { inputRequestRoutes } from './lib/runtime/mounts/inputs.ts';
+import { inputTools } from './lib/runtime/tools/input-wait.ts';
+
+/**
+ * THE INPUT BRIDGE (today's `bin/modules/input-requests.ts`): a ferret stuck at a password prompt, a code or a
+ * question asks the owner through an input card (an ask of source `input`), and the Vault types the owner's value into
+ * the terminal or page through that tool's `input.targets` adapter (§4.7), then holds the target and masks the value.
+ *
+ * Built synchronously inside the Vault's `build(ctx)`; the restore and the sweep are jobs (they ran from
+ * `startInputHousekeeping` today). Nothing built here stores a value except the service's own in-memory map of values
+ * to mask.
+ */
+
+/** What Vault's own build hands the input bridge (vault-a's half owns the redactor and the secret store). */
+export interface InputsDeps {
+  /** The redaction window: the one retained copy of a typed value (I9), shared with the output redactor. */
+  readonly values: EphemeralValues;
+  /** The live holds (`InputHolds`): the same registry the kernel-bound hold decision reads. */
+  readonly quarantine: QuarantineRegistry;
+  /** Masks every known secret in a line before the card shows it. */
+  readonly redact: (text: string) => Promise<string>;
+  /** Where a paste "as the secret NAME" is kept; absent: such a paste is unsupported. */
+  readonly secretStore?: SecretStoreDirectory;
+  /**
+   * A test seam over the saved logins, the card order, sign-in facts, paste rules and approved sign-ins, which are
+   * Accounts' (`input.saved`, `input.secure-copy`); what is passed here wins over the hook. Absent, the hook answers.
+   */
+  readonly accounts?: {
+    readonly logins?: InputLoginPort;
+    readonly choice?: InputChoicePort;
+    readonly sealed?: InputSealedPort;
+    readonly rules?: InputPasteRules;
+    readonly grants?: SignInGrantSource;
+    readonly loginFacts?: LoginFactSink;
+  };
+  /** Whether a ferret has finished, so what it was given is no longer held for it; absent, none has. */
+  readonly ferretEnded?: (ferret: FerretId) => Promise<boolean>;
+  readonly hostName?: string;
+}
+
+/** What the rest of the Vault uses of the input bridge. */
+export interface Inputs {
+  readonly service: InputRequestService;
+  readonly identities: TypedIdentities;
+  readonly observer?: LoginObserver;
+  /** The service providing `input.phone-approval` now, or nothing: a raise is then refused (fail closed). */
+  readonly phone: () => PhoneApprovalProvider | undefined;
+  /** The looks and the raise Accounts' approval and Browsers' tool make through the Vault port, narrowed per needer. */
+  readonly phoneReach: PhoneApprovalReach;
+  /** Where page scripts ran across the machine (`VaultApi.scriptRunning` / `scriptedOn`, I98). */
+  readonly scripts: MachineScripts;
+  /** What Browsers reported of a page, handed to the saved-logins provider if one is bound (`VaultApi.pageNoticed`). */
+  readonly noticed: (report: unknown) => Promise<void>;
+  /**
+   * What the owner approved in advance (Accounts', through `input.saved`): told of every script Browsers runs, so no
+   * standing rule fills while one runs and every rule pinned where one ran is stopped.
+   */
+  readonly grants: SignInGrantSource;
+  /** The owner's input routes, by the keys `manifest.ts` declares: Vault's build spreads them into its `routes`. */
+  readonly routes: ReturnType<typeof inputRequestRoutes>;
+  /** The agent tools, by the names `manifest.ts` declares (`input_wait`): spread into Vault's `tools`. */
+  readonly tools: { readonly input_wait: ToolHandler };
+  /** The kernel-bound `InputHolds` Vault provides as `inputHolds`. */
+  readonly holds: BoundInputHolds;
+  /** Vault's `ask.sources` provider for the key `input`: the input card's ref and title. */
+  readonly askSource: AskSourceSpec;
+}
+
+/** The input card as Asks knows the source: the request it presents, answered on the input form, never as an ask. */
+const INPUT_ASK_SOURCE_SPEC: AskSourceSpec = {
+  schema: InputAskRefSchema,
+  title: 'Input request {request}',
+  form: false,
+};
+
+/** The part of `build(ctx)` the input bridge reads. */
+export interface InputsContext {
+  readonly kernel: Pick<KernelPorts, 'clock' | 'state' | 'jobs' | 'identity' | 'log'>;
+  readonly needs: { readonly asks: AsksApi; readonly gate: Pick<GateApi, 'audit'> };
+  readonly hooks: Pick<HookInvoker, 'provider'>;
+}
+
+export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
+  const { clock, state, jobs, log } = ctx.kernel;
+  const provider = (kind: 'terminal' | 'page'): InputTargetAdapter | undefined => {
+    const found = ctx.hooks.provider(InputTargets, kind);
+    return found === 'unavailable' ? undefined : found;
+  };
+  // Accounts' approval service, in effect now: a plugin that is off (or has no provider) leaves a raise refused.
+  const phone = (): PhoneApprovalProvider | undefined => {
+    const found = ctx.hooks.provider(InputPhoneApprovals, PHONE_APPROVAL_KEY);
+    return found === 'unavailable' ? undefined : found;
+  };
+  const cardOf = async (requestId: string) => {
+    const [open] = await ctx.needs.asks.open({
+      source: INPUT_ASK_SOURCE,
+      entry: EntryIdSchema.parse(requestId),
+      state: 'open',
+    });
+    return open?.id as string | undefined;
+  };
+  const journal = new InputStateJournal(state, cardOf, () => clock.now());
+  // Who a page is signing in, as the ferret typed it: plain text it held already, for the owner's card only.
+  const identities = new TypedIdentities(() => clock.nowMs());
+  // Secure copies and the owner's paste rules are Accounts', provided as `input.secure-copy`: looked up on every call, so an
+  // Accounts that is off leaves no copy to paste and no rule to match (fail closed). A seam a test passes wins.
+  const secureCopy = (): SecureCopyProvider | undefined => {
+    const found = ctx.hooks.provider(InputSecureCopies, SECURE_COPY_KEY);
+    return found === 'unavailable' ? undefined : found;
+  };
+  const copies = new SecureCopiesThroughHook(secureCopy);
+  // Saved logins, the card's order and what the daemon saw after a submit are Accounts' too, provided as `input.saved`
+  // and looked up on every call: an Accounts that is off offers nothing saved and every value is typed (fail closed).
+  const savedLogins = (): SavedLoginsProvider | undefined => {
+    const found = ctx.hooks.provider(InputSavedLogins, SAVED_LOGINS_KEY);
+    return found === 'unavailable' ? undefined : found;
+  };
+  const saved = new SavedLoginsThroughHook(savedLogins);
+  // The sign-ins the owner approved in advance are Accounts' as well (`SavedLoginsProvider.grants`), looked up on every call.
+  const grants = new SignInGrantsThroughHook(savedLogins);
+  const accounts = {
+    sealed: copies,
+    rules: copies,
+    logins: saved,
+    choice: saved,
+    loginFacts: saved,
+    grants,
+    ...(deps.accounts ?? {}),
+  };
+  // The sign-in lock's ears: the acts the kernel tells `InputHolds.observed` after each completed act (HeardActs).
+  // Its own looks after a submit go through the targets' own reads (`where`, `text`, `promptLine`); a target that
+  // offers none answers "cannot tell", so no sign-in fact is kept for it.
+  const observer = new LoginObserver({
+    sink: accounts.loginFacts ?? { observeSignIn: async () => undefined },
+    probe: new LoginProbeThroughHook(provider),
+    now: () => clock.nowMs(),
+    sleep: async ms => await clock.sleep(milliseconds(ms)),
+  });
+  // Where page scripts ran across the machine, as Browsers tells it (VaultApi.scriptRunning / scriptedOn).
+  // Kept in the Vault's own state, so a standing rule is held to a script that ran before a daemon restart too; read by the restore job.
+  const scripts = new MachineScripts(
+    () => clock.nowMs(),
+    new ScriptRecordOnState(state),
+    sentence => log.warn(sentence),
+  );
+  const acts = new HeardActs(observer, () => [...service.openSessions(), ...deps.quarantine.sessions()]);
+  const service: InputRequestService = new InputRequestService({
+    observer: acts.view(observer),
+    scripts,
+    identities,
+    target: new InputTargetRouter(
+      new TerminalTargetThroughHook(provider),
+      new PageTargetThroughHook(provider),
+      // A secure copy pasted "as the secret NAME": the vault's management surface, which replaces a value and lists
+      // names, never returns one.
+      deps.secretStore === undefined ? undefined : new SecretStoreTarget(deps.secretStore),
+    ),
+    agenda: new InputAsksAdapter(ctx.needs.asks, journal),
+    notifier: new InputAgentNotifierAdapter(ctx.needs.asks),
+    journal,
+    audit: new InputGateAudit(ctx.needs.gate),
+    clock: { now: () => clock.nowMs() },
+    ids: { requestId: () => crypto.randomUUID().replaceAll('-', '') },
+    timers: { after: async ms => await clock.sleep(milliseconds(ms)) },
+    sessions: {
+      ended: async ferret => (await deps.ferretEnded?.(ferret as FerretId)) ?? false,
+      all: async () => [...new Set(await ferretsWithRequests(state))],
+    },
+    values: deps.values,
+    quarantine: deps.quarantine,
+    redact: deps.redact,
+    ...(accounts.logins === undefined ? {} : { logins: accounts.logins }),
+    ...(accounts.choice === undefined ? {} : { choice: accounts.choice }),
+    ...(accounts.sealed === undefined ? {} : { sealed: accounts.sealed }),
+    ...(accounts.rules === undefined ? {} : { rules: accounts.rules }),
+    grants: accounts.grants,
+    // A terminal's saved-login key names this machine (`program@host`): today's `hostname()`, the kernel's daemon name.
+    hostName: deps.hostName ?? ctx.kernel.identity.daemonName,
+  });
+  // Every hold comes back before any request does (I82); then the sweep runs on its own interval.
+  jobs.add({
+    id: 'inputs-restore',
+    schedule: { onceAfterStart: true },
+    run: async () => {
+      await scripts.load();
+      await service.restore();
+    },
+  });
+  jobs.add({
+    id: 'inputs-sweep',
+    schedule: { every: milliseconds(INPUT_REQUEST_SWEEP_MS) },
+    after: ['inputs-restore'],
+    run: async () => await service.sweep(),
+  });
+  return {
+    service,
+    identities,
+    // What Browsers reported of a page, handed to the saved-logins provider if one is bound; a refusal drops the report only.
+    noticed: async (report: unknown): Promise<void> =>
+      await (typeof report === 'object' && report !== null && 'kind' in report ? undefined : savedLogins())
+        ?.noticed?.(report)
+        .catch(() => undefined),
+    observer,
+    scripts,
+    grants: accounts.grants,
+    routes: inputRequestRoutes(service),
+    tools: inputTools(service, phone),
+    phone,
+    phoneReach: new PhoneApprovalReach(provider, observer, phone),
+    holds: new InputHoldsOverService(service, deps.quarantine, () => clock.nowMs(), acts),
+    askSource: INPUT_ASK_SOURCE_SPEC,
+  };
+}
+
+async function ferretsWithRequests(state: InputsContext['kernel']['state']): Promise<readonly string[]> {
+  const ferrets: string[] = [];
+  for (const name of await state.list(InputRequestFiles)) {
+    const read = await state.read(InputRequestFiles, name);
+    if (!read.ok || read.value === undefined) throw new Error('input request record cannot be read');
+    ferrets.push(read.value.ferret);
+  }
+  return ferrets;
+}

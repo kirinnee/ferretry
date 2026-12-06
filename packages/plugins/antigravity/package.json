@@ -1,0 +1,25 @@
+{
+  "name": "@ferretry/plugin-antigravity",
+  "version": "5.0.0",
+  "private": true,
+  "description": "Google Antigravity CLI (agy) harness: one machine-wide sign-in, private per-ferret state",
+  "type": "module",
+  "ferretry": {
+    "id": "antigravity",
+    "manifest": "./manifest.ts"
+  },
+  "exports": {
+    "./contract": "./contract/index.ts",
+    "./manifest": "./manifest.ts",
+    "./daemon": "./daemon/index.ts",
+    "./app": "./app/index.ts",
+    "./cli": "./cli/index.ts"
+  },
+  "dependencies": {
+    "@ferretry/kernel": "workspace:*",
+    "@ferretry/core-ferrets": "workspace:*",
+    "@ferretry/std": "workspace:*",
+    "zod": "4.4.3"
+  },
+  "sideEffects": false
+}

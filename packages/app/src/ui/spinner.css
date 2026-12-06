@@ -1,0 +1,160 @@
+/* ═══ THE BUSY MARK (components/spinner.tsx) ═══════════════════════════════════════════════════
+   One accent arc on a visible track, styled entirely by tokens so each theme family gives it its own
+   hand. Defaults are Studio's soft round arc; a family block below restates only what differs.
+
+     --spinner-arc        the moving arc — held to 3:1 against its surface in every family and mode
+     --spinner-track      the ring under it — visible, never louder than the arc
+     --spinner-stroke     stroke width in the 16-unit viewBox (2 ≈ 1.75px at 14px)
+     --spinner-cap        round | square | butt
+     --spinner-sweep      how much of the ring the arc covers, out of 100
+     --spinner-speed      one revolution
+     --spinner-timing     the revolution's easing (a `steps()` reads as a stepping instrument)
+     --spinner-glow       a filter, for families whose ink glows
+     --spinner-track-dash a dash pattern for the track, for families that draw in ticks
+
+   Reduced motion (the OS setting or Settings › Appearance › Motion) pulses the arc instead of turning
+   it: a frozen spinner reads as a hung one. The pulse floor stays high enough that the arc keeps 3:1.
+   The harness sweep (`harness/live-activity-screenshot.tsx`) measures every family in both modes. */
+
+:root,
+[data-swatch] {
+  --spinner-arc: var(--accent);
+  --spinner-track: color-mix(in srgb, var(--fg) 24%, transparent);
+  /* stroke, cap, sweep, speed, timing, glow and track-dash defaults: tokens/base-style.css (their single owner). */
+}
+
+/* ---- each style's hand (the six compact palettes have none: a palette is colour only)  --------------------------------------------------------------------------
+   Colour is the family's own accent (the sweep proves it holds 3:1 in both modes); what
+   changes otherwise is the stroke and the figure — the same reason a Neo button is a hard block and a Geist one a hairline. A style
+   that draws the parts instead of the ring (Neo, Raw, Mission, HUD, Geist) shapes them in its own stylesheet. */
+
+/* Pixel art draws its mark from the generic parts (four blocks lit in turn): styles/style/pixel.css. */
+
+.fy-spinner {
+  animation: fy-spinner-turn var(--spinner-speed) var(--spinner-timing) infinite;
+  display: inline-block;
+  filter: var(--spinner-glow);
+  flex: 0 0 auto;
+  overflow: visible;
+  transform-origin: 50% 50%;
+  vertical-align: middle;
+}
+/* THE RING and THE PARTS (r11 T2). Studio draws the ring only; a style swaps it for the parts, or draws both. Each part
+   is a square in the 16-unit box, filled with the arc colour, and steps through opacity on `--spinner-parts-speed` in
+   quarter-turn phases so the four read as one moving figure. A style restyles shape/position/animation in its own file. */
+.fy-spinner-ring {
+  display: var(--spinner-ring);
+}
+.fy-spinner [class*='fy-spinner__p'] {
+  animation: fy-spinner-part var(--spinner-parts-speed) var(--spinner-parts-timing) infinite;
+  display: var(--spinner-parts);
+  fill: var(--spinner-arc);
+  opacity: 0.25;
+}
+.fy-spinner__p2 {
+  animation-delay: calc(var(--spinner-parts-speed) * 0.25);
+}
+.fy-spinner__p4 {
+  animation-delay: calc(var(--spinner-parts-speed) * 0.5);
+}
+.fy-spinner__p3 {
+  animation-delay: calc(var(--spinner-parts-speed) * 0.75);
+}
+@keyframes fy-spinner-part {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.25;
+  }
+}
+.fy-spinner-track {
+  stroke: var(--spinner-track);
+  stroke-dasharray: var(--spinner-track-dash);
+  stroke-width: var(--spinner-stroke);
+}
+.fy-spinner-arc {
+  stroke: var(--spinner-arc);
+  stroke-dasharray: var(--spinner-sweep) 100;
+  stroke-linecap: var(--spinner-cap);
+  stroke-width: var(--spinner-stroke);
+}
+
+@keyframes fy-spinner-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes fy-spinner-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+
+/* Reduced motion: the whole ring pulses in place. These outrank index.css's global `*` stills by
+   specificity, which is the only way an `!important` there can be answered. */
+@media (prefers-reduced-motion: reduce) {
+  .fy-spinner.fy-spinner {
+    animation: fy-spinner-pulse 1.6s ease-in-out infinite !important;
+    filter: none;
+  }
+  .fy-spinner .fy-spinner-arc {
+    stroke-dasharray: 100 0;
+  }
+  .fy-spinner [class*='fy-spinner__p'] {
+    animation: none !important;
+    opacity: 1;
+  }
+}
+:root[data-motion='reduced'] .fy-spinner [class*='fy-spinner__p'] {
+  animation: none !important;
+  opacity: 1;
+}
+:root[data-motion='reduced'] .fy-spinner.fy-spinner {
+  animation: fy-spinner-pulse 1.6s ease-in-out infinite !important;
+  filter: none;
+}
+:root[data-motion='reduced'] .fy-spinner .fy-spinner-arc {
+  stroke-dasharray: 100 0;
+}
+
+/* ON AN ACCENT FILL (Send while a message leaves): the arc is the button's own ink, so it keeps the
+   contrast the label would have, and the busy button is not dimmed like a disabled one — it is busy,
+   not unavailable. */
+.fy-spinner--on-accent {
+  --spinner-arc: var(--accent-fg);
+  --spinner-track: color-mix(in srgb, var(--accent-fg) 30%, transparent);
+  --spinner-glow: none;
+}
+.fy-composer-send[data-sending]:disabled {
+  opacity: 1;
+}
+
+/* A BUTTON THAT WORKS (primitives.tsx `Button` with `busy`): the mark takes the icon's own 16px slot and the label that is not showing is kept as a ghost,
+   so the button is exactly as big busy as idle. Layout only. */
+.kt-btn__lead {
+  align-items: center;
+  block-size: 16px;
+  display: inline-flex;
+  flex: 0 0 16px;
+  inline-size: 16px;
+  justify-content: center;
+}
+.kt-btn__label {
+  align-items: center;
+  display: inline-flex;
+  flex-direction: column;
+}
+/* The other label, unseen and no taller than a hairline: it only keeps the width of the longer of the two. */
+.kt-btn__label::after {
+  block-size: 0;
+  content: attr(data-ghost);
+  display: block;
+  overflow: hidden;
+  visibility: hidden;
+  white-space: nowrap;
+}

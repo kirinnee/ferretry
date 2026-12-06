@@ -1,0 +1,31 @@
+/* ---- the picture button that opens the app's viewer -------------------------------------------------------
+   `fy-render-image-zoom.tsx`. The inline picture is wrapped in a button that looks like nothing but the picture. The
+   viewer itself is the app's `ImageViewer` (a modal dialog in the top layer), so it draws nothing here. */
+.fy-zoom-open {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  cursor: zoom-in;
+  font: inherit;
+}
+
+/* In the block's own fullscreen the picture is fitted to the stage with `max-height: 100%` (fy-render.css). That percentage
+   needs a box with a height, and the button around the picture is `height: auto`, so it resolved to none and a tall picture
+   overflowed. The button takes the stage's box and centres the picture in it. */
+.fy-render[data-fy-render-fullscreen='true'] .fy-zoom-open {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  max-height: 100%;
+}
+
+.fy-zoom-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

@@ -1,0 +1,469 @@
+# Signed PWA releases
+
+The hosted app at Ferretry's Pages address is a website, and a website is whatever its host serves
+today. This page explains how an **installed** copy of the app refuses to update to anything Ferretry
+did not sign, and where that protection ends.
+
+The design is section D, "Signed PWA releases", of the zero-trust design (`docs/design/zero-trust.md`,
+on the `feat/zero-trust` branch until it lands). This page is the runbook: the contract, the key,
+and what to do when something goes wrong.
+
+## What it does
+
+- **Every deploy carries a signed list of its files.** The build writes
+  `release-manifest.json`: the version, the commit, a release **sequence** that CI owns, the worker's
+  file name, and the SHA-256 of every file in `dist/`. CI signs the exact bytes of that file with an
+  Ed25519 key and writes `release-manifest.sig`.
+- **The service worker serves only checked bytes.** `sw.verified.js` fills its cache only with
+  files whose hash the signed list names. Once installed, it serves the app from that cache, even if
+  the site changes or goes away.
+- **Every page load is answered from the installed release.** Once a verified release exists, no
+  navigation reaches the network: a listed page, an app route (through the `_redirects` rewrites), or
+  the release's own `index.html` for any other path — the signed list and its signature included. A
+  deploy that serves its own HTML at some address cannot put that document in front of anyone who has
+  the app installed.
+- **The headers are the signed worker's, not the host's.** The build compiles the rules in
+  `public/_headers` into the worker, and every answer from a release carries exactly those headers —
+  the security policy included — with a content type taken from the file's extension. Whatever the
+  host sent when the file was fetched is never replayed.
+- **Nothing the worker stores is trusted.** IndexedDB and Cache Storage belong to the site, so any
+  script that runs on it can rewrite them. The worker stores the signed list and its signature as
+  bytes, never a conclusion like "this key is trusted". It checks them again, from the key compiled
+  into itself, every time it reads them. It re-hashes every cached file before serving it, and fetches
+  a fresh copy of any file that no longer matches.
+- **An update is checked before it is used.** On every page load, when the app opens, and each time
+  the tab becomes visible, the worker fetches the list and its signature, verifies the signature, fetches every listed
+  file, checks every hash, writes them into a new cache, and only then moves one pointer to it. The
+  pointer is one IndexedDB record written in one transaction, so a check interrupted halfway changes
+  nothing.
+  A page load first finishes that check, but for **at most 2.5 seconds** (`RELEASE_CHECK_DEADLINE_MS`), so one
+  reload after a newer signed release was published shows it. A site that is down, slow or serving something the
+  worker refuses is waited for no longer than that: the installed release answers, exactly as an offline start
+  does, and the check finishes behind the load (so the reload after it shows the new release). The wait changes
+  nothing about what is trusted — the answer is still chosen by `respond`, from bytes re-verified from the
+  compiled-in key.
+  **The wait is paid only when a check is due.** The check runs on every page load, but a load waits for it only if
+  the site has not answered a check in the last **10 minutes** (`RELEASE_RECENT_CHECK_MS`). The worker keeps the time
+  of the last answered check (`checkedAt`, any answer but "unreachable") in its one IndexedDB record, so a phone on a
+  slow-but-connected network pays up to 2.5 seconds on the first open after a while, not on every open. The price:
+  a release published within 10 minutes of the last answered check is shown by the second reload, not the first.
+  Like everything else in that record the time can be written by any page on the origin, which can only shorten or
+  lengthen a wait — never change what is trusted — and a missing, unreadable or future-dated time counts as "due".
+  **A failed check is remembered briefly, and a slow link skips the wait.** Two more fields sit in that record, in the
+  same trust class as `checkedAt`:
+  - `triedAt` — when a check found the site **unreachable**. A load inside the next **2 minutes**
+    (`RELEASE_RECENT_TRY_MS`, never longer than the 10 above) does not wait, so a phone whose checks keep failing stops
+    paying 2.5 seconds on every open. The next check the site answers clears it, so a link that came back picks up a
+    release at once.
+  - `noWait` — written by the page from the link mode (`fy-release-no-wait`, sent at start and on every change; the
+    mode is Connections' "saver", `@ferretry/plugin-connections/contract`). While it is true a load **never** waits for
+    the check. **The check still starts on every open and finishes behind the load**; only the wait is gone.
+    **The trust bound, exactly.** `noWait` and `triedAt` can only remove a wait. They touch nothing that decides what is
+    trusted: `verifyReleaseManifest`, `verifyReleaseFile`, the key chain, the re-hash of every stored byte on every read
+    and the swap are unchanged, and a stored release that does not verify is still dropped. What they allow is that a page
+    load is answered from the installed release without first waiting for the check, so `noWait` can serve an **older
+    release** only for as long as `checkedAt` already allows — any page can write `checkedAt` today, which skips the wait
+    the same way. Nothing a page writes can make the worker serve an unverified release, accept an older one over a newer
+    one it has confirmed (the floor), or skip a hash. A missing, wrongly typed or future-dated `triedAt` counts as "due"
+    and only a real `true` counts as `noWait`.
+    **Every write of the record is serialized.** The record is one value and each write is a read followed by a save, so
+    two that overlapped could put back the older one's view: a page's `noWait` write that had read the record before an
+    install, saved after the swap, would have left a raw network (no active release) or an older release. The keeper
+    therefore runs EVERY write of the record (the swap, the outcome and `triedAt` stamps, and `noWait`) one after
+    another, and the `noWait` write patches only that field onto the record as it is when its turn comes; it never
+    carries a release from an earlier read. (An earlier revision of this document called the `noWait` write safe
+    without that; it was not.)
+    **Files are fetched four at a time, and a check ends at its first failure.** An install fetches the changed files
+    with a concurrency of 4 instead of one by one (a slow, high-latency link spends most of its time waiting on round
+    trips). Each file is still hash-checked and the install is still all-or-nothing before the swap. The first file that
+    fails (missing, or not matching the signed list) ends the check at once and aborts the requests still in flight, and
+    every request has its own deadline (`RELEASE_REQUEST_DEADLINE_MS`, 5 minutes), so one stalled request cannot pin the
+    check: the failure is recorded (`triedAt`) and the next open starts a fresh check.
+    **Refusals are recorded, not shown.** What the check concluded (`lastOutcome`: current, updated, unverified,
+    unreachable, or refused with its reason) is stored in that record and answered to a page that asks the worker
+    (`fy-release-status`, `fy-release-check`). 5.0's page does not ask and has no release notice, so a refusal today
+    is visible only in that record: the installed release keeps running and nothing is weakened.
+- **Speech runtimes are listed but fetched later.** The speech runtimes (`assets/ort-wasm-simd-threaded-*.wasm`,
+  12 MB, and Vosk's `assets/vosk-*.wasm`, 3 MB) are used only by people who install an on-device
+  engine ([voice.md](voice.md)), so the update skips downloading them (`isDeferredReleaseFile`). It is still in the signed list: a request for it is
+  answered only with bytes that hash to that list, fetched at that moment and not kept in the release
+  cache.
+- **A failed check changes nothing.** The installed version keeps running, and the worker records why
+  (`lastOutcome`). 5.0 shows the reader no sentence about it yet: there is no release notice.
+- **Every machine's push worker is the same signed file.** Each paired machine gets its own
+  registration of `sw.verified.js` at `/push/<daemonId>/` for its own push subscription
+  ([cross-daemon.md](cross-daemon.md) §4b). Those copies run the same release check over the same
+  storage, so a page under a push scope is still answered from the verified release, and the page
+  audits each copy's script the way it audits the app-wide one. The audit fetches the file without the
+  copy's `?machine=` query, so it proves the signed file, not what a host might serve for that query.
+- **A replaced checker is sometimes reported.** If the browser starts installing a new worker script
+  while a verified tab is open, that tab asks the running worker to compare the script with the signed
+  list, and warns the reader if it is not the signed worker. This only **sometimes** works. See
+  [what this does not protect](#what-this-does-and-does-not-protect-against).
+
+## The model catalog rides on it
+
+The hosted app also serves `catalog/models.json` and `catalog/version.json` (docs/model-catalog.md §
+Live updates). They are ordinary listed files, so the same signature covers them, and a daemon checks
+that signature itself — with the release key compiled into it — before it takes a newer model catalog.
+No second key exists for it.
+
+## The pieces
+
+| piece                                             | role                                                                  |
+| ------------------------------------------------- | --------------------------------------------------------------------- |
+| `packages/pwa/src/lib/release-manifest.ts`        | the list's format, the signature file's format, request → listed file |
+| `packages/pwa/src/lib/release-headers.ts`         | the `_headers` rules, and the headers a verified file is served with  |
+| `packages/pwa/src/lib/release-verification.ts`    | the verifier: signature, key chain, release order, file hashes        |
+| `packages/pwa/src/lib/release-keeper.ts`          | fetch, check, cache, swap, serve; the page ↔ worker messages          |
+| `packages/pwa/src/lib/release-storage.ts`         | IndexedDB, Cache Storage and same-origin fetch, behind small ports    |
+| `packages/pwa/src/worker/service-worker.ts`       | the worker's composition root (wiring only)                           |
+| `packages/pwa/src/hooks/use-release-integrity.ts` | the page side: asks for checks, audits a new worker                   |
+| `packages/pwa/scripts/build-release.ts`           | builds the worker, writes the list and the UNSIGNED marker            |
+| `scripts/ci/sign-pwa-release.sh`                  | signs the list with openssl; the key arrives on stdin                 |
+| `scripts/ci/check-pwa-release.sh`                 | proves the list says only what the run decided, before signing/deploy |
+| `scripts/ci/verify-pwa-release.sh`                | proves the signature before a deploy                                  |
+| `packages/pwa/release-signing-key.pub`            | the public key, compiled into every worker                            |
+| `.github/workflows/pwa-pages.yaml`                | four jobs — build, sign, verify, deploy — key never meets the build   |
+
+### Wire formats
+
+`release-manifest.json` (written by `serializeReleaseManifest`; the signature covers the bytes as
+served, so a verifier never re-serialises):
+
+```json
+{
+  "version": "3.38.0",
+  "commit": "5a2e9c7…",
+  "sequence": 1234,
+  "createdAt": "2026-10-13T18:18:15.000Z",
+  "worker": "sw.verified.js",
+  "files": { "app/index.html": "<sha256 b64url>", "…": "…" },
+  "nextKey": "<optional: SPKI b64url of the next signing key>"
+}
+```
+
+`files` lists every file in `dist/` except `_headers` and `_redirects` (Pages configuration, never
+served as bytes) and the list and its signature themselves. `scripts/ci/build-pwa.sh` fails the
+build if the list and `dist/` disagree, and the deploy job checks every hash again before it uploads.
+
+`release-manifest.sig` is one line: `<SHA-256 of the signing key's SPKI, b64url>.<64-byte Ed25519
+signature, b64url>`. The fingerprint lets the verifier say "signed by a key this app does not trust"
+honestly instead of "bad signature". A build with no key writes the single word `unsigned`.
+
+### Which release is newer
+
+Releases are ordered by `sequence` and nothing else. The deploy workflow passes its own run number
+(`PWA_RELEASE_SEQUENCE`): a counter GitHub owns and only ever raises, so neither a commit's
+self-reported time nor a version number decides anything. A release whose sequence is lower than the
+installed one is refused as `older`. So is a release with the **same** sequence but a different
+commit — one of the two is a replay. A local build is sequence 0, which every deployed release
+outranks.
+
+Two consequences to know:
+
+- **Re-running an old workflow run republishes an old release** (a re-run keeps its run number), and
+  installed copies refuse it. Deploy a fix by pushing to `main` or starting a new `workflow_dispatch`.
+- **Renaming `pwa-pages.yaml` restarts the counter at 1**, and every installed copy would refuse every
+  later release as `older`. Do not rename it. If it must be renamed, add the old workflow's last run
+  number to `PWA_RELEASE_SEQUENCE` in the build job.
+
+## What the worker refuses
+
+| refusal         | meaning                                                                     | words the reader sees                               |
+| --------------- | --------------------------------------------------------------------------- | --------------------------------------------------- |
+| `unsigned`      | the `unsigned` marker, on any origin but a developer machine                | "it was not signed"                                 |
+| `malformed`     | the signature file or the list is not well-formed                           | "its signature or file list was damaged"            |
+| `unknown-key`   | signed by a key the worker does not trust, or one a later release retired   | "it was signed with a key this app does not trust"  |
+| `bad-signature` | claims a trusted key, does not verify                                       | "its signature did not match"                       |
+| `older`         | a lower sequence than the installed release, or the same one from elsewhere | "it is not newer than the version you have"         |
+| `hash-mismatch` | a listed file's bytes are not the signed bytes                              | "one of its files was not the file that was signed" |
+
+The signature is checked over the raw bytes **before** they are parsed, so nothing an unsigned list
+says can influence the decision.
+
+### Which keys a worker trusts
+
+The **one anchor is the key compiled into the running worker** (`release-signing-key.pub` at build
+time). A worker also trusts a key announced as `nextKey` by a release that verifies under a key it
+already trusts. It keeps those announcing releases as signed bytes and re-verifies them every time it
+reads them, so a key list written into IndexedDB by a page is never read at all. Keys are ranked in
+the order they were announced. Once a release signed by a later key is installed, a release signed by
+an earlier one is refused as `unknown-key`, which is how a planned rotation retires the old key.
+
+### Unsigned builds
+
+Local builds and pull-request builds have no key. They write the `unsigned` marker so "unsigned" is a
+decision the build made out loud, never a missing upload.
+
+- On a loopback hostname (`localhost`, `*.localhost`, any `127.x.x.x`, `[::1]` — the shared
+  `isLoopbackHost` rule in `@ferretry/protocol`), the worker answers "unverified": it
+  caches nothing and lets every request reach the network, so a developer sees their own build.
+  This is decided from the page's hostname, which a deploy cannot change — a production origin can
+  never accept an unsigned release, whatever the build said.
+- Anywhere else, `unsigned` is a refusal like any other.
+- **Production cannot deploy one.** The `sign` job fails when `PWA_RELEASE_SIGNING_KEY` is missing, and
+  the `deploy` job runs `scripts/ci/verify-pwa-release.sh`, which fails on the marker.
+
+## The key
+
+### Where it lives
+
+- **Private key:** the GitHub Actions secret `PWA_RELEASE_SIGNING_KEY` (PKCS#8 PEM), defined on the
+  `pwa-release` **environment**, not as a repository secret. Protect that environment **before the
+  workflow first runs**: **Settings → Environments → pwa-release → Deployment branches and tags →
+  Selected branches → `main`**. Add required reviewers if you want a human to approve each deploy.
+  GitHub creates a referenced environment that does not exist yet with **no** branch policy, so
+  until this is set, a workflow on any branch could name the environment and read the secret.
+- **Only the `sign` job holds it.** `pwa-pages.yaml` runs four jobs:
+  - **`build`** installs dependencies and builds the release, and holds no secret. Any dependency's
+    install script or build plugin runs here, so nothing it produces is trusted downstream.
+  - **`sign`** holds the key. It installs nothing and runs no build: it checks out the repository for
+    the scripts and the public keys, downloads the built release, and signs with openssl. **It never
+    signs what it has not read.** A signature makes the list's trust fields permanent for every
+    installed copy, so `scripts/ci/check-pwa-release.sh` first proves the list says only what this
+    run decided, from facts the sign job knows on its own. Any refusal stops before the key is read:
+    - only the fields of the format, and an `x.y.z` version;
+    - `sequence` is this run's number and `commit` is this run's commit;
+    - `worker` is `sw.verified.js`;
+    - `nextKey` is the checkout's `release-signing-key.next.pub`, or absent when that file is;
+    - every path is plain and none is Pages server code or configuration (`_worker.js`,
+      `_routes.json`, anything starting with `_`, `functions/`);
+    - the list names exactly the files built, each with its real hash, and nothing in the release is
+      a symlink;
+    - `_headers` and `_redirects` are byte-for-byte the checkout's.
+
+    So a compromised build cannot get a real signature on an attacker's next key (as good as the
+    stolen key) or on a huge sequence (every later release refused as older, forever). At worst it
+    spoils one release's app code, which the list still names exactly.
+
+  - **`verify`** holds no secret and has the checkout. It runs the same check, proves the signature, and hands
+    the verified bytes to `deploy` as an artifact.
+  - **`deploy`** holds only the Cloudflare token, and **never meets checkout code**: it has no `actions/checkout`,
+    no local action, no `nix develop` and no `bun`/`bunx`/`npx`, so no flake shellHook, bun resolution or script
+    from the pushed commit runs with the token in its environment. It downloads the verified artifact and runs
+    wrangler from an exact-version npm install (`WRANGLER_VERSION`, `--ignore-scripts`, in a step that holds no
+    token). `scripts/validate/release-guards.sh` holds all of that for both PWA deploy workflows. Declared gap:
+    wrangler's own dependencies are resolved by npm at install time, not from a lockfile.
+    Every action in the workflow is pinned to an exact SHA.
+
+- **In the `sign` job** the key reaches the signer on **stdin** (`printf`, a shell builtin, so no
+  process's arguments carry it), and the signer runs without it in its environment. The signer writes
+  it only to a `0600` file inside a fresh `mktemp -d` directory, which an `EXIT` trap removes. It is
+  never echoed, never an argument, and never in the workspace. The signer refuses a key whose public
+  half is not the committed `.pub`, and proves the signature before it returns.
+- **Public key:** `packages/pwa/release-signing-key.pub`, committed. The build compiles it into the
+  worker.
+
+### Generating a key
+
+```bash
+openssl genpkey -algorithm ed25519 -out pwa-release-signing-key.pem   # keep this OFF the repo
+openssl pkey -in pwa-release-signing-key.pem -pubout -out packages/pwa/release-signing-key.pub
+chmod 600 pwa-release-signing-key.pem
+```
+
+Paste the whole `.pem` (including the `BEGIN`/`END` lines) into the `PWA_RELEASE_SIGNING_KEY`
+secret of the `pwa-release` environment, commit the `.pub`, then delete the local `.pem` or move it to
+offline storage you trust.
+
+### Rotating a key (planned)
+
+A key is added to an installed app only one way: **announced by a release signed with a key it
+already trusts.**
+
+1. Generate the new key pair (above). Do not change the secret yet.
+2. Commit the new public key as `packages/pwa/release-signing-key.next.pub`. The build puts it in
+   the list as `nextKey`.
+3. Deploy. Every installed copy that accepts this release (signed by the **old** key) now trusts both
+   keys.
+4. Give installed copies time to see that release — they check when the app is opened.
+5. Swap: move the new public key to `release-signing-key.pub`, delete `release-signing-key.next.pub`,
+   and replace the secret with the new private key. Deploy. This release also carries a new
+   `sw.verified.js`, because its compiled-in key changed; the running worker accepts it as the signed
+   worker of a release it trusts.
+6. Once an installed copy accepts a release signed by the new key, it refuses any later release
+   signed by the old one. Its next worker carries only the new key.
+
+A copy that was **not opened** between steps 3 and 5 never learned the new key. It refuses the new
+releases as "signed with a key this app does not trust". When the browser then installs the new
+worker on its own, that copy reports it as a replaced worker. Then it moves to the new worker, which
+trusts the new key. Clearing the site's data (below) gets there at once.
+
+### If the key is compromised
+
+Someone holding the private key can sign a release every installed copy will accept, if they can
+also get it served from the Pages address. Act in this order:
+
+1. **Remove the secret** from the `pwa-release` environment and revoke the Cloudflare token used by
+   `pwa-pages.yaml` if the same machine or account was involved.
+2. **Generate a new key pair** and commit the new public key as `release-signing-key.pub` (do not
+   announce it through `nextKey` — that would be signed by the compromised key).
+3. **Deploy** a release signed with the new key. Installed copies refuse it ("a key this app does not
+   trust"). The release also carries a new worker, compiled with the new key. The browser installs it
+   on its own schedule, and while a tab is open the old worker reports it as a replaced worker, which
+   in this one case is expected.
+4. **Tell users to reinstall:** open the app's address, then use the browser's site settings to
+   **clear the site's data**, and reload. On a phone with the app on the home screen, remove it and
+   add it again after clearing the data. That installs the new worker and its release in one step.
+
+There is no remote way to make an installed worker distrust a key it compiled in, by design: anything
+that could would also be a way for an attacker to make it distrust the real one.
+
+## What this does and does not protect against
+
+**It protects an installed copy** against a deploy that changes the app's files, pages or headers —
+a compromised Pages project, a hijacked Cloudflare token, or a CI run on the wrong ref — **as long as
+that deploy keeps the signed worker.** Such a release is refused; the reader keeps the version they
+had and is told. A page the deploy adds, or HTML it serves at any other address, is never loaded for
+an installed copy, because every navigation is answered from the installed release. A weakened
+`_headers` changes nothing either, because the worker serves the headers it was built with.
+
+**It also protects an installed copy against a script that once ran in it** (an XSS) trying to
+outlive the tab through the worker. The script cannot make the worker serve bytes it wrote into the
+cache (they are re-hashed against the signed list). It cannot make the worker trust a key or a release
+it wrote into IndexedDB (both are re-verified from the compiled-in key). And it cannot make a good
+update look like a bad deploy (a tampered cached copy is fetched again, not refused).
+
+**It does not protect:**
+
+- **The first install (trust on first use).** A browser that has never installed the app trusts
+  whatever the site served at that moment, the worker and its key included.
+- **Against a deploy that ships a new service worker.** A browser installs a changed `sw.verified.js`
+  on its own schedule, and the worker is the checker, so a deploy that ships its own worker replaces
+  the check itself. The audit described above is the only defence, and it is weak:
+  - It runs **only if a verified tab is open** while the browser installs the new worker. The browser
+    also checks for a new worker on its own (on navigations, on push events, and at least every 24
+    hours), so the new worker can be live before the app is next opened, with no audit at all.
+  - A hostile worker can always win the race. One that calls `skipWaiting()`, claims the open tabs,
+    and reloads them is in control before the old worker has fetched the script to compare it. The
+    tab that would have shown the warning is gone.
+  - The warning is page state. It does **not** survive a reload, so even when it is shown, the next
+    load under the new worker shows nothing.
+  - **Nothing reaches the daemon.** The page has a typed hook for it (`onUnsignedWorker` in
+    `use-release-integrity.ts`) that nothing is wired to yet; the audit log is zero-trust PR C.
+
+  So this is **not prevented, and only occasionally detected**. Preventing it needs a client the
+  deploy cannot rewrite (a native app or a browser extension), which is out of scope.
+
+- **A server that lies only to the browser's worker install.** The audit compares the bytes the
+  running worker fetches for the new script with the signed list. A host that answers the browser's
+  own worker-install request (`Sec-Fetch-Dest: serviceworker`) differently from an ordinary fetch can
+  pass the audit even when it does run. A static deploy cannot make that split, but as above, it does
+  not need to.
+- **Code running in the open app.** An XSS acts with the app's full authority while the tab is open,
+  as everywhere else in the zero-trust design. What it can still do to the worker's storage:
+  - **wipe it**, after which the worker has no release, lets requests reach the network, and
+    installs whatever signed release the site serves at the next check;
+  - **put back an older release it kept a copy of** — genuine signed bytes. Once this worker has
+    installed or confirmed a newer release from the site, it remembers that release's sequence and
+    never serves a stored one below it. But that memory is the worker's own, and the browser stops an
+    idle worker within minutes. **The first page load after the worker restarts serves the restored
+    release.** That load also re-checks the site and moves forward again, but the restored release has
+    already run once. So an XSS in release N, fixed in N+1, can keep coming back: it runs again on the
+    first load after each worker restart, for as long as it keeps writing N back. Clearing the site's
+    data ends it. Ending it for good needs storage a page cannot write, which a website does not have;
+  - **break the database** (for example by upgrading its version), after which the worker cannot read
+    its record and lets requests reach the network.
+
+  None of these lets it serve its own code, but combined with a compromised deploy, wiping the
+  storage turns the next load back into a first install.
+
+- **A browser with no service worker** (an insecure origin, some private windows): nothing is
+  checked and nothing is shown.
+- **The daemon.** Daemon requests never go through this cache: the worker answers only same-origin
+  `GET`s, and passes everything else through untouched. A same-origin fetch of a file the release does
+  not list also goes to the network; only a navigation never does.
+- **A compromised signing key** — see above. The key is the root of this whole check.
+- **A copy that is never opened.** Checks happen when the app is opened or brought back into view;
+  there is no timer.
+
+## The 5.0 preview app
+
+`rebuild/preview` (that one branch and no other) deploys its own app to its own Pages project,
+`ferretry-v5` (https://ferretry-v5.pages.dev), from `.github/workflows/pwa-pages-v5.yaml`, beside production and
+touching none of it:
+
+- **The preview app follows the owner's slot, not every merge.** The app refuses a daemon whose plugin contracts differ
+  ("Reload to get the new app"), so deploying on every merge to `rebuild/5.0` / `rebuild/5.0-after` broke the slot-8
+  daemon after any contract-changing merge, until the next slot upgrade. A merge now deploys nothing. The workflow
+  triggers only on a push to `refs/heads/rebuild/preview`, a ref nobody pushes by hand: the sweep kit's `upgrade-v5` and
+  `reset-v5` (`migration/v4-to-v5/fixtures/sweep`), given a build stamped with commit X, fast-forward it to X, wait for
+  this workflow's `Deploy PWA` job to succeed for X, and only then stop and swap the daemon. Every deploy goes to the
+  project's production alias (`wrangler pages deploy --branch=rebuild/5.0`, the Pages project's production branch, a
+  project setting and not a git ref this workflow reads); the signed list names the real built commit and this run's
+  number.
+- **Never backwards, in two layers.** An installed copy refuses a release whose sequence is lower than the one it holds,
+  so an older commit behind a newer run number would strand the preview. (1) The `gate` job is a **fast pre-filter**:
+  it downloads the live site's `release-manifest.json` and `.sig`, proves the signature with
+  `scripts/ci/verify-pwa-release.sh` and requires the pushed commit to be the live commit or a descendant of it
+  (compare API), so an obviously older push builds nothing. It reads no run history (which misses a deploy made by the
+  old per-merge trigger, a cancelled run and a failed re-run) and not `event.before` (which moves with a refused
+  force-rewind), and it fails on anything it cannot read, prove or relate, except a 404 for the manifest, which it passes
+  on because it holds no Cloudflare credential and cannot tell a never-deployed project from a wrong origin. It is not the
+  authority: GitHub can re-run the `deploy` job alone, reusing a stale "allow" after the live release has moved on.
+  (2) The `project` and `verify` jobs are the **authority**, in two steps before the upload, on every attempt, and
+  neither the token nor the checkout is ever in the same job: the `deploy` job has no checkout at all. Their
+  hand-off artifacts (`pages-project-<attempt>`, `pwa-release-verified-<attempt>`) carry the run attempt in their
+  names, so a re-run of `deploy` alone finds nothing of an earlier attempt's decision and **fails closed**; re-run the
+  whole workflow or push again.
+  **`Read the production deployment`** (job `project`) holds the Pages-only token (in that step's environment alone, sent to `curl` on
+  stdin, never as an argument) and runs nothing from the checkout: it asks the Cloudflare Pages API for the project's
+  `canonical_deployment` and leaves only the fields the decision reads in an artifact (the rest of the project answer,
+  its deployment configuration, never leaves the job). **`Refuse a release that goes backwards`** (job `verify`) holds no secret, so
+  the scripts it runs from the pushed commit (`hosted-app-origin.sh`, `verify-pwa-release.sh`) never see the token. It
+  checks the deployment is of `ferretry-v5` and that its URL is `https://<first 8 characters of its id>.<alias host>`,
+  then reads and proves the signed record **from that deployment's own URL** (the alias is mutable and not bound to the
+  deployment, so the alias's record must additionally agree with it, commit and sequence, or the job fails). The live
+  commit is the API's recorded commit hash (this workflow passes `--commit-hash`; the old per-merge trigger's wrangler
+  inferred it from its checkout), which the deployment's own record must match; a deployment with no recorded hash is
+  decided by its own record. Then the live commit must be an ancestor of the commit being deployed
+  (`git merge-base --is-ancestor`, on a full-history checkout; a live commit missing from it is a failure); the **same**
+  commit is a no-op (the upload step is skipped and the job stays green, so the kit still sees a green `Deploy PWA`);
+  otherwise this run's sequence must **exceed** the live signed sequence. The API is the only first-deploy signal: **no
+  production deployment** (`canonical_deployment: null`) means nothing is older and the deploy proceeds; anything else
+  that is missing, malformed, unverifiable or disagreeing (an absent field, a missing record, a stale alias) **fails the
+  job**, as does any API error or answer it cannot parse. There is no bootstrap marker and no manual trigger
+  (`workflow_dispatch` is gone and `release-guards.sh` refuses it, and refuses a deploy job without these two steps or
+  with a secret in the second). A skipped run is green with no deploy: read the `deploy` job's own conclusion, not the
+  run's. (3) A stale commit never deploys last, below.
+- **A stale commit never deploys last.** The shared, non-cancelling concurrency group serialises the runs but does not
+  order them: pushes A then B can run B first, and re-running an older green run does the same, so A would overwrite the
+  production alias with older app code. So the `deploy` job's `Refuse a stale commit` step, the one right before
+  `wrangler pages deploy`, reads the CURRENT head of the run's own branch (read-only
+  `git ls-remote --exit-code --heads origin refs/heads/<branch>`) and lets the deploy proceed only when it equals
+  `GITHUB_SHA`. Otherwise it logs "a newer commit `<sha>` is on `<branch>`; its own run deploys it" and **exits
+  non-zero, so the `deploy` job concludes `failure`, never `success`**: a consumer that needs a green "Deploy PWA" job
+  for an exact commit (the kit's upgrade gate) correctly reads a refused deploy as not deployed. A branch read that
+  fails, or returns anything but one `<sha> refs/heads/<branch>` line, fails the step too: never a guess, never a
+  deploy. `scripts/validate/release-guards.sh` refuses a workflow whose deploy job lacks the check before the deploy
+  command (and any job `if` whose one-ref guard is followed by a top-level `||`).
+
+- **Its own counter, key and environments.** A workflow file of its own has its own run number. It signs with a key of
+  its own, kept in the `pwa-release-v5` environment (signing) while the Cloudflare credentials live in `pwa-deploy-v5`
+  (deploying), so the job that signs never holds the token and the job that deploys never holds the key. Both
+  environments allow `rebuild/preview` and nothing else. `scripts/local/setup-pwa-release-v5.sh` creates them and the
+  key; the owner runs it once, before the first run, and commits the printed public key as
+  `packages/app/release-signing-key.preview.pub` on the preview branches. An environment made for the old triggers
+  (`rebuild/5.0`, `rebuild/5.0-after`) gains `rebuild/preview` (and drops the others) with
+  `scripts/local/setup-pwa-release-v5.sh --rules-only`, which touches no secret. Until it does, a `rebuild/preview` run
+  passes `gate` and `build`, and `sign` is rejected at the environment gate ("Branch `rebuild/preview` is not allowed to
+  deploy to pwa-release-v5 due to environment protection rules"): nothing is signed or deployed and the run is red.
+- **One switch decides which app a build belongs to.** `FY_HOSTED_APP_ORIGIN` is read by `scripts/ci/hosted-app-origin.sh`
+  and nothing else. Unset, every build is production's, with `packages/app/release-signing-key.pub`. Set (the preview
+  workflow sets it), the script names the origin, the key file and the daemon's build defines, so the app's links, the
+  release key and a daemon compiled for the preview (`scripts/release/compile.sh`) agree. The origin itself is spelled in
+  one module, `packages/core/kernel/contract/hosted-app.ts`, and `scripts/validate/hosted-app-origin.sh` refuses a second
+  literal.
+- **What keeps it from releasing, and where that stops.** `scripts/validate/release-guards.sh` holds the workflow files
+  to `main`: Release is triggered only by CI on `main` (and a `workflow_run` workflow runs the DEFAULT branch's file, so
+  main's copy governs and this branch's copy decides nothing), CD's `main-only` job proves a tag is on `main` before it
+  compiles, and nothing else can write, use an environment or read a secret except behind
+  `github.ref == 'refs/heads/main'`. That is **not** "impossible from `rebuild/5.0`": a tag run uses the workflow file at
+  the tagged commit, so CD's guard covers commits made after this merge only, and a tag on an older commit runs the
+  unguarded file. A `v*` tag on a 5.0 commit made before the guard would still publish; no agent ever creates or
+  pushes a tag (team rule), and releases are tagged only by CI's semantic-release on `main`.
+- **Its Cloudflare token is its own.** The deploy reads `CLOUDFLARE_PAGES_V5_API_TOKEN` and
+  `CLOUDFLARE_PAGES_V5_ACCOUNT_ID` from `pwa-deploy-v5`, names no repository-level secret has, so it never falls back to
+  production's token; the setup script requires a Pages-only token for `ferretry-v5`. The signing key is still only as
+  safe as push access to `rebuild/preview`: anyone who can push that branch can edit the workflow.
