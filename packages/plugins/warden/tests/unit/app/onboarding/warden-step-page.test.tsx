@@ -176,7 +176,7 @@ describe('the Warden step page', () => {
     const { page, run, patches } = await open();
     const ids = [...page.container.querySelectorAll('[data-choice]')].map(card => card.getAttribute('data-choice'));
     expect(ids).toEqual(['rules', 'jev', 'llm']);
-    expect(page.container.querySelector('[data-choice-cards]')?.getAttribute('data-layout')).toBe('stack');
+    expect(page.container.querySelector('[data-choice-list]')?.getAttribute('data-layout')).toBe('list');
     expect(page.container.querySelector('[data-selected="true"]')?.getAttribute('data-choice')).toBe('rules');
     expect(run.events).toEqual(['ready', 'commit']);
     expect(patches).toEqual([]);

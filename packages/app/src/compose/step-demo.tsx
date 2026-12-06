@@ -2,7 +2,7 @@
  * STEP DEMO: where a page's example animation goes.
  *
  *   <StepPageFrame …>
- *     <ChoiceCards layout="stack" … />
+ *     <ChoiceList mode="one" … />
  *     <StepDemo><PermissionDemo /></StepDemo>
  *   </StepPageFrame>
  *

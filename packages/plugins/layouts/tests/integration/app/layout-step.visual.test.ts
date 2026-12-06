@@ -87,7 +87,7 @@ const open = async (variant: Variant, query = '') => {
   const problems: string[] = [];
   tab.on('pageerror', error => problems.push(error.message));
   await tab.goto(`${origin}/?theme=studio-${variant.scheme}${query}`);
-  await tab.waitForSelector('[data-layout-step] [data-choice-cards]');
+  await tab.waitForSelector('[data-layout-step] [data-choice-list]');
   return { tab, problems, close: async () => await context.close() };
 };
 
@@ -194,12 +194,12 @@ describe('r11 O11: the first-run Layout page', () => {
         // Each question's cards are stacked: one x and width, y strictly increasing.
         for (const cards of m.groups) {
           expect(cards).toHaveLength(2);
-          expect(Math.abs(cards[0]!.x - cards[1]!.x)).toBeLessThan(0.5);
-          expect(Math.abs(cards[0]!.w - cards[1]!.w)).toBeLessThan(0.5);
-          expect(cards[1]!.y).toBeGreaterThan(cards[0]!.bottom - 0.5);
+          expect(Math.abs((cards[0]?.x ?? 0) - (cards[1]?.x ?? 0))).toBeLessThan(0.5);
+          expect(Math.abs((cards[0]?.w ?? 0) - (cards[1]?.w ?? 0))).toBeLessThan(0.5);
+          expect(cards[1]?.y ?? 0).toBeGreaterThan((cards[0]?.bottom ?? 0) - 0.5);
         }
         if (variant.phone) {
-          expect(m.demo.bottom).toBeLessThanOrEqual(m.allCards[0]!.y + 1);
+          expect(m.demo.bottom).toBeLessThanOrEqual((m.allCards[0]?.y ?? 0) + 1);
           expect(m.demo.h).toBeLessThanOrEqual(140);
           expect(m.overflowX, 'no sideways scroll').toBe(false);
           for (const button of m.footer) {
@@ -209,7 +209,9 @@ describe('r11 O11: the first-run Layout page', () => {
         } else {
           const cardsRight = Math.max(...m.allCards.map(card => card.right));
           expect(m.demo.x, 'the demo is right of the cards').toBeGreaterThan(cardsRight + 32);
-          expect(Math.abs(m.demo.y - m.allCards[0]!.y), 'top-aligned with the first card').toBeLessThanOrEqual(48);
+          expect(Math.abs(m.demo.y - (m.allCards[0]?.y ?? 0)), 'top-aligned with the first card').toBeLessThanOrEqual(
+            48,
+          );
         }
         expect(m.bodyText.length, `the page's words: ${JSON.stringify(m.bodyText)}`).toBeLessThanOrEqual(160);
         expect(m.bodyButtons, 'no button of its own on the page').toBe(0);

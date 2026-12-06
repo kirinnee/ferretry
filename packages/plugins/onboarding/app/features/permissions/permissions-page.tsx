@@ -7,7 +7,7 @@
  * does not parse, or a change to it waits for the owner) shows its harness as unknown, writes nothing and says where to change it.
  * The dangerous-rm waiver is a separate Settings switch and is NOT offered here.
  */
-import { ChoiceCards, type ChoiceOption, StepDemo } from '@ferretry/app';
+import { ChoiceList, type ChoiceListOption, StepDemo } from '@ferretry/app';
 import type { StepHost } from '@ferretry/kernel/contract';
 import { PermissionDemo } from '@ferretry/plugin-runtimes/import-kit';
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -31,9 +31,9 @@ export interface ReadFile {
   readonly pending: boolean;
 }
 
-const OPTIONS: readonly ChoiceOption[] = [
-  { id: 'auto', title: 'Auto mode', line: 'Asks before risky things.' },
-  { id: 'skip', title: 'Skip permissions', line: 'Never asks.' },
+const OPTIONS: readonly ChoiceListOption[] = [
+  { id: 'auto', title: 'Auto mode', value: 'Asks before risky things.' },
+  { id: 'skip', title: 'Skip permissions', value: 'Never asks.' },
 ];
 
 const HELD = 'Saved, but the owner has to confirm it before it takes effect. Press Next to go on.';
@@ -215,10 +215,10 @@ export function PermissionsPage({
               <section key={harness.key} className="flex min-w-0 flex-col gap-2" data-permissions-harness={harness.key}>
                 <h3 className="m-0 text-cell font-semibold text-fg">{harness.label}</h3>
                 {entry?.kind === 'mode' ? (
-                  <ChoiceCards
+                  <ChoiceList
                     label={`${harness.label} permissions`}
-                    layout="stack"
-                    options={OPTIONS}
+                    mode="one"
+                    groups={[{ id: harness.key, label: harness.label, options: OPTIONS }]}
                     value={shown[harness.key] ?? entry.mode}
                     onChange={next => pick(harness.key, next as Mode)}
                   />

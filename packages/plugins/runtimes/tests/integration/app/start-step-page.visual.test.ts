@@ -187,7 +187,7 @@ describe('r11 O14: the first-run Start from page', () => {
               .filter((node): node is Element => node !== null)
               .map(box),
             viewport: window.innerWidth,
-            clipped: [...document.querySelectorAll('.fy-cc__title, .fy-cc__line')]
+            clipped: [...document.querySelectorAll('.fy-cl__title, .fy-cl__value')]
               .filter(node => node.scrollWidth > node.clientWidth)
               .map(node => node.textContent),
             tabStops: document.querySelectorAll('input[type="radio"][tabindex="0"]').length,
@@ -270,7 +270,7 @@ describe('r11 O14: the first-run Start from page', () => {
         console.log(`O14 copy ${viewport.name} ${mode}: ${String(copyText.length)} chars`);
         expect(copyText.length).toBeLessThanOrEqual(160);
         const order = await tab.evaluate(() => {
-          const cards = document.querySelector('[data-choice-cards]')?.getBoundingClientRect();
+          const cards = document.querySelector('[data-choice-list]')?.getBoundingClientRect();
           const copy = document.querySelector('[data-copy-settings], [data-copy-no-sources]')?.getBoundingClientRect();
           return { cardsBottom: cards?.bottom ?? 0, copyTop: copy?.top ?? 0 };
         });

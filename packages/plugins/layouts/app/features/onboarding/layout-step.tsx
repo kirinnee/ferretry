@@ -13,7 +13,7 @@
  *
  * The bottom bar is not offered here: owner answer C2 keeps it a switch in Settings › Layout only.
  */
-import { ChoiceCards, type DeviceLayout, StepDemo, type Viewport } from '@ferretry/app';
+import { ChoiceList, type DeviceLayout, StepDemo, type Viewport } from '@ferretry/app';
 import type { StepHost } from '@ferretry/kernel/contract';
 import { useEffect, useRef, useState } from 'react';
 import { LayoutDemo, type LayoutDemoProps } from './layout-step-demos.tsx';
@@ -83,13 +83,19 @@ export function LayoutStep({ step, device, viewport }: LayoutStepProps) {
           <h2 id={`fy-lstep-${question.id}`} className="fy-lstep__name">
             {question.name}
           </h2>
-          <ChoiceCards
+          <ChoiceList
             label={question.name}
-            layout="stack"
+            mode="one"
             value={shown(question)}
             onChange={answer => choose(question, answer)}
             disabled={saving}
-            options={question.answers.map(answer => ({ id: answer.id, title: answer.title, line: answer.line }))}
+            groups={[
+              {
+                id: question.id,
+                label: question.name,
+                options: question.answers.map(answer => ({ id: answer.id, title: answer.title, value: answer.line })),
+              },
+            ]}
           />
         </section>
       ))}

@@ -131,7 +131,7 @@ const measure = async (tab: Page) =>
       return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom };
     };
     const body = document.querySelector('.fy-spf__body') as HTMLElement;
-    const titles = [...document.querySelectorAll('[data-choice] .fy-cc__title')].map(
+    const titles = [...document.querySelectorAll('[data-choice] .fy-cl__title')].map(
       node => (node as HTMLElement).innerText,
     );
     let words = body.innerText;
