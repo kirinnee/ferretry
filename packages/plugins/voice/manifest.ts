@@ -247,8 +247,8 @@ export default definePlugin({
   // First run, this DEVICE's half (r10 O15): Voice (the engine cards), then Speed-ups (the keys this browser holds), which
   // draws only after a local engine was picked. Both configure the browser, so each is asked once per device.
   onboarding: [
-    { id: 'voice', title: 'Voice', order: 3, side: 'client', stepHost: true },
-    { id: 'speedups', title: 'Speed-ups', order: 4, side: 'client', stepHost: true },
+    { id: 'voice', title: 'Voice', order: 3, side: 'client', stepHost: true, asked: false },
+    { id: 'speedups', title: 'Speed-ups', order: 4, side: 'client', stepHost: true, asked: false },
   ],
 
   // What a ferret is told about voice mode (`instructions/voice.md`): Voice's own words, so with Voice off a ferret is told

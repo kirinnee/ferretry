@@ -46,7 +46,7 @@ export const pagesOf = (flow: Flow): readonly FlowStep[] => [
 ];
 
 /** A daemon step the machine recorded an answer for, or a client step left for later, was answered before this run. */
-const isAnsweredBefore = (step: FlowStep, later: ReadonlySet<string>): boolean =>
+export const isAnsweredBefore = (step: FlowStep, later: ReadonlySet<string>): boolean =>
   step.phase === 'daemon' ? step.state !== undefined && step.state !== 'pending' : later.has(step.key);
 
 /** "Which AI do you want to use?": its answer (the pick) is memory of one run, never stored (see `answeredBefore`). */

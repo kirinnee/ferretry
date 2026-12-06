@@ -148,6 +148,21 @@ function ProjectSetupPage({ step }: { readonly step: StepHost }): ReactNode {
   }, [step]);
   return <p>folders</p>;
 }
+/**
+ * A step the manifest declares `asked: false`: its page is never drawn, and the closing page runs the save it registers. Each
+ * save records what it wrote, so a test can say what was written, in what order, and how many times.
+ */
+const defaults: { writes: string[]; refuse: Set<string> } = { writes: [], refuse: new Set() };
+function DefaultWritePage({ step, subject, value }: { step: StepHost; subject: string; value: string }): ReactNode {
+  useEffect(() => {
+    step.ready();
+    step.commit(async () => {
+      defaults.writes.push(`${subject}=${value}`);
+      if (defaults.refuse.has(subject)) throw new Error('locked');
+    });
+  }, [step, subject, value]);
+  return <p data-default-page={subject}>a page nobody should see</p>;
+}
 /** A page that keeps its host and calls it late, after the person has moved on. */
 const stale: { host: StepHost | undefined } = { host: undefined };
 function StalePage({ step }: { readonly step: StepHost }): ReactNode {
@@ -285,6 +300,10 @@ const PAGES: Readonly<Record<string, (step: StepHost) => ReactNode>> = {
   'fake-pack.forgot': step => <ReadyPage step={step} />,
   'projects.folders': step => <ProjectSetupPage step={step} />,
   'projects.github': step => <ReadyPage step={step} />,
+  'onboarding.permissions': step => (
+    <DefaultWritePage step={step} subject="onboarding.permissions" value="autonomous" />
+  ),
+  'warden.warden': step => <DefaultWritePage step={step} subject="warden.warden" value="rules" />,
   // A pick's own pages (the real ones are the harness plugins'): each is ready at once; the Ready page is the real shared body.
   ...Object.fromEntries(
     ['claude-code', 'codex'].flatMap(plugin => [
@@ -308,6 +327,7 @@ const PAGES: Readonly<Record<string, (step: StepHost) => ReactNode>> = {
 const DRAWN_BY: Readonly<Record<string, string>> = {
   'onboarding.agents': 'agents-step',
   'fake-pack.scan-reader': 'step',
+  'onboarding.permissions': 'name-step',
 };
 
 const stepPanel = (plugin: string, id: string): PlacedPanel => ({
@@ -468,6 +488,7 @@ function setup(options: {
       stepPanel('projects', 'step'),
       stepPanel('runtimes', 'step'),
       stepPanel('lessons', 'step'),
+      stepPanel('warden', 'step'),
     ],
   };
   const tree = (
@@ -2082,5 +2103,131 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     const link = row('client:projects.github')?.querySelector('a');
     expect(link?.getAttribute('href')).toBe('/d/fy_daemon_a/settings/git-accounts/accounts');
     expect(row('client:projects.github')?.textContent).toContain('Finish later');
+  });
+});
+
+describe('steps the setup never asks (asked: false)', () => {
+  const unasked = (plugin: string, id: string, title: string, order: number, side: 'daemon' | 'client' = 'daemon') => ({
+    plugin,
+    id,
+    title,
+    order,
+    side,
+    stepHost: true as const,
+    asked: false as const,
+    state: 'pending' as const,
+  });
+  const welcome = fakeDaemon(A, 'Studio').steps.find(step => step.id === 'welcome');
+  const machine = (state: 'pending' | 'done' = 'pending'): Machine => ({
+    id: A,
+    name: 'Studio',
+    steps: [
+      { ...must(welcome, 'a welcome step'), state },
+      { ...unasked('onboarding', 'permissions', 'Permissions', 6), state },
+      { ...unasked('warden', 'warden', 'Let the Warden watch your ferrets?', 60), state },
+      unasked('projects', 'github', 'Connect GitHub', 91, 'client'),
+    ],
+  });
+  const settleAll = async (): Promise<void> => {
+    for (let round = 0; round < 6; round += 1) await settle();
+  };
+  const reachEnd = async (run: ReturnType<typeof setup>): Promise<void> => {
+    view = await mount(run.tree);
+    await settle();
+    await next();
+    await settleAll();
+  };
+  const rowKeys = (): string[] =>
+    [...(view?.container.querySelectorAll('[data-defaults-row]') ?? [])].map(row =>
+      String(row.getAttribute('data-defaults-row')),
+    );
+  const reset = (): void => {
+    defaults.writes = [];
+    defaults.refuse = new Set();
+  };
+
+  it('never draws a page for it, and the bar and the total count only the asked steps', async () => {
+    reset();
+    view = await mount(setup({ machines: [machine()] }).tree);
+    await settle();
+    expect(pageKey()).toBe('fake-pack.welcome');
+    expect(progressText()).toStartWith('Step 1 of 1');
+    expect(view.container.querySelector('[data-default-page]')).toBeNull();
+    expect(defaults.writes).toEqual([]);
+    await next();
+    await settleAll();
+    expect(view.container.querySelector('[data-default-page]')).toBeNull();
+    expect(view.container.querySelector('[data-flow-page="onboarding.permissions"]')).toBeNull();
+  });
+
+  it('answers each with its OWN default at the closing page: written once, recorded done, listed with a working Change link', async () => {
+    reset();
+    const run = setup({ machines: [machine()] });
+    await reachEnd(run);
+    expect(view?.container.querySelector('[data-flow-end]')).not.toBeNull();
+    expect(defaults.writes).toEqual(['onboarding.permissions=autonomous', 'warden.warden=rules']);
+    expect(run.answers.filter(answer => answer.state === 'done').map(answer => answer.step)).toEqual(
+      expect.arrayContaining(['permissions', 'warden']),
+    );
+    // Permissions has real authority: it is the FIRST row, and every row's Change link goes to its own Settings page.
+    expect(rowKeys()).toEqual(['onboarding.permissions', 'warden.warden']);
+    const change = (key: string) =>
+      view?.container.querySelector(`[data-defaults-change="${key}"]`)?.getAttribute('href');
+    expect(change('onboarding.permissions')).toBe(`/d/${A}/settings/runtimes/agents`);
+    expect(change('warden.warden')).toBe(`/d/${A}/settings/warden`);
+    expect(view?.container.querySelector('[data-defaults-pending]')).toBeNull();
+  });
+
+  it('offers GitHub on the closing page and never answers it for the person', async () => {
+    reset();
+    const run = setup({ machines: [machine()] });
+    await reachEnd(run);
+    const offer = view?.container.querySelector('[data-flow-end-offer="github"]');
+    expect(offer).not.toBeNull();
+    expect(view?.container.querySelector('[data-flow-end-offer-link="github"]')?.getAttribute('href')).toBe(
+      `/d/${A}/settings/git-accounts/accounts`,
+    );
+    expect(rowKeys()).not.toContain('projects.github');
+    expect(run.store.get(CLIENT_LEDGER_KEY) ?? '').not.toContain('projects.github');
+  });
+
+  it('a reload after the defaults were recorded writes nothing again', async () => {
+    reset();
+    await reachEnd(setup({ machines: [machine()] }));
+    expect(defaults.writes).toHaveLength(2);
+    await view?.unmount();
+    // The machine now holds both answers; a fresh flow resumes at the closing page.
+    view = await mount(setup({ machines: [machine('done')] }).tree);
+    await settleAll();
+    expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
+    expect(defaults.writes).toHaveLength(2);
+    expect(rowKeys()).toEqual(['onboarding.permissions', 'warden.warden']);
+  });
+
+  it('a reload with only the first recorded writes only the second, and the first is never written twice', async () => {
+    reset();
+    const half: Machine = {
+      ...machine(),
+      steps: machine().steps.map(step => (step.id === 'permissions' ? { ...step, state: 'done' as const } : step)),
+    };
+    view = await mount(setup({ machines: [half] }).tree);
+    await settle();
+    await next();
+    await settleAll();
+    expect(defaults.writes).toEqual(['warden.warden=rules']);
+  });
+
+  it('a refused default is left for later and stops the rest: nothing else is written, one refusal meets the person', async () => {
+    reset();
+    defaults.refuse = new Set(['onboarding.permissions']);
+    const run = setup({ machines: [machine()] });
+    await reachEnd(run);
+    expect(defaults.writes).toEqual(['onboarding.permissions=autonomous']);
+    expect(run.answers.filter(answer => answer.state === 'later').map(answer => answer.step)).toEqual(
+      expect.arrayContaining(['permissions', 'warden']),
+    );
+    const row = view?.container.querySelector('[data-defaults-row="onboarding.permissions"]');
+    expect(row?.getAttribute('data-defaults-state')).toBe('later');
+    expect(row?.textContent).toContain('Set up');
   });
 });

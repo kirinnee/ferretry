@@ -45,6 +45,8 @@ export interface OnboardingEntry {
   readonly stepHost?: true;
   /** See `OnboardingDecl.informational`. */
   readonly informational?: true;
+  /** See `OnboardingDecl.asked`. */
+  readonly asked?: false;
 }
 
 /** Frozen after every build (§7.6 step 5). */

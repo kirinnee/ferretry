@@ -9,6 +9,7 @@ import {
   type FlowSegment,
   type PairedDaemon,
   stepsOf,
+  unaskedSteps,
 } from '../../../app/lib/flatten.ts';
 import { fakeDaemon, FAKE_PLUGIN } from '../../fixtures/fake-steps/index.ts';
 
@@ -256,5 +257,46 @@ describe('flattening: which pages are written against StepHost', () => {
       'voice.voice': true,
       'old.thing': false,
     });
+  });
+});
+
+describe('flattening: steps the setup never asks (asked: false)', () => {
+  const daemon: PairedDaemon = {
+    id: A,
+    name: 'Studio',
+    steps: [
+      view('onboarding', 'agents', 2, 'daemon', { stepHost: true }),
+      view('onboarding', 'permissions', 6, 'daemon', { stepHost: true, asked: false }),
+      view('layouts', 'layout', 2, 'client', { stepHost: true, asked: false }),
+      view('access', 'passkey', 3, 'client', { stepHost: true }),
+    ],
+  };
+
+  test('a step carries its asked:false flag, on both sides', () => {
+    const flow = flattenFlow({ journey: 'first-time', target: A, daemons: [daemon], ledger: EMPTY_LEDGER });
+    const flags = Object.fromEntries(stepsOf([...flow.daemon, ...flow.client]).map(step => [step.key, step.asked]));
+    expect(flags).toEqual({
+      'onboarding.agents': undefined,
+      'onboarding.permissions': false,
+      'layouts.layout': false,
+      'access.passkey': undefined,
+    });
+  });
+
+  test('askableSteps never offers it, and unaskedSteps lists exactly those not already set on this device', () => {
+    const flow = flattenFlow({ journey: 'first-time', target: A, daemons: [daemon], ledger: EMPTY_LEDGER });
+    expect(askableSteps(flow.daemon).map(step => step.key)).toEqual(['onboarding.agents']);
+    expect(askableSteps(flow.client).map(step => step.key)).toEqual(['access.passkey']);
+    expect(unaskedSteps(flow.daemon).map(step => step.key)).toEqual(['onboarding.permissions']);
+    expect(unaskedSteps(flow.client).map(step => step.key)).toEqual(['layouts.layout']);
+    const set = withClientStep(EMPTY_LEDGER, 'layouts', 'layout', A, AT);
+    const again = flattenFlow({ journey: 'first-time', target: A, daemons: [daemon], ledger: set });
+    expect(unaskedSteps(again.client)).toEqual([]);
+  });
+
+  test('the first unanswered page is never an unasked one', () => {
+    const flow = flattenFlow({ journey: 'first-time', target: A, daemons: [daemon], ledger: EMPTY_LEDGER });
+    expect(firstUnanswered(flow.daemon)?.key).toBe('onboarding.agents');
+    expect(firstUnanswered(flow.client)?.key).toBe('access.passkey');
   });
 });

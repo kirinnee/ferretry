@@ -257,6 +257,12 @@ export interface OnboardingDecl {
   readonly stepHost?: true;
   /** True when the step only SHOWS something (a tool's Ready page): it never holds the first run open, so adding one to a finished setup never reopens it. */
   readonly informational?: true;
+  /**
+   * `false` when the step is never ASKED: the setup flow never draws a page for it, answers it with its own default at the
+   * closing page (its page is mounted hidden and its registered save runs once), and lists it there as "set for you" with a
+   * Change link. Absent means asked.
+   */
+  readonly asked?: false;
 }
 
 /**

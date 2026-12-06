@@ -10,6 +10,7 @@
  */
 import {
   daemonHomeHref,
+  daemonSettingsHref,
   PanelSlot,
   StepDemo,
   StepPageFrame,
@@ -18,13 +19,16 @@ import {
   useSlotHasUsablePanels,
 } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
+
 import './end-page.css';
 import { ONBOARDING_END_SLOT } from '../../../contract/index.ts';
 import type { Unsaved } from './use-setup-flow.ts';
 import { type ReactNode, useMemo } from 'react';
 import type { SummaryStep } from '../../views/steps-screen.tsx';
 import type { RuntimesRead } from './runtimes-made.ts';
+import { DefaultsSummary } from './defaults-summary.tsx';
 import { leftToFinish, SetupSummary } from './setup-summary.tsx';
+import { RouterLink } from '../../views/steps-screen.tsx';
 import { addProjectHref, continueConversationHref, projectAction } from '../stepper/project-action.ts';
 
 /** The picture, in the frame's demo column. */
@@ -48,6 +52,22 @@ function SlotPicture({ daemon }: { readonly daemon: string }): ReactNode {
   ) : null;
 }
 
+/** The step whose page is an offer on this page rather than a default (`projects.github`: an account is the person's to connect). */
+const GITHUB_OFFER = 'projects.github';
+
+/** "Connect GitHub": an offer, never applied for the person. It goes to the one place accounts are connected. */
+function GithubOffer({ daemon }: { readonly daemon: string }): ReactNode {
+  return (
+    <section className="fy-end__start" data-flow-end-offer="github" aria-label="Offer">
+      <h2 className="fy-end__heading">Connect GitHub</h2>
+      <p className="fy-end__note">Optional. Lets your ferrets open pull requests and read private repositories.</p>
+      <RouterLink href={daemonSettingsHref(daemon, 'git-accounts', 'accounts')} data-flow-end-offer-link="github">
+        Connect GitHub ›
+      </RouterLink>
+    </section>
+  );
+}
+
 export function EndPage({
   daemon,
   opens,
@@ -56,6 +76,7 @@ export function EndPage({
   unsaved = [],
   runtimesRead = 'made',
   onRetry,
+  offers = [],
   picture,
 }: {
   readonly daemon: string;
@@ -66,6 +87,8 @@ export function EndPage({
   /** Answers the machine did not take: each is named, with its own Try again. */
   readonly unsaved?: readonly Unsaved[];
   readonly onRetry?: (key: string) => void;
+  /** The offers this page makes, by step key (`projects.github`): a card each, drawn after the summary. */
+  readonly offers?: readonly string[];
   /** Where the machine's runtime check stands: until it has answered (or when it could not), the heading claims nothing. */
   readonly runtimesRead?: RuntimesRead;
   /** Stands in for the `onboarding.end` slot's picture (a browser scene has no shell); `null` is no picture. */
@@ -88,7 +111,7 @@ export function EndPage({
   const heading = unsure
     ? { title: 'Done', line: failedRead ? "Could not check this machine's runtimes." : 'Checking this machine…' }
     : left.length === 0
-      ? { title: "You're set up", line: 'Your machine is ready.' }
+      ? { title: "You're set.", line: 'Your machine is ready.' }
       : { title: 'Setup is partly done', line: `Still to finish: ${left.join(', ')}.` };
   const home = (): void => router?.navigate(opens?.href ?? daemonHomeHref(daemon));
   return (
@@ -122,6 +145,8 @@ export function EndPage({
           <Picture>{picture}</Picture>
         )}
         <SetupSummary daemon={daemon} steps={summary} />
+        <DefaultsSummary daemon={daemon} steps={summary} />
+        {offers.includes(GITHUB_OFFER) ? <GithubOffer daemon={daemon} /> : null}
         {action === undefined ? null : (
           <section className="fy-end__start" data-flow-end-start="" aria-label="Start with">
             <div className="fy-end__actions">

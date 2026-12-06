@@ -9,6 +9,7 @@ import { daemonSettingsHref, deviceSettingsHref } from '@ferretry/app';
 import { Check, Minus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { RouterLink, type SummaryStep } from '../../views/steps-screen.tsx';
+import { defaultsLeft } from './defaults-summary.tsx';
 import './end-page.css';
 
 /** The plugin whose setup page names the machine itself. */
@@ -67,9 +68,12 @@ const segmentsOf = (steps: readonly SummaryStep[]): readonly Segment[] => {
 export const leftToFinish = (steps: readonly SummaryStep[]): readonly string[] =>
   steps.some(step => step.state === 'pending')
     ? []
-    : segmentsOf(steps)
-        .filter(segment => segment.state !== 'done')
-        .map(segment => segment.name);
+    : [
+        ...segmentsOf(steps.filter(step => step.asked !== false))
+          .filter(segment => segment.state !== 'done')
+          .map(segment => segment.name),
+        ...defaultsLeft(steps),
+      ];
 
 /** Where a page left for later is finished: the page's own place when it has one (Connect GitHub is the GitHub accounts tab), else this device's settings. */
 const GITHUB_ACCOUNTS_PAGE = 'projects.github';
@@ -140,7 +144,8 @@ export function SetupSummary({
   readonly steps: readonly SummaryStep[];
 }): ReactNode {
   if (steps.length === 0 || steps.some(step => step.state === 'pending')) return null;
-  const all = segmentsOf(steps);
+  // The steps the setup never asked are DefaultsSummary's rows, never a checklist's.
+  const all = segmentsOf(steps.filter(step => step.asked !== false));
   const of = (phase: Phase): readonly Segment[] => {
     const mine = all.filter(segment => segment.phase === phase);
     // The machine's own page (its name) is not a thing to list while anything else was brought in or left.

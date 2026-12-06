@@ -123,9 +123,17 @@ export default definePlugin({
 
   onboarding: [
     { id: 'agents', title: 'Which AI tools should your ferrets use?', order: 2, group: 'AI tools', stepHost: true },
-    { id: 'name', title: 'Name this machine', order: 5, group: 'This machine', stepHost: true },
-    { id: 'permissions', title: 'Permissions', order: 6, group: 'This machine', stepHost: true },
-    { id: 'appearance', title: 'Appearance', order: 1, side: 'client', group: 'This device', stepHost: true },
+    { id: 'name', title: 'Name this machine', order: 5, group: 'This machine', stepHost: true, asked: false },
+    { id: 'permissions', title: 'Permissions', order: 6, group: 'This machine', stepHost: true, asked: false },
+    {
+      id: 'appearance',
+      title: 'Appearance',
+      order: 1,
+      side: 'client',
+      group: 'This device',
+      stepHost: true,
+      asked: false,
+    },
   ],
 
   data: {

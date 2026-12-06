@@ -335,7 +335,7 @@ describe('the last page', () => {
           await tab.goto(`${origin}/?case=clean&theme=studio-${mode}`);
           await tab.waitForSelector('[data-flow-end]');
           expect(await tab.locator('[data-onboarding-later-link]').count()).toBe(0);
-          expect(await tab.locator('.fy-spf__title').innerText(), 'all done: it says so').toBe("You're set up");
+          expect(await tab.locator('.fy-spf__title').innerText(), 'all done: it says so').toBe("You're set.");
           expect(await tab.locator('[data-end-state="done"]').count()).toBe(
             await tab.locator('[data-end-row]').count(),
           );

@@ -1,0 +1,152 @@
+/**
+ * WHAT WAS SET FOR YOU: one list, one row per step the setup never asked (`asked: false`), each in words with a Change link into
+ * its own Settings page. It is ONE component on purpose: the closing page draws it today, and O8's "Review" sheet draws the same
+ * list later with the same links, so nothing is written twice.
+ *
+ * The words describe the default each plugin applies itself (`defaults-host.tsx` runs the plugin's own write); this table holds
+ * only words and where to change them, never a value to write. Permissions comes FIRST: it is the one default with real authority.
+ * A step the machine did not need (Shells when nix is present) is not listed; a step whose default could not be applied says
+ * it was left for later and links to the same page as "Set up".
+ */
+import { daemonSettingsHref, deviceSettingsHref } from '@ferretry/app';
+import { Check, Minus } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { RouterLink, type SummaryStep } from '../../views/steps-screen.tsx';
+import './end-page.css';
+
+interface Words {
+  /** The row's name. */
+  readonly name: string;
+  /** What the default is, in words. */
+  readonly words: string;
+  /** Where to change it. */
+  readonly href: (daemon: string) => string;
+}
+
+/** The step key (`<plugin>.<id>`) to its words. Order here is the order of the list, after Permissions. */
+const WORDS: Readonly<Record<string, Words>> = {
+  'onboarding.permissions': {
+    name: 'Permissions',
+    words: "Your ferrets work on their own, inside Ferretry's autonomous defaults.",
+    href: daemon => daemonSettingsHref(daemon, 'runtimes', 'agents'),
+  },
+  'onboarding.name': {
+    name: 'Machine name',
+    words: "Named after this computer's host name.",
+    href: daemon => daemonSettingsHref(daemon),
+  },
+  'warden.warden': {
+    name: 'Warden',
+    words: 'Watches your ferrets with rules only: free, and no key needed.',
+    href: daemon => daemonSettingsHref(daemon, 'warden'),
+  },
+  'lessons.lessons': {
+    name: 'Lessons',
+    words: "Keeps this machine's current lessons setting.",
+    href: daemon => daemonSettingsHref(daemon, 'lessons'),
+  },
+  'shells.nix': {
+    name: 'Shells',
+    words: 'Uses the tools already on this machine.',
+    href: daemon => daemonSettingsHref(daemon, 'shells'),
+  },
+  'onboarding.appearance': {
+    name: 'Look',
+    words: "Follows your device's light or dark, with the default style and text size.",
+    href: deviceSettingsHref,
+  },
+  'layouts.layout': {
+    name: 'Layout',
+    words: 'Words and compact on a phone; icons and roomy on a desktop.',
+    href: daemon => daemonSettingsHref(daemon, 'layouts', 'layout'),
+  },
+  'voice.voice': {
+    name: 'Voice',
+    words: 'Off. Your first tap on the microphone offers it.',
+    href: daemon => daemonSettingsHref(daemon, 'voice', 'voice'),
+  },
+  'voice.speedups': {
+    name: 'Speed-ups',
+    words: 'Off until you add a key.',
+    href: daemon => daemonSettingsHref(daemon, 'voice', 'speedups'),
+  },
+};
+
+/** The one default with real authority is listed first. */
+const FIRST = 'onboarding.permissions';
+
+const keyOf = (step: SummaryStep): string => `${step.plugin}.${step.id}`;
+
+/** A step the machine passed over (not needed here) is not a thing that was set for anyone. */
+const listed = (step: SummaryStep): boolean => step.asked === false && step.state !== 'skipped' && keyOf(step) in WORDS;
+
+/** The rows of the list, in order: permissions, then the rest as the table has them. */
+const defaultedRows = (steps: readonly SummaryStep[]): readonly SummaryStep[] => {
+  const order = Object.keys(WORDS);
+  return steps
+    .filter(listed)
+    .sort(
+      (a, b) =>
+        Number(keyOf(b) === FIRST) - Number(keyOf(a) === FIRST) || order.indexOf(keyOf(a)) - order.indexOf(keyOf(b)),
+    );
+};
+
+/** The names of the defaults that could not be applied (left for later), for the page's heading. */
+export const defaultsLeft = (steps: readonly SummaryStep[]): readonly string[] =>
+  defaultedRows(steps)
+    .filter(step => step.state !== 'done' && step.state !== 'found' && step.state !== 'pending')
+    .map(step => WORDS[keyOf(step)]?.name ?? step.title);
+
+function Row({ daemon, step }: { readonly daemon: string; readonly step: SummaryStep }): ReactNode {
+  const key = keyOf(step);
+  const words = WORDS[key];
+  if (words === undefined) return null;
+  const set = step.state === 'done' || step.state === 'found';
+  const Mark = set ? Check : Minus;
+  return (
+    <li className="fy-end__row" data-defaults-row={key} data-defaults-state={set ? 'set' : 'later'}>
+      <span className="fy-end__mark" data-mark={set ? 'done' : 'none'} aria-hidden="true">
+        <Mark size={14} strokeWidth={3} />
+      </span>
+      <span className="fy-end__name">
+        {words.name}
+        <span className="fy-end__note">{set ? words.words : 'Left for later'}</span>
+      </span>
+      <RouterLink
+        href={words.href(daemon)}
+        aria-label={`${set ? 'Change' : 'Set up'} ${words.name}`}
+        data-defaults-change={key}
+      >
+        {set ? 'Change ›' : 'Set up ›'}
+      </RouterLink>
+    </li>
+  );
+}
+
+export function DefaultsSummary({
+  daemon,
+  steps,
+}: {
+  readonly daemon: string;
+  readonly steps: readonly SummaryStep[];
+}): ReactNode {
+  const rows = defaultedRows(steps);
+  if (rows.length === 0) return null;
+  // Still being set (a default is on its way): say so rather than list a tick that may not come.
+  if (steps.some(step => step.asked === false && step.state === 'pending'))
+    return (
+      <p role="status" className="fy-end__note" data-defaults-pending="">
+        Setting up your defaults…
+      </p>
+    );
+  return (
+    <section className="fy-end__list" data-end-list="defaults" aria-label="Set for you">
+      <h2 className="fy-end__heading">Set for you</h2>
+      <ul className="fy-end__rows">
+        {rows.map(step => (
+          <Row key={keyOf(step)} daemon={daemon} step={step} />
+        ))}
+      </ul>
+    </section>
+  );
+}

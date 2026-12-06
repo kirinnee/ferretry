@@ -43,11 +43,13 @@ import {
   type PairedDaemon,
   readLedger,
   recordClientStep,
+  unaskedSteps,
 } from '../../lib/index.ts';
 import { onboardingScreen } from '../../onboarding-screen.ts';
 import type { SummaryStep } from '../../views/steps-screen.tsx';
 import { readLater, rememberLater } from './client-later.ts';
 import { forgetProjectDraft, markProjectSetupShown, PROJECT_SETUP_STEP } from './project-resume.ts';
+import type { Settled } from './defaults-host.tsx';
 import {
   advance,
   AGENTS_KEY,
@@ -56,6 +58,7 @@ import {
   clearNotNeeded,
   dropPage,
   END,
+  isAnsweredBefore,
   isOffer,
   markNotNeeded,
   passedOver,
@@ -117,6 +120,8 @@ type Loading =
       readonly flow: Flow;
       readonly pages: readonly FlowStep[];
       readonly answered: ReadonlySet<string>;
+      /** The steps declared `asked: false` that were answered before this run (they are not pages, so `answered` does not hold them). */
+      readonly unaskedAnswered: ReadonlySet<string>;
       readonly journey: Journey;
     };
 
@@ -164,6 +169,12 @@ export interface SetupFlow {
   readonly summary: readonly SummaryStep[];
   /** Whether the machine's runtime check has answered (the closing heading waits for it). */
   readonly runtimesRead: RuntimesRead;
+  /** The steps the closing page answers with their own default, in the order they run (permissions first); empty until the run is at its end. */
+  readonly toSettle: readonly FlowStep[];
+  /** A defaulted step ended: record it (done, found, skipped or left for later). */
+  readonly settled: (step: FlowStep, how: Settled) => void;
+  /** The offers the closing page makes (an `asked: false` offer step not yet answered): GitHub. */
+  readonly offers: readonly FlowStep[];
   /** Tries every unsaved answer again. */
   readonly retrySave: () => void;
   /** Tries one step's unsaved answer again. */
@@ -285,9 +296,15 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
         pluginTitles: {},
       });
       const pages = pagesOf(flow);
-      const answered = answeredBefore(pages, readLater(env.current.storage()), flow.harnesses);
+      const later = readLater(env.current.storage());
+      const answered = answeredBefore(pages, later, flow.harnesses);
+      const unaskedAnswered = new Set(
+        [...unaskedSteps(flow.daemon), ...unaskedSteps(flow.client)]
+          .filter(step => isAnsweredBefore(step, later))
+          .map(step => step.key),
+      );
       if (!live) return;
-      setLoading({ kind: 'ready', flow, pages, answered, journey: address.journey });
+      setLoading({ kind: 'ready', flow, pages, answered, unaskedAnswered, journey: address.journey });
       setRun(startRun(pages, answered));
       answeredNow.current = new Map();
       toldAtEnd.current = new Set();
@@ -478,6 +495,15 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     if (offerPassed) setRun(state => (state.at === run.at ? markNotNeeded(state, pages, answered, run.at) : state));
   }, [offerPassed, run.at, pages, answered]);
 
+  const unasked = ready === undefined ? [] : [...unaskedSteps(ready.flow.daemon), ...unaskedSteps(ready.flow.client)];
+  const unaskedAnswered = ready?.unaskedAnswered ?? new Set<string>();
+  /** Not yet answered: before the run, and in it (the ref is set the moment an answer is made, before its record lands). */
+  const unsettled = (step: FlowStep): boolean =>
+    !unaskedAnswered.has(step.key) && !(step.key in outcomes) && !answeredNow.current.has(step.key);
+  const toSettle =
+    run.at === END ? unasked.filter(step => !isOffer(step.key) && unsettled(step)).sort(byAuthority) : [];
+  const offers = unasked.filter(step => isOffer(step.key) && unsettled(step));
+  const settled = useCallback((step: FlowStep, how: Settled): void => answer(step, how), [answer]);
   const page = pages.find(candidate => candidate.key === live.at);
   const hidden = passedOver(live);
   const firstAfter = page === undefined ? live : advance(live, pages, answered);
@@ -564,6 +590,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
                     title: step.title,
                     group: segment.group,
                     phase: 'daemon' as const,
+                    ...(step.asked === false ? { asked: false as const } : {}),
                     state: outcomes[step.key] ?? step.state ?? 'pending',
                   })),
               ),
@@ -574,7 +601,12 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
                   .filter(
                     step =>
                       !hidden.has(step.key) &&
-                      !(isOffer(step.key) && !(step.key in outcomes) && !answered.has(step.key)),
+                      !(
+                        isOffer(step.key) &&
+                        !(step.key in outcomes) &&
+                        !answered.has(step.key) &&
+                        !unaskedAnswered.has(step.key)
+                      ),
                   )
                   .map(step => ({
                     plugin: step.plugin,
@@ -582,9 +614,14 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
                     title: step.title,
                     group: segment.group,
                     phase: 'client' as const,
+                    ...(step.asked === false ? { asked: false as const } : {}),
                     state:
                       outcomes[step.key] ??
-                      (step.skip === 'already-set' ? 'found' : answered.has(step.key) ? 'later' : 'pending'),
+                      (step.skip === 'already-set'
+                        ? 'found'
+                        : answered.has(step.key) || unaskedAnswered.has(step.key)
+                          ? 'later'
+                          : 'pending'),
                   })),
               ),
             ],
@@ -593,7 +630,15 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
       runtimesRead,
     ),
     runtimesRead,
+    toSettle,
+    settled,
+    offers,
     retrySave,
     retryStep,
   };
 }
+
+/** The default with real authority (autonomous permissions) settles first, and is the closing summary's first row. */
+const AUTHORITY_FIRST = 'onboarding.permissions';
+const byAuthority = (a: FlowStep, b: FlowStep): number =>
+  Number(b.key === AUTHORITY_FIRST) - Number(a.key === AUTHORITY_FIRST);

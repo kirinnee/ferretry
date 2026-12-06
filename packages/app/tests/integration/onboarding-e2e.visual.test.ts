@@ -27,15 +27,7 @@ import { cpus, loadavg } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from 'playwright-core';
 import { LOADING_DELAY_MS, LOADING_FADE_MS, LOADING_MIN_MS } from '../../src/ui/loading-gate.ts';
-import {
-  arrowWalkRings,
-  edgeRings,
-  NEXT_SPINNER_LOG,
-  type NextSpinnerRun,
-  sceneServerCommand,
-  sharedChromium,
-  walkFocusRings,
-} from '../support/browser/index.ts';
+import { NEXT_SPINNER_LOG, type NextSpinnerRun, sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
 import { footerButtons, gapUnderTitle, underFooter } from '../support/browser/stepper-layout.ts';
 import { FAKE_CODE, MACHINE_A, MACHINE_B, pairLinkOf } from './fixtures/onboarding-e2e-daemon.ts';
 
@@ -75,8 +67,6 @@ afterAll(() => {
 
 // ─── what the run saw (read by the gap tests below) ────────────────────────────────────────────────────────
 interface Observed {
-  /** `[data-name-machine]` forms on screen on the Machine name page. */
-  nameForms: number;
   /** App chrome elements on the pairing page, reached from the first run. */
   pairPageChrome: number;
   /** App chrome elements on the pairing page's "Connected" screen. */
@@ -97,7 +87,6 @@ interface Observed {
   nextSpinners: { latency: number; variant: string; ms: number; fullMs: number; gapMs: number }[];
 }
 const seen: Observed = {
-  nameForms: -1,
   pairPageChrome: -1,
   pairConnectedChrome: -1,
   footerOffScreen: [],
@@ -1007,69 +996,7 @@ describe('the first run, end to end', () => {
         await inspect(tab, variant, 'onboarding.agents', { first: true });
         await shot(tab, variant, 'onboarding.agents');
         await tab.locator('[data-step-next]').click();
-        await reach(tab, 'onboarding.name');
-        walked.push('onboarding.name');
-        seen.nameForms = await tab.locator('[data-name-machine]').count();
-        // The flow's page title is "Name this machine"; the form under it draws no second heading with the same words.
-        expect(
-          await tab
-            .locator('h1:visible, h2:visible, h3:visible')
-            .evaluateAll(nodes => nodes.filter(node => (node.textContent ?? '').trim() === 'Name this machine').length),
-          'Machine name: "Name this machine" is a heading once, not twice',
-        ).toBe(1);
-        await inspect(tab, variant, 'onboarding.name');
-        // C59 follow-up: ONE set of actions. The form draws no Save name / Not now of its own; the footer's Later and Next are the
-        // answers (Next saves the name on screen), so the page never shows two rows of buttons for one step.
-        expect(
-          await tab.locator('[data-flow-page="onboarding.name"] form button').count(),
-          'Machine name: the form has no buttons of its own',
-        ).toBe(0);
-        expect(await tab.getByRole('button', { name: 'Save name' }).count(), 'no second "Save name"').toBe(0);
-        expect(await tab.locator('[data-step-later]').count(), 'the footer carries Later').toBe(1);
-        expect(await tab.locator('[data-step-next]').count(), 'the footer carries Next').toBe(1);
-        // The card sits on the page's own edges (it was inset 12 px on each side of the title and the progress bar).
-        const edges = await tab.evaluate(() => {
-          const card = (document.querySelector('[data-name-machine]') as HTMLElement).getBoundingClientRect();
-          const title = (document.querySelector('h1') as HTMLElement).getBoundingClientRect();
-          return { cardLeft: card.left, titleLeft: title.left };
-        });
-        expect(
-          Math.abs(edges.cardLeft - edges.titleLeft),
-          'Machine name: the card shares the title’s left edge',
-        ).toBeLessThanOrEqual(1);
-        await shot(tab, variant, 'onboarding.name');
-        // Next saves the name: the machine takes it through the host file, and the flow goes on by itself.
-        // A name that is NOT the one the field starts with (the machine's host name), so the payload proves the typed name was sent.
-        await tab.getByLabel('Machine name').last().fill('harbor-lamp');
-        await tab.locator('[data-step-next]').click();
-
-        // Permissions (O11 R1): ONE page for every harness picked, a single tick-box ticked by default. Choosing writes nothing, and
-        // Next with the defaults ticked leaves both files as they were.
-        await reach(tab, 'onboarding.permissions');
-        walked.push('onboarding.permissions');
-        await inspect(tab, variant, 'onboarding.permissions');
-        await shot(tab, variant, 'onboarding.permissions');
-        expect(
-          await tab.locator('[data-permissions-defaults] input').isChecked(),
-          'the autonomous defaults are ticked by default',
-        ).toBe(true);
-        expect(await tab.locator('[data-permissions-details]').count(), 'the per-harness choice starts closed').toBe(0);
-        const permBefore = (await daemonOf(tab, A)).mutations.length;
-        await tab.locator('[data-permissions-change]').click();
-        await tab.locator('[data-permissions-details]').waitFor();
-        await shot(tab, variant, 'onboarding.permissions-change');
-        expect((await daemonOf(tab, A)).mutations.length, 'opening Change wrote nothing').toBe(permBefore);
-        await tab.locator('[data-step-next]').click();
         await reach(tab, 'claude-code.sign-in');
-        expect(await recorded(tab, A, 'onboarding.permissions')).toBe('done');
-        const nameWrites = (await daemonOf(tab, A)).writes.filter(
-          write => write.route === 'PUT /v1/config/file' && (write.body as { path?: string }).path === 'host.yaml',
-        );
-        expect(
-          nameWrites.map(write => write.body),
-          'the name went to the machine once, as exactly this host.yaml',
-        ).toEqual([{ path: 'host.yaml', text: 'name: "harbor-lamp"\n', etag: 'e1' }]);
-        expect(await recorded(tab, A, 'onboarding.name'), 'Machine name recorded').toMatch(/done|skipped/u);
 
         // ── Claude: sign in (O9-6). The machine has NO login and NO runtime: the sign-in below is what makes them ────────────
         walked.push('claude-code.sign-in');
@@ -1095,7 +1022,15 @@ describe('the first run, end to end', () => {
         ).toBe(1);
         const headTop = (): Promise<number> =>
           tab.evaluate(() => (document.querySelector('.fy-spf__head') as HTMLElement).getBoundingClientRect().top);
-        const idleHeadTop = await headTop();
+        // The page has just been reached, and a slow machine's reads (100 ms late) are still landing: the heading is measured
+        // once it has stopped settling, never while the stage is still centring a page that is still filling.
+        let idleHeadTop = await headTop();
+        for (let tries = 0; tries < 30; tries += 1) {
+          await tab.waitForTimeout(100);
+          const again = await headTop();
+          if (again === idleHeadTop) break;
+          idleHeadTop = again;
+        }
         await tab.locator('[data-step-next]', { hasText: 'Sign in to Claude Code' }).click();
         await tab.locator('[data-claude-login-code] input').waitFor({ state: 'visible' });
         expect(await headTop(), 'the heading does not move when the link is shown').toBe(idleHeadTop);
@@ -1310,229 +1245,50 @@ describe('the first run, end to end', () => {
         expect(codexPages, 'Codex walked at least its own page').toBeGreaterThanOrEqual(1);
         expect((await daemonOf(tab, A)).states['codex.import-choice'], 'Codex choice recorded').toBe('done');
 
-        // ── Warden, Lessons ─────────────────────────────────────────────────────────────────────────────────────────
-        await reach(tab, 'warden.warden');
-        walked.push('warden.warden');
-        await inspect(tab, variant, 'warden.warden');
-        await shot(tab, variant, 'warden.warden');
-        // r11 O7 (the Jev key is set up ON this page): the REAL Warden page over the REAL registered Voice key row, the machine
-        // faked at the daemon boundary. A card pick writes nothing; the key row is Voice's own `speedup-key` panel; Save is one
-        // vault write; the key is then in no DOM, storage or console line; Next is ONE write of warden.yaml (naming the key).
-        const wardenPage = tab.locator('[data-flow-page="warden.warden"]');
-        const writesOf = async (route: string) =>
-          (await daemonOf(tab, A)).writes.filter(write => write.route === route);
-        expect(await wardenPage.locator('input[type=password]').count(), 'Rules only draws no key field').toBe(0);
-        await wardenPage.locator('label[data-choice="jev"]').click();
-        const field = wardenPage.locator('[data-warden-key-row] input[type=password]');
-        await field.waitFor({ state: 'visible' });
-        expect((await writesOf('PATCH /v1/warden/config')).length, 'a pick writes nothing').toBe(0);
-        expect(await wardenPage.locator('a[href*="speedups"]').count(), 'no road into Settings').toBe(0);
-        expect(
-          await wardenPage.locator('[data-warden-key-row] [data-panel="voice.speedup-key"]').count(),
-          'the key row is the registered Voice panel',
-        ).toBe(1);
-        await tab.waitForTimeout(1_800);
-        const budget = await wardenPage.evaluate(page => {
-          const flat = (value: string) => value.replace(/\s+/g, ' ').trim();
-          const body = page.querySelector('.wd-step') as HTMLElement;
-          const row = body.querySelector('[data-warden-key-row]') as HTMLElement;
-          return { all: flat(body.innerText), row: flat(row.innerText) };
+        // ── the steps the setup never asks answer themselves at the closing page ──────────────────────────────────────
+        await reach(tab, 'end');
+        await endHeadingInView(tab, variant, 'codex -> end');
+        await tab.locator('[data-flow-end]').waitFor();
+        await tab.waitForFunction(() => document.querySelector('[data-defaults-pending]') === null, undefined, {
+          timeout: loadAware(15_000, IDLE_FRAME_MS),
         });
-        console.log(
-          `warden page text with the key row (${budget.all.length} chars): ${budget.all} | key row alone (${budget.row.length} chars)`,
-        );
-        expect(budget.all, 'no raw URL anywhere on the page, key row included').not.toMatch(
-          /https?:|www\.|\.com|\.test/,
-        );
-        expect(
-          budget.all.length,
-          'the stated 160-character budget, key row and card titles counted',
-        ).toBeLessThanOrEqual(160);
-        await shot(tab, variant, 'warden.warden-jev-empty');
-        const FAKE_KEY = 'jev-fake-key-0123456789abcdef';
-        await field.fill(FAKE_KEY);
-        await wardenPage.getByRole('button', { name: 'Save' }).click();
-        await wardenPage.locator('[data-speedup-set]').waitFor({ state: 'visible' });
-        expect(await writesOf('POST /v1/secrets'), 'the exact vault write, once').toEqual([
-          { route: 'POST /v1/secrets', body: { name: 'JEV_API_KEY', value: FAKE_KEY } },
-        ]);
-        const where = await tab.evaluate(key => {
-          const stores = [localStorage, sessionStorage].map(store => JSON.stringify({ ...store }));
-          return {
-            html: document.documentElement.outerHTML.includes(key),
-            text: document.body.innerText.includes(key),
-            stores: stores.some(store => store.includes(key)),
-            fields: [...document.querySelectorAll('input,textarea')].some(el =>
-              (el as HTMLInputElement).value.includes(key),
-            ),
-          };
-        }, FAKE_KEY);
-        expect(where, 'the key is in no DOM, field or storage').toEqual({
-          html: false,
-          text: false,
-          stores: false,
-          fields: false,
-        });
-        expect(
-          consoleLines.some(line => line.includes(FAKE_KEY)),
-          'the key is in no console line',
-        ).toBe(false);
-        await shot(tab, variant, 'warden.warden-jev-saved');
-        await wardenPage.getByRole('button', { name: 'Test the Jev key' }).click();
-        await wardenPage.locator('[data-speedup-last-test]').waitFor({ state: 'visible' });
-        expect(
-          (await daemonOf(tab, A)).mutations.filter(m => m.route === 'POST /v1/speedups/jev/test').length,
-          'Test is one provider call',
-        ).toBe(1);
-        await tab.waitForFunction(() => !(document.querySelector('[data-step-next]') as HTMLButtonElement).disabled);
-        await next(tab, 'lessons.lessons');
-        expect(await writesOf('PATCH /v1/warden/config'), 'Next is ONE write of warden.yaml, naming the key').toEqual([
-          {
-            route: 'PATCH /v1/warden/config',
-            body: { enabled: true, layers: { jev: true, llm: false }, nameJevKey: true },
-          },
-        ]);
-        expect((await daemonOf(tab, A)).mutations.filter(m => m.route === 'POST /v1/warden/jev-key').length).toBe(0);
-        expect(
-          consoleLines.some(line => line.includes(FAKE_KEY)),
-          'the key is in no console line after Next either',
-        ).toBe(false);
-        expect(await recorded(tab, A, 'warden.warden')).toBe('done');
-        await answerWithNext(tab, variant, A, 'lessons.lessons', 'onboarding.appearance', { before: 'warden.warden' });
-        // Shells is never on screen: nix is found, so the page skipped itself and the machine recorded it.
-        expect(walked.includes('shells.nix'), 'Shells is skipped when nix is found').toBe(false);
-        expect(await recorded(tab, A, 'shells.nix'), 'Shells recorded as found or skipped').toMatch(/found|skipped/u);
-
-        // ── This device: Appearance, Layout, Voice ──────────────────────────────────────────────────────────────────
-        await reach(tab, 'onboarding.appearance');
-        walked.push('onboarding.appearance');
-        await inspect(tab, variant, 'onboarding.appearance');
-        await shot(tab, variant, 'onboarding.appearance');
-        const appearanceBefore = (await daemonOf(tab, A)).mutations.length;
-        await tab.locator('input[type="radio"]:checked').first().focus();
-        await tab.keyboard.press('ArrowRight');
-        await tab.waitForTimeout(300);
-        expect(
-          (await daemonOf(tab, A)).mutations.length,
-          'an arrow key on Appearance wrote nothing to the machine',
-        ).toBe(appearanceBefore);
-        expect(await ledgerOf(tab), 'nothing is on the device ledger before Next').toEqual({});
-        // Enter chooses the focused style; put the style back, so the pages after it are shot in the look the person had.
-        await tab.keyboard.press('Enter');
-        await tab.keyboard.press('ArrowLeft');
-        await tab.keyboard.press('Enter');
-        await tab.waitForTimeout(300);
-        await next(tab, 'layouts.layout');
-        expect(Object.keys(await ledgerOf(tab)), 'Appearance is on the device ledger after Next').toContain(
+        for (const key of [
+          'onboarding.name',
+          'onboarding.permissions',
+          'warden.warden',
+          'lessons.lessons',
           'onboarding.appearance',
-        );
-
-        await reach(tab, 'layouts.layout');
-        walked.push('layouts.layout');
-        await inspect(tab, variant, 'layouts.layout');
-        await shot(tab, variant, 'layouts.layout');
-        await next(tab, 'voice.voice');
-        expect(Object.keys(await ledgerOf(tab))).toContain('layouts.layout');
-
-        await reach(tab, 'voice.voice');
-        walked.push('voice.voice');
-        await inspect(tab, variant, 'voice.voice');
-        // Voice: every Install button is 44px tall, and no engine card clips its own text (a card hides overflow).
-        const installs = await tab
-          .locator('.fy-engine-card button.fy-engine-mini')
-          .evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().height * 10) / 10));
-        expect(installs.length, 'Voice: at least one Install button').toBeGreaterThan(0);
-        for (const height of installs)
-          expect(height, 'Voice: an Install button is 44px tall').toBeGreaterThanOrEqual(43.5);
-        // r11-1b G3 (line 1): an Install button is a full 136 px wide, the same floor as the footer's.
-        const installWidths = await tab
-          .locator('.fy-engine-card button.fy-engine-mini')
-          .evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().width * 10) / 10));
-        for (const width of installWidths)
-          expect(width, 'Voice: an Install button is >= 136 px wide').toBeGreaterThanOrEqual(136);
-        await shot(tab, variant, 'voice.voice');
-        // r11-1b G3 (line 14): every focus ring on the real page, 'Show every engine' included, stays inside the frame.
-        const voiceRings = await walkFocusRings(tab);
+          'layouts.layout',
+          'voice.voice',
+        ])
+          expect(walked.includes(key), `${key} is never drawn: nothing asks it`).toBe(false);
         expect(
-          voiceRings.stops.some(stop => stop.label.includes('Show every engine')),
-          'Voice: Tab reaches "Show every engine"',
-        ).toBe(true);
-        expect(voiceRings.violations, 'Voice: no focus ring is cut by main.fy-main or div.fy-frame').toEqual([]);
-        // r11 O12: "Show every engine" is a disclosure (a summary), not a button.
-        await tab.getByText('Show every engine').click();
-        await tab.waitForFunction(() => document.querySelectorAll('.fy-engine-card').length > 4);
-        // r11-1c C2 (line 14): the same walk AFTER the list is open. The last engine card's radio ring used to cross the bottom of
-        // main.fy-main / div.fy-frame by 5.4 px at 1280, which the walk above (list closed) never reached.
-        const openRings = await walkFocusRings(tab, 150);
-        expect(['wrapped', 'left-page'], 'Voice (every engine): the walk came all the way round').toContain(
-          openRings.ended,
+          Object.keys(await ledgerOf(tab)),
+          'the three device defaults are on this device after the closing page',
+        ).toEqual(expect.arrayContaining(['onboarding.appearance', 'layouts.layout', 'voice.voice']));
+        expect(await recorded(tab, A, 'onboarding.permissions')).toBe('done');
+        expect(await recorded(tab, A, 'warden.warden')).toBe('done');
+        expect(await recorded(tab, A, 'shells.nix'), 'Shells recorded as found or skipped').toMatch(/found|skipped/u);
+        // What was set for you: Permissions is the FIRST row, every row has a Change link into its own Settings page.
+        const defaultRows = await tab
+          .locator('[data-defaults-row]')
+          .evaluateAll(nodes => nodes.map(node => node.getAttribute('data-defaults-row')));
+        expect(defaultRows[0], 'Permissions is the first default listed').toBe('onboarding.permissions');
+        expect(defaultRows, 'every default is listed').toEqual(
+          expect.arrayContaining([
+            'onboarding.name',
+            'warden.warden',
+            'lessons.lessons',
+            'onboarding.appearance',
+            'layouts.layout',
+            'voice.voice',
+          ]),
         );
         expect(
-          openRings.violations,
-          'Voice (every engine): no focus ring is cut by main.fy-main or div.fy-frame',
-        ).toEqual([]);
-        // The engine cards are one radio group (one Tab stop): the arrow keys reach the rest, so walk THEM too, each card's ring.
-        const cards = await tab.locator('.fy-engine-card').count();
-        const arrows = await arrowWalkRings(tab, 'input.fy-engine-radio', 'data-engine');
-        expect(arrows.ids.length, 'Voice (every engine): an arrow stop for every card').toBe(cards);
-        // A stalled arrow would measure the same card again: the engine ids must all differ.
-        expect(
-          new Set(arrows.ids).size,
-          `Voice (every engine): every arrow stop is a different engine (${arrows.ids.join(',')})`,
-        ).toBe(cards);
-        expect(arrows.stops.length, 'Voice (every engine): every engine card was measured').toBe(cards);
-        expect(
-          arrows.violations,
-          'Voice (every engine): no engine card ring is cut by main.fy-main or div.fy-frame',
-        ).toEqual([]);
-        // The two cases a scroll cannot be trusted with, on the real page: a card 2 px under the frame top (pressed, then Shift), and a card
-        // the frame has left partly out of view (keyboard focus WITHOUT scrolling). The ring is inside the card, so both measure 0.
-        const edge = await edgeRings(tab, '.fy-engine-card', 'input.fy-engine-radio');
-        expect(
-          Math.abs(edge.nearTop.gap - 2),
-          `Voice: a card sits 2 px under the frame top (${edge.nearTop.gap})`,
-        ).toBeLessThan(1);
-        expect(
-          Math.abs(edge.nearTop.gapAtRing - 2),
-          `Voice: the press did not move the card (${edge.nearTop.gapAtRing})`,
-        ).toBeLessThan(1);
-        expect(
-          edge.partlyHidden.gap,
-          `Voice: a card is partly above the frame (${edge.partlyHidden.gap})`,
-        ).toBeLessThan(-10);
-        expect(edge.nearTop.stop?.painted, 'Voice: the pressed card has a ring after Shift').toBe(true);
-        expect(edge.partlyHidden.stop?.painted, 'Voice: the partly hidden card has a ring').toBe(true);
-        expect(
-          {
-            'press + Shift, card 2 px from the top': edge.nearTop.stop?.violations,
-            'preventScroll focus, card partly hidden': edge.partlyHidden.stop?.violations,
-          },
-          'Voice (every engine): no ring is cut by main.fy-main or div.fy-frame at the frame edge',
-        ).toEqual({
-          'press + Shift, card 2 px from the top': [],
-          'preventScroll focus, card partly hidden': [],
-        });
-        // The Off card, on its own, so it can be seen in the picture (the page shot scrolls past it).
-        const off = tab.locator('.fy-engine-card[data-engine="off"]');
-        // Centred, so the footer bar does not sit over its lower half in the picture.
-        await off.evaluate(node => node.scrollIntoView({ block: 'center' }));
-        // The first-run card is short (r11 O12): just its name, its sentence is drawn only when the card is open elsewhere.
-        expect(await off.isVisible(), 'Voice: the Off card is listed once every engine is shown').toBe(true);
-        expect((await off.innerText()).trim(), 'Voice: the Off card is just its name').toBe('Off');
-        if (shotsDir !== '') await off.screenshot({ path: join(shotsDir, `${variant.name}-voice-off-card.png`) });
-        const clipped = await tab
-          .locator('.fy-engine-card')
-          .evaluateAll(nodes =>
-            nodes
-              .filter(node => node.scrollHeight > node.clientHeight)
-              .map(node => (node as HTMLElement).dataset.engine ?? ''),
-          );
-        expect(clipped, 'Voice: no engine card clips its text').toEqual([]);
-        await shot(tab, variant, 'voice.voice-all-engines');
-        await next(tab, 'end');
-        await endHeadingInView(tab, variant, 'voice -> end');
-        expect(Object.keys(await ledgerOf(tab))).toContain('voice.voice');
-
+          await tab.locator('[data-defaults-row] [data-defaults-change]').count(),
+          'each row has a Change link',
+        ).toBe(defaultRows.length);
+        expect(await tab.locator('[data-flow-end-offer="github"]').count(), 'GitHub is offered, not set').toBe(1);
         // ── ONE reading width per page type (Q7) ──
         if (variant.width >= 1100) {
           for (const kind of ['single', 'wide'] as const)
@@ -1611,22 +1367,15 @@ describe('the first run, end to end', () => {
         expect(walked, 'the first-run pages, in order').toEqual(
           expect.arrayContaining([
             'onboarding.agents',
-            'onboarding.name',
             'claude-code.sign-in',
             'claude-code.import-choice',
             'claude-code.import-settings',
             'claude-code.import-skills',
             'claude-code.import-run',
-            'onboarding.permissions',
             'claude-code.ready',
             'codex.ready',
             'codex.sign-in',
             'codex.import-choice',
-            'warden.warden',
-            'lessons.lessons',
-            'onboarding.appearance',
-            'layouts.layout',
-            'voice.voice',
           ]),
         );
         for (const never of ['claude-code.installed', 'codex.installed', 'shells.nix'])
@@ -1723,9 +1472,9 @@ describe('the first run, end to end', () => {
         );
         expect(
           walked.filter(key => ['onboarding.appearance', 'layouts.layout', 'voice.voice'].includes(key)),
-        ).toHaveLength(3);
-        // Each client page was asked once in the whole journey: the Pair journey did not ask them again.
-        expect(walked.filter(key => key === 'onboarding.appearance')).toHaveLength(1);
+        ).toHaveLength(0);
+        // The three device defaults were set once, on machine A, at its closing page: the Pair journey asked nothing.
+        expect(walked.filter(key => key === 'onboarding.appearance')).toHaveLength(0);
 
         if (shotsDir !== '')
           await Bun.write(join(shotsDir, `${variant.name}-end-measured.txt`), `${mascotMeasured.join('\n')}\n`);
@@ -1862,218 +1611,12 @@ describe('the End page of a Pair journey', () => {
       });
 });
 
-// ─── O9-10: the "Connect GitHub" page, the setup flow's last device page ─────────────────────────────────────────────────
-describe('the Connect GitHub step of the setup flow', () => {
-  type Answer = 'connect' | 'skip' | 'tick' | 'untouched';
-  const WORDS: Record<Answer, string> = {
-    connect: 'connect a fake account (the same card, the same consent), then Next',
-    skip: 'Skip for now leaves it unanswered, ends the flow, and "Finish later" opens the GitHub accounts page',
-    tick: 'a project made in this run: the account is offered UNTICKED, a tick links it, Back stays on Folders',
-    untouched: 'a project made in this run, nothing ticked: Next only moves on and sends no link',
-  };
-  for (const variant of VARIANTS)
-    for (const answer of ['connect', 'skip', 'tick', 'untouched'] as const)
-      it(`${variant.name}: ${WORDS[answer]}`, async () => {
-        const browser = await sharedChromium();
-        const phone = variant.width < 600;
-        const fresh = answer === 'tick' || answer === 'untouched';
-        const context = await browser.newContext({
-          viewport: { width: variant.width, height: variant.height },
-          colorScheme: variant.dark ? 'dark' : 'light',
-          deviceScaleFactor: phone ? 2 : 1,
-          hasTouch: phone,
-          isMobile: phone,
-        });
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        // This device already set everything but Projects' pages and (unless the machine is fresh) Layout: a run that DREW Layout
-        // is one that offers Connect GitHub (the project page passes over, the fake machine has projects). On a fresh machine the
-        // project page is drawn and registers one; nothing else is left to ask.
-        const answered = ['onboarding.appearance', 'access.passkey', ...(fresh ? ['layouts.layout'] : [])];
-        await context.addInitScript(
-          ({ key, daemon, steps }) =>
-            window.localStorage.setItem(
-              key,
-              JSON.stringify({
-                format: 1,
-                steps: Object.fromEntries(
-                  steps.map(step => [step, { at: '2026-11-20T10:00:00.000Z', daemons: [daemon] }]),
-                ),
-              }),
-            ),
-          { key: 'fy:onboarding:client', daemon: MACHINE_B.id, steps: answered },
-        );
-        const tab = await context.newPage();
-        tab.setDefaultTimeout(loadAware(60_000, IDLE_FRAME_MS));
-        const problems: string[] = [];
-        tab.on('pageerror', error => problems.push(error.message));
-        try {
-          await tab.goto(
-            `${origin}/pair?theme=studio-${variant.dark ? 'dark' : 'light'}&projects=${fresh ? 'fresh' : '1'}`,
-          );
-          await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_B, origin));
-          await tab.locator('[data-step-next]').click();
-          await tab.locator('[data-pairing-stage="confirm"]').waitFor();
-          await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
-          const offer = tab.locator('[data-first-passkey-offer]');
-          if (
-            await offer.waitFor({ timeout: 4_000 }).then(
-              () => true,
-              () => false,
-            )
-          )
-            await tab.getByRole('button', { name: 'Not now' }).click();
-          await tab.waitForURL(/\/d\/fy_daemon_b+$/u);
-          await tab.evaluate(path => {
-            history.pushState(null, '', path);
-            dispatchEvent(new PopStateEvent('popstate'));
-          }, `/d/${MACHINE_B.id}/onboarding/setup?phase=client&journey=pair`);
-
-          const snap = async (name: string): Promise<void> => {
-            if (shotsDir !== '')
-              await tab.screenshot({
-                path: join(shotsDir, `${variant.name}-github-${answer}-${name}.png`),
-                fullPage: true,
-              });
-          };
-          const text = async (): Promise<string> => await tab.locator('[data-projects-step="github"]').innerText();
-          const writesOf = async (): Promise<string[]> =>
-            (await daemonOf(tab, MACHINE_B.id)).writes.map(write => write.route);
-
-          if (fresh) {
-            // Project setup is drawn first: pick the folder, Next registers it (this run PROVES it made it).
-            await reach(tab, 'projects.folders');
-            await tab.getByRole('button', { name: 'Add this folder' }).click();
-            await next(tab, 'projects.github');
-          } else {
-            await reach(tab, 'layouts.layout');
-            await next(tab, 'projects.github');
-          }
-          // L271: with nothing connected the footer is Back and Skip for now (no Next); a connected account brings Next back.
-          await inspect(tab, variant, 'projects.github', { later: 'Skip for now', ...(fresh ? {} : { noNext: true }) });
-
-          if (fresh) {
-            expect(await writesOf(), 'the folder was registered').toContain('POST /v1/projects');
-            expect(await text(), 'the connected account is offered for the project').toContain(
-              'Use @hubot-fake for atlas',
-            );
-            expect(
-              await tab.locator('[data-projects-step="github"] input[type="checkbox"]').isChecked(),
-              'the tick starts EMPTY',
-            ).toBe(false);
-            await snap('1-unticked');
-            // Back lands on Folders and stays there (it does not bounce straight back to GitHub).
-            await tab.locator('[data-step-back]').click();
-            await reach(tab, 'projects.folders');
-            await tab.waitForTimeout(800);
-            expect(await keyOf(tab), 'Back stays on Folders').toBe('projects.folders');
-            await snap('2-back-on-folders');
-            await next(tab, 'projects.github');
-            if (answer === 'tick') {
-              await tab.locator('[data-projects-step="github"] input[type="checkbox"]').check();
-              await snap('3-ticked');
-            }
-            await next(tab, 'end');
-            const sent = (await daemonOf(tab, MACHINE_B.id)).writes.filter(
-              write => write.route === 'PUT /v1/projects/:id/accounts',
-            );
-            if (answer === 'tick')
-              expect(
-                sent.map(write => write.body),
-                'the tick linked the account',
-              ).toEqual([{ accounts: ['gha_7'] }]);
-            else expect(sent, 'nothing ticked: no link is sent').toEqual([]);
-            expect(Object.keys(await ledgerOf(tab)), 'Next puts Connect GitHub on the ledger').toContain(
-              'projects.github',
-            );
-            await snap('4-end');
-          } else {
-            // Empty: nothing connected, the card to connect is there, and Skip for now is always available.
-            expect(await text(), 'empty: says no account is connected').toContain('No GitHub account is connected');
-            expect(
-              await tab.getByRole('button', { name: 'Connect a GitHub account' }).count(),
-              'the existing connect card is drawn',
-            ).toBe(1);
-            expect(await tab.locator('[data-step-later]').innerText(), 'Skip for now is on the page').toBe(
-              'Skip for now',
-            );
-            const github = await counterNumbers(tab);
-            expect(
-              github.n,
-              'Connect GitHub is the last page the counter reaches (an offer counts only when it is on screen)',
-            ).toBe(github.of);
-            expect(github.bar, 'the bar has one segment per page').toBe(github.of);
-            expect(
-              await tab.locator('[data-projects-step="github"] input[type="checkbox"]').count(),
-              'no project made: no tick',
-            ).toBe(0);
-            await snap('1-empty');
-
-            if (answer === 'skip') {
-              await tab.locator('[data-step-later]').click();
-              await reach(tab, 'end');
-              expect(
-                Object.keys(await ledgerOf(tab)),
-                'Skip for now does not put Connect GitHub on the ledger as answered',
-              ).not.toContain('projects.github');
-              expect((await daemonOf(tab, MACHINE_B.id)).mutations, 'skipping wrote nothing to the machine').toEqual(
-                [],
-              );
-              const row = tab.locator('[data-end-row="client:projects.github"]');
-              expect(await row.innerText(), 'the summary says Connect GitHub is for later').toContain('Finish later');
-              expect(
-                await row.locator('a').getAttribute('href'),
-                'Finish later opens the GitHub accounts page, not Device Settings',
-              ).toBe(`/d/${MACHINE_B.id}/settings/git-accounts/accounts`);
-              await snap('3-skipped');
-            } else {
-              await tab.getByRole('button', { name: 'Connect a GitHub account' }).click();
-              // The same consent words, then the code to type at GitHub (a fake one); the page polls until GitHub approves.
-              await tab.getByRole('button', { name: 'Continue to GitHub' }).click();
-              await tab.locator('[data-testid="git-done"]').waitFor();
-              await tab.waitForFunction(() =>
-                document.querySelector('[data-projects-step="github"]')?.textContent?.includes('@hubot-fake'),
-              );
-              const connected = await text();
-              expect(connected, 'the connected account is listed by login').toContain('@hubot-fake');
-              for (const secret of ['token', 'ghp_', 'gho_'])
-                expect(connected.toLowerCase(), `no ${secret} on the page`).not.toContain(secret);
-              await snap('2-connected');
-              expect(await tab.locator('[data-step-next]').count(), 'a connected account brings Next back').toBe(1);
-              await next(tab, 'end');
-              expect(Object.keys(await ledgerOf(tab)), 'Next puts Connect GitHub on the device ledger').toContain(
-                'projects.github',
-              );
-              await snap('3-end');
-            }
-          }
-          expect(problems).toEqual([]);
-        } finally {
-          await context.close();
-        }
-      });
-});
-
 // ─── what the run found (each gap was `it.failing` until it was fixed; now each is a plain test) ───────────────────────
 describe('the gaps the gate found, now closed', () => {
   // r11-1b G6 (owner line 4): the machines here answer at once, so a step the person moves to draws at once. A page whose
   // lazy module had not been used yet paid React's 300 ms hold on its first draw (Lessons to Appearance 775-1254 ms,
   // Appearance to Layouts ~400 ms at the gate); the flow now draws the next two pages hidden while the current one shows.
   // The line is the owner's 150 ms (base 416 ms for the Lessons move; the Shells pass-over and the machine write sit in it).
-  it('moving onto Appearance and onto Layouts stays under the 300 ms hold (the next pages were drawn in advance)', () => {
-    const immediate = moves.filter(move => move.latency === 0);
-    console.info(`G6 moves: ${immediate.map(move => `${move.from} -> ${move.to} ${move.ms} ms`).join('; ')}`);
-    for (const target of ['onboarding.appearance', 'layouts.layout']) {
-      const onto = immediate.filter(move => move.to === target);
-      expect(onto.length, `the run moved onto ${target}`).toBeGreaterThan(0);
-      for (const move of onto)
-        expect(
-          move.ms,
-          `${move.from} -> ${target}: ms from Next to ready (frames ${move.frameMs.toFixed(1)} ms)`,
-        ).toBeLessThan(moveReadyLimit(move.frameMs, hostSlowdown()));
-    }
-  });
   // FORCED REGRESSIONS (end B5 review). The load-aware budget is judged at a SIMULATED host of load 60 on 32 cores (slowdown 1.875,
   // the target the gate runs at), with idle frames: the two regressions the gate documents must still be red, the real code green.
   describe('at a simulated load-60 / 32-core host the load-aware budget still catches its regressions', () => {
@@ -2145,9 +1688,6 @@ describe('the gaps the gate found, now closed', () => {
       'GET /v1/layouts/current',
       'GET /v1/voice/engine',
     ]);
-  });
-  it('the Machine name page draws ONE name form (the shell strip draws a second above the flow)', () => {
-    expect(seen.nameForms).toBe(1);
   });
   // Only a desktop height shows it (a phone's footer is sticky), so it is asserted only when a desktop variant ran.
   (VARIANTS.some(variant => variant.width >= 600) ? it : it.skip)(
