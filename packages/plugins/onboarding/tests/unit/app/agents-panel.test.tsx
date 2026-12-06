@@ -1,9 +1,10 @@
 /**
- * THE "FOUND ON THIS COMPUTER" CHIP READS THE SHARED SCAN: the panel asks the machine's shared scan store (one read per machine,
- * never one per page), shows the chip only beside a harness that is installed here, and writes nothing.
+ * THE PANEL READS THE SHARED SCAN FOR WHAT IT CAN INSTALL: the panel looks at the machine's one scan read (one read per machine, never
+ * one per page), turns it into each row's words and plan, installs through the one install route on Next (naming the command shown), and
+ * reads the machine again afterwards so the pages that follow see the tool.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, type Mounted, mount } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { REAL_PROVIDER_PRESET_CATALOG } from '@ferretry/plugin-logins/contract/testing';
 import { createAgentsPanel } from '../../../app/features/agents/agents-panel.tsx';
@@ -16,9 +17,11 @@ let view: Mounted | undefined;
 afterEach(async () => {
   await view?.unmount();
   view = undefined;
+  held.save = null;
 });
 
 const SCAN = 'GET /v1/runtimes/setup/scan';
+const INSTALL = 'POST /v1/runtimes/machine/tools/install';
 
 /** The machines whose flow this test opened: closed again after each test, as the flow closes its read when it ends. */
 const opened: PluginClient[] = [];
@@ -27,23 +30,56 @@ afterEach(() => {
 });
 
 /** A machine whose scan answers `installed` (or is refused: `null`); the flow's read-ahead is started as the flow starts it. */
-const machine = (installed: boolean | null) => {
-  const calls: string[] = [];
+const machine = (installed: boolean | null, outcome: 'installed' | 'failed' = 'installed') => {
+  const calls: { route: string; options: unknown }[] = [];
   const client = {
-    call: async (route: string) => {
-      calls.push(route);
+    call: async (route: string, options?: unknown) => {
+      calls.push({ route, options });
       if (route === 'GET /v1/logins/presets') return REAL_PROVIDER_PRESET_CATALOG;
       if (route === 'GET /v1/onboarding')
         return {
           harnesses: [
-            { key: 'claude-code', label: 'Claude Code' },
-            { key: 'codex', label: 'Codex' },
+            {
+              key: 'claude-code',
+              label: 'Claude Code',
+              install: installed === true ? { found: true, version: '2.1.0' } : { found: false, reason: 'not here' },
+            },
+            { key: 'codex', label: 'Codex', install: { found: false, reason: 'not here' } },
+            { key: 'opencode', label: 'OpenCode', accepts: ['api-key'], install: { found: false, reason: 'not here' } },
           ],
         };
       if (route === SCAN) {
         if (installed === null) throw new Error('the scan was refused');
-        return hostScan(installed);
+        const scan = hostScan(installed);
+        // A harness beyond Claude Code and Codex, whose plan is Ferretry's own pinned download.
+        return {
+          ...scan,
+          tools: [
+            ...scan.tools,
+            {
+              harness: 'opencode',
+              label: 'OpenCode',
+              installed: false,
+              install: { kind: 'runnable', command: 'download OpenCode 2.0.4 (npm and Node never run)', pinned: true },
+            },
+          ],
+        };
       }
+      if (route === INSTALL)
+        return {
+          outcomes: [
+            outcome === 'installed'
+              ? { harness: 'claude-code', outcome: 'installed', command: 'install claude', output: [] }
+              : {
+                  harness: 'claude-code',
+                  outcome: 'failed',
+                  cause: 'needs-admin',
+                  reason: 'It needs admin rights.',
+                  manualCommand: 'sudo install claude',
+                  output: [],
+                },
+          ],
+        };
       if (route === 'GET /v1/claude-code/update') return { installed: { state: 'ok', version: '2.1.0' } };
       if (route === 'GET /v1/codex/update') return { installed: null };
       throw new Error(`unexpected route ${route}`);
@@ -51,40 +87,92 @@ const machine = (installed: boolean | null) => {
   } as unknown as PluginClient;
   opened.push(client);
   readSetupScanAhead(client);
-  return { client, scans: () => calls.filter(route => route === SCAN).length };
+  return {
+    client,
+    scans: () => calls.filter(call => call.route === SCAN).length,
+    installs: () => calls.filter(call => call.route === INSTALL),
+  };
 };
 
+const held: { save: (() => Promise<void>) | null } = { save: null };
 const step = {
   ready: () => undefined,
   segment: {},
   remember: () => undefined,
-  commit: () => undefined,
+  commit: (save: (() => Promise<void>) | null) => {
+    held.save = save;
+  },
 } as never;
 
-const settle = () => new Promise<void>(resolve => setTimeout(resolve, 20));
-const chips = (): (string | null | undefined)[] =>
-  [...(view?.container.querySelectorAll('[data-agent-found]') ?? [])].map(chip =>
-    chip.closest('[data-agent-row]')?.getAttribute('data-agent-row'),
-  );
+const settle = () => interact(() => new Promise<void>(resolve => setTimeout(resolve, 20)));
+const rowText = (name: string): string => view?.container.querySelector(`[data-choice="${name}"]`)?.textContent ?? '';
+const box = (name: string): HTMLInputElement =>
+  must(view?.container.querySelector<HTMLInputElement>(`[data-choice="${name}"] input`), name);
 
-describe('the "Found on this computer" chip', () => {
-  it('shows beside Claude when it is installed here, and beside nothing else (no Codex here)', async () => {
-    const { client } = machine(true);
-    const Panel = createAgentsPanel(client);
-    view = await mount(<Panel step={step} />);
-    await settle();
-    expect(chips()).toEqual(['claude-code']);
-  });
-
-  it('is absent when Claude is not installed here', async () => {
+describe('the AI tools panel over the shared scan', () => {
+  it('turns the scan\'s plan into "we install it" and signed-in words, naming no package manager', async () => {
     const { client } = machine(false);
     const Panel = createAgentsPanel(client);
     view = await mount(<Panel step={step} />);
     await settle();
-    expect(chips()).toEqual([]);
+    expect(rowText('claude-code')).toContain('We install it');
+    // A harness beyond the first two takes its plan from the same scan, and says it is pinned; the plan's own text is never shown.
+    expect(rowText('opencode')).toContain('We install it (pinned) · needs an API key');
+    expect(view.container.textContent?.toLowerCase()).not.toContain('npm');
+    // Codex has no plan in the scan: the registry's own sentence, and it cannot be ticked.
+    expect(rowText('codex')).toContain('not here');
+    expect(box('codex').disabled).toBe(true);
   });
 
-  it('asks the machine once: a back-step to the picker draws the same read again, never another scan', async () => {
+  it('Next installs a ticked tool through the install route with the command the plan showed, then reads the machine again', async () => {
+    const { client, scans, installs } = machine(false);
+    const Panel = createAgentsPanel(client);
+    view = await mount(<Panel step={step} />);
+    await settle();
+    await interact(() => box('claude-code').click());
+    await interact(async () => {
+      await held.save?.();
+    });
+    expect(installs()).toHaveLength(1);
+    expect(installs()[0]?.options).toEqual({
+      body: {
+        harnesses: ['claude-code'],
+        shown: [{ harness: 'claude-code', command: 'npm install --global @fake/claude-code' }],
+      },
+    });
+    // The first read, and one more for the pages after the install.
+    await settle();
+    expect(scans()).toBe(2);
+  });
+
+  it("a failed install keeps the page and says the daemon's sentence, with the command to run by hand", async () => {
+    const { client } = machine(false, 'failed');
+    const Panel = createAgentsPanel(client);
+    view = await mount(<Panel step={step} />);
+    await settle();
+    await interact(() => box('claude-code').click());
+    let failure = '';
+    await interact(async () => {
+      await held.save?.().catch((error: unknown) => {
+        failure = error instanceof Error ? error.message : '';
+      });
+    });
+    expect(failure).toContain('Claude Code could not be installed: It needs admin rights.');
+    expect(failure).toContain('sudo install claude');
+  });
+
+  it('installs nothing for a tool that is already installed here', async () => {
+    const { client, installs } = machine(true);
+    const Panel = createAgentsPanel(client);
+    view = await mount(<Panel step={step} />);
+    await settle();
+    expect(box('claude-code').checked).toBe(true);
+    expect(rowText('claude-code')).toContain('Installed 2.1.0');
+    expect(held.save).toBeNull();
+    expect(installs()).toHaveLength(0);
+  });
+
+  it('asks the machine once: a back-step to the page draws the same read again, never another scan', async () => {
     const { client, scans } = machine(true);
     const Panel = createAgentsPanel(client);
     view = await mount(<Panel step={step} />);
@@ -92,29 +180,30 @@ describe('the "Found on this computer" chip', () => {
     await view.unmount();
     view = await mount(<Panel step={step} />);
     await settle();
-    expect(chips()).toEqual(['claude-code']);
+    expect(rowText('claude-code')).toContain('signed in');
     expect(scans()).toBe(1);
   });
 
-  it('shows no chip, and asks nothing, when the flow holds no read (the picker never scans for itself)', async () => {
+  it("shows the registry's own words, and asks nothing, when the flow holds no read (the page never scans for itself)", async () => {
     const { client, scans } = machine(true);
     forgetSetupScanAhead(client);
     await settle();
     const Panel = createAgentsPanel(client);
     view = await mount(<Panel step={step} />);
     await settle();
-    expect(chips()).toEqual([]);
-    // Only the flow's own read, started before the flow "closed": the picker asked for no other.
+    expect(rowText('claude-code')).toContain('Installed 2.1.0');
+    expect(rowText('claude-code')).not.toContain('signed in');
+    // Only the flow's own read, started before the flow "closed": the page asked for no other.
     expect(scans()).toBe(1);
   });
 
-  it('a read that was refused shows no chip, and the picker, another reader and the picker again make no extra call', async () => {
+  it("a read that was refused shows the registry's words, and the page, another reader and the page again make no extra call", async () => {
     const { client, scans } = machine(null);
     await settle();
     const Panel = createAgentsPanel(client);
     view = await mount(<Panel step={step} />);
     await settle();
-    expect(chips()).toEqual([]);
+    expect(rowText('claude-code')).toContain('not here');
     expect(scans()).toBe(1);
     await view.unmount();
     // Another reader of the machine's scan (the Settings import) asks the machine for itself.
@@ -128,7 +217,6 @@ describe('the "Found on this computer" chip', () => {
     await view.unmount();
     view = await mount(<Panel step={step} />);
     await settle();
-    expect(chips()).toEqual([]);
     expect(scans()).toBe(2);
   });
 });

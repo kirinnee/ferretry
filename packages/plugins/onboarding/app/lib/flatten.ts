@@ -44,6 +44,8 @@ export interface FlowStep {
   readonly skip?: 'already-set';
   /** A daemon step's recorded state on the machine (`pending` when nothing was recorded); client steps have none. */
   readonly state?: StepView['state'];
+  /** The step bar's own name for THIS page (a daemon step's declared `group`), which wins over its plugin's segment label. */
+  readonly group?: string;
 }
 
 export interface FlowSegment {
@@ -134,6 +136,7 @@ export function flattenFlow(input: FlattenInput): Flow {
               onlyOn: [],
               stepHost: step.stepHost === true,
               state: step.state,
+              ...(step.group === undefined ? {} : { group: step.group }),
             };
           });
 

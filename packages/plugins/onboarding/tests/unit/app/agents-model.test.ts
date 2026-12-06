@@ -1,14 +1,14 @@
 /**
- * "Which AI do you want to use?": the pick as data. Others -> provider -> harness is read from the CATALOG rows (no provider is
+ * "Which AI tools should your ferrets use?": the pick as data. Others -> provider -> harness is read from the CATALOG rows (no provider is
  * named in the code), the pick flattens to the segments the run walks (Claude, then Codex), and the flow hides the pages of every
  * segment left out without recording anything.
  */
 import { describe, expect, test } from 'bun:test';
 import {
-  comingFor,
   defaultPick,
-  foundOn,
   type Harness,
+  hostToolsOf,
+  installTargets,
   isEmptyPick,
   listedHarnesses,
   memoryOfPick,
@@ -16,7 +16,10 @@ import {
   type Pick,
   PresetCatalogSchema,
   providersOf,
+  resolvedPick,
+  rowFacts,
   segmentsOf,
+  statusLine,
   withHarness,
   withProvider,
   withTicked,
@@ -37,8 +40,8 @@ import {
 
 /** The harnesses installed on the machine, as the daemon's registry states them. */
 const HARNESSES: readonly Harness[] = [
-  { key: 'claude-code', label: 'Claude Code' },
-  { key: 'codex', label: 'Codex' },
+  { key: 'claude-code', label: 'Claude Code', install: { found: true, version: '2.1.0' } },
+  { key: 'codex', label: 'Codex', install: { found: false, reason: 'Codex is not installed' } },
 ];
 const DEFAULT_PICK = defaultPick(HARNESSES);
 
@@ -332,16 +335,124 @@ describe('answers the picker already sees', () => {
   });
 });
 
-describe('"found on this computer" comes from the scan, for the harnesses installed here', () => {
-  test('a harness not installed, or no scan yet, has no note; an installed one says whether a setup is ready to bring over', () => {
-    expect(foundOn(null)).toEqual({});
-    expect(
-      foundOn({
-        'claude-code': { installed: true, empty: false },
-        codex: { installed: false, empty: true },
-      }),
-    ).toEqual({ 'claude-code': { ready: true } });
-    expect(foundOn({ codex: { installed: true, empty: true } })).toEqual({ codex: { ready: false } });
+describe("the tick rule: ticked iff installed, from the daemon's own install fact", () => {
+  const found = (key: string): Harness => ({ key, label: key, install: { found: true, version: '1.0.0' } });
+  const missing = (key: string): Harness => ({ key, label: key, install: { found: false, reason: 'not here' } });
+  const checking = (key: string): Harness => ({ key, label: key });
+
+  test('every installed tool is ticked, in the order the run walks them', () => {
+    expect(defaultPick([missing('codex'), found('fake-third'), found('claude-code')]).ticked).toEqual([
+      'claude-code',
+      'fake-third',
+    ]);
+  });
+  test('a tool still being checked, or not installed, is ticked by nothing', () => {
+    expect(defaultPick([checking('claude-code'), missing('codex')]).ticked).toEqual([]);
+  });
+  test('the ticks follow a late fact until the person chooses: the memory of an empty pick never freezes them out', () => {
+    const early = [checking('claude-code'), checking('codex')];
+    const late = [found('claude-code'), checking('codex')];
+    const remembered = pickFromMemory(memoryOfPick(resolvedPick(defaultPick(early), early), [], early), late);
+    expect(resolvedPick(remembered, late).ticked).toEqual(['claude-code']);
+    const chosen = withTicked(resolvedPick(remembered, late), 'claude-code', false);
+    expect(resolvedPick(chosen, [found('claude-code'), found('codex')]).ticked).toEqual([]);
+  });
+});
+
+describe('what each row says: one fact, never a package manager', () => {
+  const host = (stage: 'not-installed' | 'needs-sign-in' | 'ready', install: unknown = null) => ({
+    stage,
+    install: install as never,
+  });
+  test('no fact yet reads "Checking…" and carries no pill', () => {
+    expect(rowFacts({ key: 'x', label: 'X' }, undefined, false)).toEqual({ value: 'Checking…', disabled: false });
+  });
+  test('an installed tool names its version, and says signed in when the scan knows', () => {
+    const tool: Harness = { key: 'x', label: 'X', install: { found: true, version: '3.2.1' } };
+    expect(rowFacts(tool, undefined, false).value).toBe('Installed 3.2.1');
+    expect(rowFacts(tool, host('ready'), false)).toMatchObject({
+      status: 'ready',
+      value: 'Installed 3.2.1 · signed in',
+    });
+    expect(rowFacts({ ...tool, accepts: ['openai', 'api-key'] }, host('needs-sign-in'), false)).toMatchObject({
+      status: 'needs-sign-in',
+      value: 'Installed 3.2.1 · needs an OpenAI sign-in or an API key',
+    });
+  });
+  test('a tool Ferretry installs says "we install it", and "(pinned)" only from the plan\'s pinned fact; npm is never said', () => {
+    const tool: Harness = {
+      key: 'x',
+      label: 'X',
+      accepts: ['api-key'],
+      install: { found: false, reason: 'npm i -g x' },
+    };
+    const manager = rowFacts(tool, host('not-installed', { kind: 'runnable', command: 'npm install -g x' }), false);
+    expect(manager.value).toBe('We install it · needs an API key');
+    const pinned = rowFacts(
+      tool,
+      host('not-installed', { kind: 'runnable', command: 'npm download x', pinned: true }),
+      false,
+    );
+    expect(pinned.value).toBe('We install it (pinned) · needs an API key');
+    for (const facts of [manager, pinned]) expect(facts.value.toLowerCase()).not.toContain('npm');
+    expect(pinned.plan).toEqual({ command: 'npm download x', pinned: true });
+    expect(rowFacts(tool, host('not-installed', { kind: 'runnable', command: 'x' }), true).value).toBe('Installing…');
+  });
+  test("a tool with no install step shows the harness's own sentence and is not pickable; a sentence with a path says only Not installed", () => {
+    const antigravity: Harness = {
+      key: 'x',
+      label: 'X',
+      install: { found: false, reason: 'Needs a Google sign-in · install it yourself: antigravity.google/download' },
+    };
+    expect(rowFacts(antigravity, undefined, false)).toMatchObject({
+      status: 'not-installed',
+      value: 'Needs a Google sign-in · install it yourself: antigravity.google/download',
+      disabled: true,
+    });
+    for (const reason of [
+      'claude is set to run /opt/x/bin/claude, which is not there',
+      'looked in ~/.local/bin',
+      'C:\\tools\\x.exe is gone',
+    ])
+      expect(rowFacts({ key: 'x', label: 'X', install: { found: false, reason } }, undefined, false).value).toBe(
+        'Not installed',
+      );
+  });
+  test('install-on-Next targets only ticked + not installed + runnable tools', () => {
+    const tools: readonly Harness[] = [
+      { key: 'a', label: 'A', install: { found: false, reason: 'no' } },
+      { key: 'b', label: 'B', install: { found: false, reason: 'no' } },
+      { key: 'c', label: 'C', install: { found: true, version: '1' } },
+      { key: 'd', label: 'D', install: { found: false, reason: 'no' } },
+      { key: 'e', label: 'E' },
+    ];
+    const hosts = hostToolsOf({
+      a: { stage: 'not-installed', install: { kind: 'runnable', command: 'install a' } },
+      b: { stage: 'not-installed', install: { kind: 'no-package-manager', reason: 'none' } },
+      c: { stage: 'ready', install: null },
+      e: { stage: 'not-installed', install: { kind: 'runnable', command: 'install e' } },
+    } as never);
+    const everything: Pick = { ticked: ['a', 'b', 'c', 'd', 'e'], others: {}, decided: true };
+    expect(installTargets(everything, tools, hosts).map(target => [target.harness.key, target.command])).toEqual([
+      ['a', 'install a'],
+    ]);
+    expect(installTargets({ ticked: ['b', 'c', 'd'], others: {}, decided: true }, tools, hosts)).toEqual([]);
+    expect(installTargets({ ticked: [], others: {}, decided: true }, tools, hosts)).toEqual([]);
+  });
+  test('the status line counts the pick and names the tools that sign in next', () => {
+    const tools: readonly Harness[] = [
+      { key: 'claude-code', label: 'Claude Code', install: { found: true, version: '1' } },
+      { key: 'codex', label: 'Codex', install: { found: true, version: '1' } },
+    ];
+    const hosts = hostToolsOf({
+      'claude-code': { stage: 'ready', install: null },
+      codex: { stage: 'needs-sign-in', install: null },
+    } as never);
+    expect(statusLine({ ticked: ['claude-code', 'codex'], others: {} }, [], tools, hosts)).toBe(
+      '2 selected · Codex signs in next',
+    );
+    expect(statusLine({ ticked: ['claude-code'], others: {} }, [], tools, hosts)).toBe('1 selected');
+    expect(statusLine({ ticked: [], others: {} }, [], tools, hosts)).toBe('Nothing selected');
   });
 });
 
@@ -356,9 +467,9 @@ describe('the harnesses the page lists come from the registry', () => {
     ]);
   });
 
-  test('only Claude Code is ticked at first; it is the first harness when Claude Code is not installed', () => {
+  test('only an installed tool is ticked at first', () => {
     expect(defaultPick([HARNESSES[1]!, third, HARNESSES[0]!]).ticked).toEqual(['claude-code']);
-    expect(defaultPick([HARNESSES[1]!, third]).ticked).toEqual(['codex']);
+    expect(defaultPick([HARNESSES[1]!, third]).ticked).toEqual([]);
     expect(defaultPick([]).ticked).toEqual([]);
   });
 
@@ -381,12 +492,6 @@ describe('the harnesses the page lists come from the registry', () => {
       on: ['codex'],
       off: ['claude-code'],
     });
-  });
-
-  test('Google (Antigravity CLI) is shown as coming until an installed harness covers it', () => {
-    expect(comingFor(HARNESSES).map(choice => choice.title)).toEqual(['Google (Antigravity CLI)']);
-    expect(comingFor([...HARNESSES, { key: 'antigravity', label: 'Antigravity' }])).toEqual([]);
-    expect(comingFor([...HARNESSES, { key: 'gemini', label: 'Gemini' }])).toEqual([]);
   });
 
   test('the flow reads the harness pages from the registry too: a third harness page keeps the picker asking', () => {

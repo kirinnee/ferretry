@@ -667,7 +667,7 @@ test('installation comes only from the registered descriptor and verifies the re
   expect(f.spawns).toEqual(['/fixture/bin/npm']);
 });
 
-test('a harness with no package manager is installed by its own pinned installer, which setup shows and runs', async () => {
+test('a harness with no package manager is installed by its own pinned installer, which setup shows and runs (and marks pinned; a package-manager plan never is)', async () => {
   const f = await fixture({ noInstall: true, installer: true });
   f.installed(false);
   const scan = await f.host.request('GET', '/v1/runtimes/setup/scan');
@@ -675,7 +675,7 @@ test('a harness with no package manager is installed by its own pinned installer
     harness: 'fourth',
     label: 'Fourth',
     installed: false,
-    install: { kind: 'runnable', command: 'download Fourth 1.0.0 from its official release' },
+    install: { kind: 'runnable', command: 'download Fourth 1.0.0 from its official release', pinned: true },
   });
   const installed = await f.host.request('POST', '/v1/runtimes/machine/tools/install', {
     body: {
@@ -733,7 +733,7 @@ test('a harness whose installer is opt-in is marked so in the scan, and is still
     label: 'Fourth',
     installed: false,
     optIn: true,
-    install: { kind: 'runnable', command: 'download Fourth 1.0.0 from its official release' },
+    install: { kind: 'runnable', command: 'download Fourth 1.0.0 from its official release', pinned: true },
   });
   const installed = await f.host.request('POST', '/v1/runtimes/machine/tools/install', {
     body: { harnesses: ['fourth'] },

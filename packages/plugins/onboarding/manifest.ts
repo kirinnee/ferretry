@@ -122,7 +122,7 @@ export default definePlugin({
   },
 
   onboarding: [
-    { id: 'agents', title: 'Which AI do you want to use?', order: 2, group: 'This machine', stepHost: true },
+    { id: 'agents', title: 'Which AI tools should your ferrets use?', order: 2, group: 'AI tools', stepHost: true },
     { id: 'name', title: 'Name this machine', order: 5, group: 'This machine', stepHost: true },
     { id: 'permissions', title: 'Permissions', order: 6, group: 'This machine', stepHost: true },
     { id: 'appearance', title: 'Appearance', order: 1, side: 'client', group: 'This device', stepHost: true },

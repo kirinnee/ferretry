@@ -305,7 +305,9 @@ export function progressOf(
   const labelOf = (page: FlowStep): string =>
     page.phase === 'client' && !OWN_DEVICE_SEGMENT.has(page.plugin)
       ? DEVICE_LABEL
-      : (labels.get(page.plugin) ?? page.plugin);
+      : page.phase === 'daemon' && page.group !== undefined
+        ? page.group
+        : (labels.get(page.plugin) ?? page.plugin);
   const asked = (page: FlowStep): boolean =>
     page.key === here.key || (!answered.has(page.key) && !excluded.has(page.key));
   // An offer is decided by the answers like any page: it counts when the run has a page of its own to draw before it (the run

@@ -942,42 +942,46 @@ describe('the first run, end to end', () => {
         // ── "Which AI do you want to use?" is the first page, over the machine's REAL provider catalog ─────────────────
         await reach(tab, 'onboarding.agents');
         walked.push('onboarding.agents');
-        const agentBox = (row: string) => tab.locator(`[data-agent-row="${row}"] > label input`);
-        expect(await agentBox('claude-code').isChecked(), 'Which AI: Claude is ticked first').toBe(true);
-        await agentBox('others').click();
-        await tab.waitForSelector('[data-agent-providers] [data-agent-row]');
+        const agentRow = (row: string) => tab.locator(`[data-choice="${row}"]`);
+        const agentBox = (row: string) => agentRow(row).locator('input');
+        expect(await agentBox('claude-code').isChecked(), 'Which AI: Claude is installed here, so it is ticked').toBe(
+          true,
+        );
+        expect(await agentBox('codex').isChecked(), 'Which AI: Codex is installed here, so it is ticked').toBe(true);
+        await tab.locator('.fy-cl__more').click();
+        await tab.waitForSelector('[data-agent-providers] [data-choice]');
         const offered = async (): Promise<string[]> =>
           await tab
-            .locator('[data-agent-providers] > [data-agent-row]')
-            .evaluateAll(rows => rows.map(row => row.getAttribute('data-agent-row') ?? ''));
-        expect(await offered(), 'Which AI: Others lists the catalog providers a supported harness runs').toEqual([
-          'provider-anthropic-api-key',
-          'provider-amazon-bedrock',
-          'provider-amazon-bedrock-api-key',
-          'provider-bedrock-mantle',
-          'provider-google-vertex',
-          'provider-microsoft-foundry-api-key',
-          'provider-microsoft-foundry-azure-cli',
-          'provider-zai-glm',
-          'provider-kimi',
-          'provider-minimax',
-          'provider-deepseek',
-          'provider-qwen-coding-plan',
-          'provider-openrouter',
-          'provider-vercel-ai-gateway',
-          'provider-litellm',
-          'provider-custom-gateway',
-          'provider-openai-api-key',
-          'provider-azure-openai',
-          'provider-mistral',
-          'provider-ollama-codex',
+            .locator('[data-agent-providers] [data-choice]')
+            .evaluateAll(rows => rows.map(row => row.getAttribute('data-choice') ?? ''));
+        expect(await offered(), 'Which AI: Other models lists the catalog providers a supported harness runs').toEqual([
+          'anthropic-api-key',
+          'amazon-bedrock',
+          'amazon-bedrock-api-key',
+          'bedrock-mantle',
+          'google-vertex',
+          'microsoft-foundry-api-key',
+          'microsoft-foundry-azure-cli',
+          'zai-glm',
+          'kimi',
+          'minimax',
+          'deepseek',
+          'qwen-coding-plan',
+          'openrouter',
+          'vercel-ai-gateway',
+          'litellm',
+          'custom-gateway',
+          'openai-api-key',
+          'azure-openai',
+          'mistral',
+          'ollama-codex',
         ]);
         const harnessChoices = async (provider: string): Promise<string[]> => {
-          await agentBox(`provider-${provider}`).check();
+          await agentRow(provider).click();
           const values = await tab
             .locator(`[data-agent-harness="${provider}"] input`)
             .evaluateAll(inputs => inputs.map(input => (input as HTMLInputElement).value));
-          await agentBox(`provider-${provider}`).uncheck();
+          await agentRow(provider).click();
           return values;
         };
         expect(await harnessChoices('zai-glm'), 'Which AI: GLM (Z.ai) runs in Claude Code').toEqual(['claude-code']);
@@ -986,9 +990,7 @@ describe('the first run, end to end', () => {
             'claude-code',
             'codex',
           ]);
-        await agentBox('others').uncheck();
-        // Claude AND Codex: this journey walks both harnesses.
-        await agentBox('codex').check();
+        // Claude AND Codex: this journey walks both harnesses (both are installed here, so both are ticked).
         // The bar draws the segments of the harnesses picked, so it is read once the pick is the one the run walks.
         await tab.waitForFunction(
           () => document.querySelectorAll('[data-step-progress] [data-segment]').length >= 7,
