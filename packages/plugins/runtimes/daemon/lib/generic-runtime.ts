@@ -774,7 +774,8 @@ export class GenericRuntimes {
               const manualCommand = Object.entries(item.runtime.install ?? {}).map(([manager, args]) =>
                 [manager, ...(args ?? [])].join(' '),
               )[0];
-              const command = (await this.installChoice(item))?.command;
+              const choice = await this.installChoice(item);
+              const command = choice?.command;
               return {
                 harness: item.key,
                 label: item.label,
@@ -792,7 +793,11 @@ export class GenericRuntimes {
                               : `Ferretry has no install step for ${item.label}: install its CLI so \`${item.runtime.binary}\` is on PATH.`,
                         ...(manualCommand === undefined ? {} : { manualCommand }),
                       }
-                    : { kind: 'runnable' as const, command },
+                    : {
+                        kind: 'runnable' as const,
+                        command,
+                        ...(choice?.pinned === true ? { pinned: true as const } : {}),
+                      },
               };
             }),
           );
@@ -863,7 +868,7 @@ export class GenericRuntimes {
   }
   private async installChoice(
     item: Registered,
-  ): Promise<{ readonly command: string; readonly run: () => Promise<boolean> } | undefined> {
+  ): Promise<{ readonly command: string; readonly pinned?: true; readonly run: () => Promise<boolean> } | undefined> {
     for (const [manager, args] of Object.entries(item.runtime.install ?? {})) {
       const program = manager;
       if (args === undefined) continue;
@@ -878,6 +883,6 @@ export class GenericRuntimes {
     const installer = item.runtime.installer;
     return installer === undefined
       ? undefined
-      : { command: installer.command, run: async () => (await installer.run()).installed };
+      : { command: installer.command, pinned: true, run: async () => (await installer.run()).installed };
   }
 }

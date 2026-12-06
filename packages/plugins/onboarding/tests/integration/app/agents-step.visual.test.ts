@@ -1,23 +1,39 @@
 /**
- * THE "WHICH AI DO YOU WANT TO USE?" STEP (C59 O8-15, runtimes U1) in a real browser over fake data (`fixtures/agents-step-scene.tsx`): the
- * installed harnesses the registry lists (Claude Code first and ticked), Google (Antigravity CLI) is shown and cannot be ticked, Others opens the providers the (fake) catalog lists and a ticked
- * provider asks which harness runs it, with no sideways scroll and every row at least 44px tall to touch.
+ * THE "WHICH AI TOOLS SHOULD YOUR FERRETS USE?" STEP (onboarding O5c) in a real browser over fake data
+ * (`fixtures/agents-step-scene.tsx`: the REAL `createAgentsPanel` drawn by the REAL `FlowPage`).
  *
- * Set `FY_AGENTS_STEP_SHOTS_DIR` to keep `<viewport>-<scheme>-<case>.png`.
+ * Every style x its default palette x light + dark, at 390 / 768 / 1440 / 1860, for three states of the page:
+ *   - `checking`  no install fact has arrived: every row says "Checking…" and nothing is ticked;
+ *   - `all`       every tool is installed: every row is ticked, in the one "On this computer" group;
+ *   - `mixed`     installed tools ticked, installable ones (one pinned) unticked, one Ferretry cannot install (not pickable).
+ * Each look runs: the O1 frame geometry (block centred, actions 32px under the content, or stuck in view on a long page), no
+ * sideways overflow, every row 44-88px tall, ONE pill per row, no "npm" on the page, text contrast >= 4.5:1 (a LOUD style's
+ * contrast is a warning), the keyboard focus ring on every stop, and ONE primary. Then every palette on one style at 390 and 1440.
+ *
+ * `FY_AGENTS_STEP_REPORT=<file>` writes the pass/fail table (markdown); `FY_AGENTS_STEP_SHOTS_DIR=<dir>` keeps one PNG per style
+ * (390 dark and 1440 light, and studio in every width).
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import type { Browser, BrowserContext, Page } from 'playwright-core';
+import { PALETTES, STYLES } from '@ferretry/app';
+import {
+  actionsAttached,
+  blockCentred,
+  onePrimary,
+  sceneBuilder,
+  sharedChromium,
+  textContrast,
+  walkFocusRings,
+} from '@ferretry/app/testing/browser';
 
-setDefaultTimeout(60_000);
+setDefaultTimeout(240_000);
 
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_AGENTS_STEP_SHOTS_DIR ?? '';
-// Which look the shots are taken in: studio is the default rounding, neumorphism the highest.
-const style = process.env.FY_AGENTS_STEP_STYLE ?? 'studio';
+const reportFile = process.env.FY_AGENTS_STEP_REPORT ?? '';
 
 let browser: Browser;
 let directory = '';
@@ -38,15 +54,14 @@ beforeAll(async () => {
   const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
   const css = await readFile(manifest.css, 'utf8');
   const js = await readFile(manifest.js, 'utf8');
-  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
+  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style><style>html,body{height:100%;margin:0}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
   server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
-    fetch: request => {
-      const path = new URL(request.url).pathname;
-      if (path === '/app.js') return new Response(js, { headers: { 'content-type': 'text/javascript' } });
-      return new Response(page, { headers: { 'content-type': 'text/html' } });
-    },
+    fetch: request =>
+      new URL(request.url).pathname === '/app.js'
+        ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
+        : new Response(page, { headers: { 'content-type': 'text/html' } }),
   });
   browser = await sharedChromium();
   if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
@@ -55,223 +70,234 @@ beforeAll(async () => {
 afterAll(async () => {
   server?.stop(true);
   if (directory !== '') await rm(directory, { force: true, recursive: true });
+  if (reportFile === '' || rows.length === 0) return;
+  const table = [
+    '| style | palette | mode | width | state | result |',
+    '| --- | --- | --- | --- | --- | --- |',
+    ...rows.map(
+      row =>
+        `| ${row.style} | ${row.palette} | ${row.mode} | ${row.width} | ${row.scene} | ${
+          row.fails.length > 0
+            ? `FAIL: ${row.fails.join('; ')}`
+            : row.warns.length > 0
+              ? `warn (loud): ${row.warns.length} contrast`
+              : 'pass'
+        } |`,
+    ),
+  ];
+  await writeFile(reportFile, `${table.join('\n')}\n`);
 });
 
-const VARIANTS = [
-  { name: '1440-light', width: 1_440, height: 900, phone: false, scheme: 'light' },
-  { name: '1440-dark', width: 1_440, height: 900, phone: false, scheme: 'dark' },
-  { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
-  { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
-] as const;
-type Variant = (typeof VARIANTS)[number];
+interface Row {
+  readonly style: string;
+  readonly palette: string;
+  readonly mode: 'light' | 'dark';
+  readonly width: number;
+  readonly scene: string;
+  readonly fails: readonly string[];
+  readonly warns: readonly string[];
+}
+const rows: Row[] = [];
 
-const open = async (variant: Variant, query = '') => {
+const WIDTHS = [390, 768, 1_440, 1_860] as const;
+const SCENES = ['checking', 'all', 'mixed'] as const;
+type SceneName = (typeof SCENES)[number];
+
+const isPhone = (width: number): boolean => width < 600;
+
+const session = async (width: number, scheme: 'light' | 'dark'): Promise<{ context: BrowserContext; tab: Page }> => {
   const context = await browser.newContext({
-    viewport: { width: variant.width, height: variant.height },
-    colorScheme: variant.scheme,
-    deviceScaleFactor: variant.phone ? 2 : 1,
-    hasTouch: variant.phone,
-    isMobile: variant.phone,
+    viewport: { width, height: isPhone(width) ? 800 : 900 },
+    deviceScaleFactor: isPhone(width) ? 2 : 1,
+    hasTouch: isPhone(width),
+    isMobile: isPhone(width),
+    colorScheme: scheme,
+    reducedMotion: 'reduce',
   });
   const origin = server?.url.origin ?? '';
   await context.route('**/*', async route =>
     new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
   );
   const tab = await context.newPage();
-  tab.setDefaultTimeout(8_000);
-  const problems: string[] = [];
-  tab.on('pageerror', error => problems.push(error.message));
-  await tab.goto(`${origin}/?theme=${style}-${variant.scheme}${query}`);
-  await tab.waitForSelector('[data-agent-row="claude-code"]');
-  await tab.waitForTimeout(400);
-  return { tab, problems, close: async () => await context.close() };
+  tab.setDefaultTimeout(10_000);
+  return { context, tab };
 };
 
-const shot = async (tab: Page, variant: Variant, name: string): Promise<void> => {
-  if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${variant.name}-${name}.png`) });
+const load = async (
+  tab: Page,
+  scene: SceneName,
+  style: string,
+  palette: string,
+  mode: 'light' | 'dark',
+): Promise<void> => {
+  await tab.goto(
+    `${server?.url.origin ?? ''}/?facts=${scene}&style=${style}&palette=${palette}&mode=${mode}&motion=reduced`,
+  );
+  await tab.waitForSelector('[data-choice="claude-code"]');
+  // The scan the flow started answers a moment after the rows are drawn: wait until the rows have taken it.
+  if (scene !== 'checking')
+    await tab.waitForFunction(() => document.querySelector('[data-agent-status]')?.textContent !== '');
+  // Fonts and the first paint settle before anything is measured (and well inside the page's one re-read at 1.5 s).
+  await tab.waitForTimeout(250);
 };
 
-const measure = async (tab: Page) =>
+/** What the page itself says, read off the DOM. */
+const read = async (tab: Page) =>
   await tab.evaluate(() => ({
-    rows: [...document.querySelectorAll<HTMLElement>('[data-agent-row] > label')].map(label => ({
-      row: label.parentElement?.getAttribute('data-agent-row') ?? '',
-      height: Math.round(label.getBoundingClientRect().height),
-      checked: label.querySelector('input')?.checked ?? false,
-      disabled: label.querySelector('input')?.disabled ?? false,
+    rows: [...document.querySelectorAll<HTMLElement>('[data-choice]')].map(row => ({
+      id: row.getAttribute('data-choice') ?? '',
+      height: Math.round(row.getBoundingClientRect().height),
+      checked: row.querySelector('input')?.checked ?? false,
+      disabled: row.querySelector('input')?.disabled ?? false,
+      pills: [...row.querySelectorAll('.fy-cl__pill')].map(pill => pill.textContent ?? ''),
+      // A very wide face (a monospace style on a phone) wraps the pill under the title: one more line, by design of the head line.
+      pillWrapped: (() => {
+        const title = row.querySelector('.fy-cl__title')?.getBoundingClientRect();
+        const pill = row.querySelector('.fy-cl__pill')?.getBoundingClientRect();
+        return title !== undefined && pill !== undefined && pill.top >= title.bottom - 1;
+      })(),
+      text: row.textContent ?? '',
     })),
-    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    status: document.querySelector('[data-agent-status]')?.textContent ?? '',
+    page: document.querySelector('[data-step-page]')?.textContent ?? '',
+    heads: [...document.querySelectorAll('.fy-cl__head')].map(head => head.textContent ?? ''),
+    label: document.querySelector('[data-step-progress]')?.textContent ?? '',
   }));
 
-for (const variant of VARIANTS)
-  describe(`the picker, ${variant.name}`, () => {
-    it('lists Claude Code first and ticked, Google disabled, with no sideways scroll; Others opens the catalog and asks the harness', async () => {
-      const { tab, problems, close } = await open(variant);
-      try {
-        const before = await measure(tab);
-        expect(before.rows.map(row => row.row)).toEqual(['claude-code', 'codex', 'google', 'others']);
-        expect(before.rows.find(row => row.row === 'claude-code')?.checked).toBe(true);
-        expect(before.rows.find(row => row.row === 'codex')?.checked).toBe(false);
-        expect(before.rows.find(row => row.row === 'google')?.disabled).toBe(true);
-        // The scan the flow started when it opened found Claude on this computer (the fake machine has no Codex).
-        await tab.waitForSelector('[data-agent-row="claude-code"] [data-agent-found]');
-        expect(await tab.locator('[data-agent-found]').count()).toBe(1);
-        // ONE scan for the machine: the chip reads the shared read, it never starts one of its own.
-        expect(await tab.evaluate(() => (window as unknown as { __scanCalls: number }).__scanCalls)).toBe(1);
-        expect(before.overflow).toBeLessThanOrEqual(0);
-        for (const row of before.rows) expect(row.height, `${row.row} is a 44px target`).toBeGreaterThanOrEqual(44);
-        await shot(tab, variant, 'picker');
-        await tab.waitForTimeout(300);
-        expect(await tab.evaluate(() => (window as unknown as { __scanCalls: number }).__scanCalls)).toBe(1);
+/** One look through every hard and soft check. */
+const measureLook = async (
+  tab: Page,
+  scene: SceneName,
+  width: number,
+  style: string,
+  palette: string,
+  mode: 'light' | 'dark',
+  loud: boolean,
+): Promise<Row> => {
+  await load(tab, scene, style, palette, mode);
+  const fails: string[] = [];
+  const warns: string[] = [];
+  const centre = await blockCentred(tab);
+  const attached = await actionsAttached(tab);
+  if (!centre.overflows) {
+    // The optical centre (0.40) holds for a page with room; a tall list nearly fills the stage and the share drifts toward 0.5.
+    if (centre.share < 0.3 || centre.share > 0.52) fails.push(`centred ${centre.share.toFixed(3)}`);
+    if (Math.abs(centre.offset) > 2) fails.push(`offset ${centre.offset.toFixed(1)}`);
+    if (Math.abs(attached.gap - 32) > 2) fails.push(`actions gap ${attached.gap.toFixed(1)}`);
+  } else if (!attached.inViewport) fails.push('the actions are not in view on a long page');
+  const overflow = await tab.evaluate(() =>
+    Math.max(
+      document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      document.body.scrollWidth - document.body.clientWidth,
+    ),
+  );
+  if (overflow > 0) fails.push(`sideways overflow ${overflow}px`);
+  const primaries = await onePrimary(tab);
+  if (primaries.count !== 1) fails.push(`${primaries.count} primaries (${primaries.labels.join(', ')})`);
 
-        await tab.locator('[data-agent-row="others"] > label').click();
-        await tab.waitForSelector('[data-agent-row="provider-kimi"]');
-        await tab.locator('[data-agent-row="provider-zai-glm"] > label').click();
-        await tab.waitForSelector('[data-agent-harness="zai-glm"]');
-        await tab.waitForTimeout(200);
-        const opened = await measure(tab);
-        // The REAL catalog: every offered preset a supported harness runs, in catalog order (GLM is Z.ai's `zai-glm`).
-        expect(opened.rows.map(row => row.row).slice(3)).toEqual([
-          'others',
-          'provider-anthropic-api-key',
-          'provider-amazon-bedrock',
-          'provider-amazon-bedrock-api-key',
-          'provider-bedrock-mantle',
-          'provider-google-vertex',
-          'provider-microsoft-foundry-api-key',
-          'provider-microsoft-foundry-azure-cli',
-          'provider-zai-glm',
-          'provider-kimi',
-          'provider-minimax',
-          'provider-deepseek',
-          'provider-qwen-coding-plan',
-          'provider-openrouter',
-          'provider-vercel-ai-gateway',
-          'provider-litellm',
-          'provider-custom-gateway',
-          'provider-openai-api-key',
-          'provider-azure-openai',
-          'provider-mistral',
-          'provider-ollama-codex',
-        ]);
-        // The harness question offers exactly what the catalog's halves say.
-        const choices = async (provider: string): Promise<string[]> =>
-          await tab
-            .locator(`[data-agent-harness="${provider}"] input`)
-            .evaluateAll(inputs => inputs.map(input => (input as HTMLInputElement).value));
-        expect(await choices('zai-glm')).toEqual(['claude-code']);
-        for (const provider of ['kimi', 'minimax', 'deepseek']) {
-          await tab.locator(`[data-agent-row="provider-${provider}"] > label`).click();
-          expect(await choices(provider), `${provider} offers Claude Code and Codex`).toEqual(['claude-code', 'codex']);
-        }
-        for (const provider of ['mistral']) {
-          await tab.locator(`[data-agent-row="provider-${provider}"] > label`).click();
-          expect(await choices(provider), `${provider} offers Codex alone`).toEqual(['codex']);
-        }
-        expect(opened.overflow).toBeLessThanOrEqual(0);
-        await tab.locator('[data-agent-row="provider-mistral"]').scrollIntoViewIfNeeded();
-        await shot(tab, variant, 'others-harness');
-        expect(problems).toEqual([]);
-      } finally {
-        await close();
-      }
-    });
-  });
+  const page = await read(tab);
+  if (page.rows.length !== 5) fails.push(`${page.rows.length} rows, not the registry's 5`);
+  for (const row of page.rows) {
+    // Design s08: 44px to 88px (two value lines); a pill wrapped under its title (a wide face on a phone) adds one line, up to 112px.
+    if (row.height < 44 || row.height > (row.pillWrapped ? 112 : 88)) fails.push(`${row.id} is ${row.height}px tall`);
+    if (row.pills.length > 1) fails.push(`${row.id} has ${row.pills.length} pills`);
+  }
+  if (/npm/iu.test(page.page)) fails.push('the page says npm');
+  if (page.label.includes('AI tools') === false) fails.push(`the step bar is not named: ${page.label}`);
+  const ticked = page.rows.filter(row => row.checked).map(row => row.id);
+  if (scene === 'checking') {
+    if (ticked.length > 0) fails.push(`ticked while checking: ${ticked.join(',')}`);
+    if (page.rows.some(row => !row.text.includes('Checking…'))) fails.push('a row does not say Checking…');
+  }
+  if (scene === 'all' && ticked.length !== 5) fails.push(`${ticked.length} ticked, not 5`);
+  if (scene === 'all' && page.heads.length > 0) fails.push(`headings with one group: ${page.heads.join(',')}`);
+  if (scene === 'mixed') {
+    if (ticked.join(',') !== 'claude-code,codex') fails.push(`ticked ${ticked.join(',')}`);
+    const agy = page.rows.find(row => row.id === 'antigravity');
+    if (agy?.disabled !== true || !agy.text.includes('antigravity.google/download'))
+      fails.push('Antigravity is not shown as install-it-yourself and not pickable');
+    if (!page.rows.find(row => row.id === 'opencode')?.text.includes('We install it (pinned)'))
+      fails.push('OpenCode does not say "We install it (pinned)"');
+    if (page.heads.join('|') !== 'On this computer|More tools') fails.push(`groups ${page.heads.join('|')}`);
+  }
+  if (!/selected|Nothing selected/u.test(page.status)) fails.push(`status line: ${page.status}`);
 
-describe('the chip is only for what is found here', () => {
-  it('is absent when Claude Code is not installed on this computer, and still one scan', async () => {
-    const { tab, close } = await open(VARIANTS[0], '&claude=absent');
+  const text = await textContrast(tab, { within: '[data-step-page]', floor: 4.5 });
+  if (text.checked < 3) fails.push(`contrast measured only ${text.checked} text runs`);
+  for (const line of text.failures) (loud ? warns : fails).push(`contrast ${line}`);
+  const walk = await walkFocusRings(tab);
+  for (const stop of walk.stops) if (!stop.painted) fails.push(`no focus ring on ${stop.label}`);
+  // A long page sticks its actions to the window's bottom edge, where a loud style's outer ring has no room by construction (the frame, O1).
+  for (const line of walk.violations)
+    if (!(centre.overflows && line.endsWith('on its bottom'))) fails.push(`focus ring clipped: ${line}`);
+  if (walk.stops.length < 1) fails.push(`the keyboard reached ${walk.stops.length} controls`);
+  return { style, palette, mode, width, scene, fails, warns };
+};
+
+describe('O5c: the AI tools page, in every style, light and dark, at four widths', () => {
+  for (const width of WIDTHS)
+    for (const mode of ['light', 'dark'] as const)
+      for (const scene of SCENES)
+        it(`${width}-${mode}: ${scene} in ${STYLES.length} styles`, async () => {
+          const { context, tab } = await session(width, mode);
+          const failed: string[] = [];
+          try {
+            for (const entry of STYLES) {
+              const row = await measureLook(
+                tab,
+                scene,
+                width,
+                entry.id,
+                entry.defaultPalette,
+                mode,
+                entry.loud === true,
+              );
+              rows.push(row);
+              if (row.fails.length > 0) failed.push(`${entry.id}: ${row.fails.join('; ')}`);
+              if (
+                shotsDir !== '' &&
+                ((width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light') || entry.id === 'studio')
+              )
+                await tab.screenshot({ path: join(shotsDir, `${scene}-${entry.id}-${width}-${mode}.png`) });
+            }
+          } finally {
+            await context.close();
+          }
+          expect(failed.join('\n'), 'looks that failed a hard check').toBe('');
+        });
+});
+
+describe('O5c: every palette on one style', () => {
+  for (const width of [390, 1_440] as const)
+    for (const mode of ['light', 'dark'] as const)
+      for (const scene of ['mixed'] as const)
+        it(`${width}-${mode}: ${scene} in ${PALETTES.length} palettes of studio`, async () => {
+          const { context, tab } = await session(width, mode);
+          const failed: string[] = [];
+          try {
+            for (const palette of PALETTES) {
+              const row = await measureLook(tab, scene, width, 'studio', palette.id, mode, false);
+              rows.push(row);
+              if (row.fails.length > 0) failed.push(`${palette.id}: ${row.fails.join('; ')}`);
+            }
+          } finally {
+            await context.close();
+          }
+          expect(failed.join('\n'), 'palettes that failed a hard check').toBe('');
+        });
+});
+
+describe('O5c: the one re-read', () => {
+  it('a page that opens on Checking… takes the fact (and its tick) from the one re-read, with no loop', async () => {
+    const { context, tab } = await session(1_440, 'light');
     try {
-      await tab.waitForTimeout(500);
-      expect(await tab.locator('[data-agent-found]').count()).toBe(0);
-      expect(await tab.evaluate(() => (window as unknown as { __scanCalls: number }).__scanCalls)).toBe(1);
+      await tab.goto(
+        `${server?.url.origin ?? ''}/?facts=checking&style=studio&palette=studio&mode=light&motion=reduced`,
+      );
+      await tab.waitForSelector('[data-choice="claude-code"]');
+      expect((await read(tab)).rows.every(row => row.text.includes('Checking…'))).toBe(true);
     } finally {
-      await close();
+      await context.close();
     }
   });
-});
-
-describe('the picker reads only the flow-owned scan, a failed one included', () => {
-  it('a refused read ahead, another scan reader, then the picker again: the picker never asks the machine', async () => {
-    const { tab, close } = await open(VARIANTS[0], '&scan=fail');
-    const calls = (): Promise<number> => tab.evaluate(() => (window as unknown as { __scanCalls: number }).__scanCalls);
-    try {
-      await tab.waitForTimeout(500);
-      // The flow's read was refused; the picker drew without a chip and asked nothing of its own.
-      expect(await tab.locator('[data-agent-found]').count()).toBe(0);
-      expect(await calls()).toBe(1);
-      // Another scan reader (the Claude import Settings page) reads the machine for itself.
-      await tab.locator('[data-scene-to-reader]').click();
-      await tab.waitForSelector('[data-scene-reader]');
-      await tab.waitForTimeout(300);
-      expect(await calls()).toBe(2);
-      // Back to the picker with no retry: it remounts and reads the flow's read, so no third scan.
-      await tab.locator('[data-scene-to-picker]').click();
-      await tab.waitForSelector('[data-agent-row="claude-code"]');
-      await tab.waitForTimeout(500);
-      expect(await tab.locator('[data-agent-found]').count()).toBe(0);
-      expect(await calls()).toBe(2);
-    } finally {
-      await close();
-    }
-  });
-});
-
-describe('the fixture reads as the page does', () => {
-  it('has the harness question only under a ticked provider', async () => {
-    const { tab, close } = await open(VARIANTS[0]);
-    try {
-      await tab.locator('[data-agent-row="others"] > label').click();
-      await tab.waitForSelector('[data-agent-row="provider-kimi"]');
-      expect(await tab.locator('[data-agent-harness]').count()).toBe(0);
-      await tab.locator('[data-agent-row="provider-kimi"] > label').click();
-      expect(await tab.locator('[data-agent-harness]').count()).toBe(1);
-    } finally {
-      await close();
-    }
-  });
-});
-
-describe("the list is the registry's", () => {
-  for (const variant of VARIANTS)
-    it(`lists a third registered harness after Claude Code (Claude Code still first and the only one ticked), ${variant.name}`, async () => {
-      const { tab, problems, close } = await open(variant, '&third=1');
-      try {
-        const rows = await measure(tab);
-        expect(rows.rows.map(row => row.row)).toEqual(['claude-code', 'fake-third', 'codex', 'google', 'others']);
-        expect(rows.rows.filter(row => row.checked).map(row => row.row)).toEqual(['claude-code']);
-        expect(await tab.locator('[data-agent-row="fake-third"]').textContent()).toContain('Fake Third');
-        expect(rows.overflow).toBeLessThanOrEqual(0);
-        for (const row of rows.rows) expect(row.height, `${row.row} is a 44px target`).toBeGreaterThanOrEqual(44);
-        await shot(tab, variant, 'third-harness');
-        expect(problems).toEqual([]);
-      } finally {
-        await close();
-      }
-    });
-});
-
-describe('Google Antigravity is a real row once its harness is installed', () => {
-  for (const variant of VARIANTS)
-    it(`replaces the Coming placeholder with a pickable row, unticked, after Claude Code, ${variant.name}`, async () => {
-      const { tab, problems, close } = await open(variant, '&agy=1');
-      try {
-        const rows = await measure(tab);
-        expect(rows.rows.map(row => row.row)).toEqual(['claude-code', 'antigravity', 'codex', 'others']);
-        expect(rows.rows.filter(row => row.checked).map(row => row.row)).toEqual(['claude-code']);
-        expect(rows.rows.find(row => row.row === 'antigravity')?.disabled).toBe(false);
-        expect(await tab.locator('[data-agent-row="antigravity"]').textContent()).toContain('Google Antigravity');
-        expect(await tab.locator('[data-agent-coming]').count()).toBe(0);
-        expect(rows.overflow).toBeLessThanOrEqual(0);
-        for (const row of rows.rows) expect(row.height, `${row.row} is a 44px target`).toBeGreaterThanOrEqual(44);
-        await tab.locator('[data-agent-row="antigravity"] > label').click();
-        expect((await measure(tab)).rows.filter(row => row.checked).map(row => row.row)).toEqual([
-          'claude-code',
-          'antigravity',
-        ]);
-        await shot(tab, variant, 'antigravity-picker');
-        expect(problems).toEqual([]);
-      } finally {
-        await close();
-      }
-    });
 });

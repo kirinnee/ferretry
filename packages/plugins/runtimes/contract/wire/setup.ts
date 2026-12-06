@@ -17,7 +17,12 @@ import {
 
 /** How a missing tool would be installed: the exact command, or why it cannot be and what to run. */
 export const ToolInstallPlanSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('runnable'), command: NonEmptyStringSchema }),
+  z.strictObject({
+    kind: z.literal('runnable'),
+    command: NonEmptyStringSchema,
+    /** True when Ferretry installs its own pinned, verified release of the tool (never through a package manager). */
+    pinned: z.literal(true).optional(),
+  }),
   z.strictObject({
     kind: z.literal('no-package-manager'),
     reason: NonEmptyStringSchema,

@@ -162,8 +162,10 @@ const modelsOf = (read: MachineRead): Readonly<Record<string, ToolModel>> | null
   const parsed = SetupScanSchema.safeParse(read.answer);
   if (!parsed.success) return null;
   const versions = versionsOf(read.updates);
+  // Every tool the scan lists, not only Claude Code and Codex: a harness plugin that arrives later has its own plan here.
+  const listed = [...new Set([...HARNESSES, ...parsed.data.tools.map(tool => tool.harness)])];
   return Object.fromEntries(
-    HARNESSES.map(harness => [harness, toolModel(harness, parsed.data, versions[harness] ?? null)]),
+    listed.map(harness => [harness, toolModel(harness, parsed.data, versions[harness] ?? null)]),
   );
 };
 

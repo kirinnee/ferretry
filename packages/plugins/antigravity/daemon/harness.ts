@@ -49,8 +49,7 @@ export function antigravityHarness(kernel: KernelPorts, config: () => HarnessCon
     return discovered === undefined
       ? {
           found: false as const,
-          reason:
-            'Install the Antigravity CLI (agy, antigravity.google/docs/cli) and sign in to it once on this machine',
+          reason: 'Needs a Google sign-in · install it yourself: antigravity.google/download',
         }
       : { found: true as const, ...discovered };
   };
