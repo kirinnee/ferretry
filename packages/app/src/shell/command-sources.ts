@@ -15,7 +15,7 @@ import {
   type RouteTable,
 } from '../router/routes.ts';
 import type { CommandBarEntry, CommandBarSource } from '../ui/command-bar-model.ts';
-import { ONBOARDING_SCREEN } from './first-run.ts';
+import { PAIR_SCREEN } from './first-run.ts';
 
 /**
  * THE SHELL'S OWN COMMAND BAR ENTRIES: places (each daemon, the screens the nav can open, settings) and this device's
@@ -67,9 +67,6 @@ export function placeSource(input: PlaceSourceInput): CommandBarSource {
       });
     }
     const seen = new Set<string>();
-    // Two daemon-less addresses of one plugin that read as the same place (Onboarding's `/onboarding` and the `/setup` link's)
-    // are one entry: the bar lists destinations, not addresses.
-    const daemonLessPlaces = new Set<string>();
     for (const screen of screens) {
       const key = `${screen.plugin}.${screen.id}`;
       // A screen that needs a subject is not a destination on its own; a bare id also listed qualified is one place. Only
@@ -80,8 +77,6 @@ export function placeSource(input: PlaceSourceInput): CommandBarSource {
       seen.add(key);
       const daemonLess = screen.path.startsWith('/');
       if (!daemonLess && input.daemon === undefined) continue;
-      if (daemonLess && daemonLessPlaces.has(`${screen.plugin}|${screen.label}`)) continue;
-      if (daemonLess) daemonLessPlaces.add(`${screen.plugin}|${screen.label}`);
       const href = daemonLess ? input.routes.href(screen, {}) : input.routes.href(screen, {}, input.daemon as string);
       go(`screen-${key}`, screen.label, href, {
         keywords: [screen.id, screen.plugin],
@@ -89,10 +84,10 @@ export function placeSource(input: PlaceSourceInput): CommandBarSource {
         order: screen.navOrder,
       });
     }
-    // The generic pairing journey, as Home's "Pair a device" button opens it (Onboarding's own page, `?journey=pair`).
-    const onboarding = screens.find(screen => `${screen.plugin}.${screen.id}` === ONBOARDING_SCREEN);
-    if (onboarding !== undefined && onboarding.path.startsWith('/')) {
-      go('pair-a-device', 'Pair a device', `${input.routes.href(onboarding, {})}?journey=pair`, {
+    // The generic pairing journey: the Connect page (Access's `/pair`).
+    const pairPage = screens.find(screen => `${screen.plugin}.${screen.id}` === PAIR_SCREEN);
+    if (pairPage?.path.startsWith('/')) {
+      go('pair-a-device', 'Pair a device', input.routes.href(pairPage, {}), {
         description: 'Add another phone or computer to this machine',
         keywords: ['pair', 'pairing', 'add device', 'phone', 'link', 'code'],
         order: SHELL_ORDER + 2,

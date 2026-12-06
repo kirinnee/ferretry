@@ -1,6 +1,6 @@
 /**
- * THE LIVING BACKGROUND behind the first-run page and the stepper, in a real browser over fake data (the REAL
- * `OnboardingPage` via `fixtures/setup-link-scene.tsx`, the REAL `StepperView` via `fixtures/stepper-scene.tsx`):
+ * THE LIVING BACKGROUND behind the first-run stepper, in a real browser over fake data (the REAL `StepperView` via
+ * `fixtures/stepper-scene.tsx`):
  *
  *  - one background, scenery (`aria-hidden`, no pointer), whose grid breathes and whose glow drifts;
  *  - only `transform` and `opacity` ever animate (nothing re-lays-out or repaints a phone);
@@ -28,7 +28,7 @@ const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_LIVING_BG_SHOTS_DIR ?? '';
 
 interface Scene {
-  readonly name: 'setup' | 'stepper';
+  readonly name: 'stepper';
   readonly entry: string;
   readonly query: string;
   readonly host: string;
@@ -37,14 +37,6 @@ interface Scene {
   readonly fill: 'viewport' | 'parent';
 }
 const SCENES: readonly Scene[] = [
-  {
-    name: 'setup',
-    entry: 'fixtures/setup-link-scene.tsx',
-    query: '',
-    host: '[data-onboarding="setup"]',
-    content: ['[data-onboarding="setup"]', '#onboarding-title', '[data-onboarding="setup"] header'],
-    fill: 'viewport',
-  },
   {
     name: 'stepper',
     entry: 'fixtures/stepper-scene.tsx',

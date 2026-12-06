@@ -16,11 +16,11 @@ import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
 
 /**
  * S14: FIRST RUN REACHES ONBOARDING, AND ITS STEPS COME FROM THE PLUGINS. Booted over the real, generated registry:
- * with no daemon paired the first-run page is Onboarding's daemon-less screen; on a machine, Onboarding's own `steps`
+ * with no daemon paired the first-run page is Access's daemon-less Connect page; on a machine, Onboarding's own `steps`
  * screen offers the `onboarding.step` slot, and every plugin that declared a step reaches it with a panel.
  */
 
-const ids = ['onboarding', 'claude-code', 'codex', 'runtimes', 'shells'] as const;
+const ids = ['access', 'onboarding', 'claude-code', 'codex', 'runtimes', 'shells'] as const;
 const real = ids.map(id => generated.surfaces.find(entry => entry.id === id) as SurfaceEntry);
 const surfaces: SurfaceEntry[] = [...CORE, ...real];
 
@@ -89,79 +89,35 @@ function boot(options: { paired: boolean; steps?: typeof declaredSteps }) {
   return { app, daemons, answered, transport, storage };
 }
 
-describe('S14 the first run is Onboarding’s daemon-less screen', () => {
-  test('S14 no daemon sends home to /onboarding and Onboarding draws the first-run page', async () => {
+describe('S14 the first run is Access’s daemon-less Connect page', () => {
+  test('S14 no daemon sends home to /pair and Access draws the Connect page', async () => {
     go('/app/');
     const { app } = boot({ paired: false });
     const view = await mount(app);
-    await until(() => view.container.querySelector('[data-onboarding="setup"]') !== null);
-    expect(window.location.pathname).toBe('/onboarding');
-    expect(view.container.querySelector('[data-onboarding="setup"]')).not.toBeNull();
+    await until(() => view.container.querySelector('[data-pairing-stage="browse"]') !== null);
+    expect(window.location.pathname).toBe('/pair');
+    expect(view.container.querySelector('[data-pairing-stage="browse"]')).not.toBeNull();
     await view.unmount();
   });
 
-  test('S14 a paired device is not sent to /onboarding: opening the app lands on its machine', async () => {
+  test('S14 a paired device is not sent to /pair: opening the app lands on its machine', async () => {
     go('/app/');
     const { app } = boot({ paired: true });
     const view = await mount(app);
     await until(() => view.container.textContent?.includes('laptop') === true);
     expect(window.location.pathname).toBe('/d/d1');
-    expect(view.container.querySelector('[data-onboarding="setup"]')).toBeNull();
+    expect(view.container.querySelector('[data-pairing-stage]')).toBeNull();
     await view.unmount();
   });
 
-  test('S14 a pairing made in ANOTHER tab (fy pair --open) carries this tab from the same-computer step into the setup flow', async () => {
-    go('/onboarding#fy-setup=f1;route=first-time;target=this;step=local');
-    const { app, daemons, storage } = boot({ paired: false });
+  test('S14 a machine paired long ago is not opened: a reload does not send anyone to setup', async () => {
+    go('/d/d1');
+    const { app } = boot({ paired: true });
     const view = await mount(app);
-    await until(() => view.container.querySelector('[data-onboarding-screen="local"]') !== null);
-    expect(view.container.querySelector('[data-onboarding-screen="local"]')).not.toBeNull();
-    // The other tab (the one `fy pair --open` opened) writes the pairing to the shared storage; this tab is told by the
-    // browser's storage event, which the shell turns into `adopt()`.
-    const otherTab = new DaemonList({ storage, now: () => 2 });
-    otherTab.add({ daemon: 'd7', machine: 'home', deviceId: 'dev-7', address: 'http://127.0.0.1:40247' });
-    expect(daemons.snapshot().daemons).toHaveLength(0);
-    await interact(() => {
-      daemons.adopt();
-    });
-    await until(() => view.container.querySelector('[data-setup-flow]') !== null);
-    expect(window.location.pathname).toBe('/d/d7/onboarding/setup');
-    expect(window.location.search).toContain('phase=daemon');
-    await view.unmount();
-  });
-
-  test('S14 the pairing step opens Access’s own page and learns of a pairing; no code passes through it', async () => {
-    go('/onboarding#fy-setup=f1;route=add-client;step=scan');
-    const { app, daemons } = boot({ paired: false });
-    const view = await mount(app);
-    await until(() => view.container.querySelector('[data-onboarding-open-pair]') !== null);
-    const open = view.container.querySelector<HTMLElement>('[data-onboarding-open-pair]');
-    expect(open).not.toBeNull();
-    await interact(() => {
-      open?.click();
-    });
-    expect(window.location.pathname).toBe('/pair');
-    await view.unmount();
-    // The step never held a pairing code, and the address it rode to Access carries none.
-    expect(window.location.href).not.toContain('code');
-    expect(daemons.snapshot().daemons).toHaveLength(0);
-  });
-
-  test('S14 a pairing seen while the pairing step is on the glass finishes the journey by opening the setup flow', async () => {
-    go('/onboarding#fy-setup=f1;route=add-client;step=scan');
-    const { app, daemons } = boot({ paired: false });
-    const view = await mount(app);
-    await until(() => view.container.querySelector('[data-onboarding-open-pair]') !== null);
-    await interact(() => {
-      daemons.add({ daemon: 'd9', machine: 'desk', deviceId: 'dev', address: 'http://127.0.0.1:40249' });
-    });
-    // O5: no 'you are set up' page — the journey ends by handing the person to the setup flow on the machine just paired.
-    await until(() => view.container.querySelector('[data-setup-flow]') !== null);
-    expect(window.location.pathname).toBe('/d/d9/onboarding/setup');
-    expect(window.location.search).toBe('?phase=client&journey=pair');
-    // The journey's destination is the setup flow, drawn alone (no drawer, no bottom nav); no 'done' screen is left behind.
-    expect(view.container.querySelector('[data-setup-flow]')).not.toBeNull();
-    expect(view.container.querySelector('[data-onboarding-screen="done"]')).toBeNull();
+    await until(() => view.container.textContent?.includes('laptop') === true);
+    await interact(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(window.location.pathname).toBe('/d/d1');
+    expect(view.container.querySelector('[data-setup-flow]')).toBeNull();
     await view.unmount();
   });
 });
@@ -179,7 +135,7 @@ describe('S14 the steps come from the plugins', () => {
     const shown = view.container.querySelector('[data-flow-page]')?.getAttribute('data-flow-page');
     expect(declaredSteps.map(step => `${step.plugin}.${step.id}`)).toContain(shown ?? '');
     expect([...new Set(declaredSteps.map(step => step.plugin))].toSorted()).toEqual(
-      ['claude-code', 'codex', 'onboarding', 'runtimes', 'shells'].toSorted(),
+      ['access', 'claude-code', 'codex', 'onboarding', 'runtimes', 'shells'].toSorted(),
     );
     await view.unmount();
   });

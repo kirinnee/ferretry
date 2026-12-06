@@ -65,6 +65,8 @@ export class FakeTransport implements DaemonTransport {
   readonly requests: TransportRequest[] = [];
   readonly sockets: { path: string; closed: boolean; listeners: SocketListeners }[] = [];
   eventStreams = 0;
+  /** A feed that answers as soon as it is asked for (a scene's machine that is simply up), instead of waiting for `openFeed()`. */
+  autoOpenFeed = false;
   #eventListener: ((event: RawEvent) => void) | undefined;
   #feedClosed: ((reason: string) => void) | undefined;
   #feedOpened: (() => void) | undefined;
@@ -82,6 +84,7 @@ export class FakeTransport implements DaemonTransport {
     this.#eventListener = listener;
     this.#feedClosed = onClose;
     this.#feedOpened = onOpen;
+    if (this.autoOpenFeed) queueMicrotask(() => onOpen?.());
     return () => {
       this.#eventListener = undefined;
     };

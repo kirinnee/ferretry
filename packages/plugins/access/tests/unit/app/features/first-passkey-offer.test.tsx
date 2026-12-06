@@ -92,7 +92,7 @@ const pairedScreen = async (
           })}
     />,
   );
-  const pair = [...screen.container.querySelectorAll('button')].find(b => b.textContent?.includes('Pair this device'));
+  const pair = [...screen.container.querySelectorAll('button')].find(b => b.textContent === 'Connect');
   await interact(() => must(pair ?? null, 'the pair button').click());
   await interact(async () => await Promise.resolve());
   return screen;
@@ -103,7 +103,8 @@ describe('the first-passkey offer on the pairing-success screen', () => {
     const { client, paths } = machine(OPEN);
     const screen = await pairedScreen(client);
     try {
-      expect(screen.container.textContent).toContain('Connected');
+      // No Connected page: the offer is its own page, and the success is a toast on the page after it.
+      expect(screen.container.querySelector('h1')?.textContent).toBe('Add a passkey');
       const offer = must(screen.container.querySelector('[data-first-passkey-offer]'), 'the offer');
       // WHY, and what happens after the quick window; no bare countdown.
       expect(offer.textContent).toContain('approve risky actions with your fingerprint or face');
@@ -133,7 +134,9 @@ describe('the first-passkey offer on the pairing-success screen', () => {
       await interact(() =>
         (must(screen.container.querySelector('[data-first-passkey-add]'), 'the button') as HTMLElement).click(),
       );
-      await interact(async () => await Promise.resolve());
+      // The ceremony resolves over a few microtask turns: wait for the card to say so, never for a count of them.
+      for (let turn = 0; turn < 50 && screen.container.querySelector('[data-first-passkey-added]') === null; turn += 1)
+        await interact(() => new Promise(resolve => setTimeout(resolve, 5)));
       expect(screen.container.querySelector('[data-first-passkey-added]')).not.toBeNull();
       expect(inlinePasskeyOffered('daemon-a')).toBe(false);
     } finally {
@@ -193,8 +196,8 @@ describe('the first-passkey offer on the pairing-success screen', () => {
   });
 });
 
-describe('the passkey offer as a page (A565 shot 01 spacing)', () => {
-  it('draws one row of fixed-width buttons in no inner card, each at least 44 px tall with real padding, "Not now" beside the add button', async () => {
+describe('the passkey offer as a page in the step frame', () => {
+  it('has "Not now" as the footer\'s one quiet action and the add button in the body, in no inner card', async () => {
     const { client } = machine(OPEN);
     let moved = 0;
     const screen = await mount(
@@ -209,25 +212,20 @@ describe('the passkey offer as a page (A565 shot 01 spacing)', () => {
       await interact(async () => await Promise.resolve());
       const offer = must(screen.container.querySelector('[data-first-passkey-offer]'), 'the offer');
       const add = must(offer.querySelector('[data-first-passkey-add]'), 'the add button') as HTMLElement;
-      const notNow = must(offer.querySelector('[data-paired-continue]'), '"Not now" beside it') as HTMLElement;
+      const notNow = must(
+        screen.container.querySelector('[data-step-quiet]'),
+        '"Not now" in the footer',
+      ) as HTMLElement;
 
-      expect(notNow.parentElement).toBe(add.parentElement);
       expect(notNow.textContent).toBe('Not now');
-      // A real secondary button (bordered), never the borderless ghost that reads as bare text.
-      expect(notNow.getAttribute('data-variant')).toBeNull();
-      expect(notNow.classList.contains('kt-btn')).toBe(true);
-      for (const button of [add, notNow]) {
-        // One size, set by the shared answer row (`ActionRow`): the buttons carry no size of their own, and the real-browser
-        // asserts are mascot-offer.visual.test.ts and pair-confirm-balance.visual.test.ts.
-        expect(button.parentElement?.hasAttribute('data-action-row')).toBe(true);
-        expect(button.className).not.toContain('w-full');
-        expect(button.className).not.toContain('fy-pair-answer');
-      }
+      expect(screen.container.querySelector('[data-step-footer]')?.contains(notNow)).toBe(true);
+      expect(offer.contains(notNow)).toBe(false);
+      expect(add.className).not.toContain('w-full');
       // No inner card (r11 O10 fix): the offer carries no border, fill or padding of its own.
       for (const card of ['border', 'bg-surface-2', 'px-6', 'py-5', 'rounded-panel'])
         expect(offer.className).not.toContain(card);
-      // One "Not now" only: the quiet one that stands alone is gone while the offer shows.
-      expect(screen.container.querySelectorAll('[data-paired-continue]')).toHaveLength(1);
+      // The footer's own primary stays out of the way while the offer's button is the act.
+      expect(screen.container.querySelector('[data-step-next]')).toBeNull();
 
       await interact(() => notNow.click());
       expect(moved).toBe(1);

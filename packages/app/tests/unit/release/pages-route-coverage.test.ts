@@ -27,6 +27,6 @@ describe('every app route is rewritten to the app shell', () => {
   });
 
   it('declares at least the known daemon-less screens, so the loop above is not vacuous', () => {
-    expect(daemonlessRoots).toEqual(expect.arrayContaining(['/join', '/shared', '/pair', '/onboarding', '/setup']));
+    expect(daemonlessRoots).toEqual(expect.arrayContaining(['/join', '/shared', '/pair']));
   });
 });

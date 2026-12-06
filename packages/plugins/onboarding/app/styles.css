@@ -1,65 +1,10 @@
 /* This plugin's app-half stylesheet. Nothing in the app half imports it: the shell loads every plugin's list through the
    generated `packages/app/src/generated/plugin-styles.css`. */
 
-/* The first-run page and the stepper are the hosts of the shared living background (`@ferretry/app/ui`): `isolate` keeps
-   the background behind their own content and nowhere else; `relative` anchors the stepper's contained variant. */
-[data-onboarding='setup'],
+/* The first-run stepper is a host of the shared living background (`@ferretry/app/ui`): `isolate` keeps the background
+   behind its own content and nowhere else; `relative` anchors its contained variant. */
 [data-first-run-stepper] {
   isolation: isolate;
-  position: relative;
-}
-[data-first-run-stepper] {
   overflow: hidden;
-}
-
-/* The first-run page lays itself out by ITS OWN width (a container), never the window's: the pages are drawn inside the
-   shell's scroller beside nothing, but the same markup is also what a narrow pane shows. */
-[data-onboarding='setup'] {
-  container-type: inline-size;
-}
-
-/* The footer of every daemon-less page: 8.5rem buttons (O2's width), at least 44px tall with 12px above and below, right aligned
-   (the setup flow's page frame, `compose/step-page-frame.css`, reads the same). Below 600px of the page's own width it is
-   sticky at the bottom, above the safe area, so the way on is always in reach. */
-.fy-ob-actions {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  /* C59 audit: the way back is at the LEFT end, the way on at the right (the shared answer-row rule, `ui/action-row.css`). */
-  justify-content: space-between;
-  margin-top: auto;
-  padding-block: 12px;
-}
-.fy-ob-actions > :only-child {
-  margin-inline-start: auto;
-}
-.fy-ob-actions .kt-btn {
-  flex: 0 0 auto;
-  inline-size: 8.5rem;
-  min-height: 44px;
-  padding-block: 12px;
-  padding-inline: 8px;
-}
-/* r11-1b G4: a button in the page body is never narrower than the footer's (O2: 8.5rem). */
-[data-onboarding='setup'] .kt-btn {
-  min-inline-size: 8.5rem;
-}
-@container (max-width: 599.98px) {
-  /* A phone: equal tracks for the buttons there are, so a lone Continue is the column's width and Back + Continue split it. */
-  .fy-ob-actions {
-    display: grid;
-    grid-auto-columns: 1fr;
-    grid-auto-flow: column;
-  }
-  .fy-ob-actions .kt-btn {
-    inline-size: auto;
-  }
-  .fy-ob-sticky {
-    background: var(--bg);
-    bottom: 0;
-    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-    position: sticky;
-    z-index: 1;
-  }
+  position: relative;
 }

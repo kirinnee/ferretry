@@ -481,26 +481,13 @@ describe('the onboarding pages animate inside their own boxes', () => {
         const { tab, context, problems } = await open(viewport, dark, origins.onboarding, ONBOARDING);
         try {
           await tab.waitForSelector('.fy-main');
-          await tab.evaluate(() => {
-            history.pushState(null, '', '/');
-            dispatchEvent(new PopStateEvent('popstate'));
-          });
-          await tab.waitForSelector('[data-choice-cards]');
-          await tab.locator('label[data-choice="first-time"]').click();
-          await tab.locator('[data-onboarding-continue]').click();
-          await tab.waitForSelector('[data-onboarding-next]');
-          await tab.locator('[data-onboarding-next]').click();
-          await tab.waitForSelector('[data-onboarding-next]');
-          await tab.locator('[data-onboarding-next]').click();
-          await tab.waitForSelector('[data-onboarding-back]');
-          await tab.getByText('It did not open a browser').click();
-          await tab.locator('[data-onboarding-open-pair]').click();
-          await tab.getByText('Paste a link').click();
+          // The first run is the Connect page (an empty device is sent to Access's /pair): paste the link, press Continue.
+          await tab.waitForSelector('[data-pairing-stage="browse"]');
           await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_A, origins.onboarding));
-          await tab.getByText('Use this link').click();
-          await tab.locator('[data-pair-confirm]').waitFor();
+          await tab.locator('[data-step-next]').click();
+          await tab.locator('[data-pairing-stage="confirm"]').waitFor();
           expect(FAKE_CODE, 'a fixed fake pairing code, never a real one').toBe('ABCD-EFGH');
-          await tab.locator('[data-pair-confirm]').click();
+          await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
           await tab.waitForURL(/\/onboarding\/setup/u);
 
           const pages = [

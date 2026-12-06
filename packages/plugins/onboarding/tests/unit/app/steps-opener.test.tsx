@@ -70,10 +70,10 @@ afterEach(async () => {
 });
 
 /** The view drawn with `already` paired at the start; returns the harness and every address it was sent to. */
-async function open(already: readonly string[], address = '/') {
+async function open(already: readonly string[], address = '/', recent = false) {
   window.history.replaceState(null, '', address);
   const harness = deviceViewHarness({ plugin: 'onboarding', fragments: [] });
-  harness.setPaired(already);
+  harness.setPaired(already, undefined, { recent });
   const went: string[] = [];
   const replaced: (boolean | undefined)[] = [];
   const View = createStepsOpener();
@@ -120,6 +120,21 @@ describe('m2 a just-paired machine opens its steps page by itself', () => {
     await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
     expect(went).toHaveLength(1);
     expect(b.calls).toEqual(['GET /v1/onboarding']);
+  });
+
+  it('opens the machine a pairing page just handed over to: paired minutes ago, already in the list when the view first draws', async () => {
+    const b = machineClient(B, 'pending');
+    const { harness, went, replaced } = await open([B], `/d/${B}`, true);
+    await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
+    expect(went).toEqual([`/d/${B}/onboarding/setup?phase=daemon&journey=add-daemon`]);
+    expect(replaced).toEqual([true]);
+  });
+
+  it('does not open a machine paired long ago when the view first draws (a reload sends no one to setup)', async () => {
+    const b = machineClient(B, 'pending');
+    const { harness, went } = await open([B]);
+    await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
+    expect(went).toEqual([]);
   });
 
   it('m2 opens by REPLACING the entry Access navigated to, so Back never lands on a second one', async () => {
@@ -182,13 +197,6 @@ describe('m2 a just-paired machine opens its steps page by itself', () => {
     const { harness, went } = await open([]);
     await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client, locked: true })]);
     expect(b.calls).toEqual([]);
-    expect(went).toEqual([]);
-  });
-
-  it('leaves the first run alone: its own last stage is the way to the steps page', async () => {
-    const b = machineClient(B, 'pending');
-    const { harness, went } = await open([], '/onboarding');
-    await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
     expect(went).toEqual([]);
   });
 });

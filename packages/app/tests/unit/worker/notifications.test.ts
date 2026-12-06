@@ -310,7 +310,7 @@ describe('notificationWindow', () => {
     expect(notificationWindow([landing, behind, visible], ORIGIN)).toBe(visible);
     expect(notificationWindow([behind, visible, focused], ORIGIN)).toBe(focused);
     // Ties keep the browser's own order: most recently focused first.
-    expect(notificationWindow([behind, { ...behind, url: `${ORIGIN}/setup` }], ORIGIN)).toBe(behind);
+    expect(notificationWindow([behind, { ...behind, url: `${ORIGIN}/pair` }], ORIGIN)).toBe(behind);
     // With no app window at all, the landing page is still better than a second window.
     expect(notificationWindow([landing], ORIGIN)).toBe(landing);
   });
