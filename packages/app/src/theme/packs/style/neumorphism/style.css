@@ -205,9 +205,23 @@
 :is(.kt-panel, .kt-groupcard, .fy-cc__card, .kt-tabbar, .bg-bg, .bg-surface):where(:not([data-swatch] *)),
 [data-swatch][data-style='neumorphism'] :is(.kt-panel, .kt-groupcard, .fy-cc__card, .kt-tabbar, .bg-bg, .bg-surface),
 :root[data-style='neumorphism']
-  .kt-btn:not([data-variant='primary'], [data-variant='ghost'], [data-variant='danger']):where(:not([data-swatch] *)),
+  .kt-btn:not(
+    [data-variant='primary'],
+    [data-variant='ghost'],
+    [data-variant='quiet'],
+    [data-variant='destructive-quiet'],
+    [data-variant='danger'],
+    [data-variant='destructive']
+  ):where(:not([data-swatch] *)),
 [data-swatch][data-style='neumorphism']
-  .kt-btn:not([data-variant='primary'], [data-variant='ghost'], [data-variant='danger']) {
+  .kt-btn:not(
+    [data-variant='primary'],
+    [data-variant='ghost'],
+    [data-variant='quiet'],
+    [data-variant='destructive-quiet'],
+    [data-variant='danger'],
+    [data-variant='destructive']
+  ) {
   background: var(--panel-bg);
 }
 /* A menu floats a step nearer the surface than the clay, so a danger row (the palette's error ink) keeps 7:1 on High contrast. */
@@ -219,14 +233,28 @@
    stronger than the palette's own control edge (still the palette's hue). Hover and keyboard focus keep their own colours. */
 :root[data-style='neumorphism']
 :is(
-  .kt-btn:not([data-variant='primary'], [data-variant='ghost'], [data-variant='danger']),
+  .kt-btn:not(
+    [data-variant='primary'],
+    [data-variant='ghost'],
+    [data-variant='quiet'],
+    [data-variant='destructive-quiet'],
+    [data-variant='danger'],
+    [data-variant='destructive']
+  ),
   .kt-input,
   .kt-popover,
   .fy-cc__card:not([data-selected='true'])
 ):not(:hover, :focus-visible):where(:not([data-swatch] *)),
 [data-swatch][data-style='neumorphism']
   :is(
-    .kt-btn:not([data-variant='primary'], [data-variant='ghost'], [data-variant='danger']),
+    .kt-btn:not(
+      [data-variant='primary'],
+      [data-variant='ghost'],
+      [data-variant='quiet'],
+      [data-variant='destructive-quiet'],
+      [data-variant='danger'],
+      [data-variant='destructive']
+    ),
     .kt-input,
     .kt-popover,
     .fy-cc__card:not([data-selected='true'])
@@ -266,8 +294,9 @@
 }
 /* A ghost button rests flat on the ground and rises only when reached for. */
 :root[data-style='neumorphism']
-.kt-btn[data-variant='ghost']:hover:not(:disabled, :active):where(:not([data-swatch] *)),
-[data-swatch][data-style='neumorphism'] .kt-btn[data-variant='ghost']:hover:not(:disabled, :active) {
+.kt-btn:is([data-variant='ghost'], [data-variant='quiet']):hover:not(:disabled, :active):where(:not([data-swatch] *)),
+[data-swatch][data-style='neumorphism']
+  .kt-btn:is([data-variant='ghost'], [data-variant='quiet']):hover:not(:disabled, :active) {
   box-shadow: var(--shadow-sm);
 }
 /* A raised card is cut from the page's own ground, so its fill alone (and the palette's weak `--border`) cannot separate it

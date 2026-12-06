@@ -3,7 +3,7 @@
  * found and how to read it, and `world.ts` for the sandbox rules.
  *
  *   FY_BAD_NETWORK=1          turns it on: the rig takes about two hours, so `task test:realworld` skips it unless asked
- *   FY_BAD_NETWORK_PROFILES   comma list of `clean,A,B` (default all three)
+ *   FY_BAD_NETWORK_PROFILES   comma list of `clean,A,B,R` (default clean,A,B; R is the relay-like control, 150 ms RTT, 20 Mbps, no loss)
  *   FY_BAD_NETWORK_RUNS       runs per measurement (default 5)
  *   FY_BAD_NETWORK_ONLY       comma list of open (1a + 1b), openCurrent (1a alone), offline, answerBefore, answerAfter, reconnect, voice,
  *                             chatSend (6a–6d), chatDark (the dark-tap send of 6c alone), chatReply (7a–7b), chatResume (7c) (default all but openCurrent)
@@ -35,7 +35,9 @@ import { type World, startWorld } from './world.ts';
 setDefaultTimeout(6 * 60 * 60_000);
 
 const env = (name: string, fallback: string): string => process.env[`FY_BAD_NETWORK_${name}`] ?? fallback;
-const PROFILES = { clean: CLEAN, A: PROFILE_A, B: PROFILE_B } as const;
+// R is a relay-like control (not one of the owner's phone profiles): the window arithmetic of a relay path.
+const RELAY_LIKE = { name: 'R', rttMs: 150, kbps: 20_000, loss: 0 } as const;
+const PROFILES = { clean: CLEAN, A: PROFILE_A, B: PROFILE_B, R: RELAY_LIKE } as const;
 
 const enabled = process.env.FY_BAD_NETWORK === '1';
 let world: World;

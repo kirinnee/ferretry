@@ -420,8 +420,8 @@
   text-decoration-thickness: 2px;
   text-underline-offset: 2px;
 }
-:root[data-style='antiposh'] .kt-btn[data-variant='ghost']:where(:not([data-swatch] *)),
-[data-swatch][data-style='antiposh'] .kt-btn[data-variant='ghost'] {
+:root[data-style='antiposh'] .kt-btn:is([data-variant='ghost'], [data-variant='quiet']):where(:not([data-swatch] *)),
+[data-swatch][data-style='antiposh'] .kt-btn:is([data-variant='ghost'], [data-variant='quiet']) {
   border-color: var(--fg);
 }
 

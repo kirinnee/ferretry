@@ -11,7 +11,7 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
  * board and a canned POST could never show — a verb that exited 0 having done nothing, one that committed to the wrong
  * item, and a clear that said 1 and cleared 0 — so each is read back from the board the daemon serves afterwards.
  *
- * A ferret is seeded as a 'starting' record with its own bearer (no pane, no model). `f1`…`f7` are autonomous leads, each test
+ * A ferret is seeded as a 'starting' record with its own bearer (no pane, no model). `f1`…`f8` are autonomous leads, each test
  * group on its own (a session holds at most 10 open requests, and an owner's action on a ferret with no live agent comes
  * back to the owner as a card after a while, so groups must not share a board); `i1` is interactive; the owner is a run
  * with no session.
@@ -26,7 +26,7 @@ let daemon: RealDaemon;
 beforeAll(async () => {
   daemon = await bootRealDaemon(
     [
-      ...['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7'].map(id => ({ id, mode: 'auto' as const })),
+      ...['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8'].map(id => ({ id, mode: 'auto' as const })),
       { id: 'i1', mode: 'interactive' },
       // Boards named like sub-verbs: a target said before the sub-verb must never be read as one.
       { id: 'done', mode: 'auto' },
@@ -337,10 +337,16 @@ describe('fy agenda: a target said before the sub-verb is the target, never the 
   });
 
   it('V-0030: should still refuse an unknown sub-verb after a target, and write to no board', async () => {
-    const before = await openIds('f1');
-    const ran = await daemon.fy('owner', ['agenda', '--session', 'f1', 'frobnicate']);
+    // f8 is this test's own board. f1's is not stable: an earlier `agenda clear --agents` closes its items, the daemon
+    // cannot type that into a ferret with no live agent, and a few seconds later (sooner or later by machine load) it
+    // brings them back to the owner as cards — so two reads of f1 around the refusal can differ with nothing written by it.
+    const raised = await daemon.fy('f8', raise('Refusal board'));
+    expect(raised.code, raised.err).toBe(0);
+    const before = await openIds('f8');
+    should(before).have.length(1);
+    const ran = await daemon.fy('owner', ['agenda', '--session', 'f8', 'frobnicate']);
     should(ran.code).equal(2);
     should(ran.err).containEql('"frobnicate" is not a sub-verb of agenda');
-    should(await openIds('f1')).deepEqual(before);
+    should(await openIds('f8')).deepEqual(before);
   });
 });

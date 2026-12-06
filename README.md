@@ -20,17 +20,16 @@ from the diene `bun-cli` conventions.
 
 ## Layout
 
-| Path                | What                                                                               |
-| ------------------- | ---------------------------------------------------------------------------------- |
-| `packages/cli`      | The CLI binary (commander composition root, three-layer dirs)                      |
-| `packages/protocol` | Zod schemas for every daemon API type + the typed client SDK shared by CLI and PWA |
-| `packages/daemon`   | The per-host daemon (`fyd`): API, sessions, state home, relay and pairing          |
-| `packages/fleet`    | The account model as a library: credentials, profiles, runtimes, launch wrappers   |
-| `packages/pwa`      | The multi-daemon web app, hosted as static files with a daemon-served fallback     |
-| `packages/relay`    | Rendezvous protocol + the metered hosted Workers relay (and a self-hosted one)     |
-| `scripts/release`   | Compile, GoReleaser shim, publish, smoke, installer, bump                          |
-| `scripts/validate`  | Repo invariants run by pre-commit                                                  |
-| `Casks/`            | Homebrew cask, committed in-repo by GoReleaser on release                          |
+| Path                 | What                                                                                                                                                              |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/cli`       | The CLI binary (commander composition root, three-layer dirs)                                                                                                     |
+| `packages/app`       | The web app and the shared app shell, hosted as static files with a daemon-served fallback                                                                        |
+| `packages/core/*`    | The six core ids: kernel, gate, vault, ferrets, mailbox and asks (`CORE_IDS`)                                                                                     |
+| `packages/plugins/*` | Every feature, one folder each (38 today, all compiled in): `contract/`, `daemon/`, `app/`, `cli/` halves; relay, pairing, accounts, board and catalogs live here |
+| `packages/std`       | Shared helpers                                                                                                                                                    |
+| `scripts/release`    | Compile, GoReleaser shim, publish, smoke, installer, bump                                                                                                         |
+| `scripts/validate`   | Repo invariants run by pre-commit                                                                                                                                 |
+| `Casks/`             | Homebrew cask, committed in-repo by GoReleaser on release                                                                                                         |
 
 ## Development
 

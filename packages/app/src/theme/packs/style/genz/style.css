@@ -264,8 +264,8 @@
   font-size: calc(var(--font-size-base) + 8px);
 }
 /* A quiet button still has its ink edge, so it never reads as loose text. */
-:root[data-style='genz'] .kt-btn[data-variant='ghost']:where(:not([data-swatch] *)),
-[data-swatch][data-style='genz'] .kt-btn[data-variant='ghost'] {
+:root[data-style='genz'] .kt-btn:is([data-variant='ghost'], [data-variant='quiet']):where(:not([data-swatch] *)),
+[data-swatch][data-style='genz'] .kt-btn:is([data-variant='ghost'], [data-variant='quiet']) {
   border: var(--stroke-control) solid var(--border-strong);
 }
 /* THE KEYBOARD RING IS INSIDE THE CONTROL and the control keeps its stacked shadow beside it. The ring is the page's 3px focus

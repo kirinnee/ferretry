@@ -213,17 +213,32 @@
 
 /* A quiet button is a flat outline pill: no lift at all, a firmer 1.5px line. */
 :root[data-style='briefing']
-.kt-btn:not([data-variant='primary'], [data-variant='ghost'], :disabled, :focus-visible):not([data-swatch] *),
+.kt-btn:not(
+  [data-variant='primary'],
+  [data-variant='ghost'],
+  [data-variant='quiet'],
+  [data-variant='destructive-quiet'],
+  :disabled,
+  :focus-visible
+):not([data-swatch] *),
 [data-swatch][data-style='briefing']
-  .kt-btn:not([data-variant='primary'], [data-variant='ghost'], :disabled, :focus-visible) {
+  .kt-btn:not(
+    [data-variant='primary'],
+    [data-variant='ghost'],
+    [data-variant='quiet'],
+    [data-variant='destructive-quiet'],
+    :disabled,
+    :focus-visible
+  ) {
   box-shadow: none;
   border-width: 1.5px;
 }
 
 /* THE RING: the shared ring (2px, inside, indigo) with a soft `--ring` band beneath it. A filled button keeps the shared `--surface`
    band (design-system.css) so its ring reads against the accent fill; a text field's band is the same rule's (design-system.css). */
-:root[data-style='briefing'] .kt-btn:not([data-variant='primary']):focus-visible:not([data-swatch] *),
-[data-swatch][data-style='briefing'] .kt-btn:not([data-variant='primary']):focus-visible {
+:root[data-style='briefing']
+.kt-btn:not([data-variant='primary'], [data-variant='destructive']):focus-visible:not([data-swatch] *),
+[data-swatch][data-style='briefing'] .kt-btn:not([data-variant='primary'], [data-variant='destructive']):focus-visible {
   box-shadow: var(--focus-shadow);
 }
 

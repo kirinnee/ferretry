@@ -1281,7 +1281,7 @@ body {
   clip-path: var(--clip-control);
   background: var(--surface);
   box-shadow: var(--shadow-control);
-  color: var(--fg-soft);
+  color: var(--fg);
   font-family: var(--font-ui);
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
@@ -1300,6 +1300,16 @@ body {
   padding-inline: calc(var(--pad-control-x) * 0.8);
   font-size: var(--text-xs);
 }
+/* LG (Onboarding §3.2): the onboarding action and every phone action row. 48px, 15px / 600, never narrower than 120px. Width is
+   otherwise auto: the label sets it, there is no fixed rem. Doubled class: the coarse-pointer target floor below is `:root button`
+   (0,1,1) and would otherwise set this `min-width` back to 44px on a phone. */
+.kt-btn.kt-btn--lg {
+  height: max(48px, var(--target-floor));
+  min-width: 120px;
+  padding-inline: calc(var(--pad-control-x) * 1.4);
+  font-size: 15px;
+  font-weight: 600;
+}
 .kt-btn:hover {
   border-color: var(--accent);
   color: var(--accent);
@@ -1315,13 +1325,15 @@ body {
 /* A FILLED control (the primary button) draws its ring inside the border box, so the ring would sit on the accent fill it is
    often the same colour as. A 1px `--surface` band inside the ring separates them: the ring reads against the band and
    against the page, at >= 3:1 (r11 S13). The band replaces the button's own shadow while the keyboard is on it. */
-.kt-btn[data-variant='primary']:focus-visible:not(:disabled) {
+.kt-btn:is([data-variant='primary'], [data-variant='destructive']):focus-visible:not(:disabled) {
   box-shadow: inset 0 0 0 calc(var(--focus-width) + 1px) var(--surface);
 }
 .kt-btn:active:not(:disabled) {
   translate: var(--press-translate) var(--press-translate);
   box-shadow: var(--shadow-active);
 }
+/* THE VARIANTS (Onboarding §3.1). `secondary` is the bare `.kt-btn` above. The old names `ghost` / `danger` are listed beside the
+   new ones ONLY until the O9 sweep has moved every call site (decision 9): ghost = quiet, danger keeps its OLD look (an --err outline, below), outline = the bare `.kt-btn`. The last O9 PR deletes them. */
 .kt-btn[data-variant='primary'] {
   border-color: var(--accent);
   background: var(--accent);
@@ -1332,17 +1344,32 @@ body {
   border-color: var(--accent-strong);
   color: var(--accent-fg);
 }
-/* A disabled FILLED button is the one place the global 55% fade fails: the accent fill at 55% under white label
-   measured 2.4:1 in the light default theme (under the 3:1 a control's label needs). It is flat instead, in the
-   surface's own ink, so it reads as unavailable by shape and by the not-allowed cursor, never by being faint. */
-.kt-btn[data-variant='primary']:disabled,
-.kt-btn[data-variant='primary']:disabled:hover {
-  opacity: 1;
-  border-color: var(--border-strong);
-  background: var(--surface-2);
-  box-shadow: none;
-  color: var(--fg-soft);
+/* DESTRUCTIVE: the confirm button INSIDE a confirm dialog, the one filled --err. The label is the surface colour, the ink the
+   focus band already uses on a filled control. */
+.kt-btn[data-variant='destructive'] {
+  border-color: var(--err);
+  background: var(--err);
+  color: var(--surface);
 }
+.kt-btn[data-variant='destructive']:hover {
+  background: color-mix(in srgb, var(--err) 88%, var(--fg));
+  border-color: color-mix(in srgb, var(--err) 88%, var(--fg));
+  color: var(--surface);
+}
+/* DESTRUCTIVE QUIET: the button that STARTS a destructive act (it opens the confirm): --err text, no fill, no edge. */
+.kt-btn[data-variant='destructive-quiet'] {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--err);
+}
+.kt-btn[data-variant='destructive-quiet']:hover {
+  background: var(--err-bg);
+  border-color: transparent;
+  color: var(--err);
+}
+/* DANGER (old name, until O9): drawn EXACTLY as before O2 — the bare `.kt-btn` with an --err outline and --err ink — so the app
+   looks the same until O9 moves every call site to `destructive` / `destructive-quiet` and deletes this. */
 .kt-btn[data-variant='danger'] {
   border-color: var(--err);
   color: var(--err);
@@ -1352,18 +1379,53 @@ body {
   border-color: var(--err);
   color: var(--err);
 }
-/* Ghost keeps NO resting border or shadow — but High Contrast overrides that
-   below, because an invisible control is exactly what that family exists to
-   prevent. */
-.kt-btn[data-variant='ghost'] {
+/* QUIET keeps NO resting border or shadow — but High Contrast overrides that below, because an invisible control is
+   exactly what that family exists to prevent. */
+.kt-btn:is([data-variant='quiet'], [data-variant='ghost']) {
   border-color: transparent;
   background: transparent;
   box-shadow: none;
+  color: var(--fg-soft);
 }
-.kt-btn[data-variant='ghost']:hover {
+.kt-btn:is([data-variant='quiet'], [data-variant='ghost']):hover {
   background: var(--surface-2);
   border-color: transparent;
   color: var(--fg);
+}
+/* DISABLED (rule 2) is a flat --surface-3 fill with --muted text, never `opacity`: a faded filled button read 2.4:1 under its
+   label. A quiet one stays unfilled. It says WHY in the `reason` line (`.kt-btn-reason`), and a BUSY button is not disabled
+   in look (below). */
+.kt-btn:disabled:not([aria-busy='true']),
+.kt-btn:disabled:not([aria-busy='true']):hover {
+  border-color: transparent;
+  background: var(--surface-3);
+  box-shadow: none;
+  color: var(--muted);
+}
+.kt-btn:is([data-variant='quiet'], [data-variant='ghost'], [data-variant='destructive-quiet']):disabled:not(
+  [aria-busy='true']
+),
+.kt-btn:is([data-variant='quiet'], [data-variant='ghost'], [data-variant='destructive-quiet']):disabled:not(
+  [aria-busy='true']
+):hover {
+  background: transparent;
+}
+/* BUSY (rule 3): the colour is kept, softened to 85% — busy means "working", not "unavailable". The Button disables it so it
+   cannot be pressed twice; this only keeps the look of the variant it already was. */
+.kt-btn[aria-busy='true'] {
+  cursor: progress;
+  opacity: 0.85;
+}
+/* On a FILLED button the busy mark is the label's own ink (it would otherwise be an accent arc on an accent or error fill). */
+.kt-btn:is([data-variant='primary'], [data-variant='destructive']) .fy-spinner {
+  --spinner-arc: currentColor;
+  --spinner-track: color-mix(in srgb, currentColor 30%, transparent);
+  --spinner-glow: none;
+}
+/* The reason a button is disabled, drawn in --warn where the caller put it (the status slot). */
+.kt-btn-reason {
+  color: var(--warn);
+  font-size: var(--text-sm);
 }
 
 /* A ghost "‹ Back" that STARTS A ROW: its glyph sits on the content edge, as the approved prototype draws

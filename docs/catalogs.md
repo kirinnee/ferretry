@@ -20,10 +20,10 @@ with no machine.
 Which parts are live is the [phase table](#what-is-built) at the end. The machine that makes a catalog is
 [the publisher side](#the-publisher-side).
 
-The wire contract is `packages/protocol/src/lib/shared-catalog.ts` (items, manifests, files),
-`shared-catalog-review.ts` (the review and its warnings), `catalog-install.ts` (the installer's routes)
-and `canonical-json.ts`. Signing and checking are `packages/relay/src/lib/catalog-signature.ts`, beside
-the identity they use. In code everything is `SharedCatalog*`, because "catalog" already names four
+The wire contract is `packages/plugins/catalogs/contract/wire/shared-catalog.ts` (items, manifests, files),
+`shared-catalog-review.ts` (the review and its warnings) and the other `shared-catalog-*.ts` files beside them. Signing and
+checking are `packages/core/kernel/host/session/wire/catalog-signature.ts`, beside the identity they use (the app and the
+relay worker carry their own copies under `packages/plugins/catalogs/app/lib/` and `packages/plugins/catalogs/worker/src/lib/`). In code everything is `SharedCatalog*`, because "catalog" already names four
 other things (design §1).
 
 ## The one rule
@@ -418,7 +418,7 @@ signed manifest can ask "what else is there" without trusting the transport.
   reverse**.
 - A reader proves the list belongs to a manifest it holds: `publisher`, `catalogId`, `itemId`, `revision` and
   `issuedAt` equal the manifest's, `spki` is the same key, and `current` and the digest of the current entry equal the
-  manifest line, including its size and summary (`verifyCatalogItemAgainstVersions` in `packages/relay`); an item
+  manifest line, including its size and summary (`verifyCatalogItemAgainstVersions` in `packages/plugins/catalogs/worker/src/lib/catalog-signature.ts`); an item
   read from the list must also match the entry's digest, size and summary. Any difference is refused.
 - It is built from **the same document snapshot as the manifest**, so the two cannot disagree.
 
@@ -704,7 +704,7 @@ item ids). Both are **kept** events.
 
 Installing is two steps and every route has exactly one capability. A project write is governed by
 `filesystem` and a runtime write by `fleet`, so each scope has its own preview and its own apply
-(`packages/daemon/src/lib/runtime/mounts/catalog-installs.ts`):
+(`packages/plugins/catalogs/daemon/lib/routes/catalog-installs.ts`):
 
 | Route                                            | Capability             | What it does                                                              |
 | ------------------------------------------------ | ---------------------- | ------------------------------------------------------------------------- |
@@ -884,8 +884,8 @@ as JSON on stderr, so a script never skips the review a person would have read.
 
 **Status: the contract (2a) is written; 2b-1 and 2b-2 serve the publisher's half of it.** The relay's `join`
 and `member` records, the member route table, member passkeys and closing a revoked member's live sessions
-are built in 2b-2; the app is built in 2c ([Built in 2c](#built-in-2c-the-app-for-members)) and the end-to-end test is built in 2d (`tests/e2e/catalogs-members.e2e.test.ts`). The wire is `packages/protocol/src/lib/catalog-member.ts` and
-`packages/relay/src/lib/member-session.ts`; the session records are
+are built in 2b-2; the app is built in 2c ([Built in 2c](#built-in-2c-the-app-for-members)) and the end-to-end test is built in 2d (`tests/e2e/catalogs-members.e2e.test.ts`). The wire is `packages/plugins/catalogs/contract/wire/` and
+`packages/plugins/catalogs/daemon/lib/catalog-members/member-session.ts`; the session records are
 [relay-protocol.md](relay-protocol.md) §14 "Member sessions", which also fixes the exact order of a join's
 checks.
 
@@ -1609,7 +1609,7 @@ the reverse. Copying needs only the unlock; turning a link off never asks.
 
 ### The daemon (3f-4)
 
-`packages/daemon/src/lib/catalog-links/` is the domain, `adapters/catalog-links/` the file store, the sealed key vault,
+`packages/plugins/catalogs/daemon/lib/catalog-links/` is the domain, `packages/plugins/catalogs/daemon/adapters/` the file store, the sealed key vault,
 the store client and the store locator, and `lib/runtime/mounts/catalog-links.ts` the routes. Every route is
 `sharing`/`use`, `noStore`, minimum `operator`.
 
@@ -1629,11 +1629,11 @@ A ferret holds the admin token and may only read (`GET`). Preview, mint, copy an
 (`ownerOnly`): a prompt-injected agent that could mint could hand a stranger a skill from this machine, and one that
 could Copy would read a public link's key.
 
-**Where the store is.** `catalogs.linkStore` in `daemon.json` is `{ "source": "discovery" }` (default: the origin the
+**Where the store is.** `catalogs.linkStore` in `catalogs.yaml` is `{ "source": "discovery" }` (default: the origin the
 relay advertisement names), `{ "url": "https://…" }` (a self-hosted store; links then carry `s=`) or
 `{ "enabled": false }`. The daemon signs only for the **host of the origin it discovered or was configured with**; the
 client uses `redirect: "error"`, `cache: "no-store"` and a 20 s timeout, and reports no store body: a closed refusal
-code, or `unreachable`. Nothing is deployed by this slice; 3f-3 (merged) bound the Worker behind the hosted relay.
+code, or `unreachable`. Nothing is deployed by this slice; 3f-3 (merged) bound the Worker behind the hosted relay. **On the 5.0 branch the daemon cannot reach any store yet: see the first declared gap, "Link fetches fail closed".**
 
 **Mint**, in this order: locate the store → daemon identity → quota (50 live) → `linkSubject` (the item frozen as a
 shared item, **kept only after the upload succeeds**) → digest check against the preview → sign and envelope → seal the
@@ -1702,8 +1702,8 @@ route answers `409 version_linked`. `usedBy.linkIds` on the item's versions list
 version whose link is still `pending`, so a Mint cannot race a retire either.
 
 **Reported.** The feature `catalogs.links.1` is reported by the daemon (`NOT_YET_REPORTED` is empty). There is no built-in app
-or CLI flow for links yet (3f-6 is the installer, 3f-8 the app). The Worker is deployed and bound; the operator `available` and
-`serving` switches are a separate runtime control that can still turn the store off.
+or CLI flow for links yet (3f-6 is the installer, 3f-8 the app). The Worker is bound behind the hosted relay (`LINK_STORE` in `packages/plugins/connections/worker/wrangler.hosted.json`); the operator `available` and
+`serving` switches are a separate runtime control that can still turn the store off. **The daemon side cannot use it on the 5.0 branch** (declared gap "Link fetches fail closed" below).
 
 **Built in 3f-4 and left to later slices:**
 
@@ -1719,6 +1719,12 @@ or CLI flow for links yet (3f-6 is the installer, 3f-8 the app). The Worker is d
 
 ### Declared gaps
 
+- **Link fetches fail closed (5.0 branch).** The catalogs manifest still carries the link-store network entry as a to-do
+  (`packages/plugins/catalogs/manifest.ts`: `permissions: { network: [{ resolver: 'link-store' }] }` and the half's
+  `resolvers['link-store']` wait for the kernel's `ResolverEntry`). Until that is built, `kernel.fetch` refuses every
+  link-store host, so **making, refreshing or deleting a download link fails closed** and nothing is sent. This is a
+  declared GAP, stated here so no reader takes the Worker being deployed to mean links work; the fix is not part of the
+  docs change that wrote this line.
 - **A link cannot be recalled from what was already downloaded.** Turning it off stops new fetches; a copy already
   fetched stays with whoever has it.
 - **A malicious store can withhold or replay until `notAfter`.** It cannot read or alter an item (it holds no key and

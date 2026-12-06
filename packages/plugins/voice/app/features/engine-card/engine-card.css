@@ -83,14 +83,16 @@
   background: var(--accent);
   border-radius: var(--radius-dot, 50%);
   color: var(--accent-fg, #fff);
-  display: none;
+  display: inline-flex;
   flex: none;
   height: 14px;
   justify-content: center;
+  /* The tick's place is kept on every card, drawn or not, so a pick never moves the name beside it. */
+  visibility: hidden;
   width: 14px;
 }
 .fy-engine-card[data-selected='true'] .fy-engine-check {
-  display: inline-flex;
+  visibility: visible;
 }
 .fy-engine-card[data-pop='true'][data-selected='true'] .fy-engine-check,
 .fy-engine-card[data-pop='true'][data-selected='true'] {

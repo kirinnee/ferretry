@@ -82,6 +82,7 @@ const coldOpens = async (
     for (let run = 1; run <= options.runs; run += 1) {
       await prepareKeeper(world, phone.context, mode);
       world.resetCounters();
+      const startedEpoch = Date.now();
       const page = await freshPage(phone);
       const bigReads = countBigSessions(page, new URL(world.daemonOrigin).port, BOARD_READ_MIN_BYTES);
       const opened = await openAgenda(world, page, options.loadCapMs);
@@ -92,6 +93,13 @@ const coldOpens = async (
         cell(out, 'boardReads', 'count').values.push(bigReads.count());
         cell(out, 'boardSessions', 'text').values.push(`${bigReads.sizesKb().join(' + ') || 'none'} KB`);
       }
+      // What the app itself logged as closed during this open (code, then its reason), so a read that the browser's own
+      // keepalive ended ("no sign of life") is seen rather than inferred from the bytes.
+      const dropped = mode === 'current' ? await readDropsSince(page, startedEpoch) : [];
+      if (mode === 'current')
+        options.log(
+          `${key} run ${run}: drop log ${JSON.stringify(dropped.map(drop => [drop.code, drop.reason, drop.purpose]))}`,
+        );
       await page.close();
       options.log(`${key} run ${run}: ${opened.ok ? `${Math.round(opened.ms)} ms` : `failed ${opened.reason}`}`);
       if (opened.ok) cell(out, key, 'ms').values.push(opened.ms);
