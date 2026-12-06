@@ -84,12 +84,10 @@ export const buildSite = async (): Promise<BuiltSite> => {
 const REWRITES: readonly (readonly [prefix: string, to: string])[] = [
   ['/app', 'app/index.html'],
   ['/d/', 'app/index.html'],
-  ['/setup', 'app/index.html'],
   ['/pair', 'app/index.html'],
   ['/join', 'app/index.html'],
   ['/shared', 'app/index.html'],
   ['/settings', 'app/index.html'],
-  ['/onboarding', 'app/index.html'],
 ];
 
 /** One response the site gave, as the rig counts it. */

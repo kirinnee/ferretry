@@ -246,8 +246,9 @@ const pairWith = async (
   await page.evaluate(fragment => {
     window.location.hash = fragment;
   }, target.fragment);
-  await page.getByRole('button', { name: 'Pair this device' }).click();
-  await page.getByText('Connected. Paired with').waitFor({ timeout: 60_000 });
+  await page.getByRole('button', { name: 'Connect' }).click();
+  // THERE IS NO CONNECTED PAGE: the success is a toast on the page the pairing lands on.
+  await page.locator('[data-paired-toast]').waitFor({ timeout: 60_000 });
   const opened = await openAgenda(world, page, 60_000);
   if (!opened.ok) throw new Error(`the paired phone's agenda never became readable: ${opened.reason}`);
   // The one-time naming prompt would sit over the agenda; a person taps "Not now" once.

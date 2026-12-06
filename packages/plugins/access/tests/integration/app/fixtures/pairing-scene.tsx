@@ -1,27 +1,23 @@
 /**
- * The browser entry for the pair page with its mascot and night sky, over fake data: the REAL `PairingScreen`.
+ * The browser entry for the Connect and Confirm pages over fake data: the REAL `PairingScreen`.
  * No daemon, no real code: the seed is a fixed fake, and the daemon is on the relay path (its link carries a loopback
- * address that means nothing on this device), so the screen says "through the relay" and shows no `127.0.0.1`.
+ * address that means nothing on this device), so the page says no carrier and shows no `127.0.0.1`.
  *
- *   ?theme=<family>-<mode>
- *   &arrival=link|cold|broken   a pairing link (default), a cold open, or a link whose redemption fails
- *   &offer=open                the machine says the first-passkey window is open (7 minutes left): the success screen offers
+ *   ?theme=<family>-<mode>   or   ?style=<id>&palette=<id>&mode=<light|dark>   (the three theme axes)
+ *   &arrival=link|cold|broken   a pairing link (the Confirm page, default), a cold open (the Connect page), or a link whose redemption fails
+ *   &device=mobile|desktop      what this device is (default desktop): a phone's primary is the camera, a computer's is Continue
+ *   &scan=camera               a browser that can scan (an idle camera); without it the page has no camera
+ *   &offer=open                the machine says the first-passkey window is open (7 minutes left): the page after the pairing offers
  *                              "Add a passkey now" and waits for "Not now"
  *   &unlock=1                  the machine unlocks on opening: its unlock gate (the REAL `StepUpGate` and unlock `StepUpDialog`) gets a request refused for
  *                              want of an unlock right after pairing, as the real one does (S-11); a press on its prompt counts in `window.__pairScene.unlocked`
- *   &daemon=<url>              the address the link carries (default a loopback one): a named host prefills "Name this machine", an IP does not
+ *   &daemon=<url>              the address the link carries (default a loopback one)
  *   &same=1                    the page runs on the daemon's own machine (`sameMachine`): the line is the direct one, with its address
- *   &scan=camera              a browser that can scan (an idle camera), so the cold page shows all three ways in
- *   &back=1                    the host gave the page a way back (Back), as `/pair` does when reached from Settings or the first run
+ *   &back=1                    the host gave the page a way back (Back), as `/pair` does when reached from Settings
  *   &motion=reduced             the app's own Motion = Reduced (`<html data-motion="reduced">`)
- *   &scene=export              ONLY the cheering ferret, imported from the Access app's export (`FerretMascot`, which the
- *                              onboarding End page uses): proves the export draws the same reacting mascot
- *   &scene=end-panel           ONLY the `end-mascot` panel Access places in Onboarding's `onboarding.end` slot (r11-1b G1)
  */
 
 import { createRoot } from 'react-dom/client';
-import { FerretMascot } from '../../../../app/index.ts';
-import { EndMascotPanel } from '../../../../app/features/onboarding/end-mascot-panel.tsx';
 import { StepUpDialog, UNLOCK_COPY } from '../../../../app/features/step-up/step-up-dialog.tsx';
 import {
   inlinePasskeyOffered,
@@ -34,7 +30,12 @@ import type { StepUpClient } from '../../../../app/lib/step-up-client.ts';
 import { daemonConnection } from '../../../../app/shell-pairing.ts';
 
 const params = new URLSearchParams(window.location.search);
-document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
+if (params.has('style')) {
+  const html = document.documentElement;
+  html.setAttribute('data-style', params.get('style') ?? 'studio');
+  html.setAttribute('data-palette', params.get('palette') ?? 'studio');
+  html.setAttribute('data-mode', params.get('mode') === 'dark' ? 'dark' : 'light');
+} else document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 if (params.get('motion') === 'reduced') document.documentElement.dataset.motion = 'reduced';
 
 const SEED = {
@@ -48,9 +49,9 @@ const arrival = params.get('arrival') ?? 'link';
 // proved in `tests/integration/daemon/pairing/pair-machine-name.test.ts`; here the screen is what is under test). What it
 // was sent and the passkey it was asked to create are left on `window.__pairScene` for the browser test to read.
 const HOST_NAME = 'kirin-workstation';
-const pairScene = { sent: [] as { deviceName: string; machineName?: string }[], created: [] as unknown[] };
+const pairScene = { sent: [] as { deviceName: string }[], created: [] as unknown[] };
 (window as unknown as { __pairScene: typeof pairScene }).__pairScene = pairScene;
-let daemonName = HOST_NAME;
+const daemonName = HOST_NAME;
 let pairedAs = '';
 const b64 = (value: number) => btoa(String.fromCharCode(value)).replace(/=+$/u, '');
 
@@ -114,75 +115,62 @@ if (unlockScene) {
 
 const root = document.getElementById('root');
 if (root === null) throw new Error('the scene page has no #root');
-if (params.get('scene') === 'export') {
-  createRoot(root).render(
-    <div data-export-mascot="" style={{ width: 240, margin: '80px auto' }}>
-      <FerretMascot pose="cheer" />
-    </div>,
-  );
-} else if (params.get('scene') === 'end-panel') {
-  createRoot(root).render(
-    <div data-export-mascot="" style={{ width: 340, margin: '80px auto' }}>
-      <EndMascotPanel />
-    </div>,
-  );
-} else
-  createRoot(root).render(
-    <>
-      {unlockScene ? <StepUpDialog gate={unlockGate} copy={UNLOCK_COPY} machineName={() => 'QA Box'} /> : null}
-      <PairingScreen
-        connections={[]}
-        selectedDaemonId={null}
-        arrival={arrival === 'cold' ? { kind: 'none' } : { kind: 'seed', seed: SEED }}
-        sameMachine={params.get('same') === '1'}
-        {...(params.get('scan') === 'camera'
-          ? { scanHost: { supported: true, scan: async () => await new Promise<string>(() => {}) } }
-          : {})}
-        defaultName={() => 'Chrome on Linux · 4f2a'}
-        onPair={async (_seed, deviceName, machineName) => {
-          pairScene.sent.push({ deviceName, ...(machineName === undefined ? {} : { machineName }) });
-          await new Promise(resolve => setTimeout(resolve, 300));
-          if (arrival === 'broken') throw new Error('Nothing reached that daemon.');
-          pairedAs = deviceName;
-          if (unlockScene)
-            setTimeout(
-              () =>
-                void unlockGate.require(
-                  daemonConnection({ daemonId: SEED.daemonId, baseUrl: SEED.daemonUrl, deviceId: 'fy_device_id_fake' }),
-                  undefined,
-                  'background',
-                ),
-              0,
-            );
-          if (unlockScene) unlockGate.focus(SEED.daemonId as never);
-          daemonName = machineName ?? HOST_NAME;
-          return {
-            machine: daemonName,
-            via: 'relay' as const,
-            connection: daemonConnection({
-              daemonId: SEED.daemonId,
-              baseUrl: SEED.daemonUrl,
-              deviceId: 'fy_device_id_fake',
-            }),
-          };
-        }}
-        {...(offering
-          ? {
-              passkeyClient: async () => openWindow,
-              passkeyOffer: {
-                now: () => OFFER_NOW,
-                supported: () => true,
-                origin: () => 'https://ferretry.example',
-                credentials: () => fakeCredentials,
-              },
-              onContinue: () => {},
-            }
-          : {})}
-        {...(params.get('back') === '1'
-          ? { onClose: () => document.documentElement.setAttribute('data-went-back', '') }
-          : {})}
-        onRemove={() => {}}
-        onSelect={() => {}}
-      />
-    </>,
-  );
+createRoot(root).render(
+  <>
+    {unlockScene ? <StepUpDialog gate={unlockGate} copy={UNLOCK_COPY} machineName={() => 'QA Box'} /> : null}
+    <PairingScreen
+      connections={[]}
+      selectedDaemonId={null}
+      arrival={arrival === 'cold' ? { kind: 'none' } : { kind: 'seed', seed: SEED }}
+      sameMachine={params.get('same') === '1'}
+      device={params.get('device') === 'mobile' ? 'mobile' : 'desktop'}
+      {...(params.get('scan') === 'camera'
+        ? { scanHost: { supported: true, scan: async () => await new Promise<string>(() => {}) } }
+        : {})}
+      defaultName={() => 'Chrome on Linux · 4f2a'}
+      onPair={async (_seed, deviceName) => {
+        pairScene.sent.push({ deviceName });
+        await new Promise(resolve => setTimeout(resolve, 300));
+        if (arrival === 'broken') throw new Error('Nothing reached that daemon.');
+        pairedAs = deviceName;
+        if (unlockScene)
+          setTimeout(
+            () =>
+              void unlockGate.require(
+                daemonConnection({ daemonId: SEED.daemonId, baseUrl: SEED.daemonUrl, deviceId: 'fy_device_id_fake' }),
+                undefined,
+                'background',
+              ),
+            0,
+          );
+        if (unlockScene) unlockGate.focus(SEED.daemonId as never);
+        return {
+          machine: daemonName,
+          via: 'relay' as const,
+          connection: daemonConnection({
+            daemonId: SEED.daemonId,
+            baseUrl: SEED.daemonUrl,
+            deviceId: 'fy_device_id_fake',
+          }),
+        };
+      }}
+      {...(offering
+        ? {
+            passkeyClient: async () => openWindow,
+            passkeyOffer: {
+              now: () => OFFER_NOW,
+              supported: () => true,
+              origin: () => 'https://ferretry.example',
+              credentials: () => fakeCredentials,
+            },
+            onContinue: () => {},
+          }
+        : {})}
+      {...(params.get('back') === '1'
+        ? { onClose: () => document.documentElement.setAttribute('data-went-back', '') }
+        : {})}
+      onRemove={() => {}}
+      onSelect={() => {}}
+    />
+  </>,
+);

@@ -41,7 +41,10 @@ export {
   ringOfFocused,
   walkFocusRings,
 } from './focus-ring.ts';
+export { onePrimary } from './one-primary.ts';
 export {
+  actionsAttached,
+  blockCentred,
   type DemoScroll,
   demoScroll,
   type PinReading,

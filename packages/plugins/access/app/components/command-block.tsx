@@ -25,7 +25,7 @@
  * small in the same pass: the button was never the thing to read.
  */
 
-import { type CommandToken, type CommandTokenKind, tokenizeCommand } from './command-syntax.ts';
+import { type CommandToken, type CommandTokenKind, tokenizeCommand } from '../lib/command-syntax.ts';
 import { type ClipboardWriter, CopyButton } from '@ferretry/app/ui';
 
 /**
@@ -40,7 +40,7 @@ const TONE: Record<CommandTokenKind, string> = {
   flag: 'text-syn-meta',
   string: 'text-syn-string',
   url: 'text-syn-string',
-  operator: 'text-faint',
+  operator: 'text-code-fg',
   comment: 'text-syn-comment italic',
   plain: 'text-code-fg',
 };

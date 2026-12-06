@@ -83,6 +83,8 @@ export interface FakeMachine {
   readonly address: string;
   /** The steps this machine's plugins declare. */
   readonly steps: readonly FakeStep[];
+  /** It already has a runtime (it was set up before this device met it), so a pairing opens no setup flow by itself. */
+  readonly alreadySetUp?: boolean;
 }
 
 const idOf = (letter: string): string => `fy_daemon_${letter.repeat(43)}`;
@@ -104,6 +106,7 @@ export const MACHINE_B: FakeMachine = {
   name: 'travel-laptop',
   address: 'http://127.0.0.1:40246',
   steps: [...COMMON, { plugin: 'access', id: 'passkey', title: 'Passkey', order: 2, side: 'client' }],
+  alreadySetUp: true,
 };
 export const MACHINES: readonly FakeMachine[] = [MACHINE_A, MACHINE_B];
 
@@ -145,7 +148,13 @@ export class FakeDaemon {
       { key: 'claude-code', label: 'Claude Code' },
       { key: 'codex', label: 'Codex' },
     ];
-    return { steps, harnesses, complete: steps.every(step => step.state !== 'pending'), setUp: true };
+    // A machine is set up once it has a runtime: a fresh one has none, so a pairing opens its setup flow.
+    return {
+      steps,
+      harnesses,
+      complete: steps.every(step => step.state !== 'pending'),
+      setUp: this.machine.alreadySetUp === true || this.accounts.made.length > 0,
+    };
   }
 
   answer(
@@ -172,6 +181,9 @@ export class FakeDaemon {
     // "Which AI do you want to use?" lists the provider catalog: the REAL one (the shipped built-in presets, as
     // `GET /v1/logins/presets` answers them), so the picker is walked over the harness ids the wire really carries.
     if (request.method === 'GET' && request.path === '/v1/logins/presets') return json(PROVIDER_PRESETS);
+    // A machine that is already set up stays on its live home (the second pairing), which reads these two lists: none yet.
+    if (request.method === 'GET' && request.path === '/v1/push/subscriptions') return json({ devices: [] });
+    if (request.method === 'GET' && request.path === '/v1/warden/verdicts') return json([]);
     const answered = /^\/v1\/onboarding\/steps\/([^/]+)\/([^/]+)$/u.exec(request.path);
     if (request.method === 'POST' && answered !== null) {
       const [, plugin = '', id = ''] = answered;

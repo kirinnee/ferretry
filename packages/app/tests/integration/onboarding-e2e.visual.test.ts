@@ -36,7 +36,7 @@ import {
   sharedChromium,
   walkFocusRings,
 } from '../support/browser/index.ts';
-import { clippedBoxes, footerButtons, gapUnderTitle, underFooter } from '../support/browser/stepper-layout.ts';
+import { footerButtons, gapUnderTitle, underFooter } from '../support/browser/stepper-layout.ts';
 import { FAKE_CODE, MACHINE_A, MACHINE_B, pairLinkOf } from './fixtures/onboarding-e2e-daemon.ts';
 
 setDefaultTimeout(280_000);
@@ -84,7 +84,6 @@ interface Observed {
   /** `<variant>:<page>` of every page whose Back/Next footer is below the first screen. */
   footerOffScreen: string[];
   /** Action buttons on the pairing pages that are the row wide or under 44px tall. */
-  badButtons: string[];
   /** Codex import kind pages walked in Import everything mode (the gate says that mode is ONE page). */
   codexKindPagesInEverything: number;
   /** Requests the fake machines had no answer for. */
@@ -102,7 +101,6 @@ const seen: Observed = {
   pairPageChrome: -1,
   pairConnectedChrome: -1,
   footerOffScreen: [],
-  badButtons: [],
   codexKindPagesInEverything: -1,
   unanswered: [],
   pageErrors: [],
@@ -321,32 +319,31 @@ const shot = async (tab: Page, variant: Variant, name: string): Promise<void> =>
 };
 
 /**
- * C59 Q7 (O8-2), B221: ONE desktop reading column per page type. The page's words are measured inside its gutters: a page outside the
- * step frame (get-started, pairing) is the step frame's `--col` token wide, a step page is its one 600px column. Only a desktop is measured.
+ * C59 Q7 (O8-2), B221: ONE desktop reading column per page type. The page's words are measured inside its gutters: a single-question page
+ * (Confirm) is the step frame's `--col-narrow` token wide, a list page is its one 600px column. Only a desktop is measured.
  */
 const STEP_COLUMN = 600;
 const readingWidths: { key: string; kind: 'single' | 'wide'; w: number }[] = [];
 const assertReadingWidth = async (tab: Page, variant: Variant, key: string): Promise<void> => {
   if (variant.width < 1100) return;
   const read = await tab.evaluate(() => {
-    const column = document.querySelector<HTMLElement>(
-      '.fy-spf__page, [data-onboarding="setup"], main[data-pairing-stage]',
-    );
+    const column = document.querySelector<HTMLElement>('.fy-spf__page');
     if (column === null) return null;
     const style = getComputedStyle(column);
     const token = (name: string): number =>
       Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
     return {
       content: column.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight),
-      wide: column.classList.contains('fy-spf__page'),
-      single: token('--col'),
+      // A single-question page (the Confirm page) is the narrow 440px column; a list page is the 600px one.
+      wide: column.closest('[data-narrow]') === null,
+      single: token('--col-narrow'),
     };
   });
   expect(read, `${key}: a reading column`).not.toBeNull();
   if (read === null) return;
   const kind = read.wide ? 'wide' : 'single';
   readingWidths.push({ key, kind, w: read.content });
-  expect(read.content, `${key}: the ${kind} reading column is the step frame's --col`).toBeCloseTo(
+  expect(read.content, `${key}: the ${kind} reading column is the step frame's column`).toBeCloseTo(
     read.wide ? STEP_COLUMN : read.single,
     0,
   );
@@ -515,101 +512,6 @@ const inspect = async (
     await underFooter(tab, '[data-step-footer]'),
     `${key}: nothing is under the footer at the end of the scroll`,
   ).toEqual([]);
-};
-
-/** The get-started pages (install, daemon, open): 44px choices and buttons, the command fully on screen, nothing under the footer. */
-const stagePage = async (tab: Page, variant: Variant, key: string): Promise<void> => {
-  await assertReadingWidth(tab, variant, key);
-  // The proof picture: the page scrolled to its very end (the first-screen shot cannot show what the footer covers).
-  if (shotsDir !== '') {
-    await tab.evaluate(() => {
-      const bar = document.querySelector('.fy-ob-sticky');
-      for (let el: Element | null = bar?.parentElement ?? null; el !== null; el = el.parentElement)
-        if (el.scrollHeight > el.clientHeight + 1) el.scrollTop = el.scrollHeight;
-      window.scrollTo(0, document.documentElement.scrollHeight);
-    });
-    await tab.waitForTimeout(150);
-    await tab.screenshot({ path: join(shotsDir, `${variant.name}-${key}-scrolled-to-end.png`) });
-    await tab.evaluate(() => {
-      const bar = document.querySelector('.fy-ob-sticky');
-      for (let el: Element | null = bar?.parentElement ?? null; el !== null; el = el.parentElement) el.scrollTop = 0;
-      window.scrollTo(0, 0);
-    });
-  }
-  expect(
-    await underFooter(tab, '.fy-ob-sticky'),
-    `${key}: nothing is under the footer at the end of the scroll`,
-  ).toEqual([]);
-  expect(await clippedBoxes(tab, '[data-onboarding]'), `${key}: no box hides what it holds`).toEqual([]);
-  const heights = await tab
-    .locator('[data-onboarding-channel], [data-onboarding-actions] button')
-    .evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().height * 10) / 10));
-  // A button that offers something (the OS choices) has a border: never a plain text line in a sentence.
-  for (const borderless of await tab
-    .locator('[data-onboarding-channel]')
-    .evaluateAll(nodes =>
-      nodes
-        .filter(node => Number.parseFloat(getComputedStyle(node).borderTopWidth) === 0)
-        .map(node => (node.textContent ?? '').trim()),
-    ))
-    expect(borderless, `${key}: a choice or offer without a border`).toBe('');
-  for (const height of heights)
-    expect(height, `${key}: every choice and footer button is 44px tall`).toBeGreaterThanOrEqual(43.5);
-};
-
-/**
- * Collects a pairing button of the wrong shape (read by the gap below, not asserted here): on a phone it is NOT full width
- * (Q6, owner ruling C-6: content-sized with a minimum; under 0.9 of the page's content width, its `<main>` minus padding, not
- * its action row's) and its `answers` action-row answers are STACKED one under another (the owner's words, since #2296); on a
- * desktop it is under half the page width.
- * Either way it is at least 44px tall, and a button, page or row that cannot be measured is collected as a failure.
- */
-const measureButton = async (
-  tab: Page,
-  variant: Variant,
-  label: string,
-  selector: string,
-  answers: number,
-): Promise<void> => {
-  const measured = await tab
-    .locator(selector)
-    .first()
-    .evaluate((node, expected) => {
-      const box = node.getBoundingClientRect();
-      // The STABLE page content width: the page's own <main> minus its padding. The button's parent (the action row) is
-      // never the reference, because a row that shrank with its button would make a half-width button look "full width".
-      const page = node.closest('main');
-      const style = page === null ? null : getComputedStyle(page);
-      const content =
-        page === null || style === null
-          ? Number.NaN
-          : page.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
-      // Every answer of the button's action row, with its place on the glass (the button itself included).
-      const row = node.closest('[data-action-row]');
-      const rects = [...(row?.children ?? [])].map(child => {
-        const rect = child.getBoundingClientRect();
-        return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
-      });
-      const sorted = [...rects].sort((a, b) => a.top - b.top);
-      // Stacked: each answer starts at or below the bottom of the one above it (a 0.5px rounding allowance) and none is
-      // beside another, so no two share a horizontal band.
-      const stacked = sorted.every((rect, index) => index === 0 || rect.top >= (sorted[index - 1]?.bottom ?? 0) - 0.5);
-      return { width: box.width, height: box.height, content, answers: rects.length, stacked, expected };
-    }, answers)
-    .catch(() => null);
-  const name = `${variant.name}:${label}`;
-  if (measured === null || !Number.isFinite(measured.content) || measured.content <= 0) {
-    // An absent measurement is a failure, never a pass: no element, no page <main>, or a zero-width page.
-    seen.badButtons.push(`${name} (could not be measured)`);
-    return;
-  }
-  const phone = variant.width < 600;
-  const wrongWidth = phone ? measured.width >= 0.9 * measured.content : measured.width >= 0.5 * variant.width;
-  const notStacked = phone && (measured.answers !== measured.expected || !measured.stacked);
-  if (wrongWidth || notStacked || measured.height < 44)
-    seen.badButtons.push(
-      `${name} (${Math.round(measured.width * 100) / 100}x${Math.round(measured.height * 100) / 100} of ${Math.round(measured.content)} content, ${measured.answers} answers ${measured.stacked ? 'stacked' : 'side by side'})`,
-    );
 };
 
 /** Presses Next and waits for `to` (a page key, or `end`). */
@@ -1010,62 +912,33 @@ describe('the first run, end to end', () => {
         await tab.waitForSelector('[data-slot="nav"], [data-slot="bottom"], .fy-main');
         await navigate('/');
 
-        // ── the start screen: three cards, nothing started by a select, no chrome ────────────────────────────────────
-        await tab.waitForSelector('[data-choice-cards]');
-        expect(await tab.locator(CHROME).count(), 'the start screen has no app chrome').toBe(0);
-        await shot(tab, variant, 'start');
-        await tab.locator('label[data-choice="first-time"]').click();
-        expect(await tab.locator('[data-onboarding]').getAttribute('data-onboarding-screen')).toBe('entry');
-        await tab.locator('[data-onboarding-continue]').click();
-
-        // ── install: skipped (the daemon is "already running": Next, Next) ───────────────────────────────────────────
-        await tab.waitForSelector('[data-onboarding-next]');
-        expect(await tab.locator(CHROME).count(), 'the install page has no app chrome').toBe(0);
-        await shot(tab, variant, 'install');
-        await stagePage(tab, variant, 'install');
-        await tab.locator('[data-onboarding-next]').click();
-        await tab.waitForSelector('[data-onboarding-next]');
-        await shot(tab, variant, 'daemon');
-        await stagePage(tab, variant, 'daemon');
-        await tab.locator('[data-onboarding-next]').click();
-        await tab.waitForSelector('[data-onboarding-back]');
-        await shot(tab, variant, 'open');
-        await stagePage(tab, variant, 'open');
-
-        // ── pair: the pairing page, a pasted link with the FIXED FAKE code, confirm ──────────────────────────────────
-        await tab.getByText('It did not open a browser').click();
-        await tab.locator('[data-onboarding-open-pair]').click();
-        await tab.getByText('Paste a link').click();
+        // ── Connect: ONE page. A computer pastes the link and presses Continue (disabled, with its reason, until it is there) ──
+        await tab.waitForSelector('[data-pairing-stage="browse"]');
+        expect(await tab.locator(CHROME).count(), 'the Connect page has no app chrome').toBe(0);
         seen.pairPageChrome = await tab.locator(CHROME).count();
-        await shot(tab, variant, 'pair-paste');
+        await shot(tab, variant, 'connect');
+        expect(await tab.locator('[data-step-next]').isDisabled(), 'Connect: Continue waits for a link').toBe(true);
+        expect(await tab.locator('[data-pair-hint]').innerText(), 'Connect: the reason Continue is off').toContain(
+          'Paste',
+        );
+        expect(
+          await tab.locator('details[data-pair-install]').getAttribute('open'),
+          'the install command is closed',
+        ).toBeNull();
+        await tab.locator('details[data-pair-install] summary').click();
+        await shot(tab, variant, 'connect-install-open');
+        await tab.locator('details[data-pair-install] summary').click();
         await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_A, origin));
-        await tab.getByText('Use this link').click();
-        await tab.locator('[data-pair-confirm]').waitFor();
+        await tab.locator('[data-step-next]').click();
+        await tab.locator('[data-pairing-stage="confirm"]').waitFor();
+        // Confirm asks no machine name.
+        expect(await tab.locator('[data-pair-machine-name]').count(), 'Confirm has no machine name field').toBe(0);
         await shot(tab, variant, 'pair-confirm');
         await assertReadingWidth(tab, variant, 'pair-confirm');
-        await measureButton(tab, variant, 'Pair this device', '[data-pair-confirm]', 2);
-        // Item 4: "Not now" is a real, bordered 44px button, not an underlined text link.
-        const notNow = await tab.getByRole('button', { name: 'Not now' }).evaluate(node => {
-          const style = getComputedStyle(node);
-          return {
-            h: node.getBoundingClientRect().height,
-            border: Number.parseFloat(style.borderTopWidth),
-            underline: style.textDecorationLine,
-            button: node.tagName,
-            real: node.classList.contains('kt-btn'),
-          };
-        });
-        expect(notNow, 'pair-confirm: Not now is a real button, 44px, no underline').toMatchObject({
-          button: 'BUTTON',
-          real: true,
-          underline: 'none',
-        });
-        expect(notNow.h, 'pair-confirm: Not now is 44px tall').toBeGreaterThanOrEqual(43.5);
-        expect(notNow.border, 'pair-confirm: Not now has a border like a button').toBeGreaterThan(0);
-        await tab.locator('[data-pair-confirm]').click();
+        await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
 
         // ── the setup flow opens on the machine that answered ───────────────────────────────────────────────────────
-        await tab.waitForURL(/\/onboarding\/setup\?phase=daemon&journey=first-time/u);
+        await tab.waitForURL(/\/onboarding\/setup\?phase=daemon&journey=add-daemon/u);
         // ── "Which AI do you want to use?" is the first page, over the machine's REAL provider catalog ─────────────────
         await reach(tab, 'onboarding.agents');
         walked.push('onboarding.agents');
@@ -1753,23 +1626,32 @@ describe('the first run, end to end', () => {
         expect(await tab.locator('[data-only-on]').count()).toBe(0);
 
         // ── a SECOND machine: the Pair journey from inside the app ─────────────────────────────────────────────────
-        await navigate('/onboarding?journey=pair');
-        await tab.waitForSelector('[data-onboarding-open-pair]');
-        await measureButton(tab, variant, 'Open the pairing page', '[data-onboarding-open-pair]', 1);
-        expect(await tab.locator(CHROME).count(), 'the Pair start has no app chrome').toBe(0);
+        await navigate('/pair');
+        await tab.waitForSelector('[data-pairing-stage="browse"]');
+        expect(await tab.locator(CHROME).count(), 'the Connect page has no app chrome').toBe(0);
         await shot(tab, variant, 'pair-journey');
-        await tab.locator('[data-onboarding-open-pair]').click();
-        await tab.getByText('Paste a link').click();
         await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_B, origin));
-        await tab.getByText('Use this link').click();
-        await tab.locator('[data-pair-confirm]').waitFor();
-        await tab.locator('[data-pair-confirm]').click();
+        await tab.locator('[data-step-next]').click();
+        await tab.locator('[data-pairing-stage="confirm"]').waitFor();
+        await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
         // This machine has no passkey and its first window is open, so the pairing page offers one before it returns.
         await tab.locator('[data-first-passkey-offer]').waitFor();
         seen.pairConnectedChrome = await tab.locator(CHROME).count();
         await shot(tab, variant, 'pair-connected-passkey-offer');
         await tab.getByRole('button', { name: 'Not now' }).click();
-        await tab.waitForURL(/\/onboarding\/setup\?phase=client&journey=pair/u);
+        // A machine that is already set up opens no setup flow by itself (it lands on its home); the Pair journey is opened for
+        // what only this machine carries.
+        await tab.waitForURL(/\/d\/fy_daemon_b+$/u);
+        // "Connected" is a toast over the machine's home, not a page; it goes by itself, and a person can send it away.
+        await tab.locator('[data-paired-toast]').waitFor();
+        expect(await tab.locator('[data-paired-toast]').innerText(), 'the toast names the machine').toContain(
+          MACHINE_B.name,
+        );
+        await tab.getByRole('button', { name: 'Dismiss' }).click();
+        await tab.evaluate(path => {
+          history.pushState(null, '', path);
+          dispatchEvent(new PopStateEvent('popstate'));
+        }, `/d/${MACHINE_B.id}/onboarding/setup?phase=client&journey=pair`);
         // What this device already set (Appearance, Layout, Voice) is skipped; what only the new machine carries is asked.
         await reach(tab, 'access.passkey');
         walked.push('access.passkey');
@@ -1877,11 +1759,10 @@ describe('the End page of a Pair journey', () => {
           await tab.goto(
             `${origin}/pair?theme=studio-${variant.dark ? 'dark' : 'light'}${access === 'paused' ? '&paused=access' : ''}`,
           );
-          await tab.getByText('Paste a link').click();
           await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_B, origin));
-          await tab.getByText('Use this link').click();
-          await tab.locator('[data-pair-confirm]').waitFor();
-          await tab.locator('[data-pair-confirm]').click();
+          await tab.locator('[data-step-next]').click();
+          await tab.locator('[data-pairing-stage="confirm"]').waitFor();
+          await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
           const offer = tab.locator('[data-first-passkey-offer]');
           if (
             await offer.waitFor({ timeout: 4_000 }).then(
@@ -1890,7 +1771,8 @@ describe('the End page of a Pair journey', () => {
             )
           )
             await tab.getByRole('button', { name: 'Not now' }).click();
-          // The paired machine's own setup flow, the Pair journey (what this device already set is skipped).
+          // The paired machine (already set up) opens on its home; the Pair journey is opened for what only it carries.
+          await tab.waitForURL(/\/d\/fy_daemon_b+$/u);
           await tab.evaluate(path => {
             history.pushState(null, '', path);
             dispatchEvent(new PopStateEvent('popstate'));
@@ -1989,11 +1871,10 @@ describe('the Connect GitHub step of the setup flow', () => {
           await tab.goto(
             `${origin}/pair?theme=studio-${variant.dark ? 'dark' : 'light'}&projects=${fresh ? 'fresh' : '1'}`,
           );
-          await tab.getByText('Paste a link').click();
           await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_B, origin));
-          await tab.getByText('Use this link').click();
-          await tab.locator('[data-pair-confirm]').waitFor();
-          await tab.locator('[data-pair-confirm]').click();
+          await tab.locator('[data-step-next]').click();
+          await tab.locator('[data-pairing-stage="confirm"]').waitFor();
+          await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
           const offer = tab.locator('[data-first-passkey-offer]');
           if (
             await offer.waitFor({ timeout: 4_000 }).then(
@@ -2002,6 +1883,7 @@ describe('the Connect GitHub step of the setup flow', () => {
             )
           )
             await tab.getByRole('button', { name: 'Not now' }).click();
+          await tab.waitForURL(/\/d\/fy_daemon_b+$/u);
           await tab.evaluate(path => {
             history.pushState(null, '', path);
             dispatchEvent(new PopStateEvent('popstate'));
@@ -2233,13 +2115,10 @@ describe('the gaps the gate found, now closed', () => {
       expect(seen.footerOffScreen).toEqual([]);
     },
   );
-  it('the pairing page buttons are content-sized (not full width) on a phone, under half the page on a desktop, and 44px tall', () => {
-    expect(seen.badButtons).toEqual([]);
-  });
   it('the pairing page reached from the first run has no sidebar or app chrome', () => {
     expect(seen.pairPageChrome).toBe(0);
   });
-  it('the pairing page Connected screen has no sidebar or app chrome', () => {
+  it('the passkey offer after pairing has no sidebar or app chrome', () => {
     expect(seen.pairConnectedChrome).toBe(0);
   });
   it('Import everything is ONE page for Codex (the kind pages are passed over, not drawn)', () => {

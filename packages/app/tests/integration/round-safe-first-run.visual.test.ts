@@ -61,9 +61,7 @@ const whereOf = async (tab: Page): Promise<string> =>
     if (document.querySelector('[data-flow-end]') !== null) return 'end';
     const flow = document.querySelector('[data-flow-page]')?.getAttribute('data-flow-page');
     if (flow) return flow;
-    const screen = document.querySelector('[data-onboarding]')?.getAttribute('data-onboarding-screen');
-    if (screen) return `onboarding-${screen}`;
-    return document.querySelector('[data-pair-confirm]') !== null ? 'pair-confirm' : 'page';
+    return document.querySelector('[data-pairing-stage]')?.getAttribute('data-pairing-stage') ?? 'page';
   });
 
 for (const look of LOOKS) {
@@ -109,27 +107,13 @@ for (const look of LOOKS) {
             history.pushState(null, '', '/');
             dispatchEvent(new PopStateEvent('popstate'));
           });
-          await tab.waitForSelector('[data-choice-cards]');
-          await check('start');
-          await tab.locator('label[data-choice="first-time"]').click();
-          await tab.locator('[data-onboarding-continue]').click();
-          await tab.waitForSelector('[data-onboarding-next]');
-          await check('install');
-          await tab.locator('[data-onboarding-next]').click();
-          await tab.waitForSelector('[data-onboarding-next]');
-          await check('daemon');
-          await tab.locator('[data-onboarding-next]').click();
-          await tab.waitForSelector('[data-onboarding-back]');
-          await check('open');
-          await tab.getByText('It did not open a browser').click();
-          await tab.locator('[data-onboarding-open-pair]').click();
-          await tab.getByText('Paste a link').click();
-          await check('pair-paste');
+          await tab.waitForSelector('[data-pairing-stage="browse"]');
+          await check('connect');
           await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_A, origin));
-          await tab.getByText('Use this link').click();
-          await tab.locator('[data-pair-confirm]').waitFor();
+          await tab.locator('[data-step-next]').click();
+          await tab.locator('[data-pairing-stage="confirm"]').waitFor();
           await check('pair-confirm');
-          await tab.locator('[data-pair-confirm]').click();
+          await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
           await tab.waitForURL(/\/onboarding\/setup/u);
           // The setup flow: Next where it moves on, Later where Next waits for a choice, until the end page.
           let lastHere = '';

@@ -83,18 +83,12 @@ describe('the onboarding screen', () => {
     expect(fake.listeners).toHaveLength(0);
   });
 
-  it('the half declares exactly the manifest screens: the daemon-less first run and hand-off, the per-machine flow and the old steps address', () => {
+  it('the half declares exactly the manifest screens: the per-machine flow and the old steps address, and none daemon-less', () => {
     const fake = fakeClient({ 'GET /v1/onboarding': VIEW });
     const half = app.build?.({ manifest: app.manifest, client: fake.client });
-    expect(Object.keys(half?.screens ?? {}).sort()).toEqual(['flow', 'handoff', 'onboarding', 'setup', 'steps']);
-    // `onboarding` is daemon-less: the shell draws it from `shell.daemonless`, never from a machine's half.
-    expect(half?.screens.onboarding({ params: {} })).toBeNull();
-    expect(app.manifest.ui?.screens?.filter(screen => screen.daemonless === true).map(screen => screen.id)).toEqual([
-      'onboarding',
-      'handoff',
-    ]);
-    const make = (app as unknown as { shell: { daemonless: (ports: unknown) => Record<string, unknown> } }).shell
-      .daemonless;
-    expect(Object.keys(make({}))).toEqual(['onboarding', 'handoff']);
+    expect(Object.keys(half?.screens ?? {}).sort()).toEqual(['flow', 'setup', 'steps']);
+    // The first run is Access's `/pair`: Onboarding keeps no daemon-less screen and provides none to the shell.
+    expect(app.manifest.ui?.screens?.filter(screen => screen.daemonless === true)).toEqual([]);
+    expect((app as unknown as { shell: { daemonless?: unknown } }).shell.daemonless).toBeUndefined();
   });
 });
