@@ -89,6 +89,26 @@ describe('a harness the contract never named', () => {
     expect(port.harnessRuntime?.('unknown')).toBeUndefined();
     expect(await port.harnessRuntime?.(THIRD_HARNESS_KEY)?.models('fixture')).toEqual({ choices: [] });
   });
+  test('harnessInstall answers from memory at once: nothing the first time, the reading and the login kinds after', async () => {
+    const f = fixture();
+    let discovered = 0;
+    f.third.discover = async () => {
+      discovered += 1;
+      return { found: true, binary: '/somewhere/third', version: '3.1.4' };
+    };
+    const port = ferretsPort(f.service, 'onboarding');
+    expect(port.harnessInstall?.('unknown')).toBeUndefined();
+    const first = port.harnessInstall?.(THIRD_HARNESS_KEY);
+    expect(first?.install).toBeUndefined();
+    expect(first?.accepts).toEqual(f.third.accepts);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(discovered).toBe(1);
+    expect(port.harnessInstall?.(THIRD_HARNESS_KEY)?.install).toEqual({ found: true, version: '3.1.4' });
+    // Another plugin's port reads the same one cache: no second discover().
+    expect(ferretsPort(f.service, 'runtimes').harnessInstall?.(THIRD_HARNESS_KEY)?.install?.found).toBe(true);
+    expect(discovered).toBe(1);
+  });
+
   test('is in the registry, and says what it is as data through the one facts port', () => {
     const f = fixture();
 

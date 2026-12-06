@@ -1,6 +1,6 @@
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
-import type { FerretState, FerretSummary, HarnessKey, PackId } from '../ids.ts';
+import type { FerretState, FerretSummary, HarnessKey, LoginKindKey, PackId } from '../ids.ts';
 import type { ConversationImport, HarnessFacts, PackedConversation, SitrepLine } from '../kinds.ts';
 import type { HarnessRuntimeDescriptor } from '../kinds/runtime-descriptor.ts';
 import type { HarnessHistorySource } from '../history.ts';
@@ -27,6 +27,21 @@ export interface ManagedWorktreeSummary {
   readonly removedAt?: string;
   /** Why this row is not a finished checkout: a creation declared and never finished (today's `unresolved`). */
   readonly unresolved?: string;
+}
+
+/**
+ * Whether one harness is on this machine, as its last `discover()` said: the version when it is, the harness's own
+ * sentence when it is not. The binary's path is left out on purpose.
+ */
+export type HarnessInstallReading =
+  | { readonly found: true; readonly version: string }
+  | { readonly found: false; readonly reason: string };
+
+/** What a person is told about a harness's install: the login kinds it can spend, and the reading when there is one. */
+export interface HarnessInstallFacts {
+  readonly accepts: readonly LoginKindKey[];
+  /** Absent while the first reading is still being taken. */
+  readonly install?: HarnessInstallReading;
 }
 
 /** A ferret's whole status: its state, its turn, what plugins add, and its blockers from the Asks port. */
@@ -96,6 +111,13 @@ export interface ReadsApi {
    */
   harnessFacts(key: HarnessKey): HarnessFacts | undefined;
   harnessRuntime?(key: HarnessKey): HarnessRuntimeDescriptor | undefined;
+  /**
+   * Whether harness `key` is installed (its cached `discover()`), and what login kinds it accepts. Synchronous and memory-only,
+   * so it is safe on a request path: a harness's discovery may start the tool to ask its version, which never happens in
+   * the caller. The first ask for a key starts ONE background reading (and says nothing yet); later asks answer from it, and
+   * a stale one is refreshed behind the answer. `undefined` when no installed harness has that key.
+   */
+  harnessInstall?(key: HarnessKey): HarnessInstallFacts | undefined;
   /**
    * Additive (shared history): asks the harness `harness` to copy one conversation of the owner's own history into its
    * shared pool (`Harness.importConversation`). Conversation's alone (it writes no other plugin's state: the harness does);

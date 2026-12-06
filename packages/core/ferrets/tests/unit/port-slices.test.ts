@@ -59,6 +59,7 @@ interface FerretsApiAtBase {
   harnesses(): readonly HarnessKey[];
   harnessFacts(key: HarnessKey): HarnessFacts | undefined;
   harnessRuntime?: FerretsApi['harnessRuntime'];
+  harnessInstall?: FerretsApi['harnessInstall'];
   importConversation?(
     harness: HarnessKey,
     input: ConversationImport,

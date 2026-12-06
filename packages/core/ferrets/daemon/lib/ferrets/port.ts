@@ -11,7 +11,27 @@ import {
   type StartRequest,
 } from '../../../contract/index.ts';
 import { WARDEN_LABEL } from '../session/peers/warden-lifecycle.ts';
+import { InstallReadings } from './install-readings.ts';
 import type { FerretsService } from './service.ts';
+
+/**
+ * One install cache per service, shared by every consumer's port: a consumer's port is built per plugin, but what `discover()`
+ * said is one fact of this machine. Held weakly, so it lives exactly as long as the service.
+ */
+const installReadings = new WeakMap<FerretsService, InstallReadings>();
+function readingsOf(service: FerretsService): InstallReadings {
+  const held = installReadings.get(service);
+  if (held !== undefined) return held;
+  const { ports } = service.core;
+  const made = new InstallReadings({
+    keys: () => ports.harnessKeys(),
+    harness: key => ports.harness(key),
+    now: () => Date.parse(ports.now()),
+    ...(ports.after === undefined ? {} : { after: ports.after.bind(ports) }),
+  });
+  installReadings.set(service, made);
+  return made;
+}
 
 /** The plugin that may speak as Ferretry's Warden through this port. */
 const WARDEN_PLUGIN = 'warden';
@@ -120,6 +140,12 @@ export function ferretsPort(service: FerretsService, consumer: string): FerretsA
     harnesses: () => service.harnesses(),
     harnessFacts: key => service.harnessFacts(key),
     harnessRuntime: key => service.harnessRuntime(key),
+    harnessInstall: key => {
+      const harness = service.core.ports.harness(key);
+      if (harness === undefined) return undefined;
+      const install = readingsOf(service).read(key);
+      return { accepts: [...harness.accepts], ...(install === undefined ? {} : { install }) };
+    },
     importConversation: async (harness, input) => {
       if (consumer !== CONVERSATION_PLUGIN)
         throw new ApiError(403, 'only the Conversation plugin copies a conversation into a harness pool', 'forbidden');

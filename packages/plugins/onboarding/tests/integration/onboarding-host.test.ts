@@ -99,6 +99,76 @@ describe('onboarding daemon half', () => {
       expect((await host.request('POST', '/v1/onboarding/steps/logins/login', { body })).status).toBe(400);
   });
 
+  describe('install facts on GET /v1/onboarding', () => {
+    const NAMES: Record<string, string> = { 'claude-code': 'Claude Code', antigravity: 'Antigravity', codex: 'Codex' };
+    /** A Ferrets whose install answers are scripted and synchronous, as the real port's are. */
+    const ferretsWith = (install: (key: string) => unknown) => ({
+      harnesses: () => Object.keys(NAMES),
+      harnessFacts: (key: string) => ({ displayName: NAMES[key] }),
+      harnessInstall: install,
+    });
+    const view = async (ferrets: unknown) => {
+      const host = await testHost({
+        plugins: [shells, logins, harnesses, onboarding],
+        clock: fixedClock('2026-11-06T09:00:00.000Z'),
+        uses: { ferrets },
+      });
+      const started = performance.now();
+      const response = await host.request('GET', '/v1/onboarding');
+      return { view: OnboardingViewSchema.parse(response.json()), ms: performance.now() - started };
+    };
+
+    test('every harness carries install and accepts: installed with its version, not installed with its reason (Antigravity included), or still checking', async () => {
+      const { view: answered } = await view(
+        ferretsWith(key =>
+          key === 'claude-code'
+            ? { accepts: ['anthropic', 'api-key'], install: { found: true, version: '2.1.0' } }
+            : key === 'antigravity'
+              ? { accepts: [], install: { found: false, reason: 'Install the Antigravity CLI (agy) and sign in once' } }
+              : { accepts: ['openai', 'api-key'] },
+        ),
+      );
+      expect(answered.harnesses).toEqual([
+        {
+          key: 'claude-code',
+          label: 'Claude Code',
+          accepts: ['anthropic', 'api-key'],
+          install: { found: true, version: '2.1.0' },
+        },
+        {
+          key: 'antigravity',
+          label: 'Antigravity',
+          accepts: [],
+          install: { found: false, reason: 'Install the Antigravity CLI (agy) and sign in once' },
+        },
+        { key: 'codex', label: 'Codex', accepts: ['openai', 'api-key'] },
+      ]);
+    });
+
+    test('a reading that is still pending (a discover() that never answers) does not delay the answer', async () => {
+      const pending = new Promise<never>(() => {});
+      let asked = 0;
+      const { view: answered, ms } = await view(
+        ferretsWith(() => {
+          asked += 1;
+          void pending;
+          return { accepts: [] };
+        }),
+      );
+      expect(asked).toBe(3);
+      expect(answered.harnesses?.every(harness => harness.install === undefined)).toBe(true);
+      expect(ms).toBeLessThan(500);
+    });
+
+    test('a daemon whose Ferrets has no install facts answers the list exactly as before', async () => {
+      const { view: answered } = await view({
+        harnesses: () => ['codex'],
+        harnessFacts: () => ({ displayName: 'Codex' }),
+      });
+      expect(answered.harnesses).toEqual([{ key: 'codex', label: 'Codex' }]);
+    });
+  });
+
   test('reset answers 204 with no body', async () => {
     const host = await boot();
     const response = await host.request('POST', '/v1/onboarding/reset');
