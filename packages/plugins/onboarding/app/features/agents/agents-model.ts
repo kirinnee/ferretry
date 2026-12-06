@@ -280,11 +280,11 @@ export function installTargets(
   pick: Pick,
   installed: readonly Harness[],
   hosts: Readonly<Record<string, HostTool>>,
-): readonly { readonly harness: Harness; readonly command: string }[] {
+): readonly { readonly harness: Harness; readonly command: string; readonly pinned: boolean }[] {
   return listedHarnesses(installed).flatMap(harness => {
     if (!pick.ticked.includes(harness.key) || harness.install?.found !== false) return [];
     const plan = rowFacts(harness, hosts[harness.key], false).plan;
-    return plan === undefined ? [] : [{ harness, command: plan.command }];
+    return plan === undefined ? [] : [{ harness, command: plan.command, pinned: plan.pinned }];
   });
 }
 

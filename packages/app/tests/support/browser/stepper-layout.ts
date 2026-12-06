@@ -91,11 +91,6 @@ export async function underFooter(tab: Page, footer: string): Promise<string[]> 
       if (el.closest('[data-living-background], .fy-lb, [aria-hidden="true"], [hidden], svg') !== null) continue;
       const style = getComputedStyle(el);
       if (style.visibility === 'hidden' || style.display === 'none' || style.position === 'fixed') continue;
-      // An overlay (a toast) is fixed on its wrapper, and its words and button are not: they float above the footer by design. (A fixed ancestor of the footer itself is the app's frame, not an overlay.)
-      let overlay = false;
-      for (let up = el.parentElement; up !== null && up !== document.body; up = up.parentElement)
-        if (!up.contains(bar) && getComputedStyle(up).position === 'fixed') overlay = true;
-      if (overlay) continue;
       // The body of a closed <details> draws nothing (only its summary does), whatever its box says.
       const folded = el.closest('details');
       if (folded !== null && !folded.open && el.closest('summary') === null) continue;

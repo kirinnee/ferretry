@@ -423,6 +423,14 @@
   color: var(--fg);
   box-shadow: 0 10px 28px -12px color-mix(in srgb, var(--fg) 45%, transparent);
 }
+/* On a phone the bottom edge is where Next and the bottom bar are pinned, so the toast takes the top edge instead: just under the
+   phone title bar (one 44px row + its 1px border, the shell's) and under the notch where there is one. */
+@media (max-width: 639.98px) {
+  .fy-pair-toast {
+    inset-block-start: calc(max(0px, env(safe-area-inset-top)) + 52px);
+    inset-block-end: auto;
+  }
+}
 .fy-pair-toast svg {
   flex: none;
   color: var(--ok);

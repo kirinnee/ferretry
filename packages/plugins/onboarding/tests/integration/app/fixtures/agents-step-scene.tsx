@@ -35,7 +35,7 @@ const facts = params.get('facts') ?? 'mixed';
 
 const found = (version: string) => ({ found: true as const, version });
 const missing = (reason: string) => ({ found: false as const, reason });
-const ANTIGRAVITY = 'Needs a Google sign-in · install it yourself: antigravity.google/download';
+const ANTIGRAVITY = 'Install it yourself: antigravity.google/download · needs a Google sign-in';
 const HARNESSES =
   facts === 'checking'
     ? [

@@ -45,6 +45,8 @@ type ProviderRead = Read<readonly Provider[]>;
 export interface InstallTarget {
   readonly harness: Harness;
   readonly command: string;
+  /** Ferretry's own pinned download: its plan text describes the download and is not a command a person can run. */
+  readonly pinned: boolean;
 }
 
 const harnessLabel = (installed: readonly Harness[], key: string): string =>
@@ -281,7 +283,8 @@ export function AgentsPage({
       rechecked.current = true;
       listHarnesses.current().then(
         list => setHarnessRead({ kind: 'ready', value: list }),
-        () => undefined,
+        // A failed re-read changes no fact, but the spent re-read still changes the words: draw once more.
+        () => setHarnessRead(previous => ({ ...previous })),
       );
     }, recheckMs);
     return () => clearTimeout(timer);
@@ -296,7 +299,7 @@ export function AgentsPage({
   const anyInstalled = installed.some(isInstalled);
   const emptyWords = nothingListed
     ? 'No AI tool is installed on this machine, so there is nothing to set up here yet. Choose Later.'
-    : checking
+    : checking && !rechecked.current
       ? 'Still checking what is installed on this computer…'
       : anyInstalled
         ? 'Pick at least one AI tool to set up, or choose Later.'

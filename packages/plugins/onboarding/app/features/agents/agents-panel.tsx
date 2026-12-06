@@ -39,8 +39,11 @@ const installTools =
     );
     const failed = result.outcomes.flatMap(outcome => {
       if (outcome.outcome !== 'failed') return [];
-      const label = targets.find(target => target.harness.key === outcome.harness)?.harness.label ?? outcome.harness;
-      return [`${label} could not be installed: ${outcome.reason} To do it yourself, run: ${outcome.manualCommand}`];
+      const target = targets.find(candidate => candidate.harness.key === outcome.harness);
+      const label = target?.harness.label ?? outcome.harness;
+      // A pinned plan's text describes Ferretry's own download (it names npm and is not runnable): no "run:" clause for it.
+      const byHand = target?.pinned === true ? '' : ` To do it yourself, run: ${outcome.manualCommand}`;
+      return [`${label} could not be installed: ${outcome.reason}${byHand}`];
     });
     // The machine's own scan is read again for the pages that follow (their "is it installed?" must see what was just installed).
     readSetupScanAhead(client);
