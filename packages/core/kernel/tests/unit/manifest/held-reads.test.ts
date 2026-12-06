@@ -269,6 +269,17 @@ describe('heldRead over a device store', () => {
     expect(await heldRead(held, 'GET /v1/x')).toEqual({ body: { v: 1, query: undefined }, unchanged: false });
     expect(await peekHeld(held, 'GET /v1/x')).toBeUndefined();
   });
+
+  it('a store that throws SYNCHRONOUSLY (a closing IndexedDB) costs nothing either', async () => {
+    const boom = (): never => {
+      throw new Error('InvalidStateError: the database connection is closing');
+    };
+    const closing: HeldStore = { get: boom, put: boom, drop: boom, wipe: async () => undefined };
+    const { client } = daemon();
+    const held: HeldReadClient = { ...client, heldStore: closing, keeps: () => true };
+    expect(await heldRead(held, 'GET /v1/x')).toEqual({ body: { v: 1, query: undefined }, unchanged: false });
+    expect(await peekHeld(held, 'GET /v1/x')).toBeUndefined();
+  });
 });
 
 describe('peekHeld', () => {

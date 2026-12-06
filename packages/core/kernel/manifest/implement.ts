@@ -374,6 +374,9 @@ export interface HeldEntry {
  * Where `heldRead` keeps the body each read last answered, by a key it builds from the route, parameters, query and
  * headers. The STORE stamps `savedAt` when it saves (so no reader keeps a clock). A device store outlives the page; a
  * memory one does not. `drop` forgets one read, `wipe` forgets every read (an unpair, a refused session).
+ *
+ * One store instance per daemon: the key carries no daemon id, so a shared store would serve one machine's body to
+ * another.
  */
 export interface HeldStore {
   get(key: string): Promise<HeldEntry | undefined>;
@@ -456,6 +459,8 @@ export interface PluginClient {
    * The device's own store for held reads (outlives the page, is wiped on unpair). `heldRead` writes a route here only
    * when {@link PluginClient.keeps} says the route's manifest entry is `keep: true`; every other read stays in memory.
    * Optional until the app shell fills it in: a client without one holds every read in memory only.
+   * One store instance per daemon: the key carries no daemon id, so a shared store would serve one machine's body to
+   * another.
    */
   readonly heldStore?: HeldStore;
   /** Whether the manifest marks this route `keep: true` (may be written to `heldStore`). Absent = no route is. */

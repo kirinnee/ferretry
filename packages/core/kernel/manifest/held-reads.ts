@@ -87,11 +87,12 @@ const keyOf = (route: string, init: HeldReadInit): string =>
 
 /**
  * A store is a convenience, never a gate: one that cannot be read holds nothing, and one that cannot be written costs
- * only that the next read is whole. The answer the daemon just gave is never lost to it.
+ * only that the next read is whole. It takes the call, not the promise, so a store that throws SYNCHRONOUSLY (an
+ * IndexedDB `transaction()` on a closing database) is caught too. The answer the daemon just gave is never lost to it.
  */
-async function quietly<T>(work: Promise<T>): Promise<T | undefined> {
+async function quietly<T>(work: () => Promise<T>): Promise<T | undefined> {
   try {
-    return await work;
+    return await work();
   } catch {
     return undefined;
   }
@@ -126,7 +127,7 @@ export async function heldRead<Body = unknown>(
   const store = storeFor(client, route);
   const key = keyOf(route, init);
   // Captured BEFORE the request, so a read that evicts it meanwhile cannot leave a `304` with nothing to stand for.
-  const held = await quietly(store.get(key));
+  const held = await quietly(() => store.get(key));
   const answer = await conditional.call(client, route, init.params ?? {}, {
     ...(held === undefined ? {} : { ifNoneMatch: held.etag }),
     ...(init.query === undefined ? {} : { query: init.query }),
@@ -134,10 +135,12 @@ export async function heldRead<Body = unknown>(
   });
   if (answer.status === 304) {
     if (held === undefined) throw new Error('the daemon answered 304 Not Modified to a read that sent no validator');
-    await quietly(store.put(key, { etag: held.etag, body: held.body }));
+    await quietly(() => store.put(key, { etag: held.etag, body: held.body }));
     return { body: held.body as Body, unchanged: true };
   }
-  await quietly(answer.etag === undefined ? store.drop(key) : store.put(key, { etag: answer.etag, body: answer.body }));
+  await quietly(() =>
+    answer.etag === undefined ? store.drop(key) : store.put(key, { etag: answer.etag, body: answer.body }),
+  );
   return { body: answer.body as Body, unchanged: false };
 }
 
@@ -152,6 +155,6 @@ export async function peekHeld<Body = unknown>(
   init: HeldReadInit = {},
 ): Promise<{ readonly body: Body; readonly savedAt: number } | undefined> {
   if (client.conditional === undefined) return undefined;
-  const held = await quietly(storeFor(client, route).get(keyOf(route, init)));
+  const held = await quietly(() => storeFor(client, route).get(keyOf(route, init)));
   return held === undefined ? undefined : { body: held.body as Body, savedAt: held.savedAt };
 }
