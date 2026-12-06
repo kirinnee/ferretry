@@ -25,7 +25,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createAgentsPanel } from '../../../app/features/agents/agents-panel.tsx';
 import { useScan } from '../../../app/features/setup-flow/machine-scan.ts';
 import { createSetupFlow } from '../../../app/features/setup-flow/setup-flow.tsx';
-import { sideOf } from '../../../contract/index.ts';
+import { type HarnessView, sideOf } from '../../../contract/index.ts';
 import { isComplete } from '../../../daemon/lib/steps.ts';
 import { CLIENT_LATER_KEY } from '../../../app/features/setup-flow/client-later.ts';
 import { CLIENT_LEDGER_KEY } from '../../../app/lib/client-ledger.ts';
@@ -325,7 +325,7 @@ interface Machine {
   readonly name: string;
   readonly steps: ReturnType<typeof fakeDaemon>['steps'];
   /** The harnesses the daemon's registry says are installed (`GET /v1/onboarding` `harnesses`). */
-  readonly harnesses?: readonly { readonly key: string; readonly label: string }[];
+  readonly harnesses?: readonly HarnessView[];
 }
 
 function setup(options: {
@@ -344,7 +344,7 @@ function setup(options: {
   readonly holdSteps?: Promise<void>;
   readonly peerWaitMs?: number;
   /** What the machine's scan answers: nothing useful (the default), a refusal, or a Claude Code found here. */
-  readonly scan?: 'fails' | 'finds';
+  readonly scan?: 'fails' | 'finds' | 'plans';
   readonly report?: (message: string) => void;
   /** What `GET /v1/runtimes` answers: the runtimes this machine has (none by default). */
   readonly runtimes?: readonly {
@@ -370,7 +370,29 @@ function setup(options: {
         if (route.startsWith('GET /v1/runtimes/setup/scan')) {
           scans.push({ daemon: machine.id, at: reads.length });
           if (options.scan === 'fails') throw new Error('the scan was refused');
+          if (options.scan === 'plans') {
+            // Claude Code installed here; Codex is not, and Ferretry can install it.
+            const scan = hostScan(true);
+            return {
+              ...scan,
+              tools: [
+                ...scan.tools,
+                {
+                  harness: 'codex',
+                  label: 'Codex',
+                  installed: false,
+                  install: { kind: 'runnable', command: 'install codex' },
+                },
+              ],
+            };
+          }
           return options.scan === 'finds' ? hostScan(true) : {};
+        }
+        if (route === 'POST /v1/runtimes/machine/tools/install') {
+          const harnesses = (request as { body?: { harnesses: string[] } } | undefined)?.body?.harnesses ?? [];
+          return {
+            outcomes: harnesses.map(harness => ({ harness, outcome: 'installed', command: 'install', output: [] })),
+          };
         }
         if (route === 'GET /v1/claude-code/update' || route === 'GET /v1/codex/update') return null;
         if (route === 'GET /v1/logins/presets') return REAL_PROVIDER_PRESET_CATALOG;
@@ -1289,14 +1311,14 @@ describe('Next saves the choice (contract rule 8, r11 O1)', () => {
   });
 });
 
-describe('"Which AI do you want to use?" decides which harness segments the run walks', () => {
+describe('"Which AI tools should your ferrets use?" decides which harness segments the run walks', () => {
   /** The machine's steps; `states` names the ones the machine already recorded an answer for (by `<plugin>.<id>`). */
   const machine = (states: Readonly<Record<string, 'done' | 'found'>> = {}): Machine => ({
     id: A,
     name: 'Studio',
     harnesses: [
-      { key: 'claude-code', label: 'Claude Code' },
-      { key: 'codex', label: 'Codex' },
+      { key: 'claude-code', label: 'Claude Code', install: { found: true, version: '2.1.0' } },
+      { key: 'codex', label: 'Codex', install: { found: false, reason: 'Codex is not on this computer' } },
     ],
     steps: [
       ['onboarding', 'agents', 2],
@@ -1317,7 +1339,7 @@ describe('"Which AI do you want to use?" decides which harness segments the run 
   const told = (run: ReturnType<typeof setup>, plugin: string): string[] =>
     run.answers.filter(answer => answer.plugin === plugin).map(answer => answer.state);
   const box = (name: string): HTMLInputElement | null | undefined =>
-    view?.container.querySelector<HTMLInputElement>(`[data-agent-row="${name}"] > label input`);
+    view?.container.querySelector<HTMLInputElement>(`[data-choice="${name}"] input`);
 
   it('is the first page, Claude only by default: the Codex pages are never drawn and nothing is recorded for the pick', async () => {
     const run = setup({ machines: [machine()] });
@@ -1339,7 +1361,7 @@ describe('"Which AI do you want to use?" decides which harness segments the run 
   });
 
   it('ticking Codex too, from the first page, walks both segments in order; unticking Claude drops its pages', async () => {
-    const run = setup({ machines: [machine()] });
+    const run = setup({ scan: 'plans', machines: [machine()] });
     view = await mount(run.tree);
     await settle();
     await interact(() => box('codex')?.click());
@@ -1368,7 +1390,10 @@ describe('"Which AI do you want to use?" decides which harness segments the run 
 
   it('a run resumed after a Codex-only pick asks the picker again, so the pending Claude pages are not walked', async () => {
     // The machine recorded the picker (and the name) as answered, but the pick itself lived in memory and is gone.
-    const run = setup({ machines: [machine({ 'onboarding.agents': 'done', 'onboarding.name': 'done' })] });
+    const run = setup({
+      scan: 'plans',
+      machines: [machine({ 'onboarding.agents': 'done', 'onboarding.name': 'done' })],
+    });
     view = await mount(run.tree);
     await settle();
     expect(pageKey()).toBe('onboarding.agents');
@@ -1402,7 +1427,7 @@ describe('"Which AI do you want to use?" decides which harness segments the run 
 
   it('changing the pick after pages were answered keeps their state: nothing is told to the machine over them', async () => {
     // Claude was already found before this run; Codex is asked now.
-    const found = setup({ machines: [machine({ 'claude-code.installed': 'found' })] });
+    const found = setup({ scan: 'plans', machines: [machine({ 'claude-code.installed': 'found' })] });
     view = await mount(found.tree);
     await settle();
     await interact(() => box('claude-code')?.click());
@@ -1418,7 +1443,7 @@ describe('"Which AI do you want to use?" decides which harness segments the run 
     await view?.unmount();
 
     // Claude answered DURING this run, then the person goes back and unticks it: the answer stands, nothing more is told.
-    const during = setup({ machines: [machine()] });
+    const during = setup({ scan: 'plans', machines: [machine()] });
     view = await mount(during.tree);
     await settle();
     await next();
@@ -1555,8 +1580,8 @@ describe("a pick leads through each tool's sign-in, import and runtime (O9-6)", 
     id: A,
     name: 'Studio',
     harnesses: [
-      { key: 'claude-code', label: 'Claude Code' },
-      { key: 'codex', label: 'Codex' },
+      { key: 'claude-code', label: 'Claude Code', install: { found: true, version: '2.1.0' } },
+      { key: 'codex', label: 'Codex', install: { found: false, reason: 'Codex is not on this computer' } },
     ],
     steps: [
       ...['agents', 'name'].map((id, index) => ({
@@ -1574,7 +1599,7 @@ describe("a pick leads through each tool's sign-in, import and runtime (O9-6)", 
     ],
   });
   const box = (name: string): HTMLInputElement | null | undefined =>
-    view?.container.querySelector<HTMLInputElement>(`[data-agent-row="${name}"] > label input`);
+    view?.container.querySelector<HTMLInputElement>(`[data-choice="${name}"] input`);
   const headline = (): string | undefined =>
     view?.container.querySelector('[data-ready-headline]')?.textContent ?? undefined;
   /** Next until the flow reaches `key`, collecting every page it passed. */
@@ -1590,6 +1615,7 @@ describe("a pick leads through each tool's sign-in, import and runtime (O9-6)", 
 
   it('Claude + Codex: each tool\'s sign-in, import and Ready page is walked in order, and each ends "is ready" with its runtime', async () => {
     const run = setup({
+      scan: 'plans',
       machines: [machine()],
       runtimes: [
         { id: 'claude-code-default', name: 'Claude (you)', harness: 'claude-code' },
@@ -1630,6 +1656,7 @@ describe("a pick leads through each tool's sign-in, import and runtime (O9-6)", 
 
   it('a tool whose sign-in was left for later ends with "No runtime was made" and how to add one; the other tool is still ready', async () => {
     const run = setup({
+      scan: 'plans',
       machines: [machine()],
       runtimes: [{ id: 'claude-code-default', name: 'Claude (you)', harness: 'claude-code' }],
     });
@@ -1667,7 +1694,7 @@ describe('the AI picker reads only the scan the flow started (O8-15 B2)', () => 
   const pickerThenReader = (): Machine => ({
     id: A,
     name: 'Studio',
-    harnesses: [{ key: 'claude-code', label: 'Claude Code' }],
+    harnesses: [{ key: 'claude-code', label: 'Claude Code', install: { found: true, version: '2.1.0' } }],
     steps: [
       ['onboarding', 'agents', 2],
       ['fake-pack', 'scan-reader', 20],
@@ -1682,10 +1709,11 @@ describe('the AI picker reads only the scan the flow started (O8-15 B2)', () => 
       state: 'pending' as const,
     })),
   });
+  /** The rows that say "signed in": only a scan that answered knows it (the registry's own words say only "Installed"). */
   const chips = (): (string | null | undefined)[] =>
-    [...(view?.container.querySelectorAll('[data-agent-found]') ?? [])].map(chip =>
-      chip.closest('[data-agent-row]')?.getAttribute('data-agent-row'),
-    );
+    [...(view?.container.querySelectorAll('[data-choice]') ?? [])]
+      .filter(row => row.textContent?.includes('signed in'))
+      .map(row => row.getAttribute('data-choice'));
 
   it('a read ahead that FAILED: picker, another scan reader, picker again: the picker asks the machine for nothing', async () => {
     const run = setup({ machines: [pickerThenReader()], scan: 'fails' });

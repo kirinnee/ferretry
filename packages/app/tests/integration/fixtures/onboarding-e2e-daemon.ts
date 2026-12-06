@@ -66,7 +66,7 @@ const stepsOf = (plugin: string, rows: readonly (readonly [string, string, numbe
 
 /** What every machine carries. */
 const COMMON: readonly FakeStep[] = [
-  { plugin: 'onboarding', id: 'agents', title: 'Which AI do you want to use?', order: 2, group: 'This machine' },
+  { plugin: 'onboarding', id: 'agents', title: 'Which AI tools should your ferrets use?', order: 2, group: 'AI tools' },
   { plugin: 'onboarding', id: 'name', title: 'Name this machine', order: 5, group: 'This machine' },
   { plugin: 'onboarding', id: 'permissions', title: 'Permissions', order: 6, group: 'This machine' },
   { plugin: 'onboarding', id: 'appearance', title: 'Appearance', order: 1, side: 'client', group: 'This device' },
@@ -145,8 +145,8 @@ export class FakeDaemon {
       state: this.states.get(`${step.plugin}.${step.id}`) ?? 'pending',
     }));
     const harnesses = [
-      { key: 'claude-code', label: 'Claude Code' },
-      { key: 'codex', label: 'Codex' },
+      { key: 'claude-code', label: 'Claude Code', install: { found: true, version: '2.1.0' } },
+      { key: 'codex', label: 'Codex', install: { found: true, version: '0.71.0' } },
     ];
     // A machine is set up once it has a runtime: a fresh one has none, so a pairing opens its setup flow.
     return {

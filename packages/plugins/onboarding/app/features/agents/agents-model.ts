@@ -1,59 +1,51 @@
 /**
- * "WHICH AI DO YOU WANT TO USE?" AS DATA (pure: no React, no storage, no clock, no network).
+ * "WHICH AI TOOLS SHOULD YOUR FERRETS USE?" AS DATA (pure: no React, no storage, no clock, no network).
  *
- * The first page of setup asks which AI the person wants. The answer decides which harness segments the run walks (the flow marks
- * every page of an unpicked segment not needed, flow-model.ts `applyPicked`); nothing is written by choosing.
+ * The first page of setup asks which AI tools the person wants. The answer decides which harness segments the run walks (the flow
+ * marks every page of an unpicked segment not needed, flow-model.ts `applyPicked`); nothing is written by choosing, and Next
+ * installs the ticked tools Ferretry can install.
  *
- *   - The harnesses listed are the ones INSTALLED on the machine, as the daemon's registry states them (`GET /v1/onboarding`
- *     `harnesses`): nothing here names Claude Code or Codex but the one rule that Claude Code comes first and is ticked. A harness
- *     plugin that appears later is listed with no edit.
- *   - A placeholder row stays for an AI no installed harness covers yet (Google's Antigravity CLI), marked "Coming" and not pickable;
- *     it goes away the moment a harness that covers it is installed.
- *   - "Others" opens the provider list FROM THE CATALOG (`GET /v1/logins/presets`): nothing here names Kimi, GLM or DeepSeek. Each
- *     ticked provider then asks "Which harness runs it?", offering only the installed harnesses that have an offered half for it.
+ *   - Every harness listed is the registry's (`GET /v1/onboarding` `harnesses`, each with the daemon's own `install` fact): nothing
+ *     here names Claude Code, Codex or Antigravity but the one rule that Claude Code is the recommended tool and comes first. A
+ *     harness plugin that appears later is listed with no edit.
+ *   - THE TICK RULE: a tool is ticked iff it is installed (`install.found === true`), until the person chooses. A tool whose
+ *     `install` is still absent is "Checking…" and ticked by nothing; the page asks once more shortly after, so the tick arrives with
+ *     the fact. Signed in or not only changes the row's words.
+ *   - A tool that is not installed is pickable only when Ferretry can install it (the machine scan's plan is runnable);
+ *     otherwise the row says how to get it and is left alone. No package manager is ever named: a plan is "we install it", and
+ *     "(pinned)" when it is Ferretry's own pinned, verified download (the plan's `pinned` fact).
+ *   - "Other models" opens the provider list FROM THE CATALOG (`GET /v1/logins/presets`): nothing here names Kimi, GLM or DeepSeek.
+ *     Each ticked provider then asks "Which harness runs it?", offering only the harnesses that have an offered half for it.
  *   - The answer is memory of this run (two comma lists of plugin ids) and nothing else.
  */
+import type { ToolInstallPlan } from '@ferretry/plugin-runtimes/contract';
+import type { ToolModel } from '@ferretry/plugin-runtimes/import-kit';
 import { z } from 'zod';
 import type { HarnessView } from '../../../contract/index.ts';
 
 /**
- * An installed harness. Its `key` is the ONE name for it: the catalog's preset halves name a harness by its plugin id
- * (`claude-code`, `codex`; logins/contract/wire.ts), and the flow's pages belong to the plugin of that id.
+ * A registry harness with its install fact. Its `key` is the ONE name for it: the catalog's preset halves name a harness by its
+ * plugin id (`claude-code`, `codex`; logins/contract/wire.ts), and the flow's pages belong to the plugin of that id.
  */
 export type Harness = HarnessView;
 
-/** The harness setup leads with and ticks: the one the product is built around. */
+/** The harness setup leads with and recommends: the one the product is built around. */
 const LEADING_HARNESS = 'claude-code';
 
-/** The installed harnesses in the order the page lists them and the run walks them: Claude Code first, the rest as the registry gave them. */
+/** The registry's harnesses in the order the page lists them and the run walks them: Claude Code first, the rest as the registry gave them. */
 export const listedHarnesses = (installed: readonly Harness[]): readonly Harness[] => [
   ...installed.filter(harness => harness.key === LEADING_HARNESS),
   ...installed.filter(harness => harness.key !== LEADING_HARNESS),
 ];
 
-/** An AI no installed harness runs yet: shown, never pickable, and hidden once a harness that covers it is installed. */
-export interface ComingChoice {
-  readonly id: string;
-  readonly title: string;
-  readonly line: string;
-  readonly coming: string;
-  /** The harness keys that would cover it. */
-  readonly coveredBy: readonly string[];
-}
+/** Whether the daemon has answered, and said the tool is on this machine. */
+export const isInstalled = (harness: Harness): boolean => harness.install?.found === true;
 
-const COMING_CHOICES: readonly ComingChoice[] = [
-  {
-    id: 'google',
-    title: 'Google (Antigravity CLI)',
-    line: 'Google’s Gemini models, run by Antigravity’s command-line tool.',
-    coming: 'Coming',
-    coveredBy: ['antigravity', 'gemini'],
-  },
-];
+/** Whether the daemon has not yet said (its own cached check is still running). */
+export const isChecking = (harness: Harness): boolean => harness.install === undefined;
 
-/** The placeholder rows still to show: those no installed harness covers. */
-export const comingFor = (installed: readonly Harness[]): readonly ComingChoice[] =>
-  COMING_CHOICES.filter(choice => !installed.some(harness => choice.coveredBy.includes(harness.key)));
+/** Whether a harness is the recommended one. */
+export const isRecommended = (harness: Harness): boolean => harness.key === LEADING_HARNESS;
 
 /** The preset fields this page reads (the catalog row is wider; a field not named here is not used). */
 const PresetRowSchema = z.object({
@@ -92,21 +84,35 @@ export function providersOf(
   return providers;
 }
 
-/** What the person ticked: the harnesses (by key), and `others` maps a ticked provider to the harness that runs it. */
+/**
+ * What the person ticked: the harnesses (by key), and `others` maps a ticked provider to the harness that runs it. `decided` is set
+ * the first time the person ticks or unticks a tool; until then the ticks FOLLOW the install facts (`resolvedPick`), so the tick a late
+ * fact brings is never frozen out by an earlier, empty memory.
+ */
 export interface Pick {
   readonly ticked: readonly string[];
   readonly others: Readonly<Record<string, string>>;
+  readonly decided?: true;
 }
 
-/** What a first-time run starts with: Claude Code ticked (the first harness when it is not installed). */
+/** What a first-time run starts with: every tool that is installed, ticked. Nothing is ticked while the facts are still being read. */
 export function defaultPick(installed: readonly Harness[]): Pick {
-  const [first] = listedHarnesses(installed);
-  return { ticked: first === undefined ? [] : [first.key], others: {} };
+  return {
+    ticked: listedHarnesses(installed)
+      .filter(isInstalled)
+      .map(harness => harness.key),
+    others: {},
+  };
 }
 
-/** Ticks or unticks an installed harness. */
+/** The pick as the page shows it: the person's own choice when they made one, otherwise the tick rule over the facts known now. */
+export const resolvedPick = (pick: Pick, installed: readonly Harness[]): Pick =>
+  pick.decided === true ? pick : { ...pick, ticked: defaultPick(installed).ticked };
+
+/** Ticks or unticks a harness. */
 export const withTicked = (pick: Pick, key: string, on: boolean): Pick => ({
   ...pick,
+  decided: true,
   ticked: on
     ? pick.ticked.includes(key)
       ? pick.ticked
@@ -137,7 +143,7 @@ export interface Segments {
   readonly off: readonly string[];
 }
 
-/** Flattens a pick into the segments it walks: installed harnesses in listed order, whether picked directly or as the harness of a provider. */
+/** Flattens a pick into the segments it walks: registry harnesses in listed order, whether picked directly or as the harness of a provider. */
 export function segmentsOf(pick: Pick, providers: readonly Provider[], installed: readonly Harness[]): Segments {
   const wanted = new Set<string>(pick.ticked);
   for (const provider of providers) {
@@ -167,11 +173,15 @@ export function memoryOfPick(
   return { agentsOn: segments.on.join(','), agentsOff: segments.off.join(','), agentsPick: JSON.stringify(pick) };
 }
 
-const PickSchema = z.object({ ticked: z.array(z.string()), others: z.record(z.string(), z.string()) });
+const PickSchema = z.object({
+  ticked: z.array(z.string()),
+  others: z.record(z.string(), z.string()),
+  decided: z.literal(true).optional(),
+});
 
 /** The pick this run's memory holds, or the default when it holds none (a first visit, or a reload that dropped the memory). */
 export function pickFromMemory(memory: Readonly<Record<string, unknown>>, installed: readonly Harness[]): Pick {
-  const said = memory['agentsPick'];
+  const said = memory.agentsPick;
   if (typeof said !== 'string') return defaultPick(installed);
   try {
     const parsed = PickSchema.safeParse(JSON.parse(said));
@@ -181,21 +191,120 @@ export function pickFromMemory(memory: Readonly<Record<string, unknown>>, instal
   }
 }
 
-/** A harness found on this computer; `ready` when it holds a setup (settings, logins, skills) that can be brought over. */
-export interface Found {
-  readonly ready: boolean;
-}
+// ── What each row says ────────────────────────────────────────────────────────────────────────────────────────────
 
-/** What this computer holds of a harness, as the scan read it: installed, and whether it has a setup to bring over. */
+/** What the machine scan says about one tool: whether it is signed in, and the plan that would install it. */
 export interface HostTool {
-  readonly installed: boolean;
-  readonly empty: boolean;
+  readonly stage: ToolModel['stage'];
+  readonly install: ToolInstallPlan | null;
 }
 
-/** The "found on this computer" note of each harness that is installed here, from the scan the flow started when it opened. */
-export function foundOn(tools: Readonly<Record<string, HostTool>> | null): Readonly<Record<string, Found>> {
-  if (tools === null) return {};
-  const found: Record<string, Found> = {};
-  for (const [key, tool] of Object.entries(tools)) if (tool.installed) found[key] = { ready: !tool.empty };
-  return found;
+/** The scan's tools, narrowed to what the rows read. Empty while the scan has not answered (or was refused): rows then fall back to the registry's own words. */
+export function hostToolsOf(models: Readonly<Record<string, ToolModel>> | null): Readonly<Record<string, HostTool>> {
+  if (models === null) return {};
+  return Object.fromEntries(
+    Object.entries(models).map(([key, model]) => [key, { stage: model.stage, install: model.install }]),
+  );
+}
+
+/** How a login kind reads in "Needs …" (the kinds are the registry's closed list, not harness names). */
+const KIND_WORDS: Readonly<Record<string, string>> = {
+  anthropic: 'an Anthropic sign-in',
+  openai: 'an OpenAI sign-in',
+  'api-key': 'an API key',
+  proxy: 'a proxy',
+  endpoint: 'an endpoint',
+};
+
+/** "an OpenAI sign-in or an API key", or '' when the tool takes no login through Ferretry (or the registry did not say). */
+const needsWords = (accepts: readonly string[] | undefined): string =>
+  (accepts ?? [])
+    .map(kind => KIND_WORDS[kind])
+    .filter((word): word is string => word !== undefined)
+    .join(' or ');
+
+/** A sentence that names a place on disk (`/home/…`, `~/…`, `C:\…`) is never shown to a person here. */
+const namesAPath = (words: string): boolean => /(^|[\s"'(=])~?\/[\w.-]|\b[A-Za-z]:\\/u.test(words);
+
+type RowStatus = 'ready' | 'needs-sign-in' | 'not-installed';
+
+/** One row of the page: the words, the pill, and whether it can be ticked at all. */
+export interface RowFacts {
+  readonly status?: RowStatus;
+  readonly statusLabel?: string;
+  /** The ONE value line. */
+  readonly value: string;
+  /** Not installed and Ferretry has no plan to install it: shown with how to get it, and not pickable. */
+  readonly disabled: boolean;
+  /** The command Next would run to install it (the scan's runnable plan), when ticking it means "install it". */
+  readonly plan?: { readonly command: string; readonly pinned: boolean };
+}
+
+/** What one registry harness says, from the daemon's own install fact and the scan's plan. */
+export function rowFacts(harness: Harness, host: HostTool | undefined, installing: boolean): RowFacts {
+  const fact = harness.install;
+  if (fact === undefined) return { value: 'Checking…', disabled: false };
+  if (fact.found) {
+    const needs = needsWords(harness.accepts);
+    if (host === undefined)
+      return { status: 'ready', statusLabel: 'Installed', value: `Installed ${fact.version}`, disabled: false };
+    return host.stage === 'needs-sign-in'
+      ? {
+          status: 'needs-sign-in',
+          value: `Installed ${fact.version}${needs === '' ? '' : ` · needs ${needs}`}`,
+          disabled: false,
+        }
+      : { status: 'ready', value: `Installed ${fact.version} · signed in`, disabled: false };
+  }
+  const plan = host?.install;
+  if (plan?.kind === 'runnable') {
+    const needs = needsWords(harness.accepts);
+    return {
+      status: 'not-installed',
+      value: installing
+        ? 'Installing…'
+        : `We install it${plan.pinned === true ? ' (pinned)' : ''}${needs === '' ? '' : ` · needs ${needs}`}`,
+      disabled: false,
+      plan: { command: plan.command, pinned: plan.pinned === true },
+    };
+  }
+  return {
+    status: 'not-installed',
+    value: namesAPath(fact.reason) ? 'Not installed' : fact.reason,
+    disabled: true,
+  };
+}
+
+/** The tools Next installs: ticked, not installed, and with a runnable plan. Nothing else is ever installed. */
+export function installTargets(
+  pick: Pick,
+  installed: readonly Harness[],
+  hosts: Readonly<Record<string, HostTool>>,
+): readonly { readonly harness: Harness; readonly command: string }[] {
+  return listedHarnesses(installed).flatMap(harness => {
+    if (!pick.ticked.includes(harness.key) || harness.install?.found !== false) return [];
+    const plan = rowFacts(harness, hosts[harness.key], false).plan;
+    return plan === undefined ? [] : [{ harness, command: plan.command }];
+  });
+}
+
+/** "2 selected · Codex signs in next": the page's own summary, said once. */
+export function statusLine(
+  pick: Pick,
+  providers: readonly Provider[],
+  installed: readonly Harness[],
+  hosts: Readonly<Record<string, HostTool>>,
+): string {
+  const { on } = segmentsOf(pick, providers, installed);
+  if (on.length === 0) return 'Nothing selected';
+  const signIn = listedHarnesses(installed)
+    .filter(
+      harness => on.includes(harness.key) && hosts[harness.key] !== undefined && hosts[harness.key]?.stage !== 'ready',
+    )
+    .map(harness => harness.label);
+  const head = `${on.length} selected`;
+  if (signIn.length === 0) return head;
+  const names =
+    signIn.length === 1 ? (signIn[0] ?? '') : `${signIn.slice(0, -1).join(', ')} and ${signIn.at(-1) ?? ''}`;
+  return `${head} · ${names} ${signIn.length === 1 ? 'signs' : 'sign'} in next`;
 }
