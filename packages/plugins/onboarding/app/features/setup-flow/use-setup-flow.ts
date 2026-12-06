@@ -72,6 +72,8 @@ import {
   withUnfinished,
   retreat,
   startRun,
+  byAuthority,
+  summaryOf,
 } from './flow-model.ts';
 import { defaultPick, segmentsOf } from '../agents/agents-model.ts';
 import { foreseenPassedOver, undecidedPages } from './foresight.ts';
@@ -578,53 +580,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     retry: () => setAttempt(count => count + 1),
     summary: withRuntimesRead(
       withUnfinished(
-        ready === undefined
-          ? []
-          : [
-              ...ready.flow.daemon.flatMap(segment =>
-                segment.steps
-                  .filter(step => !hidden.has(step.key))
-                  .map(step => ({
-                    plugin: step.plugin,
-                    id: step.id,
-                    title: step.title,
-                    group: segment.group,
-                    phase: 'daemon' as const,
-                    ...(step.asked === false ? { asked: false as const } : {}),
-                    state: outcomes[step.key] ?? step.state ?? 'pending',
-                  })),
-              ),
-              // This device's own pages: set during this run, found on the device ledger, or left for later.
-              ...ready.flow.client.flatMap(segment =>
-                segment.steps
-                  // An offer this run never reached is not part of what was set up (nor of what was left).
-                  .filter(
-                    step =>
-                      !hidden.has(step.key) &&
-                      !(
-                        isOffer(step.key) &&
-                        !(step.key in outcomes) &&
-                        !answered.has(step.key) &&
-                        !unaskedAnswered.has(step.key)
-                      ),
-                  )
-                  .map(step => ({
-                    plugin: step.plugin,
-                    id: step.id,
-                    title: step.title,
-                    group: segment.group,
-                    phase: 'client' as const,
-                    ...(step.asked === false ? { asked: false as const } : {}),
-                    state:
-                      outcomes[step.key] ??
-                      (step.skip === 'already-set'
-                        ? 'found'
-                        : answered.has(step.key) || unaskedAnswered.has(step.key)
-                          ? 'later'
-                          : 'pending'),
-                  })),
-              ),
-            ],
+        ready === undefined ? [] : summaryOf(ready.flow, { hidden, outcomes, answered, unaskedAnswered }),
         memoryOf,
       ),
       runtimesRead,
@@ -637,8 +593,3 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     retryStep,
   };
 }
-
-/** The default with real authority (autonomous permissions) settles first, and is the closing summary's first row. */
-const AUTHORITY_FIRST = 'onboarding.permissions';
-const byAuthority = (a: FlowStep, b: FlowStep): number =>
-  Number(b.key === AUTHORITY_FIRST) - Number(a.key === AUTHORITY_FIRST);

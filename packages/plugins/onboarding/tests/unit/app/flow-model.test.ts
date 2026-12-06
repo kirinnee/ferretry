@@ -11,6 +11,7 @@ import {
   progressOf,
   retreat,
   startRun,
+  summaryOf,
   UNFINISHED_KEY,
   withUnfinished,
 } from '../../../app/features/setup-flow/flow-model.ts';
@@ -415,5 +416,47 @@ describe('the step bar words: what comes next (onboarding O3)', () => {
     const read = progressOf(flow, pages, none, passes, 'fake-pack.welcome');
     const finish = pages.find(page => page.key === 'fake-pack.finish');
     expect(read?.nextLabel).toBe(finish?.title);
+  });
+});
+
+describe('the closing summary of steps the setup never asks (asked: false)', () => {
+  const view = (plugin: string, id: string, side: 'daemon' | 'client', extra: Record<string, unknown> = {}) =>
+    ({ plugin, id, title: id, order: 1, side, state: 'pending', ...extra }) as never;
+  const flow = flowOf([
+    {
+      id: A,
+      name: 'Studio',
+      steps: [
+        view('onboarding', 'agents', 'daemon'),
+        view('onboarding', 'permissions', 'daemon', { asked: false }),
+        view('layouts', 'layout', 'client', { asked: false }),
+        view('voice', 'voice', 'client', { asked: false }),
+      ],
+    },
+  ]);
+  const none: ReadonlySet<string> = new Set();
+
+  test('an asked:false step is in the summary with its flag, and never in the pages the run walks', () => {
+    expect(keys(pagesOf(flow))).toEqual(['onboarding.agents']);
+    const summary = summaryOf(flow, { hidden: none, outcomes: {}, answered: none, unaskedAnswered: none });
+    expect(summary.filter(step => step.asked === false).map(step => `${step.plugin}.${step.id}`)).toEqual([
+      'onboarding.permissions',
+      'layouts.layout',
+      'voice.voice',
+    ]);
+    expect(summary.find(step => step.id === 'agents')?.asked).toBeUndefined();
+  });
+
+  test('a default that ended during the run says how; one answered before the run and left for later says later; the rest are pending', () => {
+    const summary = summaryOf(flow, {
+      hidden: none,
+      outcomes: { 'onboarding.permissions': 'done' },
+      answered: none,
+      unaskedAnswered: new Set(['layouts.layout']),
+    });
+    const state = (id: string) => summary.find(step => step.id === id)?.state;
+    expect(state('permissions')).toBe('done');
+    expect(state('layout')).toBe('later');
+    expect(state('voice')).toBe('pending');
   });
 });
