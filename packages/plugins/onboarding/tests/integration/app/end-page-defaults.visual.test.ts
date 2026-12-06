@@ -116,6 +116,7 @@ const measureLook = async (
   palette: string,
   mode: 'light' | 'dark',
   loud: boolean,
+  shot?: string,
 ): Promise<Row> => {
   await tab.goto(
     `${server?.url.origin ?? ''}/?case=defaults&style=${style}&palette=${palette}&mode=${mode}&motion=reduced`,
@@ -123,8 +124,31 @@ const measureLook = async (
   await tab.waitForSelector('[data-defaults-row]');
   // The shell paints the default look first and the picked one a moment later; fonts settle before anything is measured.
   await tab.waitForTimeout(300);
+  // The top of the page is reachable: scrolled to the start, the heading is on screen (a long list never hangs above the top edge).
+  await tab.evaluate(() => {
+    for (const node of document.querySelectorAll<HTMLElement>('*')) if (node.scrollTop > 0) node.scrollTop = 0;
+    window.scrollTo(0, 0);
+  });
+  await tab.waitForTimeout(100);
   const fails: string[] = [];
   const warns: string[] = [];
+  const titleTop = await tab.evaluate(
+    () => document.querySelector('.fy-spf__title')?.getBoundingClientRect().top ?? -1,
+  );
+  if (titleTop < 0) fails.push(`the heading starts ${Math.round(-titleTop)}px above the top of the screen`);
+  if (shot !== undefined) {
+    // The picture is of the WHOLE page: the window is made as tall as the page for one shot (the page scrolls inside the frame, so a
+    // full-page capture cannot see past the first screen), then put back.
+    const page = await tab.evaluate(() =>
+      Math.max(...[...document.querySelectorAll<HTMLElement>('*')].map(node => node.scrollHeight)),
+    );
+    const before = tab.viewportSize();
+    await tab.setViewportSize({ width, height: Math.min(Math.max(page, 800), 3_000) });
+    await tab.waitForTimeout(300);
+    await tab.screenshot({ path: shot });
+    if (before !== null) await tab.setViewportSize(before);
+    await tab.waitForTimeout(200);
+  }
   const overflow = await tab.evaluate(() =>
     Math.max(
       document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -182,17 +206,20 @@ describe('O6a: the closing page lists the defaults, in every style, light and da
         const failed: string[] = [];
         try {
           for (const entry of STYLES) {
-            const row = await measureLook(tab, width, entry.id, entry.defaultPalette, mode, entry.loud === true);
+            const keep =
+              shotsDir !== '' &&
+              ((width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light') || entry.id === 'studio');
+            const row = await measureLook(
+              tab,
+              width,
+              entry.id,
+              entry.defaultPalette,
+              mode,
+              entry.loud === true,
+              keep ? join(shotsDir, `defaults-${entry.id}-${width}-${mode}.png`) : undefined,
+            );
             rows.push(row);
             if (row.fails.length > 0) failed.push(`${entry.id}: ${row.fails.join('; ')}`);
-            if (
-              shotsDir !== '' &&
-              ((width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light') || entry.id === 'studio')
-            )
-              await tab.screenshot({
-                path: join(shotsDir, `defaults-${entry.id}-${width}-${mode}.png`),
-                fullPage: true,
-              });
           }
         } finally {
           await context.close();
