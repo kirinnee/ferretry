@@ -80,6 +80,15 @@ describe('the install readings', () => {
     expect(JSON.stringify(f.readings.read('claude-code'))).not.toContain('/home/');
   });
 
+  test('a version longer than the app accepts is cut to 64 characters at the daemon', async () => {
+    const f = fixture();
+    f.readings.read('claude-code');
+    await f.flush();
+    await f.settle('claude-code', { found: true, binary: '/x/claude', version: '9.9.9-nightly+'.padEnd(100, 'x') });
+    const reading = f.readings.read('claude-code');
+    expect(reading).toEqual({ found: true, version: '9.9.9-nightly+'.padEnd(64, 'x') });
+  });
+
   test("not installed carries the harness's own reason", async () => {
     const f = fixture();
     f.readings.read('codex');

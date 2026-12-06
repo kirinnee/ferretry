@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { FerretsApi, HarnessInstallFacts } from '@ferretry/core-ferrets/contract';
-import { HarnessViewSchema } from '../../../contract/index.ts';
+import { HarnessViewSchema, OnboardingViewSchema } from '../../../contract/index.ts';
 import { installedHarnesses } from '../../../daemon/lib/harnesses.ts';
 
 /** A registry stand-in: the keys it lists, and the display name each one's facts give (`undefined`: no facts). */
@@ -64,6 +64,20 @@ describe('the harnesses installed on this machine', () => {
       { key: 'codex', label: 'Codex', accepts: ['openai', 'api-key'] },
     ]);
     for (const view of installedHarnesses(ferrets)) expect(HarnessViewSchema.safeParse(view).success).toBe(true);
+  });
+
+  test('the view accepts a version of 64 characters and refuses 65, so the daemon must cut it (install-readings.test.ts)', () => {
+    const view = (version: string) => ({
+      steps: [],
+      harnesses: installedHarnesses({
+        ...registry({ 'claude-code': 'Claude Code' }),
+        harnessInstall: () => ({ accepts: [], install: { found: true, version } }),
+      }),
+      complete: false,
+      setUp: false,
+    });
+    expect(OnboardingViewSchema.safeParse(view('v'.repeat(64))).success).toBe(true);
+    expect(OnboardingViewSchema.safeParse(view('v'.repeat(65))).success).toBe(false);
   });
 
   test('a registry that offers no install facts adds neither field', () => {

@@ -67,7 +67,7 @@ export const HarnessViewSchema = z.strictObject({
   /**
    * Whether the tool is on this machine, from its own cached `discover()` (never taken on this request). ABSENT means "still
    * checking": the first answer after the daemon starts the read, and a later one carries it. `found: true` names the
-   * version; `found: false` carries the harness's own sentence (Antigravity: how to get it). No path is ever included.
+   * version; `found: false` carries the harness's own sentence (Antigravity: how to get it); that sentence may name the binary's path (claude-code and codex do), as the same reason already does on `GET /v1/runtimes` under the same `fleet.use` gate.
    */
   install: z
     .discriminatedUnion('found', [

@@ -11,6 +11,8 @@ export const INSTALL_FOUND_TTL_MS = 60_000;
 export const INSTALL_MISSING_TTL_MS = 10_000;
 /** A reason is a sentence for a person; a harness that sends a page is cut here. */
 const MAX_REASON = 300;
+/** A version is a short token; the app's view schema refuses more than this, so it is cut here, never left to fail a whole screen. */
+const MAX_VERSION = 64;
 
 interface Entry {
   readonly reading: HarnessInstallReading;
@@ -33,7 +35,7 @@ export interface InstallReadingsDeps {
  * the request path), so a read answers from memory at once and, when it has no reading or a stale one, starts ONE
  * background `discover()` for that key. Nothing starts a read but a read: a daemon that nobody asks about its harnesses
  * runs none. A `discover()` that throws or outlives {@link INSTALL_DEADLINE_MS} is read as not installed (a late answer
- * is ignored), and the binary's path never leaves: only found/version/reason do.
+ * is ignored), and only found/version/reason leave. The reason is the harness's own sentence and may itself name the binary's path (claude-code and codex do); the same sentence already reaches a `fleet.use` caller through `GET /v1/runtimes`.
  */
 export class InstallReadings {
   readonly #entries = new Map<string, Entry>();
@@ -75,7 +77,7 @@ export class InstallReadings {
         found =>
           finish(
             found.found
-              ? { found: true, version: found.version }
+              ? { found: true, version: found.version.slice(0, MAX_VERSION) }
               : { found: false, reason: found.reason.slice(0, MAX_REASON) },
           ),
         () => finish({ found: false, reason: 'could not be checked' }),
