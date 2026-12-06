@@ -56,7 +56,26 @@ export type StepView = z.infer<typeof StepViewSchema>;
  * `harnessFacts`). The key is the harness plugin's own id: the "Which AI?" page lists these and the flow passes over the pages
  * of the ones left out.
  */
-export const HarnessViewSchema = z.strictObject({ key: z.string().min(1), label: z.string().min(1) });
+export const HarnessViewSchema = z.strictObject({
+  key: z.string().min(1),
+  label: z.string().min(1),
+  /**
+   * The login kinds the harness can spend (`Harness.accepts`: `anthropic`, `openai`, `api-key`, `proxy`, `endpoint`); empty when it
+   * takes none through Ferretry (Antigravity signs in to Google itself). Absent from a reader's fixture, never from the daemon.
+   */
+  accepts: z.array(z.string().min(1)).optional(),
+  /**
+   * Whether the tool is on this machine, from its own cached `discover()` (never taken on this request). ABSENT means "still
+   * checking": the first answer after the daemon starts the read, and a later one carries it. `found: true` names the
+   * version; `found: false` carries the harness's own sentence (Antigravity: how to get it); that sentence may name the binary's path (claude-code and codex do), as the same reason already does on `GET /v1/runtimes` under the same `fleet.use` gate.
+   */
+  install: z
+    .discriminatedUnion('found', [
+      z.strictObject({ found: z.literal(true), version: z.string().min(1).max(64) }),
+      z.strictObject({ found: z.literal(false), reason: z.string().min(1).max(300) }),
+    ])
+    .optional(),
+});
 export type HarnessView = z.infer<typeof HarnessViewSchema>;
 
 /** `GET /v1/onboarding`. */
