@@ -13,6 +13,8 @@
  *   ?scene=covered a step checked behind its page loader (onboarding's cover): the loader sits in the middle of the area (O8-4c)
  *   ?scene=narrow  a single-question page (the narrow 440px column): one text field, Back and Next, a step bar (onboarding O1)
  *   ?scene=short   a list page (600px) with ONE short card and the step bar: it fits, so it is centred (onboarding O1)
+ *   ?scene=bar-first|bar-middle|bar-last   the O3 step bar on the first (Connect, no Back), a middle (Passkey: the page's act + one quiet
+ *                  action) and the last (Your setup, a list) of a 7-page run: Back and Finish later in the bar, ONE primary in the footer
  *   ?style=<id>&palette=<id>&mode=<light|dark>   the three theme axes instead of ?theme (the style matrix of onboarding O1)
  *   ?scene=pending a FlowPage-shaped page: its slot is `hidden` behind a loading cover until the button is pressed
  */
@@ -120,6 +122,76 @@ const BAR = {
   pages: true,
 } as const;
 
+/** The run the O3 bar scenes walk: seven pages, each named, the way the setup flow reads its own. */
+const RUN = [
+  { id: 'connect', label: 'Connect' },
+  { id: 'tools', label: 'AI tools' },
+  { id: 'signin', label: 'Sign in' },
+  { id: 'passkey', label: 'Passkey' },
+  { id: 'look', label: 'Look' },
+  { id: 'voice', label: 'Voice' },
+  { id: 'setup', label: 'Your setup' },
+] as const;
+
+/** The step bar scenes (onboarding O3): the first page, a middle one and the last, as the flow draws them. */
+const BarScene = ({ at }: { readonly at: 'first' | 'middle' | 'last' }) => {
+  const index = at === 'first' ? 0 : at === 'middle' ? 3 : RUN.length - 1;
+  const here = RUN[index];
+  const next = RUN[index + 1];
+  const progress = {
+    segments: RUN,
+    current: here?.id ?? 'connect',
+    step: index + 1,
+    of: RUN.length,
+    pages: true,
+    ...(next === undefined ? {} : { nextLabel: next.label }),
+  } as const;
+  const noop = (): void => undefined;
+  return (
+    <div style={{ height: '100vh', overflow: 'auto' }} data-scroller="">
+      {at === 'first' ? (
+        <StepPageFrame
+          title="Connect to your machine"
+          line="Paste the link from your computer."
+          narrow
+          progress={progress}
+          later={{ onClick: noop }}
+          next={{ label: 'Continue', disabled: false, onClick: noop }}
+        >
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <span>Link</span>
+            <input className="kt-input" data-field="" placeholder="https://" />
+          </label>
+        </StepPageFrame>
+      ) : at === 'middle' ? (
+        <StepPageFrame
+          title="Add a passkey"
+          line="Confirm changes on this machine with your fingerprint, face or device PIN."
+          narrow
+          progress={progress}
+          back={{ onClick: noop }}
+          later={{ onClick: noop }}
+          quiet={{ label: 'Not now', onClick: noop }}
+          next={{ label: 'Add a passkey', onClick: noop }}
+        >
+          <p style={{ margin: 0 }}>You can add one later in Settings › Security while the window is open.</p>
+        </StepPageFrame>
+      ) : (
+        <StepPageFrame
+          title="Your setup"
+          line="Bring over what you already use."
+          progress={progress}
+          back={{ onClick: noop }}
+          later={{ onClick: noop }}
+          next={{ label: 'Bring it over', onClick: noop }}
+        >
+          <ChoiceCards label="Bring" layout="stack" options={OPTIONS.slice(0, 2)} value="auto" onChange={noop} />
+        </StepPageFrame>
+      )}
+    </div>
+  );
+};
+
 /** A single-question page: the narrow column, one field. */
 const Narrow = () => (
   <div style={{ height: '100vh', overflow: 'auto' }} data-scroller="">
@@ -220,6 +292,12 @@ if (root !== null)
       <Narrow />
     ) : scene === 'short' ? (
       <Short />
+    ) : scene === 'bar-first' ? (
+      <BarScene at="first" />
+    ) : scene === 'bar-middle' ? (
+      <BarScene at="middle" />
+    ) : scene === 'bar-last' ? (
+      <BarScene at="last" />
     ) : (
       <Page />
     ),

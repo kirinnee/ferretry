@@ -7,6 +7,7 @@
  */
 import { daemonOfClient, PanelSlot, useSlotHasPanels } from '@ferretry/app';
 import { SIGNED_LOGIN_KEY } from '@ferretry/plugin-runtimes/import-kit';
+import type { StepAct } from '@ferretry/kernel/contract';
 import { useEffect, useRef } from 'react';
 import { CLAUDE_CODE_SIGN_IN_SLOT } from '../../../contract/index.ts';
 import type { ClaudeCodeClient } from '../../lib/client.ts';
@@ -39,6 +40,8 @@ export function SignInPage({ client, step }: StepPageProps<ClaudeCodeClient>) {
           daemon={daemon}
           slot={CLAUDE_CODE_SIGN_IN_SLOT}
           props={{
+            // The idle "Sign in to Claude" press is the footer's primary, not a second one in the body (O3).
+            onAct: (spec: StepAct | null) => step?.act?.(spec),
             // The panel is up and nobody is signed in: hold Next with a refusing save (the shell records the default on Next, O1 rule 5) until
             // the sign-in has really succeeded. Back and Later stay live.
             onShown: () => {

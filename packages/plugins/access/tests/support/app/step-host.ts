@@ -4,12 +4,13 @@
  * that harness here needs a cross-plugin devDependency, which edits `bun.lock` and `nix/bun-deps.inputs` in every unit
  * that does it and collides across the parallel r10 units. Swap it for the harness when that dependency is shared.
  */
-import type { StepHost, StepSegmentMemory } from '@ferretry/kernel/contract';
+import type { StepAct, StepHost, StepSegmentMemory } from '@ferretry/kernel/contract';
 
 type StepCall =
   | { readonly kind: 'ready' | 'notNeeded' | 'done' | 'next' | 'back' }
   | { readonly kind: 'skip'; readonly why: 'not-needed' | 'already-set' }
   | { readonly kind: 'busy'; readonly label: string | null }
+  | { readonly kind: 'act'; readonly spec: StepAct | null }
   | { readonly kind: 'remember'; readonly patch: StepSegmentMemory };
 
 export interface StepHostRecorder {
@@ -39,6 +40,7 @@ export function stepHostRecorder(phase: 'daemon' | 'client' = 'client'): StepHos
     commit: () => undefined,
     done: () => void calls.push({ kind: 'done' }),
     busy: label => void calls.push({ kind: 'busy', label }),
+    act: spec => void calls.push({ kind: 'act', spec }),
     next: () => void calls.push({ kind: 'next' }),
     back: () => void calls.push({ kind: 'back' }),
   };

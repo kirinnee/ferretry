@@ -66,6 +66,18 @@ export type StepSegmentMemory = Readonly<Record<string, string | number | boolea
  * `PanelProps` (the kernel's) carries it and a contract may import only the kernel's contract leaf; the onboarding
  * contract re-exports it with its own words (`step-host.ts`).
  */
+export interface StepAct {
+  /** The page's own answer, a verb that says the result ("Add a passkey", "Sign in to Codex"). */
+  readonly label: string;
+  readonly onClick: () => void;
+  readonly disabled?: boolean;
+  /** Working: the primary keeps its place and shows the spinner (`busyLabel` while it works). */
+  readonly busy?: boolean;
+  readonly busyLabel?: string;
+  /** The one quiet action beside the primary ("Not now"); never *Finish later*, which lives in the step bar. */
+  readonly quiet?: { readonly label: string; readonly onClick: () => void; readonly disabled?: boolean };
+}
+
 export interface StepHost {
   readonly phase: 'daemon' | 'client';
   /** More than one daemon, or a subset of the paired ones, makes the shell highlight the step. */
@@ -92,6 +104,12 @@ export interface StepHost {
    * answer is in.
    */
   holdNext?(held: boolean): void;
+  /**
+   * "My act IS the answer": the footer's primary becomes this act (and its one quiet action) INSTEAD of Next, so a page never draws
+   * a second primary in its body. `act(null)` gives the footer back to Next. This is `holdNext` made the rule: while an act is set
+   * the footer draws no Next. Optional so a host that has no footer need not implement it.
+   */
+  act?(spec: StepAct | null): void;
   /**
    * Registers what the footer's Next must SAVE before it moves on (null clears it). On Next the shell runs it under
    * busy('Saving…'): resolved → done() is recorded and the flow moves on; rejected with an Error → the page stays, the

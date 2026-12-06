@@ -34,6 +34,7 @@ import { finishSignInLabel, loginName, signedInSentence, signInCoverage } from '
 import { Button, ChangeApplyPanel, useChangeAuthority } from '../ui.ts';
 import { ClaudeLoginPanel } from './claude-login-panel.tsx';
 import { CodexLoginPanel } from './codex-login-panel.tsx';
+import { type ActSink, useStepAct } from './step-act.ts';
 
 /** How often a waiting sign-in is re-read. */
 const SIGN_IN_POLL_MS = 2_000;
@@ -48,6 +49,8 @@ export interface LoginSignInProps {
   readonly pollMs?: number;
   /** Start the sign-in on mount: the login was made a moment ago by the person's own press, so a second press would add nothing. */
   readonly autoStart?: boolean;
+  /** A first-run page's footer takes the idle "Sign in to <tool>" press as its primary (`StepHost.act`); absent, the card draws the button. */
+  readonly onAct?: ActSink;
 }
 
 const WAITING: ReadonlySet<HarnessLoginFlow['state']> = new Set([
@@ -71,6 +74,7 @@ export function LoginSignIn({
   onSignedIn,
   pollMs = SIGN_IN_POLL_MS,
   autoStart = false,
+  onAct,
 }: LoginSignInProps) {
   const [flow, setFlow] = useState<LoginSignInFlow | null>(null);
   const [busy, setBusy] = useState(false);
@@ -199,6 +203,20 @@ export function LoginSignIn({
     }
   };
 
+  const name = harnessName(login.harness);
+  const linkStart = isHarnessKey(login, 'codex') && method === 'link';
+  useStepAct(
+    onAct,
+    login.signIn.available && flow === null
+      ? {
+          label: linkStart ? `Sign in to ${name} with a link` : `Sign in to ${name}`,
+          busy,
+          busyLabel: 'Starting sign-in…',
+          disabled: authority === null || authority.kind === 'refused',
+          onClick: () => void start(false),
+        }
+      : null,
+  );
   if (!login.signIn.available)
     return (
       <p className="m-0 text-cell leading-base text-muted" data-login-sign-in="unavailable">
@@ -206,8 +224,6 @@ export function LoginSignIn({
       </p>
     );
 
-  const name = harnessName(login.harness);
-  const linkStart = isHarnessKey(login, 'codex') && method === 'link';
   if (flow === null)
     return (
       <section className="fy-lg-group" data-login-sign-in="start">
@@ -223,6 +239,7 @@ export function LoginSignIn({
           refusal={refusal}
           submitLabel={linkStart ? `Sign in to ${name} with a link` : `Sign in to ${name}`}
           onSubmit={() => void start(false)}
+          hideSubmit={onAct !== undefined}
         />
         {isHarnessKey(login, 'codex') ? (
           <div data-login-sign-in-method={method}>

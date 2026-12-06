@@ -265,8 +265,13 @@ export interface ProgressRead {
   readonly step: number;
   /** The pages counted: every page the answers so far imply (see `progressOf`). */
   readonly of: number;
-  /** Every segment is one page, so the words say "page n of m" (see `StepProgress`). */
+  /** Every segment is one page, so the words say "Step n of m" (see `StepProgress`). */
   readonly pages: true;
+  /**
+   * What comes after this page, said as "— next: <label>": the next counted page's segment label, or its own title when it
+   * is in the same segment as this one (two pages named "Claude Code" are no direction). Absent on the last page.
+   */
+  readonly nextLabel?: string;
 }
 
 /**
@@ -312,11 +317,15 @@ export function progressOf(
         page.key === here.key ||
         pages.slice(0, index).some(earlier => !isOffer(earlier.key) && asked(earlier))),
   );
+  const upcoming = counted[counted.indexOf(here) + 1];
+  const nextLabel =
+    upcoming === undefined ? undefined : labelOf(upcoming) === labelOf(here) ? upcoming.title : labelOf(upcoming);
   return {
     segments: counted.map(page => ({ id: page.key, label: labelOf(page) })),
     current: here.key,
     step: counted.indexOf(here) + 1,
     of: counted.length,
     pages: true,
+    ...(nextLabel === undefined ? {} : { nextLabel }),
   };
 }

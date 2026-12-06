@@ -492,7 +492,7 @@ describe('the setup flow', () => {
     expect(view.container.querySelector('[data-step-back]')).toBeNull();
     await next();
     expect(pageKey()).toBe('fake-pack.welcome');
-    expect(progressText()).toBe('Fake Pack · page 2 of 6');
+    expect(progressText()).toStartWith('Step 2 of 6 · Fake Pack');
     await next();
     expect(pageKey()).toBe('fake-pack.choose');
     await press('[data-step-back]');
@@ -515,7 +515,7 @@ describe('the setup flow', () => {
     await next(); // welcome -> choose, which sees mode "everything" and skips
     await settle();
     expect(pageKey()).toBe('fake-pack.finish');
-    expect(progressText()).toBe('Fake Pack · page 4 of 6');
+    expect(progressText()).toStartWith('Step 4 of 6 · Fake Pack');
     // Back never lands on the skipped page.
     await press('[data-step-back]');
     expect(pageKey()).toBe('fake-pack.welcome');
@@ -543,7 +543,7 @@ describe('the setup flow', () => {
     await next(); // name: Next is "done"
     await settle();
     await next(); // welcome
-    await click('Later'); // choose: later
+    await click('Finish later'); // choose: later
     await settle();
     expect(run.answers).toEqual([
       { daemon: A, plugin: 'onboarding', step: 'name', state: 'done' },
@@ -558,7 +558,7 @@ describe('the setup flow', () => {
     await settle();
     expect(pageKey()).toBe('onboarding.appearance');
     await next();
-    await click('Later');
+    await click('Finish later');
     await settle();
     expect(run.answers).toEqual([]); // client steps are never recorded on the machine
     const ledger = JSON.parse(run.store.get(CLIENT_LEDGER_KEY) ?? '{}') as { steps: Record<string, unknown> };
@@ -575,7 +575,7 @@ describe('the setup flow', () => {
     view = await mount(setup({ search: '?phase=client', storage: store }).tree);
     await settle();
     expect(pageKey()).toBe('fake-pack.look');
-    expect(progressText()).toBe('This device · page 1 of 1');
+    expect(progressText()).toStartWith('Step 1 of 1 · This device');
   });
 
   it('resumes at the first page the machine has no answer for', async () => {
@@ -614,7 +614,7 @@ describe('the setup flow', () => {
     view = await mount(setup({}).tree);
     await settle();
     await next(); // name: done
-    await click('Later'); // welcome: later
+    await click('Finish later'); // welcome: later
     await next(); // choose (skips itself only with mode everything: here it shows) -> done via Next
     await next(); // finish
     await next(); // appearance
@@ -647,7 +647,7 @@ describe('the setup flow', () => {
   it('sends a skipped device page, and the closing Settings link of a device-only run, INSIDE the machine’s Settings', async () => {
     view = await mount(setup({ search: '?phase=client' }).tree);
     await settle();
-    await click('Later'); // appearance: later
+    await click('Finish later'); // appearance: later
     await next(); // look
     await next(); // finish
     await settle();
@@ -708,7 +708,7 @@ describe('Later is not final', () => {
     await settle();
     await next(); // name
     await settle();
-    await click('Later'); // welcome: later
+    await click('Finish later'); // welcome: later
     await settle();
     expect(pageKey()).toBe('fake-pack.choose');
     await press('[data-step-back]');
@@ -728,7 +728,7 @@ describe('Later is not final', () => {
     const run = setup({ search: '?phase=client' });
     view = await mount(run.tree);
     await settle();
-    await click('Later'); // appearance: later
+    await click('Finish later'); // appearance: later
     await settle();
     expect(pageKey()).toBe('fake-pack.look');
     expect(Object.keys((JSON.parse(run.store.get(CLIENT_LATER_KEY) ?? '{}') as { steps: object }).steps)).toEqual([
@@ -933,7 +933,7 @@ describe('answers go out one at a time per step', () => {
     await settle();
     await next(); // name
     await settle();
-    await click('Later'); // welcome: later is held in flight
+    await click('Finish later'); // welcome: later is held in flight
     await settle();
     await press('[data-step-back]');
     await next(); // welcome: done is queued behind it
@@ -956,7 +956,7 @@ describe('answers go out one at a time per step', () => {
     await settle();
     await next(); // name
     await settle();
-    await click('Later'); // welcome: later is refused
+    await click('Finish later'); // welcome: later is refused
     await settle();
     expect(view.container.querySelector('[data-flow-unsaved]')).not.toBeNull();
     failSteps.delete('welcome');
@@ -1025,7 +1025,7 @@ describe('a page that is not needed for this run (contract rule 7)', () => {
     await next();
     await settle();
     expect(pageKey()).toBe('fake-pack.run');
-    expect(progressText()).toBe('Fake Pack · page 4 of 4');
+    expect(progressText()).toStartWith('Step 4 of 4 · Fake Pack');
     // Back goes to the last page actually shown: not alpha or beta, which drew nothing.
     await press('[data-step-back]');
     expect(pageKey()).toBe('fake-pack.pick');
@@ -1101,7 +1101,7 @@ describe('a page that is not needed for this run (contract rule 7)', () => {
     await settle();
     expect(pageKey()).toBe('fake-pack.alpha');
     expect(textOf()).toContain('Alpha checklist');
-    expect(progressText()).toBe('Fake Pack · page 2 of 4');
+    expect(progressText()).toStartWith('Step 2 of 4 · Fake Pack');
     await next();
     expect(pageKey()).toBe('fake-pack.beta');
     await next();
@@ -1639,7 +1639,7 @@ describe("a pick leads through each tool's sign-in, import and runtime (O9-6)", 
     await walkTo('claude-code.ready');
     expect(headline()).toBe('Claude Code is ready');
     await walkTo('codex.sign-in');
-    await click('Later');
+    await click('Finish later');
     await settle();
     await walkTo('codex.ready');
     expect(headline()).toBe('No runtime was made for Codex');
@@ -1751,7 +1751,7 @@ describe('the flow ends in project setup (C59 O8-13)', () => {
     await next();
     await settle();
     expect(pageKey()).toBe('projects.folders');
-    expect(progressText()).toBe('Projects · page 2 of 2');
+    expect(progressText()).toStartWith('Step 2 of 2 · Projects');
     expect(buttonText('Skip for now')).toBeDefined();
     expect(buttonText('Later')).toBeUndefined();
   });
@@ -1982,14 +1982,14 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     await settle();
     expect(pageKey()).toBe('projects.folders');
     // Connect GitHub is counted up front (O12 S3): the total on Projects is already the total on GitHub.
-    expect(progressText()).toBe('Projects · page 2 of 3');
+    expect(progressText()).toStartWith('Step 2 of 3 · Projects');
     await next();
     await settle();
     expect(pageKey()).toBe('projects.github');
-    expect(progressText()).toBe('Projects · page 3 of 3');
+    expect(progressText()).toStartWith('Step 3 of 3 · Projects');
     await press('[data-step-back]');
     await settle();
-    expect(progressText()).toBe('Projects · page 2 of 3');
+    expect(progressText()).toStartWith('Step 2 of 3 · Projects');
   });
 
   it('Skip for now on project setup forgets the folder draft at once, before the next page (E-257 MUST 3)', async () => {

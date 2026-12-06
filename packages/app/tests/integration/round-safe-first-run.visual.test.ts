@@ -152,9 +152,8 @@ for (const look of LOOKS) {
             if (stalled >= 2) break;
             if (here === 'claude-code.sign-in') {
               // The page refuses Next until the person is signed in: sign in with the fake code, as the end-to-end walk does.
-              await tab
-                .locator('[data-harness-sign-in="claude-code"] button', { hasText: 'Sign in to Claude Code' })
-                .click();
+              // The one press is the footer's primary (onboarding O3), not a button in the page.
+              await tab.locator('[data-step-next]', { hasText: 'Sign in to Claude Code' }).click();
               await tab.locator('[data-claude-login-code] input').waitFor({ state: 'visible' });
               await tab.locator('[data-claude-login-code] input').fill('FAKE-CODE-0001');
               await check('claude-code.sign-in-link');

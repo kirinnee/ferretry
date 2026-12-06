@@ -19,6 +19,8 @@
  */
 import { StepPageFrame } from '@ferretry/app';
 import { noteClientDaemon, registeredPanel, WithSlotPanels } from '@ferretry/app/testing/settings-shell';
+import type { StepAct } from '@ferretry/kernel/contract';
+import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ConversationsPage } from '../../../../app/features/onboarding/import/conversations-page.tsx';
 import { ImportChoicePage } from '../../../../app/features/onboarding/import-choice-page.tsx';
@@ -196,7 +198,10 @@ const client = {
 noteClientDaemon(client, 'fy_daemon_fake');
 
 let save: (() => Promise<void>) | null = null;
+/** The page's own act (`StepHost.act`, onboarding O3): the footer draws it as its primary in Next's place, as the shell does. */
+let setAct: (spec: StepAct | null) => void = () => undefined;
 const step: StepHost = {
+  act: spec => setAct(spec),
   phase: 'daemon',
   appliesTo: [],
   segment: {},
@@ -248,31 +253,45 @@ const STEP: Record<string, number> = {
   'sign-in-link': 2,
   conversations: 4,
 };
-createRoot(document.getElementById('root') as HTMLElement).render(
-  <StepPageFrame
-    title={copy?.title ?? 'Codex'}
-    back={{}}
-    later={{}}
-    next={{
-      label: 'Next',
-      onClick: () => {
-        window.__nextError = '';
-        void (save?.() ?? Promise.resolve()).catch((cause: unknown) => {
-          window.__nextError = cause instanceof Error ? cause.message : String(cause);
-        });
-      },
-    }}
-    progress={{
-      segments: [
-        { id: 'machine', label: 'Machine' },
-        { id: 'codex', label: 'Codex' },
-        { id: 'device', label: 'This device' },
-      ],
-      current: 'codex',
-      step: STEP[page] ?? 1,
-      of: 4,
-    }}
-  >
-    {body}
-  </StepPageFrame>,
-);
+const Scene = () => {
+  const [act, setActState] = useState<StepAct | null>(null);
+  setAct = setActState;
+  return (
+    <StepPageFrame
+      title={copy?.title ?? 'Codex'}
+      back={{}}
+      later={{}}
+      next={
+        act === null
+          ? {
+              label: 'Next',
+              onClick: () => {
+                window.__nextError = '';
+                void (save?.() ?? Promise.resolve()).catch((cause: unknown) => {
+                  window.__nextError = cause instanceof Error ? cause.message : String(cause);
+                });
+              },
+            }
+          : {
+              label: act.label,
+              ...(act.disabled === true ? { disabled: true } : {}),
+              ...(act.busy === true ? { busy: true } : {}),
+              onClick: act.onClick,
+            }
+      }
+      progress={{
+        segments: [
+          { id: 'machine', label: 'Machine' },
+          { id: 'codex', label: 'Codex' },
+          { id: 'device', label: 'This device' },
+        ],
+        current: 'codex',
+        step: STEP[page] ?? 1,
+        of: 4,
+      }}
+    >
+      {body}
+    </StepPageFrame>
+  );
+};
+createRoot(document.getElementById('root') as HTMLElement).render(<Scene />);

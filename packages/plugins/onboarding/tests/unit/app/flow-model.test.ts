@@ -389,3 +389,31 @@ describe('a page that is not needed for this run', () => {
     expect(clearNotNeeded({ ...state, at: END }, pages, 'fake-pack').notNeeded).toBe(state.notNeeded);
   });
 });
+
+describe('the step bar words: what comes next (onboarding O3)', () => {
+  const flow = flowOf();
+  const pages = pagesOf(flow);
+  const none = new Set<string>();
+  const next = (at: string) => progressOf(flow, pages, none, none, at)?.nextLabel;
+
+  test('says the next page’s segment, or its own title when it is in the same segment', () => {
+    expect(next('onboarding.name')).toBe('Fake Pack');
+    // welcome -> choose are both "Fake Pack": the title is the direction.
+    const welcome = pages.find(page => page.key === 'fake-pack.welcome');
+    const choose = pages.find(page => page.key === 'fake-pack.choose');
+    expect(next('fake-pack.welcome')).toBe(choose?.title);
+    expect(welcome).toBeDefined();
+  });
+
+  test('says nothing on the last page', () => {
+    const last = pages.at(-1)?.key ?? '';
+    expect(next(last)).toBeUndefined();
+  });
+
+  test('names a page that is counted, never one the answers pass over', () => {
+    const passes = new Set(['fake-pack.choose']);
+    const read = progressOf(flow, pages, none, passes, 'fake-pack.welcome');
+    const finish = pages.find(page => page.key === 'fake-pack.finish');
+    expect(read?.nextLabel).toBe(finish?.title);
+  });
+});

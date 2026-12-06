@@ -258,3 +258,76 @@ describe('the harness sign-in embed', () => {
     ).toBeFunction();
   });
 });
+
+describe('the idle sign-in press is the page footer’s when the page asks (onboarding O3)', () => {
+  it('with onAct: no button in the body, and the footer gets "Sign in to <tool>" which adds the login and starts the sign-in', async () => {
+    const calls: Call[] = [];
+    let added = false;
+    const client = scripted(
+      {
+        [LIST]: () => (added ? loginList(login({ id: 'claude-login', status: NEEDS })) : loginList()),
+        [GRANTS]: OPEN,
+        [STAGE]: (call: Call) => ({
+          id: 'chg1',
+          change: call.body,
+          summary: 'Add',
+          consequences: [],
+          expiresAt: '2026-11-01T10:15:00.000Z',
+          state: 'pending',
+        }),
+        [APPLY]: () => {
+          added = true;
+          return { outcome: 'applied' };
+        },
+        [START]: { ...claudeFlow('awaiting-code'), loginId: 'claude-login' },
+      },
+      calls,
+    );
+    const acts: ({ label: string; onClick: () => void; disabled?: boolean } | null)[] = [];
+    const view = await mount(
+      <HarnessSignInEmbed client={client} harness="claude-code" onAct={spec => acts.push(spec)} />,
+    );
+    await settle();
+    expect(view.container.querySelector('[data-change-submit]')).toBeNull();
+    const act = acts.findLast(spec => spec !== null);
+    expect(act?.label).toBe('Sign in to Claude Code');
+    expect(act?.disabled).toBe(false);
+    await interact(() => act?.onClick());
+    await settle();
+    expect(calls.filter(call => call.route === START)).toHaveLength(1);
+    // The sign-in is under way: the footer is given back.
+    expect(acts.at(-1)).toBeNull();
+    await view.unmount();
+  });
+
+  it('a login that already needs signing in (expired, or imported not signed in): no button in the body, the footer gets the press', async () => {
+    const calls: Call[] = [];
+    const client = scripted(
+      {
+        [LIST]: loginList(login({ id: 'claude-you', status: NEEDS })),
+        [GRANTS]: OPEN,
+        [START]: claudeFlow('awaiting-code'),
+      },
+      calls,
+    );
+    const acts: ({ label: string; onClick: () => void } | null)[] = [];
+    const view = await mount(
+      <HarnessSignInEmbed client={client} harness="claude-code" onAct={spec => acts.push(spec)} />,
+    );
+    await settle();
+    expect(view.container.querySelector('[data-login-sign-in="start"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-change-submit]')).toBeNull();
+    expect(acts.findLast(spec => spec !== null)?.label).toBe('Sign in to Claude Code');
+    expect(calls.some(call => call.route === START)).toBe(false);
+    await view.unmount();
+  });
+
+  it('without onAct the panel keeps drawing its own button', async () => {
+    const view = await mount(
+      <HarnessSignInEmbed client={scripted({ [LIST]: loginList(), [GRANTS]: OPEN })} harness="claude-code" />,
+    );
+    await settle();
+    expect(view.container.querySelector('[data-change-submit]')?.textContent).toBe('Sign in to Claude Code');
+    await view.unmount();
+  });
+});

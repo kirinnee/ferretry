@@ -55,8 +55,13 @@
  *      page with nothing connected) calls `holdNext(true)`; the footer then draws no Next, so Back, Later and the page's own
  *      button are the only exits, and `holdNext(false)` (or leaving the page) brings Next back. It never disables Next: a hidden
  *      Next cannot be pressed past an answer the page did not name.
+ *  10. A PAGE WHOSE ACT IS THE ANSWER REGISTERS IT (onboarding O3): `act({ label, onClick, … })` makes the footer's primary the page's
+ *      own act in place of Next (and holds Next, rule 9); its one optional `quiet` action sits beside it. The body then draws no
+ *      primary of its own. Back and *Finish later* are never the page's: the shell draws them in the step bar. `act(null)` (or
+ *      leaving the page) gives the footer back to Next.
  */
-export type { StepHost, StepSegmentMemory } from '@ferretry/kernel/contract';
+import type { StepAct } from '@ferretry/kernel/contract';
+export type { StepAct, StepHost, StepSegmentMemory } from '@ferretry/kernel/contract';
 
 /** How long a page may stay silent before the loading cover offers to skip it. */
 export const STEP_SILENCE_MS = 10_000;
@@ -73,6 +78,7 @@ export type StepCall =
   | { readonly kind: 'busy'; readonly label: string | null }
   | { readonly kind: 'commit' }
   | { readonly kind: 'holdNext'; readonly held: boolean }
+  | { readonly kind: 'act'; readonly spec: StepAct | null }
   | { readonly kind: 'remember'; readonly patch: Readonly<Record<string, string | number | boolean | undefined>> }
   | { readonly kind: 'next' }
   | { readonly kind: 'back' };

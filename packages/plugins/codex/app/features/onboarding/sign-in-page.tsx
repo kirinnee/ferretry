@@ -5,6 +5,7 @@
  * again when one changes, and ends the moment one is ready. It draws no credential: the logins list has status words only.
  */
 import { Button, PanelSlot, daemonOfClient } from '@ferretry/app';
+import type { StepAct } from '@ferretry/kernel/contract';
 import type { StepHost } from './onboarding-api.ts';
 import { LoginChanged } from '@ferretry/plugin-logins/contract';
 import { SIGNED_LOGIN_KEY, StepActions, StepBody, StepLine } from '@ferretry/plugin-runtimes/import-kit';
@@ -118,6 +119,8 @@ export function SignInPage({ client, step }: { readonly client: OnboardingClient
           slot={SLOT}
           include={ref => ref.plugin === 'logins' && ref.id === panel}
           subject={subject}
+          // The idle "Sign in to Codex" press is the footer's primary, not a second one in the body (O3).
+          props={{ onAct: (spec: StepAct | null) => step.act?.(spec) }}
         />
       )}
     </StepBody>

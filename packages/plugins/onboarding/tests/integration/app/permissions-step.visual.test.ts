@@ -1,7 +1,7 @@
 /**
  * THE ONBOARDING "PERMISSIONS" STEP in a real browser over fake data (`fixtures/permissions-step-scene.tsx`): ONE tick-box, "Use Ferretry's
  * autonomous defaults (recommended)", ticked by default, covering Claude Code and Codex together; the per-harness Auto / Skip choice sits
- * under "Change"; Next is the only thing that writes. The page counter reads "page 3 of 20" with a bar of 20 segments (the total is
+ * under "Change"; Next is the only thing that writes. The page counter reads "Step 3 of 20" with a bar of 20 segments (the total is
  * the same on every page of a run). No sideways scroll, every target at least 44px tall.
  *
  * Set `FY_PERMISSIONS_STEP_SHOTS_DIR` to keep `<viewport>-<scheme>-<case>.png`.
@@ -103,8 +103,8 @@ for (const variant of VARIANTS)
         const box = await tab.locator('[data-permissions-defaults]').boundingBox();
         expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
         expect(await tab.locator('[data-permissions-defaults]').innerText()).toContain('Claude Code and Codex');
-        // The counter: "page 3 of 20", a bar of 20 segments, the third lit.
-        expect(await tab.locator('.fy-sp-progress__text').innerText()).toContain('page 3 of 20');
+        // The counter: "Step 3 of 20", a bar of 20 segments, the third lit.
+        expect(await tab.locator('.fy-sp-progress__text').innerText()).toContain('Step 3 of 20');
         expect(await tab.locator('.fy-sp-progress__segment').count()).toBe(20);
         expect(await tab.locator('[data-permissions-details]').count()).toBe(0);
         expect(

@@ -16,6 +16,7 @@ import { harnessName, harnessWords } from '../../contract/harness-words.ts';
 import { type HarnessKind, suggestLoginId } from '../lib/logins-view.ts';
 import { ActionRow, Button, ChangeApplyPanel } from '../ui.ts';
 import { LoginSignIn } from './login-sign-in.tsx';
+import { type ActSink, actSinkOf, useStepAct } from './step-act.ts';
 import { SignInDemo } from './sign-in-demo.tsx';
 
 export interface HarnessSignInEmbedProps {
@@ -31,6 +32,8 @@ export interface HarnessSignInEmbedProps {
   readonly label?: string;
   /** Drawn above the button that makes the login, only when there is one to make (the add panel's folded name field). */
   readonly beforeMake?: ReactNode;
+  /** A first-run page's footer takes the idle "Sign in to <tool>" press as its primary (`StepHost.act`); absent, the panel draws the button. */
+  readonly onAct?: ActSink;
 }
 
 /** `refresh_due` is still a login that works: the harness refreshes it on its own. */
@@ -74,6 +77,7 @@ export function HarnessSignInEmbed({
   onAlreadySignedIn,
   label,
   beforeMake,
+  onAct,
 }: HarnessSignInEmbedProps) {
   const changes = useLoginChanges(client);
   const [list, setList] = useState<LoginList | null>(null);
@@ -120,8 +124,36 @@ export function HarnessSignInEmbed({
     signedIn(usableLogin(list, harness)?.id);
   }, [list, harness, signedIn]);
 
+  const make = async (): Promise<void> => {
+    if (list === null) return;
+    const id = suggestLoginId(harness, undefined, new Set(list.logins.map(item => item.id)));
+    const result = await changes.apply({ kind: 'login.add', id, harness, ...(label === undefined ? {} : { label }) });
+    if (result.kind !== 'applied') return;
+    setMade(id);
+    await reload();
+  };
+
   const name = harnessName(harness);
   const demo = harnessWords(harness)?.demo;
+  // The idle page (nothing to sign in, nothing working, nothing being checked): its one press is the footer's, when the page asked.
+  const idle =
+    failure === null &&
+    list !== null &&
+    pending(list, harness, made) === undefined &&
+    !usable(list, harness) &&
+    !checking(list, harness);
+  useStepAct(
+    onAct,
+    idle
+      ? {
+          label: `Sign in to ${name}`,
+          busy: changes.busy,
+          busyLabel: 'Starting sign-in…',
+          disabled: changes.authority === null || changes.authority.kind === 'refused',
+          onClick: () => void make(),
+        }
+      : null,
+  );
   if (failure !== null)
     return (
       <p role="alert" className="m-0 text-cell leading-base text-warn">
@@ -138,6 +170,7 @@ export function HarnessSignInEmbed({
         machineName={list.machine}
         client={client}
         autoStart={login.id === made}
+        {...(onAct === undefined ? {} : { onAct })}
         onSignedIn={() => {
           void reload();
           signedIn(login.id);
@@ -184,14 +217,6 @@ export function HarnessSignInEmbed({
         : [],
   );
 
-  const make = async (): Promise<void> => {
-    const id = suggestLoginId(harness, undefined, new Set(list.logins.map(item => item.id)));
-    const result = await changes.apply({ kind: 'login.add', id, harness, ...(label === undefined ? {} : { label }) });
-    if (result.kind !== 'applied') return;
-    setMade(id);
-    await reload();
-  };
-
   // O12 S1: the idle page shows the how-to picture too, in the box the sign-in card gives it (the same layout, the same
   // picture): Claude's and Codex's idle pages are this one piece, and the heading above never moves when the card replaces it.
   return (
@@ -218,6 +243,7 @@ export function HarnessSignInEmbed({
             refusal={changes.refusal}
             submitLabel={`Sign in to ${name}`}
             onSubmit={() => void make()}
+            hideSubmit={onAct !== undefined}
           />
         </div>
         {demo === undefined ? null : <SignInDemo kind={demo} />}
@@ -238,6 +264,7 @@ export function harnessSignIn(
       ? (loginId?: string) => (value as (loginId?: string) => void)(loginId)
       : undefined;
   };
+  const onAct = actSinkOf(props);
   const [onSignedIn, onShown, onAlreadySignedIn] = [
     callback('onSignedIn'),
     callback('onShown'),
@@ -249,5 +276,6 @@ export function harnessSignIn(
     ...(onSignedIn === undefined ? {} : { onSignedIn }),
     ...(onShown === undefined ? {} : { onShown }),
     ...(onAlreadySignedIn === undefined ? {} : { onAlreadySignedIn }),
+    ...(onAct === undefined ? {} : { onAct }),
   });
 }

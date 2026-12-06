@@ -301,9 +301,9 @@ describe('StepProgress', () => {
     expect(mounted.container.querySelector('.fy-sp-progress__text')?.textContent).toBe('Claude Code · 3 of 7');
   });
 
-  it('should say "page n of m" when every segment is a page', async () => {
+  it('should say "Step n of m" when every segment is a page', async () => {
     mounted = await mount(<StepProgress segments={SEGMENTS} current="claude" step={2} of={3} pages />);
-    expect(mounted.container.querySelector('.fy-sp-progress__text')?.textContent).toBe('Claude Code · page 2 of 3');
+    expect(mounted.container.querySelector('.fy-sp-progress__text')?.textContent).toBe('Step 2 of 3 · Claude Code');
   });
 
   it('should read an unknown segment as just the count', () => {
