@@ -406,29 +406,25 @@ export function PairingScreen({
     : scanner.scanning
       ? { label: 'Continue', hidden: true }
       : { label: 'Continue', disabled: !link.filled, onClick: () => submitLink() };
+  // Choosing to paste lets go of whatever else was going on: a running camera, a picture still being read.
+  const pasteInstead = {
+    label: 'Paste a link instead',
+    onClick: () => {
+      scanner.stop();
+      scanner.cancelRead();
+      revealPaste();
+    },
+  };
   const quiet = scanner.scanning
     ? phone
-      ? {
-          label: 'Paste a link instead',
-          onClick: () => {
-            scanner.stop();
-            scanner.cancelRead();
-            revealPaste();
-          },
-        }
+      ? pasteInstead
       : { label: 'Stop scanning', onClick: scanner.stop }
     : phone
       ? pasteShown
         ? scanner.canScan
           ? { label: 'Scan a QR code', onClick: scanner.start }
           : undefined
-        : {
-            label: 'Paste a link instead',
-            onClick: () => {
-              scanner.cancelRead();
-              revealPaste();
-            },
-          }
+        : pasteInstead
       : { label: cameraWay === 'camera' ? 'Scan or upload a QR' : 'Upload a QR image', onClick: startCamera };
   return (
     <PairingMain stage="browse">

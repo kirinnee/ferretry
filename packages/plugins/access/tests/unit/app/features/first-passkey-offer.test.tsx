@@ -126,6 +126,8 @@ describe('the first-passkey offer on the pairing-success screen', () => {
   });
 
   it('A555 r7 should hold its machine while the button shows, so no unasked prompt pops over it, and let go once added', async () => {
+    // Another test file may have left an unlock provider behind: this card is proved with none to wait for.
+    const withdraw = provideInlineUnlock({ needed: async () => false, run: async () => undefined });
     const { client } = machine(OPEN);
     const screen = await pairedScreen(client);
     try {
@@ -141,6 +143,7 @@ describe('the first-passkey offer on the pairing-success screen', () => {
       expect(inlinePasskeyOffered('daemon-a')).toBe(false);
     } finally {
       await screen.unmount();
+      withdraw();
     }
     expect(inlinePasskeyOffered('daemon-a')).toBe(false);
   });
