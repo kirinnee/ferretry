@@ -170,6 +170,7 @@ export function HarnessSignInEmbed({
         machineName={list.machine}
         client={client}
         autoStart={login.id === made}
+        {...(onAct === undefined ? {} : { onAct })}
         onSignedIn={() => {
           void reload();
           signedIn(login.id);

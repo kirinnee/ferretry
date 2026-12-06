@@ -300,6 +300,28 @@ describe('the idle sign-in press is the page footer’s when the page asks (onbo
     await view.unmount();
   });
 
+  it('a login that already needs signing in (expired, or imported not signed in): no button in the body, the footer gets the press', async () => {
+    const calls: Call[] = [];
+    const client = scripted(
+      {
+        [LIST]: loginList(login({ id: 'claude-you', status: NEEDS })),
+        [GRANTS]: OPEN,
+        [START]: claudeFlow('awaiting-code'),
+      },
+      calls,
+    );
+    const acts: ({ label: string; onClick: () => void } | null)[] = [];
+    const view = await mount(
+      <HarnessSignInEmbed client={client} harness="claude-code" onAct={spec => acts.push(spec)} />,
+    );
+    await settle();
+    expect(view.container.querySelector('[data-login-sign-in="start"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-change-submit]')).toBeNull();
+    expect(acts.findLast(spec => spec !== null)?.label).toBe('Sign in to Claude Code');
+    expect(calls.some(call => call.route === START)).toBe(false);
+    await view.unmount();
+  });
+
   it('without onAct the panel keeps drawing its own button', async () => {
     const view = await mount(
       <HarnessSignInEmbed client={scripted({ [LIST]: loginList(), [GRANTS]: OPEN })} harness="claude-code" />,
