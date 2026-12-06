@@ -68,7 +68,8 @@ export function useStepFrameMarks(
       delete room.dataset.pinned;
       room.style.removeProperty('--spf-top');
     };
-    let height = block.offsetHeight;
+    // Read after the first paint (see `start` below): a layout read in the effect body forces layout before the page has drawn.
+    let height = 0;
     let changedAt = performance.now();
     const pin = (): void => {
       if (open || room.dataset.pinned !== undefined || performance.now() - changedAt < SETTLED_MS) return;
@@ -124,9 +125,23 @@ export function useStepFrameMarks(
     root.addEventListener('focusin', schedule);
     root.addEventListener('focusout', schedule);
     const observer = new ResizeObserver(schedule);
-    observer.observe(block);
-    schedule();
+    // The first measurement waits for the page's first paint (a frame, then the task after it), so the marks never sit between a
+    // cover's timers and the page's first draw on a slow device.
+    let started = 0;
+    let startTimer = 0;
+    started = requestAnimationFrame(() => {
+      started = 0;
+      startTimer = window.setTimeout(() => {
+        startTimer = 0;
+        height = block.offsetHeight;
+        changedAt = performance.now();
+        observer.observe(block);
+        schedule();
+      }, 0);
+    });
     return () => {
+      if (started !== 0) cancelAnimationFrame(started);
+      if (startTimer !== 0) window.clearTimeout(startTimer);
       if (frameId !== 0) cancelAnimationFrame(frameId);
       observer.disconnect();
       viewport?.removeEventListener('resize', schedule);

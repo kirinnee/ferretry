@@ -277,9 +277,10 @@
 
 /* THE ACTIONS: the block's last child. 32px under the content (the block's 20px gap + 12px of padding), sticky at the bottom edge so a page
    taller than the screen keeps them on screen; on a page that fits, sticky does nothing. `data-stuck` (a page that overflows) adds the
-   hairline that says more is above. The opaque ground keeps the body from showing through. */
+   hairline that says more is above. Transparent while the page fits (the page's own grid/gradient/pattern shows behind the actions);
+   opaque only once stuck, so the body does not show through the pinned row. */
 .fy-spf__footer {
-  background: var(--bg);
+  background: transparent;
   border-top: 1px solid transparent;
   bottom: 0;
   /* Above any page control that is its own layer (Voice's Install is z-index 2), so a control scrolled under it is never drawn over it. */
@@ -288,6 +289,7 @@
   z-index: 10;
 }
 .fy-spf__footer[data-stuck='true'] {
+  background: var(--bg);
   border-top-color: var(--border);
 }
 /* One note line at the START of the row ("why this is off", a failed save); the caller draws and colours it. */

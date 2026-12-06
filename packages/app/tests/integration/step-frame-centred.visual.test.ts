@@ -126,6 +126,14 @@ const SCENES = [
   { scene: 'narrow', column: 440, label: 'a single-question page' },
 ] as const;
 
+/** The footer's painted ground: transparent while the page fits (the page's own background shows), opaque once it is pinned. */
+async function footerGround(tab: Page): Promise<string> {
+  return tab.evaluate(
+    () => getComputedStyle(document.querySelector('[data-step-footer]') as HTMLElement).backgroundColor,
+  );
+}
+const TRANSPARENT = 'rgba(0, 0, 0, 0)';
+
 describe('O1: the block is centred both ways, the actions are attached, the step bar is over the column', () => {
   for (const width of WIDTHS)
     for (const scheme of ['light', 'dark'] as const)
@@ -142,6 +150,7 @@ describe('O1: the block is centred both ways, the actions are attached, the step
             const attached = await actionsAttached(tab);
             near(attached.gap, 32, 2, 'content to actions');
             expect(attached.stuck, 'nothing is stuck on a page that fits').toBeNull();
+            expect(await footerGround(tab), 'no solid box behind the actions on a page that fits').toBe(TRANSPARENT);
             const bar = await stepBarOverColumn(tab);
             near(bar.bar.left, bar.column.left, 2, 'step bar left edge over the column');
             near(bar.bar.right, bar.column.right, 2, 'step bar right edge over the column');
@@ -174,6 +183,7 @@ describe('O1: a page taller than the screen scrolls from the top with its action
         );
         const stuck = await actionsAttached(tab);
         expect(stuck.inViewport, 'the actions are on screen').toBe(true);
+        expect(await footerGround(tab), 'pinned over more page: an opaque ground').not.toBe(TRANSPARENT);
         // Scrolled to the very end the actions are back in their own slot: not stuck, 32px under the content.
         await tab.evaluate(() => {
           const scroller = document.querySelector('[data-scroller]') as HTMLElement;
@@ -183,6 +193,7 @@ describe('O1: a page taller than the screen scrolls from the top with its action
           () => document.querySelector('[data-step-footer]')?.getAttribute('data-stuck') === null,
         );
         near((await actionsAttached(tab)).gap, 32, 2, 'at the end of the page');
+        expect(await footerGround(tab), 'back in its own slot: transparent again').toBe(TRANSPARENT);
         if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${width}-long.png`) });
       } finally {
         await context.close();
