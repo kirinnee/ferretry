@@ -4,10 +4,12 @@
  * address table, so the "Start with" section is drawn as it is in the shell.
  *
  *   ?theme=<family>-<mode>
- *   ?case=later|clean|device|bare
+ *   ?case=later|clean|device|bare|defaults
  *            later = some of everything set up, one segment set up in part (Claude Code: one page left), three skipped
  *            on the machine and one on this device; clean = all set up, nothing skipped;
  *            device = only this device's own pages; bare = no start button (both screens' plugins paused)
+ *            defaults = the closing page of the fewer-pages setup (O6a): the steps nobody was asked are listed as "Set for
+ *            you" (Permissions first) with a Change link each, one default left for later, and the GitHub offer card
  *   &opens=1   project setup registered a project (C59 O8-13): the way on is "Open Atlas" (a project), not the machine
  *   &picture=none   Access places no panel in `onboarding.end` (it is off): the page has no picture column
  *
@@ -16,6 +18,7 @@
  */
 import { ScreenHrefProvider } from '@ferretry/app';
 import { LivingBackground } from '@ferretry/app/ui';
+import { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../../../../app/features/setup-flow/flow.css';
 import { EndPage } from '../../../../app/features/setup-flow/end-page.tsx';
@@ -23,7 +26,14 @@ import type { RuntimesRead } from '../../../../app/features/setup-flow/runtimes-
 import type { SummaryStep } from '../../../../app/views/steps-screen.tsx';
 
 const params = new URLSearchParams(window.location.search);
-document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
+// `?style=<id>&palette=<id>&mode=<light|dark>` is the three theme axes (the matrix); `?theme=<family>-<mode>` is the short form.
+const html = document.documentElement;
+if (params.has('style')) {
+  html.setAttribute('data-style', params.get('style') ?? 'studio');
+  html.setAttribute('data-palette', params.get('palette') ?? 'studio');
+  html.setAttribute('data-mode', params.get('mode') === 'dark' ? 'dark' : 'light');
+} else html.dataset.theme = params.get('theme') ?? 'studio-light';
+if (params.get('motion') === 'reduced') html.dataset.motion = 'reduced';
 const scene = params.get('case') ?? 'later';
 const readParam = params.get('read') as RuntimesRead | null;
 
@@ -94,6 +104,43 @@ const STEPS: Record<string, readonly SummaryStep[]> = {
   bare: [machine('runtimes', 'Runtimes', 'done'), machine('voice', 'Voice', 'later')],
 };
 
+const asked = (plugin: string, id: string, state: SummaryStep['state'], phase?: 'client'): SummaryStep => ({
+  plugin,
+  id,
+  group: plugin,
+  title: id,
+  state,
+  asked: false,
+  ...(phase === undefined ? {} : { phase }),
+});
+STEPS.defaults = [
+  machine('runtimes', 'Runtimes', 'done'),
+  machine('claude-code', 'Claude Code', 'done'),
+  device('passkey', 'Passkey', 'done'),
+  asked('warden', 'warden', 'done'),
+  asked('onboarding', 'permissions', 'done'),
+  asked('onboarding', 'name', 'done'),
+  asked('lessons', 'lessons', 'later'),
+  asked('onboarding', 'appearance', 'done', 'client'),
+  asked('layouts', 'layout', 'done', 'client'),
+  asked('voice', 'voice', 'done', 'client'),
+  asked('voice', 'speedups', 'done', 'client'),
+];
+
+/** The shell's theme store paints the default look on mount, so the picked style, palette and mode are written over it a moment later. */
+function PaintLook(): null {
+  useEffect(() => {
+    if (!params.has('style')) return;
+    const timer = setTimeout(() => {
+      html.setAttribute('data-style', params.get('style') ?? 'studio');
+      html.setAttribute('data-palette', params.get('palette') ?? 'studio');
+      html.setAttribute('data-mode', params.get('mode') === 'dark' ? 'dark' : 'light');
+    }, 100);
+    return () => clearTimeout(timer);
+  }, []);
+  return null;
+}
+
 const noop = (): void => undefined;
 const StandIn = () => (
   <svg
@@ -121,6 +168,7 @@ const root = document.getElementById('root');
 if (root !== null)
   createRoot(root).render(
     <ScreenHrefProvider href={href}>
+      <PaintLook />
       {/* The real shell draws a chrome-less screen inside a fixed box whose main area scrolls (the sticky footer rests on it). */}
       <div style={{ bottom: 0, display: 'flex', left: 0, position: 'fixed', right: 0, top: 0 }} data-scene-frame="">
         <main
@@ -138,6 +186,7 @@ if (root !== null)
               summary={STEPS[scene] ?? STEPS.later ?? []}
               {...(readParam === null ? {} : { runtimesRead: readParam })}
               picture={PICTURE}
+              {...(scene === 'defaults' ? { offers: ['projects.github'] } : {})}
             />
           </div>
         </main>

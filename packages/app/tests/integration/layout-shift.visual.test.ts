@@ -12,7 +12,7 @@
  *
  * ROUTES (at 390 and 1440): the main routes of the app (ferrets, a ferret's chat, New ferret, agenda, board, projects,
  * insights, settings, this device), the ferret page's side panel opening and closing, and the onboarding pages the owner
- * walked (Which AI, Name, Appearance, Layout, Voice) with a style and a palette picked on Appearance and an engine on Voice.
+ * walked (Which AI, then the closing page where the steps nobody is asked settle themselves).
  *
  *   FY_LAYOUT_SHIFT_LOG=1         print every measured act and its shift
  *   FY_LAYOUT_SHIFT_SHOTS_DIR     keep `<width>-<light|dark>-<page>.png` of each onboarding page and of New ferret loading / resolved (fake data only)
@@ -460,7 +460,7 @@ describe('New ferret draws once, after the runtimes and the projects were read',
       );
 });
 // ─── the onboarding pages ────────────────────────────────────────────────────────────────────────────────────────
-/** Everything but the pages this test walks is switched off, so the first run is agents, name, appearance, layout, voice. */
+/** Everything but the pages this test walks is switched off, so the first run is agents and then the closing page. */
 const ONBOARDING = '/pair?paused=claude-code,codex,warden,lessons,shells';
 
 const arrive = async (tab: Page, key: string): Promise<void> => {
@@ -490,60 +490,30 @@ describe('the onboarding pages animate inside their own boxes', () => {
           await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
           await tab.waitForURL(/\/onboarding\/setup/u);
 
-          const pages = [
-            'onboarding.agents',
-            'onboarding.name',
-            'onboarding.permissions',
-            'onboarding.appearance',
-            'layouts.layout',
-            'voice.voice',
-          ];
+          // Nothing asks Name, Permissions, Appearance, Layout or Voice any more (they are `asked: false`): the pages left are Which AI and
+          // the closing page, where those defaults are settled out of sight and listed as "Set for you".
           await arrive(tab, 'onboarding.agents');
           await tab.waitForTimeout(600);
-          for (const [index, key] of pages.entries()) {
-            if (shotsDir !== '')
-              await tab.screenshot({ path: `${shotsDir}/${viewport.name}-${dark ? 'dark' : 'light'}-${key}.png` });
-            // Each page's own acts first: the choices a person makes here are what plays the page's animation.
-            if (key === 'onboarding.appearance') {
-              const cards = tab.locator('.fy-cc__card, label:has(input[type="radio"])');
-              const count = await cards.count();
-              for (let pick = 0; pick < Math.min(count, 6); pick += 1)
-                // A style IS the app's spacing and type: picking one restyles every card on the page, so the page's own size
-                // changes by design and only the PICTURE's box (checked below) must hold still.
-                await still(
-                  tab,
-                  `appearance pick ${pick} at ${viewport.name}`,
-                  async () => {
-                    await cards.nth(pick).click({ force: true });
-                  },
-                  { shifts: false },
-                );
-            }
-            if (key === 'voice.voice') {
-              const radios = tab.locator('input[type="radio"]');
-              const count = await radios.count();
-              for (let pick = 0; pick < Math.min(count, 4); pick += 1)
-                await still(tab, `voice pick ${pick} at ${viewport.name}`, async () => {
-                  await radios.nth(pick).click({ force: true });
-                });
-            }
-            const to = pages[index + 1];
-            if (to === undefined) break;
-            await still(
-              tab,
-              `${key} -> ${to} at ${viewport.name}`,
-              async () => {
-                await tab.locator('[data-step-next]').click();
-                await arrive(tab, to);
-                // The footer's Later button comes in with the page; the first frames of that are the cover going, not the page moving.
-                await tab.waitForTimeout(300);
-                // The loading cover and the page are two different layouts by design; what is measured is everything that
-                // happens AFTER the page says it is ready (the picture arriving, the pin settling, the slide-in).
-                await clear(tab);
-              },
-              { boxes: false },
-            );
-          }
+          if (shotsDir !== '')
+            await tab.screenshot({
+              path: `${shotsDir}/${viewport.name}-${dark ? 'dark' : 'light'}-onboarding.agents.png`,
+            });
+          await still(
+            tab,
+            `onboarding.agents -> the closing page at ${viewport.name}`,
+            async () => {
+              await tab.locator('[data-step-next]').click();
+              await tab.waitForSelector('[data-flow-end]');
+              await tab.waitForFunction(() => document.querySelector('[data-defaults-pending]') === null);
+              await tab.waitForTimeout(300);
+              await clear(tab);
+            },
+            { boxes: false },
+          );
+          if (shotsDir !== '')
+            await tab.screenshot({
+              path: `${shotsDir}/${viewport.name}-${dark ? 'dark' : 'light'}-end.png`,
+            });
           expect(problems, 'the page threw').toEqual([]);
         } finally {
           await context.close();

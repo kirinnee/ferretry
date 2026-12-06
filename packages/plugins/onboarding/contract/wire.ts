@@ -40,6 +40,8 @@ export const StepViewSchema = z.strictObject({
   group: z.string().min(1).optional(),
   /** The step's page is written against `StepHost`; absent means a legacy page (no loading cover). */
   stepHost: z.literal(true).optional(),
+  /** `false`: the flow never draws a page for this step; its own default answers it at the closing page (`OnboardingDecl.asked`). */
+  asked: z.literal(false).optional(),
   state: StepStateSchema,
   at: InstantSchema.optional(),
   /**
