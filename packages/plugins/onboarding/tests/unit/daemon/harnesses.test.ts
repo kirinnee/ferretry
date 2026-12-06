@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import type { FerretsApi } from '@ferretry/core-ferrets/contract';
+import type { FerretsApi, HarnessInstallFacts } from '@ferretry/core-ferrets/contract';
+import { HarnessViewSchema } from '../../../contract/index.ts';
 import { installedHarnesses } from '../../../daemon/lib/harnesses.ts';
 
 /** A registry stand-in: the keys it lists, and the display name each one's facts give (`undefined`: no facts). */
@@ -10,7 +11,7 @@ const registry = (names: Readonly<Record<string, string | undefined>>, fails = f
       return Object.keys(names);
     },
     harnessFacts: (key: string) => (names[key] === undefined ? undefined : { displayName: names[key] }),
-  }) as unknown as Pick<FerretsApi, 'harnesses' | 'harnessFacts'>;
+  }) as unknown as Pick<FerretsApi, 'harnesses' | 'harnessFacts' | 'harnessInstall'>;
 
 describe('the harnesses installed on this machine', () => {
   test("are the registry's keys, each with the name its own facts give, in registry order", () => {
@@ -27,6 +28,56 @@ describe('the harnesses installed on this machine', () => {
     expect(installedHarnesses(registry({ codex: 'Codex', ghost: undefined }))).toEqual([
       { key: 'codex', label: 'Codex' },
     ]);
+  });
+
+  test('carry what each one accepts and whether it is installed: installed, not installed with its reason, and still checking', () => {
+    const named = { 'claude-code': 'Claude Code', antigravity: 'Antigravity', opencode: 'OpenCode', codex: 'Codex' };
+    const facts: Record<string, HarnessInstallFacts> = {
+      'claude-code': { accepts: ['anthropic', 'api-key'], install: { found: true, version: '2.1.0' } },
+      antigravity: {
+        accepts: [],
+        install: { found: false, reason: 'Install the Antigravity CLI (agy) and sign in to it once on this machine' },
+      },
+      opencode: { accepts: ['api-key', 'proxy', 'endpoint'], install: { found: true, version: '1.4.2' } },
+      codex: { accepts: ['openai', 'api-key'] },
+    };
+    const ferrets = { ...registry(named), harnessInstall: (key: string) => facts[key] };
+    expect(installedHarnesses(ferrets)).toEqual([
+      {
+        key: 'claude-code',
+        label: 'Claude Code',
+        accepts: ['anthropic', 'api-key'],
+        install: { found: true, version: '2.1.0' },
+      },
+      {
+        key: 'antigravity',
+        label: 'Antigravity',
+        accepts: [],
+        install: { found: false, reason: 'Install the Antigravity CLI (agy) and sign in to it once on this machine' },
+      },
+      {
+        key: 'opencode',
+        label: 'OpenCode',
+        accepts: ['api-key', 'proxy', 'endpoint'],
+        install: { found: true, version: '1.4.2' },
+      },
+      { key: 'codex', label: 'Codex', accepts: ['openai', 'api-key'] },
+    ]);
+    for (const view of installedHarnesses(ferrets)) expect(HarnessViewSchema.safeParse(view).success).toBe(true);
+  });
+
+  test('a registry that offers no install facts adds neither field', () => {
+    expect(installedHarnesses(registry({ codex: 'Codex' }))).toEqual([{ key: 'codex', label: 'Codex' }]);
+  });
+
+  test('never reads an install fact in a way that waits: the registry call is synchronous and a throw there leaves the harness list intact', () => {
+    const ferrets = {
+      ...registry({ codex: 'Codex' }),
+      harnessInstall: () => {
+        throw new Error('the cache is gone');
+      },
+    };
+    expect(installedHarnesses(ferrets)).toEqual([]);
   });
 
   test('are none when Ferrets is off or its registry cannot answer', () => {
