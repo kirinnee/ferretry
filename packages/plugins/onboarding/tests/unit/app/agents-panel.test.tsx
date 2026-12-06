@@ -30,7 +30,11 @@ afterEach(() => {
 });
 
 /** A machine whose scan answers `installed` (or is refused: `null`); the flow's read-ahead is started as the flow starts it. */
-const machine = (installed: boolean | null, outcome: 'installed' | 'failed' = 'installed') => {
+const machine = (
+  installed: boolean | null,
+  outcome: 'installed' | 'failed' = 'installed',
+  failing: 'claude-code' | 'opencode' = 'claude-code',
+) => {
   const calls: { route: string; options: unknown }[] = [];
   const client = {
     call: async (route: string, options?: unknown) => {
@@ -70,14 +74,23 @@ const machine = (installed: boolean | null, outcome: 'installed' | 'failed' = 'i
           outcomes: [
             outcome === 'installed'
               ? { harness: 'claude-code', outcome: 'installed', command: 'install claude', output: [] }
-              : {
-                  harness: 'claude-code',
-                  outcome: 'failed',
-                  cause: 'needs-admin',
-                  reason: 'It needs admin rights.',
-                  manualCommand: 'sudo install claude',
-                  output: [],
-                },
+              : failing === 'opencode'
+                ? {
+                    harness: 'opencode',
+                    outcome: 'failed',
+                    cause: 'needs-admin',
+                    reason: 'The download could not be saved.',
+                    manualCommand: 'download OpenCode 2.0.4 (npm and Node never run)',
+                    output: [],
+                  }
+                : {
+                    harness: 'claude-code',
+                    outcome: 'failed',
+                    cause: 'needs-admin',
+                    reason: 'It needs admin rights.',
+                    manualCommand: 'sudo install claude',
+                    output: [],
+                  },
           ],
         };
       if (route === 'GET /v1/claude-code/update') return { installed: { state: 'ok', version: '2.1.0' } };
@@ -159,6 +172,24 @@ describe('the AI tools panel over the shared scan', () => {
     });
     expect(failure).toContain('Claude Code could not be installed: It needs admin rights.');
     expect(failure).toContain('sudo install claude');
+  });
+
+  it('a failed PINNED install says the sentence and offers no "run:" clause (its plan text is a description, not a command)', async () => {
+    const { client } = machine(false, 'failed', 'opencode');
+    const Panel = createAgentsPanel(client);
+    view = await mount(<Panel step={step} />);
+    await settle();
+    await interact(() => box('opencode').click());
+    let failure = '';
+    await interact(async () => {
+      await held.save?.().catch((error: unknown) => {
+        failure = error instanceof Error ? error.message : '';
+      });
+    });
+    expect(failure).toContain('OpenCode could not be installed: The download could not be saved.');
+    expect(failure).not.toContain('run:');
+    expect(failure).not.toMatch(/npm/i);
+    expect(view.container.textContent).not.toMatch(/npm/i);
   });
 
   it('installs nothing for a tool that is already installed here', async () => {

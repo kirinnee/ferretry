@@ -151,6 +151,24 @@ describe('Which AI tools should your ferrets use?', () => {
     expect(rowText('claude-code')).toContain('Checking…');
   });
 
+  it('once the one re-read is spent, a still-absent fact no longer holds Next with "Still checking" words', async () => {
+    let reads = 0;
+    await mountPage({
+      list: async () => {
+        reads += 1;
+        return [{ key: 'claude-code', label: 'Claude Code' }, CODEX_MISSING];
+      },
+      recheckMs: 10,
+    });
+    // Before the re-read: the hold says it is still checking.
+    await expect(held.save?.()).rejects.toThrow(/Still checking/);
+    await settle(80);
+    expect(reads).toBe(2);
+    expect(box('claude-code').checked).toBe(false);
+    await expect(held.save?.()).rejects.toThrow(/^(?!.*Still checking)/);
+    expect(view?.container.querySelector('[data-agent-none]')?.textContent ?? '').not.toContain('Still checking');
+  });
+
   it('reads nothing a second time when every fact was there at once', async () => {
     let reads = 0;
     await mountPage({

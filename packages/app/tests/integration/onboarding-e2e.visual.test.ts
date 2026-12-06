@@ -508,6 +508,13 @@ const inspect = async (
   ).toBe(0);
   expect(await tab.locator('.fy-spf__body [data-flow-later]').count(), `${key}: no Later link inside the page`).toBe(0);
   // Item 5: at the end of the scroll nothing the page draws sits under the sticky footer (every element measured, not one marker).
+  // A computer keeps the "Connected to <machine>" toast at the bottom for its few seconds, over this footer by design (a phone's is at
+  // the top and is NOT sent away: the check holds with it on screen); a person would dismiss it, so the check does too.
+  if (variant.width >= 600)
+    await tab
+      .locator('[data-paired-toast] button[aria-label="Dismiss"]')
+      .click({ timeout: 500 })
+      .catch(() => undefined);
   expect(
     await underFooter(tab, '[data-step-footer]'),
     `${key}: nothing is under the footer at the end of the scroll`,
@@ -1649,6 +1656,38 @@ describe('the first run, end to end', () => {
         expect(await tab.locator('[data-paired-toast]').innerText(), 'the toast names the machine').toContain(
           MACHINE_B.name,
         );
+        // On a phone the toast sits at the TOP, so it never covers the pinned Next or the bottom bar; it clears the top bar's text.
+        const toastBox = await tab.evaluate(chrome => {
+          const rect = (el: Element) => el.getBoundingClientRect();
+          const toast = rect(document.querySelector('[data-paired-toast]') as Element);
+          const over = [...document.querySelectorAll(chrome)]
+            .filter(el => {
+              const box = rect(el);
+              const style = getComputedStyle(el);
+              return (
+                box.width > 0 &&
+                box.height > 0 &&
+                style.visibility !== 'hidden' &&
+                box.left < toast.right &&
+                box.right > toast.left &&
+                box.top < toast.bottom &&
+                box.bottom > toast.top
+              );
+            })
+            .map(
+              el =>
+                `${el.getAttribute('data-slot') ?? el.className} ${Math.round(rect(el).top)}-${Math.round(rect(el).bottom)}`,
+            );
+          return { top: toast.top, bottom: toast.bottom, height: innerHeight, over };
+        }, CHROME);
+        if (variant.width < 600) {
+          expect(toastBox.top, `the toast is at the top of a phone (${JSON.stringify(toastBox)})`).toBeLessThan(
+            toastBox.height / 4,
+          );
+          expect(toastBox.over, 'the toast covers no bar on a phone').toEqual([]);
+        } else {
+          expect(toastBox.bottom, 'the toast stays at the bottom on a computer').toBeGreaterThan(toastBox.height / 2);
+        }
         await tab.getByRole('button', { name: 'Dismiss' }).click();
         await tab.evaluate(path => {
           history.pushState(null, '', path);
