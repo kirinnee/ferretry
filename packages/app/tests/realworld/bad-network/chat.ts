@@ -14,6 +14,7 @@
 import type { BrowserContext, Page } from 'playwright-core';
 import { loadCapMs } from './cap.ts';
 import { goneTime, labelSequence, type SendSamples, watchPage } from './chat-probe.ts';
+import { describeRoutes, routeBytes } from './phases.ts';
 import { prepareKeeper, screenText } from './phone.ts';
 import { emptyCell } from './results.ts';
 import { TALK_FERRET, wordsOf } from './talk.ts';
@@ -585,6 +586,7 @@ const RESUME_KEYS = [
   ['resumeBytes', 'bytes'],
   ['resumeMissed', 'bytes'],
   ['resumeRatio', 'text'],
+  ['resumeRoutes', 'text'],
 ] as const;
 
 /** 7c: a 30 s blackout in the middle of a turn: what is written meanwhile, and what the phone then pays to catch up. */
@@ -640,6 +642,8 @@ export const chatResume = async (chat: Chat, out: Out): Promise<void> => {
         }
       }
       const link = world.counters().daemon;
+      // WHO spent the bytes: every request answered since the signal came back, by route (the chat's own reads, or other surfaces').
+      cell(out, 'resumeRoutes', 'text').values.push(describeRoutes(routeBytes(world.routeEntries()), 8));
       cell(out, 'resumeMissed', 'bytes').values.push(missed);
       if (shown === tokens.length) {
         cell(out, 'resumeShown', 'ms').values.push(lastSeen - restored);

@@ -98,6 +98,23 @@ export const METRICS: readonly (readonly [key: string, label: string])[] = [
   ['boardSessions', '2j … every daemon session that received 50 KB or more, in KB'],
   ['boardReadsLong', '2i′ Daemon sessions of 500 KB or more, counted 60 s after the agenda showed (A, re-run)'],
   ['boardSessionsLong', '2j′ … every daemon session that received 50 KB or more, in KB (A, re-run)'],
+  ['phaseDial', 'N7-a Cold open, navigation → the first socket to the daemon is dialled'],
+  ['phaseSession', 'N7-a … → a socket to the daemon is first heard from (the sealed session answered)'],
+  ['phaseInventory', 'N7-a … → the daemon answered the plugin list (the daemon’s clock; the phone has it later)'],
+  ['phaseFirstRoute', 'N7-a … → the daemon answered its first route that is not the plugin list or health'],
+  ['phasePaint', 'N7-a … → the page’s first paint'],
+  ['phaseReadable', 'N7-a … → the first readable agenda row (the same stretch as 1a)'],
+  ['sessionsAtOpen', 'N7-b Sessions (sockets to the daemon) dialled by the time the agenda is readable'],
+  ['sessionsAfterWatch', 'N7-b … dialled after the post-open watch (every stream is a session of its own)'],
+  [
+    'firstScreenRouteBytes',
+    'N7-c First screen: answer bytes the daemon handed the sessions before the agenda was readable',
+  ],
+  [
+    'routesAtOpen',
+    'N7-c Answer bytes by route when the agenda was readable (biggest first; request routes only, not streams)',
+  ],
+  ['routesAfterWatch', 'N7-c … by route after the post-open watch'],
   ['answerBeforeApplied', '3a Blackout 30 s before the answer lands: times the daemon applied it'],
   ['answerBeforeSettle', '3b … restore → the daemon holds the answer, with nobody touching the phone'],
   ['answerBeforeUI', '3c … what the phone showed about it'],
@@ -160,6 +177,7 @@ export const METRICS: readonly (readonly [key: string, label: string])[] = [
   ['resumeBytes', '7c … bytes daemon → phone from the signal back until all 10 are shown'],
   ['resumeMissed', '7c … bytes of the 10 records written in the blackout'],
   ['resumeRatio', '7c … bytes sent against bytes missed'],
+  ['resumeRoutes', '7c … answer bytes by route from the signal back until all 10 are shown (who spent the bytes)'],
 ];
 
 /** One profile's table: BEFORE, and AFTER when a second results file is given. */

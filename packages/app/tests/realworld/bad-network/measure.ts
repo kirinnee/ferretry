@@ -23,7 +23,18 @@ import {
   waitFor,
   watchBus,
 } from './phone.ts';
+import {
+  describeRoutes,
+  firstScreenBytes,
+  observeSockets,
+  type Phases,
+  phasesOf,
+  readPaint,
+  routeBytes,
+  sessionsAt,
+} from './phases.ts';
 import { chatDarkSends, chatReplies, chatResume, chatSends } from './chat.ts';
+import type { RouteEntry } from './phases.ts';
 import type { World } from './world.ts';
 import { LEAD_FERRET } from './seed.ts';
 
@@ -84,12 +95,29 @@ const coldOpens = async (
       world.resetCounters();
       const startedEpoch = Date.now();
       const page = await freshPage(phone);
-      const bigReads = countBigSessions(page, new URL(world.daemonOrigin).port, BOARD_READ_MIN_BYTES);
+      const daemonPort = new URL(world.daemonOrigin).port;
+      const bigReads = countBigSessions(page, daemonPort, BOARD_READ_MIN_BYTES);
+      const sockets = observeSockets(page, daemonPort);
+      const navigatedAt = Date.now();
       const opened = await openAgenda(world, page, options.loadCapMs);
+      const readableAt = opened.ok ? navigatedAt + opened.ms : undefined;
       const bytes = world.counters();
+      // N-7: the same instant as the byte counters above, so the routes and the link bytes describe the same stretch.
+      const atOpen = world.routeEntries();
+      const sessionsAtOpen = sessionsAt(sockets, Date.now());
+      const paintedAt = await readPaint(page);
       // After the bytes are taken (so no number above moves): keep the page open a while, then count the board reads it made.
       if (mode === 'current' && opened.ok) await sleep(AFTER_OPEN_WATCH_MS);
       if (mode === 'current') {
+        recordOpen(out, {
+          phases: phasesOf({ navigatedAt, paintedAt, readableAt }, sockets, atOpen),
+          reason: opened.ok ? 'not reached' : `not reached (open failed: ${opened.reason})`,
+          sessionsAtOpen,
+          sessionsAfterWatch: sockets.length,
+          routesAtOpen: atOpen,
+          routesAfterWatch: world.routeEntries(),
+          readableAt,
+        });
         cell(out, 'boardReads', 'count').values.push(bigReads.count());
         cell(out, 'boardSessions', 'text').values.push(`${bigReads.sizesKb().join(' + ') || 'none'} KB`);
       }
@@ -120,6 +148,45 @@ const coldOpens = async (
     }
   }
 };
+
+/** The N-7 rows of one cold open (N7-a phases, N7-b sessions, N7-c bytes by route). */
+const PHASE_KEYS: readonly (readonly [keyof Phases, string])[] = [
+  ['dial', 'phaseDial'],
+  ['session', 'phaseSession'],
+  ['inventory', 'phaseInventory'],
+  ['firstRoute', 'phaseFirstRoute'],
+  ['paint', 'phasePaint'],
+  ['readable', 'phaseReadable'],
+];
+
+const recordOpen = (
+  out: Record<string, Mutable>,
+  open: {
+    readonly phases: Phases;
+    readonly reason: string;
+    readonly sessionsAtOpen: number;
+    readonly sessionsAfterWatch: number;
+    readonly routesAtOpen: readonly RouteEntry[];
+    readonly routesAfterWatch: readonly RouteEntry[];
+    readonly readableAt: number | undefined;
+  },
+): void => {
+  for (const [phase, key] of PHASE_KEYS) {
+    const at = open.phases[phase];
+    if (at === undefined) cell(out, key, 'ms').failures.push(open.reason);
+    else cell(out, key, 'ms').values.push(at);
+  }
+  cell(out, 'sessionsAtOpen', 'count').values.push(open.sessionsAtOpen);
+  cell(out, 'sessionsAfterWatch', 'count').values.push(open.sessionsAfterWatch);
+  cell(out, 'routesAtOpen', 'text').values.push(describeRoutes(routeBytes(open.routesAtOpen), ROUTES_SHOWN));
+  cell(out, 'routesAfterWatch', 'text').values.push(describeRoutes(routeBytes(open.routesAfterWatch), ROUTES_SHOWN));
+  if (open.readableAt !== undefined)
+    cell(out, 'firstScreenRouteBytes', 'bytes').values.push(firstScreenBytes(open.routesAtOpen, open.readableAt));
+  else cell(out, 'firstScreenRouteBytes', 'bytes').failures.push(open.reason);
+};
+
+/** How many routes a per-route cell names before it sums the rest. */
+const ROUTES_SHOWN = 6;
 
 /** 1: an open with no signal at all: the worker still answers the page; is there anything to read? */
 const offlineOpens = async (phone: Phone, out: Record<string, Mutable>): Promise<void> => {

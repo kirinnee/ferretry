@@ -1,0 +1,30 @@
+2026-12-06T22:42:32.427Z world up: 10 big board items; results go to /tmp/perf-pr1-rig/open
+2026-12-06T22:42:32.428Z == profile clean: 0 ms RTT, 0 kbps, 0% loss, cold-open cap 30 s (5-min load 8.2)
+2026-12-06T22:42:57.332Z [clean] openCurrent run 1: drop log []
+2026-12-06T22:42:57.337Z [clean] openCurrent run 1: 903 ms
+2026-12-06T22:43:18.445Z [clean] openCurrent run 2: drop log []
+2026-12-06T22:43:18.457Z [clean] openCurrent run 2: 926 ms
+2026-12-06T22:43:39.589Z [clean] openCurrent run 3: drop log []
+2026-12-06T22:43:39.593Z [clean] openCurrent run 3: 921 ms
+2026-12-06T22:43:39.594Z [clean] openCurrent took 63 s
+2026-12-06T22:43:39.681Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 2 TCP sockets owned, 0 with a non-loopback peer
+2026-12-06T22:43:39.685Z == profile A: 800 ms RTT, 256 kbps, 3% loss, cold-open cap 142 s (5-min load 8.3)
+2026-12-06T22:44:49.636Z [A] openCurrent run 1: drop log []
+2026-12-06T22:44:49.642Z [A] openCurrent run 1: 43260 ms
+2026-12-06T22:45:52.962Z [A] openCurrent run 2: drop log []
+2026-12-06T22:45:52.997Z [A] openCurrent run 2: 43084 ms
+2026-12-06T22:46:52.815Z [A] openCurrent run 3: drop log []
+2026-12-06T22:46:52.819Z [A] openCurrent run 3: 39635 ms
+2026-12-06T22:46:52.819Z [A] openCurrent took 187 s
+2026-12-06T22:46:52.905Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 6 TCP sockets owned, 0 with a non-loopback peer
+2026-12-06T22:46:52.907Z == profile B: 2000 ms RTT, 64 kbps, 10% loss, cold-open cap 709 s (5-min load 10.5)
+2026-12-06T22:51:52.792Z [B] openCurrent run 1: drop log []
+2026-12-06T22:51:52.798Z [B] openCurrent run 1: 272918 ms
+2026-12-06T22:55:58.998Z [B] openCurrent run 2: drop log []
+2026-12-06T22:55:59.002Z [B] openCurrent run 2: 226023 ms
+2026-12-06T23:00:28.775Z [B] openCurrent run 3: drop log []
+2026-12-06T23:00:28.780Z [B] openCurrent run 3: 249587 ms
+2026-12-06T23:00:28.780Z [B] openCurrent took 809 s
+2026-12-06T23:00:28.873Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 4 TCP sockets owned, 0 with a non-loopback peer
+2026-12-06T23:00:28.875Z done
+2026-12-06T23:00:28.875Z peak RSS of the rig process (the sandbox daemon is in it): 854 MB
