@@ -3,7 +3,7 @@
  * app's own `StepPageFrame` (the frame the setup flow draws every page in). Nothing reads a network. Every name, path
  * and command below is made up.
  *
- *   ?page=installed|sign-in|sign-in-link|sign-in-checking|import-choice|conversations
+ *   ?page=installed|sign-in|sign-in-link|sign-in-checking
  *         ?theme=<family>-<mode>   &held=1 (a write is held)   &pending=1 (the file read says a held
  *         edit waits until `window.__clearHeld()`)   &other=1 (another signable Codex login appears beside the one the add makes)
  *
@@ -22,8 +22,6 @@ import { noteClientDaemon, registeredPanel, WithSlotPanels } from '@ferretry/app
 import type { StepAct } from '@ferretry/kernel/contract';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ConversationsPage } from '../../../../app/features/onboarding/import/conversations-page.tsx';
-import { ImportChoicePage } from '../../../../app/features/onboarding/import-choice-page.tsx';
 import { InstalledPage } from '../../../../app/features/onboarding/installed-page.tsx';
 import type { StepHost } from '../../../../app/features/onboarding/onboarding-api.ts';
 import { SignInPage } from '../../../../app/features/onboarding/sign-in-page.tsx';
@@ -35,10 +33,8 @@ const page = params.get('page') ?? 'installed';
 const COPY: Record<string, { title: string; line: string }> = {
   installed: { title: 'Install Codex', line: 'Codex runs your agents on this machine.' },
   'sign-in': { title: 'Sign in to Codex', line: 'Ferretry never sees the sign-in: Codex keeps it.' },
-  'import-choice': { title: 'What to bring over', line: 'Copy your setup from the Codex on this computer.' },
   'sign-in-checking': { title: 'Sign in to Codex', line: 'Ferretry never sees the sign-in: Codex keeps it.' },
   'sign-in-link': { title: 'Sign in to Codex', line: 'Ferretry never sees the sign-in: Codex keeps it.' },
-  conversations: { title: 'Conversations', line: 'Your terminal’s Codex history.' },
 };
 
 declare global {
@@ -234,24 +230,18 @@ const loginsPanels = [
 const body =
   page === 'installed' ? (
     <InstalledPage client={client} step={step} />
-  ) : page === 'conversations' ? (
-    <ConversationsPage step={step} />
   ) : page === 'sign-in' || page === 'sign-in-checking' || page === 'sign-in-link' ? (
     <WithSlotPanels slots={{ settings: loginsPanels }}>
       <SignInPage client={client} step={step} />
     </WithSlotPanels>
-  ) : (
-    <ImportChoicePage client={client} step={step} />
-  );
+  ) : null;
 
 const copy = COPY[page] ?? COPY.installed;
 const STEP: Record<string, number> = {
   installed: 1,
   'sign-in': 2,
-  'import-choice': 3,
   'sign-in-checking': 2,
   'sign-in-link': 2,
-  conversations: 4,
 };
 const Scene = () => {
   const [act, setActState] = useState<StepAct | null>(null);

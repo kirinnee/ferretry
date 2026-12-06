@@ -26,23 +26,10 @@ import {
 } from '@ferretry/plugin-runtimes/contract';
 import { HARNESS_DIALOG_RULES_KEY, WardenDialogRulesCodex } from '@ferretry/plugin-warden/contract';
 
-/**
- * The Codex segment of daemon setup (r10 O10): one flat list the shell linearizes. The import steps (43-47, 49) follow the
- * CURRENT answer at `import-choice` and are shown (never skipped, which the shell persists) when it is not "choose what";
- * `conversations` is asked in both modes.
- */
+/** The Codex segment of daemon setup: install and sign-in. What Codex keeps on this computer is brought over on Runtimes' "Bring your setup over?" page. */
 const CODEX_STEPS = [
   { id: 'installed', title: 'Install Codex', order: 40, group: 'Codex', stepHost: true },
   { id: 'sign-in', title: 'Sign in to Codex', order: 41, group: 'Codex', stepHost: true },
-  { id: 'import-choice', title: 'What to bring over', order: 42, group: 'Codex', stepHost: true },
-  { id: 'import-settings', title: 'Settings', order: 43, group: 'Codex', stepHost: true },
-  { id: 'import-model-set', title: 'Models', order: 44, group: 'Codex', stepHost: true },
-  { id: 'import-instructions', title: 'AGENTS.md', order: 45, group: 'Codex', stepHost: true },
-  { id: 'import-skills', title: 'Skills', order: 46, group: 'Codex', stepHost: true },
-  { id: 'import-mcp', title: 'MCP servers', order: 47, group: 'Codex', stepHost: true },
-  { id: 'conversations', title: 'Conversations', order: 48, group: 'Codex', stepHost: true },
-  { id: 'import-run', title: 'Bring it over', order: 49, group: 'Codex', stepHost: true },
-  { id: 'ready', title: 'Your runtime', order: 51, group: 'Codex', stepHost: true, informational: true },
 ] as const;
 
 /** The panel id that draws one step's body. */

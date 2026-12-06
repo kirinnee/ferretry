@@ -28,19 +28,7 @@ describe('the Claude segment of the first run (r10 O7)', () => {
   test('declares its steps in order, with the retired `harness` step gone', async () => {
     const { default: manifest } = await import('../../../manifest.ts');
     const steps = manifest.onboarding ?? [];
-    expect(steps.map(step => step.id)).toEqual([
-      'installed',
-      'sign-in',
-      'import-choice',
-      'import-settings',
-      'import-model-set',
-      'import-instructions',
-      'import-skills',
-      'import-mcp',
-      'conversations',
-      'import-run',
-      'ready',
-    ]);
+    expect(steps.map(step => step.id)).toEqual(['installed', 'sign-in']);
     expect(steps.map(step => step.order)).toEqual([...steps.map(step => step.order)].sort((a, b) => a - b));
   });
 
@@ -48,15 +36,6 @@ describe('the Claude segment of the first run (r10 O7)', () => {
     expect(panelsInSlot('onboarding.step').filter(panel => panel.startsWith('claude-code.'))).toEqual([
       'claude-code.onboarding-installed',
       'claude-code.onboarding-sign-in',
-      'claude-code.onboarding-import-choice',
-      'claude-code.onboarding-import-settings',
-      'claude-code.onboarding-import-model-set',
-      'claude-code.onboarding-import-instructions',
-      'claude-code.onboarding-import-skills',
-      'claude-code.onboarding-import-mcp',
-      'claude-code.onboarding-conversations',
-      'claude-code.onboarding-import-run',
-      'claude-code.onboarding-ready',
     ]);
   });
 
