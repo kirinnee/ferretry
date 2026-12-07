@@ -1,0 +1,142 @@
+/**
+ * WHEN THE DEVICE'S HELD READS ARE WIPED (every trigger, `docs/security.md`): the machine is unpaired, forgotten, removed
+ * or re-paired; it refuses this device (`4403`); the daemon at its address is not the one paired (`4405`); and a plugin's
+ * standing there changes. A standing that did not change wipes nothing.
+ */
+import { describe, expect, test } from 'bun:test';
+import type { TransportRequest } from '../../../src/client/transport.ts';
+import { DaemonList } from '../../../src/daemons/daemon-list.ts';
+import { RelaySessionError } from '../../../src/session/session-client.ts';
+import { DaemonReplacedError } from '../../../src/session/session-error.ts';
+import { RELAY_CLOSE_CODES } from '../../../src/session/wire/index.ts';
+import { ShellRuntime } from '../../../src/shell/runtime.ts';
+import { HeldStores, MemoryHeldBacking } from '../../../src/storage/held-store.ts';
+import { memoryStore } from '../../../src/storage/records.ts';
+import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
+import { CORE, FakeTransport, inventoryOf, json, surface } from '../client/fixtures.ts';
+
+const board = surface('board');
+const surfaces: SurfaceEntry[] = [...CORE, board];
+const READ = '["GET /v1/ferrets",[],[],[]]';
+
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 12; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
+};
+
+function rig(answer: ConstructorParameters<typeof FakeTransport>[0]) {
+  const backing = new MemoryHeldBacking();
+  const held = new HeldStores(backing, () => 1);
+  const transport = new FakeTransport(answer);
+  const daemons = new DaemonList({ storage: memoryStore(), now: () => 1 });
+  daemons.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
+  const runtime = new ShellRuntime({ appVersion: '5.0.0', surfaces, daemons, connect: async () => transport, held });
+  /** The device already holds one read of this machine, and of another one. */
+  const seed = async (): Promise<void> => {
+    for (const daemon of ['d1', 'other']) {
+      await held.for(daemon).get(READ);
+      await held.for(daemon).put(READ, { etag: '"e1"', body: { rows: [daemon] } });
+    }
+  };
+  const holds = async (daemon: string): Promise<boolean> => (await held.for(daemon).get(READ)) !== undefined;
+  return { backing, held, transport, daemons, runtime, seed, holds };
+}
+
+const live = (request: TransportRequest) =>
+  request.path === '/v1/plugins' ? json(inventoryOf(surfaces)) : json({ protocol: 1, version: '5.0.0' });
+
+describe('the device wipes what a machine said', () => {
+  test('on unpair (forget, remove, sign-out here): that machine only', async () => {
+    const r = rig(live);
+    r.runtime.connection('d1');
+    await settle();
+    await r.seed();
+    r.daemons.remove('d1');
+    await settle();
+    expect(await r.holds('d1')).toBe(false);
+    expect(await r.holds('other')).toBe(true);
+  });
+
+  test('on a re-pair: before the new pairing is visible', async () => {
+    const r = rig(live);
+    await r.seed();
+    r.daemons.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev2', address: 'http://127.0.0.1:40245' });
+    await settle();
+    expect(await r.holds('d1')).toBe(false);
+    expect(await r.holds('other')).toBe(true);
+  });
+
+  test('on 4403: the machine refused this device', async () => {
+    const r = rig(() => {
+      throw new RelaySessionError('unknown device credential', RELAY_CLOSE_CODES.authRejected);
+    });
+    await r.seed();
+    r.runtime.connection('d1');
+    await settle();
+    expect(r.runtime.isRefused('d1')).toBe(true);
+    expect(await r.holds('d1')).toBe(false);
+    expect(await r.holds('other')).toBe(true);
+  });
+
+  test('when the daemon at the address is not the one paired (its identity changed)', async () => {
+    const r = rig(() => {
+      throw new DaemonReplacedError('not the daemon paired', false);
+    });
+    await r.seed();
+    r.runtime.connection('d1');
+    await settle();
+    expect(r.runtime.isReplaced('d1')).toBe(true);
+    expect(await r.holds('d1')).toBe(false);
+    expect(await r.holds('other')).toBe(true);
+  });
+
+  test("when a plugin's standing changes, the whole machine's store goes", async () => {
+    let off = false;
+    const r = rig(request =>
+      request.path === '/v1/plugins'
+        ? json(inventoryOf(surfaces, off ? { board: { on: false } } : {}))
+        : json({ protocol: 1, version: '5.0.0' }),
+    );
+    r.runtime.connection('d1');
+    await settle();
+    await r.seed();
+    off = true;
+    const connection = r.runtime.connection('d1');
+    if (connection.kind !== 'connected') throw new Error('not connected');
+    await connection.client.refresh();
+    await settle();
+    expect(await r.holds('d1')).toBe(false);
+    expect(await r.holds('other')).toBe(true);
+  });
+
+  test('a re-read that says the same wipes nothing', async () => {
+    const r = rig(live);
+    r.runtime.connection('d1');
+    await settle();
+    await r.seed();
+    const connection = r.runtime.connection('d1');
+    if (connection.kind !== 'connected') throw new Error('not connected');
+    await connection.client.refresh();
+    await settle();
+    expect(await r.holds('d1')).toBe(true);
+  });
+
+  test("a client is handed this daemon's own store", async () => {
+    const r = rig(live);
+    r.runtime.connection('d1');
+    await settle();
+    const client = r.runtime.client('d1', 'board');
+    expect(client?.heldStore).toBe(r.held.for('d1'));
+    expect(client?.heldStore).not.toBe(r.held.for('other'));
+  });
+
+  test('without a store the client holds nothing on the device', async () => {
+    const transport = new FakeTransport(live);
+    const daemons = new DaemonList({ storage: memoryStore(), now: () => 1 });
+    daemons.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
+    const runtime = new ShellRuntime({ appVersion: '5.0.0', surfaces, daemons, connect: async () => transport });
+    runtime.connection('d1');
+    await settle();
+    expect(runtime.client('d1', 'board')?.heldStore).toBeUndefined();
+    expect(runtime.client('d1', 'board')?.keeps).toBeUndefined();
+  });
+});
