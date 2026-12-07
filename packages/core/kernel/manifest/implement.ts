@@ -363,6 +363,28 @@ export type PluginConditionalAnswer =
   | { readonly status: 200; readonly etag?: string; readonly body: unknown }
   | { readonly status: 304; readonly etag?: string };
 
+/** One read a {@link HeldStore} keeps: the body, the etag the daemon named it by, and when the store saved it (epoch ms). */
+export interface HeldEntry {
+  readonly etag: string;
+  readonly body: unknown;
+  readonly savedAt: number;
+}
+
+/**
+ * Where `heldRead` keeps the body each read last answered, by a key it builds from the route, parameters, query and
+ * headers. The STORE stamps `savedAt` when it saves (so no reader keeps a clock). A device store outlives the page; a
+ * memory one does not. `drop` forgets one read, `wipe` forgets every read (an unpair, a refused session).
+ *
+ * One store instance per daemon: the key carries no daemon id, so a shared store would serve one machine's body to
+ * another.
+ */
+export interface HeldStore {
+  get(key: string): Promise<HeldEntry | undefined>;
+  put(key: string, held: { readonly etag: string; readonly body: unknown }): Promise<void>;
+  drop(key: string): Promise<void>;
+  wipe(): Promise<void>;
+}
+
 /** The per-daemon generated client a half talks through (§9.6). It checks the plugin's inventory entry first. */
 export interface PluginClient {
   call<Answer = unknown>(
@@ -433,6 +455,16 @@ export interface PluginClient {
     params: Readonly<Record<string, string>>,
     init?: PluginConditionalInit,
   ): Promise<PluginConditionalAnswer>;
+  /**
+   * The device's own store for held reads (outlives the page, is wiped on unpair). `heldRead` writes a route here only
+   * when {@link PluginClient.keeps} says the route's manifest entry is `keep: true`; every other read stays in memory.
+   * Optional until the app shell fills it in: a client without one holds every read in memory only.
+   * One store instance per daemon: the key carries no daemon id, so a shared store would serve one machine's body to
+   * another.
+   */
+  readonly heldStore?: HeldStore;
+  /** Whether the manifest marks this route `keep: true` (may be written to `heldStore`). Absent = no route is. */
+  readonly keeps?: (route: string) => boolean;
   /**
    * Runs a declared agent tool (`POST /v1/agent/tools`) as the caller this process is, guarded like `call`. The answer
    * is the tool's kernel `ToolResult` (text already masked). Optional until every shell fills it in.

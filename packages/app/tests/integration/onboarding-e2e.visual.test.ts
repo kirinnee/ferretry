@@ -497,13 +497,7 @@ const inspect = async (
   ).toBe(0);
   expect(await tab.locator('.fy-spf__body [data-flow-later]').count(), `${key}: no Later link inside the page`).toBe(0);
   // Item 5: at the end of the scroll nothing the page draws sits under the sticky footer (every element measured, not one marker).
-  // A computer keeps the "Connected to <machine>" toast at the bottom for its few seconds, over this footer by design (a phone's is at
-  // the top and is NOT sent away: the check holds with it on screen); a person would dismiss it, so the check does too.
-  if (variant.width >= 600)
-    await tab
-      .locator('[data-paired-toast] button[aria-label="Dismiss"]')
-      .click({ timeout: 500 })
-      .catch(() => undefined);
+  // The "Connected to <machine>" toast sits at the top on every width, so the check holds with it on screen.
   expect(
     await underFooter(tab, '[data-step-footer]'),
     `${key}: nothing is under the footer at the end of the scroll`,
@@ -1372,7 +1366,7 @@ describe('the first run, end to end', () => {
         expect(await tab.locator('[data-paired-toast]').innerText(), 'the toast names the machine').toContain(
           MACHINE_B.name,
         );
-        // On a phone the toast sits at the TOP, so it never covers the pinned Next or the bottom bar; it clears the top bar's text.
+        // The toast sits at the TOP on a phone and a computer alike, so it never covers the step footer, the pinned Next or a bar.
         const toastBox = await tab.evaluate(chrome => {
           const rect = (el: Element) => el.getBoundingClientRect();
           const toast = rect(document.querySelector('[data-paired-toast]') as Element);
@@ -1396,14 +1390,8 @@ describe('the first run, end to end', () => {
             );
           return { top: toast.top, bottom: toast.bottom, height: innerHeight, over };
         }, CHROME);
-        if (variant.width < 600) {
-          expect(toastBox.top, `the toast is at the top of a phone (${JSON.stringify(toastBox)})`).toBeLessThan(
-            toastBox.height / 4,
-          );
-          expect(toastBox.over, 'the toast covers no bar on a phone').toEqual([]);
-        } else {
-          expect(toastBox.bottom, 'the toast stays at the bottom on a computer').toBeGreaterThan(toastBox.height / 2);
-        }
+        expect(toastBox.top, `the toast is at the top (${JSON.stringify(toastBox)})`).toBeLessThan(toastBox.height / 4);
+        expect(toastBox.over, 'the toast covers no bar').toEqual([]);
         await tab.getByRole('button', { name: 'Dismiss' }).click();
         await tab.evaluate(path => {
           history.pushState(null, '', path);

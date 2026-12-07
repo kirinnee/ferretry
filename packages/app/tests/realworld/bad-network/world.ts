@@ -8,7 +8,7 @@
  */
 import { rm } from 'node:fs/promises';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
-import { type StartedDaemon, startDaemon } from '../../../../../scripts/test/two-release/daemon.ts';
+import { type RouteEntry, type StartedDaemon, startDaemon } from '../../../../../scripts/test/two-release/daemon.ts';
 import { realDaemonRegistry } from '../../../../../scripts/test/two-release/real-release.ts';
 import {
   CLEAN,
@@ -67,6 +67,8 @@ export interface World {
   /** How many times the daemon applied the owner's answer to this item. */
   appliedAnswers(id: string): Promise<number>;
   dismissQuestion(id: string): Promise<void>;
+  /** Every request a session carried to the daemon since the last `resetCounters`, as the daemon's own meter saw it (N-7). */
+  routeEntries(): readonly RouteEntry[];
   /** Bytes both shapers saw since the last reset, by upstream. */
   counters(): {
     readonly site: ShaperBytes;
@@ -111,6 +113,7 @@ export const startWorld = async (options: { readonly seed: number; readonly talk
       startDaemon({ name: 'A', daemon: registry } as never, {
         version: generated.generated.appVersion,
         workOn: true,
+        meterRoutes: true,
         seed: async home => {
           await plantFerrets(home);
           if (harness !== undefined) await plantTalk(home);
@@ -198,9 +201,11 @@ export const startWorld = async (options: { readonly seed: number; readonly talk
         });
         return { site: bytes(s), daemon: bytes(d) };
       },
+      routeEntries: () => daemon.routeMeter?.entries() ?? [],
       resetCounters: () => {
         siteShaper.resetCounters();
         daemonShaper.resetCounters();
+        daemon.routeMeter?.reset();
       },
       adminCall,
       pairTarget: async () => {

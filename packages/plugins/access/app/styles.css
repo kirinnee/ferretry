@@ -405,11 +405,12 @@
 }
 
 /* "Connected to <machine>": the toast that replaced the bare Connected page. Theme tokens only, so every style and palette
-   carries it; it sits above the bottom edge, clear of a phone's safe area, and reads as a status line, never a dialog. */
+   carries it; it sits at the TOP edge, so it never covers the step footer (Next) or a bottom bar, and reads as a status line,
+   never a dialog. */
 .fy-pair-toast {
   position: fixed;
   inset-inline: 16px;
-  inset-block-end: max(16px, env(safe-area-inset-bottom));
+  inset-block-start: max(16px, env(safe-area-inset-top));
   z-index: 60;
   display: flex;
   align-items: center;
@@ -423,12 +424,10 @@
   color: var(--fg);
   box-shadow: 0 10px 28px -12px color-mix(in srgb, var(--fg) 45%, transparent);
 }
-/* On a phone the bottom edge is where Next and the bottom bar are pinned, so the toast takes the top edge instead: just under the
-   phone title bar (one 44px row + its 1px border, the shell's) and under the notch where there is one. */
+/* On a phone it drops just under the phone title bar (one 44px row + its 1px border, the shell's) and under the notch where there is one. */
 @media (max-width: 639.98px) {
   .fy-pair-toast {
     inset-block-start: calc(max(0px, env(safe-area-inset-top)) + 52px);
-    inset-block-end: auto;
   }
 }
 .fy-pair-toast svg {

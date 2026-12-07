@@ -381,3 +381,43 @@ A review of the first run found the rig itself was wrong in five places; fixing 
 A TCP **snapshot** (`ss -tnp`, taken at that moment) filtered to the test process and every Chromium process, after each profile; a failed `ss` fails the check. It sees the sockets open when it is taken, not every connection ever made. [evidence/proof-loopback-only.txt](./evidence/proof-loopback-only.txt) (a voice-only pass of the rig over all three profiles, started the way the full run now starts) shows **0 sockets with a non-loopback peer** on each, with `FY_BROWSER_LOOPBACK_ONLY=1` (the rig sets it; `support/browser/chromium.ts` sends every non-loopback address to a dead local proxy). The re-measured runs' logs show 0 non-loopback peers after each profile (6, 6 and 0 sockets owned at the moments of the snapshots: [clean](./evidence/remeasure-r2-clean-run.txt), [A + B](./evidence/remeasure-r2-ab-run.txt)). The BEFORE run's own log shows one non-loopback socket per profile: Chromium's own network helper holding its push channel (a Google address, port 5228), opened by the browser at launch, not by the app.
 
 **AFTER runs:** the logs show `ss -tnp` after each profile with **0 sockets with a non-loopback peer**: clean 14 sockets owned, A 13, B 0 ([after-run.txt](./evidence/after-run.txt)); the A re-run 6, the B re-run 7 ([A](./evidence/after-rerun-a-run.txt), [B](./evidence/after-rerun-b-run.txt)). Same limit as above: a snapshot, not every connection ever made.
+
+## N-7 rows and the perf lane's first numbers (2026-12-06, perf PR 1)
+
+Base `origin/rebuild/5.0-after` @ `41243ef23e` plus this PR's rig. **The app is unchanged by this PR**, so these runs are the new BASELINE every later perf PR is measured against; where an older row exists, it is quoted. Two rig instances ran at once (separate sandbox homes, ephemeral loopback ports; 247 GB box, 190 GB available, load 8–17 of 32 cores); the peak RSS of each rig process (the sandbox daemon runs in it) was **854 MB** (opens), **1,406 MB** (chatDark) and **1,516 MB** (resume). Evidence: [open](./evidence/n7-open-results.json) ([log](./evidence/n7-open-run.txt)), [chatDark](./evidence/n7-dark-results.json) ([log](./evidence/n7-dark-run.txt)), [resume](./evidence/n7-resume-results.json) ([log](./evidence/n7-resume-run.txt)). 3 runs per cell (chatDark: 15). Every run opened on a freshly paired context.
+
+### N7-a: where a cold open spends its time (median of 3, ms from the navigation)
+
+| Phase                                       | clean | A      | B       |
+| ------------------------------------------- | ----- | ------ | ------- |
+| dial (first socket)                         | 634   | 729    | 667     |
+| session ready (first frame)                 | 640   | 2,358  | 4,794   |
+| plugin list answered (daemon)               | 663   | 4,408  | 13,932  |
+| first non-bootstrap route answered (daemon) | 699   | 6,399  | 22,647  |
+| first paint                                 | 603   | 631    | 638     |
+| readable agenda (= 1a)                      | 921   | 43,085 | 249,587 |
+
+B "dial → session ready" is **4.8–8.8 s and no run logged a drop** (9 of 9 runs, `drop log []`): the 10 s unauthenticated-session limit never closed one. **N-6 is not needed** on these numbers. The serial round trips (plugin list, then health, then the first route) are **~9 % of B's first live page** (22.6 s of 250 s) and 15 % of A's: below the 30 % bar, so **no open bundle (N-5)** yet. The time goes to moving the agenda answer, not to asking for it.
+
+### N7-b and N7-c: sessions per open, and bytes by route
+
+- **Sessions dialled when the agenda was readable: 2 (clean 3/3, A 3/3), B 3, 3, 2.** The plan expected ≥ 3; two is the usual figure (a request session and the events stream), the third on B is a reconnect or a second request session. None were added during the 20 s watch.
+- **First-screen answer bytes** (what the daemon handed the sessions before the agenda was readable): clean **730 KB**, A **370 KB** (1,090 KB once), B **370 KB**. The `GET /v1/agenda/open` answer is **351 KB and is read TWICE per cold open on clean and A** (703 KB in 2 of 3 B runs): the "Inbox double read" suspected earlier is now **confirmed by route**. `GET /v1/ferrets/:ferretId/agenda` (351 KB) is a third full copy on clean/A. Everything else on the first screen is under 10 KB each. Delivered daemon → phone bytes (2c): clean 980 KB, A 501–625 KB, B 502–509 KB.
+
+### 7c resume attribution (who spent the bytes)
+
+| Link  | Missed (10 records) | Sent       | Ratio                                      | The chat's own read           | Everything else                                                                     |
+| ----- | ------------------- | ---------- | ------------------------------------------ | ----------------------------- | ----------------------------------------------------------------------------------- |
+| clean | 23 KB               | 520–525 KB | **22.3–22.5×** (the old 22.3×, reproduced) | `GET …/log-page` **21 KB ×1** | **`GET /v1/agenda/open` 351 KB ×1**, grants 8 KB, plugin list 4 KB, 20+ small reads |
+| A     | 23 KB               | 32–33 KB   | 1.4×                                       | `log-page` 21 KB ×1           | plugin list 4 KB, small reads                                                       |
+| B     | 23 KB               | 26–36 KB   | 1.1–1.5×                                   | `log-page` 21 KB ×1           | plugin list 4 KB, small reads                                                       |
+
+**The resume cause is established.** The chat reads exactly what it missed, once (21 KB for 23 KB: candidates (b) and (c), a backwards gap read or a lost `history`, did not happen in any of 9 runs). The 22× on clean is **another surface's re-read**: the agenda roll-up (351 KB) is read again when the feed comes live (`feed-aware-poll.ts:158`). On A and B it is not re-read inside the window, so they stay at 1.1–1.5×. PR 8 therefore shrinks to a check, and the fix belongs with the held agenda read (PR 4, a 304 instead of 351 KB). Row: `resumeRoutes`.
+
+### chatDark A ×15 (the lost-message regression, after #2840)
+
+**15 of 15 sends delivered, 0 lost, the daemon held each message exactly once (15 of 15).** Before (the A run in RESULTS above): 6 of 15 dark-tap sends lost. Tap → "Sending" shown in 20–37 ms every run; tap → Delivered 8.3–59.5 s.
+
+### Limits of these rows
+
+The route time is when the daemon answered, not when the phone received it; the meter sees request routes, not the live streams (events, terminals); a failed open's phases are the ones reached before it gave up.

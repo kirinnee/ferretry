@@ -42,6 +42,8 @@ const PROFILES = { clean: CLEAN, A: PROFILE_A, B: PROFILE_B, R: RELAY_LIKE } as 
 const enabled = process.env.FY_BAD_NETWORK === '1';
 let world: World;
 let outDirectory = '';
+let memoryTimer: ReturnType<typeof setInterval> | undefined;
+let peakRssMb = 0;
 const log = (line: string): void => {
   const text = `${new Date().toISOString()} ${line}\n`;
   process.stderr.write(text);
@@ -64,10 +66,18 @@ describe.skipIf(!enabled)('the bad-network rig', () => {
       if (process.env.FY_BAD_NETWORK_OUT === undefined) await rm(outDirectory, { recursive: true, force: true });
       throw error;
     }
+    // The sandbox daemon runs IN this process, so this process's RSS is the daemon's (plus the rig's own): two rigs at once are judged by it.
+    memoryTimer = setInterval(() => {
+      const rss = Math.round(process.memoryUsage.rss() / 1024 / 1024);
+      peakRssMb = Math.max(peakRssMb, rss);
+      appendFileSync(join(outDirectory, 'rss.log'), `${new Date().toISOString()} ${rss} MB\n`);
+    }, 30_000);
     log(`world up: ${world.boardItems} big board items; results go to ${outDirectory}`);
   }, 600_000);
 
   afterAll(async () => {
+    clearInterval(memoryTimer);
+    if (outDirectory !== '') log(`peak RSS of the rig process (the sandbox daemon is in it): ${peakRssMb} MB`);
     await world?.stop();
   });
 
@@ -76,10 +86,6 @@ describe.skipIf(!enabled)('the bad-network rig', () => {
     const only = new Set(env('ONLY', '').split(',').filter(Boolean));
     const runs = Number(env('RUNS', '5'));
     const results: Record<string, ProfileResults> = {};
-    // Pairing is over the clean link, as the plan says: it is not the owner's ask, and it always goes direct.
-    world.setProfile(CLEAN);
-    const { context, page } = await pairPhone(world);
-    await page.close();
     for (const name of names) {
       const profile = PROFILES[name];
       // One Chromium at a time, and only while the box is quiet.
@@ -87,6 +93,12 @@ describe.skipIf(!enabled)('the bad-network rig', () => {
       log(
         `== profile ${name}: ${profile.rttMs} ms RTT, ${profile.kbps} kbps, ${profile.loss * 100}% loss, cold-open cap ${Math.round(loadCapMs(profile) / 1000)} s (5-min load ${(load()[1] ?? 0).toFixed(1)})`,
       );
+      // Each profile pairs ITS OWN phone: a context reused across profiles carried the last profile's storage, worker and
+      // held state into the next (B's offline row was unexplained for that reason). Pairing is over the clean link, as the
+      // plan says: it is not the owner's ask, and it always goes direct.
+      world.setProfile(CLEAN);
+      const { context, page } = await pairPhone(world);
+      await page.close();
       world.setProfile(profile);
       results[name] = await measureProfile(
         world,
@@ -101,6 +113,7 @@ describe.skipIf(!enabled)('the bad-network rig', () => {
         },
         only,
       );
+      await context.close();
       const proof = outboundProof();
       log(
         `TCP snapshot, ss -tnp (this process and Chromium, at this moment): ${proof.owned} TCP sockets owned, ${proof.outbound.length} with a non-loopback peer${proof.outbound.length === 0 ? '' : `: ${proof.outbound.join(' | ')}`}`,
