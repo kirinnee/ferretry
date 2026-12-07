@@ -5,8 +5,7 @@
  * in the default look (Studio) and the two roundest looks (Gen Z, Neumorphism). On EVERY page it stops at, it asserts the
  * geometric rule of `round-safe.ts`: no content leaves the inner rounded rectangle of the box it sits in.
  *
- *   start -> install -> daemon -> open -> pair (paste, confirm) -> every page of the setup flow (Next, or Later where Next waits for a
- *   choice) -> the end page.
+ *   Connect -> Confirm -> every page of the setup flow (Next, or Later where Next waits for a choice) -> the end page.
  *
  * `FY_ROUND_SAFE_LOOKS=genz,studio` narrows the looks; `FY_ROUND_SAFE_SHOTS_DIR` keeps `<look>-<viewport>-<scheme>-<nn>-<page>.png`.
  * The pages it reached are asserted (at least the pairing pages and the first setup page) so a flow that stops early cannot pass silently.
@@ -160,13 +159,10 @@ for (const look of LOOKS) {
               )
               .catch(() => undefined);
           }
-          expect(visited.slice(0, 6), 'the pairing pages were reached').toEqual([
-            'start',
-            'install',
-            'daemon',
-            'open',
-            'pair-paste',
+          expect(visited.slice(0, 3), 'the pairing pages and the first setup page were reached').toEqual([
+            'connect',
             'pair-confirm',
+            'onboarding.agents',
           ]);
           expect(visited.length, `the setup flow was walked (${visited.join(' > ')})`).toBeGreaterThan(8);
           expect(failures, `\n${failures.join('\n')}`).toEqual([]);
