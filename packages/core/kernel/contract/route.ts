@@ -82,6 +82,12 @@ export interface RouteResponseFlags {
   readonly noStore?: boolean;
   /** Opt-in, audited to hold no secret (BREACH). */
   readonly compress?: true;
+  /**
+   * Opt-in, audited: a client may keep this read's answer in the device's sealed store, so the next open can draw it
+   * before the daemon answers. Only a `GET` whose body holds no secret; absent, the answer lives in memory for the
+   * page alone.
+   */
+  readonly keep?: true;
 }
 
 /** What a manifest declares for one route: the full descriptor, no handler. */

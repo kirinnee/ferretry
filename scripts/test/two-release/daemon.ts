@@ -23,12 +23,33 @@ import {
 } from '../../../packages/core/kernel/host/index.ts';
 import { PRODUCT_BINARIES } from '../../../packages/core/kernel/host/binaries.ts';
 import { contractHashOf, type Release } from './releases.ts';
+import { finalised } from '../../../packages/core/kernel/contract/http.ts';
+import type { ApiRequest, ApiResponse } from '../../../packages/core/kernel/contract/http.ts';
 
 /** The client binary name the host's sentences use (the generated fact, never a literal); the rig never runs one. */
 const BINARY = PRODUCT_BINARIES.client;
 
+/** One request the daemon answered to a carried (non-local) caller, as the per-route meter saw it (epoch ms, `Date.now()`). */
+export interface RouteEntry {
+  /** The matched `METHOD template`, or `METHOD path` for a call that matched none. */
+  readonly route: string;
+  readonly startedAt: number;
+  readonly endedAt: number;
+  readonly status: number;
+  /** The answer's size as handed to the session: gzip when the route compressed, else the binary body, else the text. */
+  readonly bytes: number;
+}
+
+/** The meter of `StartDaemonOptions.meterRoutes`: what carried callers were answered since the last reset. */
+export interface RouteMeter {
+  entries(): readonly RouteEntry[];
+  reset(): void;
+}
+
 export interface StartedDaemon {
   readonly host: RunningHost;
+  /** Present only when the daemon was started with `meterRoutes`. */
+  readonly routeMeter?: RouteMeter;
   /** The loopback listener's origin, from the run record the host wrote. */
   readonly url: string;
   readonly home: string;
@@ -98,6 +119,13 @@ export interface StartDaemonOptions {
    * the person at the machine), and the plugins it starts are chosen at boot, so the daemon boots a second time on it.
    */
   readonly workOn?: boolean;
+  /**
+   * Counts every request a SESSION carries (a local, admin-token call is not counted): its matched route, when it was answered
+   * and how big the answer was, readable from `StartedDaemon.routeMeter`. Test-only: it wraps this process's own dispatcher, so
+   * the daemon's code, its wire and its answers are the real ones. The bad-network rig reads it, because a session is sealed
+   * and a route is invisible from outside.
+   */
+  readonly meterRoutes?: boolean;
   /** The loopback port to listen on, for a leg that must own one named range (7480-7499); omitted, the system picks a free one. */
   readonly port?: number;
 }
@@ -173,8 +201,10 @@ export async function startDaemon(release: Release, options: StartDaemonOptions)
     rmSync(parent, { recursive: true, force: true });
     throw error;
   }
+  const routeMeter = options.meterRoutes === true ? meterRoutes(host) : undefined;
   return {
     host,
+    ...(routeMeter === undefined ? {} : { routeMeter }),
     url: `http://${run.host}:${run.port}`,
     home,
     version: options.version,
@@ -188,6 +218,39 @@ export async function startDaemon(release: Release, options: StartDaemonOptions)
 }
 
 const LOG_TAIL = 6000;
+
+/** The newest entries kept: a rig that never resets must not grow without bound. */
+const METER_KEEP = 20_000;
+
+/** Wraps the host's dispatcher (the one object the session layer and the listener both call) so each carried request is metered. */
+function meterRoutes(host: RunningHost): RouteMeter {
+  let entries: RouteEntry[] = [];
+  const dispatcher = host.dispatcher as { dispatch(request: ApiRequest): Promise<ApiResponse> };
+  const dispatch = dispatcher.dispatch.bind(dispatcher);
+  dispatcher.dispatch = async request => {
+    if (request.arrival.kind === 'local') return await dispatch(request);
+    let matched: string | undefined;
+    const startedAt = Date.now();
+    const response = await dispatch({
+      ...request,
+      onRoute: route => {
+        matched = route;
+        request.onRoute?.(route);
+      },
+    });
+    const answer = finalised(response);
+    entries.push({
+      route: matched ?? `${request.method} ${request.path}`,
+      startedAt,
+      endedAt: Date.now(),
+      status: response.status,
+      bytes: answer.gzip?.byteLength ?? answer.bytes?.byteLength ?? Buffer.byteLength(answer.body),
+    });
+    if (entries.length > METER_KEEP) entries = entries.slice(-METER_KEEP);
+    return response;
+  };
+  return { entries: () => entries, reset: () => void (entries = []) };
+}
 
 /** Writes `work: on` as the owner (the host's admin token over loopback applies it at once). */
 async function turnWorkOn(home: string): Promise<void> {

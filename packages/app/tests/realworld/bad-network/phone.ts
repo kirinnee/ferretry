@@ -247,7 +247,11 @@ const pairWith = async (
     window.location.hash = fragment;
   }, target.fragment);
   await page.getByRole('button', { name: 'Connect' }).click();
-  // THERE IS NO CONNECTED PAGE: the success is a toast on the page the pairing lands on.
+  // A machine with no passkey yet offers one before the pairing lands (a person taps "Not now"); THERE IS NO CONNECTED PAGE:
+  // the success is a toast on the page the pairing lands on.
+  const offer = page.locator('[data-first-passkey-offer]');
+  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
+  if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
   await page.locator('[data-paired-toast]').waitFor({ timeout: 60_000 });
   const opened = await openAgenda(world, page, 60_000);
   if (!opened.ok) throw new Error(`the paired phone's agenda never became readable: ${opened.reason}`);
