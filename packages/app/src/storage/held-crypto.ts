@@ -3,8 +3,10 @@
  *
  * THE HONEST LIMIT (docs/security.md): the browser keeps the key in the same database as the data, so this is a speed
  * bump, not a vault. It stops a casual read of the raw IndexedDB files and a page-less backup of them, and it makes a row
- * that any script on this origin WROTE fail to open (a forged or swapped row is a miss). It does NOT stop script running
- * on this origin (which can ask the key to decrypt) or anyone holding the unlocked phone.
+ * that was written WITHOUT the key fail to open (an edited or backed-up file, a row swapped between entries or machines,
+ * a foreign format: each is a miss). It does NOT stop script running on this origin: that script can ask the stored key
+ * to seal a row of its own, and the row IS drawn (a declared GAP, the same as it can ask the key to decrypt), nor anyone
+ * holding the unlocked phone.
  *
  * The additional data names the daemon AND the read, so a row copied under another daemon's name, or onto another read's
  * row, does not open.

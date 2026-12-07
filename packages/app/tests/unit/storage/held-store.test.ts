@@ -11,9 +11,9 @@ import {
   type HeldCap,
   type HeldMeta,
   HeldStores,
-  MemoryHeldBacking,
   evictions,
 } from '../../../src/storage/held-store.ts';
+import { MemoryHeldBacking } from '../../support/memory-held-backing.ts';
 
 const DAEMON = 'daemon-a';
 const READ = '["GET /v1/ferrets/:ferretId/sends",[["ferretId","f1"]],[],[]]';
@@ -164,6 +164,56 @@ describe('DeviceHeldStore: a read verifies and never trusts', () => {
   });
 });
 
+describe('DeviceHeldStore: the key row is not trusted either', () => {
+  const extractableKey = (): Promise<CryptoKey> =>
+    crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+
+  async function stored() {
+    const w = world();
+    await saved(w.store, READ, '"e1"', 'honest');
+    const id = await rowIdOf(bindingOf(DAEMON, READ));
+    const held = w.backing.peek(id);
+    if (held === undefined) throw new Error('nothing was written');
+    return { ...w, id, meta: held.meta };
+  }
+
+  test("a page's own extractable key in the key row: its planted row is not drawn and the store is wiped", async () => {
+    const { store, backing, id, meta } = await stored();
+    const attacker = await extractableKey();
+    backing.forgeKey(DAEMON, attacker);
+    const sealed = await seal(attacker, JSON.stringify({ etag: '"forged"', body: 'planted' }), bindingOf(DAEMON, READ));
+    backing.forge(id, { format: 1, daemonId: DAEMON, iv: sealed.iv, data: sealed.data }, meta);
+    expect(await store.get(READ)).toBeUndefined();
+    expect(backing.size()).toBe(0); // rows and key are gone
+  });
+
+  test('after the swap is found, the next save makes a new non-extractable key and seals under it', async () => {
+    const { store, backing } = await stored();
+    const attacker = await extractableKey();
+    backing.forgeKey(DAEMON, attacker);
+    await saved(store, READ, '"e2"', 'after'); // the swapped key is found: wiped, this answer is not held
+    await saved(store, READ, '"e3"', 'later');
+    const key = await backing.key(DAEMON);
+    expect(key).toBeDefined();
+    expect(key).not.toBe(attacker);
+    expect(key?.extractable).toBe(false);
+    expect(key?.algorithm.name).toBe('AES-GCM');
+    expect((await store.get(READ))?.body).toBe('later');
+  });
+
+  test('a key with the wrong usages or algorithm is not trusted', async () => {
+    const { store, backing } = await stored();
+    const encryptOnly = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+    backing.forgeKey(DAEMON, encryptOnly);
+    expect(await store.get(READ)).toBeUndefined();
+    expect(backing.size()).toBe(0);
+    const hmac = await crypto.subtle.generateKey({ name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+    backing.forgeKey(DAEMON, hmac);
+    expect(await store.get(READ)).toBeUndefined();
+    expect(backing.size()).toBe(0);
+  });
+});
+
 describe('DeviceHeldStore: wipe', () => {
   test('deletes the rows and the key, and a read after it finds nothing', async () => {
     const { store, backing } = world();
@@ -276,6 +326,13 @@ describe('DeviceHeldStore: the cap', () => {
     const { store } = world({ cap: cap({ maxEntryBytes: 200 }) });
     await saved(store, READ, '"e1"', 'small');
     await saved(store, READ, '"e2"', 'y'.repeat(500));
+    expect(await store.get(READ)).toBeUndefined();
+  });
+
+  test('the entry limit counts UTF-8 bytes, not UTF-16 units: 300K CJK characters are not held', async () => {
+    const { store } = world();
+    const body = '漢'.repeat(300_000); // 300K units, 900K bytes in UTF-8: over the 512 KiB limit
+    await saved(store, READ, '"e1"', body);
     expect(await store.get(READ)).toBeUndefined();
   });
 

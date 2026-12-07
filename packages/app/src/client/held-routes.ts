@@ -14,6 +14,7 @@
  */
 
 import { parseRouteKey } from '@ferretry/kernel/contract';
+import type { HeldStore } from '@ferretry/kernel/manifest';
 import type { SurfaceEntry } from '../surfaces/registry.ts';
 
 /** First path segments (after `/v1/`) whose reads are never written to disk, whatever a manifest says. */
@@ -64,4 +65,33 @@ export function keptRoutes(surfaces: readonly SurfaceEntry[]): ReadonlySet<strin
   for (const entry of surfaces)
     for (const route of entry.manifest.actions?.routes ?? []) if (mayKeep(route)) kept.add(route.key);
   return kept;
+}
+
+/** The route a held-read key names: the first element of the key a read is filed under (`["GET /v1/…", params, …]`). */
+function routeOfReadKey(key: string): string | undefined {
+  try {
+    const parsed: unknown = JSON.parse(key);
+    return Array.isArray(parsed) && typeof parsed[0] === 'string' ? parsed[0] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * What a package is handed in place of the device store: the same store, but a `get`, `put` or `drop` of a read whose
+ * route is not in `kept` is refused (nothing is read, nothing written; a `get` answers nothing). The rule is therefore
+ * enforced at the one door a package can reach, not left to the package to ask `keeps()` first. A package cannot wipe the
+ * daemon's store: the shell does that, through the store itself.
+ */
+export function guardedHeldStore(store: HeldStore, kept: ReadonlySet<string>): HeldStore {
+  const allowed = (key: string): boolean => {
+    const route = routeOfReadKey(key);
+    return route !== undefined && kept.has(route);
+  };
+  return {
+    get: key => (allowed(key) ? store.get(key) : Promise.resolve(undefined)),
+    put: (key, held) => (allowed(key) ? store.put(key, held) : Promise.resolve()),
+    drop: key => (allowed(key) ? store.drop(key) : Promise.resolve()),
+    wipe: () => Promise.resolve(),
+  };
 }

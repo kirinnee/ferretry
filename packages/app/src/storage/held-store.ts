@@ -9,9 +9,12 @@
  *
  * ANY PAGE ON THIS ORIGIN CAN WRITE INDEXEDDB, SO A READ VERIFIES AND NEVER TRUSTS. A row of another format, naming
  * another daemon, that does not open under this daemon's key and this read's binding, or whose plaintext is not
- * `{ etag: string, body }`, is a miss AND is dropped. A row that is replayed whole (an older copy of the same read,
- * under the same key) opens: that is a declared gap, harmless because the live answer revalidates it by its etag and a
- * stale body is marked as such.
+ * `{ etag: string, body }`, is a miss AND is dropped; so is any row once the key row itself is not a non-extractable
+ * AES-GCM key (a page replaced it): the daemon's rows and key are wiped and a fresh key is made. That stops a row
+ * written WITHOUT the key. It does NOT stop a script on this origin: it can ask the stored key to seal a row of its own
+ * and that row IS drawn (a declared GAP, the same as it can decrypt). A row that is replayed whole (an older copy of the
+ * same read, under the same key) opens too: harmless because the live answer revalidates it by its etag and a stale
+ * body is marked as such.
  *
  * THE LIFE OF A STORE. One instance per daemon id ({@link HeldStores}): the read key carries no daemon id, so a shared
  * instance would serve one machine's body to another. {@link DeviceHeldStore.wipe} deletes the daemon's rows and key
@@ -80,59 +83,6 @@ export interface HeldBacking {
   drop(daemonId: string, id: string): Promise<void>;
   /** Deletes the daemon's rows, metadata and key; the database itself when that was the last key. */
   wipe(daemonId: string): Promise<void>;
-}
-
-/** A Map-backed backing: a test's, and what a browser with no IndexedDB would be given (nothing outlives the page). */
-export class MemoryHeldBacking implements HeldBacking {
-  readonly #keys = new Map<string, CryptoKey>();
-  readonly #rows = new Map<string, { row: unknown; meta: unknown }>();
-  async key(daemonId: string) {
-    return this.#keys.get(daemonId);
-  }
-  async addKey(daemonId: string, key: CryptoKey) {
-    const standing = this.#keys.get(daemonId);
-    if (standing !== undefined) return standing;
-    this.#keys.set(daemonId, key);
-    return key;
-  }
-  async read(_daemonId: string, id: string) {
-    return this.#rows.get(id);
-  }
-  async write(daemonId: string, row: HeldRow, meta: HeldMeta, cap: HeldCap) {
-    this.#rows.set(meta.id, { row, meta });
-    const mine = [...this.#rows.values()].map(entry => entry.meta as HeldMeta).filter(m => m.daemonId === daemonId);
-    for (const id of evictions(mine, cap, meta.id)) this.#rows.delete(id);
-  }
-  async touch(_daemonId: string, id: string, savedAt: number) {
-    const held = this.#rows.get(id);
-    if (held === undefined) return false;
-    this.#rows.set(id, { row: held.row, meta: { ...(held.meta as HeldMeta), savedAt } });
-    return true;
-  }
-  async drop(_daemonId: string, id: string) {
-    this.#rows.delete(id);
-  }
-  async wipe(daemonId: string) {
-    this.#keys.delete(daemonId);
-    for (const [id, held] of [...this.#rows]) {
-      if ((held.row as { daemonId?: unknown }).daemonId === daemonId || (held.meta as HeldMeta).daemonId === daemonId)
-        this.#rows.delete(id);
-    }
-  }
-  /** What a test reads to prove a wipe left nothing, and what a swap test writes through. */
-  size(): number {
-    return this.#keys.size + this.#rows.size;
-  }
-  rowIds(): readonly string[] {
-    return [...this.#rows.keys()];
-  }
-  /** A test's way to be "another page on the origin": writes any row under any id. */
-  forge(id: string, row: unknown, meta: unknown): void {
-    this.#rows.set(id, { row, meta });
-  }
-  peek(id: string): { row: unknown; meta: unknown } | undefined {
-    return this.#rows.get(id);
-  }
 }
 
 const DATABASE = databaseName('held');
@@ -334,6 +284,22 @@ interface Read {
 /** A wipe began while a key was being made: the write that wanted it is over. */
 class WipedError extends Error {}
 
+/** The key row holds something this device did not make: another page replaced it. */
+class UntrustedKeyError extends Error {}
+
+/**
+ * Whether a stored key is the kind this store makes ({@link newHeldKey}): a real, NON-extractable AES-GCM key that can
+ * encrypt and decrypt. Any page on the origin can write the key row, so a key it wrote (extractable, so the page holds
+ * its bytes) must never seal or open anything.
+ */
+const isOurKind = (key: unknown): key is CryptoKey =>
+  typeof CryptoKey !== 'undefined' &&
+  key instanceof CryptoKey &&
+  key.extractable === false &&
+  key.algorithm.name === 'AES-GCM' &&
+  key.usages.includes('encrypt') &&
+  key.usages.includes('decrypt');
+
 /** One daemon's {@link HeldStore}: verifies on read, seals on write, wipes whole. */
 export class DeviceHeldStore implements HeldStore {
   readonly #daemonId: string;
@@ -371,11 +337,16 @@ export class DeviceHeldStore implements HeldStore {
       const generation = this.#generation;
       const making = (async () => {
         const standing = await this.#backing.key(this.#daemonId);
-        if (standing !== undefined) return standing;
+        if (standing !== undefined) {
+          if (!isOurKind(standing)) throw new UntrustedKeyError();
+          return standing;
+        }
         const fresh = await newHeldKey(this.#crypto.subtle);
         // A wipe while the key was being made has won: a key added now would outlive it.
         if (generation !== this.#generation) throw new WipedError();
-        return this.#backing.addKey(this.#daemonId, fresh);
+        const added = await this.#backing.addKey(this.#daemonId, fresh);
+        if (!isOurKind(added)) throw new UntrustedKeyError();
+        return added;
       })();
       this.#sealKey = making;
       making.catch(() => {
@@ -392,6 +363,11 @@ export class DeviceHeldStore implements HeldStore {
     const id = await rowIdOf(binding, this.#crypto);
     const sealKey = await this.#backing.key(this.#daemonId);
     if (sealKey === undefined) return undefined;
+    if (!isOurKind(sealKey)) {
+      // A page replaced the key: nothing under it can be trusted, so the daemon's rows and key all go.
+      await this.wipe();
+      return undefined;
+    }
     const stored = await this.#backing.read(this.#daemonId, id);
     if (stored === undefined || generation !== this.#generation) return undefined;
     const entry = await this.#verified(stored, sealKey, binding);
@@ -452,7 +428,7 @@ export class DeviceHeldStore implements HeldStore {
       if (generation === this.#generation && (await this.#backing.touch(this.#daemonId, id, this.#now()))) return;
     }
     const plain = JSON.stringify({ etag: held.etag, body: held.body });
-    if (plain === undefined || plain.length > this.#cap.maxEntryBytes) {
+    if (plain === undefined || new TextEncoder().encode(plain).byteLength > this.#cap.maxEntryBytes) {
       // Too large to hold: the older copy of this read would now be a wrong answer, so it goes.
       if (generation === this.#generation) await this.#backing.drop(this.#daemonId, id);
       return;
@@ -462,6 +438,11 @@ export class DeviceHeldStore implements HeldStore {
       sealed = await seal(await this.#key(), plain, binding, this.#crypto);
     } catch (error) {
       if (error instanceof WipedError) return;
+      if (error instanceof UntrustedKeyError) {
+        // A page replaced the key: this answer is not held, the daemon's rows and key go, the next save starts afresh.
+        await this.wipe();
+        return;
+      }
       throw error;
     }
     // The last look before the write: a wipe that began while this was sealing has won.

@@ -10,12 +10,16 @@ import { RelaySessionError } from '../../../src/session/session-client.ts';
 import { DaemonReplacedError } from '../../../src/session/session-error.ts';
 import { RELAY_CLOSE_CODES } from '../../../src/session/wire/index.ts';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
-import { HeldStores, MemoryHeldBacking } from '../../../src/storage/held-store.ts';
+import { HeldStores } from '../../../src/storage/held-store.ts';
+import { MemoryHeldBacking } from '../../support/memory-held-backing.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
 import { CORE, FakeTransport, inventoryOf, json, surface } from '../client/fixtures.ts';
 
 const board = surface('board');
+(board.manifest as unknown as { actions: { routes: unknown[] } }).actions.routes = [
+  { key: 'GET /v1/ferrets', keep: true },
+];
 const surfaces: SurfaceEntry[] = [...CORE, board];
 const READ = '["GET /v1/ferrets",[],[],[]]';
 
@@ -125,8 +129,12 @@ describe('the device wipes what a machine said', () => {
     r.runtime.connection('d1');
     await settle();
     const client = r.runtime.client('d1', 'board');
-    expect(client?.heldStore).toBe(r.held.for('d1'));
-    expect(client?.heldStore).not.toBe(r.held.for('other'));
+    const kept = 'GET /v1/ferrets';
+    await client?.heldStore?.get(READ); // a kept read: reaches d1's store, which now expects its put
+    await client?.heldStore?.put(READ, { etag: '"e2"', body: { rows: ['via client'] } });
+    expect(client?.keeps?.(kept)).toBe(true);
+    expect((await r.held.for('d1').get(READ))?.body).toEqual({ rows: ['via client'] });
+    expect(await r.held.for('other').get(READ)).toBeUndefined();
   });
 
   test('without a store the client holds nothing on the device', async () => {

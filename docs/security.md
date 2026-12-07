@@ -273,7 +273,12 @@ Said plainly, because "zero trust" sounds like more than it is:
   read of the raw browser files and a backup taken without the page, and does **not** stop code running on this origin
   or anyone holding your unlocked phone. **A read verifies, never trusts:** any page on this origin can write IndexedDB, so
   a row that is of another format, names another machine, does not open under this machine's key and this read's
-  binding, or opens to something that is not `{ etag, body }` is treated as absent and deleted. **Declared gap:** an
+  binding, or opens to something that is not `{ etag, body }` is treated as absent and deleted; and a key row that is
+  not a non-extractable AES-GCM key (a page replaced it with its own) wipes the machine's rows and key, and a fresh key
+  is made. That stops a row written **without** the key: an edited or backed-up file, a row swapped between reads or
+  machines, a foreign format. **Declared gap:** a script running on this origin can ask the stored key to seal a row of
+  its own, and that row **is** drawn (as it can ask the key to decrypt). The client hands a plugin only a guarded view of
+  the store, which refuses a read of a route that is not kept. **Declared gap:** an
   older, valid copy of the same read, put back whole, opens (nothing signs the moment); the live answer then replaces it
   by its etag, and the "as of" time it shows is the one stored beside the row, clamped to now. **Bounded:** per machine
   256 reads, 4 MiB sealed, 512 KiB each, oldest-saved first out; an answer over the entry limit is not held. **Wiped**

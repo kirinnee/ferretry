@@ -13,7 +13,7 @@ import { type PasskeyHandler, type PasskeyNeed, type PromptOrigin, requestOrigin
 import { backoffKey, StepUpBackoff } from './step-up-backoff.ts';
 import { confirmedSocket } from './confirmed-socket.ts';
 import type { SurfaceEntry } from '../surfaces/registry.ts';
-import { keptRoutes } from './held-routes.ts';
+import { guardedHeldStore, keptRoutes } from './held-routes.ts';
 import { fullJitter, onSlowLink, patient } from './link-patience.ts';
 import { untilAborted } from './machine-deadline.ts';
 import { DEVICE_NOT_ACCEPTED_SENTENCE } from './sentences.ts';
@@ -540,7 +540,10 @@ export class DaemonClient {
       conditional: (route, params, init) => this.#conditional(caller, route, params, init, background),
       ...(this.#heldStore === undefined
         ? {}
-        : { heldStore: this.#heldStore, keeps: (route: string) => this.#kept.has(route) }),
+        : {
+            heldStore: guardedHeldStore(this.#heldStore, this.#kept),
+            keeps: (route: string) => this.#kept.has(route),
+          }),
       subscribe: (event, listener) => this.#subscribe(caller, event, listener),
       socket: (key, params, listeners, query) =>
         this.#socket(caller, key, params, background ? { ...listeners, confirm: undefined } : listeners, query),
