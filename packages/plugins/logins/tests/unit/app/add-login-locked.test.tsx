@@ -69,6 +69,26 @@ describe('the add-login panel locked to one tool', () => {
     });
   }
 
+  it('keys only: the providers of that tool with no sign-in press of its own, and nothing of the other tool', async () => {
+    const calls: Call[] = [];
+    const client = scripted(
+      {
+        'GET /v1/logins/presets': { presets: [] },
+        'GET /v1/logins': loginList(),
+        'GET /v1/grants': OPEN,
+      },
+      calls,
+    );
+    const view = await mount(<AddLoginPanel client={client} harness="codex" keysOnly />);
+    await settle();
+    expect(view.container.querySelector('[data-add-login-locked]')).toBeNull();
+    expect(view.container.querySelector('[data-change-submit]')).toBeNull();
+    expect(view.container.querySelector('[data-add-login]')).not.toBeNull();
+    expect(view.container.textContent).not.toContain('Claude Code');
+    expect(calls.some(call => call.route === 'GET /v1/logins/presets')).toBe(true);
+    await view.unmount();
+  });
+
   it('is still the full panel (picker and providers) with no harness named', async () => {
     const client = scripted({
       'GET /v1/logins/presets': { presets: [] },
