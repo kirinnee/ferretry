@@ -23,11 +23,15 @@ interface Options {
   uname?: string;
   versions?: Record<string, string>;
   existing?: boolean;
+  /** A version of the pin that an earlier Ferretry installed, still on disk after a bump. */
+  older?: string;
 }
 
 function world(options: Options = {}) {
   const files = new Map<string, Uint8Array>();
   if (options.existing === true) files.set(BINARY, new TextEncoder().encode('the good install'));
+  const OLDER = `/downloads/claude-code/${options.older ?? ''}/${CLAUDE_MEMBER}`;
+  if (options.older !== undefined) files.set(OLDER, new TextEncoder().encode('the earlier pin'));
   const spawned: string[] = [];
   const downloads = {
     resolve: (relative: string) => ({ ok: true as const, value: `/downloads/${relative}` }),
@@ -39,8 +43,15 @@ function world(options: Options = {}) {
     stat: async (path: string) => (files.has(path) ? { kind: 'file' as const, mode: 0o700 } : undefined),
     lstat: async (path: string) => (files.has(path) ? { kind: 'file' as const } : undefined),
     remove: async (path: string) => {
-      files.delete(path);
+      for (const key of [...files.keys()]) if (key === path || key.startsWith(`${path}/`)) files.delete(key);
     },
+    list: async (path: string) => [
+      ...new Set(
+        [...files.keys()]
+          .filter(key => key.startsWith(`${path}/`))
+          .map(key => key.slice(path.length + 1).split('/')[0] ?? ''),
+      ),
+    ],
   };
   const kernel = {
     fetch: { request: async () => new Response((options.served ?? archive) as unknown as BodyInit) },
@@ -152,5 +163,56 @@ describe('finding the pinned copy', () => {
     expect(await world({ existing: true, versions: { [BINARY]: CLAUDE_VERSION } }).pinned.located()).toBe(BINARY);
     expect(await world({ existing: true, versions: { [BINARY]: '2.1.336' } }).pinned.located()).toBeUndefined();
     expect(await world({ existing: true }).pinned.located()).toBeUndefined();
+  });
+});
+
+describe('after a pin bump (an earlier version is still on disk)', () => {
+  const OLDER_VERSION = '2.1.300';
+  const OLDER_PATH = `/downloads/claude-code/${OLDER_VERSION}/${CLAUDE_MEMBER}`;
+
+  test('installed() answers the earlier copy, so Claude never reads "not installed" after an update', async () => {
+    const w = world({ older: OLDER_VERSION });
+    expect(await w.pinned.installer.installed()).toBe(OLDER_PATH);
+  });
+
+  test('the newest earlier copy wins, and a non-version folder is ignored', async () => {
+    const w = world({ older: OLDER_VERSION });
+    w.files.set(`/downloads/claude-code/2.1.9/${CLAUDE_MEMBER}`, new Uint8Array([1]));
+    w.files.set(`/downloads/claude-code/candidate/${CLAUDE_MEMBER}`, new Uint8Array([1]));
+    expect(await w.pinned.installer.installed()).toBe(OLDER_PATH);
+  });
+
+  test('located() keeps launching on the earlier copy and reinstalls the NEW pin once, in the background', async () => {
+    const w = world({ older: OLDER_VERSION, versions: { [OLDER_PATH]: OLDER_VERSION, [CANDIDATE]: CLAUDE_VERSION } });
+    expect(await w.pinned.located()).toBe(OLDER_PATH);
+    expect(await w.pinned.located()).toBe(OLDER_PATH);
+    await w.pinned.refreshed();
+    expect(w.spawned.filter(program => program === 'uname')).toHaveLength(1);
+    expect(w.files.has(BINARY)).toBe(true);
+    expect(w.files.has(OLDER_PATH)).toBe(false);
+    expect(await w.pinned.installer.installed()).toBe(BINARY);
+  });
+
+  test('a reinstall that fails leaves the earlier copy in place and working', async () => {
+    const w = world({ older: OLDER_VERSION, versions: { [OLDER_PATH]: OLDER_VERSION, [CANDIDATE]: '2.1.1' } });
+    expect(await w.pinned.located()).toBe(OLDER_PATH);
+    await w.pinned.refreshed();
+    expect(w.files.has(OLDER_PATH)).toBe(true);
+    expect(w.files.has(BINARY)).toBe(false);
+    expect(await w.pinned.located()).toBe(OLDER_PATH);
+  });
+
+  test('with nothing ever installed, nothing is downloaded by a lookup', async () => {
+    const w = world({ versions: { [CANDIDATE]: CLAUDE_VERSION } });
+    expect(await w.pinned.located()).toBeUndefined();
+    await w.pinned.refreshed();
+    expect(w.spawned).toEqual([]);
+  });
+
+  test('the current pin, once there, is used as it is and starts no reinstall', async () => {
+    const w = world({ existing: true, older: OLDER_VERSION, versions: { [BINARY]: CLAUDE_VERSION } });
+    expect(await w.pinned.located()).toBe(BINARY);
+    await w.pinned.refreshed();
+    expect(w.spawned).toEqual([BINARY]);
   });
 });
