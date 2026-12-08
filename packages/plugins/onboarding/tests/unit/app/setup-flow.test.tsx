@@ -272,7 +272,14 @@ function ScanReaderPage({ step }: { readonly step: StepHost }): ReactNode {
   return <p>another scan reader</p>;
 }
 
+/** A page that says which tools were ticked on "Which AI tools" (`StepHost.picked`), as the Your setup page reads it. */
+function PickedPage({ step }: { readonly step: StepHost }): ReactNode {
+  useEffect(() => step.ready(), [step]);
+  return <p data-picked="">{step.picked === undefined ? 'unanswered' : step.picked.join(',')}</p>;
+}
+
 const PAGES: Readonly<Record<string, (step: StepHost) => ReactNode>> = {
+  'fake-pack.picked': step => <PickedPage step={step} />,
   'fake-pack.pick': step => <PickPage step={step} />,
   'fake-pack.alpha': step => <KindLikePage step={step} name="Alpha" />,
   'fake-pack.beta': step => <KindLikePage step={step} name="Beta" />,
@@ -676,6 +683,10 @@ describe('the setup flow', () => {
     );
     expect(view.container.querySelector('[data-onboarding-later-link="fake-pack"]')?.getAttribute('href')).toBe(
       '/d/fy_daemon_a/settings/fake-pack',
+    );
+    // Past conversations are never asked about: one quiet line says where they stay.
+    expect(view.container.querySelector('[data-flow-end-conversations]')?.textContent).toBe(
+      'Past conversations stay where they are and show in History.',
     );
   });
 
@@ -1708,6 +1719,42 @@ describe("a pick leads through each tool's sign-in, import and runtime (O9-6)", 
     await next();
     await settle();
     expect(String(pageKey()).startsWith('codex.')).toBe(false);
+  });
+});
+
+describe('StepHost.picked: the tools ticked on "Which AI tools"', () => {
+  const pickerThenPicked = (): Machine => ({
+    id: A,
+    name: 'Studio',
+    harnesses: [
+      { key: 'claude-code', label: 'Claude Code', install: { found: true, version: '2.1.0' } },
+      { key: 'codex', label: 'Codex', install: { found: true, version: '0.71.0' } },
+    ],
+    steps: [
+      ['onboarding', 'agents', 2],
+      ['fake-pack', 'picked', 20],
+    ].map(([plugin, id, order]) => ({
+      plugin: String(plugin),
+      id: String(id),
+      title: String(id),
+      order: Number(order),
+      side: 'daemon' as const,
+      group: String(plugin),
+      stepHost: true,
+      state: 'pending' as const,
+    })),
+  });
+
+  it('a later page reads the harnesses that were left ticked, and not the one that was unticked', async () => {
+    const run = setup({ machines: [pickerThenPicked()], scan: 'finds' });
+    view = await mount(run.tree);
+    await settle();
+    expect(pageKey()).toBe('onboarding.agents');
+    await interact(() => view?.container.querySelector<HTMLInputElement>('[data-choice="codex"] input')?.click());
+    await next();
+    await settle();
+    expect(pageKey()).toBe('fake-pack.picked');
+    expect(view.container.querySelector('[data-picked]')?.textContent).toBe('claude-code');
   });
 });
 

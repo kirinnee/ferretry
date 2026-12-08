@@ -424,7 +424,7 @@ export class FleetSetupService {
         installed: false,
         install:
           plan.kind === 'runnable'
-            ? { kind: 'runnable', command: plan.command }
+            ? { kind: 'runnable', command: plan.command, ...(plan.pinned === true ? { pinned: true as const } : {}) }
             : { kind: 'no-package-manager', reason: plan.reason, manualCommand: plan.manualCommand },
       };
     });

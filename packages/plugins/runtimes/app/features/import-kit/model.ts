@@ -46,9 +46,11 @@ export interface FoundItem {
   readonly id: ImportItemId | null;
   readonly label: string;
   readonly becomes: string;
+  /** How many things the item stands for, when it stands for more than one (the settings keys). */
+  readonly count?: number;
 }
 
-export type GroupKey = 'instructions' | 'mcp' | 'skill' | 'settings' | 'env' | 'profile' | 'modelSet';
+type GroupKey = 'instructions' | 'mcp' | 'skill' | 'settings' | 'env' | 'profile' | 'modelSet';
 
 export interface FoundGroup {
   readonly key: GroupKey;
@@ -156,6 +158,7 @@ const groupsOf = (harness: HarnessKey, scan: HarnessScan, updated: readonly stri
         {
           id: importItemId(harness, 'settings'),
           label: `Settings (${String(scan.settings.count)} key${scan.settings.count === 1 ? '' : 's'})`,
+          count: scan.settings.count,
           becomes: becomes(harness, 'settings'),
         },
       ],

@@ -12,6 +12,9 @@
 /** What a harness is called when something refuses it: one sentence, written once. */
 export const unsupportedHarnessSentence = (word: string): string => `${word} is not supported here`;
 
+/** What a person is told about the conversations their tools already hold: written once, said on "Bring your setup over?" and on the closing page. */
+export const PAST_CONVERSATIONS_LINE = 'Past conversations stay where they are and show in History.';
+
 /** The words one harness is read by. */
 export interface HarnessWords {
   /** What a person reads: "Claude Code". */

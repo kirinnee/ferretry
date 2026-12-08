@@ -15,7 +15,7 @@
  */
 
 import { useAppHook, useDeviceControls, useOptionalRouter } from '@ferretry/app';
-import { Loading } from '@ferretry/app/ui';
+import { Loading, StaleMark } from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useState } from 'react';
 import {
   FERRETS_LIST_SCOPE_HOOK,
@@ -265,6 +265,9 @@ export function FerretListBody({
           </>
         )}
       </div>
+      {read.heldAt === undefined ? null : (
+        <StaleMark className="fy-sbar__empty" now={Date.now()} refreshed={false} savedAt={read.heldAt} />
+      )}
       {read.stale ? (
         <p className="fy-sbar__empty" data-sbar-stale="" role="status">
           {STALE_LIST}
