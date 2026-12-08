@@ -5,7 +5,10 @@ import { harnessFallbackDirectories, whichHarness } from '../../../contract/inde
 interface World {
   readonly onPath?: string;
   readonly fallback?: string;
+  readonly home?: string;
   readonly env?: Readonly<Record<string, string>>;
+  /** A plugin that declares only `uname`: every `printenv` is refused. */
+  readonly noPrintenv?: boolean;
   readonly uname?: string;
   readonly factsThrow?: boolean;
 }
@@ -15,6 +18,7 @@ function world(options: World = {}) {
   const spawned: string[] = [];
   const kernel = {
     paths: {
+      home: () => options.home ?? '/home/me',
       which: async (name: string, asked?: { readonly directories?: readonly string[] }) => {
         whichCalls.push({ name, directories: asked?.directories });
         return asked?.directories === undefined ? options.onPath : options.fallback;
@@ -23,7 +27,8 @@ function world(options: World = {}) {
     spawn: {
       run: async (program: string, args: readonly string[]) => {
         spawned.push([program, ...args].join(' '));
-        if (options.factsThrow === true) throw new Error('refused');
+        if (options.factsThrow === true || (options.noPrintenv === true && program === 'printenv'))
+          throw new Error('refused');
         if (program === 'uname') return { exitCode: 0, signal: null, stdout: options.uname ?? 'Linux\n', stderr: '' };
         const value = options.env?.[args[0] ?? ''];
         return value === undefined
@@ -44,7 +49,7 @@ describe('whichHarness', () => {
   });
 
   test("not on PATH: the folders an installer writes to are searched, in the one list's order", async () => {
-    const w = world({ fallback: '/home/me/.local/bin/agy', env: { HOME: '/home/me' }, uname: 'Linux\n' });
+    const w = world({ fallback: '/home/me/.local/bin/agy', uname: 'Linux\n' });
     expect(await whichHarness(w.kernel, 'agy')).toBe('/home/me/.local/bin/agy');
     expect(w.whichCalls).toEqual([
       { name: 'agy', directories: undefined },
@@ -54,19 +59,26 @@ describe('whichHarness', () => {
   });
 
   test('on macOS Homebrew’s folder is searched, and the XDG state home is honoured', async () => {
-    const w = world({ env: { HOME: '/Users/me', XDG_STATE_HOME: '/Users/me/state' }, uname: 'Darwin\n' });
+    const w = world({ home: '/Users/me', env: { XDG_STATE_HOME: '/Users/me/state' }, uname: 'Darwin\n' });
     await whichHarness(w.kernel, 'kiro-cli');
     const searched = w.whichCalls[1]?.directories ?? [];
     expect(searched).toContain('/opt/homebrew/bin');
     expect(searched).toContain('/Users/me/state/nix/profile/bin');
   });
 
+  test('home comes from the kernel: with no printenv permission ~/.local/bin is still searched, and HOME is never spawned', async () => {
+    const w = world({ noPrintenv: true, fallback: '/home/me/.local/bin/agy' });
+    expect(await whichHarness(w.kernel, 'agy')).toBe('/home/me/.local/bin/agy');
+    expect(w.whichCalls[1]?.directories?.[0]).toBe('/home/me/.local/bin');
+    expect(w.spawned).not.toContain('printenv HOME');
+  });
+
   test('nowhere: undefined', async () => {
-    expect(await whichHarness(world({ env: { HOME: '/home/me' } }).kernel, 'agy')).toBeUndefined();
+    expect(await whichHarness(world().kernel, 'agy')).toBeUndefined();
   });
 
   test('a machine fact that cannot be read never throws: the folders that need no home are still searched', async () => {
-    const w = world({ factsThrow: true, fallback: '/usr/local/bin/agy' });
+    const w = world({ factsThrow: true, home: '', fallback: '/usr/local/bin/agy' });
     expect(await whichHarness(w.kernel, 'agy')).toBe('/usr/local/bin/agy');
     expect(w.whichCalls[1]?.directories).toEqual(['/usr/local/bin']);
   });

@@ -26,8 +26,9 @@ async function answer(
  * ({@link harnessFallbackDirectories}), which a daemon started by systemd or launchd never sees on its `PATH`. A copy a PERSON
  * installed into `~/.local/bin`, `~/.npm-global/bin` or `/opt/homebrew/bin` is therefore found, which a bare `which` missed.
  *
- * Only the program NAME is ever looked up; the facts the folder list needs (`HOME`, `XDG_STATE_HOME`, `uname -s`) come from the
- * system programs the plugin declares in `permissions.spawn` (`printenv`, `uname`), and a fact that cannot be read leaves out the
+ * Only the program NAME is ever looked up; the home folder is `kernel.paths.home()` (not permission-gated, the same source the
+ * Runtimes setup scan uses), and the other facts the folder list needs (`XDG_STATE_HOME`, `uname -s`) come from the system
+ * programs the plugin declares in `permissions.spawn` (`printenv`, `uname`); a fact that cannot be read leaves out the
  * folders that depended on it, never throws. The plugin declares `permissions.which`.
  */
 export async function whichHarness(
@@ -36,14 +37,13 @@ export async function whichHarness(
 ): Promise<string | undefined> {
   const onPath = await kernel.paths.which(name);
   if (onPath !== undefined) return onPath;
-  const [home, platform, xdgStateHome] = await Promise.all([
-    answer(kernel.spawn, 'printenv', ['HOME']),
+  const [platform, xdgStateHome] = await Promise.all([
     answer(kernel.spawn, 'uname', ['-s']),
     answer(kernel.spawn, 'printenv', ['XDG_STATE_HOME']),
   ]);
   return await kernel.paths.which(name, {
     directories: harnessFallbackDirectories({
-      home: home ?? '',
+      home: kernel.paths.home(),
       platform: (platform ?? 'linux').toLowerCase(),
       xdgStateHome,
     }),
