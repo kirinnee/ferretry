@@ -190,10 +190,12 @@ export default definePlugin({
   permissions: {
     // Every ferret home links these entries to one pool of this plugin's own (`RootHandle.linkHistory`).
     historyPool: { state: CODEX_HISTORY_POOL.name, entries: CODEX_HISTORY_ENTRIES },
-    roots: ['agent-homes', 'harness-history'],
+    // `downloads` holds Ferretry's pinned Codex (`daemon/lib/pinned.ts`); `tar` unpacks it after its size and SHA-256 are checked.
+    roots: ['agent-homes', 'downloads', 'harness-history'],
     network: ['registry.npmjs.org'],
     spawn: [
       'codex',
+      'tar',
       'npm',
       'pnpm',
       'bun',

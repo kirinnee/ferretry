@@ -269,7 +269,9 @@ export function registeredHarnessCases(): void {
         { id: 'import-native', folder: '/work/project', updatedAt: box.at },
       ]);
       expect(await harness.conversations.list('/other' as never)).toEqual([]);
-      expect(box.rootsUsed.every(root => ['agent-homes', 'harness-history'].includes(root.name))).toBe(true);
+      expect(box.rootsUsed.every(root => ['agent-homes', 'downloads', 'harness-history'].includes(root.name))).toBe(
+        true,
+      );
       expect(box.reads.every(path => path.endsWith('.jsonl') || path.endsWith('rollout-binding.json'))).toBe(true);
       expect((await box.build().transcript.read(spec.ferret)).length).toBe(entries.length);
     });
@@ -297,7 +299,9 @@ export function registeredHarnessCases(): void {
         'rollout-mine.jsonl',
       ]);
       expect(Object.keys(owner?.files ?? {}).sort()).toEqual(['entries', 'read', 'stat']);
-      expect(box.rootsUsed.every(root => ['agent-homes', 'harness-history'].includes(root.name))).toBe(true);
+      expect(box.rootsUsed.every(root => ['agent-homes', 'downloads', 'harness-history'].includes(root.name))).toBe(
+        true,
+      );
     });
 
     test('U5 a newest record larger than the tail window reads as a turn at work, never as no records', async () => {

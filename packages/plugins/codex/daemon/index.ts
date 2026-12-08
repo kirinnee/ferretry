@@ -43,6 +43,9 @@ import {
   openaiFallbackChoices,
 } from './lib/fast-mode.ts';
 import { codexHooksSource, codexSettingsSource } from './lib/profile-components.ts';
+import { pinnedCodexPath } from './lib/pinned.ts';
+import { codexRuntimesKit } from './lib/runtimes-kit/index.ts';
+import { codexInstallKit } from './lib/runtimes-kit/install.ts';
 import { codexProjectApprovals } from './lib/project-approvals.ts';
 import { codexSettingsPut } from './features/host-import/index.ts';
 
@@ -99,6 +102,7 @@ export default implementDaemon(manifest, {
           platform: await host.platform(),
           xdgStateHome: await host.environment('XDG_STATE_HOME'),
         }),
+        async () => await pinnedCodexPath(kernel),
       );
     };
 
@@ -245,6 +249,14 @@ export default implementDaemon(manifest, {
           ...codexSettingsSource(
             () => kernel.config.collection(CODEX_SETTINGS as ConfigCollectionDef<SettingsItem>),
             listener => kernel.config.watch(CODEX_SETTINGS, listener),
+            {
+              ...codexRuntimesKit,
+              // Ticking Codex on a machine that has none installs Ferretry's pinned copy (`lib/pinned.ts`).
+              ...codexInstallKit(kernel, async path => {
+                const seen = await probe.version(path);
+                return seen.state === 'ok' ? seen.version : undefined;
+              }),
+            },
           ),
           // The setup import's write of a Codex settings component: this plugin's own file, create only.
           put: codexSettingsPut(kernel.config),
