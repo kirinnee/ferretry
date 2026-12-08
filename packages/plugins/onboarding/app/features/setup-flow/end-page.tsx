@@ -19,6 +19,7 @@ import {
   useSlotHasUsablePanels,
 } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
+import { PAST_CONVERSATIONS_LINE } from '@ferretry/plugin-runtimes/contract';
 
 import './end-page.css';
 import { ONBOARDING_END_SLOT } from '../../../contract/index.ts';
@@ -145,6 +146,9 @@ export function EndPage({
           <Picture>{picture}</Picture>
         )}
         <SetupSummary daemon={daemon} steps={summary} />
+        <p className="fy-end__note" data-flow-end-conversations="">
+          {PAST_CONVERSATIONS_LINE}
+        </p>
         <DefaultsSummary daemon={daemon} steps={summary} />
         {offers.includes(GITHUB_OFFER) ? <GithubOffer daemon={daemon} /> : null}
         {action === undefined ? null : (

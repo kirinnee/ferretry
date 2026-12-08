@@ -12,12 +12,11 @@ import type { HostPlatform } from './host-platform.ts';
 import { packageRunner } from './package-run.ts';
 import { supportedKinds } from '../lib/harness-kind.ts';
 import type { HarnessLocation } from '../lib/service/foreign.ts';
-import { ToolInstallService } from '../lib/service/tool-install.ts';
-import type { RuntimesHarnessKit } from '../../contract/harness-kit.ts';
+import { ToolInstallService, type ToolInstallKit } from '../lib/service/tool-install.ts';
 import type { HarnessKind } from '../lib/manifest.ts';
 
 /** What each harness's plugin gives Runtimes, read live (the installer asks for each plan). */
-type ToolInstallServiceKits = () => ReadonlyMap<HarnessKind, Pick<RuntimesHarnessKit, 'install'>>;
+type ToolInstallServiceKits = () => ReadonlyMap<HarnessKind, ToolInstallKit>;
 
 /** The commands an install looks up afresh: the harnesses, and the managers it chooses among. */
 const INSTALL_LOOKUPS: readonly string[] = [...supportedKinds(), 'npm', 'brew', 'apt-get'];
