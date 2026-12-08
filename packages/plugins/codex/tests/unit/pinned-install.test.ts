@@ -156,10 +156,14 @@ describe('installing the pinned Codex', () => {
     expect(new Set(w.spawned.map(call => call.program))).toEqual(new Set(['uname', 'tar']));
   });
 
-  test('a second install replaces the first and sweeps its folder', async () => {
+  test('a second install replaces the first and keeps it one generation; a third sweeps it', async () => {
     const w = world({ existing: true });
     const done = await installPinnedCodex(w.kernel, { accept: async () => true, refusal: 'no' }, releases);
     expect(done.installed).toBe(true);
+    expect(w.files.get(CURRENT)).not.toBe(`${OLD}\n`);
+    expect(w.files.has(BINARY)).toBe(true);
+    const third = await installPinnedCodex(w.kernel, { accept: async () => true, refusal: 'no' }, releases);
+    expect(third.installed).toBe(true);
     expect(w.folders.has(`/downloads/codex/${OLD}`)).toBe(false);
     expect(w.files.has(BINARY)).toBe(false);
   });
@@ -237,6 +241,29 @@ describe('after a pin bump', () => {
     expect(await verifiedPinnedCodexPath(w.kernel)).toBe(binary);
     expect(await pinnedCodexPath(w.kernel)).toBeUndefined();
     expect(await pinIsStale(w.kernel)).toBe(true);
+  });
+  test('the installer answers installed from the older verified copy, so a bump never reads Codex as missing', async () => {
+    const { w, binary } = older();
+    const { installer } = codexInstallKit(w.kernel, async () => CODEX_VERSION, releases);
+    expect(await installer.installed()).toBe(binary);
+    expect(w.spawned).toEqual([]);
+  });
+  test('a refresh install keeps the previous folder, which running ferrets and baked wrappers still point into; the next install sweeps it', async () => {
+    const { w } = older();
+    const previous = '/downloads/codex/0.0.1-' + OLDER;
+    const first = await installPinnedCodex(w.kernel, { accept: async () => true, refusal: 'no' }, releases);
+    expect(first.installed).toBe(true);
+    expect(w.folders.has(previous) || w.files.has(`${previous}/vendor/${TRIPLE}/bin/codex`)).toBe(true);
+    expect(w.removed).not.toContain(previous);
+    const second = await installPinnedCodex(w.kernel, { accept: async () => true, refusal: 'no' }, releases);
+    expect(second.installed).toBe(true);
+    expect(w.files.has(`${previous}/vendor/${TRIPLE}/bin/codex`)).toBe(false);
+  });
+  test('a machine that never installed Codex still answers not installed and downloads nothing', async () => {
+    const w = world();
+    const { installer } = codexInstallKit(w.kernel, async () => CODEX_VERSION, releases);
+    expect(await installer.installed()).toBeUndefined();
+    expect(w.spawned).toEqual([]);
   });
   test('the current pin is found by both and is not stale', async () => {
     const w = world({ existing: true });

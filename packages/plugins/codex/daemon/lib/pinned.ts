@@ -101,8 +101,12 @@ export function pinnedLaunchPrefix(binary: string): readonly string[] {
   return ['sh', '-c', 'PATH="$1${PATH:+:$PATH}"; export PATH; shift; exec "$@"', 'sh', codexPathDirectory(binary)];
 }
 
-/** Removes every install folder but `keep` and the one `current` names right now. Best effort: a leftover only costs disk. */
-async function sweep(kernel: Pick<KernelPorts, 'roots'>, keep: string): Promise<void> {
+/**
+ * Removes every install folder but `keep`, the one `current` names right now, and `previous` (the generation in use just
+ * before this install: wrappers baked at boot and running ferrets still point into it, so the NEXT install sweeps it).
+ * Best effort: a leftover only costs disk.
+ */
+async function sweep(kernel: Pick<KernelPorts, 'roots'>, keep: string, previous: string | undefined): Promise<void> {
   const root = kernel.roots.root('downloads');
   const base = root.resolve(BASE);
   if (!base.ok) return;
@@ -110,7 +114,7 @@ async function sweep(kernel: Pick<KernelPorts, 'roots'>, keep: string): Promise<
   const named = await currentFolder(kernel).catch(() => undefined);
   if (named === undefined) return;
   for (const name of names) {
-    if (name === keep || name === named || !FOLDER.test(name)) continue;
+    if (name === keep || name === named || name === previous || !FOLDER.test(name)) continue;
     const old = root.resolve(`${BASE}/${name}`);
     if (old.ok) await root.remove(old.value).catch(() => undefined);
   }
@@ -169,6 +173,8 @@ export async function installPinnedCodex(
   } catch (error) {
     return await abandon(error instanceof Error ? error.message : 'Codex could not be installed.');
   }
+  // Read before the publish moves the pointer: this is the generation the sweep must leave in place.
+  const previous = await pointerFolder(kernel).catch(() => undefined);
   try {
     // THE publish: every earlier step wrote only into the new folder.
     await root.publish(current, new TextEncoder().encode(`${folder}\n`), { mode: 0o600 });
@@ -178,7 +184,7 @@ export async function installPinnedCodex(
     if ((await currentFolder(kernel).catch(() => undefined)) !== folder)
       return await abandon(error instanceof Error ? error.message : 'Codex could not be installed.');
   }
-  await sweep(kernel, folder);
+  await sweep(kernel, folder, previous);
   const binary = await pinnedCodexPath(kernel);
   return binary === undefined
     ? { installed: false, sentence: 'The Codex release could not be unpacked.' }

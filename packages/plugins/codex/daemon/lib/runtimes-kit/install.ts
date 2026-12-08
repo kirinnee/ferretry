@@ -1,7 +1,7 @@
 import type { PinnedRelease } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { RuntimesHarnessKit } from '@ferretry/plugin-runtimes/contract';
-import { installPinnedCodex, pinnedCodexPath } from '../pinned.ts';
+import { installPinnedCodex, verifiedPinnedCodexPath } from '../pinned.ts';
 import { CODEX_RELEASES, CODEX_VERSION } from '../release.ts';
 
 /**
@@ -41,7 +41,8 @@ export function codexInstallKit(
           return { installed: false, reason: `Codex ${CODEX_VERSION} could not be installed. ${YOURSELF}` };
         }
       },
-      installed: async () => await pinnedCodexPath(kernel),
+      // The newest VERIFIED copy of ANY release: after a pin bump the older copy still runs, so Codex never reads as missing.
+      installed: async () => await verifiedPinnedCodexPath(kernel),
     },
   };
 }
