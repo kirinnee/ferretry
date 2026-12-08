@@ -124,6 +124,18 @@ export const StreamStartSchema = z.discriminatedUnion('purpose', [
     style: PauseStyleSchema.optional(),
     reply: ReplyRequestSchema.optional(),
   }),
+  /**
+   * Dictation on the machine (V-6a): live words, then the final text once for the whole take, then the stream ends. Nothing is sent
+   * to a ferret. Stop is the device muting; the machine ends the stream itself once the text has all gone down. `style` and `reply`
+   * are declared absent (never accepted) so the fields read as `undefined` on every start, and a client that sends one is refused.
+   */
+  z.strictObject({
+    t: z.literal('start'),
+    v: z.literal(1),
+    purpose: z.literal('dictate'),
+    style: z.undefined().optional(),
+    reply: z.undefined().optional(),
+  }),
 ]);
 export type StreamStart = z.infer<typeof StreamStartSchema>;
 

@@ -363,9 +363,11 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
           ? 'Show the active dictation recorder'
           : dictation.supported
             ? `Dictate — ${dictationShortcutLabel(settings.shortcut)}. ${
-                isOnDeviceEngine(dictation.engine)
-                  ? `${onDeviceModel(dictation.engine)?.shortName ?? 'The model'} transcribes on this device`
-                  : 'Your browser’s speech service transcribes it'
+                dictation.dictatingOn !== null
+                  ? `${dictation.dictatingOn}: no speech engine fits this device, so your voice goes to your machine, encrypted`
+                  : isOnDeviceEngine(dictation.engine)
+                    ? `${onDeviceModel(dictation.engine)?.shortName ?? 'The model'} transcribes on this device`
+                    : 'Your browser’s speech service transcribes it'
               }; ${
                 settings.afterDictation === 'insert'
                   ? 'the text goes into your draft when it is ready, with Undo'
