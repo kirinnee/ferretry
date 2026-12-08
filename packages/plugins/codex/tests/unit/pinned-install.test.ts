@@ -111,7 +111,7 @@ function world(options: Options = {}) {
       },
     },
   } as unknown as KernelPorts;
-  return { kernel, files, folders, spawned, removed };
+  return { kernel, files, folders, spawned, removed, downloads };
 }
 
 describe('the pinned Codex release', () => {
@@ -350,5 +350,105 @@ describe('the Codex installer the kit offers Runtimes', () => {
     const done = await kit(w).installer.run();
     expect(done.installed).toBe(false);
     expect(done.reason).toContain(`npm install -g @openai/codex@${CODEX_VERSION}`);
+  });
+});
+
+describe('when the disk or the root misbehaves during an install', () => {
+  const accept = { accept: async () => true, refusal: 'no' };
+
+  test('a pointer that names a folder with no program in it finds nothing', async () => {
+    const w = world({ existing: true });
+    w.files.delete(BINARY);
+    expect(await pinnedCodexPath(w.kernel)).toBeUndefined();
+    expect(await verifiedPinnedCodexPath(w.kernel)).toBeUndefined();
+  });
+
+  test('a root that cannot place the pointer says so and downloads and unpacks nothing', async () => {
+    const w = world();
+    const resolve = w.downloads.resolve;
+    w.downloads.resolve = (relative: string) =>
+      relative === 'codex/current' ? ({ ok: false as const } as never) : resolve(relative);
+    const done = await installPinnedCodex(w.kernel, accept, releases);
+    expect(done).toEqual({ installed: false, sentence: 'The Codex install folder could not be placed.' });
+    expect(w.spawned.map(call => call.program)).toEqual(['uname']);
+    expect(w.files.size).toBe(0);
+  });
+
+  test.each([
+    ['an error', new Error('disk is full'), 'disk is full'],
+    ['something that is not an error', 'nope', 'Codex could not be installed.'],
+  ])(
+    'a folder that cannot be made (%s) is a sentence and leaves the install in use alone',
+    async (_name, thrown, sentence) => {
+      const w = world({ existing: true });
+      w.downloads.makeDirectory = async () => {
+        throw thrown;
+      };
+      const done = await installPinnedCodex(w.kernel, accept, releases);
+      expect(done).toEqual({ installed: false, sentence });
+      expect(w.files.get(CURRENT)).toBe(`${OLD}\n`);
+    },
+  );
+
+  test.each([
+    ['an error', new Error('rename failed'), 'rename failed'],
+    ['something that is not an error', 42, 'Codex could not be installed.'],
+  ])(
+    'a publish that fails before the pointer moves (%s) abandons the new folder and keeps the old install',
+    async (_name, thrown, sentence) => {
+      const w = world({ existing: true });
+      w.downloads.publish = async () => {
+        throw thrown;
+      };
+      const done = await installPinnedCodex(w.kernel, accept, releases);
+      expect(done).toEqual({ installed: false, sentence });
+      expect(w.files.get(CURRENT)).toBe(`${OLD}\n`);
+      expect(w.files.has(BINARY)).toBe(true);
+      expect(w.removed).toHaveLength(1);
+    },
+  );
+
+  test('a publish that throws only after the pointer moved still counts: the folder it names is kept and found', async () => {
+    const w = world();
+    const publish = w.downloads.publish;
+    w.downloads.publish = async (path: string, bytes: Uint8Array) => {
+      await publish(path, bytes);
+      throw new Error('sync of the folder failed');
+    };
+    const done = await installPinnedCodex(w.kernel, accept, releases);
+    expect(done.installed).toBe(true);
+    if (!done.installed) return;
+    expect(done.binary).toMatch(NEW_BINARY);
+    expect(w.removed).toEqual([]);
+  });
+
+  test('a program that is gone by the time the install is read back is not reported as installed', async () => {
+    const w = world();
+    const done = await installPinnedCodex(
+      w.kernel,
+      {
+        accept: async path => {
+          w.files.delete(path);
+          return true;
+        },
+        refusal: 'no',
+      },
+      releases,
+    );
+    expect(done).toEqual({ installed: false, sentence: 'The Codex release could not be unpacked.' });
+  });
+});
+
+describe('the Codex installer when the root itself fails', () => {
+  test('run reports the failure with the manual command instead of throwing', async () => {
+    const w = world();
+    w.kernel.roots.root = () => {
+      throw new Error('no downloads root');
+    };
+    const done = await codexInstallKit(w.kernel, async () => CODEX_VERSION, releases).installer.run();
+    expect(done).toEqual({
+      installed: false,
+      reason: `Codex ${CODEX_VERSION} could not be installed. Install it yourself: npm install -g @openai/codex@${CODEX_VERSION}`,
+    });
   });
 });
