@@ -1,0 +1,67 @@
+/* An MCP App in the chat: the frame's box, the parent-drawn sheets and the "not shown" note. */
+.fy-render-frame--mcp-app {
+  display: block;
+  border: 0;
+  background: transparent;
+  min-height: 2rem;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.fy-render-frame--mcp-app[data-mcp-app-ready='true'] {
+  opacity: 1;
+}
+
+.fy-mcp-app {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-block: 8px;
+}
+
+.fy-mcp-app[data-prefers-border='true'] .fy-render-frame--mcp-app {
+  border: 1px solid var(--border, currentcolor);
+  border-radius: var(--radius-sm);
+}
+
+.fy-mcp-app__marker,
+.fy-mcp-app__note {
+  margin: 0;
+  font-size: 0.8125rem;
+  opacity: 0.75;
+}
+
+.fy-mcp-app__text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.fy-mcp-app-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--accent, currentcolor);
+  border-radius: var(--radius-sm);
+}
+
+.fy-mcp-app-sheet__ask {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.fy-mcp-app-sheet__args {
+  margin: 0;
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+}
+
+.fy-mcp-app-sheet__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
