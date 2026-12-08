@@ -1,0 +1,35 @@
+{
+  "name": "@ferretry/plugin-ferretry-harness",
+  "version": "5.0.0",
+  "private": true,
+  "description": "Ferretry's own coding agent: two harnesses (free, strict) run by `fy acp` as an ACP agent over stdio, an MCP client and an MCP Apps host",
+  "type": "module",
+  "ferretry": {
+    "id": "ferretry-harness",
+    "manifest": "./manifest.ts"
+  },
+  "exports": {
+    "./contract": "./contract/index.ts",
+    "./manifest": "./manifest.ts",
+    "./daemon": "./daemon/index.ts",
+    "./app": "./app/index.ts",
+    "./cli": "./cli/index.ts",
+    "./agent": "./agent/main.ts",
+    "./agent/providers": "./agent/providers/index.ts",
+    "./agent/modes/free": "./agent/modes/free/index.ts",
+    "./agent/modes/strict": "./agent/modes/strict/index.ts",
+    "./agent/tools": "./agent/tools/index.ts",
+    "./agent/mcp": "./agent/mcp/index.ts"
+  },
+  "dependencies": {
+    "@ferretry/kernel": "workspace:*",
+    "@ferretry/plugin-acp": "workspace:*",
+    "@ferretry/plugin-logins": "workspace:*",
+    "@ferretry/core-ferrets": "workspace:*",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@ferretry/plugin-claude-code": "workspace:*"
+  },
+  "sideEffects": false
+}
