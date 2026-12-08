@@ -78,6 +78,9 @@ nfpms:
 release:
   # replace: CD reruns must be idempotent — a rerun re-uploads the same tag's assets
   mode: replace
+  # A tag with a pre-release part (v5.0.0-rc.N) is published as a GitHub pre-release: GitHub's `releases/latest`, which
+  # every v4 updater and the one-line installer read, never names it.
+  prerelease: auto
   github:
     owner: kirinnee
     name: ferretry
@@ -94,6 +97,8 @@ homebrew_casks:
       - cask: ferretry@4
     ids: [archive]
     binaries: [fy, fyd, fyd-browser-worker]
+    # `auto`: a pre-release commits nothing to Casks/ (so `brew` never sees it). ferretry@4 overrides this below.
+    skip_upload: auto
     repository:
       owner: kirinnee
       name: ferretry

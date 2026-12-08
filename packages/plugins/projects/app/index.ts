@@ -57,11 +57,11 @@ const newFerretProjectsPanel = (client: ProjectsClient): AppComponent<PanelProps
     ((await loadPanels()).createNewFerretProjectsPanel as (client: ProjectsClient) => AppComponent<PanelProps>)(client),
   );
 
-/** The setup flow's last page ("Add your projects"): its module loads when the flow first draws it. */
-const foldersStepPanel = (client: ProjectsClient): AppComponent<PanelProps> =>
+/** The setup flow's last page ("Your first ferret"): its module loads when the flow first draws it. */
+const firstFerretStepPanel = (client: ProjectsClient): AppComponent<PanelProps> =>
   lazyComponent<PanelProps>(async () =>
     (
-      ((await import(`./views/${'folders-step'}.tsx`)) as Record<string, unknown>).createFoldersStep as (
+      ((await import(`./views/${'first-ferret-step'}.tsx`)) as Record<string, unknown>).createFirstFerretStep as (
         client: ProjectsClient,
       ) => AppComponent<PanelProps>
     )(client),
@@ -90,7 +90,7 @@ export default provideToShell(
       },
       panels: {
         'new-ferret-projects': newFerretProjectsPanel(client),
-        'onboarding-step': forSubject('projects.folders', foldersStepPanel(client)),
+        'onboarding-step': forSubject('projects.first-ferret', firstFerretStepPanel(client)),
         'github-step': forSubject('projects.github', githubStepPanel(client)),
       },
     }),

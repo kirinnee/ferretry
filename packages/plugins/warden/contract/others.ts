@@ -26,7 +26,11 @@ export interface UsageHeadroomApi {
 }
 export const UsagePort = definePort<UsageHeadroomApi>('usage');
 
-/** Logins' list; each row is read as `FleetCredentialView` (`daemon/lib/foreign-pack.ts`): its sign-in word, quota windows and budget. */
+/**
+ * Logins' list; each row is read as `FleetCredentialView` (`daemon/lib/foreign-pack.ts`): its sign-in word, quota windows and budget.
+ * A row now also carries `pool` (`personal` | `work`, absent = fail closed: never an auto-move target, never auto-moved) and
+ * `provider` (`anthropic` | `openai`), and while a login is ended an `ended` fact (`LoginViewSchema`). Nothing reads them yet.
+ */
 export interface LoginFactsApi {
   list(): Promise<{ readonly logins: readonly object[] }>;
 }
