@@ -2,6 +2,7 @@ import { appAction, definePlugin, panel, route, settingsTab, verb } from '@ferre
 import { HOSTED_APP_ORIGIN } from '@ferretry/kernel/contract';
 import { audit, cap, GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { FerretsPort, Logins } from '@ferretry/core-ferrets/contract';
+import { AsksPort } from '@ferretry/core-asks/contract';
 import { VaultPort } from '@ferretry/core-vault/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
 import { PRESET_ENV_NAMES } from './contract/preset-env-names.ts';
@@ -52,7 +53,9 @@ export default definePlugin({
   words: LOGINS_WORDS,
 
   needs: { vault: VaultPort, gate: GatePort },
-  uses: { browsers: BrowsersPort, ferrets: FerretsPort },
+  // `asks` (P5's "a login ended" notice) and `ferrets` (`markLoginEnded`, which P1 calls) are `uses`, not `needs`: a hard need
+  // would make every host that boots Logins supply both, and the one-time notice and mark must never stop a boot.
+  uses: { browsers: BrowsersPort, ferrets: FerretsPort, asks: AsksPort },
   provides: { logins: LoginsPort, loginChanges: LoginChangesPort, loginEnvImport: LoginEnvImportPort },
 
   actions: {

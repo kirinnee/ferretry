@@ -104,6 +104,10 @@ export const METRICS: readonly (readonly [key: string, label: string])[] = [
   ['phaseFirstRoute', 'N7-a … → the daemon answered its first route that is not the plugin list or health'],
   ['phasePaint', 'N7-a … → the page’s first paint'],
   ['phaseReadable', 'N7-a … → the first readable agenda row (the same stretch as 1a)'],
+  [
+    'openFirstRows',
+    'PR4 Cold open, navigation → the first agenda text on screen, held by the device or live (1a is the first LIVE row)',
+  ],
   ['sessionsAtOpen', 'N7-b Sessions (sockets to the daemon) dialled by the time the agenda is readable'],
   ['sessionsAfterWatch', 'N7-b … dialled after the post-open watch (every stream is a session of its own)'],
   [

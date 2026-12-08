@@ -1,5 +1,5 @@
 /**
- * "YOUR DAEMONS" IS ROUND-SAFE AND CENTRED (owner asks &B210 and &B211, 2026-11-25). A real browser draws the REAL daemons
+ * "YOUR DAEMONS" IS ROUND-SAFE (owner ask &B210, 2026-11-25). A real browser draws the REAL daemons
  * page (`fixtures/daemons-scene.tsx`, fake data) in every state it has (plain, with Back, with the device-refused notice,
  * both) at a phone (390) and a desktop (1440), light and dark, in the default look (Studio) and in every look that rounds
  * its controls into a pill or its panels past 16px (Gen Z, Neumorphism, Glass, Lucid, Briefing), and asserts:
@@ -7,7 +7,8 @@
  *  1. ROUND-SAFE: no content (a line of text, an icon, a button) leaves the inner rounded rectangle of the box it sits in
  *     (`round-safe.ts`: geometry, not a look). The rule itself is the theme's (`styles/tokens/base-style.css`, "ROUND-SAFE
  *     GEOMETRY"); this is what makes it stay true for a surface somebody writes next.
- *  2. CENTRED: the ferret's centre is the page column's centre within 2 px, in every state (&B211).
+ *
+ * (The page once had a hero ferret whose centring was asserted here (&B211); O4 deleted the hero, so that case is gone.)
  *
  * Set `FY_ROUND_SAFE_SHOTS_DIR` to keep `<look>-<viewport>-<scheme>-<state>.png`.
  */
@@ -84,19 +85,6 @@ const STATES = [
   { name: 'refused', query: '&refused=1' },
   { name: 'back-refused', query: '&back=1&refused=1' },
 ] as const;
-
-/** The ferret's centre and the column's centre, in px: the hero's box and the page's reading column (its content box). */
-const centres = async (tab: Page): Promise<{ ferret: number; column: number }> =>
-  await tab.evaluate(() => {
-    const hero = document.querySelector('.fy-pair-hero') as HTMLElement;
-    const main = document.querySelector('main') as HTMLElement;
-    const h = hero.getBoundingClientRect();
-    const m = main.getBoundingClientRect();
-    const style = getComputedStyle(main);
-    const left = m.left + Number.parseFloat(style.paddingLeft);
-    const right = m.right - Number.parseFloat(style.paddingRight);
-    return { ferret: (h.left + h.right) / 2, column: (left + right) / 2 };
-  });
 
 for (const look of LOOKS) {
   for (const viewport of VIEWPORTS) {
@@ -181,10 +169,6 @@ for (const look of LOOKS) {
                 });
               }
             });
-          it(`${state.name}: the ferret is centred over the column, within 2 px`, async () => {
-            const { ferret, column } = await centres(tabs.get(state.name) as Page);
-            expect(Math.abs(ferret - column), `ferret ${ferret}, column ${column}`).toBeLessThanOrEqual(2);
-          });
         }
       });
     }

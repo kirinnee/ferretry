@@ -10,14 +10,20 @@ import { daemonConnection } from '../../../app/shell.ts';
 import { DaemonResponseError } from '../../../app/shell.ts';
 import { agendaItem } from '../../support/app/agenda-inbox.tsx';
 
+import { heldWorld } from '../../support/app/held-roll-up.ts';
+import type { AgendaCall } from '../../../app/lib/agenda-call.ts';
+
 /** The roll-up over a scripted fetcher, through the half's client. */
 const fetchAgendaRollup = (connection: DaemonConnection, fetcher: TestFetch) =>
-  fetchRollup(connection, callFromFetch(fetcher));
+  fetchRollup(connection, callFromFetch(fetcher)).then(read => read.boards);
 class AgendaRollupStore extends RollupStore {
   constructor(fetcher: TestFetch) {
     super(callFromFetch(fetcher));
   }
 }
+
+/** A store over one client directly (the held tests hand their own). */
+class RollupStoreOver extends RollupStore {}
 
 const daemon = daemonConnection({ daemonId: 'daemon-a' });
 const other = daemonConnection({ daemonId: 'daemon-b' });
@@ -50,7 +56,10 @@ describe('fetchAgendaRollup', () => {
       return reply(pages.shift());
     });
     expect([...boards.keys()]).toEqual(['a', 'b', 'c']);
-    expect(calls).toEqual(['https://daemon.test/v1/agenda/open', 'https://daemon.test/v1/agenda/open?after=b']);
+    expect(calls).toEqual([
+      'https://daemon.test/v1/agenda/open?view=summary',
+      'https://daemon.test/v1/agenda/open?view=summary&after=b',
+    ]);
   });
 
   it('fails on a refusal, on a page that is not the contract and on a daemon that never stops', async () => {
@@ -150,5 +159,167 @@ describe('AgendaRollupStore', () => {
     failing.clearDaemon(daemon.daemonId);
     await pending;
     expect(failing.getSnapshot().complete.size).toBe(0);
+  });
+});
+
+// ─── held on the device: drawn before the daemon answers, confirmed by a 304 ────────────────────────────────────────────
+
+const settleMicrotasks = async (): Promise<void> => {
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+};
+
+describe('the roll-up held on this device', () => {
+  const one = { sessions: [{ sessionId: 's', items: [agendaItem('A1')] }] };
+  const two = {
+    '': { sessions: [{ sessionId: 'a', items: [agendaItem('A1')] }], next: 'a' },
+    a: { sessions: [{ sessionId: 'b', items: [agendaItem('A2')] }] },
+  };
+
+  it('draws the held roll-up at once on a new page, before the daemon has said anything, and never calls it complete', async () => {
+    const world = heldWorld({ '': one });
+    await new RollupStoreOver(world.client()).read(daemon);
+
+    world.daemon.hang = true;
+    const reopened = new RollupStoreOver(world.client());
+    void reopened.read(daemon);
+    await settleMicrotasks();
+
+    const snapshot = reopened.getSnapshot();
+    expect([...(snapshot.held.get(daemon.daemonId)?.boards.keys() ?? [])]).toEqual(['s']);
+    expect(snapshot.held.get(daemon.daemonId)?.savedAt).toBe(1_000);
+    expect(snapshot.boards.has(daemon.daemonId)).toBe(false);
+    expect(snapshot.complete.has(daemon.daemonId)).toBe(false);
+  });
+
+  it('asks again with the tag it holds, and a 304 on every page replaces nothing and tells nobody', async () => {
+    const world = heldWorld({ '': two[''], a: two.a });
+    const first = new RollupStoreOver(world.client());
+    await first.read(daemon);
+    expect(world.daemon.asked.map(each => each.ifNoneMatch)).toEqual([undefined, undefined]);
+
+    let heard = 0;
+    first.subscribe(() => (heard += 1));
+    const before = first.getSnapshot();
+    await first.read(daemon);
+
+    expect(world.daemon.asked.slice(2).map(each => each.ifNoneMatch !== undefined)).toEqual([true, true]);
+    expect(first.getSnapshot()).toBe(before);
+    expect(heard).toBe(0);
+  });
+
+  it('a new page whose live read is a 304 holds the live roll-up and retires the held rows', async () => {
+    const world = heldWorld({ '': one });
+    await new RollupStoreOver(world.client()).read(daemon);
+    const reopened = new RollupStoreOver(world.client());
+    await reopened.read(daemon);
+    const snapshot = reopened.getSnapshot();
+    expect(snapshot.complete.has(daemon.daemonId)).toBe(true);
+    expect(snapshot.held.has(daemon.daemonId)).toBe(false);
+    expect(world.daemon.asked.at(-1)?.ifNoneMatch).toBeDefined();
+  });
+
+  it('a live read that changed the roll-up replaces the held one', async () => {
+    const world = heldWorld({ '': one });
+    await new RollupStoreOver(world.client()).read(daemon);
+    world.daemon.pages = { '': { sessions: [{ sessionId: 't', items: [agendaItem('A9')] }] } };
+    const reopened = new RollupStoreOver(world.client());
+    await reopened.read(daemon);
+    expect([...(reopened.getSnapshot().boards.get(daemon.daemonId)?.keys() ?? [])]).toEqual(['t']);
+    expect(reopened.getSnapshot().held.has(daemon.daemonId)).toBe(false);
+  });
+
+  it('draws nothing when a page of the held roll-up is missing, no longer parses, or the store was wiped', async () => {
+    const world = heldWorld({ '': two[''], a: two.a });
+    await new RollupStoreOver(world.client()).read(daemon);
+
+    // The last page is gone (evicted): a part of a roll-up is never drawn as the whole.
+    const keys = [...((world.store as unknown as { keys?: () => string[] }).keys?.() ?? [])];
+    void keys;
+    await world.store.drop(
+      JSON.stringify([
+        'GET /v1/agenda/open',
+        [],
+        [
+          ['after', 'a'],
+          ['view', 'summary'],
+        ].sort(([x], [y]) => ((x ?? '') < (y ?? '') ? -1 : 1)),
+        [['x-fy-agenda-channel', '2']],
+      ]),
+    );
+    world.daemon.hang = true;
+    const missing = new RollupStoreOver(world.client());
+    void missing.read(daemon);
+    await settleMicrotasks();
+    expect(missing.getSnapshot().held.has(daemon.daemonId)).toBe(false);
+
+    const wiped = heldWorld({ '': one });
+    await new RollupStoreOver(wiped.client()).read(daemon);
+    await wiped.store.wipe();
+    wiped.daemon.hang = true;
+    const after = new RollupStoreOver(wiped.client());
+    void after.read(daemon);
+    await settleMicrotasks();
+    expect(after.getSnapshot().held.size).toBe(0);
+  });
+
+  it('holds nothing for a route the shell does not keep, and a held body that is not a page is not drawn', async () => {
+    const world = heldWorld({ '': one });
+    const refused = (): AgendaCall => ({ ...world.client(), keeps: () => false });
+    await new RollupStoreOver(refused()).read(daemon);
+    world.daemon.hang = true;
+    const reopened = new RollupStoreOver(refused());
+    void reopened.read(daemon);
+    await settleMicrotasks();
+    expect(reopened.getSnapshot().held.size).toBe(0);
+
+    const key = JSON.stringify(['GET /v1/agenda/open', [], [['view', 'summary']], [['x-fy-agenda-channel', '2']]]);
+    await world.store.put(key, { etag: '"x"', body: { sessions: 'not a list' } });
+    const bad = new RollupStoreOver(world.client());
+    void bad.read(daemon);
+    await settleMicrotasks();
+    expect(bad.getSnapshot().held.size).toBe(0);
+  });
+
+  it('draws nothing from a held roll-up that never ends, and a look that lands after the live read changes nothing', async () => {
+    // A held page whose `next` names itself: a part of a roll-up that never reaches its last page is not the roll-up.
+    const looping = heldWorld({ '': { sessions: [], next: 'a' }, a: { sessions: [], next: 'a' } });
+    await new RollupStoreOver(looping.client()).read(daemon);
+    looping.daemon.hang = true;
+    const endless = new RollupStoreOver(looping.client());
+    void endless.read(daemon);
+    await settleMicrotasks();
+    expect(endless.getSnapshot().held.size).toBe(0);
+
+    // The device's store answers the look slowly: the live read lands first, and the late look is dropped.
+    const slow = heldWorld({ '': one });
+    await new RollupStoreOver(slow.client()).read(daemon);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const get = slow.store.get.bind(slow.store);
+    let looks = 0;
+    slow.store.get = async key => {
+      looks += 1;
+      if (looks === 1) await gate;
+      return await get(key);
+    };
+    const late = new RollupStoreOver(slow.client());
+    await late.read(daemon);
+    expect(late.getSnapshot().complete.has(daemon.daemonId)).toBe(true);
+    release();
+    await settleMicrotasks();
+    expect(late.getSnapshot().held.size).toBe(0);
+  });
+
+  it('forgetting a machine drops its held rows, and a look still in flight lands nowhere', async () => {
+    const world = heldWorld({ '': one });
+    await new RollupStoreOver(world.client()).read(daemon);
+    world.daemon.hang = true;
+    const reopened = new RollupStoreOver(world.client());
+    void reopened.read(daemon);
+    reopened.clearDaemon(daemon.daemonId);
+    await settleMicrotasks();
+    expect(reopened.getSnapshot().held.size).toBe(0);
   });
 });

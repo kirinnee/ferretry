@@ -111,16 +111,20 @@ describe('after "Passkey added" the unlock is the next step on the same card (S-
         expect(unlock.height).toBeGreaterThanOrEqual(43);
         if (variant.phone) expect(unlock.width, 'not the full width at 390').toBeLessThan(column.width - 40);
         // One primary on the card: Unlock is the way on, "Continue" stands back until it is done.
+        // The frame's own buttons (O4): the primary slot is empty while Unlock is next, and Continue stands back as the quiet one.
+        expect(await tab.locator('[data-step-next]').count(), 'no second primary while Unlock is next').toBe(0);
         expect(
-          await tab.locator('[data-paired-continue]').getAttribute('data-variant'),
+          await tab.locator('[data-step-quiet]').innerText(),
           'Continue is the quiet answer while Unlock is next',
-        ).toBeNull();
+        ).toBe('Continue');
         await tab.locator('[data-passkey-unlock]').click();
         await tab.waitForSelector('[data-passkey-unlocked]');
         expect(
-          await tab.locator('[data-paired-continue]').getAttribute('data-variant'),
+          await tab.locator('[data-step-next]').getAttribute('data-variant'),
           'Continue is the way on once unlocked',
         ).toBe('primary');
+        expect(await tab.locator('[data-step-next]').innerText()).toBe('Continue');
+        expect(await tab.locator('[data-step-quiet]').count(), 'the quiet Continue is gone').toBe(0);
         expect(await tab.locator('main').innerText()).toContain('Passkey added and this device is unlocked.');
         expect(
           await tab.evaluate(
