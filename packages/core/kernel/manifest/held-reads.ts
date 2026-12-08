@@ -67,8 +67,12 @@ export function memoryHeldStore(
       return { etag: row.etag, body: row.body, savedAt: row.savedAt };
     },
     async put(key, held) {
+      // The 304 path hands back the very body it got from `get`: reuse its measured size, never serialise it again.
+      const prior = rows.get(key);
+      const bytes = prior !== undefined && prior.body === held.body ? prior.bytes : bodyBytes(held.body);
       forget(key);
-      const bytes = bodyBytes(held.body);
+      // A body that can never fit is refused before anything else is evicted.
+      if (bytes > byteLimit) return;
       rows.set(key, { ...held, savedAt: now(), bytes });
       heldBytes += bytes;
       for (const oldest of rows.keys()) {

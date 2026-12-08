@@ -353,4 +353,35 @@ describe('memoryHeldStore byte cap', () => {
     expect(await store.get('a')).toBeDefined();
     expect(await store.get('e')).toBeDefined();
   });
+
+  it('refuses a body over the cap before evicting anything: the other held rows survive', async () => {
+    const store = memoryHeldStore();
+    const megabyte = 'x'.repeat(1024 * 1024 - 2);
+    for (const key of ['a', 'b', 'c']) await store.put(key, { etag: '"1"', body: megabyte });
+    await store.put('big', { etag: '"1"', body: 'x'.repeat(5 * 1024 * 1024) });
+    expect(await store.get('a')).toBeDefined();
+    expect(await store.get('b')).toBeDefined();
+    expect(await store.get('c')).toBeDefined();
+    expect(await store.get('big')).toBeUndefined();
+  });
+
+  it('a put of the same body object does not measure it again (the 304 path)', async () => {
+    const store = memoryHeldStore();
+    const body = { rows: ['x'.repeat(1024)] };
+    await store.put('a', { etag: '"1"', body });
+    const original = JSON.stringify;
+    let measured = 0;
+    JSON.stringify = ((...args: Parameters<typeof JSON.stringify>) => {
+      measured += 1;
+      return original(...args);
+    }) as typeof JSON.stringify;
+    try {
+      const held = await store.get('a');
+      await store.put('a', { etag: '"1"', body: held?.body });
+    } finally {
+      JSON.stringify = original;
+    }
+    expect(measured).toBe(0);
+    expect(await store.get('a')).toMatchObject({ etag: '"1"', body });
+  });
 });
