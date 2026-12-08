@@ -1,0 +1,92 @@
+import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
+import { LaunchRefusal, materializeSkills, type HarnessFacts, type LaunchSpec } from '@ferretry/core-ferrets/contract';
+import { PROVIDER_PLAN_FILE, SUBSCRIPTION_REFUSAL, type AgentMode, type ProviderPlan } from '../../contract/index.ts';
+import { CHOICE } from './models.ts';
+
+/** Where the agent keeps what it stores by hash: MCP App HTML, `<sha256>.html`. The daemon reads ONLY from here. */
+export const APPS_FOLDER = 'apps';
+/** Where the agent keeps one folder per ACP session, each holding its append-only `journal.jsonl`. */
+const SESSIONS_FOLDER = 'sessions';
+
+/** A session id as `session/resume` takes it: one plain token, never a path. */
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
+
+export const FERRETRY_FACTS: Readonly<Record<AgentMode, HarnessFacts>> = {
+  free: facts('Ferretry Free'),
+  strict: facts('Ferretry Strict'),
+};
+
+function facts(displayName: string): HarnessFacts {
+  return {
+    displayName,
+    instructionFile: 'AGENTS.md',
+    skillsDir: 'skills',
+    // The agent takes MCP servers on `session/new` and `session/resume`, never from a file; `file` is the contract's required
+    // name and `acp` makes MCP's launch parts serve this harness.
+    mcp: { format: 'json', file: 'mcp.json', acp: true },
+    transcriptFormat: 'acp-v1',
+    catalogHalf: 'ferretry',
+  };
+}
+
+export function ferretryHomes(kernel: Pick<KernelPorts, 'roots'>) {
+  const root = (ferret: FerretId): RootHandle => {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(ferret))
+      throw new LaunchRefusal('The Ferretry harness needs a plain ferret ID');
+    return kernel.roots.root('agent-homes', { ferret, subfolder: ferret });
+  };
+  const resolve = (home: RootHandle, relative: string): FencedPath => {
+    const at = home.resolve(relative);
+    if (!at.ok) throw new LaunchRefusal('The private Ferretry harness home could not be placed');
+    return at.value;
+  };
+  const homeFor = async (ferret: FerretId) => resolve(root(ferret), '');
+  return {
+    root,
+    resolve,
+    homeFor,
+    /**
+     * Writes what the agent reads at its start, inside this ferret's home only: the instruction file, the skills, the names-only
+     * provider plan and the two folders the agent writes into. The plan holds variable NAMES and a wire, never a value: the value
+     * reaches the child through the Vault's launch environment.
+     */
+    async prepareHome(spec: LaunchSpec, plan: ProviderPlan | undefined) {
+      if (spec.home !== (await homeFor(spec.ferret)))
+        throw new LaunchRefusal('The launch home is not this ferret’s Ferretry harness home');
+      if (spec.credential !== undefined) throw new LaunchRefusal(SUBSCRIPTION_REFUSAL);
+      if (spec.model !== undefined && !CHOICE.test(spec.model))
+        throw new LaunchRefusal('Choose a Ferretry harness model by its plain id');
+      const home = root(spec.ferret);
+      const all = kernel.roots.root('agent-homes');
+      await all.ensurePrivateDirectory(resolve(all, spec.ferret));
+      for (const folder of [APPS_FOLDER, SESSIONS_FOLDER, 'tmp'])
+        await home.makeDirectory(resolve(home, folder), { mode: 0o700 });
+      await materializeSkills(home, spec.parts, []);
+      const instruction = resolve(home, 'AGENTS.md');
+      const text = [
+        ...spec.instructions.map(item => item.text),
+        ...spec.parts.flatMap(part => (part.kind === 'instruction' ? [part.text] : [])),
+      ].join('\n\n');
+      await home.writeText(instruction, `${text}\n`);
+      const files = [instruction];
+      if (plan !== undefined) {
+        const planFile = resolve(home, PROVIDER_PLAN_FILE);
+        await home.writeText(planFile, `${JSON.stringify(plan, null, 2)}\n`, { mode: 0o600 });
+        files.push(planFile);
+      }
+      return { files, args: [] };
+    },
+    /** Whether a session is in this ferret's own home (`sessions/<id>/journal.jsonl`): `false` only when proved absent. */
+    async hasSession(ferret: FerretId, session: string): Promise<boolean | undefined> {
+      try {
+        if (!SESSION_ID.test(session)) return false;
+        const home = root(ferret);
+        const at = home.resolve(`${SESSIONS_FOLDER}/${session}/journal.jsonl`);
+        if (!at.ok) return false;
+        return (await home.lstat(at.value))?.kind === 'file';
+      } catch {
+        return undefined;
+      }
+    },
+  };
+}

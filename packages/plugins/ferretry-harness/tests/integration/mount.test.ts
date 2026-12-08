@@ -45,8 +45,8 @@ const mount = async () =>
     uses: { logins: {}, acp: {}, ferrets: {} },
   });
 
-describe('the plugin mounts in a real host with nothing built yet', () => {
-  test('both harness keys are registered, refuse a subscription and discover as not built', async () => {
+describe('the plugin mounts in a real host', () => {
+  test('both harness keys are registered, refuse a subscription and discover as built in', async () => {
     const host = await mount();
     const probe = host.provided(Probe);
     expect([...probe.keys()].sort()).toEqual([HARNESS_KEYS.free, HARNESS_KEYS.strict]);
@@ -54,7 +54,7 @@ describe('the plugin mounts in a real host with nothing built yet', () => {
       const harness = probe.harness(key);
       expect(harness?.key).toBe(key);
       expect(harness?.subscriptionRefusal).toBe(SUBSCRIPTION_REFUSAL);
-      expect(await harness?.discover()).toMatchObject({ found: false });
+      expect(await harness?.discover()).toMatchObject({ found: true, source: 'builtin' });
     }
     await host.stop();
   });
