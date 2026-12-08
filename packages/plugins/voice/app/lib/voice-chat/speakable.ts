@@ -1,5 +1,5 @@
 /**
- * MARKDOWN → WHAT IS SAID ALOUD. The pure half of "Read aloud" (`docs/voice.md`, F137 slice 1).
+ * MARKDOWN → WHAT IS SAID ALOUD. The pure half of "Read aloud" (`docs/voice/reply-voice.md`, F137 slice 1).
  *
  * A reply is written for eyes: code fences, tables, pictures, links and references are all fine on a
  * screen and all awful in a voice. This turns the markdown into a short list of **segments** — one

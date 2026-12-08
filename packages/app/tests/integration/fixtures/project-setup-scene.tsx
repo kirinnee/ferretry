@@ -38,7 +38,14 @@ export const MACHINE: FakeMachine = {
   address: 'http://127.0.0.1:40245',
   steps: [
     { plugin: 'onboarding', id: 'name', title: 'Name this machine', order: 5, group: 'This machine' },
-    { plugin: 'projects', id: 'folders', title: 'Add your projects', order: 90, side: 'client', group: 'Projects' },
+    {
+      plugin: 'projects',
+      id: 'first-ferret',
+      title: 'Your first ferret',
+      order: 90,
+      side: 'client',
+      group: 'Projects',
+    },
   ],
 };
 
@@ -47,6 +54,8 @@ const at = '2026-08-01T10:00:00.000Z';
 const folder = (name: string) => ({ name, kind: 'folder', isRepo: false, hidden: false, modifiedAt: at });
 /** The projects this machine registered, in the page's order: the page asks for them again on every visit. */
 const registered: { id: string; name: string; path: string; source: string; createdAt: string }[] = [];
+/** The ferrets this machine started, by request id (what a start repeated with the same id answers). */
+const started = new Map<string, string>();
 
 const fake = new FakeDaemon(MACHINE);
 // The machine's own disk: what it was told (step answers, registered projects) outlives the page, as a real daemon's does, so a
@@ -64,7 +73,13 @@ try {
 }
 const save = (): void =>
   window.localStorage.setItem(DISK, JSON.stringify({ states: Object.fromEntries(fake.states), projects: registered }));
-const answers = (request: { method: string; path: string; body?: unknown; query?: Record<string, string> }) => {
+const answers = (request: {
+  method: string;
+  path: string;
+  body?: unknown;
+  query?: Record<string, string>;
+  headers?: Record<string, string>;
+}) => {
   if (request.method === 'GET' && request.path === '/v1/projects') return json(registered);
   if (request.method === 'GET' && request.path === '/v1/projects/folders') {
     const path = request.query?.path ?? HOME;
@@ -74,6 +89,39 @@ const answers = (request: { method: string; path: string; body?: unknown; query?
       entries: path === HOME ? [folder('atlas'), folder('harbour')] : [],
       truncated: false,
     });
+  }
+  // A machine whose one tool is signed in and can start a ferret (the first ferret's "Runs on" has one choice).
+  if (request.method === 'GET' && request.path === '/v1/runtimes')
+    return json({
+      format: 'present',
+      runtimes: [
+        {
+          id: 'rt-claude-default',
+          name: 'claude-default',
+          wrapper: 'claude-default',
+          harness: 'claude-code',
+          credential: { id: 'claude-personal', store: 'host', status: 'ready' },
+          profile: 'Default',
+          stack: {
+            harness: 'claude-code',
+            available: { available: true },
+            applied: [],
+            skipped: [],
+            conflicts: [],
+            partial: [],
+          },
+          modelSet: { source: 'harness-default' },
+          launch: { available: true },
+          sameAs: [],
+        },
+      ],
+    });
+  // The first ferret's start (O7): idempotent on its request id, as the real daemon is, so a repeat answers the ferret it made.
+  if (request.method === 'POST' && request.path === '/v1/ferrets') {
+    const id = request.headers?.['x-fy-request-id'] ?? 'no-request-id';
+    const known = started.get(id) ?? `ferret-${started.size + 1}`;
+    started.set(id, known);
+    return json({ id: known });
   }
   if (request.method === 'POST' && request.path === '/v1/projects') {
     const body = request.body as { path: string };
@@ -110,6 +158,7 @@ const transport = new FakeTransport(request => {
   states: () => Object.fromEntries(fake.states),
   mutations: () => fake.mutations,
   registered: () => registered,
+  started: () => [...started.entries()],
   ledger: () => window.localStorage.getItem('fy:onboarding:client'),
   later: () => window.localStorage.getItem('fy:onboarding:later'),
 };

@@ -4,7 +4,7 @@ import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { IDLE } from '../lib/voice-chat/read-aloud.ts';
 
 /**
- * "READING ALOUD" WHILE A REPLY IS READ ON ITS OWN (F137 slice 2; `docs/voice.md` › Auto-read replies).
+ * "READING ALOUD" WHILE A REPLY IS READ ON ITS OWN (F137 slice 2; `docs/voice/reply-voice.md` › Auto-read replies).
  *
  * A reply the person did not ask for by pressing a button needs one obvious thing on screen that says
  * what is happening and how to stop it: icon AND words, a 44 px Stop, and the way to stop said in words
