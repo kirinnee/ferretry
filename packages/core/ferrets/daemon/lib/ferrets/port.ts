@@ -227,6 +227,9 @@ export function ferretsPort(service: FerretsService, consumer: string): FerretsA
       if (!warden) throw new ApiError(403, 'only the Warden marks a ferret stalled', 'forbidden');
       return await service.markStalled(ferret, stalled);
     },
+    // Logins' alone, and not yet acted on: the stubs accept the call and do nothing until the core PR that writes the mark.
+    markLoginEnded: async () => undefined,
+    markLoginRestored: async () => undefined,
     workFolder: ferret => service.workFolder(ferret),
     sitrep: ferret => service.sitrep(ferret),
     summary: ferret => service.summary(ferret),
