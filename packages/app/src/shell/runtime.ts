@@ -21,6 +21,7 @@ import { BUILD_TIME } from '@ferretry/kernel/contract';
 import type { RouteDecl } from '@ferretry/kernel/manifest';
 import { DaemonReachCache } from './every-daemon.ts';
 import { GrantsCache } from './grants-cache.ts';
+import type { HeldStores } from '../storage/held-store.ts';
 import { ShapeMemory } from './shape-memory.ts';
 import type { PluginReach } from './plugin-identity.tsx';
 import type { Authority, Axis, CapabilityName, ViewPlace } from './view-place.tsx';
@@ -124,6 +125,12 @@ export interface ShellRuntimeOptions {
    * behind (`shell/shape-memory.ts` says what is and is never kept). Absent, it lives in the daemon list's own store.
    */
   readonly shape?: ShapeMemory;
+  /**
+   * The device's sealed store of held reads, one per daemon (`storage/held-store.ts`). It is wiped when the machine is
+   * unpaired or re-paired, when it refuses this device or is not the daemon paired, and when a plugin's standing there
+   * changes. Absent (no IndexedDB), every held read lives in memory for the page alone.
+   */
+  readonly held?: HeldStores | null;
 }
 
 const UNKNOWN: Authority = Object.freeze({ kind: 'unknown' });
@@ -165,6 +172,7 @@ export class ShellRuntime {
   /** THE one per-daemon grants cache (S1): every authority answer reads it. */
   readonly #grants: GrantsCache;
   readonly #shape: ShapeMemory | undefined;
+  readonly #held: HeldStores | undefined;
   /** Every route a compiled manifest declares, by key: what `authorityOf` reads a capability from. */
   readonly #routes: ReadonlyMap<string, RouteDecl>;
   readonly #places = new Map<string, { readonly version: number; readonly place: ViewPlace }>();
@@ -196,6 +204,7 @@ export class ShellRuntime {
 
   constructor(options: ShellRuntimeOptions) {
     this.#shape = options.shape ?? new ShapeMemory(options.daemons.store);
+    this.#held = options.held ?? undefined;
     this.#grants = new GrantsCache(
       () => this.#changed(),
       (daemon, rows) => {
@@ -699,6 +708,7 @@ export class ShellRuntime {
       surfaces: this.surfaces,
       ...(handler === undefined ? {} : { passkey: { daemon: paired, handler } }),
       learnName: name => this.daemons.learnMachine(paired.daemon, name),
+      ...(this.#held === undefined ? {} : { heldStore: this.#held.for(paired.daemon) }),
       personActing: () => this.#personActing(),
     });
     // An inventory change (start, a reconnect, `kernel.plugins-changed`) rebuilds the halves and hooks ONLY when some
@@ -715,6 +725,8 @@ export class ShellRuntime {
       const standings = standingsKey(this.surfaces, id => client.standing(id));
       if (standings !== heldStandings) {
         heldStandings = standings;
+        // What a plugin was allowed to say may have narrowed: nothing it said before is drawn again. The whole store goes.
+        void this.#held?.for(paired.daemon).wipe();
         this.#halves.clearDaemon(paired.daemon);
         this.#hooks.clearDaemon(paired.daemon);
       }
@@ -756,6 +768,8 @@ export class ShellRuntime {
     held.transport.close?.();
     this.#connections.set(daemon, why === 'replaced' ? { kind: 'refused', replaced: true } : { kind: 'refused' });
     this.#shape?.clear(daemon);
+    // A refusal (`4403`, or "not the daemon paired") is not proof of an unpair, but what this machine said is not drawn again.
+    void this.#held?.for(daemon).wipe();
     this.#grants.drop(daemon);
     this.#places.delete(daemon);
     this.#halves.dropDaemon(daemon);
@@ -792,6 +806,8 @@ export class ShellRuntime {
     }
     this.#connections.delete(daemon);
     this.#shape?.clear(daemon);
+    // Unpair, forget, remove, eviction by the machine limit, and a re-pair (before the new pairing is visible).
+    void this.#held?.forget(daemon);
     this.#grants.drop(daemon);
     this.#places.delete(daemon);
     // The only place a daemon's clients go: a re-pair opens a new connection, so its clients are new objects.
