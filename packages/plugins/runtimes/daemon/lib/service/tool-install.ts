@@ -127,11 +127,35 @@ function manualCommand(manager: PackageManager, args: readonly string[], needsAd
   return needsAdmin && SUDO_REMEDY[manager] ? `sudo ${command}` : command;
 }
 
+/** What a harness plugin says is Ferretry's own pinned copy of it. */
+type PinnedInstaller = NonNullable<RuntimesHarnessKit['installer']>;
+
+/** What one harness's plugin gives the installer: the package names, and the pinned copy when it has one. */
+export type ToolInstallKit = Pick<RuntimesHarnessKit, 'install' | 'installer'>;
+
+/**
+ * Whether an executable lives where nix keeps its programs: a store path is read-only, so `npm install -g` from it can never
+ * write, however the account is set up.
+ */
+function isNixPath(executable: string): boolean {
+  return ['/nix/store/', '/.nix-profile/', '/nix/profile/', '/run/current-system/', '/etc/profiles/per-user/'].some(
+    part => executable.includes(part),
+  );
+}
+
 /** What installing one harness on this machine would run, decided before anything runs. */
 type ToolInstallPlan =
   | {
       readonly harness: HarnessKind;
       readonly kind: 'runnable';
+      /** Ferretry's own pinned, verified copy: no package manager runs. `command` is the sentence the plugin shows. */
+      readonly pinned: true;
+      readonly command: string;
+    }
+  | {
+      readonly harness: HarnessKind;
+      readonly kind: 'runnable';
+      readonly pinned?: undefined;
       readonly manager: PackageManager;
       /** The absolute manager executable that will run. */
       readonly executable: string;
@@ -147,6 +171,9 @@ type ToolInstallPlan =
       readonly manualCommand: string;
     };
 
+/** The plan that runs a package manager. */
+type ManagerPlan = Exclude<Extract<ToolInstallPlan, { kind: 'runnable' }>, { pinned: true }>;
+
 /** Find one manager on this machine: the inherited `PATH` first, then its usual locations. */
 function locateManager(manager: PackageManager, executables: ExecutableResolverPort): string | undefined {
   return (
@@ -159,15 +186,28 @@ function planToolInstall(
   harness: HarnessKind,
   platform: string,
   executables: ExecutableResolverPort,
-  install: InstallWords,
+  kit: ToolInstallKit,
 ): ToolInstallPlan {
-  const offered = candidates(install, platform);
+  const { install, installer } = kit;
+  const offered = install === undefined ? [] : candidates(install, platform);
   for (const { manager, args } of offered) {
     const executable = locateManager(manager, executables);
-    if (executable !== undefined)
-      return { harness, kind: 'runnable', manager, executable, args, command: display(manager, args) };
+    if (executable === undefined) continue;
+    // An npm that lives in nix is read-only: with a pinned copy that is the plan, and without one the person is told so
+    // and is never handed a `sudo` that cannot write there either.
+    if (manager === 'npm' && isNixPath(executable)) {
+      if (installer !== undefined) break;
+      return {
+        harness,
+        kind: 'no-package-manager',
+        reason: `this npm is read-only (nix), so ${displayNameOf(harness)} cannot be installed with it; install it with nix instead`,
+        manualCommand: `nix profile install nixpkgs#${(install as InstallWords).nixpkgs}`,
+      };
+    }
+    return { harness, kind: 'runnable', manager, executable, args, command: display(manager, args) };
   }
-  // Every system offers npm, and every harness has an npm package, so `offered` is never empty.
+  if (installer !== undefined) return { harness, kind: 'runnable', pinned: true, command: installer.command };
+  // Every system offers npm, and a harness with no pinned copy has an npm package, so `offered` is never empty here.
   const first = offered[0] as { readonly manager: PackageManager; readonly args: readonly string[] };
   const names = offered.map(entry => MANAGER_NAME[entry.manager]).join(' or ');
   return {
@@ -246,7 +286,7 @@ function readManagerTail(tail: readonly string[]): { readonly needsAdmin: boolea
 
 /** Read how a run ended into an outcome. Pure, so every failure's words are tested without a manager. */
 function classifyInstallResult(
-  plan: Extract<ToolInstallPlan, { kind: 'runnable' }>,
+  plan: ManagerPlan,
   result: PackageInstallResult,
   timeoutMinutes: number,
 ): Extract<ToolInstallOutcome, { outcome: 'failed' }> | undefined {
@@ -330,7 +370,7 @@ interface ToolInstallServiceOptions {
   /** The daemon's one harness resolution rule (`locateHarnessCommand`, bound to its policy). */
   readonly locate: (harness: HarnessKind) => HarnessLocation;
   /** What each harness's plugin gives Runtimes, read live. A harness whose plugin gives no `install` is not offered one. */
-  readonly kits: () => ReadonlyMap<HarnessKind, Pick<RuntimesHarnessKit, 'install'>>;
+  readonly kits: () => ReadonlyMap<HarnessKind, ToolInstallKit>;
   readonly run: PackageInstallPort;
   /**
    * Looks the commands up AFRESH (the managers and the harnesses), past any cached answer. Asked before an install plans
@@ -368,13 +408,13 @@ export class ToolInstallService {
     return harnesses.flatMap((harness): ToolInstallPreview[] => {
       const located = this.options.locate(harness);
       if (located.outcome === 'located') return [{ harness, installed: true, path: located.path }];
-      const install = kits.get(harness)?.install;
-      if (install === undefined) return [];
+      const kit = kits.get(harness);
+      if (kit?.install === undefined && kit?.installer === undefined) return [];
       return [
         {
           harness,
           installed: false,
-          plan: planToolInstall(harness, this.#platform(), this.options.executables, install),
+          plan: planToolInstall(harness, this.#platform(), this.options.executables, kit),
         },
       ];
     });
@@ -465,6 +505,7 @@ export class ToolInstallService {
         manualCommand: plan.manualCommand,
         output: [],
       };
+    if (plan.pinned === true) return await this.#installPinned(harness, plan.command, undefined, onProgress);
     onProgress({ harness, stage: 'running', command: plan.command });
     const timeoutMinutes = this.options.timeoutMinutes ?? TOOL_INSTALL_TIMEOUT_MINUTES;
     const result = await this.options.run({
@@ -474,6 +515,11 @@ export class ToolInstallService {
       timeoutMs: timeoutMinutes * 60_000,
     });
     const failure = classifyInstallResult(plan, result, timeoutMinutes);
+    // A manager that cannot write (a root-owned prefix, a read-only nix npm) is not the end when the plugin has its own pinned
+    // copy: that is installed instead, and the person is never told to run sudo while it exists.
+    const pinned = this.options.kits().get(harness)?.installer;
+    if (failure?.cause === 'needs-admin' && pinned !== undefined)
+      return await this.#installPinned(harness, pinned.command, plan, onProgress);
     if (failure !== undefined) return failure;
     await this.options.refresh?.();
     const after = this.options.locate(harness);
@@ -493,6 +539,51 @@ export class ToolInstallService {
       manualCommand: plan.command,
       output: result.kind === 'exited' ? scrubInstallOutput(result.tail) : [],
     };
+  }
+
+  /**
+   * Install the plugin's pinned copy and check this daemon can now find it. `after` is the manager run that could not write, when
+   * there was one: it only changes the words of a failure (and the command a person may run by hand, which is never sudo).
+   */
+  async #installPinned(
+    harness: HarnessKind,
+    command: string,
+    after: ManagerPlan | undefined,
+    onProgress: (step: ToolInstallProgress) => void,
+  ): Promise<ToolInstallOutcome> {
+    const installer = this.options.kits().get(harness)?.installer;
+    const name = displayNameOf(harness);
+    const byHand = after === undefined ? command : manualCommand(after.manager, after.args, false);
+    const failed = (cause: ToolInstallFailureCause, reason: string): ToolInstallOutcome => ({
+      harness,
+      outcome: 'failed',
+      cause,
+      reason: after === undefined ? reason : `${MANAGER_NAME[after.manager]} could not write here, and ${reason}`,
+      manualCommand: byHand,
+      output: [],
+    });
+    if (installer === undefined) return failed('failed', `Ferretry has no copy of ${name} of its own to install`);
+    onProgress({ harness, stage: 'running', command });
+    let done: Awaited<ReturnType<PinnedInstaller['run']>>;
+    try {
+      done = await installer.run();
+    } catch (error) {
+      done = { installed: false, reason: error instanceof Error ? error.message : String(error) };
+    }
+    if (!done.installed) {
+      const said = scrubInstallOutput([done.reason ?? '']).at(-1);
+      return failed(
+        'failed',
+        `Ferretry's own copy of ${name} could not be installed${said === undefined || said === '' ? '' : `: ${said}`}`,
+      );
+    }
+    await this.options.refresh?.();
+    const found = this.options.locate(harness);
+    if (found.outcome === 'located') return { harness, outcome: 'installed', command, path: found.path, output: [] };
+    return failed(
+      'not-found-after-install',
+      `Ferretry installed its own copy of ${name}, but this daemon still cannot find it`,
+    );
   }
 
   #platform(): string {
