@@ -306,8 +306,12 @@ export function effectivePermissions(plugin: string, declared: readonly Permissi
   return (CORE_IDS as readonly string[]).includes(plugin) ? declared : declared.filter(entry => entry !== WILDCARD);
 }
 
-/** The one plugin that may declare `permissions.revealMinted` (the Vault's one getter, docs/secrets.md › The one exception). */
-export const REVEAL_MINTED_PLUGIN = 'mcp';
+/**
+ * The plugins that may declare `permissions.revealMinted` (the Vault's one getter, docs/secrets.md › The one exception):
+ * MCP, for a running ferret's renewed MCP token, and the ChatGPT sign-in, for a running ferret's renewed ChatGPT access
+ * token. Each reads back only a secret it minted itself. No other plugin may.
+ */
+export const REVEAL_MINTED_PLUGINS: readonly string[] = ['mcp', 'chatgpt-signin'];
 
 /**
  * Refuses, at boot and before the plugin builds, a manifest that declares a permission only one plugin may hold: marks
@@ -318,10 +322,10 @@ export async function refusedPermission(
   manifest: Pick<Manifest, 'id' | 'title' | 'permissions'>,
   failed: (id: string, why: string) => Promise<void>,
 ): Promise<boolean> {
-  if (manifest.permissions?.revealMinted !== true || manifest.id === REVEAL_MINTED_PLUGIN) return false;
+  if (manifest.permissions?.revealMinted !== true || REVEAL_MINTED_PLUGINS.includes(manifest.id)) return false;
   await failed(
     manifest.id,
-    `${manifest.title} declares permissions.revealMinted, which only ${REVEAL_MINTED_PLUGIN} may hold.`,
+    `${manifest.title} declares permissions.revealMinted, which only ${REVEAL_MINTED_PLUGINS.join(' and ')} may hold.`,
   );
   return true;
 }

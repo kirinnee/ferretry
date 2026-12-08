@@ -86,7 +86,7 @@ export const RunnerKeySchema = z.enum(RUNNER_KEYS);
 export type RunnerKey = z.infer<typeof RunnerKeySchema>;
 
 /** A login kind key under `logins` (§4.4). */
-export const LOGIN_KIND_KEYS = ['anthropic', 'openai', 'api-key', 'proxy', 'endpoint'] as const;
+export const LOGIN_KIND_KEYS = ['anthropic', 'openai', 'api-key', 'proxy', 'endpoint', 'chatgpt'] as const;
 export const LoginKindKeySchema = z.enum(LOGIN_KIND_KEYS);
 export type LoginKindKey = z.infer<typeof LoginKindKeySchema>;
 

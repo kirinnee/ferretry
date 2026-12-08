@@ -60,6 +60,7 @@
         "packages/plugins/accounts/",
         "packages/plugins/agenda/",
         "packages/plugins/catalogs/",
+        "packages/plugins/chatgpt-signin/",
         "packages/plugins/dsh/",
         "packages/plugins/ferretry-harness/",
         "packages/plugins/layouts/",

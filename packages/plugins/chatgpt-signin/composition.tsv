@@ -1,0 +1,2 @@
+kind	path	limit	expires	reason
+composition	daemon/index.ts	-	-	the daemon assembles the logins:chatgpt kind, its routes, the refresh timer and the Vault-backed token stores
