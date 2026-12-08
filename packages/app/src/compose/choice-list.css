@@ -130,6 +130,11 @@
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+/* A chosen row sits on the tinted --accent-soft fill, where --muted falls under 4.5:1 in several styles (glass 3.69,
+   neumorphism 3.87, pixel 4.04, lucid 4.20, mission 4.33, briefing 4.37): its value line takes the full ink, like its title. */
+.fy-cl__row[data-selected='true'] .fy-cl__value {
+  color: var(--fg);
+}
 
 /* ---- status pills: colour is never the only signal (the dot and the words say it too) ---- */
 .fy-cl__pill {
