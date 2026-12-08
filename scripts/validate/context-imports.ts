@@ -144,6 +144,18 @@ export function refusal(edge: ImportEdge): string | undefined {
   )
     return undefined;
 
+  // NAMED SEAM — `fy acp`: the Ferretry harness's agent is a program, not a registry entry, and its slim root (`packages/cli/bin/acp.ts`,
+  // like `bin/mcp-serve.ts`) loads nothing else of the CLI. That one file may import the harness's agent entry and its contract (to
+  // read the launch), and nothing else of the harness: no daemon half, no app half, no other path of the agent.
+  if (
+    edge.fromPkg.name === 'fy' &&
+    /\/bin\/acp\.ts$/u.test(edge.from) &&
+    toPkg.name === '@ferretry/plugin-ferretry-harness' &&
+    (edge.specifier === '@ferretry/plugin-ferretry-harness/agent' ||
+      edge.specifier === '@ferretry/plugin-ferretry-harness/contract')
+  )
+    return undefined;
+
   // THIRD EXEMPTION: Gate's loosening judge decides what a remote device's import may put into effect, and the proof that one
   // import is ONE act on one passkey (C59 O5-10b) needs that judge over the REAL halves that write (Runtimes, Claude Code).
   // Only Gate's tests may load halves, and only through the generated daemon registry, never a half's own path.
