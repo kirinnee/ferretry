@@ -379,6 +379,36 @@ describe('the Inbox draws the roll-up this device holds, before the machine answ
     expect(next().held).toBeUndefined();
   });
 
+  test('a held roll-up with nothing waiting says so, and still never says "Nothing needs you"', async () => {
+    const studio = daemonConnection({ daemonId: 'bn-held-empty' });
+    const world = heldWorld({ '': { sessions: [] } }, () => 1_000);
+    const earlier = fakeClient(studio, {}, { rollup: 'ok', heldClient: world.client() });
+    await mountInbox(studio, earlier.client, manualTimers().timers);
+    await release();
+    world.daemon.hang = true;
+    const slow = fakeClient(studio, {}, { rollup: 'ok', heldClient: world.client() });
+    const inbox = await mountInbox(studio, slow.client, manualTimers().timers);
+    const fake = fakeInbox();
+    view = await mount(
+      <InboxHarness
+        cards={[]}
+        pending={inbox().pending}
+        fake={fake}
+        render={model => (
+          <AgendaInboxPage
+            inbox={{ ...model, ...(inbox().held === undefined ? {} : { held: inbox().held }) }}
+            now={1_000}
+            onNavigate={() => undefined}
+            phone={false}
+          />
+        )}
+      />,
+    );
+    const text = view.container.textContent ?? '';
+    expect(text).toContain('Nothing was waiting on Studio then.');
+    expect(text).not.toContain('Nothing needs you');
+  });
+
   test('in the normal mode the cards come from the roll-up the moment it answers, not after every board has been read', async () => {
     const studio = daemonConnection({ daemonId: 'bn-normal-rollup-first' });
     const { client, reads } = fakeClient(studio, { a: [rolledItem('A1')] }, { rollup: 'ok', board: 'never' });

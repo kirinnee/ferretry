@@ -280,6 +280,38 @@ describe('the roll-up held on this device', () => {
     expect(bad.getSnapshot().held.size).toBe(0);
   });
 
+  it('draws nothing from a held roll-up that never ends, and a look that lands after the live read changes nothing', async () => {
+    // A held page whose `next` names itself: a part of a roll-up that never reaches its last page is not the roll-up.
+    const looping = heldWorld({ '': { sessions: [], next: 'a' }, a: { sessions: [], next: 'a' } });
+    await new RollupStoreOver(looping.client()).read(daemon);
+    looping.daemon.hang = true;
+    const endless = new RollupStoreOver(looping.client());
+    void endless.read(daemon);
+    await settleMicrotasks();
+    expect(endless.getSnapshot().held.size).toBe(0);
+
+    // The device's store answers the look slowly: the live read lands first, and the late look is dropped.
+    const slow = heldWorld({ '': one });
+    await new RollupStoreOver(slow.client()).read(daemon);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const get = slow.store.get.bind(slow.store);
+    let looks = 0;
+    slow.store.get = async key => {
+      looks += 1;
+      if (looks === 1) await gate;
+      return await get(key);
+    };
+    const late = new RollupStoreOver(slow.client());
+    await late.read(daemon);
+    expect(late.getSnapshot().complete.has(daemon.daemonId)).toBe(true);
+    release();
+    await settleMicrotasks();
+    expect(late.getSnapshot().held.size).toBe(0);
+  });
+
   it('forgetting a machine drops its held rows, and a look still in flight lands nowhere', async () => {
     const world = heldWorld({ '': one });
     await new RollupStoreOver(world.client()).read(daemon);

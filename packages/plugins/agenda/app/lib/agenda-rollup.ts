@@ -132,10 +132,10 @@ export class AgendaRollupStore {
       .then(
         ({ boards, unchanged }) => {
           if ((this.#generations.get(daemon.daemonId) ?? 0) !== generation) return;
-          // Every page answered `304`: what is held is what the daemon says, so nothing is replaced (nothing re-renders).
-          if (unchanged && this.#snapshot.complete.has(daemon.daemonId) && this.#snapshot.boards.has(daemon.daemonId))
-            this.#settle(daemon.daemonId);
-          else this.#hold(daemon.daemonId, boards);
+          // Every page answered `304` and a live read of this machine is already held (so there is no failure to clear and
+          // no held rows to retire): what is held is what the daemon says, so nothing is replaced and nothing re-renders.
+          if (unchanged && this.#snapshot.complete.has(daemon.daemonId)) return;
+          this.#hold(daemon.daemonId, boards);
         },
         () => {
           if ((this.#generations.get(daemon.daemonId) ?? 0) === generation) this.#fail(daemon.daemonId);
@@ -173,14 +173,12 @@ export class AgendaRollupStore {
   #paint(daemonId: DaemonId, client: AgendaCall, generation: number): void {
     if (this.#peeked.has(daemonId)) return;
     this.#peeked.add(daemonId);
-    void peekAgendaRollup(client).then(
-      found => {
-        if (found === undefined || (this.#generations.get(daemonId) ?? 0) !== generation) return;
-        if (this.#snapshot.boards.has(daemonId)) return;
-        this.#publish({ ...this.#snapshot, held: new Map(this.#snapshot.held).set(daemonId, found) });
-      },
-      () => undefined,
-    );
+    // A look never rejects: the held read swallows a store that cannot be read, and a page that does not parse is a miss.
+    void peekAgendaRollup(client).then(found => {
+      if (found === undefined || (this.#generations.get(daemonId) ?? 0) !== generation) return;
+      if (this.#snapshot.boards.has(daemonId)) return;
+      this.#publish({ ...this.#snapshot, held: new Map(this.#snapshot.held).set(daemonId, found) });
+    });
   }
 
   #hold(daemonId: DaemonId, held: RollupBoards): void {
@@ -191,16 +189,6 @@ export class AgendaRollupStore {
     const heldRollups = new Map(this.#snapshot.held);
     heldRollups.delete(daemonId);
     this.#publish({ boards, complete, failed, held: heldRollups });
-  }
-
-  /** A read that changed nothing still clears an earlier failure and retires the held rows. */
-  #settle(daemonId: DaemonId): void {
-    if (!this.#snapshot.failed.has(daemonId) && !this.#snapshot.held.has(daemonId)) return;
-    const failed = new Set(this.#snapshot.failed);
-    failed.delete(daemonId);
-    const heldRollups = new Map(this.#snapshot.held);
-    heldRollups.delete(daemonId);
-    this.#publish({ ...this.#snapshot, failed, held: heldRollups });
   }
 
   #fail(daemonId: DaemonId): void {
