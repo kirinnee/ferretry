@@ -67,7 +67,9 @@ daemons page also Glass, Lucid and Briefing):
   machine cannot draw (PR list rows and CI pages: no GitHub read; Sharing's other tabs).
 - `packages/app/tests/integration/round-safe-first-run.visual.test.ts`: the first run walked page by page (start, install,
   daemon, open, pair, every page of the setup flow, the end page).
-- `packages/app/tests/integration/round-safe-settings.visual.test.ts`: every settings tab of every plugin.
+- `packages/app/tests/integration/round-safe-settings.visual.test.ts`: every settings tab of every plugin in the two roundest looks
+  on a phone, in light (blocking). The full matrix (Studio too, the 1440 desktop, dark) is
+  `packages/app/tests/realworld/round-safe-settings.visual.test.ts`; both run `support/round-safe-settings-rig.ts`.
 - `packages/app/tests/integration/round-safe-specimen.visual.test.ts`: the component specimen (panels, callouts, menus, fields,
   tables, code blocks, buttons).
 - `packages/app/tests/integration/round-safe-machine-stop.visual.test.ts`: the full-page "cannot use this machine" screens, in
