@@ -1,6 +1,7 @@
 /**
- * THE LIVING BACKGROUND behind the first-run stepper, in a real browser over fake data (the REAL `StepperView` via
- * `fixtures/stepper-scene.tsx`):
+ * THE LIVING BACKGROUND behind the setup flow (viewport fill, with the stars) and the first-run stepper (parent fill), in a real
+ * browser over fake data (the REAL `FlowPage` via `fixtures/setup-flow-scene.tsx`, the REAL `StepperView` via
+ * `fixtures/stepper-scene.tsx`). The star cases read the FIRST scene, so it must be a viewport one:
  *
  *  - one background, scenery (`aria-hidden`, no pointer), whose grid breathes and whose glow drifts;
  *  - only `transform` and `opacity` ever animate (nothing re-lays-out or repaints a phone);
@@ -28,7 +29,7 @@ const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_LIVING_BG_SHOTS_DIR ?? '';
 
 interface Scene {
-  readonly name: 'stepper';
+  readonly name: 'setup' | 'stepper';
   readonly entry: string;
   readonly query: string;
   readonly host: string;
@@ -37,6 +38,14 @@ interface Scene {
   readonly fill: 'viewport' | 'parent';
 }
 const SCENES: readonly Scene[] = [
+  {
+    name: 'setup',
+    entry: 'fixtures/setup-flow-scene.tsx',
+    query: '&case=choice',
+    host: '.fy-sf-root',
+    content: ['.fy-sf-root', '[data-flow-page]'],
+    fill: 'viewport',
+  },
   {
     name: 'stepper',
     entry: 'fixtures/stepper-scene.tsx',
