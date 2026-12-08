@@ -68,3 +68,4 @@ export * from './worktrees.ts';
 export * from './worktree-move.ts';
 export * from './view/event-stream.ts';
 export * from './view/runtime-control.ts';
+export * from './tail/index.ts';

@@ -91,3 +91,4 @@ export { KeyedSerialExecutor } from './serial.ts';
 export { SessionSendError, type SessionSendFailure } from './lib/send/errors.ts';
 export * from './lib/send/harness-seam.ts';
 export * from './lib/send/interrupt.ts';
+export * from './attempt.ts';

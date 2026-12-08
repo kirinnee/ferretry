@@ -1,8 +1,9 @@
-import type { Instant, Result } from '@ferretry/std';
+import type { Duration, Instant, Result } from '@ferretry/std';
 import type { ChildEnvironment, FencedPath, FolderRefusal } from '../bound.ts';
 import type { StateFileDef } from '../define.ts';
 import type { FerretId } from '../ids.ts';
 import type { HeldRoot, PinOptions } from '../pinned.ts';
+import type { ByteCapOptions } from './spawn.ts';
 
 /** The declared roots (§7.7). */
 export type RootName =
@@ -135,6 +136,14 @@ export interface RootReadWindow {
 export interface RootTail {
   readonly bytes: Uint8Array;
   readonly size: number;
+}
+
+/**
+ * The deadline and byte cap of one root read (CORE-1). Optional: the host applies 60 s and 1 MiB when a caller names none,
+ * and a read cut at the cap is an error unless `allowTruncated` is set, as for a child.
+ */
+export interface RootReadLimits extends ByteCapOptions {
+  readonly timeout?: Duration;
 }
 
 /** The longest window or tail one root read returns (today's rollout tail is 256 KiB). */

@@ -9,6 +9,19 @@ export interface GitReadMetadata {
   readonly commonDirectory: PinnedWorkingDirectory;
 }
 
+/**
+ * The byte cap on what a child or a root read keeps (CORE-1). Optional here: the host applies 1 MiB (and a 60 s deadline,
+ * `SpawnOptions.timeout` / {@link RootReadLimits.timeout}) when a caller names none, once CORE-1 enforces it. A read cut
+ * at the cap is an ERROR unless `allowTruncated` is set (a cut `git` or `capture-pane` output must never be parsed as
+ * whole); with it the answer says it was cut.
+ */
+export interface ByteCapOptions {
+  /** The most bytes of output kept; past it the child is killed at once (no blocked pipe). */
+  readonly maxBytes?: number;
+  /** Accept a cut answer: the result carries `truncated: true` instead of failing. */
+  readonly allowTruncated?: true;
+}
+
 export interface SpawnOptions {
   /**
    * A fenced folder, or a directory held open by `RootHandle.pin` (`policyCwd`): the child starts INSIDE the held
@@ -72,7 +85,12 @@ export interface SpawnResult {
   readonly signal: string | null;
   readonly stdout: string;
   readonly stderr: string;
+  /** `true` when `allowTruncated` was passed and the output was cut at `maxBytes` (CORE-1). */
+  readonly truncated?: true;
 }
+
+/** What `run` takes: the options of every spawn, plus the byte cap. `runBytes` keeps its own per-stream caps. */
+export interface SpawnRunOptions extends SpawnOptions, ByteCapOptions {}
 
 /** `runBytes`: caps on what is kept of each stream (today's Git runner). */
 export interface SpawnBytesOptions extends SpawnOptions {
@@ -117,7 +135,7 @@ export interface ChildHandle {
 
 export interface SpawnPort {
   /** Only programs the manifest declared in `permissions.spawn`. */
-  run(program: string, args: readonly string[], options?: SpawnOptions): Promise<SpawnResult>;
+  run(program: string, args: readonly string[], options?: SpawnRunOptions): Promise<SpawnResult>;
   /** The same, keeping stdout as bytes up to a cap and saying whether it was cut. */
   runBytes(program: string, args: readonly string[], options?: SpawnBytesOptions): Promise<SpawnBytesResult>;
   start(program: string, args: readonly string[], options?: SpawnOptions): ChildHandle;
