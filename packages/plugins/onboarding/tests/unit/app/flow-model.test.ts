@@ -16,7 +16,7 @@ import {
   withUnfinished,
 } from '../../../app/features/setup-flow/flow-model.ts';
 import { readFlowAddress, setupFlowHref } from '../../../app/features/setup-flow/flow-href.ts';
-import { foreseenPassedOver, undecidedPages } from '../../../app/features/setup-flow/foresight.ts';
+import { undecidedPages } from '../../../app/features/setup-flow/foresight.ts';
 import { fakeDaemon } from '../../fixtures/fake-steps/index.ts';
 
 const A = 'fy_daemon_a';
@@ -229,57 +229,16 @@ describe('the progress counter: ONE reading for the words and the bar', () => {
   });
 });
 
-describe('the pages the answers given so far pass over', () => {
+describe('the pages the pick leaves out of the count', () => {
   const claude = (...ids: string[]) =>
     ids.map(id => ({ key: `claude-code.${id}`, plugin: 'claude-code', id, phase: 'daemon' as const })) as never;
-  const ids = [
-    'import-choice',
-    'import-settings',
-    'import-model-set',
-    'import-instructions',
-    'import-skills',
-    'import-mcp',
-    'conversations',
-    'import-run',
-    'permission',
-  ];
-  const named = (mode: string | undefined) => (plugin: string) =>
-    plugin === 'claude-code' && mode !== undefined ? { importMode: mode } : {};
-
-  test('no import mode chosen yet counts as the page default, Import everything: the checklist is passed, the run page is not', () => {
-    expect(foreseenPassedOver(claude(...ids), named(undefined)).size).toBe(5);
-    expect(foreseenPassedOver(claude(...ids), named('custom')).size).toBe(0);
-  });
+  const ids = ['installed', 'sign-in', 'permission'];
 
   test("a harness's pages the default pick leaves out are undecided until Which AI is answered", () => {
     const harnesses = new Set(['claude-code', 'codex']);
     expect(undecidedPages(claude(...ids), harnesses, new Set(['claude-code']), true).size).toBe(0);
     expect(undecidedPages(claude(...ids), harnesses, new Set(['codex']), true).size).toBe(ids.length);
     expect(undecidedPages(claude(...ids), harnesses, new Set(['codex']), false).size).toBe(0);
-  });
-
-  test('Import everything passes over the five checklist pages and keeps the run page', () => {
-    expect([...foreseenPassedOver(claude(...ids), named('everything'))]).toEqual([
-      'claude-code.import-settings',
-      'claude-code.import-model-set',
-      'claude-code.import-instructions',
-      'claude-code.import-skills',
-      'claude-code.import-mcp',
-    ]);
-  });
-
-  test('Start fresh passes over the checklist pages and the run page', () => {
-    expect(foreseenPassedOver(claude(...ids), named('fresh')).size).toBe(6);
-  });
-
-  test('Choose what to import passes over nothing', () => {
-    expect(foreseenPassedOver(claude(...ids), named('choose')).size).toBe(0);
-  });
-
-  test('another plugin that says nothing about an import mode is never touched, and a client page never is', () => {
-    expect(foreseenPassedOver(claude(...ids), () => ({ importMode: 'everything' })).size).toBe(5);
-    const client = [{ key: 'voice.voice', plugin: 'voice', id: 'import-skills', phase: 'client' }] as never;
-    expect(foreseenPassedOver(client, () => ({ importMode: 'everything' })).size).toBe(0);
   });
 });
 

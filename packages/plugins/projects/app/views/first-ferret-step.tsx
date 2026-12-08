@@ -1,0 +1,270 @@
+/**
+ * THE SETUP FLOW'S LAST STEP, "Your first ferret" (`projects.first-ferret`, onboarding O7): what it should do, where it works,
+ * and (only when more than one AI tool is ready) which tool runs it. ONE primary, the footer's "Start ferret": it makes the
+ * project, starts the ferret in `auto` mode on the tool's default model, and the flow opens its conversation. The page draws
+ * only its body; the shell owns the title, the step bar and the footer (step-host rule 6).
+ *
+ * - The prompt box comes FIRST, with the first job prefilled and its chip pressed. The chips are four ready-made jobs; a
+ *   chip fills the box, and typing something else leaves none pressed.
+ * - "Where it works" is a choose-one list: up to three folders the setup scan found (the top one chosen), then "A new empty
+ *   project". With nothing found it is the only row, and it is chosen.
+ * - Start is REFUSED in one sentence (no tool ready, a refused folder, a refused start); the page stays and the same press
+ *   tries again. The start carries one request id kept in this browser, so a repeat or a reload answers the SAME ferret.
+ */
+import { ChoiceList, type ChoiceListOption, daemonOfClient, daemonHomeHref, useScreenHref } from '@ferretry/app';
+import { SegmentedChoice, Textarea } from '@ferretry/app/ui';
+import type { StepAct, StepHost } from '@ferretry/kernel/contract';
+import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
+import { Check } from 'lucide-react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { z } from 'zod';
+import { listFolder } from '../features/folder-explorer/folders-api.ts';
+import type { ProjectsClient } from '../lib/client.ts';
+import { fetchProjects, registerProject } from '../lib/projects-api.ts';
+import { projectsStoreFor } from './context.ts';
+import {
+  DEFAULT_JOB,
+  FIRST_JOBS,
+  NEW_PROJECT,
+  NEW_PROJECT_FOLDER,
+  NO_RUNTIME_WORDS,
+  type Attempt,
+  type ReadyRuntime,
+  type SuggestedFolder,
+  attemptFor,
+  defaultFolder,
+  jobOf,
+  readAttempt,
+  readScan,
+  readyRuntimes,
+  startBody,
+  startFailedWords,
+  suggestedFolders,
+  writeAttempt,
+} from './first-ferret-model.ts';
+
+const SCAN_ROUTE = 'GET /v1/runtimes/setup/scan';
+const RUNTIMES_ROUTE = 'GET /v1/runtimes';
+const START_ROUTE = 'POST /v1/ferrets';
+
+const StartedSchema = z.object({ id: z.string().min(1) });
+
+export interface FirstFerretStepProps {
+  readonly step: StepHost | undefined;
+  readonly client: ProjectsClient;
+  readonly daemon: string | undefined;
+  /** Where a started ferret's conversation is; the shell's route table when it has one. */
+  readonly chatHref?: (daemon: string, ferret: string) => string;
+}
+
+type Read =
+  | { readonly kind: 'reading' }
+  | {
+      readonly kind: 'read';
+      readonly folders: readonly SuggestedFolder[];
+      readonly runtimes: readonly ReadyRuntime[];
+    };
+
+const storage = (): Storage | undefined => {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return undefined;
+  }
+};
+
+const chatPath = (daemon: string, ferret: string): string =>
+  `${daemonHomeHref(daemon)}/ferrets/${encodeURIComponent(ferret)}/chat`;
+
+export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: FirstFerretStepProps): ReactNode {
+  const [read, setRead] = useState<Read>({ kind: 'reading' });
+  const [folder, setFolder] = useState<string | undefined>(undefined);
+  const [prompt, setPrompt] = useState(DEFAULT_JOB.prompt);
+  const [wrapper, setWrapper] = useState<string | undefined>(undefined);
+  const [working, setWorking] = useState(false);
+  const [refused, setRefused] = useState<string | undefined>(undefined);
+  const host = useRef(step);
+  host.current = step;
+  /** The attempt a press made last: a repeat of the same body is sent with the same request id. */
+  const held = useRef<Attempt | undefined>(readAttempt(storage(), daemon));
+  const working$ = useRef(false);
+
+  useEffect(() => {
+    let live = true;
+    // A read nobody asked for is quiet: it never raises a passkey prompt. A read that fails is "nothing found".
+    Promise.all([
+      client.call<unknown>(SCAN_ROUTE, { quiet: true }).then(readScan, () => undefined),
+      client.call<unknown>(RUNTIMES_ROUTE, { quiet: true }).then(readyRuntimes, () => [] as readonly ReadyRuntime[]),
+    ]).then(([scan, runtimes]) => {
+      if (!live) return;
+      setRead({ kind: 'read', folders: suggestedFolders(scan), runtimes });
+      host.current?.ready();
+    });
+    return () => {
+      live = false;
+    };
+  }, [client]);
+
+  const folders = read.kind === 'read' ? read.folders : [];
+  const runtimes = read.kind === 'read' ? read.runtimes : [];
+  const chosenFolder = folder ?? defaultFolder(folders);
+  const chosenRuntime = runtimes.find(runtime => runtime.wrapper === wrapper) ?? runtimes[0];
+  const noneReady = read.kind === 'read' && runtimes.length === 0;
+  const words = refused ?? (noneReady ? NO_RUNTIME_WORDS : undefined);
+
+  /** The project the folder choice names: an existing folder is registered, "new" makes one under the home folder. */
+  const projectFor = useCallback(
+    async (choice: string) => {
+      if (choice !== NEW_PROJECT) return registerProject(client, { kind: 'existing-folder', path: choice });
+      const home = (await listFolder(client, undefined, false)).path;
+      const path = `${home.replace(/\/$/u, '')}/${NEW_PROJECT_FOLDER}`;
+      try {
+        return await registerProject(client, { kind: 'new-folder', path, initializeGit: true });
+      } catch (cause) {
+        // A press repeated after a reload finds the folder made already: the project is that folder.
+        return registerProject(client, { kind: 'existing-folder', path }).catch(() => {
+          throw cause;
+        });
+      }
+    },
+    [client],
+  );
+
+  const start = useCallback(async (): Promise<void> => {
+    if (working$.current) return;
+    working$.current = true;
+    setWorking(true);
+    setRefused(undefined);
+    try {
+      if (chosenRuntime === undefined) throw new Error(NO_RUNTIME_WORDS);
+      const known = await fetchProjects(client).then(
+        rows => new Set(rows.map(project => project.id)),
+        () => undefined,
+      );
+      const project = await projectFor(chosenFolder);
+      const body = startBody(chosenRuntime.wrapper, project.path, prompt);
+      const attempt = attemptFor(body, held.current, () => crypto.randomUUID());
+      held.current = attempt;
+      writeAttempt(storage(), daemon, attempt);
+      const started = StartedSchema.parse(
+        await client.call(START_ROUTE, { body, headers: { 'x-fy-request-id': attempt.requestId } }),
+      );
+      await projectsStoreFor(client)
+        .refresh()
+        .catch(() => undefined);
+      // Where the flow goes on: this ferret's conversation. The next page ("Connect GitHub") may offer to link an account
+      // to the project, and only to one this very press PROVED it made.
+      host.current?.remember({
+        openLabel: 'Open your ferret',
+        openHref: daemon === undefined ? undefined : chatHref(daemon, started.id),
+        firstFerretId: started.id,
+        ...(known !== undefined && !known.has(project.id)
+          ? { linkProjectId: project.id, linkProjectName: project.name }
+          : { linkProjectId: undefined, linkProjectName: undefined }),
+      });
+      host.current?.next();
+    } catch (cause) {
+      setRefused(startFailedWords(cause));
+    } finally {
+      working$.current = false;
+      setWorking(false);
+    }
+  }, [chosenFolder, chosenRuntime, chatHref, client, daemon, projectFor, prompt]);
+
+  // The page's own act is the footer's primary, in place of Next (step-host rule 10).
+  const startNow = useRef(start);
+  startNow.current = start;
+  useEffect(() => {
+    if (read.kind !== 'read') return undefined;
+    const spec: StepAct = {
+      label: 'Start ferret',
+      onClick: () => void startNow.current(),
+      disabled: prompt.trim() === '' || chosenRuntime === undefined,
+      busy: working,
+      busyLabel: 'Starting…',
+    };
+    host.current?.act?.(spec);
+    return () => host.current?.act?.(null);
+  }, [read.kind, prompt, chosenRuntime, working]);
+
+  if (read.kind === 'reading') return null;
+
+  const pressed = jobOf(prompt)?.id;
+  const options: ChoiceListOption[] = [
+    ...folders.map(suggested => ({ id: suggested.path, title: suggested.path, value: suggested.value })),
+    {
+      id: NEW_PROJECT,
+      title: 'A new empty project',
+      value: `Made for you in your home folder, as ${NEW_PROJECT_FOLDER}`,
+    },
+  ];
+
+  return (
+    <div className="flex min-w-0 flex-col gap-4" data-onboarding-step-body="first-ferret">
+      <div className="flex min-w-0 flex-col gap-2" data-first-ferret-job="">
+        <label className="kt-label" htmlFor="first-ferret-prompt">
+          What should it do first?
+        </label>
+        <Textarea
+          id="first-ferret-prompt"
+          rows={3}
+          value={prompt}
+          onChange={event => setPrompt(event.currentTarget.value)}
+          data-first-ferret-prompt=""
+        />
+        <fieldset className="m-0 flex min-w-0 flex-wrap gap-2 border-0 p-0" data-first-ferret-chips="">
+          <legend className="sr-only">Ready-made first jobs</legend>
+          {FIRST_JOBS.map(job => (
+            <button
+              key={job.id}
+              type="button"
+              className="inline-flex min-h-[44px] items-center gap-xs rounded-control border border-border bg-surface px-control-x text-ui text-fg aria-pressed:border-border-strong"
+              aria-pressed={pressed === job.id}
+              data-first-ferret-chip={job.id}
+              onClick={() => setPrompt(job.prompt)}
+            >
+              {pressed === job.id ? <Check size={14} aria-hidden="true" /> : null}
+              {job.label}
+            </button>
+          ))}
+        </fieldset>
+      </div>
+      <ChoiceList
+        mode="one"
+        label="Where it works"
+        groups={[{ id: 'where', label: 'Where it works', options }]}
+        value={chosenFolder}
+        onChange={setFolder}
+        disabled={working}
+      />
+      {runtimes.length > 1 && chosenRuntime !== undefined ? (
+        <SegmentedChoice
+          label="Runs on"
+          layout="fit"
+          options={runtimes.map(runtime => ({ value: runtime.wrapper, label: runtime.label }))}
+          value={chosenRuntime.wrapper}
+          onChange={setWrapper}
+          data-first-ferret-runtime=""
+        />
+      ) : null}
+      {words === undefined ? null : (
+        <p className="m-0 text-cell text-warn" role="alert" data-first-ferret-refused="">
+          {words}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The panel Projects places in `onboarding.step` for `projects.first-ferret` (the app half hands it only its own step's subject). */
+export function createFirstFerretStep(client: PluginClient): AppComponent<PanelProps> {
+  return function FirstFerretStepPanel(props: PanelProps) {
+    const screenHref = useScreenHref();
+    const chatHref = useCallback(
+      (daemon: string, ferret: string): string =>
+        screenHref(daemon, 'conversation', 'chat', { ferret }) ?? chatPath(daemon, ferret),
+      [screenHref],
+    );
+    return <FirstFerretStep step={props.step} client={client} daemon={daemonOfClient(client)} chatHref={chatHref} />;
+  };
+}

@@ -141,6 +141,7 @@ type Pace = 'sweep' | 'now';
 const TRIGGER_WORDS: Readonly<Record<WardenAutoMoveTrigger, (agent: string) => string>> = {
   rate_limited: agent => `${agent} hit its usage limit`,
   budget_exceeded: agent => `${agent} passed its hard spend budget on this machine`,
+  login_ended: agent => `${agent} ended and needs signing in again`,
 };
 
 /**

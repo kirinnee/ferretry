@@ -3,6 +3,8 @@ import {
   AcpRecordSchema,
   AppRefSchema as AcpAppRefSchema,
   MAX_APP_RESOURCE_BYTES,
+  MAX_LINE_BYTES,
+  MAX_COUNT as ACP_MAX_COUNT,
 } from '@ferretry/plugin-acp/contract';
 import {
   AGENT_ENV,
@@ -14,11 +16,16 @@ import {
   AcpMcpServerSpecSchema,
   AppRefSchema,
   MAX_APP_BYTES,
+  MAX_APP_CALL_BYTES,
+  MAX_COUNT,
   CompactionMetaSchema,
   FERRETRY_HARNESS,
   HARNESS_KEYS,
   META_NS,
   ProviderError,
+  type AfterTurnInput,
+  type ModeDriver,
+  type PrepareCallInput,
   ProviderPlanSchema,
   PROVIDER_PLAN_FILE,
   ResumeMetaSchema,
@@ -148,6 +155,8 @@ describe('the ACP _meta extension', () => {
     const meta = { seq: 7, app, compaction: { trigger: 'overflow', tokensBefore: 5, tokensAfter: 1 } };
     same(UpdateMetaSchema.parse(JSON.parse(JSON.stringify(meta))), meta);
     expect(UpdateMetaSchema.safeParse({ seq: 0 }).success).toBe(false);
+    expect(UpdateMetaSchema.safeParse({ seq: MAX_COUNT }).success).toBe(true);
+    expect(UpdateMetaSchema.safeParse({ seq: MAX_COUNT + 1 }).success).toBe(false);
     expect(UpdateMetaSchema.safeParse({ sneaky: 1 }).success).toBe(false);
     expect(CompactionMetaSchema.safeParse({ trigger: 'whenever' }).success).toBe(false);
   });
@@ -167,6 +176,8 @@ describe('the MCP App routes', () => {
   test('the stored page answer', () => {
     expect(AppResourceSchema.parse({ html: '<p>hi</p>' })).toEqual({ html: '<p>hi</p>' });
     expect(AppResourceSchema.safeParse({ html: '<p/>', extra: 1 }).success).toBe(false);
+    expect(AppResourceSchema.safeParse({ html: 'a'.repeat(MAX_APP_BYTES) }).success).toBe(true);
+    expect(AppResourceSchema.safeParse({ html: 'a'.repeat(MAX_APP_BYTES + 1) }).success).toBe(false);
   });
   test('a tools/call and a resources/read request; nothing else is relayed', () => {
     const call = { method: 'tools/call', params: { name: 'refresh', arguments: { n: 1 } } };
@@ -222,6 +233,9 @@ describe('MCP servers as session/new spells them', () => {
 describe('the one app reference, held by two contracts', () => {
   test('the runner and the harness agree on the bound and on every sample', () => {
     expect(MAX_APP_BYTES).toBe(MAX_APP_RESOURCE_BYTES);
+    expect(MAX_COUNT).toBe(ACP_MAX_COUNT);
+    expect(MAX_APP_CALL_BYTES).toBe(4 * 1024 * 1024);
+    expect(MAX_APP_CALL_BYTES * 2).toBeLessThanOrEqual(MAX_LINE_BYTES);
     const samples: unknown[] = [
       app,
       { ...app, csp: undefined, prefersBorder: undefined },
@@ -234,5 +248,28 @@ describe('the one app reference, held by two contracts', () => {
     ];
     for (const sample of samples)
       expect(AppRefSchema.safeParse(sample).success).toBe(AcpAppRefSchema.safeParse(sample).success);
+  });
+});
+
+describe('what the loop tells a mode', () => {
+  test('prepareCall and afterTurn carry the turn, the context size, the last usage and the totals; afterTurn is optional', async () => {
+    const totals = { inputTokens: 10, outputTokens: 5, cachedInputTokens: 2, costUsd: 0.01 };
+    const prepare: PrepareCallInput = {
+      messages: [],
+      step: 1,
+      turn: 2,
+      contextTokens: 1234,
+      lastUsage: { input: 10, output: 5, cacheRead: 2, cacheWrite: 0 },
+      totals,
+      signal: new AbortController().signal,
+    };
+    const after: AfterTurnInput = { turn: 2, totals, elapsedMs: 900 };
+    const seen: AfterTurnInput[] = [];
+    const bare: Pick<ModeDriver, 'afterTurn'> = {};
+    const full: Pick<ModeDriver, 'afterTurn'> = { afterTurn: async input => void seen.push(input) };
+    await bare.afterTurn?.(after);
+    await full.afterTurn?.(after);
+    expect(prepare.totals.cachedInputTokens).toBe(2);
+    expect(seen).toEqual([after]);
   });
 });

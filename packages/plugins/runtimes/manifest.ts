@@ -438,10 +438,10 @@ export default definePlugin({
         label: 'Read the installed Codex version',
         calls: 'GET /v1/codex/update',
       }),
-      // A landed copy completes the first run's "Start from…" step, as the steps screen's Done does.
-      appAction('runtimes.start-done', {
+      // The import wizard answers the first-run steps its tools settle (`stepsSettledBy`).
+      appAction('runtimes.setup-step-done', {
         on: 'daemon',
-        label: 'Mark Start from… done',
+        label: 'Mark a first-run step done',
         calls: 'POST /v1/onboarding/steps/:plugin/:stepId',
       }),
     ],
@@ -495,10 +495,10 @@ export default definePlugin({
       panel('composer.tools', { id: 'runtime-picker', order: 10 }),
       panel(NEW_FERRET_ACCOUNT_SLOT, { id: 'new-ferret-account', order: 10 }),
       panel(MOVE_ACCOUNT_SLOT, { id: 'move-account', order: 10 }),
-      // The first-run "Start fresh / Copy from another machine" page (Onboarding's steps screen offers this slot). Importing
-      // Claude Code's and Codex's setup is those plugins' own pages (they build on the import kit); "Name your runtimes" is a
-      // field on their last import page, and "Agent controls" is in Settings only (r10 O8, decision D1).
-      panel('onboarding.step', { id: 'onboarding-start', order: 10 }),
+      // The first-run "Bring your setup over?" page (Onboarding's steps screen offers this slot): what Claude Code and Codex
+      // hold on this computer (one choice per ticked tool) and, first, a copy from another machine. "Agent controls" is in
+      // Settings only (r10 O8, decision D1).
+      panel('onboarding.step', { id: 'onboarding-your-setup', order: 10 }),
     ],
   },
 
@@ -541,7 +541,7 @@ export default definePlugin({
     ],
   },
 
-  onboarding: [{ id: 'start', title: 'Start fresh or copy', order: 10, stepHost: true }],
+  onboarding: [{ id: 'your-setup', title: 'Bring your setup over?', order: 50, group: 'Your setup', stepHost: true }],
   doctor: ['runtimes-config'],
 
   permissions: {

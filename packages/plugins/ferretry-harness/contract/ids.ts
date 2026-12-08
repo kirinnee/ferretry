@@ -35,7 +35,11 @@ export const META_NS = 'ferretry.dev';
 export const MAX_APP_BYTES = 2 * 1024 * 1024;
 /** Spec limits on an app-initiated `tools/call` (MCP Apps `2026-01-26`): its deadline, and the most of one result kept. */
 export const APP_CALL_TIMEOUT_MS = 30_000;
-export const MAX_APP_CALL_BYTES = 10 * 1024 * 1024;
+/**
+ * Half the ACP runner's 8 MiB line cap (`MAX_LINE_BYTES`), so a result and its framing (JSON-RPC envelope, JSON escaping of quotes and control
+ * characters, which grow the bytes) still fit one line; the spec asks for no particular size.
+ */
+export const MAX_APP_CALL_BYTES = 4 * 1024 * 1024;
 /** The extension method the runner uses to ask the agent for an app-initiated call the person approved. */
 export const APP_CALL_METHOD = '_ferretry/app_call';
 

@@ -13,3 +13,4 @@ export * from './engine.ts';
 export * from './reply-voice.ts';
 export * from './reply-elevenlabs.ts';
 export * from './stream.ts';
+export * from './voice-reader.ts';
