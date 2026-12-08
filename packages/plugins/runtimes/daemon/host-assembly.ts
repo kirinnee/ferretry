@@ -414,6 +414,11 @@ export function fileAssembly(
         which: async (name, options) => await ctx.kernel.paths.which(name, options),
         home: () => ctx.kernel.paths.home(),
         platform,
+        // Ferretry's own pinned copy of a harness, when its plugin has one: found before PATH, read live from the kit.
+        pinned: name =>
+          harnessKits(hook => ctx.hooks.provider(hook, PROFILE_COMPONENTS_KEY))
+            .get(name as HarnessKind)
+            ?.installer?.installed(),
       }),
     },
     () => ctx.kernel.clock.nowMs(),
