@@ -375,12 +375,15 @@ describe('the Voice first-run page', () => {
     }
   });
 
-  it('Next on the preselected Parakeet 110M saves it as this device’s pick, once (1280)', async () => {
+  it('Next on the preselected Parakeet 110M writes nothing: dictation stays off until a card is pressed (1280)', async () => {
     const { tab, close } = await open(VIEWPORTS[0], 'studio-light', VOICE, CARD);
     try {
+      expect(await tab.locator('.fy-engine-card[data-engine="parakeet-tdt-110m"]').getAttribute('data-selected')).toBe(
+        'true',
+      );
       await tab.locator('[data-step-next]').click();
       await tab.locator('[data-next-page]').waitFor({ state: 'visible' });
-      expect(((await fakeOf(tab)) as Fake).writes).toEqual([{ enabled: true, engine: 'parakeet-tdt-110m' }]);
+      expect(((await fakeOf(tab)) as Fake).writes).toEqual([]);
     } finally {
       await close();
     }
@@ -480,6 +483,8 @@ describe('the Voice first-run page', () => {
   it('storage that keeps refusing never lets Next through (1280)', async () => {
     const { tab, close } = await open(VIEWPORTS[0], 'studio-light', `${VOICE}&save=denied`, CARD);
     try {
+      // Only a person's own press registers a save (the shown default writes nothing), so press a card first.
+      await tab.locator('.fy-engine-card[data-engine="browser"] input').click();
       for (let attempt = 0; attempt < 3; attempt += 1) {
         await tab.locator('[data-step-next]').click();
         await tab.locator('[data-flow-commit-error]').waitFor({ state: 'visible' });
