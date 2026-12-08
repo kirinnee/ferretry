@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FetchPort } from '@ferretry/kernel/contract';
 import { bunSpawn } from '@ferretry/kernel/host';
-import { harnessFallbackDirectories } from '@ferretry/plugin-runtimes/contract';
+import { harnessFallbackDirectories } from '@ferretry/core-ferrets/contract';
 import type { HarnessConfig } from '../../contract/index.ts';
 import {
   factsSource,
