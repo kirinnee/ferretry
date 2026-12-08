@@ -11,7 +11,6 @@ import { IMPORT_PAGES } from './import/index.ts';
 import { InstalledPage } from './installed-page.tsx';
 import type { OnboardingClient, StepHost } from './onboarding-api.ts';
 import { RuntimeReadyPage } from '@ferretry/plugin-runtimes/import-kit';
-import { SignInPage } from './sign-in-page.tsx';
 
 type Page = (client: OnboardingClient, step: StepHost) => ReactElement;
 
@@ -19,7 +18,6 @@ type Page = (client: OnboardingClient, step: StepHost) => ReactElement;
 const PAGES: Readonly<Record<string, Page>> = {
   ...IMPORT_PAGES,
   installed: (client, step) => createElement(InstalledPage, { client, step }),
-  'sign-in': (client, step) => createElement(SignInPage, { client, step }),
   'import-choice': (client, step) => createElement(ImportChoicePage, { client, step }),
   ready: (client, step) => createElement(RuntimeReadyPage, { client, harness: 'codex', label: 'Codex', step }),
 };

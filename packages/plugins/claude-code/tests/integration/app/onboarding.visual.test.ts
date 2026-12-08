@@ -8,10 +8,9 @@
  *   (> 32 px gap) and its top is within 8 px of the first card's; the page text, card titles left out, is <= 160 characters;
  *   Back/Next are 136 px wide.
  *   390 — the demo is above the first card and <= 140 px tall; no sideways scroll; the footer buttons are inside the screen.
- *   Every page (the four above, the five import kind pages, the sign-in page) in both widths and both modes: the footer is
+ *   Every page (the four above, the five import kind pages) in both widths and both modes: the footer is
  *   Back, Later, Next, in that order, all the same width (136 px at 1280; equal thirds inside the screen at 390). The kind
- *   pages keep their checklist and draw the demo right of it (above it at 390). The sign-in slot draws no harness chooser
- *   (the detector is itself proved on a scene that draws one).
+ *   pages keep their checklist and draw the demo right of it (above it at 390).
  *
  * Set `FY_O4_SHOTS_DIR` to keep a screenshot of each case.
  */
@@ -275,95 +274,6 @@ describe('the installed page', () => {
   });
 });
 
-/** What a harness chooser looks like on a page: a radio or a choice card, or a button that names BOTH harnesses' tools. */
-const chooserIn = (tab: Tab) =>
-  tab.evaluate(() => {
-    const body = document.querySelector('.cc-step') as HTMLElement;
-    const text = body.innerText;
-    return {
-      choices: body.querySelectorAll('[role="radio"], input[type="radio"], [data-choice]').length,
-      codex: /codex/i.test(text),
-      buttons: body.querySelectorAll('button').length,
-    };
-  });
-
-describe('the sign-in page: the slot draws no harness chooser', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of THEMES)
-      it(`sign-in: one locked panel, no chooser, the footer is Back/Later/Next at ${viewport.name}, ${theme}`, async () => {
-        const { tab, close } = await open(viewport, theme, '&page=sign-in');
-        try {
-          const found = await chooserIn(tab);
-          console.log(
-            `O4 sign-in ${viewport.name} ${theme}: choices ${String(found.choices)}; buttons ${String(found.buttons)}`,
-          );
-          expect(found.choices, 'no harness chooser in the slot').toBe(0);
-          expect(found.codex, 'the page never names Codex').toBe(false);
-          expect(found.buttons).toBe(1);
-          const footer = await tab.evaluate(() =>
-            [...document.querySelectorAll('[data-step-footer] button')].map(b => ({
-              label: (b as HTMLElement).innerText.trim(),
-              w: b.getBoundingClientRect().width,
-              right: b.getBoundingClientRect().right,
-            })),
-          );
-          expect(footer.map(b => b.label)).toEqual([...FOOTER]);
-          const widths = footer.map(b => b.w);
-          // Onboarding O1: a button is as wide as its label (a phone's Next is the full column), never under a tap target.
-          for (const w of widths) expect(w).toBeGreaterThanOrEqual(44);
-          for (const b of footer) expect(b.right).toBeLessThanOrEqual(viewport.width);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `sign-in-${viewport.name}-${theme}.png`) });
-        } finally {
-          await close();
-        }
-      });
-
-  // O10 Q2: the REAL page holds Next with a refusing save, never `busy()`, which would lock the whole footer.
-  for (const viewport of [{ name: '1440', width: 1_440, height: 900, phone: false }, VIEWPORTS[1]] as const)
-    for (const theme of THEMES)
-      it(`sign-in (real page): Back and Later stay enabled, Next says why it stays, at ${viewport.name}, ${theme}`, async () => {
-        const { tab, close } = await open(viewport, theme, '&page=sign-in&signin=real');
-        try {
-          await tab.waitForTimeout(600);
-          const state = () =>
-            tab.evaluate(() => ({
-              buttons: [...document.querySelectorAll('[data-step-footer] button')].map(b => ({
-                label: (b as HTMLElement).innerText.trim(),
-                disabled: (b as HTMLButtonElement).disabled,
-              })),
-              note: document.querySelector('[data-flow-commit-error]')?.textContent ?? '',
-            }));
-          const before = await state();
-          expect(before.buttons).toEqual([
-            { label: 'Back', disabled: false },
-            { label: 'Later', disabled: false },
-            { label: 'Next', disabled: false },
-          ]);
-          await tab.getByRole('button', { name: 'Next' }).click();
-          await tab.locator('[data-flow-commit-error]').waitFor({ state: 'visible' });
-          const after = await state();
-          expect(after.note).toBe('Sign in to Claude to continue, or press Later.');
-          expect(after.buttons.map(b => b.disabled)).toEqual([false, false, false]);
-          expect(await tab.locator('[data-next-page]').count()).toBe(0);
-          if (shotsDir !== '')
-            await tab.screenshot({ path: join(shotsDir, `sign-in-real-${viewport.name}-${theme}.png`) });
-        } finally {
-          await close();
-        }
-      });
-
-  it('catches a scene whose slot draws a harness chooser (the detector works)', async () => {
-    const { tab, close } = await open(VIEWPORTS[0], 'studio-light', '&page=sign-in&signin=chooser');
-    try {
-      const found = await chooserIn(tab);
-      expect(found.choices).toBeGreaterThan(0);
-      expect(found.codex).toBe(true);
-    } finally {
-      await close();
-    }
-  });
-});
-
 describe('the demos say what they show', () => {
   it('the install demo types the command the page shows, not a version check (1280, 390)', async () => {
     for (const viewport of VIEWPORTS) {
@@ -414,46 +324,6 @@ describe('the demos say what they show', () => {
       await close();
     }
   });
-});
-
-describe('O12 S1 / S-25 / O9-15 (onboarding O1: centred, the top held once the person acts): the sign-in heading stays put as the block under it grows', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of THEMES)
-      it(`the heading does not move when the block grows after a press (${viewport.name}, ${theme})`, async () => {
-        const { tab, close } = await open(viewport, theme, '&page=sign-in');
-        try {
-          await tab.waitForTimeout(300);
-          const read = () =>
-            tab.evaluate(() => {
-              const head = document.querySelector('.fy-spf__head') as HTMLElement;
-              const page = document.querySelector('.fy-spf__page') as HTMLElement;
-              const progress = document.querySelector('.fy-sp-progress');
-              const style = getComputedStyle(page);
-              const top =
-                progress === null
-                  ? page.getBoundingClientRect().top + Number.parseFloat(style.paddingTop)
-                  : progress.getBoundingClientRect().bottom + Number.parseFloat(style.rowGap);
-              return { heading: head.getBoundingClientRect().top, above: head.getBoundingClientRect().top - top };
-            });
-          // The person presses something: the frame holds the block's top from here (onboarding O1), centred as it was.
-          await tab.waitForTimeout(500);
-          await tab.locator('.fy-spf__title').click();
-          const idle = await read();
-          // The card replacing the idle block is taller: a stand-in block of any height must not move the heading.
-          await tab.evaluate(() => {
-            const grown = document.createElement('div');
-            grown.style.blockSize = '320px';
-            document.querySelector('[data-onboarding-step="claude-code.sign-in"]')?.append(grown);
-          });
-          const grown = await read();
-          console.log(
-            `S1 sign-in ${viewport.name} ${theme}: heading idle ${String(idle.heading)} grown ${String(grown.heading)}; above ${String(idle.above)}`,
-          );
-          expect(grown.heading, 'the heading does not move when the block grows').toBe(idle.heading);
-        } finally {
-          await close();
-        }
-      });
 });
 
 describe('audit row: Install is as wide as the command it runs', () => {

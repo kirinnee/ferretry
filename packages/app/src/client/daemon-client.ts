@@ -2,6 +2,7 @@ import { KERNEL_REFUSALS, PluginsChanged, parseRouteKey } from '@ferretry/kernel
 import type { EventDef } from '@ferretry/kernel/contract';
 import {
   allowedCallHeaders,
+  type HeldStore,
   type PluginClient,
   type PluginConditionalAnswer,
   type PluginConditionalInit,
@@ -12,6 +13,7 @@ import { type PasskeyHandler, type PasskeyNeed, type PromptOrigin, requestOrigin
 import { backoffKey, StepUpBackoff } from './step-up-backoff.ts';
 import { confirmedSocket } from './confirmed-socket.ts';
 import type { SurfaceEntry } from '../surfaces/registry.ts';
+import { guardedHeldStore, keptRoutes } from './held-routes.ts';
 import { currentLinkClass, LINK_BUDGETS, type LinkClass } from './link-class.ts';
 import { fullJitter } from './link-patience.ts';
 import { untilAborted } from './machine-deadline.ts';
@@ -138,6 +140,11 @@ export interface DaemonClientOptions {
   readonly onRead?: (inventory: Inventory) => void;
   /** Told what the daemon calls its machine, every time the plugin list is read: a rename reaches this device by it. */
   readonly learnName?: (name: string) => void;
+  /**
+   * This daemon's sealed device store (`storage/held-store.ts`), given to every package's client with the routes that may
+   * be held in it (`held-routes.ts`). Absent, every held read lives in memory for the page alone.
+   */
+  readonly heldStore?: HeldStore;
   /** The clock a background read's step-up backoff runs on ({@link StepUpBackoff}); the wall clock when absent. */
   readonly now?: () => number;
   /**
@@ -251,6 +258,8 @@ export class DaemonClient {
   /** The inventory above is the one this device REMEMBERED, to draw from; no call is admitted until a live read replaces it. */
   #provisional = false;
   readonly #onRead: DaemonClientOptions['onRead'];
+  readonly #heldStore: HeldStore | undefined;
+  readonly #kept: ReadonlySet<string>;
   #standings: ReadonlyMap<string, Standing>;
   #daemonVersion: string | undefined;
   #daemonBuild: number | undefined;
@@ -303,6 +312,8 @@ export class DaemonClient {
     this.#passkey = options.passkey;
     this.#learnName = options.learnName;
     this.#onRead = options.onRead;
+    this.#heldStore = options.heldStore;
+    this.#kept = keptRoutes(options.surfaces);
     for (const entry of options.surfaces) {
       for (const route of entry.manifest.actions?.routes ?? []) this.#routeOwner.set(route.key, entry.id);
       for (const socket of entry.manifest.actions?.sockets ?? []) this.#socketOwner.set(socket.key, entry.id);
@@ -527,6 +538,12 @@ export class DaemonClient {
       call: (route, init) => this.#call(caller, route, init, background),
       callWithStatus: (route, init) => this.#callWithStatus(caller, route, init, background),
       conditional: (route, params, init) => this.#conditional(caller, route, params, init, background),
+      ...(this.#heldStore === undefined
+        ? {}
+        : {
+            heldStore: guardedHeldStore(this.#heldStore, this.#kept),
+            keeps: (route: string) => this.#kept.has(route),
+          }),
       subscribe: (event, listener) => this.#subscribe(caller, event, listener),
       socket: (key, params, listeners, query) =>
         this.#socket(caller, key, params, background ? { ...listeners, confirm: undefined } : listeners, query),
