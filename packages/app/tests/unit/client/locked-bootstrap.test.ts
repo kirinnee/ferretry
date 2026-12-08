@@ -70,6 +70,8 @@ test('E-40 each bootstrap deadline aborts its actual request before another read
   const client = new DaemonClient({ transport, surfaces, bootstrapDeadlineMs: 5, rereadAfterMs: [] });
   await client.start();
   expect(seen.map(r => r.path)).toEqual(['/v1/plugins', '/v1/health']);
+  // The health read runs beside the list on its own deadline: it ends a moment after the start does.
+  await Bun.sleep(30);
   expect(seen.every(r => r.signal?.aborted === true)).toBe(true);
   client.stop();
 });

@@ -15,7 +15,7 @@
  * behaviour: the read is not cancelled (its owner may still use a late answer); only the waiting stops.
  */
 
-import { onSlowLink, patient } from './link-patience.ts';
+import { currentLinkBudget } from './link-class.ts';
 
 /** The timer, injected so no suite waits on a real clock. Returns how to cancel the run. */
 export type DeadlineSchedule = (run: () => void, delayMs: number) => () => void;
@@ -25,7 +25,7 @@ export const realSchedule: DeadlineSchedule = (run, delayMs) => {
   return () => clearTimeout(handle);
 };
 
-/** A machine-wide default: long enough for a cold relay dial, short enough that nobody waits on a corpse. */
+/** The bound for a caller that fixes its own (no link class): long enough for a cold relay dial, short enough that nobody waits on a corpse. */
 export const MACHINE_READ_DEADLINE_MS = 20_000;
 
 /** The reason a read gave up waiting. Its message is the plain one a status line can show. */
@@ -50,7 +50,7 @@ export class MachineDeadlineError extends Error {
  */
 export const withDeadline = <T>(
   read: Promise<T>,
-  deadlineMs: number = patient(MACHINE_READ_DEADLINE_MS, onSlowLink()), // longer on a slow link (link-patience.ts)
+  deadlineMs: number = currentLinkBudget().deadlineMs, // the link class's deadline (link-class.ts)
   schedule: DeadlineSchedule = realSchedule,
   request?: AbortController,
 ): Promise<T> => {

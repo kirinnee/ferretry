@@ -1,13 +1,11 @@
 /**
  * D4b of the bad-network plan: the app's own reads on a slow link. A re-read after a failure waits a random part of its
- * backoff step, asks at once when the device comes back online or the feed reopens, and in the link mode a bootstrap
- * read (and a machine read) gets three times as long, never more than 60 s.
+ * backoff step, asks at once when the device comes back online or the feed reopens, and a bootstrap read waits as long as
+ * the link class allows (10 s clean, 30 s A, 60 s B; the class itself is pinned in link-class.test.ts).
  */
 import { describe, expect, test } from 'bun:test';
-import { publishLinkMode } from '@ferretry/plugin-connections/contract';
 import { DaemonClient } from '../../../src/client/daemon-client.ts';
-import { fullJitter, JITTER_FLOOR_MS, PATIENCE_CEILING_MS, patient } from '../../../src/client/link-patience.ts';
-import { MACHINE_READ_DEADLINE_MS, withDeadline } from '../../../src/client/machine-deadline.ts';
+import { fullJitter, JITTER_FLOOR_MS } from '../../../src/client/link-patience.ts';
 import { CORE, FakeTransport, inventoryOf, json } from './fixtures.ts';
 
 const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
@@ -35,7 +33,7 @@ function flaky(failures: number) {
 const pluginReads = (transport: FakeTransport): number =>
   transport.requests.filter(request => request.path === '/v1/plugins').length;
 
-describe('jitter and patience are two small pure rules', () => {
+describe('jitter is one small pure rule', () => {
   test('a jittered wait is spread over the step, floored, and never above the step', () => {
     expect(fullJitter(30_000, () => 0)).toBe(JITTER_FLOOR_MS);
     expect(fullJitter(30_000, () => 0.5)).toBe(Math.floor(JITTER_FLOOR_MS + 0.5 * (30_000 - JITTER_FLOOR_MS)));
@@ -50,15 +48,6 @@ describe('jitter and patience are two small pure rules', () => {
   test('the draws differ across a ladder (it is a spread, not a constant)', () => {
     const waits = new Set([0.1, 0.4, 0.9].map(draw => fullJitter(15_000, () => draw)));
     expect(waits.size).toBe(3);
-  });
-
-  test('patience triples a deadline on a slow link, capped at 60 s, and leaves a normal link alone', () => {
-    expect(patient(15_000, false)).toBe(15_000);
-    expect(patient(15_000, true)).toBe(45_000);
-    expect(patient(MACHINE_READ_DEADLINE_MS, true)).toBe(PATIENCE_CEILING_MS);
-    expect(patient(40_000, true)).toBe(PATIENCE_CEILING_MS);
-    expect(patient(90_000, true)).toBe(90_000); // never SHORTER than it was
-    expect(PATIENCE_CEILING_MS).toBe(60_000);
   });
 });
 
@@ -115,7 +104,7 @@ describe('an unreadable list is asked again at once', () => {
   });
 });
 
-describe('the bootstrap deadline in the link mode', () => {
+describe('the bootstrap deadline in the link class', () => {
   const hung = () =>
     new FakeTransport(
       request =>
@@ -124,62 +113,16 @@ describe('the bootstrap deadline in the link mode', () => {
         }),
     );
 
-  test('a normal link gives up at the deadline', async () => {
+  test('a clean link gives up at the deadline', async () => {
     const client = new DaemonClient({
       transport: hung(),
       surfaces: CORE,
       bootstrapDeadlineMs: 60,
       rereadAfterMs: [],
-      slowLink: () => false,
+      linkClass: () => 'clean',
     });
     await client.start();
     expect(client.inventory?.kind).toBe('unreadable');
     client.stop();
-  });
-
-  test('a slow link waits three times as long (red on base: gives up at 60 ms)', async () => {
-    const client = new DaemonClient({
-      transport: hung(),
-      surfaces: CORE,
-      bootstrapDeadlineMs: 60,
-      rereadAfterMs: [],
-      slowLink: () => true,
-    });
-    let settled = false;
-    void client.start().then(() => (settled = true));
-    await wait(220);
-    expect(settled).toBe(false); // two reads of 60 ms (plugin list, health) are over by 120 ms; two of 180 ms are not
-    await until(() => settled, 'the tripled deadline', 1_000);
-    expect(client.inventory?.kind).toBe('unreadable');
-    client.stop();
-  });
-});
-
-describe('the machine read deadline', () => {
-  test('is the explicit one when given, and the default is the 20 s one on a normal link', async () => {
-    const delays: number[] = [];
-    const schedule = (_run: () => void, delay: number) => {
-      delays.push(delay);
-      return () => undefined;
-    };
-    await withDeadline(Promise.resolve(1), undefined, schedule);
-    await withDeadline(Promise.resolve(1), 5_000, schedule);
-    expect(delays).toEqual([MACHINE_READ_DEADLINE_MS, 5_000]);
-  });
-
-  test('is three times as long, at most 60 s, while the link mode is saver (red on base: 20 s)', async () => {
-    const delays: number[] = [];
-    const schedule = (_run: () => void, delay: number) => {
-      delays.push(delay);
-      return () => undefined;
-    };
-    const withdraw = publishLinkMode({ linkMode: () => 'saver', subscribe: () => () => undefined });
-    try {
-      await withDeadline(Promise.resolve(1), undefined, schedule);
-    } finally {
-      withdraw();
-    }
-    await withDeadline(Promise.resolve(1), undefined, schedule);
-    expect(delays).toEqual([PATIENCE_CEILING_MS, MACHINE_READ_DEADLINE_MS]);
   });
 });
