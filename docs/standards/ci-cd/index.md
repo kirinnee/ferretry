@@ -138,6 +138,16 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   gives back its runner heap and its Chromium, and a kill ends one chunk. Each chunk prints `📝 chunk i of n: exit X`. The
   memory log's `groups=<group>:<tree MB>/<runner MB>` column says whether a runner grows from file to file: raise or lower
   the chunk size from that, not by guessing.
+- **Why the shards were re-balanced on 2026-12-08 (measured, nightly 48115115154 on 40bbc60ebb).** The night ended at the
+  60-minute cap: per-file test seconds summed to `shard-1` 2.6k, `shard-2` 2.9k (385 s of them red timeouts), `shard-3` 3.1k,
+  `shard-4` 3.1k, `shard-5` 3.5k and `shard-6` 3.6k (259 s red), while a shard has only ~3.2k s (3,600 minus ~390 s of
+  setup). `shard-5` ran out in front of `relocate/` (`move-machine`, ~27 s a case, was started and never finished; two
+  files never started) and `shard-6` ended at the cap with nothing left to start. `move-machine` is not slow for its kind: it was
+  last in an over-full shard. The fix moves existing prefixes (`app/tests/integration/st`, `t`, `cli/`, `pulls/`,
+  `accounts/`) so every parallel shard is ~3.05k s with the red timeouts gone; `app/tests/integration/s` is listed as its
+  letter pairs so `st` can move alone. The cap is not raised. The total (~18.4k s, ~3.07k per shard even if perfect) is what
+  leaves so little margin, so the next lever is less work, not a better partition: see the matrix move of
+  `round-safe-settings` and `step-frame-centred` to `tests/realworld` under [Testing](../testing/index.md).
 - **Why six unit groups (measured 2026-11-16, owner ask "speed it up significantly").** One `all` group ran 3,398
   files / 52,909 tests in ONE bun process: 794 s of Quick's 925 s step, on one core of an 8x16. By package: kernel
   260 s (its `tests/unit/host-config/` alone 147 s), runtimes 149, voice 75, conversation 58, catalogs 31, std 24,

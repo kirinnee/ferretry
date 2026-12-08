@@ -48,7 +48,9 @@
         "packages/plugins/lessons/",
         "packages/plugins/logins/",
         "packages/plugins/terminals/",
-        "packages/plugins/voice/"
+        "packages/plugins/voice/",
+        "packages/app/tests/integration/t",
+        "packages/plugins/pulls/"
       ]
     },
     {
@@ -57,14 +59,13 @@
         "packages/app/tests/integration/f",
         "packages/core/gate/",
         "packages/plugins/access/",
-        "packages/plugins/accounts/",
         "packages/plugins/agenda/",
         "packages/plugins/catalogs/",
         "packages/plugins/dsh/",
         "packages/plugins/layouts/",
         "packages/plugins/mcp/",
-        "packages/plugins/pulls/",
-        "packages/plugins/search/"
+        "packages/plugins/search/",
+        "packages/app/tests/integration/st"
       ]
     },
     {
@@ -72,7 +73,6 @@
       "prefixes": [
         "packages/app/tests/integration/a",
         "packages/app/tests/integration/b",
-        "packages/cli/",
         "packages/plugins/board/",
         "packages/plugins/claude-code/",
         "packages/plugins/packs/",
@@ -97,11 +97,17 @@
         "packages/app/tests/integration/l",
         "packages/app/tests/integration/m",
         "packages/app/tests/integration/n",
-        "packages/app/tests/integration/s",
+        "packages/app/tests/integration/sc",
+        "packages/app/tests/integration/se",
+        "packages/app/tests/integration/sh",
+        "packages/app/tests/integration/so",
+        "packages/app/tests/integration/sp",
+        "packages/app/tests/integration/sw",
         "packages/core/ferrets/",
         "packages/core/vault/",
         "packages/plugins/git-accounts/",
-        "packages/plugins/relocate/"
+        "packages/plugins/relocate/",
+        "packages/cli/"
       ]
     },
     {
@@ -109,14 +115,14 @@
       "prefixes": [
         "packages/app/tests/integration/g",
         "packages/app/tests/integration/h",
-        "packages/app/tests/integration/t",
         "packages/app/tests/integration/u",
         "packages/app/tests/integration/z",
         "packages/core/kernel/",
         "packages/core/mailbox/",
         "packages/plugins/conversation/",
         "packages/plugins/onboarding/",
-        "packages/plugins/shells/"
+        "packages/plugins/shells/",
+        "packages/plugins/accounts/"
       ]
     }
   ]
