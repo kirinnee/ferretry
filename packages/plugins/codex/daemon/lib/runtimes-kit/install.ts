@@ -14,7 +14,8 @@ export type CodexInstallerKit = Required<Pick<RuntimesHarnessKit, 'installer'>>;
 const SIZE_MB = 410;
 
 /** What a person can run themselves when the pinned install fails and no package manager did it. */
-const YOURSELF = `Install it yourself: npm install -g @openai/codex@${CODEX_VERSION}`;
+const MANUAL_COMMAND = `npm install -g @openai/codex@${CODEX_VERSION}`;
+const YOURSELF = `Install it yourself: ${MANUAL_COMMAND}`;
 
 /**
  * @param version What `--version` of the program at that path says (its bare version), or `undefined` when it does not run.
@@ -28,6 +29,7 @@ export function codexInstallKit(
   return {
     installer: {
       command: `download Codex ${CODEX_VERSION} from registry.npmjs.org (about ${SIZE_MB} MB on disk; size and SHA-256 are checked first; npm and Node never run)`,
+      manualCommand: MANUAL_COMMAND,
       run: async () => {
         const refusal = `The pinned Codex ${CODEX_VERSION} does not run on this machine.`;
         try {

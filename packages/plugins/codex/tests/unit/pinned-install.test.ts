@@ -325,6 +325,11 @@ describe('the Codex installer the kit offers Runtimes', () => {
     expect(installer.command).toContain('registry.npmjs.org');
     expect(installer.command).toMatch(/\d+ MB/u);
   });
+  test('it names the command a person can run by hand for the same pinned version, which is not the download line', () => {
+    const { installer } = kit(world());
+    expect(installer.manualCommand).toBe(`npm install -g @openai/codex@${CODEX_VERSION}`);
+    expect(installer.manualCommand).not.toBe(installer.command);
+  });
   test('run installs through the pinned archive and reports installed, and installed() then names the path', async () => {
     const w = world();
     const { installer } = kit(w);

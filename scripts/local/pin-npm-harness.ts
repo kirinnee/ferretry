@@ -15,7 +15,7 @@ import { join } from 'node:path';
 
 const REGISTRY = 'https://registry.npmjs.org';
 
-interface Harness {
+export interface Harness {
   /** The plugin folder under `packages/plugins`. */
   readonly plugin: string;
   /** The constant prefix in that plugin's `release.ts` (`COPILOT` gives `COPILOT_VERSION`). */
@@ -27,7 +27,20 @@ interface Harness {
   readonly packages: Readonly<Record<string, string>>;
 }
 
-const HARNESSES: Readonly<Record<string, Harness>> = {
+export const HARNESSES: Readonly<Record<string, Harness>> = {
+  claude: {
+    plugin: 'claude-code',
+    prefix: 'CLAUDE',
+    label: 'Claude Code',
+    member: 'package/claude',
+    // The glibc builds; a musl host is refused by the plugin's exact-version check after the download, like OpenCode's.
+    packages: {
+      'linux-x64': '@anthropic-ai/claude-code-linux-x64',
+      'linux-arm64': '@anthropic-ai/claude-code-linux-arm64',
+      'darwin-x64': '@anthropic-ai/claude-code-darwin-x64',
+      'darwin-arm64': '@anthropic-ai/claude-code-darwin-arm64',
+    },
+  },
   copilot: {
     plugin: 'copilot',
     prefix: 'COPILOT',
@@ -62,13 +75,17 @@ interface Row {
   readonly sha256: string;
 }
 
-async function pin(
+/** The one way this script reads the network, so a test can answer it. */
+export type HttpRequest = (url: string, init: { readonly redirect: 'error' }) => Promise<Response>;
+
+export async function pin(
   name: string,
   version: string,
+  request: HttpRequest = fetch,
   /** Looks at the tarball's bytes AFTER the registry's SHA-512 matched; throws to refuse it. */
   inspect?: (bytes: Uint8Array) => void,
 ): Promise<{ readonly url: string; readonly bytes: number; readonly sha256: string }> {
-  const metaResponse = await fetch(`${REGISTRY}/${name.replace('/', '%2f')}/${version}`, { redirect: 'error' });
+  const metaResponse = await request(`${REGISTRY}/${name.replace('/', '%2f')}/${version}`, { redirect: 'error' });
   if (!metaResponse.ok) throw new Error(`${name}@${version}: the registry answered ${metaResponse.status}`);
   const meta = (await metaResponse.json()) as {
     readonly version?: string;
@@ -80,7 +97,7 @@ async function pin(
     throw new Error(`${name}@${version}: the registry gave no exact version with a sha512 integrity`);
   const expected = `${REGISTRY}/${name}/-/${name.split('/')[1]}-${version}.tgz`;
   if (url !== expected) throw new Error(`${name}@${version}: unexpected tarball address ${url}`);
-  const response = await fetch(url, { redirect: 'error' });
+  const response = await request(url, { redirect: 'error' });
   if (!response.ok) throw new Error(`${name}@${version}: download answered ${response.status}`);
   const bytes = new Uint8Array(await response.arrayBuffer());
   const sha512 = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
@@ -89,7 +106,7 @@ async function pin(
   return { url, bytes: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex') };
 }
 
-function render(harness: Harness, version: string, rows: readonly Row[]): string {
+export function render(harness: Harness, version: string, rows: readonly Row[]): string {
   const { prefix } = harness;
   const entries = rows
     .map(
@@ -200,7 +217,7 @@ async function pinCodex(version: string): Promise<void> {
     console.error(`pinning ${CODEX_PACKAGE}@${version}-${target} ...`);
     rows.push({
       target,
-      ...(await pin(CODEX_PACKAGE, `${version}-${target}`, inspectCodexTree(target, `${version}-${target}`))),
+      ...(await pin(CODEX_PACKAGE, `${version}-${target}`, fetch, inspectCodexTree(target, `${version}-${target}`))),
     });
   }
   const out = join(import.meta.dir, '..', '..', 'packages', 'plugins', 'codex', 'daemon', 'lib', 'release.ts');
@@ -208,23 +225,27 @@ async function pinCodex(version: string): Promise<void> {
   console.error(`wrote ${out}`);
 }
 
-const [key, version] = process.argv.slice(2);
-if (key === 'codex' && version !== undefined && /^\d+\.\d+\.\d+$/u.test(version)) {
-  await pinCodex(version);
-  process.exit(0);
+async function main(): Promise<void> {
+  const [key, version] = process.argv.slice(2);
+  if (key === 'codex' && version !== undefined && /^\d+\.\d+\.\d+$/u.test(version)) {
+    await pinCodex(version);
+    return;
+  }
+  const harness = key === undefined ? undefined : HARNESSES[key];
+  if (harness === undefined || version === undefined || !/^\d+\.\d+\.\d+$/u.test(version)) {
+    console.error(
+      `usage: bun scripts/local/pin-npm-harness.ts <${[...Object.keys(HARNESSES), 'codex'].join('|')}> <exact x.y.z version>`,
+    );
+    process.exit(2);
+  }
+  const rows: Row[] = [];
+  for (const [target, name] of Object.entries(harness.packages)) {
+    console.error(`pinning ${name}@${version} ...`);
+    rows.push({ target, ...(await pin(name, version)) });
+  }
+  const out = join(import.meta.dir, '..', '..', 'packages', 'plugins', harness.plugin, 'daemon', 'lib', 'release.ts');
+  writeFileSync(out, render(harness, version, rows));
+  console.error(`wrote ${out}`);
 }
-const harness = key === undefined ? undefined : HARNESSES[key];
-if (harness === undefined || version === undefined || !/^\d+\.\d+\.\d+$/u.test(version)) {
-  console.error(
-    `usage: bun scripts/local/pin-npm-harness.ts <${[...Object.keys(HARNESSES), 'codex'].join('|')}> <exact x.y.z version>`,
-  );
-  process.exit(2);
-}
-const rows: Row[] = [];
-for (const [target, name] of Object.entries(harness.packages)) {
-  console.error(`pinning ${name}@${version} ...`);
-  rows.push({ target, ...(await pin(name, version)) });
-}
-const out = join(import.meta.dir, '..', '..', 'packages', 'plugins', harness.plugin, 'daemon', 'lib', 'release.ts');
-writeFileSync(out, render(harness, version, rows));
-console.error(`wrote ${out}`);
+
+if (import.meta.main) await main();
