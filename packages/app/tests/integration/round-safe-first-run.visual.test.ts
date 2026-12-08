@@ -5,8 +5,7 @@
  * in the default look (Studio) and the two roundest looks (Gen Z, Neumorphism). On EVERY page it stops at, it asserts the
  * geometric rule of `round-safe.ts`: no content leaves the inner rounded rectangle of the box it sits in.
  *
- *   start -> install -> daemon -> open -> pair (paste, confirm) -> every page of the setup flow (Next, or Later where Next waits for a
- *   choice) -> the end page.
+ *   Connect -> Confirm -> every page of the setup flow (Next, or Later where Next waits for a choice) -> the end page.
  *
  * `FY_ROUND_SAFE_LOOKS=genz,studio` narrows the looks; `FY_ROUND_SAFE_SHOTS_DIR` keeps `<look>-<viewport>-<scheme>-<nn>-<page>.png`.
  * The pages it reached are asserted (at least the pairing pages and the first setup page) so a flow that stops early cannot pass silently.
@@ -134,14 +133,16 @@ for (const look of LOOKS) {
             stalled = here === lastHere ? stalled + 1 : 0;
             lastHere = here;
             if (stalled >= 2) break;
-            if (here === 'claude-code.sign-in') {
-              // The page refuses Next until the person is signed in: sign in with the fake code, as the end-to-end walk does.
-              // The one press is the footer's primary (onboarding O3), not a button in the page.
-              await tab.locator('[data-step-next]', { hasText: 'Sign in to Claude Code' }).click();
+            if (here === 'onboarding.sign-in') {
+              // The page refuses Next until every ticked tool is signed in: sign Claude in with the fake code, as the end-to-end walk does.
+              await tab.locator('[data-sign-in-way="sign-in"]').click();
               await tab.locator('[data-claude-login-code] input').waitFor({ state: 'visible' });
               await tab.locator('[data-claude-login-code] input').fill('FAKE-CODE-0001');
-              await check('claude-code.sign-in-link');
+              await check('onboarding.sign-in-link');
               await tab.getByRole('button', { name: 'Finish sign-in' }).click();
+              await tab.locator('[data-choice="codex"]').click();
+              await tab.locator('[data-sign-in-way="sign-in"]').click();
+              await tab.locator('[data-choice="codex"] .fy-cl__pill[data-status="ready"]').waitFor({ timeout: 30_000 });
               await tab.locator('[data-flow-commit-error]').waitFor({ state: 'detached' });
               await tab.waitForFunction(() => document.querySelector('[data-step-next] .fy-spinner') === null);
             }
@@ -160,13 +161,10 @@ for (const look of LOOKS) {
               )
               .catch(() => undefined);
           }
-          expect(visited.slice(0, 6), 'the pairing pages were reached').toEqual([
-            'start',
-            'install',
-            'daemon',
-            'open',
-            'pair-paste',
+          expect(visited.slice(0, 3), 'the pairing pages and the first setup page were reached').toEqual([
+            'connect',
             'pair-confirm',
+            'onboarding.agents',
           ]);
           expect(visited.length, `the setup flow was walked (${visited.join(' > ')})`).toBeGreaterThan(8);
           expect(failures, `\n${failures.join('\n')}`).toEqual([]);

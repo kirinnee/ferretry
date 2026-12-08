@@ -10,5 +10,3 @@
 export type { ToolModel } from './model.ts';
 export { forgetSetupScanAhead, readSetupScanAhead, useScan, useScanAhead } from './use-harness-scan.ts';
 export { InstalledDemo, PermissionDemo, StepActions, StepBody, StepCommand, StepLine } from './step-parts.tsx';
-/** The segment-memory key the old sign-in pages write; the new Sign in page (O6b) removes it with them. */
-export const SIGNED_LOGIN_KEY = 'signedLogin';

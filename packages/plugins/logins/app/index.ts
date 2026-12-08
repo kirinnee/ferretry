@@ -1,7 +1,7 @@
 import { implementApp } from '@ferretry/kernel/manifest';
 import { createElement } from 'react';
 import manifest from '../manifest.ts';
-import { harnessOfSubject } from './features/add-login-panel.tsx';
+import { harnessOfSubject, keysOfSubject } from './features/add-login-panel.tsx';
 import { harnessSignIn } from './features/harness-sign-in-embed.tsx';
 import { actSinkOf } from './features/step-act.ts';
 import { addRuntimeLoginPanel, addRuntimeSignInPanel } from './features/add-runtime-slots.tsx';
@@ -21,11 +21,13 @@ export default implementApp(manifest, {
       // The subject `harness:codex` / `harness:claude` locks the panel to that tool: Codex's own page never offers Claude Code.
       // A first-run page may pass `onAct`: the idle sign-in press is then the page's footer primary (`StepHost.act`).
       'add-login': props => {
-        const harness = harnessOfSubject(props.subject);
+        const keys = keysOfSubject(props.subject);
+        const harness = keys ?? harnessOfSubject(props.subject);
         const onAct = actSinkOf({ ...props });
         return createElement(AddLoginPanel, {
           client,
           ...(harness === undefined ? {} : { harness }),
+          ...(keys === undefined ? {} : { keysOnly: true }),
           ...(onAct === undefined ? {} : { onAct }),
         });
       },

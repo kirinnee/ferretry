@@ -64,6 +64,5 @@ export function onboardingPanels(load: () => Promise<Record<string, unknown>>, c
   const pages = onboardingPages(load);
   return {
     'onboarding-installed': stepPage(pages, client, 'installed', 'InstalledPage'),
-    'onboarding-sign-in': stepPage(pages, client, 'sign-in', 'SignInPage'),
   };
 }

@@ -21,7 +21,14 @@ const flowScreen = (client: PluginClient): AppComponent<ScreenProps> =>
   );
 
 const shellPanel =
-  (name: 'createNamePanel' | 'createAppearancePanel' | 'createAgentsPanel' | 'createPermissionsPanel') =>
+  (
+    name:
+      | 'createNamePanel'
+      | 'createAppearancePanel'
+      | 'createAgentsPanel'
+      | 'createSignInPanel'
+      | 'createPermissionsPanel',
+  ) =>
   (client: PluginClient): AppComponent<PanelProps> =>
     lazyComponent<PanelProps>(async () =>
       ((await loadViews())[name] as (client: PluginClient) => AppComponent<PanelProps>)(client),
@@ -56,6 +63,7 @@ export default provideToShell(
         panels: {
           'first-run-stepper': stepperPanel(client),
           'agents-step': forSubject('onboarding.agents', shellPanel('createAgentsPanel')(client)),
+          'sign-in-step': forSubject('onboarding.sign-in', shellPanel('createSignInPanel')(client)),
           'name-step': forSubject('onboarding.name', shellPanel('createNamePanel')(client)),
           'permissions-step': forSubject('onboarding.permissions', shellPanel('createPermissionsPanel')(client)),
           'appearance-step': forSubject('onboarding.appearance', shellPanel('createAppearancePanel')(client)),

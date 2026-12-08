@@ -6,7 +6,7 @@
  *
  * ONE JOURNEY, in one browser context (so the second part sees what the first left on the device):
  *
- *   First time: install skipped -> pair (fake code) -> Which AI tools -> Claude sign-in -> Codex sign-in -> Bring your setup
+ *   First time: install skipped -> pair (fake code) -> Which AI tools -> Sign in (one page, one row per tool) -> Bring your setup
  *   over? (Bring everything is the default; Choose opens the checklist inline; Next imports both tools) -> the closing page,
  *   where the steps nobody was asked (name, permissions, Warden, Lessons, Shells, Appearance, Layout, Voice) answer themselves.
  *   Then a SECOND machine: the "Only on <machine>" chip shows, and the Pair journey skips what this device already set.
@@ -494,13 +494,7 @@ const inspect = async (
   ).toBe(0);
   expect(await tab.locator('.fy-spf__body [data-flow-later]').count(), `${key}: no Later link inside the page`).toBe(0);
   // Item 5: at the end of the scroll nothing the page draws sits under the sticky footer (every element measured, not one marker).
-  // A computer keeps the "Connected to <machine>" toast at the bottom for its few seconds, over this footer by design (a phone's is at
-  // the top and is NOT sent away: the check holds with it on screen); a person would dismiss it, so the check does too.
-  if (variant.width >= 600)
-    await tab
-      .locator('[data-paired-toast] button[aria-label="Dismiss"]')
-      .click({ timeout: 500 })
-      .catch(() => undefined);
+  // The "Connected to <machine>" toast sits at the top on every width, so the check holds with it on screen.
   expect(
     await underFooter(tab, '[data-step-footer]'),
     `${key}: nothing is under the footer at the end of the scroll`,
@@ -911,74 +905,51 @@ describe('the first run, end to end', () => {
         // Claude AND Codex: this journey walks both harnesses (both are installed here, so both are ticked).
         // The bar draws the segments of the harnesses picked, so it is read once the pick is the one the run walks.
         await tab.waitForFunction(
-          () => document.querySelectorAll('[data-step-progress] [data-segment]').length >= 5,
+          // The merged flow's bar: Which AI, Sign in, both install pages (passed over), Your setup.
+          () => document.querySelectorAll('[data-step-progress] [data-segment]').length === 5,
           undefined,
           { timeout: loadAware(15_000, IDLE_FRAME_MS) },
         );
         await inspect(tab, variant, 'onboarding.agents', { first: true });
         await shot(tab, variant, 'onboarding.agents');
         await tab.locator('[data-step-next]').click();
-        await reach(tab, 'claude-code.sign-in');
+        await reach(tab, 'onboarding.sign-in');
 
-        // ── Claude: sign in (O9-6). The machine has NO login and NO runtime: the sign-in below is what makes them ────────────
-        walked.push('claude-code.sign-in');
+        // ── Sign in (O6b): ONE page, one row per ticked tool with no login. The machine has NO login and NO runtime: signing in is what makes them ──
+        walked.push('onboarding.sign-in');
         expect((await daemonOf(tab, A)).runtimesMade, 'the machine starts with no runtime').toEqual([]);
-        // Onboarding O3: the idle page's one answer is "Sign in to Claude Code" and it is the FOOTER's primary (no Next, no second
-        // primary in the body); Back and Finish later are the step bar's.
-        await inspect(tab, variant, 'claude-code.sign-in', { held: true, footer: ['Sign in to Claude Code'] });
-        await shot(tab, variant, 'claude-code.sign-in');
+        await inspect(tab, variant, 'onboarding.sign-in', { held: true });
+        await shot(tab, variant, 'onboarding.sign-in');
         expect(
-          await tab.locator('[data-harness-sign-in="claude-code"] [data-change-submit]').count(),
-          'the body draws no sign-in button of its own',
-        ).toBe(0);
+          await tab.locator('[data-choice]').evaluateAll(rows => rows.map(row => row.getAttribute('data-choice'))),
+          'one row per ticked tool',
+        ).toEqual(['claude-code', 'codex']);
         expect(
           await tab
-            .locator('[data-step-footer] button')
-            .evaluateAll(buttons => buttons.map(button => (button as HTMLButtonElement).disabled)),
-          'the footer primary is enabled',
-        ).toEqual([false]);
-        // O12 S1: the idle page shows the how-to picture, and the heading stays where it is when the sign-in card replaces it.
-        expect(
-          await tab.locator('[data-harness-sign-in="claude-code"] [data-sign-in-demo]').count(),
-          'the idle sign-in page shows the how-to picture',
-        ).toBe(1);
-        const headTop = (): Promise<number> =>
-          tab.evaluate(() => (document.querySelector('.fy-spf__head') as HTMLElement).getBoundingClientRect().top);
-        // The page has just been reached, and a slow machine's reads (100 ms late) are still landing: the heading is measured
-        // once it has stopped settling, never while the stage is still centring a page that is still filling.
-        let idleHeadTop = await headTop();
-        for (let tries = 0; tries < 30; tries += 1) {
-          await tab.waitForTimeout(100);
-          const again = await headTop();
-          if (again === idleHeadTop) break;
-          idleHeadTop = again;
-        }
-        await tab.locator('[data-step-next]', { hasText: 'Sign in to Claude Code' }).click();
-        await tab.locator('[data-claude-login-code] input').waitFor({ state: 'visible' });
-        expect(await headTop(), 'the heading does not move when the link is shown').toBe(idleHeadTop);
-        await shot(tab, variant, 'claude-code.sign-in-link');
-        // While the sign-in runs the footer is Next again, and Next is NOT disabled: pressing it shows the refusal on the page, stays on
-        // the sign-in and records nothing, while Back and Later stay live (O10 Q2, https://github.com/kirinnee/ferretry/pull/2413).
+            .locator('[data-sign-in-way]')
+            .evaluateAll(buttons => buttons.map(button => button.getAttribute('data-sign-in-way'))),
+          'the open row offers Sign in and Use an API key',
+        ).toEqual(['sign-in', 'key']);
+        // Next is the one primary and it is refused while a ticked tool has no login: the refusal names the tools and leaves the flow here.
         await tab.locator('[data-step-next]').click();
         await tab.locator('[data-flow-commit-error]').waitFor({ state: 'visible' });
-        expect(
-          await tab.locator('[data-flow-commit-error]').innerText(),
-          'Next refuses with the reason until Claude is signed in',
-        ).toContain('Sign in to Claude to continue');
-        expect(await keyOf(tab), 'the refusal leaves the flow on the sign-in').toBe('claude-code.sign-in');
+        expect(await tab.locator('[data-flow-commit-error]').innerText(), 'Next refuses with the reason').toContain(
+          'Sign in to Claude Code and Codex, or press Later.',
+        );
+        expect(await keyOf(tab), 'the refusal leaves the flow on the sign-in').toBe('onboarding.sign-in');
+        expect((await daemonOf(tab, A)).states['onboarding.sign-in'], 'a refused Next records nothing').toBeUndefined();
+        // Claude: Sign in opens Claude's OWN flow (a link, then the code the person pastes) and starts it at once.
+        await tab.locator('[data-sign-in-way="sign-in"]').click();
+        await tab.locator('[data-claude-login-code] input').waitFor({ state: 'visible' });
+        await shot(tab, variant, 'onboarding.sign-in-link');
         expect(
           await tab
             .locator('[data-step-progress] button, [data-step-footer] button')
             .evaluateAll(buttons => buttons.map(button => (button as HTMLButtonElement).disabled)),
-          'Back, Finish later and Next are all enabled after the refusal',
+          'Back, Finish later and Next stay enabled while a sign-in runs',
         ).toEqual([false, false, false]);
-        expect(
-          (await daemonOf(tab, A)).states['claude-code.sign-in'],
-          'a refused Next records nothing',
-        ).toBeUndefined();
         await tab.locator('[data-claude-login-code] input').fill('FAKE-CODE-0001');
         await tab.getByRole('button', { name: 'Finish sign-in' }).click();
-        // Next is enabled before AND after the sign-in, so the sign-in's end is the machine holding its one runtime.
         await tab.waitForFunction(
           machine =>
             (window as unknown as { __fake: { daemon: (id: string) => { runtimesMade: unknown[] } } }).__fake.daemon(
@@ -987,32 +958,10 @@ describe('the first run, end to end', () => {
           A,
         );
         expect((await daemonOf(tab, A)).runtimesMade, 'the sign-in made Claude its one runtime').toHaveLength(1);
-        // Signed in: the page stops refusing, so the refusal it showed is gone.
-        await tab.locator('[data-flow-commit-error]').waitFor({ state: 'detached' });
-        // The sign-in page REFUSES Next until the person is signed in: the press above is not an answer's wait, so what the
-        // sampler saw there is not what "the Next spinner never flashes" is about. It counts again from the next press on.
-        await tab.waitForFunction(() => document.querySelector('[data-step-next] .fy-spinner') === null);
-        await tab.waitForTimeout(200);
-        await tab.evaluate(() => {
-          (window as unknown as { __nextSpinner: unknown[] }).__nextSpinner.length = 0;
-        });
-        await shot(tab, variant, 'claude-code.sign-in-done');
-        await next(tab, 'codex.sign-in');
-        expect(await recorded(tab, A, 'claude-code.sign-in'), 'Claude sign-in recorded').toBe('done');
-
-        // ── Codex: sign in (O9-6): no Codex login yet, so the page offers to make one and sign it in ───────────────────────
-        await reach(tab, 'codex.sign-in');
-        walked.push('codex.sign-in');
-        expect((await daemonOf(tab, A)).runtimesMade, 'only Claude has a runtime so far').toHaveLength(1);
-        // Onboarding O3: the one press is the footer's primary, not a button in the page.
-        await inspect(tab, variant, 'codex.sign-in', { footer: ['Sign in to Codex'] });
-        await shot(tab, variant, 'codex.sign-in');
-        expect(
-          await tab.locator('[data-add-login-locked="codex"] [data-change-submit]').count(),
-          'the body draws no sign-in button of its own',
-        ).toBe(0);
-        await tab.locator('[data-step-next]', { hasText: 'Sign in to Codex' }).click();
-        // The device grant is approved elsewhere: the second poll (2 s apart) finds it done, and the page ends by itself.
+        await tab.locator('[data-choice="claude-code"] .fy-cl__pill[data-status="ready"]').waitFor();
+        // Codex: choose its row, Sign in opens Codex's OWN flow (a device grant, approved elsewhere: the page ends by itself).
+        await tab.locator('[data-choice="codex"]').click();
+        await tab.locator('[data-sign-in-way="sign-in"]').click();
         await tab.waitForFunction(
           machine =>
             (window as unknown as { __fake: { daemon: (id: string) => { runtimesMade: string[] } } }).__fake.daemon(
@@ -1021,10 +970,18 @@ describe('the first run, end to end', () => {
           A,
           { timeout: 30_000 },
         );
-        await recorded(tab, A, 'codex.sign-in');
-        // ── Your setup: ONE page for what both tools keep on this computer ─────────────────────────────────────────
+        await tab.locator('[data-choice="codex"] .fy-cl__pill[data-status="ready"]').waitFor();
+        await tab.locator('[data-flow-commit-error]').waitFor({ state: 'detached' });
+        await tab.waitForFunction(() => document.querySelector('[data-step-next] .fy-spinner') === null);
+        await tab.waitForTimeout(200);
+        await tab.evaluate(() => {
+          (window as unknown as { __nextSpinner: unknown[] }).__nextSpinner.length = 0;
+        });
+        await shot(tab, variant, 'onboarding.sign-in-done');
         await next(tab, 'runtimes.your-setup');
-        expect(await recorded(tab, A, 'codex.sign-in')).toBe('done');
+        expect(await recorded(tab, A, 'onboarding.sign-in'), 'the Sign in page recorded').toBe('done');
+
+        // ── Your setup: ONE page for what both tools keep on this computer ─────────────────────────────────────────
         await reach(tab, 'runtimes.your-setup');
         walked.push('runtimes.your-setup');
         await inspect(tab, variant, 'runtimes.your-setup');
@@ -1150,7 +1107,8 @@ describe('the first run, end to end', () => {
           expect(summary, `the end page does not list the page title '${raw}'`).not.toContain(raw);
         // One row per segment, each with a drawn mark; a segment left for later says so quietly and links to its Settings.
         const rows = await tab.locator('[data-onboarding-summary] [data-end-row]').count();
-        expect(rows, 'the end page has one row per segment').toBeGreaterThanOrEqual(2);
+        // The merged flow asks one segment on the machine: Runtimes' "Your setup" (the install pages are never asked here, the sign-in is the machine's own).
+        expect(rows, 'the end page has one row per segment').toBeGreaterThanOrEqual(1);
         expect(await tab.locator('[data-onboarding-summary] [data-end-row] svg').count(), 'every row has a mark').toBe(
           rows,
         );
@@ -1184,7 +1142,7 @@ describe('the first run, end to end', () => {
           ).toBe(1);
         }
         expect(walked, 'the first-run pages, in order').toEqual(
-          expect.arrayContaining(['onboarding.agents', 'claude-code.sign-in', 'codex.sign-in', 'runtimes.your-setup']),
+          expect.arrayContaining(['onboarding.agents', 'onboarding.sign-in', 'runtimes.your-setup']),
         );
         for (const never of ['claude-code.installed', 'codex.installed', 'shells.nix'])
           expect(walked.includes(never), `${never} is never drawn on a machine that has it`).toBe(false);
@@ -1213,7 +1171,7 @@ describe('the first run, end to end', () => {
         expect(await tab.locator('[data-paired-toast]').innerText(), 'the toast names the machine').toContain(
           MACHINE_B.name,
         );
-        // On a phone the toast sits at the TOP, so it never covers the pinned Next or the bottom bar; it clears the top bar's text.
+        // The toast sits at the TOP on a phone and a computer alike, so it never covers the step footer, the pinned Next or a bar.
         const toastBox = await tab.evaluate(chrome => {
           const rect = (el: Element) => el.getBoundingClientRect();
           const toast = rect(document.querySelector('[data-paired-toast]') as Element);
@@ -1237,14 +1195,8 @@ describe('the first run, end to end', () => {
             );
           return { top: toast.top, bottom: toast.bottom, height: innerHeight, over };
         }, CHROME);
-        if (variant.width < 600) {
-          expect(toastBox.top, `the toast is at the top of a phone (${JSON.stringify(toastBox)})`).toBeLessThan(
-            toastBox.height / 4,
-          );
-          expect(toastBox.over, 'the toast covers no bar on a phone').toEqual([]);
-        } else {
-          expect(toastBox.bottom, 'the toast stays at the bottom on a computer').toBeGreaterThan(toastBox.height / 2);
-        }
+        expect(toastBox.top, `the toast is at the top (${JSON.stringify(toastBox)})`).toBeLessThan(toastBox.height / 4);
+        expect(toastBox.over, 'the toast covers no bar').toEqual([]);
         await tab.getByRole('button', { name: 'Dismiss' }).click();
         await tab.evaluate(path => {
           history.pushState(null, '', path);

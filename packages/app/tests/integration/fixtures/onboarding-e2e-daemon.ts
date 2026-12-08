@@ -36,14 +36,8 @@ export interface RecordedAnswer {
   readonly state: StepState;
 }
 
-const CLAUDE = [
-  ['installed', 'Install Claude Code', 20],
-  ['sign-in', 'Sign in to Claude', 21],
-] as const;
-const CODEX = [
-  ['installed', 'Install Codex', 40],
-  ['sign-in', 'Sign in to Codex', 41],
-] as const;
+const CLAUDE = [['installed', 'Install Claude Code', 20]] as const;
+const CODEX = [['installed', 'Install Codex', 40]] as const;
 
 const stepsOf = (plugin: string, rows: readonly (readonly [string, string, number])[], group: string): FakeStep[] =>
   rows.map(([id, title, order]) => ({ plugin, id, title, order, group }));
@@ -51,6 +45,7 @@ const stepsOf = (plugin: string, rows: readonly (readonly [string, string, numbe
 /** What every machine carries. */
 const COMMON: readonly FakeStep[] = [
   { plugin: 'onboarding', id: 'agents', title: 'Which AI tools should your ferrets use?', order: 2, group: 'AI tools' },
+  { plugin: 'onboarding', id: 'sign-in', title: 'Sign in to your AI tools', order: 3, group: 'Sign in' },
   { plugin: 'onboarding', id: 'name', title: 'Name this machine', order: 5, group: 'This machine', asked: false },
   { plugin: 'onboarding', id: 'permissions', title: 'Permissions', order: 6, group: 'This machine', asked: false },
   {

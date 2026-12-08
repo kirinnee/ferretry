@@ -29,6 +29,7 @@ export * from './setup-ui.tsx';
 export * from './sheet-tabs.tsx';
 export * from './loading.tsx';
 export * from './spinner.tsx';
+export * from './stale-mark.tsx';
 export * from './theme-toggle.tsx';
 export * from './underline-tabs.tsx';
 export * from './hooks/use-app-viewport.ts';

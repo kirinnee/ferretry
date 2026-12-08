@@ -8,14 +8,12 @@ import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
 import { createElement, type ReactElement, useEffect } from 'react';
 import { InstalledPage } from './installed-page.tsx';
 import type { OnboardingClient, StepHost } from './onboarding-api.ts';
-import { SignInPage } from './sign-in-page.tsx';
 
 type Page = (client: OnboardingClient, step: StepHost) => ReactElement;
 
 /** Step id → page. */
 const PAGES: Readonly<Record<string, Page>> = {
   installed: (client, step) => createElement(InstalledPage, { client, step }),
-  'sign-in': (client, step) => createElement(SignInPage, { client, step }),
 };
 
 function NoPageYet({ step }: { readonly step: StepHost }) {

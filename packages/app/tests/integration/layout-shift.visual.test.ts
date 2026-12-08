@@ -460,7 +460,7 @@ describe('New ferret draws once, after the runtimes and the projects were read',
       );
 });
 // ─── the onboarding pages ────────────────────────────────────────────────────────────────────────────────────────
-/** Everything but the pages this test walks is switched off, so the first run is agents and then the closing page. */
+/** Everything but the pages this test walks is switched off, so the first run is agents, Sign in and then the closing page. */
 const ONBOARDING = '/pair?paused=claude-code,codex,warden,lessons,shells';
 
 const arrive = async (tab: Page, key: string): Promise<void> => {
@@ -490,8 +490,9 @@ describe('the onboarding pages animate inside their own boxes', () => {
           await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
           await tab.waitForURL(/\/onboarding\/setup/u);
 
-          // Nothing asks Name, Permissions, Appearance, Layout or Voice any more (they are `asked: false`): the pages left are Which AI and
-          // the closing page, where those defaults are settled out of sight and listed as "Set for you".
+          // Nothing asks Name, Permissions, Appearance, Layout or Voice any more (they are `asked: false`): the pages left are Which AI,
+          // Sign in (both tools are ticked and neither has a login) and the closing page, where those defaults are settled out of sight
+          // and listed as "Set for you".
           await arrive(tab, 'onboarding.agents');
           await tab.waitForTimeout(600);
           if (shotsDir !== '')
@@ -500,9 +501,25 @@ describe('the onboarding pages animate inside their own boxes', () => {
             });
           await still(
             tab,
-            `onboarding.agents -> the closing page at ${viewport.name}`,
+            `onboarding.agents -> Sign in at ${viewport.name}`,
             async () => {
               await tab.locator('[data-step-next]').click();
+              await arrive(tab, 'onboarding.sign-in');
+              await tab.waitForTimeout(300);
+              await clear(tab);
+            },
+            { boxes: false },
+          );
+          if (shotsDir !== '')
+            await tab.screenshot({
+              path: `${shotsDir}/${viewport.name}-${dark ? 'dark' : 'light'}-onboarding.sign-in.png`,
+            });
+          await still(
+            tab,
+            `onboarding.sign-in -> the closing page at ${viewport.name}`,
+            async () => {
+              // Later: Next is refused while a ticked tool has no login, and this walk signs nobody in.
+              await tab.locator('[data-step-later]').click();
               await tab.waitForSelector('[data-flow-end]');
               await tab.waitForFunction(() => document.querySelector('[data-defaults-pending]') === null);
               await tab.waitForTimeout(300);

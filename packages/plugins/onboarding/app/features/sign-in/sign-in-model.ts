@@ -1,0 +1,116 @@
+/**
+ * "SIGN IN TO YOUR AI TOOLS" AS DATA (pure: no React, no storage, no clock, no network).
+ *
+ * One row per TICKED tool that has an own sign-in flow, read from the machine's logins (`GET /v1/logins`):
+ *   - ready          a login of that tool is switched on and works (`ready`, or about to refresh itself). Needs nothing.
+ *   - checking       the machine has not yet said whether it works. Neither signed in nor signed out: said so, nothing offered.
+ *   - needs-sign-in  a login that needs signing in and can be, or no login at all: **Sign in** opens that tool's own flow inline,
+ *                    **Use an API key** opens its keys.
+ *   - fixed          a login that needs signing in but cannot be signed in from here (its credential arrives from a token file or
+ *                    the environment, `docs/design/harness-login.md` §6): the daemon's own sentence says where it comes from, and
+ *                    no Sign in is offered. An API key still is.
+ *
+ * Whether the page is needed and whether Next is held both follow from the rows: the page is passed over when nothing is left to
+ * sign in, and Next is refused while any ticked tool has no login that works (Later is the shell's and never asks).
+ */
+import { HARNESS_SIGN_IN_SLOTS, type LoginList, type LoginView } from '@ferretry/plugin-logins/contract';
+import type { HarnessView } from '../../../contract/index.ts';
+
+/**
+ * The tools Ferretry drives a sign-in for: the ones Logins fills a sign-in slot for (`<tool>.sign-in`). There is one flow PER HARNESS
+ * and no shared abstraction over them (`docs/design/harness-login.md`), so a tool is on this list only because Logins has a flow
+ * for it; every other tool takes a key through Settings › Logins and is not asked here.
+ */
+const SIGN_IN_TOOLS: readonly string[] = HARNESS_SIGN_IN_SLOTS.map(slot => slot.slice(0, slot.indexOf('.')));
+
+/** The two ways a row offers when it is not ready. */
+export type Way = 'sign-in' | 'key';
+
+type RowState =
+  | { readonly kind: 'ready'; readonly words: string }
+  | { readonly kind: 'checking' }
+  | { readonly kind: 'needs-sign-in'; readonly words: string }
+  | { readonly kind: 'fixed'; readonly words: string };
+
+export interface SignInRow {
+  readonly key: string;
+  readonly label: string;
+  readonly state: RowState;
+}
+
+/** A login that is switched on: a switched-off one refuses every start, so it never counts. */
+const enabled = (login: LoginView): boolean => login.disabled === undefined;
+
+/** `refresh_due` still works: the harness renews it by itself. */
+const works = (login: LoginView): boolean =>
+  enabled(login) && (login.status.word === 'ready' || login.status.word === 'refresh_due');
+
+const drives = (login: LoginView, key: string): boolean => login.harnesses.includes(key);
+
+/** What a working login says about itself, and where it comes from when that is not Ferretry's own sign-in. */
+const readyWords = (login: LoginView, label: string): string => {
+  if (login.store === 'environment') return 'Comes from environment variables';
+  if (login.sharedWithTerminal) return `Using the ${label} sign-in from your terminal`;
+  const who = login.email ?? login.label;
+  return who === undefined ? 'Signed in' : `Signed in as ${who}`;
+};
+
+/** One tool's row: the first login that works wins, then one still being checked, then one that can be signed in. */
+export function rowOf(tool: Pick<HarnessView, 'key' | 'label'>, list: LoginList): SignInRow {
+  const mine = list.logins.filter(login => drives(login, tool.key));
+  const live = mine.filter(enabled);
+  const ready = live.find(works);
+  const state = ((): RowState => {
+    if (ready !== undefined) return { kind: 'ready', words: readyWords(ready, tool.label) };
+    if (live.some(login => login.status.word === 'checking')) return { kind: 'checking' };
+    const waiting = live.filter(login => login.status.word === 'needs_sign_in');
+    if (waiting.some(login => login.signIn.available))
+      return { kind: 'needs-sign-in', words: `${tool.label} is installed and needs a sign-in` };
+    const fixed = waiting.find(login => !login.signIn.available);
+    if (fixed !== undefined && !fixed.signIn.available) return { kind: 'fixed', words: fixed.signIn.reason };
+    return { kind: 'needs-sign-in', words: `No ${tool.label} sign-in on this machine yet` };
+  })();
+  return { key: tool.key, label: tool.label, state };
+}
+
+/** The keys the picker left ticked (`agentsOn` in the run's memory), or, when the memory is gone (a reload), every installed tool. */
+export function tickedKeys(
+  memory: Readonly<Record<string, unknown>>,
+  tools: readonly HarnessView[],
+): readonly string[] {
+  const said = memory.agentsOn;
+  const keys =
+    typeof said === 'string'
+      ? said.split(',').filter(key => key !== '')
+      : tools.filter(tool => tool.install?.found === true).map(tool => tool.key);
+  return tools.map(tool => tool.key).filter(key => keys.includes(key) && SIGN_IN_TOOLS.includes(key));
+}
+
+/** The rows of the page, in the order the registry lists the tools. */
+export function rowsOf(
+  tools: readonly HarnessView[],
+  memory: Readonly<Record<string, unknown>>,
+  list: LoginList,
+): readonly SignInRow[] {
+  const ticked = tickedKeys(memory, tools);
+  return tools.filter(tool => ticked.includes(tool.key)).map(tool => rowOf(tool, list));
+}
+
+/** A row that needs the person: anything but a login that works. */
+export const needsLogin = (row: SignInRow): boolean => row.state.kind !== 'ready';
+
+/** Whether the page has nothing to ask: no ticked tool, or every one of them already works. */
+export const nothingToAsk = (rows: readonly SignInRow[]): boolean => !rows.some(needsLogin);
+
+/** Whether a row offers **Sign in** (a flow to open): a login that cannot be signed in here, or one being checked, does not. */
+export const offersSignIn = (row: SignInRow): boolean => row.state.kind === 'needs-sign-in';
+
+/** Whether a row offers **Use an API key**: every row that is not ready, except one still being checked. */
+export const offersKey = (row: SignInRow): boolean => row.state.kind === 'needs-sign-in' || row.state.kind === 'fixed';
+
+/** The sentence Next refuses with while any ticked tool has no login that works. */
+export function holdWords(rows: readonly SignInRow[]): string {
+  const names = rows.filter(needsLogin).map(row => row.label);
+  const list = names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`;
+  return `Sign in to ${list}, or press Later.`;
+}

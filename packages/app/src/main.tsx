@@ -26,6 +26,7 @@ import { WebCryptoRelayCrypto } from './session/webcrypto.ts';
 import { App } from './shell/app.tsx';
 import { createBrowserInstallPrompt } from './shell/install-prompt.ts';
 import { ShellRuntime } from './shell/runtime.ts';
+import { browserHeldStores } from './storage/held-store.ts';
 import type { KeyValueStore } from './storage/records.ts';
 import { preloadThemeFonts } from './theme/fonts.ts';
 import { ThemePreferenceStore } from './theme/preferences.ts';
@@ -123,11 +124,11 @@ const runtime = new ShellRuntime({
   connect: connector({ crypto, claims: registered.claims, carriers: registered.carriers, direct }),
   passkey: () => passkey.passkey,
   daemonless: { views: daemonless.views, location: () => window.location.href },
+  held: browserHeldStores(window, now), // sealed held reads, one store per daemon (none where IndexedDB is refused)
   onVisible: whenBackOnScreen(document),
   address: window, // the declared fragments leave the address bar here, before the first render (S3)
   notificationOpens: browserNotificationOpens(window, navigator), // held before React mounts: a tap is never lost (S6)
 });
-
 const themes = new ThemePreferenceStore(storage);
 const install = createBrowserInstallPrompt(window); // before React: Chromium fires beforeinstallprompt once, early (S13)
 const layouts = new DeviceLayoutStore(storage);

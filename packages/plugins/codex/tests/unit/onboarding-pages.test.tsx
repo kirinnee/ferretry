@@ -2,13 +2,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
-import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import app from '../../app/index.ts';
 import manifest from '../../manifest.ts';
 import { ABSENT_VIEW } from '../../contract/testing/index.ts';
 import type { HarnessCliView } from '../../contract/index.ts';
-import { signInFacts } from '../../app/features/onboarding/onboarding-api.ts';
-import { signInPanelFor } from '../../app/features/onboarding/sign-in-page.tsx';
 import { createRoot } from '../support/dom.ts';
 import { type StepHarness, stepHarness } from '@ferretry/plugin-onboarding/contract/testing';
 
@@ -83,11 +80,11 @@ const press = async (container: HTMLElement, selector: string) => {
 };
 
 describe('the declared steps', () => {
-  test('the Codex segment is two daemon steps, orders 40 and 41, in the group "Codex"', () => {
+  test('the Codex segment is one daemon step, order 40, in the group "Codex"', () => {
     const steps: readonly { id: string; order: number; group?: string; side?: string }[] = manifest.onboarding ?? [];
-    expect(steps.map(step => step.order)).toEqual([40, 41]);
+    expect(steps.map(step => step.order)).toEqual([40]);
     expect(steps.every(step => step.group === 'Codex' && (step.side ?? 'daemon') === 'daemon')).toBe(true);
-    expect(steps.map(step => step.id)).toEqual(['installed', 'sign-in']);
+    expect(steps.map(step => step.id)).toEqual(['installed']);
   });
 });
 
@@ -209,129 +206,6 @@ describe('installed', () => {
   });
 });
 
-describe('sign-in', () => {
-  const codexLogin = (
-    word: 'ready' | 'refresh_due' | 'needs_sign_in' | 'checking',
-    extra: { readonly id?: string; readonly disabled?: true; readonly canSignIn?: boolean } = {},
-  ) =>
-    sampleLogin(extra.id ?? 'codex-main', {
-      harness: 'codex',
-      harnesses: ['codex'],
-      status: {
-        word,
-        label: word === 'ready' ? 'Ready' : 'Sign in',
-        reason: word === 'ready' ? 'access_current' : 'not_signed_in',
-        explanation: 'fixture',
-        lastCheckInconclusive: false,
-      },
-      signIn:
-        (extra.canSignIn ?? word === 'needs_sign_in') ? { available: true } : { available: false, reason: 'fixture' },
-      ...(extra.disabled === true ? { disabled: { source: 'login' as const } } : {}),
-    });
-  const list = (...logins: ReturnType<typeof codexLogin>[]) => ({ format: 1, machine: 'fixture', logins });
-
-  test('is skipped when a Codex login is ready (a Claude login does not count)', async () => {
-    const harness = stepHarness();
-    await mount('sign-in', harness, () => list(codexLogin('ready'), sampleLogin('claude-main')));
-    expect(harness.decision).toBe('skipped');
-  });
-
-  test('a Claude-only machine still needs a Codex sign-in', async () => {
-    const harness = stepHarness();
-    const { container } = await mount('sign-in', harness, () => list(sampleLogin('claude-main')));
-    expect(harness.decision).toBe('shown');
-    expect(container.textContent).not.toContain('can be signed in here yet');
-  });
-
-  test('a login that needs signing in is shown, never skipped', async () => {
-    const harness = stepHarness();
-    const { container } = await mount('sign-in', harness, () => list(codexLogin('needs_sign_in')));
-    expect(harness.decision).toBe('shown');
-    expect(container.textContent).toContain('Sign in to Codex on this machine');
-    expect(container.textContent).not.toContain('No Codex login');
-  });
-
-  test('a switched-off ready login is not signed in: the step is shown, never skipped', async () => {
-    const harness = stepHarness();
-    const { container } = await mount('sign-in', harness, () => list(codexLogin('ready', { disabled: true })));
-    expect(harness.decision).toBe('shown');
-    expect(container.textContent).not.toContain('can be signed in here yet');
-  });
-
-  test('a login that is still being checked is not signed in: it says so and offers to check again', async () => {
-    const harness = stepHarness();
-    let reads = 0;
-    const { container } = await mount('sign-in', harness, () => {
-      reads += 1;
-      return list(codexLogin(reads === 1 ? 'checking' : 'ready'));
-    });
-    expect(harness.decision).toBe('shown');
-    expect(container.querySelector('[data-codex-checking]')).not.toBeNull();
-    await press(container, '[data-codex-retry]');
-    expect(harness.count('done')).toBe(1);
-    expect(container.textContent).toContain('Signed in as');
-  });
-
-  test('a login that needs signing in but cannot be signed in from here does not hide the add-login action', async () => {
-    const harness = stepHarness();
-    const { container } = await mount('sign-in', harness, () =>
-      list(codexLogin('needs_sign_in', { canSignIn: false })),
-    );
-    expect(harness.decision).toBe('shown');
-    expect(container.textContent).not.toContain('can be signed in here yet');
-  });
-
-  test('the add-login panel is mounted LOCKED to Codex (subject harness:codex), never the open chooser', () => {
-    // Logins reads the tool from this subject (`harnessOfSubject`, proven in logins' own suite): without it the panel opens on the
-    // Claude Code / Codex chooser and a provider grid (owner line 6).
-    expect(signInPanelFor({ state: 'no-login' })).toEqual({ panel: 'add-login', subject: 'harness:codex' });
-    const login = codexLogin('needs_sign_in', { id: 'b' });
-    expect(signInPanelFor({ state: 'needs-sign-in', login })).toEqual({ panel: 'codex-login', subject: 'b' });
-  });
-
-  test('the words on the sign-in page never name Claude', async () => {
-    for (const rows of [[], [codexLogin('needs_sign_in')], [codexLogin('checking')]]) {
-      const harness = stepHarness();
-      const { container } = await mount('sign-in', harness, () => list(...rows));
-      expect(container.textContent?.toLowerCase()).not.toContain('claude');
-    }
-  });
-
-  test('a login whose own harness is Claude Code is not a Codex login, even when it lists Codex among its tools', () => {
-    const view = (...logins: ReturnType<typeof codexLogin>[]) => ({ format: 1 as const, machine: 'fixture', logins });
-    const shared = {
-      ...codexLogin('needs_sign_in', { id: 'claude-first' }),
-      harness: 'claude-code' as const,
-      harnesses: ['claude-code' as const, 'codex' as const],
-    };
-    // Not offered as the login to sign in (the Codex panel would refuse it); with nothing else, the add panel is.
-    expect(signInFacts(view(shared))).toEqual({ state: 'no-login' });
-    expect(signInFacts(view(shared, codexLogin('needs_sign_in', { id: 'b' })))).toMatchObject({
-      state: 'needs-sign-in',
-      login: { id: 'b' },
-    });
-    // Nor does one that is ready for Claude Code count as Codex being signed in.
-    expect(signInFacts(view({ ...shared, status: { ...shared.status, word: 'ready' as const } }))).toEqual({
-      state: 'no-login',
-    });
-  });
-
-  test('the facts pick the signable login among several, and ignore switched-off rows', () => {
-    const view = (...logins: ReturnType<typeof codexLogin>[]) => ({ format: 1 as const, machine: 'fixture', logins });
-    const stuck = codexLogin('needs_sign_in', { id: 'a', canSignIn: false });
-    const signable = codexLogin('needs_sign_in', { id: 'b' });
-    expect(signInFacts(view(stuck, signable))).toEqual({ state: 'needs-sign-in', login: signable });
-    expect(signInFacts(view(stuck, codexLogin('checking', { id: 'c' })))).toEqual({ state: 'checking' });
-    expect(signInFacts(view(codexLogin('needs_sign_in', { disabled: true })))).toEqual({ state: 'no-login' });
-    expect(signInFacts(view(codexLogin('refresh_due')))).toMatchObject({ state: 'signed-in' });
-    // O9-6: the facts name the login that works, which the Ready page matches its runtime on.
-    expect(signInFacts(view(codexLogin('ready', { id: 'work' })))).toMatchObject({ state: 'signed-in', id: 'work' });
-    expect(
-      signInFacts(view(codexLogin('ready', { id: 'off', disabled: true }), codexLogin('ready', { id: 'on' }))),
-    ).toMatchObject({ state: 'signed-in' });
-  });
-});
-
 describe('the panel', () => {
   test('every declared step has a page, so none is left to hang the flow', () => {
     const half = app.build?.({ manifest, client: { call: async () => ({}), subscribe: () => () => {} } } as never);
@@ -429,7 +303,7 @@ describe('no step is recorded as done without its page', () => {
     });
   }
 
-  test('with Codex missing, the install and sign-in pages are the ones shown', async () => {
+  test('with Codex missing, the install page is the one shown', async () => {
     const shown: string[] = [];
     for (const id of ALL) {
       const harness = stepHarness();
@@ -444,6 +318,6 @@ describe('no step is recorded as done without its page', () => {
       );
       if (harness.decision === 'shown') shown.push(id);
     }
-    expect(shown).toEqual(['installed', 'sign-in']);
+    expect(shown).toEqual(['installed']);
   });
 });

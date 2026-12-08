@@ -27,7 +27,7 @@ const settle = async (): Promise<void> => {
 };
 
 describe('the harness sign-in embed', () => {
-  it('names the two slots by the literals the harnesses write', () => {
+  it('names the two slots the onboarding Sign in page mounts', () => {
     expect([...HARNESS_SIGN_IN_SLOTS]).toEqual(['claude-code.sign-in', 'codex.sign-in']);
   });
 
@@ -47,6 +47,52 @@ describe('the harness sign-in embed', () => {
     await settle();
     expect(view.container.querySelector('[data-login-sign-in]')?.getAttribute('data-login-sign-in')).toBe('start');
     expect(calls.some(call => call.route === START)).toBe(false);
+    await view.unmount();
+  });
+
+  it('autoStart: the login that needs a sign-in starts at once (the person already pressed Sign in on the page)', async () => {
+    const calls: Call[] = [];
+    const client = scripted(
+      {
+        [LIST]: loginList(login({ id: 'claude-you', status: NEEDS })),
+        [GRANTS]: OPEN,
+        [START]: { ...claudeFlow('awaiting-code'), loginId: 'claude-you' },
+      },
+      calls,
+    );
+    const view = await mount(<HarnessSignInEmbed client={client} harness="claude-code" autoStart />);
+    await settle();
+    expect(calls.filter(call => call.route === START)).toHaveLength(1);
+    await view.unmount();
+  });
+
+  it('autoStart: with no login it adds one and starts its sign-in without a second press, once', async () => {
+    const calls: Call[] = [];
+    let added = false;
+    const client = scripted(
+      {
+        [LIST]: () => (added ? loginList(login({ id: 'claude-login', status: NEEDS })) : loginList()),
+        [GRANTS]: OPEN,
+        [STAGE]: (call: Call) => ({
+          id: 'chg1',
+          change: call.body,
+          summary: 'Add',
+          consequences: [],
+          expiresAt: '2026-11-01T10:15:00.000Z',
+          state: 'pending',
+        }),
+        [APPLY]: () => {
+          added = true;
+          return { outcome: 'applied' };
+        },
+        [START]: { ...claudeFlow('awaiting-code'), loginId: 'claude-login' },
+      },
+      calls,
+    );
+    const view = await mount(<HarnessSignInEmbed client={client} harness="claude-code" autoStart />);
+    await settle();
+    expect(calls.filter(call => call.route === STAGE)).toHaveLength(1);
+    expect(calls.filter(call => call.route === START)).toHaveLength(1);
     await view.unmount();
   });
 

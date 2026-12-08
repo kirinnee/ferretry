@@ -27,10 +27,7 @@ import {
 import { HARNESS_DIALOG_RULES_KEY, WardenDialogRulesCodex } from '@ferretry/plugin-warden/contract';
 
 /** The Codex segment of daemon setup: install and sign-in. What Codex keeps on this computer is brought over on Runtimes' "Bring your setup over?" page. */
-const CODEX_STEPS = [
-  { id: 'installed', title: 'Install Codex', order: 40, group: 'Codex', stepHost: true },
-  { id: 'sign-in', title: 'Sign in to Codex', order: 41, group: 'Codex', stepHost: true },
-] as const;
+const CODEX_STEPS = [{ id: 'installed', title: 'Install Codex', order: 40, group: 'Codex', stepHost: true }] as const;
 
 /** The panel id that draws one step's body. */
 const stepPanelId = (step: string): string => `step-${step}`;

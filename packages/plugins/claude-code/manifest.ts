@@ -233,7 +233,6 @@ export default definePlugin({
       // The Claude segment's first-run pages; each draws only for its own step. What Claude Code keeps on this computer is brought
       // over on Runtimes' "Bring your setup over?" page.
       panel('onboarding.step', { id: 'onboarding-installed', order: 20 }),
-      panel('onboarding.step', { id: 'onboarding-sign-in', order: 21 }),
     ],
     settings: [settingsTab('claude-code', { icon: 'sparkles', group: 'tools', label: 'Claude Code', order: 20 })],
   },
@@ -261,10 +260,7 @@ export default definePlugin({
   instructions: [{ id: 'rm-targets', text: 'instructions/rm.md', when: { role: 'any', harness: CLAUDE_CODE } }],
 
   // The Claude segment (side: daemon, group: Claude Code: both are the defaults).
-  onboarding: [
-    { id: 'installed', title: 'Install Claude Code', order: 20, stepHost: true },
-    { id: 'sign-in', title: 'Sign in to Claude', order: 21, stepHost: true },
-  ],
+  onboarding: [{ id: 'installed', title: 'Install Claude Code', order: 20, stepHost: true }],
   doctor: ['claude-code-paths'],
 
   permissions: {
