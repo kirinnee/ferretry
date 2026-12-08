@@ -26,10 +26,33 @@ interface UsageWindow {
   readonly usedPercent?: number | undefined;
   readonly resetsAt?: string | undefined;
 }
+/** The pool a login names (Logins' `LoginPoolSchema`): the owner says which before any automatic move may use it. */
+type LoginPoolWord = 'personal' | 'work';
+
+/** A login that ended: the sign-in counter it ended at, why and since when (Logins' `LoginEndedSchema`). */
+interface LoginEndedFact {
+  readonly signIn: number;
+  readonly reason: string;
+  readonly since: string;
+}
+
 export interface FleetCredentialView {
   readonly id: string;
   readonly harness?: string;
   readonly store?: string;
+  /** `personal` or `work`. Absent: never an automatic move's target, and never moved by one (fail closed). */
+  readonly pool?: LoginPoolWord | undefined;
+  /** The provider the login declares it is; absent for a login that says nothing. */
+  readonly provider?: 'anthropic' | 'openai' | undefined;
+  /** Set while the login is ended. A level, re-stated by every read while it holds. */
+  readonly ended?: LoginEndedFact | undefined;
+  /** The sign-in counter: goes up on every sign-in, and when a read finds the login alive after being dead. */
+  readonly signInCounter?: number | undefined;
+  /**
+   * When this sign-in is expected to end (an ISO instant), when Logins knows. A login within 3 days of it is not a place
+   * to spread ferrets onto. No Logins field supplies it yet, so today it is always absent (declared gap).
+   */
+  readonly expectedEndAt?: string | undefined;
   readonly status: { readonly word?: string };
   readonly usage: {
     readonly at?: string;
@@ -277,6 +300,12 @@ export function runtimeRefusal(
     return refusal(
       'not_logged_in',
       `${name}'s login (${runtime.credential.id}) needs signing in.`,
+      'Pick another model.',
+    );
+  if (credential?.ended !== undefined)
+    return refusal(
+      'not_logged_in',
+      `${name}'s login (${runtime.credential.id}) has ended (${credential.ended.reason}) and needs signing in again.`,
       'Pick another model.',
     );
   const quota =

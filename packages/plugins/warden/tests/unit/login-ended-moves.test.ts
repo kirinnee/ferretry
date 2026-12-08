@@ -1,0 +1,700 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../daemon/lib/protocol.ts';
+import type { FleetCredentialView } from '../../daemon/lib/foreign.ts';
+import {
+  type AutoMoveMemory,
+  chooseFailoverTarget,
+  chooseMoveTarget,
+  endKey,
+  type LoginEndRecord,
+  pickSpread,
+  providerOf,
+  rankMoveTargets,
+} from '../../daemon/lib/auto-move.ts';
+import { WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
+import { ownerFacingDialog, watchableDialogs } from '../../daemon/login-ended-dialog.ts';
+import { ownerHoldReason } from '../../daemon/lib/owner-hold.ts';
+import { WardenDialogWatch, type DialogNotice, type WardenFleetSession } from '../../daemon/lib/index.ts';
+import type { FerretsApi } from '@ferretry/core-ferrets/contract';
+import { classifyEnd } from '../../daemon/lib/revive.ts';
+import type { WardenSessionView } from '../../daemon/lib/types.ts';
+import { credential, facts, runtime, tool } from '../support/pack.ts';
+
+const NOW = Date.parse('2026-12-08T20:00:00.000Z');
+const DAY = 24 * 60 * 60_000;
+const ENDED = { signIn: 3, reason: 'time_limit', since: '2026-12-08T13:17:00.000Z' };
+
+const config = (when: WardenConfig['autoMove']['when'] = ['login_ended'], targets: string[] = []): WardenConfig => ({
+  ...DEFAULT_WARDEN_CONFIG,
+  enabled: true,
+  mayActAlone: { ...DEFAULT_WARDEN_CONFIG.mayActAlone, resume: true },
+  autoMove: { ...DEFAULT_WARDEN_CONFIG.autoMove, enabled: true, when, targets },
+});
+
+const ferret = (
+  id: string,
+  agent: string,
+  mode: 'auto' | 'interactive' = 'auto',
+  status = 'running',
+): WardenSessionView =>
+  ({
+    config: { id, mode, agent, harness: 'claude' },
+    state: { status },
+    hasLiveMonitor: true,
+  }) as WardenSessionView;
+
+/** A login row with the self-renewing fields; `pool` defaults to personal (the shared helper's default). */
+const login = (id: string, overrides: Partial<FleetCredentialView> = {}) => credential(id, overrides);
+const measured = (usedPercent: number): Partial<FleetCredentialView> => ({
+  usage: { fiveHour: { usedPercent }, weekly: { usedPercent } },
+});
+
+/** claude-4 (ended), two personal subscriptions, a personal 1-year token login, and a work login. */
+const world = (parts: { dead?: Partial<FleetCredentialView>; extra?: readonly FleetCredentialView[] } = {}) =>
+  facts({
+    now: new Date(NOW).toISOString(),
+    runtimes: [
+      runtime('claude-4'),
+      runtime('claude-2'),
+      runtime('claude-3'),
+      runtime('claude-token', { credential: { id: 'claude-token-login', store: 'environment' } }),
+      runtime('claude-work'),
+    ],
+    credentials: [
+      login('claude-4-login', { ended: ENDED, ...parts.dead }),
+      login('claude-2-login', measured(20)),
+      login('claude-3-login', measured(20)),
+      login('claude-token-login', { store: 'environment', provider: 'anthropic' }),
+      login('claude-work-login', { pool: 'work' }),
+      ...(parts.extra ?? []),
+    ],
+    tools: [tool('claude', true)],
+  });
+
+interface Rig {
+  readonly service: WardenAutoMoveService;
+  readonly moves: { sessionId: string; agent: string }[];
+  readonly resumed: string[];
+  readonly notices: { sessionId: string; trigger: string; title: string }[];
+  readonly agents: Map<string, string>;
+  ledger: unknown;
+}
+
+function rig(
+  fleetFacts: ReturnType<typeof world>,
+  agents: Readonly<Record<string, string>>,
+  options: {
+    ledger?: unknown;
+    move?: (rig: Rig) => void | Promise<void>;
+    ownerHold?: (sessionId: string) => Promise<string | undefined>;
+  } = {},
+): Rig {
+  const state: Rig = {
+    service: undefined as unknown as WardenAutoMoveService,
+    moves: [],
+    resumed: [],
+    notices: [],
+    agents: new Map(Object.entries(agents)),
+    ledger: options.ledger,
+  };
+  const service = new WardenAutoMoveService({
+    facts: async () => fleetFacts,
+    ownerHold: async sessionId => await options.ownerHold?.(sessionId),
+    blockingJobs: async () => [],
+    askToStopJobs: async () => undefined,
+    stopJobs: async () => ({ stopped: [], survivors: [] }),
+    move: async (sessionId, request) => {
+      await options.move?.(state);
+      state.moves.push({ sessionId, agent: request.agent });
+      state.agents.set(sessionId, request.agent);
+    },
+    resume: async sessionId => {
+      state.resumed.push(sessionId);
+    },
+    agentOf: async sessionId => state.agents.get(sessionId),
+    ledger: {
+      read: async () => state.ledger,
+      write: async memory => {
+        state.ledger = memory;
+      },
+    },
+    notifyOwner: async notice => {
+      state.notices.push({ sessionId: notice.sessionId, trigger: notice.trigger, title: notice.title });
+    },
+    emit: async () => undefined,
+    journal: { record: () => undefined },
+  });
+  return Object.assign(state, { service });
+}
+
+const ids = (count: number, prefix = 'f'): string[] => Array.from({ length: count }, (_, index) => `${prefix}${index}`);
+const onDead = (names: readonly string[], agent = 'claude-4-wrapper') =>
+  Object.fromEntries(names.map(name => [name, agent]));
+const tally = (moves: readonly { agent: string }[]): Record<string, number> => {
+  const counts: Record<string, number> = {};
+  for (const move of moves) counts[move.agent] = (counts[move.agent] ?? 0) + 1;
+  return counts;
+};
+const ends = (rig: Rig): Record<string, LoginEndRecord> => (rig.ledger as AutoMoveMemory).ends ?? {};
+
+describe('the pool guard', () => {
+  const source = { agent: 'claude-a-wrapper', harness: 'claude' as const };
+  const input = (credentials: FleetCredentialView[], targets: string[] = []) => ({
+    source,
+    facts: facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b')],
+      credentials,
+      tools: [tool('claude', true)],
+    }),
+    targets,
+    minHeadroomPercent: 0,
+  });
+
+  it('should refuse a login with no pool as a target, for any trigger, named or not', () => {
+    // Arrange
+    const credentials = [login('claude-a-login'), login('claude-b-login', { pool: undefined })];
+
+    // Act
+    const any = chooseMoveTarget(input(credentials));
+    const named = chooseMoveTarget(input(credentials, ['claude-b']));
+    const verdict = chooseFailoverTarget({ ...input(credentials), named: 'claude-b' });
+
+    // Assert
+    for (const choice of [any, named, verdict]) should(choice.kind).equal('none');
+    should(named.tried[0]?.why).containEql('names no pool');
+  });
+
+  it('should move nobody off a login that names no pool', () => {
+    // Arrange
+    const credentials = [login('claude-a-login', { pool: undefined }), login('claude-b-login')];
+
+    // Act
+    const choice = rankMoveTargets(input(credentials));
+
+    // Assert
+    should(choice.ready).deepEqual([]);
+    should(choice.tried[0]?.why).containEql('moves nothing off it');
+  });
+
+  it('should never cross pools, even to a login the owner named', () => {
+    // Arrange
+    const credentials = [login('claude-a-login'), login('claude-b-login', { pool: 'work' })];
+
+    // Act
+    const named = chooseMoveTarget(input(credentials, ['claude-b']));
+
+    // Assert
+    should(named.kind).equal('none');
+    should(named.tried[0]?.why).containEql('pools never mix');
+  });
+
+  it('should still let a work login move to a work login on a quota trigger', () => {
+    // Arrange
+    const credentials = [login('claude-a-login', { pool: 'work' }), login('claude-b-login', { pool: 'work' })];
+
+    // Act
+    const choice = chooseMoveTarget(input(credentials));
+
+    // Assert
+    should(choice.kind).equal('chosen');
+  });
+});
+
+describe('providerOf', () => {
+  it('should read the login’s declared provider, so a token login is a normal target for a Claude ferret', () => {
+    // Arrange
+    const token = runtime('claude-token', { credential: { id: 'claude-token-login', store: 'environment' } });
+    const undeclared = facts({ credentials: [login('claude-token-login', { store: 'environment' })] });
+    const declared = facts({
+      credentials: [login('claude-token-login', { store: 'environment', provider: 'anthropic' })],
+    });
+
+    // Act + Assert
+    should(providerOf(token, undeclared)).equal('login:claude-token-login');
+    should(providerOf(token, declared)).equal('anthropic');
+    should(providerOf(runtime('claude-a'), declared)).equal('anthropic');
+  });
+});
+
+describe('login_ended moves', () => {
+  it('should move 5 ferrets on an ended login to 5 places, personal logins only, and tell nobody', async () => {
+    // Arrange
+    const names = ids(5);
+    const fleet = names.map(name => ferret(name, 'claude-4-wrapper'));
+    const r = rig(world(), onDead(names));
+
+    // Act
+    const result = await r.service.run({ fleet, config: config(), nowMs: NOW });
+
+    // Assert
+    should(r.moves).have.length(5);
+    should(r.moves.map(move => move.agent).filter(agent => agent === 'claude-work-wrapper')).deepEqual([]);
+    should(result.moved.size).equal(5);
+    should(r.notices).deepEqual([]);
+    should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['done', 'done', 'done', 'done', 'done']);
+  });
+
+  it('should do nothing at all while login_ended is not a trigger', async () => {
+    // Arrange
+    const fleet = [ferret('f0', 'claude-4-wrapper')];
+    const r = rig(world(), onDead(['f0']));
+
+    // Act
+    await r.service.run({ fleet, config: config(['rate_limited']), nowMs: NOW });
+
+    // Assert
+    should(r.moves).deepEqual([]);
+    should(r.ledger).equal(undefined);
+  });
+
+  it('should refuse a rate-limited move to an explicitly named work login', async () => {
+    // Arrange
+    const fleet = [ferret('f0', 'claude-2-wrapper', 'auto', 'rate_limited')];
+    const r = rig(world(), { f0: 'claude-2-wrapper' });
+
+    // Act
+    await r.service.run({ fleet, config: config(['rate_limited'], ['claude-work']), nowMs: NOW });
+
+    // Assert
+    should(r.moves).deepEqual([]);
+    should(r.notices).have.length(1);
+  });
+
+  it('should leave work-pool ferrets where they are, park them, and record each once without a notice per ferret', async () => {
+    // Arrange
+    const names = ids(4);
+    const fleet = names.map(name => ferret(name, 'claude-4-wrapper'));
+    const r = rig(world({ dead: { pool: 'work' } }), onDead(names));
+
+    // Act
+    const first = await r.service.run({ fleet, config: config(), nowMs: NOW });
+    const second = await r.service.run({ fleet, config: config(), nowMs: NOW + 60_000 });
+
+    // Assert
+    should(r.moves).deepEqual([]);
+    should(first.actions.map(action => action.outcome)).deepEqual(['held', 'held', 'held', 'held']);
+    should(second.actions).deepEqual([]);
+    should(r.notices).deepEqual([]);
+    should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['parked', 'parked', 'parked', 'parked']);
+  });
+
+  it('should leave a ferret whose login names no pool where it is', async () => {
+    // Arrange
+    const fleet = [ferret('f0', 'claude-4-wrapper')];
+    const r = rig(world({ dead: { pool: undefined } }), onDead(['f0']));
+
+    // Act
+    await r.service.run({ fleet, config: config(), nowMs: NOW });
+
+    // Assert
+    should(r.moves).deepEqual([]);
+    should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['parked']);
+  });
+
+  it('should redo an intent once when the daemon died before the move, and never twice', async () => {
+    // Arrange: the ledger holds an `intent` for a ferret that is still on the dead login.
+    const key = endKey('f0', 'claude-4-login', ENDED.signIn);
+    const intent: LoginEndRecord = {
+      ferret: 'f0',
+      login: 'claude-4-login',
+      signIn: ENDED.signIn,
+      agent: 'claude-4-wrapper',
+      phase: 'intent',
+      to: 'claude-3-wrapper',
+      at: new Date(NOW - 60_000).toISOString(),
+    };
+    const r = rig(world(), onDead(['f0']), { ledger: { sessions: {}, ends: { [key]: intent } } });
+    const fleet = [ferret('f0', 'claude-4-wrapper')];
+
+    // Act
+    await r.service.run({ fleet, config: config(), nowMs: NOW });
+    r.agents.set('f0', 'claude-4-wrapper'); // a replay of the very same sign-in's end
+    await r.service.run({ fleet, config: config(), nowMs: NOW + 60_000 });
+
+    // Assert
+    should(r.moves).deepEqual([{ sessionId: 'f0', agent: 'claude-3-wrapper' }]);
+    should(ends(r)[key]?.phase).equal('done');
+  });
+
+  it('should close an intent whose move already landed without moving the ferret again', async () => {
+    // Arrange: the move happened, the daemon died before it wrote `done`.
+    const key = endKey('f0', 'claude-4-login', ENDED.signIn);
+    const intent: LoginEndRecord = {
+      ferret: 'f0',
+      login: 'claude-4-login',
+      signIn: ENDED.signIn,
+      agent: 'claude-4-wrapper',
+      phase: 'intent',
+      to: 'claude-3-wrapper',
+      at: new Date(NOW - 60_000).toISOString(),
+    };
+    const r = rig(world(), { f0: 'claude-3-wrapper' }, { ledger: { sessions: {}, ends: { [key]: intent } } });
+
+    // Act
+    await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: config(), nowMs: NOW });
+
+    // Assert
+    should(r.moves).deepEqual([]);
+    should(ends(r)[key]?.phase).equal('done');
+  });
+
+  it('should withdraw the intent of a move that was refused, and not loop on it', async () => {
+    // Arrange
+    const r = rig(world(), onDead(['f0']), {
+      move: () => {
+        throw new Error('the move preflight said no');
+      },
+    });
+    const fleet = [ferret('f0', 'claude-4-wrapper')];
+
+    // Act
+    await r.service.run({ fleet, config: config(), nowMs: NOW });
+    await r.service.run({ fleet, config: config(), nowMs: NOW + 60_000 });
+
+    // Assert
+    should(r.moves).deepEqual([]);
+    should(ends(r)).deepEqual({});
+    should(r.notices).have.length(1);
+  });
+
+  it('should spread 30 ferrets evenly over 2 subscriptions and 1 token login', async () => {
+    // Arrange
+    const names = ids(30);
+    const fleet = names.map(name => ferret(name, 'claude-4-wrapper'));
+    const r = rig(world(), onDead(names));
+
+    // Act
+    await r.service.run({ fleet, config: config(), nowMs: NOW });
+
+    // Assert
+    should(tally(r.moves)).deepEqual({
+      'claude-2-wrapper': 10,
+      'claude-3-wrapper': 10,
+      'claude-token-wrapper': 10,
+    });
+  });
+
+  it('should give a roomier login more, and a never-measured login its share last', () => {
+    // Arrange
+    const f = facts({
+      runtimes: [runtime('a'), runtime('b'), runtime('t')],
+      credentials: [login('a-login', measured(0)), login('b-login', measured(50)), login('t-login')],
+      tools: [tool('claude', true)],
+    });
+    const placed = new Map<string, number>();
+
+    // Act
+    const picks: string[] = [];
+    for (let index = 0; index < 8; index += 1) {
+      const pick = pickSpread(f.runtimes, f, placed);
+      picks.push(pick?.name ?? '?');
+      placed.set(pick?.wrapper ?? '', (placed.get(pick?.wrapper ?? '') ?? 0) + 1);
+    }
+
+    // Assert: a (100 left) twice as often as b (50) and as the unmeasured t (weighs as the least measured, 50); ties go to measured.
+    should(picks.filter(name => name === 'a')).have.length(4);
+    should(picks.filter(name => name === 'b')).have.length(2);
+    should(picks.filter(name => name === 't')).have.length(2);
+    should(picks[0]).equal('a');
+  });
+
+  it('should skip a target whose sign-in ends within 3 days', async () => {
+    // Arrange
+    const soon = new Date(NOW + 2 * DAY).toISOString();
+    const later = new Date(NOW + 10 * DAY).toISOString();
+    const names = ids(6);
+    const fleet = names.map(name => ferret(name, 'claude-4-wrapper'));
+    const w = world();
+    const f = {
+      ...w,
+      credentials: w.credentials.map(credential =>
+        credential.id === 'claude-2-login'
+          ? { ...credential, expectedEndAt: soon }
+          : credential.id === 'claude-3-login'
+            ? { ...credential, expectedEndAt: later }
+            : credential,
+      ),
+    };
+    const r = rig(f, onDead(names));
+
+    // Act
+    await r.service.run({ fleet, config: config(), nowMs: NOW });
+
+    // Assert
+    should(tally(r.moves)['claude-2-wrapper']).equal(undefined);
+    should(r.moves).have.length(6);
+  });
+
+  it('should never move a ferret onto a login that has itself ended', async () => {
+    // Arrange
+    const w = world();
+    const f = {
+      ...w,
+      credentials: w.credentials.map(credential =>
+        credential.id === 'claude-3-login' || credential.id === 'claude-token-login'
+          ? { ...credential, ended: ENDED }
+          : credential,
+      ),
+    };
+    const r = rig(f, onDead(['f0', 'f1', 'f2']));
+
+    // Act
+    await r.service.run({
+      fleet: ['f0', 'f1', 'f2'].map(name => ferret(name, 'claude-4-wrapper')),
+      config: config(),
+      nowMs: NOW,
+    });
+
+    // Assert
+    should(new Set(r.moves.map(move => move.agent))).deepEqual(new Set(['claude-2-wrapper']));
+  });
+
+  it('should hold everything when the logins cannot be read, then move on the next sweep', async () => {
+    // Arrange
+    let up = false;
+    const base = rig(world(), onDead(['f0']));
+    const flaky = new WardenAutoMoveService({
+      facts: async () => {
+        if (!up)
+          throw new (await import('../../daemon/lib/facts-unavailable.ts')).FactsUnavailableError('logins are down');
+        return world();
+      },
+      ownerHold: async () => undefined,
+      blockingJobs: async () => [],
+      askToStopJobs: async () => undefined,
+      stopJobs: async () => ({ stopped: [], survivors: [] }),
+      move: async (sessionId, request) => {
+        base.moves.push({ sessionId, agent: request.agent });
+        base.agents.set(sessionId, request.agent);
+      },
+      resume: async () => undefined,
+      agentOf: async sessionId => base.agents.get(sessionId),
+      ledger: {
+        read: async () => base.ledger,
+        write: async memory => {
+          base.ledger = memory;
+        },
+      },
+      notifyOwner: async () => undefined,
+      emit: async () => undefined,
+      journal: { record: () => undefined },
+    });
+    const fleet = [ferret('f0', 'claude-4-wrapper')];
+
+    // Act
+    await flaky.run({ fleet, config: config(), nowMs: NOW });
+    const during = base.moves.length;
+    up = true;
+    await flaky.run({ fleet, config: config(), nowMs: NOW + 60_000 });
+
+    // Assert
+    should(during).equal(0);
+    should(base.moves).have.length(1);
+  });
+});
+
+describe('a login that is signed in again', () => {
+  const parkedLedger = (signIn: number, ferrets: readonly string[]): unknown => ({
+    sessions: {},
+    ends: Object.fromEntries(
+      ferrets.map(name => [
+        endKey(name, 'claude-4-login', signIn),
+        {
+          ferret: name,
+          login: 'claude-4-login',
+          signIn,
+          agent: 'claude-4-wrapper',
+          phase: 'parked',
+          at: new Date(NOW - DAY).toISOString(),
+        } satisfies LoginEndRecord,
+      ]),
+    ),
+  });
+
+  it('should resume parked ferrets on their own login once it is alive, and forget them', async () => {
+    // Arrange
+    const names = ['f0', 'f1'];
+    const r = rig(world({ dead: { ended: undefined, pool: 'work' } }), onDead(names), {
+      ledger: parkedLedger(ENDED.signIn, names),
+    });
+
+    // Act
+    const result = await r.service.run({
+      fleet: names.map(name => ferret(name, 'claude-4-wrapper')),
+      config: config(),
+      nowMs: NOW,
+    });
+
+    // Assert
+    should(r.resumed).deepEqual(names);
+    should([...result.resumed]).deepEqual(names);
+    should(r.moves).deepEqual([]);
+    should(ends(r)).deepEqual({});
+  });
+
+  it('should keep them parked while the login is still ended', async () => {
+    // Arrange
+    const r = rig(world({ dead: { pool: 'work' } }), onDead(['f0']), { ledger: parkedLedger(ENDED.signIn, ['f0']) });
+
+    // Act
+    await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: config(), nowMs: NOW });
+
+    // Assert
+    should(r.resumed).deepEqual([]);
+    should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['parked']);
+  });
+
+  it('should end an old episode without a resume when the login died again at a later sign-in', async () => {
+    // Arrange
+    const r = rig(world({ dead: { ended: { ...ENDED, signIn: ENDED.signIn + 1 }, pool: 'work' } }), onDead(['f0']), {
+      ledger: parkedLedger(ENDED.signIn, ['f0']),
+    });
+
+    // Act
+    await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: config(), nowMs: NOW });
+
+    // Assert: the old key is gone; the new end parks afresh under its own key.
+    should(r.resumed).deepEqual([]);
+    should(Object.keys(ends(r))).deepEqual([endKey('f0', 'claude-4-login', ENDED.signIn + 1)]);
+  });
+
+  it('should never type a resume into an interactive ferret’s own terminal', async () => {
+    // Arrange
+    const r = rig(world({ dead: { ended: undefined, pool: 'work' } }), onDead(['f0']), {
+      ledger: parkedLedger(ENDED.signIn, ['f0']),
+    });
+
+    // Act
+    await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper', 'interactive')], config: config(), nowMs: NOW });
+
+    // Assert
+    should(r.resumed).deepEqual([]);
+    should(ends(r)).deepEqual({});
+  });
+});
+
+describe('revive', () => {
+  it('should never revive a login_ended session in place, whatever its last exit was', () => {
+    // Arrange
+    const events = [
+      { type: 'session.exited', time: '2026-12-08T19:00:00.000Z', data: { status: 'failed', exitCode: 1 } },
+    ];
+
+    // Act
+    const ended = classifyEnd('login_ended', events);
+    const failed = classifyEnd('failed', events);
+
+    // Assert
+    should(ended).deepEqual({ kind: 'leave', why: 'login_ended' });
+    should(failed.kind).equal('revive');
+  });
+});
+
+describe('the login-ended screen', () => {
+  const session = (id: string): WardenFleetSession =>
+    ({
+      config: { id, mode: 'auto', harness: 'claude' },
+      state: { status: 'running' },
+    }) as unknown as WardenFleetSession;
+  const fleet = async (): Promise<readonly WardenFleetSession[]> => ['f0', 'f1', 'f2', 'f3', 'f4'].map(session);
+  const showing = (kind: string): Pick<FerretsApi, 'prompt'> =>
+    ({ prompt: async () => ({ dialog: { id: 'aaaaaaaaaaaaaaaa', harness: 'claude-code', kind } }) }) as unknown as Pick<
+      FerretsApi,
+      'prompt'
+    >;
+
+  /** The dialog watch over the Warden's own list of dialogs, counting the notices it raises. */
+  async function noticesFor(kind: string, watchable: boolean): Promise<number> {
+    const raised: DialogNotice[] = [];
+    const watch = new WardenDialogWatch({
+      dialogs: async () =>
+        watchable
+          ? await watchableDialogs(showing(kind), fleet)
+          : await (await import('../../daemon/dialogs.ts')).ferretDialogs(showing(kind), fleet),
+      memory: { read: async () => ({}), write: async () => undefined },
+      notices: {
+        raise: async notice => {
+          raised.push(notice);
+          return 'created';
+        },
+        clear: async () => undefined,
+      },
+      record: () => undefined,
+    });
+    await watch.look(true);
+    return raised.length;
+  }
+
+  it('should raise no dialog-watch notice for 5 ferrets showing it, and still raise one for any other screen', async () => {
+    // Act
+    const loginEnded = await noticesFor('login-ended', true);
+    const other = await noticesFor('mcp-servers', true);
+    const unfiltered = await noticesFor('login-ended', false);
+
+    // Assert: the control cases prove the filter is what silences it.
+    should(loginEnded).equal(0);
+    should(other).equal(5);
+    should(unfiltered).equal(5);
+  });
+
+  const holdOf = (dialogKind: string, filtered: boolean) => async (sessionId: string) =>
+    await ownerHoldReason(
+      {
+        inputCardOpen: () => false,
+        phoneApprovalOpen: () => false,
+        planAwaitingOwner: () => false,
+        heldSecrets: () => 0,
+        surfaceAsked: async () => false,
+        state: async () => {
+          const dialog = { kind: dialogKind, title: 'Session limit reached' };
+          return {
+            status: 'running',
+            ...((filtered ? ownerFacingDialog(dialog) : dialog) === undefined ? {} : { harnessDialog: dialog }),
+          };
+        },
+      },
+      sessionId,
+    );
+
+  it('should resume a parked ferret whose pane still shows the dead-login line once its login is alive again', async () => {
+    // Arrange
+    const key = endKey('f0', 'claude-4-login', ENDED.signIn);
+    const ledger = {
+      sessions: {},
+      ends: {
+        [key]: {
+          ferret: 'f0',
+          login: 'claude-4-login',
+          signIn: ENDED.signIn,
+          agent: 'claude-4-wrapper',
+          phase: 'parked',
+          at: new Date(NOW - DAY).toISOString(),
+        } satisfies LoginEndRecord,
+      },
+    };
+    const fleetNow = [ferret('f0', 'claude-4-wrapper')];
+    const alive = world({ dead: { ended: undefined, pool: 'work' } });
+    const held = rig(alive, onDead(['f0']), { ledger, ownerHold: holdOf('login-ended', false) });
+    const stuck = rig(alive, onDead(['f0']), { ledger, ownerHold: holdOf('login-ended', true) });
+
+    // Act
+    await held.service.run({ fleet: fleetNow, config: config(), nowMs: NOW });
+    await stuck.service.run({ fleet: fleetNow, config: config(), nowMs: NOW });
+
+    // Assert: read raw, the stale screen would hold the resume for ever; read as the Warden reads it, it does not.
+    should(held.resumed).deepEqual([]);
+    should(stuck.resumed).deepEqual(['f0']);
+  });
+
+  it('should move a ferret that is showing the dead-login line, not hold it as a screen the owner is answering', async () => {
+    // Arrange
+    const r = rig(world(), onDead(['f0']), { ownerHold: holdOf('login-ended', true) });
+
+    // Act
+    await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: config(), nowMs: NOW });
+
+    // Assert
+    should(r.moves).have.length(1);
+  });
+});

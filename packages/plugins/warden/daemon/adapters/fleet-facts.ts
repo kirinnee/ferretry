@@ -88,8 +88,46 @@ async function settle<T>(read: () => Promise<T>, fallback: T): Promise<T> {
 /** The logins as Logins lists them; a Logins that cannot answer is said, never read as "no login is signed in". */
 async function readLogins(logins: LoginFactsApi): Promise<readonly FleetCredentialView[]> {
   try {
-    return (await logins.list()).logins as readonly FleetCredentialView[];
+    return (await logins.list()).logins.map(row => withLoginFacts(row as FleetCredentialView));
   } catch {
     throw new FactsUnavailableError('the logins could not be read, so no login can be chosen');
   }
+}
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * A login row with the facts the self-renewing logins add read at the boundary: `pool`, `provider`, `ended`,
+ * `signInCounter`, `expectedEndAt`. Each is kept only when it is well formed; anything else is ABSENT, and absent
+ * fails closed (no pool: never a target, never moved; no `ended`: alive). A row is never rejected for them.
+ */
+function withLoginFacts(row: FleetCredentialView): FleetCredentialView {
+  const raw = row as unknown as Readonly<Record<string, unknown>>;
+  const {
+    pool: _pool,
+    provider: _provider,
+    ended: _ended,
+    signInCounter: _counter,
+    expectedEndAt: _end,
+    ...rest
+  } = row;
+  const ended = raw.ended;
+  return {
+    ...rest,
+    ...(raw.pool === 'personal' || raw.pool === 'work' ? { pool: raw.pool } : {}),
+    ...(raw.provider === 'anthropic' || raw.provider === 'openai' ? { provider: raw.provider } : {}),
+    ...(isRecord(ended) &&
+    typeof ended.signIn === 'number' &&
+    Number.isInteger(ended.signIn) &&
+    ended.signIn >= 0 &&
+    typeof ended.reason === 'string' &&
+    typeof ended.since === 'string'
+      ? { ended: { signIn: ended.signIn, reason: ended.reason, since: ended.since } }
+      : {}),
+    ...(typeof raw.signInCounter === 'number' && Number.isInteger(raw.signInCounter) && raw.signInCounter >= 0
+      ? { signInCounter: raw.signInCounter }
+      : {}),
+    ...(typeof raw.expectedEndAt === 'string' ? { expectedEndAt: raw.expectedEndAt } : {}),
+  };
 }
