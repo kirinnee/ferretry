@@ -59,6 +59,8 @@ export const LoopBudgetSchema = z.strictObject({
   minutes: z.number().int().min(1).max(MAX_RUN_MINUTES).optional(),
   runsPerDay: positive.optional(),
   usdPerDay: z.number().positive().max(1_000_000).optional(),
+  /** One run's spend cap; counted only where spend is known. */
+  usdPerRun: z.number().positive().max(1_000_000).optional(),
   concurrent: z.number().int().min(1).max(64).optional(),
 });
 

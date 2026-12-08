@@ -67,6 +67,8 @@ describe('LoopFileSchema', () => {
     should(ok({ ...example, stop: { until: 'card.nowhere' } })).equal(false);
     should(ok({ ...example, stop: { maxRuns: 0 } })).equal(false);
     should(ok({ ...example, budget: { minutes: 0 } })).equal(false);
+    should(ok({ ...example, budget: { usdPerRun: 2.5 } })).equal(true);
+    should(ok({ ...example, budget: { usdPerRun: 0 } })).equal(false);
     should(ok({ ...example, report: { ask: 'sometimes' } })).equal(false);
   });
 

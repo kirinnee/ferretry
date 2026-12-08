@@ -11,7 +11,7 @@ describe('loops.yaml limits', () => {
       runsPerDay: 100,
       usdPerDay: 20,
       queueMax: 50,
-      perLoop: { usdPerDay: 5, runsPerDay: 8 },
+      perLoop: { usdPerDay: 5, runsPerDay: 8, usdPerRun: 3 },
     });
   });
 
@@ -20,5 +20,7 @@ describe('loops.yaml limits', () => {
     should(LoopsLimitsSchema.safeParse({ concurrentRuns: 0 }).success).equal(false);
     should(LoopsLimitsSchema.safeParse({ nope: 1 }).success).equal(false);
     should(LoopsLimitsSchema.safeParse({ perLoop: { nope: 1 } }).success).equal(false);
+    should(LoopsLimitsSchema.safeParse({ perLoop: { usdPerRun: 0 } }).success).equal(false);
+    should(LoopsLimitsSchema.parse({ perLoop: { usdPerRun: 1.5 } }).perLoop.usdPerRun).equal(1.5);
   });
 });
