@@ -116,7 +116,7 @@ workflow_job_has "${cd_workflow}" goreleaser 'scripts/ci/macos-smoke-skipped[.]s
 workflow_job_has "${cd_workflow}" sign '^    needs: goreleaser$' 'must wait for goreleaser, so nothing is signed past a skipped publish'
 # The Gemfury push is its own job after goreleaser: nothing waits for it, and it alone holds the token.
 workflow_job_has "${cd_workflow}" fury '^    needs: goreleaser$' 'must wait for goreleaser, so it pushes the packages of a release that exists'
-workflow_job_has "${cd_workflow}" fury "^    if: [\$][{][{] !cancelled[(][)] && needs[.]goreleaser[.]result == 'success' [}][}]\$" 'must run after a goreleaser that published past a skipped smoke, and only then'
+workflow_job_has "${cd_workflow}" fury "^    if: [\$][{][{] !cancelled[(][)] && needs[.]goreleaser[.]result == 'success' && !contains[(]github[.]ref_name, '-'[)] [}][}]\$" 'must run after a goreleaser that published past a skipped smoke, and only then, and never for a pre-release'
 workflow_job_has "${cd_workflow}" fury 'FURY_PUSH_TOKEN: [\$][{][{] secrets[.]FURY_PUSH_TOKEN [}][}]' 'must hold FURY_PUSH_TOKEN'
 [ "$(rg -c 'FURY_PUSH_TOKEN: ' "${cd_workflow}")" = 1 ] || fail "${cd_workflow}: FURY_PUSH_TOKEN may be in the environment of the fury job only"
 if rg -qi '^[^#]*fury' scripts/release/publish.sh; then fail 'scripts/release/publish.sh must not push to Gemfury: that is the fury job, after goreleaser'; fi

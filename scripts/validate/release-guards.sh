@@ -17,6 +17,7 @@ set -euo pipefail
 #                                             an older 5.0 commit (or a branch cut from one) runs the old, unguarded file.
 #   everything else                          no tag trigger; every job that can write, use an environment or read a
 #                                             secret is gated on main (the preview's own workflow on rebuild/preview).
+#   ONE EXCEPTION: a `vX.Y.Z-rc.N` tag on rebuild/5.0-after (a GitHub pre-release; docs/standards/semantic-release, "Pre-releases").
 #   WHAT STOPS A TAG FROM PUBLISHING is cd.yaml's main-only job: the tagged commit must be on main, and EVERY other job
 #   of cd.yaml (compile, the macOS smoke, GoReleaser publish, the Casks commit inside it, the signature) depends on it,
 #   directly or through another job. This script proves that dependency below. Declared gap: a v* tag on a 5.0 commit
@@ -110,6 +111,25 @@ if [[ -f ${cd_workflow} ]]; then
       def reach($j): needs($j) as $direct | $direct + ($direct | map(reach(.)) | add // []);
     $jobs | keys[] | select(. != "main-only") | select([reach(.)[] | select(. == "main-only")] | length == 0)')"
   [[ -z ${unguarded} ]] || fail "${cd_workflow}: job(s) not behind main-only, so a tag off main could run them: ${unguarded//$'\n'/, }"
+
+  # The one other thing main-only admits: a vX.Y.Z-rc.N PRE-RELEASE tagged on rebuild/5.0-after. Every v4 updater reads
+  # GitHub's `releases/latest` (which skips a pre-release) or a tag with no '-' in it, so what keeps a v4 machine from being
+  # offered it is that it is published as a pre-release, reaches no cask, no apt/yum channel and no nix pin, and that nothing
+  # else with a '-' in its tag gets through. Each of those is proved here.
+  json "${cd_workflow}" | jq -e '.jobs["main-only"].steps | map(.run // "") | join("\n")
+    | contains("origin/rebuild/5.0-after") and contains("-rc\\.[0-9]+$") and contains("== *-*")' >/dev/null ||
+    fail "${cd_workflow}: main-only must admit a tag with a '-' only as vX.Y.Z-rc.N on origin/rebuild/5.0-after"
+  json "${cd_workflow}" | jq -e '.jobs.fury.if | contains("!contains(github.ref_name, '"'"'-'"'"')")' >/dev/null ||
+    fail "${cd_workflow}: the fury (apt/yum) job must skip a pre-release, which apt upgrade would offer a v4 machine"
+  json "${cd_workflow}" | jq -e '[.jobs.goreleaser.steps[] | select((.if // "") | contains("contains(github.ref_name, '"'"'-'"'"')")) | .run // ""]
+    | any(contains("isPrerelease"))' >/dev/null ||
+    fail "${cd_workflow}: the goreleaser job must prove a '-' tag was published as a GitHub pre-release (gh release view --json isPrerelease)"
+  if [[ -f .goreleaser.yaml ]]; then
+    yq -o=json '.' .goreleaser.yaml | jq -e '.release.prerelease == "auto"' >/dev/null ||
+      fail '.goreleaser.yaml: release.prerelease must be auto, so a vX.Y.Z-rc.N tag is a GitHub pre-release and never "latest"'
+    yq -o=json '.' .goreleaser.yaml | jq -e '[.homebrew_casks[] | select(.name == "ferretry")] | length == 1 and all(.[]; .skip_upload == "auto")' >/dev/null ||
+      fail ".goreleaser.yaml: the ferretry cask must have skip_upload: auto, so a pre-release commits nothing to Casks/"
+  fi
 fi
 
 # 3. Everything else that can write, use an environment or read a secret
