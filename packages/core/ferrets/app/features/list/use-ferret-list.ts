@@ -4,15 +4,20 @@
  * KEYED BY THE CLIENT, NOT THE ROUTE. The list sits in the side column, which re-renders on every navigation (the open
  * ferret is route-driven); reading in an effect keyed by the route would re-read `GET /v1/ferrets` on every click.
  *
+ * HELD FIRST. The device's own copy of the list (the route is `keep: true`) is drawn the moment it is read, before any
+ * request answers; the live read then confirms it (a `304`) or replaces it, and a failed read leaves the held rows drawn
+ * under the stale sentence.
+ *
  * COALESCED: at most one read in flight and one queued, however many events arrive. A `gone` event drops its row at
  * once, without waiting for the read. A failed re-read keeps the rows on screen and says they may be stale.
  */
 
 import { type ReadPress, readPress } from '@ferretry/app/ui';
+import { isGrantRefusal } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FerretsChanged, type FerretSummary } from '../../../contract/index.ts';
 import type { LiveFerretsClient } from '../../lib/client.ts';
-import { type FerretListRead, readFerretList } from './list-wire.ts';
+import { peekFerretList, readFerretList } from './list-wire.ts';
 
 /** What the list says when a re-read failed but earlier rows are still drawn. */
 export const STALE_LIST = 'the ferret list could not be refreshed — these ferrets may be out of date';
@@ -20,7 +25,13 @@ export const STALE_LIST = 'the ferret list could not be refreshed — these ferr
 type FerretListState =
   | { readonly kind: 'loading' }
   | { readonly kind: 'failed'; readonly sentence: string }
-  | { readonly kind: 'ready'; readonly ferrets: readonly FerretSummary[]; readonly stale: boolean };
+  /** `heldAt`: the rows are the ones this device held (saved at that epoch ms) and the daemon has not yet answered. */
+  | {
+      readonly kind: 'ready';
+      readonly ferrets: readonly FerretSummary[];
+      readonly stale: boolean;
+      readonly heldAt?: number;
+    };
 
 export interface UseFerretList {
   readonly read: FerretListState;
@@ -39,7 +50,7 @@ export function useFerretList(client: LiveFerretsClient): UseFerretList {
     let alive = true;
     let inFlight = false;
     let queued = false;
-    let held: FerretListRead | undefined;
+    let answered = false;
     let nextPress: ReadPress = {};
     const run = async (press: ReadPress = {}): Promise<void> => {
       if (inFlight) {
@@ -54,14 +65,17 @@ export function useFerretList(client: LiveFerretsClient): UseFerretList {
         try {
           const spent = nextPress;
           nextPress = {};
-          const next = await readFerretList(client, held, spent);
+          const ferrets = await readFerretList(client, spent);
           if (!alive) break;
-          held = next;
-          setRead({ kind: 'ready', ferrets: next.ferrets, stale: false });
+          answered = true;
+          setRead({ kind: 'ready', ferrets, stale: false });
         } catch (reason) {
           if (!alive) break;
+          // A refusal of the grant is not a dropped connection: the held rows were dropped from the store, so drop them here.
           setRead(previous =>
-            previous.kind === 'ready' ? { ...previous, stale: true } : { kind: 'failed', sentence: sentenceOf(reason) },
+            previous.kind === 'ready' && !isGrantRefusal(reason)
+              ? { ...previous, stale: true }
+              : { kind: 'failed', sentence: sentenceOf(reason) },
           );
         }
         if (!queued) break;
@@ -69,11 +83,19 @@ export function useFerretList(client: LiveFerretsClient): UseFerretList {
       inFlight = false;
     };
     refresh.current = press => void run(press);
+    // Draw what the device holds the moment it is read; a live answer that got there first is never overwritten by it.
+    void peekFerretList(client).then(held => {
+      if (!alive || answered || held === undefined) return;
+      setRead(previous =>
+        previous.kind === 'ready'
+          ? previous
+          : { kind: 'ready', ferrets: held.ferrets, stale: false, heldAt: held.savedAt },
+      );
+    });
     void run();
     const stop = client.subscribe?.(FerretsChanged, change => {
       if (change.gone === true) {
-        // The row goes now. The held answer no longer matches the daemon, so the re-read is unconditional.
-        held = undefined;
+        // The row goes now; the re-read follows (the daemon's list has moved, so it answers a new body).
         setRead(previous =>
           previous.kind === 'ready'
             ? { ...previous, ferrets: previous.ferrets.filter(ferret => ferret.id !== change.ferret) }
