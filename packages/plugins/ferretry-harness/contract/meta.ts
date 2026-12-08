@@ -7,7 +7,9 @@ import { ResourcesReadRequestSchema, Sha256Schema, ToolsCallRequestSchema, AppCa
  * The Ferretry extensions to ACP, all inside `_meta["ferretry.dev"]` (PLAN §1.2). Every one is optional, so an agent that
  * sends none is read as before, and an ACP peer that does not know them ignores them.
  */
-const Seq = z.number().int().min(1);
+/** The largest count or seq any record may carry: the same bound the ACP contract uses (a plugin contract may not import another's; a unit test pins the two equal). */
+export const MAX_COUNT = 2 ** 40;
+const Seq = z.number().int().min(1).max(MAX_COUNT);
 const Count = z.number().int().min(0);
 
 export const COMPACTION_TRIGGERS = ['auto', 'manual', 'overflow'] as const;

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAX_APP_BYTES } from './ids.ts';
 
 /**
  * The two daemon routes that serve an MCP App (PLAN §1.7). Both are `fleet.use` and, from a governed device, need the passkey
@@ -11,7 +12,7 @@ export const APP_CALL_ROUTE = 'POST /v1/ferrets/:ferretId/apps/:sha256/call';
 export const Sha256Schema = z.string().regex(/^[0-9a-f]{64}$/u);
 
 /** `GET …/apps/:sha256` → the stored HTML, its hash re-checked on read. */
-export const AppResourceSchema = z.strictObject({ html: z.string() });
+export const AppResourceSchema = z.strictObject({ html: z.string().max(MAX_APP_BYTES) });
 export type AppResource = z.infer<typeof AppResourceSchema>;
 
 // ─── what an app may ask of its own MCP server (the only two methods the host relays) ────────────────────────────────
