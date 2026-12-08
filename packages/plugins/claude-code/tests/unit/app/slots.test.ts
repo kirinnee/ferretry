@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { isSlotName } from '@ferretry/app';
 import { consumesOf, dependenciesOf, panelsInSlot } from '@ferretry/app/testing';
-import { CLAUDE_CODE_SIGN_IN_SLOT } from '../../../contract/index.ts';
 
 /**
  * Claude Code fills a slot Conversation offers and imports nothing of Conversation, so it writes the name as a literal;
@@ -30,7 +29,6 @@ describe('the Claude segment of the first run (r10 O7)', () => {
     const steps = manifest.onboarding ?? [];
     expect(steps.map(step => step.id)).toEqual([
       'installed',
-      'sign-in',
       'import-choice',
       'import-settings',
       'import-model-set',
@@ -47,7 +45,6 @@ describe('the Claude segment of the first run (r10 O7)', () => {
   test('puts one page in the onboarding step slot for each page this unit owns', () => {
     expect(panelsInSlot('onboarding.step').filter(panel => panel.startsWith('claude-code.'))).toEqual([
       'claude-code.onboarding-installed',
-      'claude-code.onboarding-sign-in',
       'claude-code.onboarding-import-choice',
       'claude-code.onboarding-import-settings',
       'claude-code.onboarding-import-model-set',
@@ -58,12 +55,5 @@ describe('the Claude segment of the first run (r10 O7)', () => {
       'claude-code.onboarding-import-run',
       'claude-code.onboarding-ready',
     ]);
-  });
-
-  test('offers the sign-in slot by the literal Logins writes, and Logins fills it', () => {
-    expect(CLAUDE_CODE_SIGN_IN_SLOT).toBe('claude-code.sign-in');
-    expect(isSlotName(CLAUDE_CODE_SIGN_IN_SLOT)).toBe(true);
-    expect(panelsInSlot(CLAUDE_CODE_SIGN_IN_SLOT)).toEqual(['logins.claude-code-sign-in']);
-    expect(consumesOf('claude-code')).not.toContain('logins');
   });
 });

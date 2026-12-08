@@ -37,6 +37,14 @@ import { QuickKeyForm, quickKeyVariable } from './quick-key-form.tsx';
 
 /** The panel subjects that lock the panel to one tool: a page names the tool in the subject it mounts the panel with. */
 const HARNESS_SUBJECT_PREFIX = 'harness:';
+/** The subject that locks the panel to one tool's API keys alone (first-run "Sign in": the tool's own sign-in is a different press). */
+const KEYS_SUBJECT_PREFIX = 'keys:';
+
+/** The tool a `keys:<command>` subject names; `undefined` for any other subject. */
+export const keysOfSubject = (subject: string | undefined): HarnessKind | undefined =>
+  subject?.startsWith(KEYS_SUBJECT_PREFIX) === true
+    ? harnessKeyOfCommand(subject.slice(KEYS_SUBJECT_PREFIX.length))
+    : undefined;
 
 /** The tool a panel subject locks the panel to; `undefined` for any other subject (Settings has none: the full chooser). */
 export const harnessOfSubject = (subject: string | undefined): HarnessKind | undefined =>
@@ -62,6 +70,8 @@ export interface AddLoginPanelProps {
   readonly onAdded?: (id: string) => void;
   /** Lock the panel to this one tool: its one-press sign-in, with no picker; other ways are folded (see above). */
   readonly harness?: HarnessKind;
+  /** With `harness`: only that tool's other ways in (API keys and the providers it spends), with no sign-in press of its own. */
+  readonly keysOnly?: boolean;
   /** With `harness`: a first-run page's footer takes the one press as its primary (`StepHost.act`). */
   readonly onAct?: ActSink;
 }
@@ -283,7 +293,9 @@ function SignInForm({ client, onAdded }: { readonly client: LoginsClient; readon
   );
 }
 
-export function AddLoginPanel({ client, onAdded, harness, onAct }: AddLoginPanelProps) {
+export function AddLoginPanel({ client, onAdded, harness, keysOnly, onAct }: AddLoginPanelProps) {
+  if (harness !== undefined && keysOnly === true)
+    return <AddAnyLogin client={client} lock={harness} {...(onAdded === undefined ? {} : { onAdded })} />;
   if (harness !== undefined)
     return <LockedAddLogin client={client} harness={harness} {...(onAct === undefined ? {} : { onAct })} />;
   return <AddAnyLogin client={client} {...(onAdded === undefined ? {} : { onAdded })} />;

@@ -232,7 +232,6 @@ export default definePlugin({
       panel('conversation.above-composer', { id: 'harness-dialog', order: 30 }),
       // The Claude segment's first-run pages (r10 O7); each draws only for its own step. The import pages (O7b) are the seven after the choice.
       panel('onboarding.step', { id: 'onboarding-installed', order: 20 }),
-      panel('onboarding.step', { id: 'onboarding-sign-in', order: 21 }),
       panel('onboarding.step', { id: 'onboarding-import-choice', order: 22 }),
       panel('onboarding.step', { id: 'onboarding-import-settings', order: 23 }),
       panel('onboarding.step', { id: 'onboarding-import-model-set', order: 24 }),
@@ -272,7 +271,6 @@ export default definePlugin({
   // in O7b; the retired `harness` step is replaced by `installed`.
   onboarding: [
     { id: 'installed', title: 'Install Claude Code', order: 20, stepHost: true },
-    { id: 'sign-in', title: 'Sign in to Claude', order: 21, stepHost: true },
     { id: 'import-choice', title: 'What to bring over', order: 22, stepHost: true },
     { id: 'import-settings', title: 'Settings', order: 23, stepHost: true },
     { id: 'import-model-set', title: 'Models', order: 24, stepHost: true },
