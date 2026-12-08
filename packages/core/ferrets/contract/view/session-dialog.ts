@@ -34,6 +34,8 @@ const HarnessDialogKindSchema = z.enum([
   'directory-trust',
   /** Claude: `/rate-limit-options` after "You've hit your … limit" — the login is out of spend or usage. */
   'usage-limit',
+  /** Either: the harness says its sign-in ended (expired, revoked or rejected). */
+  'login-ended',
   'other',
 ]);
 
