@@ -18,6 +18,7 @@ import type { Clock } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
 import { MAX_SECRETS_PER_DAEMON, type SecretName, type SecretSummary } from '../../../contract/index.ts';
 
+import { KeyedMatcher } from './keyed-matcher.ts';
 import {
   type SealedSecret,
   type SecretCipherPort,
@@ -54,6 +55,15 @@ function summaries(document: SecretVaultDocument): readonly SecretSummary[] {
       .map(([name, entry]) => ({ name, createdAt: entry.createdAt as Instant, updatedAt: entry.updatedAt as Instant }))
       .sort((left, right) => left.name.localeCompare(right.name))
   );
+}
+
+/** Which entries the store holds, by name, seal nonce and ciphertext: every write draws a fresh nonce, so any change moves it. */
+function signatureOf(document: SecretVaultDocument | undefined): string {
+  if (document === undefined) return 'none';
+  return `${document.cipher}|${Object.entries(document.entries)
+    .map(([name, entry]) => `${name}:${entry.iv}:${entry.ciphertext}`)
+    .sort()
+    .join('|')}`;
 }
 
 /**
@@ -246,11 +256,20 @@ export class SecretDirectory {
 /**
  * The plaintext side. Nothing that is handed one of these returns what it read.
  *
- * Deliberately NOT memoized. A cache would be hidden state whose invalidation is another thing to
- * get wrong, and opening a few hundred small AES-GCM entries costs less than the file read that
- * precedes it.
+ * TWO DIFFERENT LIFETIMES, on purpose:
+ * - {@link values} and {@link openEntry} (a launch, an export, a `${secret:NAME}` lookup) decrypt on EVERY use and keep
+ *   nothing: a value is open exactly as long as the child it is injected into.
+ * - {@link matcher} (masking) decrypts ONCE per vault version into a `KeyedMatcher` that holds keyed digests and no
+ *   plaintext, and every read shares it. This replaces "nothing is retained" for the vault only (owner decision Q1);
+ *   the digests are the retained thing, and what they let a heap-holder learn is written in `keyed-matcher.ts`.
+ *
+ * A VERSION is whatever the store says changed: a tracked store (the file store) counts its writes and costs masking
+ * no disk read; an untracked one is read and compared by the seal nonces of its entries (each write draws a fresh one).
  */
 export class SecretVault {
+  private cache: { readonly version: string; readonly matcher: KeyedMatcher } | undefined;
+  private building: { readonly version: string; readonly pending: Promise<KeyedMatcher> } | undefined;
+
   constructor(
     private readonly store: SecretDocumentStore,
     private readonly cipher: SecretCipherPort,
@@ -267,6 +286,35 @@ export class SecretVault {
     const stored = await this.store.read();
     if (stored === undefined) return new Map();
     return await this.cipher.openAll(requireCipherMatch(stored, this.cipher.algorithm).entries);
+  }
+
+  /**
+   * The matcher over every secret this daemon holds, built once per vault version and shared by every read. A store that
+   * has never been written answers a matcher that finds nothing, which is a fact. A store that is damaged raises (and
+   * nothing is cached), because masking must not proceed believing there are no values to hide.
+   */
+  async matcher(): Promise<KeyedMatcher> {
+    const tracked = this.store.version?.();
+    const document = tracked === undefined ? await this.store.read() : undefined;
+    const version = tracked !== undefined ? `w${tracked}` : signatureOf(document);
+    if (this.cache?.version === version) return this.cache.matcher;
+    if (this.building?.version === version) return await this.building.pending;
+    const pending = (async (): Promise<KeyedMatcher> => {
+      const stored = tracked === undefined ? document : await this.store.read();
+      const built =
+        stored === undefined
+          ? KeyedMatcher.build(new Map())
+          : KeyedMatcher.build(await this.cipher.openAll(requireCipherMatch(stored, this.cipher.algorithm).entries));
+      this.cache = { version, matcher: built };
+      return built;
+    })();
+    const building = { version, pending };
+    this.building = building;
+    try {
+      return await pending;
+    } finally {
+      if (this.building === building) this.building = undefined;
+    }
   }
 
   /**

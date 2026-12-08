@@ -1,0 +1,257 @@
+import { generateHeapSnapshot } from 'bun';
+import { describe, expect, it } from 'bun:test';
+import type { Clock } from '@ferretry/kernel/contract';
+import type { SecretName } from '../../../../contract/index.ts';
+import { KeyedMatcher } from '../../../../daemon/lib/secrets/keyed-matcher.ts';
+import { SecretRedactor } from '../../../../daemon/lib/secrets/redaction.ts';
+import { VaultRedaction } from '../../../../daemon/lib/secrets/read-scope.ts';
+import { SecretStoreError, type SecretVaultDocument } from '../../../../daemon/lib/secrets/types.ts';
+import { SecretDirectory, SecretVault } from '../../../../daemon/lib/secrets/vault.ts';
+import { FakeSecretCipher, MemorySecretDocuments } from '../support.ts';
+
+const CLOCK = { now: () => '2026-01-01T00:00:00.000Z' } as unknown as Clock;
+const TOKEN = 'sk-live-0123456789-abcdef';
+const OTHER = 'ghp_zyxwvutsrqponmlkjihgfedcba';
+
+/** The cipher, counting how many times a read of the vault OPENS ciphertext. */
+class CountingCipher extends FakeSecretCipher {
+  opens = 0;
+
+  override async openAll(
+    entries: Readonly<Record<SecretName, { readonly iv: string; readonly ciphertext: string }>>,
+  ): Promise<ReadonlyMap<SecretName, string>> {
+    this.opens += 1;
+    return await super.openAll(entries);
+  }
+}
+
+/** A store that counts its own writes, as the file store does, so masking costs it no read. */
+class TrackedDocuments extends MemorySecretDocuments {
+  writes = 0;
+  reads = 0;
+
+  override async read(): Promise<SecretVaultDocument | undefined> {
+    this.reads += 1;
+    return await super.read();
+  }
+
+  override async write(document: SecretVaultDocument): Promise<void> {
+    this.writes += 1;
+    await super.write(document);
+    this.writes += 1;
+  }
+
+  version(): number {
+    return this.writes;
+  }
+}
+
+const rig = (documents: MemorySecretDocuments) => {
+  const cipher = new CountingCipher();
+  return {
+    cipher,
+    directory: new SecretDirectory(documents, cipher, CLOCK),
+    vault: new SecretVault(documents, cipher),
+  };
+};
+
+for (const [shape, make] of [
+  ['a tracked store', () => new TrackedDocuments()],
+  ['an untracked store', () => new MemorySecretDocuments()],
+] as const) {
+  describe(`one matcher per vault version over ${shape}`, () => {
+    it('1,000 masks open the vault once', async () => {
+      const { cipher, directory, vault } = rig(make());
+      await directory.put('TOKEN' as SecretName, TOKEN);
+      const redactor = new SecretRedactor(vault);
+      for (let index = 0; index < 1000; index++)
+        expect(await redactor.redact(`row ${index} ${TOKEN}`)).toBe(`row ${index} [redacted:TOKEN]`);
+      expect(cipher.opens).toBe(1);
+    });
+
+    it('a burst of concurrent masks shares one build', async () => {
+      const { cipher, directory, vault } = rig(make());
+      await directory.put('TOKEN' as SecretName, TOKEN);
+      const redactor = new SecretRedactor(vault);
+      const all = await Promise.all(Array.from({ length: 200 }, async () => await redactor.redact(TOKEN)));
+      expect(new Set(all)).toEqual(new Set(['[redacted:TOKEN]']));
+      expect(cipher.opens).toBe(1);
+    });
+
+    it('a rotation, a new secret and a delete are used by the very next mask', async () => {
+      const { directory, vault } = rig(make());
+      const redactor = new SecretRedactor(vault);
+      await directory.put('TOKEN' as SecretName, TOKEN);
+      expect(await redactor.redact(`${TOKEN} ${OTHER}`)).toBe(`[redacted:TOKEN] ${OTHER}`);
+      await directory.put('TOKEN' as SecretName, OTHER);
+      expect(await redactor.redact(`${TOKEN} ${OTHER}`)).toBe(`${TOKEN} [redacted:TOKEN]`);
+      await directory.put('SECOND' as SecretName, TOKEN);
+      expect(await redactor.redact(`${TOKEN} ${OTHER}`)).toBe(`[redacted:SECOND] [redacted:TOKEN]`);
+      await directory.remove('TOKEN' as SecretName);
+      expect(await redactor.redact(`${TOKEN} ${OTHER}`)).toBe(`[redacted:SECOND] ${OTHER}`);
+    });
+
+    it('a launch still opens the vault on every use', async () => {
+      const { cipher, directory, vault } = rig(make());
+      await directory.put('TOKEN' as SecretName, TOKEN);
+      await vault.values();
+      await vault.values();
+      await vault.openEntry('TOKEN' as SecretName);
+      expect(cipher.opens).toBe(3);
+    });
+  });
+}
+
+describe('a tracked store', () => {
+  it('costs masking no read of the document once the matcher is built', async () => {
+    const documents = new TrackedDocuments();
+    const { directory, vault } = rig(documents);
+    await directory.put('TOKEN' as SecretName, TOKEN);
+    const redactor = new SecretRedactor(vault);
+    await redactor.redact(TOKEN);
+    const before = documents.reads;
+    for (let index = 0; index < 100; index++) await redactor.redact(TOKEN);
+    expect(documents.reads).toBe(before);
+  });
+});
+
+describe('the vault matcher', () => {
+  it('fails closed when the vault cannot be opened, caches nothing, and recovers once it can', async () => {
+    const documents = new TrackedDocuments();
+    const { directory, vault } = rig(documents);
+    await directory.put('TOKEN' as SecretName, TOKEN);
+    const read = documents.read.bind(documents);
+    documents.read = async () => {
+      throw new SecretStoreError('undecipherable', 'wrong key');
+    };
+    const redactor = new SecretRedactor(vault);
+    await expect(redactor.redact('anything')).rejects.toThrow();
+    await expect(redactor.redact('anything')).rejects.toThrow();
+    documents.read = read;
+    expect(await redactor.redact(TOKEN)).toBe('[redacted:TOKEN]');
+  });
+
+  it('holds no plaintext: a heap snapshot taken after the build does not contain the secret', async () => {
+    // The secret is only ever a seed in this test's own frame: it is spelled in a helper that returns nothing, and the
+    // search needle is spelled after the snapshot, so neither is in the heap the snapshot describes.
+    const seed = crypto.randomUUID();
+    const spell = (): string => ['hd', seed, 'zq'].join('-');
+    // Collected over several turns of the event loop, so garbage from the build is gone before the snapshot is read.
+    const heapHolds = async (): Promise<boolean> => {
+      for (let turn = 0; turn < 3; turn++) {
+        Bun.gc(true);
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      const snapshot = generateHeapSnapshot('v8');
+      const text = String(typeof snapshot === 'string' ? snapshot : JSON.stringify(snapshot));
+      return text.includes(spell());
+    };
+    const documents = new TrackedDocuments();
+    const { directory, vault } = rig(documents);
+    const redactor = new SecretRedactor(vault);
+    const build = async (): Promise<void> => {
+      await directory.put('HEAP' as SecretName, spell());
+      expect(await redactor.redact(`seen ${spell()}`)).toBe('seen [redacted:HEAP]');
+      await new VaultRedaction(vault).read(scope => scope.holdsEncodedValue?.(Buffer.from(spell()), 8));
+    };
+    await build();
+    expect(await heapHolds()).toBe(false);
+    // The check can see a retained copy: holding one makes the snapshot contain it.
+    const retained = [(await vault.values()).get('HEAP' as SecretName)];
+    expect(await heapHolds()).toBe(true);
+    expect(retained[0]?.length).toBe(spell().length);
+    // A snapshot of a whole unit-test process is large; this is a long test by nature, on a loaded runner more so.
+  }, 120_000);
+});
+
+describe('KeyedMatcher', () => {
+  const matcher = KeyedMatcher.build(
+    new Map([
+      ['LONG', 'abcdefghijklmnopqrstuvwxyz0123'],
+      ['SHORT', 'pin-4321'],
+      ['TWIN', 'pin-4321'],
+      ['UNI', 'ключ-🔐-secret-value'],
+    ]),
+  );
+
+  it('finds every occurrence, overlaps included, naming each secret and never reading a value', () => {
+    const found = matcher.matches('x pin-4321 y abcdefghijklmnopqrstuvwxyz0123 ключ-🔐-secret-value');
+    expect(found.map(({ name }) => name).sort()).toEqual(['LONG', 'SHORT', 'TWIN', 'UNI']);
+    expect(KeyedMatcher.build(new Map([['A', 'aaaaaaaa']])).matches('aaaaaaaaaa')).toHaveLength(3);
+  });
+
+  it('finds nothing in text that is not a value, whatever its hash', () => {
+    expect(matcher.matches('abcdefghijklmnopqrstuvwxyz012x pin-432 pin_4321')).toEqual([]);
+    expect(matcher.matches('')).toEqual([]);
+    expect(KeyedMatcher.build(new Map()).matches('anything')).toEqual([]);
+  });
+
+  it('skips values shorter than the minimum the caller asks for', () => {
+    expect(matcher.matches('pin-4321', 9)).toEqual([]);
+    expect(matcher.matches('pin-4321', 8)).toHaveLength(2);
+  });
+
+  it('reports a value cut short at the end only from 12 characters of it (shorter prefixes are blanked by the caller)', () => {
+    expect(matcher.cut('output pin-43')).toBeUndefined();
+    expect(matcher.cut('output abcdefghijkl')?.start).toBe(7);
+    expect(matcher.cut('output abcdefghijk')).toBeUndefined();
+    expect(matcher.cut('output abcdefghijklmnopqrstuvwxyz012')?.name).toBe('LONG');
+    expect(matcher.cut('no prefix here')).toBeUndefined();
+    // Trailing replacement characters from a split character do not shield the prefix.
+    expect(matcher.cut('output abcdefghijkl�')?.start).toBe(7);
+  });
+
+  it('finds a value in bytes in every encoding and both alignments, and only wide ones when asked', () => {
+    const value = 'ключ-🔐-secret-value';
+    const wide = Buffer.from(value, 'utf16le');
+    const forms = {
+      utf8: Buffer.from(value),
+      utf16le: wide,
+      utf16be: Buffer.from(wide).swap16(),
+    };
+    for (const [encoding, encoded] of Object.entries(forms))
+      for (const offset of [0, 1]) {
+        const bytes = Buffer.concat([Buffer.alloc(offset, 0xff), encoded, Buffer.from([0xfe])]);
+        expect(matcher.holds(bytes)).toBe(true);
+        expect(matcher.holds(bytes, 0, true)).toBe(encoding !== 'utf8');
+      }
+    expect(matcher.holds(Buffer.from('innocent text with nothing in it'))).toBe(false);
+    expect(matcher.holds(Buffer.from('pin-4321'), 9)).toBe(false);
+  });
+
+  it('finds LF and CRLF spellings and a value without its trailing line break', () => {
+    const lines = KeyedMatcher.build(new Map([['KEY', 'line-one-of-key\nline-two-of-key\n']]));
+    expect(lines.holds(Buffer.from('line-one-of-key\r\nline-two-of-key\r\n'))).toBe(true);
+    expect(lines.holds(Buffer.from('line-one-of-key\nline-two-of-key'))).toBe(true);
+    expect(lines.holds(Buffer.from('line-one-of-key!line-two-of-key'))).toBe(false);
+  });
+
+  it('names the secrets spelled in bytes', () => {
+    expect([...matcher.namesIn(Buffer.from('a pin-4321 b'))].sort()).toEqual(['SHORT', 'TWIN']);
+  });
+
+  it('never lets an empty value match anything', () => {
+    const empty = KeyedMatcher.build(new Map([['E', '']]));
+    expect(empty.matches('anything')).toEqual([]);
+    expect(empty.holds(Buffer.from('anything'))).toBe(false);
+  });
+
+  it('keeps the vault matcher fingerprint equal exactly when the set of values is equal', async () => {
+    const one = new VaultRedaction(new SecretRedactorSource({ A: TOKEN, B: OTHER }));
+    const same = new VaultRedaction(new SecretRedactorSource({ Z: OTHER, Y: TOKEN }));
+    const different = new VaultRedaction(new SecretRedactorSource({ A: TOKEN }));
+    const print = async (redaction: VaultRedaction): Promise<string | undefined> =>
+      await redaction.read(scope => scope.fingerprint?.());
+    expect(await print(one)).toBe(await print(same));
+    expect(await print(one)).not.toBe(await print(different));
+  });
+});
+
+/** A keyed source over fixed values, to compare fingerprints without a store. */
+class SecretRedactorSource {
+  constructor(private readonly values: Readonly<Record<string, string>>) {}
+
+  async matcher(): Promise<KeyedMatcher> {
+    return KeyedMatcher.build(new Map(Object.entries(this.values)));
+  }
+}

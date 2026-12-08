@@ -11,44 +11,84 @@
  * the "damaged state read as empty state" defect. A store that has simply never been written is a
  * different fact: there is nothing to mask and the text passes through unchanged.
  *
- * ONE OPEN PER READ, NOT PER STRING. Opening the vault reads the key file and the ciphertext from
- * disk, and a page of a session's journal or transcript is up to hundreds of strings. Opening it once
- * per string made one page cost hundreds of key-file reads. `batch` opens it once and hands the work
- * two pure functions over the values it opened; they are revoked when the work returns, so the
- * plaintext lives exactly as long as that one call and nothing outlives it — no cache across
- * requests and no state on this object.
+ * THE VAULT IS MATCHED, NEVER OPENED, BY A READ. The vault's values are decrypted once per vault VERSION into a
+ * {@link KeyedMatcher} (keyed digests, no plaintext) that every read shares; a rotation, a new secret or a delete makes
+ * the next read use a new one. What a read still opens fresh, and revokes when the work returns, are the values that are
+ * NOT the vault's: the saved logins and 2FA seeds a plugin contributes, typed input, and the values a launch injected.
+ * `batch` leases both and hands the work pure functions over them; a scrub kept past its work throws rather than
+ * masking with a matcher or values the daemon has let go of.
  */
 
-import { createHmac, randomBytes } from 'node:crypto';
-import { secretMask, type SecretName } from '../../../contract/index.ts';
+import { secretMask } from '../../../contract/index.ts';
 import { mergeRanges, type TextRange } from './policy.ts';
 import { encodedValuesIn } from './encoded-values.ts';
+import { ANCHOR_CHARS, fingerprintOfValues, type KeyedMatcher } from './keyed-matcher.ts';
 
 /**
- * Where the values to mask come from: the vault, the saved logins, or both. Each opens on every call, and a
- * source that cannot open REJECTS, so the redactor fails closed rather than masking with half the values.
+ * What a CUT output loses at its end: the last characters, replaced by a visible marker. A value the cut split leaves a
+ * prefix of itself at the end; a prefix of 12 or more characters is recognised by the vault's matcher, a shorter one
+ * cannot be (a short hash of it is brute-forceable), so the last 11 are blanked whatever they are — no knowledge of any
+ * value needed. The cost is up to 11 real characters at a cut. (This code serves a finished, capped child output only;
+ * it has no chunk boundary to hold characters back across.)
  */
-export interface RedactionValueSource {
+const CUT_BLANK_CHARS = ANCHOR_CHARS - 1;
+const CUT_ENTRY: MaskValue = { name: 'cut', value: '', marker: '…[cut]' };
+
+/**
+ * Values opened for ONE read and revoked after it: the saved logins and 2FA seeds a plugin contributes, and test
+ * fixtures. Not the vault's — those are matched by digest (see {@link KeyedMaskSource}).
+ */
+interface RedactionValueSource {
   values(): Promise<ReadonlyMap<string, string>>;
 }
 
+/** A source that answers a matcher over its values instead of the values (the vault). It never opens one per read. */
+interface KeyedMaskSource {
+  matcher(): Promise<KeyedMatcher>;
+}
+
+/** What one read masks with: plaintext that lives for the read, and matchers that hold none. */
+export interface OpenedMasks {
+  readonly transient: ReadonlyMap<string, string>;
+  readonly matchers: readonly KeyedMatcher[];
+}
+
+/** Where the masks of one read come from. A source that cannot open REJECTS, so the redactor fails closed. */
+export interface MaskSources {
+  open(): Promise<OpenedMasks>;
+}
+
+const NOTHING: OpenedMasks = { transient: new Map(), matchers: [] };
+
+/** Anything a read may mask from: a value source, a keyed one (checked first: the vault also has `values()`), or both composed. */
+export type MaskInput = RedactionValueSource | KeyedMaskSource | MaskSources;
+
+export function maskSourcesOf(input: MaskInput): MaskSources {
+  if ('open' in input) return input;
+  if ('matcher' in input) return { open: async () => ({ transient: new Map(), matchers: [await input.matcher()] }) };
+  return { open: async () => ({ transient: await input.values(), matchers: [] }) };
+}
+
 /**
- * Several stores as one source, for masking. Their names cannot collide (a saved login is keyed
+ * Several sources as one, for masking. Their names cannot collide (a saved login is keyed
  * `login:<ID>:<field>`, a shape no vault name takes), and one that rejects rejects the whole open.
  */
-export function combinedValues(...sources: readonly RedactionValueSource[]): RedactionValueSource {
+export function combinedValues(...inputs: readonly MaskInput[]): MaskSources {
   return {
-    values: async () => {
+    open: async () => {
       const merged = new Map<string, string>();
-      for (const opened of await Promise.all(sources.map(async source => await source.values())))
-        for (const [name, value] of opened) merged.set(name, value);
-      return merged;
+      const matchers: KeyedMatcher[] = [];
+      for (const opened of await Promise.all(inputs.map(async input => await maskSourcesOf(input).open()))) {
+        for (const [name, value] of opened.transient) merged.set(name, value);
+        matchers.push(...opened.matchers);
+      }
+      return { transient: merged, matchers };
     },
   };
 }
 
 /**
- * The values of one vault open, as three pure functions.
+ * The masks of one read, as pure functions.
  *
  * Valid ONLY while the `batch` that handed it over is running: a scrub kept past that throws rather
  * than masking with values the daemon has since let go of. So the work given to `batch` is
@@ -97,7 +137,7 @@ export interface TextRedactor {
 }
 
 /** The scrub of a daemon with nothing to hide. */
-const IDENTITY_SCRUB = scrubValues(() => new Map());
+const IDENTITY_SCRUB = scrubValues(() => NOTHING);
 
 /** A redactor for a daemon with no secret store wired: it has nothing to scrub and says so by
  *  returning its input. It exists so the read surface has one shape to depend on. */
@@ -111,7 +151,11 @@ export const NO_REDACTION: TextRedactor = {
 /** Masks every known value. See `policy.redactSecretValues` for exactly what that does and does not
  *  catch — in particular that a value an agent deliberately transformed is not recognisable. */
 export class SecretRedactor implements TextRedactor {
-  constructor(private readonly vault: RedactionValueSource) {}
+  private readonly masks: MaskSources;
+
+  constructor(masks: MaskInput) {
+    this.masks = maskSourcesOf(masks);
+  }
 
   async redact(text: string): Promise<string> {
     return await this.batch(scrub => scrub.text(text));
@@ -141,13 +185,13 @@ export class SecretRedactor implements TextRedactor {
 
   /** One open of the values, and the way to revoke it, so a scrub that escaped its work holds nothing. */
   private async lease(): Promise<{ readonly scrub: Scrub; readonly release: () => void }> {
-    let opened: ReadonlyMap<SecretName, string> | undefined = await this.vault.values();
-    const values = (): ReadonlyMap<SecretName, string> => {
+    let opened: OpenedMasks | undefined = await this.masks.open();
+    const current = (): OpenedMasks => {
       if (opened === undefined) throw new Error('a scrub was used after the batch that opened its values ended');
       return opened;
     };
     return {
-      scrub: scrubValues(values),
+      scrub: scrubValues(current),
       release: () => {
         opened = undefined;
       },
@@ -156,31 +200,54 @@ export class SecretRedactor implements TextRedactor {
 }
 
 /** One value set and one pass over ORIGINAL bytes, for vault, contributed, injected and typed values. */
-export function scrubValues(values: () => ReadonlyMap<string, string>): Scrub {
-  const all = (additional: readonly MaskValue[] = []): readonly MaskValue[] => [...namedMasks(values()), ...additional];
-  const data = (value: unknown, entries: readonly MaskValue[]): unknown => {
-    if (typeof value === 'string') return redactOutput(value, entries, false);
-    if (Array.isArray(value)) return value.map(item => data(item, entries));
+export function scrubValues(opened: () => OpenedMasks): Scrub {
+  /** The plaintext entries (contributed, typed, injected) and the matchers, read once per call so a revoked scrub throws. */
+  const masks = (additional: readonly MaskValue[] = []): Masks => {
+    const now = opened();
+    return { plain: [...namedMasks(now.transient), ...additional], matchers: now.matchers };
+  };
+  const data = (value: unknown, found: Masks): unknown => {
+    if (typeof value === 'string') return redactOutput(value, found, false);
+    if (Array.isArray(value)) return value.map(item => data(item, found));
     if (value !== null && typeof value === 'object')
       return Object.fromEntries(
-        Object.entries(value).map(([key, item]) => [redactOutput(key, entries, false), data(item, entries)]),
+        Object.entries(value).map(([key, item]) => [redactOutput(key, found, false), data(item, found)]),
       );
     return value;
   };
   return {
-    holdsEncodedValue: (bytes, minimumValueLength, wideOnly, additional) =>
-      encodedValuesIn(
-        bytes,
-        all(additional).map(entry => entry.value),
-        minimumValueLength,
-        wideOnly,
-      ),
-    text: (text, cut = false, additional) => redactOutput(text, all(additional), cut),
-    data: (value, additional) => data(value, all(additional)),
+    holdsEncodedValue: (bytes, minimumValueLength, wideOnly, additional) => {
+      const found = masks(additional);
+      return (
+        found.matchers.some(matcher => matcher.holds(bytes, minimumValueLength, wideOnly)) ||
+        encodedValuesIn(
+          bytes,
+          found.plain.map(entry => entry.value),
+          minimumValueLength,
+          wideOnly,
+        )
+      );
+    },
+    text: (text, cut = false, additional) => redactOutput(text, masks(additional), cut),
+    data: (value, additional) => data(value, masks(additional)),
     cover: (text, additional, minimumValueLength) =>
-      mergeRanges(matches(text, all(additional), false, minimumValueLength).map(({ start, end }) => ({ start, end }))),
-    fingerprint: additional => fingerprintOf(all(additional)),
+      mergeRanges(
+        matches(text, masks(additional), false, minimumValueLength).map(({ start, end }) => ({ start, end })),
+      ),
+    fingerprint: additional => {
+      const found = masks(additional);
+      return fingerprintOfValues(
+        found.plain.map(entry => entry.value),
+        found.matchers.flatMap(matcher => matcher.valueDigests),
+      );
+    },
   };
+}
+
+/** The two kinds of mask one pass runs: plaintext entries that live for the read, and matchers that hold none. */
+interface Masks {
+  readonly plain: readonly MaskValue[];
+  readonly matchers: readonly KeyedMatcher[];
 }
 
 interface Match extends TextRange {
@@ -228,20 +295,43 @@ function occurrences(text: string, entry: MaskValue): TextRange[] {
   return found;
 }
 
-function matches(text: string, values: readonly MaskValue[], cut: boolean, minimumValueLength = 0): Match[] {
+function matches(text: string, masks: Masks, cut: boolean, minimumValueLength = 0): Match[] {
   const found: Match[] = [];
-  const ordered = [...values]
+  // The vault's matches come first, so on a tie the vault's name labels the run, as it did when it led the list.
+  for (const matcher of masks.matchers)
+    for (const { start, end, name } of matcher.matches(text, minimumValueLength))
+      found.push({ start, end, entry: { name, value: '' } });
+  const ordered = masks.plain
     .filter(entry => entry.value !== '' && entry.value.length >= minimumValueLength)
     .sort((a, b) => b.value.length - a.value.length);
   for (const entry of ordered) for (const { start, end } of occurrences(text, entry)) found.push({ start, end, entry });
-  const prefix = cut ? cutValue(text, ordered) : undefined;
-  if (prefix !== undefined) found.push(prefix);
+  if (cut) {
+    const tails: Match[] = [];
+    const plain = cutValue(text, ordered);
+    if (plain !== undefined) tails.push(plain);
+    for (const matcher of masks.matchers) {
+      const tail = matcher.cut(text);
+      if (tail !== undefined) tails.push({ start: tail.start, end: tail.end, entry: { name: tail.name, value: '' } });
+    }
+    // The longest tail wins; on a tie the earlier source (plaintext, then the vault) keeps it.
+    const longest = tails.reduce<Match | undefined>(
+      (best, tail) => (best === undefined || tail.end - tail.start > best.end - best.start ? tail : best),
+      undefined,
+    );
+    if (longest !== undefined) found.push(longest);
+    if (text.length > 0)
+      found.push({
+        start: Math.max(0, text.length - CUT_BLANK_CHARS),
+        end: text.length,
+        entry: CUT_ENTRY,
+      });
+  }
   return found.sort((a, b) => a.start - b.start || b.end - a.end);
 }
 
 /** Today's whole-value and cut-prefix rules, with their ranges collected before replacing any bytes. */
-function redactOutput(text: string, values: readonly MaskValue[], cut: boolean): string {
-  const found = matches(text, values, cut);
+function redactOutput(text: string, masks: Masks, cut: boolean): string {
+  const found = matches(text, masks, cut);
   let output = '';
   let at = 0;
   for (let index = 0; index < found.length; ) {
@@ -254,8 +344,11 @@ function redactOutput(text: string, values: readonly MaskValue[], cut: boolean):
       end = Math.max(end, next.end);
       run.push(next);
     }
-    const covering = run.find(match => match.start === first.start && match.end === end);
-    const mixed = run.some(match => match.entry.input) && run.some(match => !match.entry.input);
+    // A real match that covers the whole run names it (the cut's blank only widens a run, it labels nothing a secret did).
+    const same = run.filter(match => match.start === first.start && match.end === end);
+    const covering = same.find(match => match.entry !== CUT_ENTRY) ?? same[0];
+    const real = run.filter(match => match.entry !== CUT_ENTRY);
+    const mixed = real.some(match => match.entry.input) && real.some(match => !match.entry.input);
     const marker =
       covering === undefined || mixed ? '[redacted]' : (covering.entry.marker ?? secretMask(covering.entry.name));
     output += text.slice(at, first.start) + marker;
@@ -290,21 +383,4 @@ function cutValue(text: string, values: readonly MaskValue[]): Match | undefined
   return longest === undefined
     ? undefined
     : { start: body.length - longest.length, end: text.length, entry: longest.entry };
-}
-
-/** Fresh for every process, so a digest means nothing outside the daemon that made it and cannot be tabulated. */
-const FINGERPRINT_KEY = randomBytes(32);
-
-/**
- * A keyed digest of the DISTINCT non-empty values, order and names aside (only the bytes a read would match matter), each
- * length-prefixed so two sets cannot spell the same stream. Equal exactly when the set of values is equal, which is the
- * one thing a caller keeping a verdict about some bytes needs to know. It is not a value and goes nowhere but memory.
- */
-function fingerprintOf(entries: readonly MaskValue[]): string {
-  const hmac = createHmac('sha256', FINGERPRINT_KEY);
-  for (const value of [...new Set(entries.map(entry => entry.value).filter(value => value !== ''))].sort()) {
-    hmac.update(`${Buffer.byteLength(value)}:`);
-    hmac.update(value);
-  }
-  return hmac.digest('hex');
 }

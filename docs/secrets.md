@@ -91,9 +91,20 @@ did hold the value; what came back is a mask.
 A vault the daemon cannot open **refuses** those reads rather than serving unscrubbed text. Text it
 cannot scrub is text it must not serve.
 
-Each read opens the vault **once**: a whole page of a journal or a transcript is scrubbed under one
-open (`SecretRedactor.batch`), and the opened values are let go when that read returns. Nothing
-caches them between reads, so plaintext lives no longer than the read that needed it.
+Masking does not open the vault per read. The vault is decrypted **once per vault version** into a keyed matcher
+(`KeyedMatcher`): a random per-boot key, HMAC-SHA256 digests of each value and its byte spellings, rolling-hash
+numbers, lengths and secret names — **no plaintext is kept**. A rotation, a new secret or a delete builds the next
+matcher before the next read masks, and a whole page of a journal or a transcript is scrubbed against it
+(`SecretRedactor.batch`). A launch still decrypts per use. Values that are not the vault's (saved logins, 2FA seeds,
+typed input, injected values) are still opened for one read and let go when it returns.
+
+What this costs, declared: someone who can read the daemon's whole memory holds the key too, so a value of fewer than
+12 characters or of low entropy (a PIN) can be recovered from its digest by brute force; a long high-entropy token
+cannot. A **cut** (truncated) child output loses its last 11 characters, replaced by `…[cut]`, whatever they are: the
+matcher keeps no hash of a short prefix of a value (one extends character by character), so a value the cut split is
+hidden without knowing any value; the cost is up to 11 real characters at a cut. A vault value's file verdict does not
+cover a mixed LF/CRLF spelling or one containing U+FFFD. Nothing a
+log, route or event carries holds a digest or the key.
 
 ### Browser captures
 

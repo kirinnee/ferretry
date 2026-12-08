@@ -374,7 +374,9 @@ test('S20 I126 a returned snapshot is a copy, and the next read opens the provid
 test('S10 I126 contributed masks cover truncated child output prefixes with the same policy', async () => {
   const accountMasks = new DeclaredMaskSource(() => ({ values: async () => new Map([[LABEL, LOGIN]]) }));
   const redactor = new SecretRedactor(combinedValues(accountMasks));
-  expect(await redactor.batch(scrub => scrub.text(`before ${LOGIN.slice(0, 7)}\uFFFD`, true))).toBe(
+  // The 11 characters before the end are blanked as for any cut output; a longer partial value is named whole.
+  expect(await redactor.batch(scrub => scrub.text(`before ${LOGIN.slice(0, 7)}\uFFFD`, true))).toBe('befo…[cut]');
+  expect(await redactor.batch(scrub => scrub.text(`before ${LOGIN.slice(0, 14)}`, true))).toBe(
     'before [redacted:login:test:password]',
   );
 });

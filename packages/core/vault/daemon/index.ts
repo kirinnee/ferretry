@@ -125,6 +125,7 @@ export default implementDaemon(manifest, {
       if (ctx.hooks.declaredProvider(RedactionSources, 'source') === undefined) return 'absent';
       return ctx.hooks.provider(RedactionSources, 'source');
     });
+    // The vault is matched by digest (one matcher per vault version); only the contributed values are opened per read.
     const maskSources = combinedValues(vault, contributedMasks);
     const masks = new EphemeralAwareRedactor(new SecretRedactor(maskSources), values);
     const redaction = new VaultRedaction(maskSources, scrub => masks.scope(scrub));
