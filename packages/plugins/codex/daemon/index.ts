@@ -1,8 +1,8 @@
-import type { RuntimeModelChoice } from '@ferretry/core-ferrets/contract';
+import { harnessFallbackDirectories, type RuntimeModelChoice } from '@ferretry/core-ferrets/contract';
 import type { ConfigCollectionDef, ConfigFileDef } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds, seconds } from '@ferretry/std';
-import { harnessFallbackDirectories, selectedComponents } from '@ferretry/plugin-runtimes/contract';
+import { selectedComponents } from '@ferretry/plugin-runtimes/contract';
 import manifest from '../manifest.ts';
 import {
   CODEX_CONFIG,
