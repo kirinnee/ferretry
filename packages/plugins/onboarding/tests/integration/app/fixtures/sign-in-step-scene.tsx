@@ -1,0 +1,203 @@
+/**
+ * The browser entry for the ONBOARDING "SIGN IN TO YOUR AI TOOLS" STEP over fake data (no daemon): the REAL `createSignInPanel` (what the
+ * setup flow mounts) drawn by the REAL `FlowPage`, with Logins' REAL panels (`claude-code-sign-in`, `codex-sign-in`, `add-login`) placed in
+ * the slots the page mounts them in (`WithSlotPanels`, the shell's own path). The one fake is the client: the registry's harnesses, the
+ * machine's logins and Logins' own routes for a sign-in.
+ *
+ *   ?theme=<family>-<mode>   or   ?style=<id>&palette=<id>&mode=<light|dark>   (the three theme axes)
+ *   &state=one        Claude is ready, Codex needs a sign-in (the row is open, with Sign in and Use an API key)
+ *         ready       both needed one, then both are signed in a moment later (every row Ready)
+ *         signing     as `one`; the test presses Sign in and the REAL Codex flow shows its link
+ *   &motion=reduced   the app's own Motion = Reduced
+ */
+import { LivingBackground } from '@ferretry/app/ui';
+import {
+  noteClientDaemon,
+  registeredPanel,
+  WithDeviceTheme,
+  WithSlotPanels,
+} from '@ferretry/app/testing/settings-shell';
+import type { StepHost } from '@ferretry/kernel/contract';
+import type { PluginClient } from '@ferretry/kernel/manifest';
+import {
+  REAL_PROVIDER_PRESET_CATALOG as PROVIDER_PRESETS,
+  sampleLogin,
+} from '@ferretry/plugin-logins/contract/testing';
+import { type ReactNode, useEffect } from 'react';
+import { createRoot } from 'react-dom/client';
+import { createSignInPanel } from '../../../../app/features/sign-in/sign-in-panel.tsx';
+import { FlowPage } from '../../../../app/features/setup-flow/page-frame.tsx';
+import type { FlowStep } from '../../../../app/lib/index.ts';
+
+const params = new URLSearchParams(window.location.search);
+if (params.has('style')) {
+  const html = document.documentElement;
+  html.setAttribute('data-style', params.get('style') ?? 'studio');
+  html.setAttribute('data-palette', params.get('palette') ?? 'studio');
+  html.setAttribute('data-mode', params.get('mode') === 'dark' ? 'dark' : 'light');
+} else document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
+if (params.get('motion') === 'reduced') document.documentElement.dataset.motion = 'reduced';
+const mode = params.get('mode') === 'dark' || (params.get('theme') ?? '').endsWith('dark') ? 'dark' : 'light';
+const state = params.get('state') ?? 'one';
+
+const found = (version: string) => ({ found: true as const, version });
+const HARNESSES = [
+  { key: 'claude-code', label: 'Claude Code', accepts: ['anthropic', 'api-key'], install: found('2.1.0') },
+  { key: 'codex', label: 'Codex', accepts: ['openai', 'api-key'], install: found('0.71.0') },
+];
+
+const status = (word: 'ready' | 'needs_sign_in') => ({
+  word,
+  label: word === 'ready' ? 'Ready' : 'Sign in',
+  reason: word === 'ready' ? ('access_current' as const) : ('not_signed_in' as const),
+  explanation: word === 'ready' ? 'The access token is current.' : 'Not signed in on this machine.',
+  lastCheckInconclusive: false,
+});
+const login = (harness: 'claude-code' | 'codex', word: 'ready' | 'needs_sign_in') =>
+  sampleLogin(`${harness}-main`, {
+    harness,
+    harnesses: [harness],
+    status: status(word),
+    signIn: word === 'ready' ? { available: false, reason: 'already signed in' } : { available: true },
+  });
+const list = (...logins: ReturnType<typeof login>[]) => ({ format: 1, machine: 'studio-mac', logins });
+
+let current =
+  state === 'ready'
+    ? list(login('claude-code', 'needs_sign_in'), login('codex', 'needs_sign_in'))
+    : list(login('claude-code', 'ready'), login('codex', 'needs_sign_in'));
+
+const handlers = new Set<(event: unknown) => void>();
+if (state === 'ready')
+  setTimeout(() => {
+    current = list(login('claude-code', 'ready'), login('codex', 'ready'));
+    for (const handler of [...handlers]) handler({ id: 'codex-main', kind: 'signed-in' });
+  }, 700);
+
+const OPEN = { capabilities: [{ capability: 'fleet', use: true, configure: true, configureRefusal: 'granted' }] };
+/** The device-grant sign-in the daemon starts for the Codex login: the link first, then a code. */
+const FLOW = {
+  harness: 'codex',
+  flowId: 'flow-one',
+  startedAt: '2026-11-01T10:00:00.000Z',
+  expiresAt: '2026-11-01T10:10:00.000Z',
+  loginId: 'codex-main',
+  identity: 'codex:studio',
+  state: 'awaiting-callback',
+  verificationUrl: 'https://auth.example.test/oauth/authorize?state=fake',
+};
+const client = {
+  call: async (route: string) => {
+    if (route === 'GET /v1/onboarding') return { harnesses: HARNESSES };
+    if (route === 'GET /v1/logins') return current;
+    if (route === 'GET /v1/grants') return OPEN;
+    if (route === 'GET /v1/logins/presets') return PROVIDER_PRESETS;
+    if (route === 'POST /v1/logins/sign-in' || route === 'GET /v1/logins/sign-in/:flowId') return FLOW;
+    throw new Error(`unexpected route ${route}`);
+  },
+  subscribe: (_event: unknown, handler: (event: unknown) => void) => {
+    handlers.add(handler);
+    return () => {
+      handlers.delete(handler);
+    };
+  },
+} as unknown as PluginClient;
+noteClientDaemon(client, 'fy_daemon_fake');
+
+/** Logins' half gets its OWN client over the same fake daemon, one the shell never noted a daemon for (as the Codex scene does). */
+const loginsClient = {
+  call: (client as unknown as { call: unknown }).call,
+  subscribe: (client as unknown as { subscribe: unknown }).subscribe,
+};
+const slots = {
+  'claude-code.sign-in': [registeredPanel('logins', 'claude-code-sign-in', loginsClient)],
+  'codex.sign-in': [registeredPanel('logins', 'codex-sign-in', loginsClient)],
+  settings: [registeredPanel('logins', 'add-login', loginsClient)],
+};
+
+const STEP: FlowStep = {
+  key: 'onboarding.sign-in',
+  plugin: 'onboarding',
+  id: 'sign-in',
+  title: 'Sign in to your AI tools',
+  phase: 'daemon',
+  order: 3,
+  appliesTo: [],
+  onlyOn: [],
+  stepHost: true,
+  state: 'pending',
+  group: 'Sign in',
+};
+const PROGRESS = {
+  segments: [
+    { id: 'onboarding.agents', label: 'AI tools' },
+    { id: 'onboarding.sign-in', label: 'Sign in' },
+    { id: 'claude-code.import-choice', label: 'Claude Code' },
+  ],
+  current: 'onboarding.sign-in',
+  step: 2,
+  of: 3,
+  pages: true as const,
+  nextLabel: 'Claude Code',
+};
+const noop = (): void => undefined;
+const Panel = createSignInPanel(client);
+
+/** The shell's theme store paints the default look on mount, so the picked style, palette and mode are written over it a moment later. */
+function PaintLook(): null {
+  useEffect(() => {
+    if (!params.has('style')) return;
+    const timer = setTimeout(() => {
+      const html = document.documentElement;
+      html.setAttribute('data-style', params.get('style') ?? 'studio');
+      html.setAttribute('data-palette', params.get('palette') ?? 'studio');
+      html.setAttribute('data-mode', mode);
+    }, 100);
+    return () => clearTimeout(timer);
+  }, []);
+  return null;
+}
+
+function Page(): ReactNode {
+  return (
+    <FlowPage
+      step={STEP}
+      daemon="fy_daemon_fake"
+      progress={PROGRESS}
+      direction="forward"
+      canBack
+      segment={() => ({ agentsOn: 'claude-code,codex', agentsOff: '' })}
+      remember={noop}
+      onDone={noop}
+      onSkip={noop}
+      onNotNeeded={noop}
+      onNext={noop}
+      onBack={noop}
+      onLater={noop}
+      silenceMs={600_000}
+      render={(host: StepHost) => <Panel step={host} />}
+    />
+  );
+}
+
+const root = document.getElementById('root');
+if (root !== null)
+  createRoot(root).render(
+    <div className="fy-sf-root" data-scene-ready="">
+      <LivingBackground />
+      <div style={{ bottom: 0, display: 'flex', left: 0, position: 'fixed', right: 0, top: 0 }} data-scene-frame="">
+        <main
+          style={{ flex: 1, minHeight: 0, minWidth: 0, overflowY: 'auto', position: 'relative' }}
+          data-scene-main=""
+          data-scroller=""
+        >
+          <WithDeviceTheme mode={mode}>
+            <PaintLook />
+            <WithSlotPanels slots={slots}>
+              <Page />
+            </WithSlotPanels>
+          </WithDeviceTheme>
+        </main>
+      </div>
+    </div>,
+  );

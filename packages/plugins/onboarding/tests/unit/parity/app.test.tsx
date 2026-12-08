@@ -33,6 +33,7 @@ describe('the feature, its routes and its settings entry', () => {
     expect(Object.keys(half?.panels ?? {})).toEqual([
       'first-run-stepper',
       'agents-step',
+      'sign-in-step',
       'name-step',
       'permissions-step',
       'appearance-step',
@@ -40,6 +41,7 @@ describe('the feature, its routes and its settings entry', () => {
     expect((manifest.ui?.panels ?? []).map(panel => `${panel.slot}.${panel.id}`)).toEqual([
       'daemon.status.first-run-stepper',
       'onboarding.step.agents-step',
+      'onboarding.step.sign-in-step',
       'onboarding.step.name-step',
       'onboarding.step.permissions-step',
       'onboarding.step.appearance-step',
@@ -53,6 +55,7 @@ describe('the feature, its routes and its settings entry', () => {
     // Onboarding’s own pages: which AI (daemon, first), the machine’s name (daemon) and this device’s look (client).
     expect(manifest.onboarding).toEqual([
       expect.objectContaining({ id: 'agents' }),
+      expect.objectContaining({ id: 'sign-in' }),
       expect.objectContaining({ id: 'name' }),
       expect.objectContaining({ id: 'permissions' }),
       expect.objectContaining({ id: 'appearance', side: 'client' }),
