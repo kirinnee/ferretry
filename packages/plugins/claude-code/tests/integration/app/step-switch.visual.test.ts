@@ -20,15 +20,7 @@ import type { Browser } from 'playwright-core';
 import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 const packageRoot = import.meta.dir;
-const STEPS = [
-  'claude-code.import-settings',
-  'claude-code.import-model-set',
-  'claude-code.import-instructions',
-  'claude-code.import-skills',
-  'claude-code.import-mcp',
-  'claude-code.conversations',
-  'claude-code.import-run',
-] as const;
+const STEPS = ['claude-code.sign-in', 'claude-code.installed'] as const;
 /** Well under React's 300 ms fallback hold: a page that suspends cannot draw inside it, a page that does not always does. */
 const FAST_MS = 200;
 
@@ -81,7 +73,7 @@ async function walkAll(query: string): Promise<{ moves: Move[]; errors: string[]
   // The segment's first page may wait for the module once: that is the one load.
   await tab.waitForFunction(
     () =>
-      (window as unknown as { __shown: (subject: string) => boolean }).__shown('claude-code.import-choice') ||
+      (window as unknown as { __shown: (subject: string) => boolean }).__shown('claude-code.installed') ||
       document.querySelector('[data-page-error]') !== null,
   );
   const moves: Move[] = [];
