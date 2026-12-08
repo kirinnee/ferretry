@@ -607,6 +607,17 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         return err(`the login ${login} could not be read, so the ferret was not started`);
       }
     },
+    // A harness's `login-ended` dialog, passed to the kind that holds the login (`LoginKind.hintEnded`): Logins reads its file
+    // soon and only that read decides. Nothing awaited, nothing quoted; a kind with no entry ignores it.
+    loginHint: login => {
+      const kind = loginKindOf(login);
+      if (!kind.ok) return;
+      try {
+        kind.value.hintEnded?.(login);
+      } catch {
+        // A hint that cannot be passed on changes nothing: Logins' own health pass reads the file anyway.
+      }
+    },
     // The sign-in FILE a login hands its harness (`LoginKind.credential`), through the SAME kind resolver; a kind with none
     // answers `none`, and a hook that throws is `unavailable` with a fixed sentence (a Logins error is never quoted).
     loginCredential: async (login, harness) => {

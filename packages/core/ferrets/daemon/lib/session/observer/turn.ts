@@ -40,6 +40,11 @@ export interface TurnStateChange {
    * shows no dialog), so the change records the session `rate_limited`; absent proves no limit.
    */
   readonly limit?: UsageLimit | undefined;
+  /**
+   * The pane has just begun to show a `login-ended` dialog (this look, not the one before): a HINT for Logins to read the
+   * login's file. It changes no turn state and records no dialog.
+   */
+  readonly loginEndedHint?: true | undefined;
 }
 
 /** What one look at a LIVE session found: its transcript tail and one frame of its pane. */
@@ -88,7 +93,10 @@ export function stepTurn(
   const request = settlePermissionRequest(facts.permissionRequest, next, observation);
   const dialog = settleHarnessDialog(facts.harnessDialog, next, observation);
   const limit = live && look?.transcript !== undefined ? transcriptUsageLimit(look.transcript) : undefined;
+  // Edge-triggered: once per appearance, so a dialog that stays on screen hints once.
+  const hint = observation?.loginEndedHint === true && previous?.loginEndedHint !== true;
   if (
+    !hint &&
     next === facts.turnState &&
     prompt === facts.turnPrompt &&
     request?.id === facts.permissionRequest?.id &&
@@ -104,6 +112,7 @@ export function stepTurn(
       ...(request === undefined ? {} : { request }),
       ...(dialog === undefined ? {} : { dialog }),
       ...(limit === undefined ? {} : { limit }),
+      ...(hint ? { loginEndedHint: true as const } : {}),
     },
   };
 }

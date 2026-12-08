@@ -43,3 +43,21 @@ test('every cause it builds is one the record accepts, and none carries a screen
   expect(endOfExit({ signal: 9 }).cause).toEqual({ kind: 'signal', signal: 9 });
   expect(FerretEndCauseSchema.safeParse({ kind: 'signal', signal: 9, lastLines }).success).toBe(false);
 });
+
+test('login_ended outranks failed: an end nobody chose on an ended login is login_ended, keeping the proof as its cause', () => {
+  expect(endOfExit({ status: 1 }, { loginEnded: true })).toMatchObject({
+    cause: { kind: 'agent_crashed', exitCode: 1 },
+    status: 'login_ended',
+  });
+  expect(endOfExit({ signal: 9 }, { loginEnded: true }).status).toBe('login_ended');
+  expect(endOfExit({}, { loginEnded: true }).status).toBe('login_ended');
+  expect(endOfExit({ status: 1 }, { loginEnded: false }).status).toBe('failed');
+  expect(endOfExit({ status: 1 }).status).toBe('failed');
+});
+
+test('a clean exit stays stopped even on an ended login: the agent is done, nothing was lost', () => {
+  expect(endOfExit({ status: 0 }, { loginEnded: true })).toMatchObject({
+    cause: { kind: 'clean_exit' },
+    status: 'stopped',
+  });
+});

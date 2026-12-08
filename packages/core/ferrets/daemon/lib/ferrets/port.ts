@@ -38,6 +38,8 @@ const WARDEN_PLUGIN = 'warden';
 /** The plugin that copies a kept conversation into a harness's pool, so the only one that may ask for it. */
 const CONVERSATION_PLUGIN = 'conversation';
 const MAILBOX_PLUGIN = 'mailbox';
+/** The plugin that decides a login ended, and so the only one that may mark ferrets `login_ended`. */
+const LOGINS_PLUGIN = 'logins';
 /** The plugin that owns runtimes, and so the only one that tells Ferrets one was renamed. */
 const RUNTIMES_PLUGIN = 'runtimes';
 
@@ -227,9 +229,15 @@ export function ferretsPort(service: FerretsService, consumer: string): FerretsA
       if (!warden) throw new ApiError(403, 'only the Warden marks a ferret stalled', 'forbidden');
       return await service.markStalled(ferret, stalled);
     },
-    // Logins' alone, and not yet acted on: the stubs accept the call and do nothing until the core PR that writes the mark.
-    markLoginEnded: async () => undefined,
-    markLoginRestored: async () => undefined,
+    // Logins' alone: every live ferret on the login is marked `login_ended` (or put back), keyed by login id + sign-in number.
+    markLoginEnded: async (loginId, signIn, reason) => {
+      if (consumer !== LOGINS_PLUGIN) throw new ApiError(403, 'only Logins marks a login ended', 'forbidden');
+      await service.markLoginEnded(loginId, signIn, reason);
+    },
+    markLoginRestored: async (loginId, signIn) => {
+      if (consumer !== LOGINS_PLUGIN) throw new ApiError(403, 'only Logins marks a login restored', 'forbidden');
+      await service.markLoginRestored(loginId, signIn);
+    },
     workFolder: ferret => service.workFolder(ferret),
     sitrep: ferret => service.sitrep(ferret),
     summary: ferret => service.summary(ferret),

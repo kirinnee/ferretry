@@ -3,8 +3,12 @@ import type { FerretEndCause, RunnerExit } from '../../../contract/index.ts';
 /** What a dead pane settles to: why the ferret ended, and the sentence its journal says. */
 export interface ExitedEnd {
   readonly cause: FerretEndCause;
-  /** Today's `session.exited` status: a clean exit is `stopped`, every other end `failed`. */
-  readonly status: 'failed' | 'stopped';
+  /**
+   * Today's `session.exited` status: a clean exit is `stopped`, every other end `failed` — unless the ferret's login had
+   * ended, when an end nobody chose is `login_ended` (it outranks `failed`: the agent died of the sign-in, so nothing
+   * revives it in place).
+   */
+  readonly status: 'failed' | 'stopped' | 'login_ended';
   readonly reason: string;
 }
 
@@ -16,7 +20,13 @@ export interface ExitedEnd {
  * Only the signal or exit status is said: what the pane SHOWED never rides on the cause or the reason (both are served
  * to every caller, the events stream and the journal), it is kept as the ferret's stored last screen instead.
  */
-export function endOfExit(exit: RunnerExit): ExitedEnd {
+export function endOfExit(exit: RunnerExit, options: { readonly loginEnded?: boolean } = {}): ExitedEnd {
+  const end = endOfPane(exit);
+  if (options.loginEnded !== true || end.status !== 'failed') return end;
+  return { cause: end.cause, status: 'login_ended', reason: `${end.reason}, and its login had ended` };
+}
+
+function endOfPane(exit: RunnerExit): ExitedEnd {
   if (exit.signal !== undefined)
     return {
       cause: { kind: 'signal', signal: exit.signal },
