@@ -341,3 +341,16 @@ describe('memoryHeldStore', () => {
     expect(await store.get('c')).toBeUndefined();
   });
 });
+
+describe('memoryHeldStore byte cap', () => {
+  it('evicts the least recently used rows until the held bodies are under 4 MiB', async () => {
+    const store = memoryHeldStore();
+    const megabyte = 'x'.repeat(1024 * 1024 - 2); // JSON quotes make it exactly 1 MiB
+    for (const key of ['a', 'b', 'c', 'd']) await store.put(key, { etag: '"1"', body: megabyte });
+    expect(await store.get('a')).toBeDefined(); // four MiB exactly is under the cap; a is now the newest
+    await store.put('e', { etag: '"1"', body: megabyte }); // five MiB: evict the oldest, b
+    expect(await store.get('b')).toBeUndefined();
+    expect(await store.get('a')).toBeDefined();
+    expect(await store.get('e')).toBeDefined();
+  });
+});
