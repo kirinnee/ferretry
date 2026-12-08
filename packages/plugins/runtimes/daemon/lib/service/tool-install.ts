@@ -553,7 +553,8 @@ export class ToolInstallService {
   ): Promise<ToolInstallOutcome> {
     const installer = this.options.kits().get(harness)?.installer;
     const name = displayNameOf(harness);
-    const byHand = after === undefined ? command : manualCommand(after.manager, after.args, false);
+    const byHand =
+      installer?.manualCommand ?? (after === undefined ? command : manualCommand(after.manager, after.args, false));
     const failed = (cause: ToolInstallFailureCause, reason: string): ToolInstallOutcome => ({
       harness,
       outcome: 'failed',

@@ -70,7 +70,7 @@ const VARIANTS = [
 ] as const;
 type Variant = (typeof VARIANTS)[number];
 
-const open = async (variant: Variant, query = '') => {
+const open = async (variant: Variant, query = '', settle = true) => {
   const context = await browser.newContext({
     viewport: { width: variant.width, height: variant.height },
     deviceScaleFactor: variant.phone ? 2 : 1,
@@ -88,7 +88,7 @@ const open = async (variant: Variant, query = '') => {
   tab.on('pageerror', error => problems.push(error.message));
   await tab.goto(`${origin}/?theme=studio-${variant.scheme}${query}`);
   await tab.waitForSelector('[data-setting-preview]');
-  await nudge(tab);
+  if (settle) await nudge(tab);
   return { tab, problems, close: async () => await context.close() };
 };
 
@@ -196,14 +196,34 @@ describe('the layout previews', () => {
     });
 
     it(`${variant.name}: the navigation list slides its lifted row into place and the page shot is kept`, async () => {
-      const { tab, close } = await open(variant);
+      // No page-wide nudge: the movement is ONE play of 1.4 s of REAL time (setting-preview's own timer), so this case plays
+      // it itself (hide a row) and reads both frames in ONE evaluate, with no round trip for a loaded runner to stretch.
+      const { tab, close } = await open(variant, '', false);
       try {
-        const lifted = previewOf(tab, 'Navigation items').first().locator('.fy-ls-nrow[data-role="lift"]');
-        await seek(tab, 0);
-        const start = await lifted.boundingBox();
-        await seek(tab, LOOP * 0.6);
-        const end = await lifted.boundingBox();
-        expect((end?.y ?? 0) - (start?.y ?? 0), 'the row moves down two places').toBeGreaterThan(20);
+        await tab.locator('button[aria-label^="Hide "]').first().click();
+        const frame = previewOf(tab, 'Navigation items').first();
+        await tab.waitForFunction(
+          () =>
+            document
+              .querySelector(
+                '[data-setting-row="Navigation items"] [data-setting-preview] .fy-ls-nrow[data-role="lift"]',
+              )
+              ?.getAnimations().length,
+          undefined,
+          { timeout: 8_000 },
+        );
+        const { start, end } = await frame.evaluate((node, loop) => {
+          const row = node.querySelector('.fy-ls-nrow[data-role="lift"]') as HTMLElement;
+          const at = (time: number): number => {
+            for (const animation of document.getAnimations()) {
+              animation.pause();
+              animation.currentTime = time;
+            }
+            return row.getBoundingClientRect().y;
+          };
+          return { start: at(0), end: at(loop * 0.6) };
+        }, LOOP);
+        expect(end - start, 'the row moves down two places').toBeGreaterThan(20);
         // The group, not the page: the app's own scroller clips a full-page capture.
         await tab.setViewportSize({ width: variant.width, height: 4_000 });
         await shot(tab.locator('[data-setting-group="Navigation"]'), variant, 'group');
