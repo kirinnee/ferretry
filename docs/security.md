@@ -291,7 +291,8 @@ Said plainly, because "zero trust" sounds like more than it is:
 - **The chat's held tail on this device.** So a chat opens on a bad link, the chat's three reads — the transcript tail
   (`GET /v1/ferrets/:ferretId/log-page`, the tail only; an older page is never held), the send ledger (`…/sends`) and the
   queue (`…/queue`) — are `keep: true` reads held in the device's held store (above: sealed, a speed bump, wiped on
-  unpair, `4403` and a changed standing, bounded). They were `noStore`; each dropped it and says why in its manifest entry.
+  unpair, `4403`, a changed standing and a grant refusal (a `403 grant_*` other than a step-up request: the held read is dropped
+  from the store and the chat stops drawing it, however the refusal and the first paint ordered), bounded). They were `noStore`; each dropped it and says why in its manifest entry.
   The chat draws them with "As of 3:42 PM" (Pacific) until the live read lands, and the first live read of the tail sends the
   held tag, so an unchanged chat costs a `304`. **What is at rest is the transcript as the chat shows it, not only text:**
   the daemon's redacted tail (only values the Vault already knows are masked), so tool-call and tool-result rows, a

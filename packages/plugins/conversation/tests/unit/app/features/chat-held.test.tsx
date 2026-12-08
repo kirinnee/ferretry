@@ -176,6 +176,25 @@ describe('a refused device (4403)', () => {
   });
 });
 
+describe('a grant refusal (403 grant_not_granted)', () => {
+  test('the chat stops drawing the held tail, the held ledger and the held queue', async () => {
+    const held = store();
+    await holdTail(held, '[10:11:12] assistant/message: Held words.');
+    const state: { failure?: () => Error; log: string } = { log: '' };
+    state.failure = () => new DaemonCallError(403, 'grant_not_granted', 'This device may not read this ferret.');
+    const view = await open(machine(state, held), 'shared');
+    // Whichever of the refusal and the held peek answers first, the held words are not on screen once the refusal is said.
+    await waitFor(
+      () => /grant|may not|not allowed|refus/i.test(text(view)),
+      'the refusal to be said',
+      () => text(view),
+    );
+    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 100)));
+    expect(text(view)).not.toContain('Held words.');
+    expect(view.container.querySelector('[data-stale-mark]')).toBeNull();
+  });
+});
+
 describe('the person’s own unpair', () => {
   test('empties the outbox of that machine, in the tab and on the device', async () => {
     const outbox = documentOutbox('alpha').outbox;

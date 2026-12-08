@@ -193,6 +193,12 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
           );
         if (copy.queue !== undefined) setQueue(copy.queue);
       },
+      // A grant refusal: the chat stops drawing the copy it held, and the ledger and queue rows drawn from it go too.
+      onHeldDropped: drawn => {
+        setHeld(null);
+        if (drawn.sends) setSends([]);
+        if (drawn.queue) setQueue([]);
+      },
       onSends: rows => ledger.onSends(parseLedgerSendsResponse(rows)),
       onSendsFailed: ledger.onSendsFailed,
       onQueue: setQueue,

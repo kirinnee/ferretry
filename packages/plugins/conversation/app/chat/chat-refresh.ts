@@ -1,5 +1,5 @@
 import type { ReadPress } from '@ferretry/app/ui';
-import type { PluginClient } from '@ferretry/kernel/manifest';
+import { isGrantRefusal, type PluginClient } from '@ferretry/kernel/manifest';
 import { type QueuedMessage } from '@ferretry/core-mailbox/contract';
 import { type LogPageOptions, splitTranscriptImageMarkers, type TranscriptImageMarker } from '../../contract/index.ts';
 import { cancelSend, retrySend, submitSend } from './chat-reads.ts';
@@ -772,6 +772,12 @@ export interface ChatRefreshInput {
    */
   readonly onHeld?: (held: HeldPaint) => void;
   /**
+   * The daemon refused this device the grant (`403 grant_*` other than a step-up), so what it held is not its to draw: the
+   * chat clears the held tail, and each of the ledger and the queue that was drawn from the held copy. Nothing held is
+   * painted after this, whichever order the refusal and the held peek answered in.
+   */
+  readonly onHeldDropped?: (drawn: { readonly sends: boolean; readonly queue: boolean }) => void;
+  /**
    * Every good read's raw TAIL text, before it is parsed: what the session cache keeps for the next
    * open. Older pages the reader scrolled up through are not kept — the next open starts at the tail.
    */
@@ -892,6 +898,11 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
   /** Whether a live read of the ledger, or of the queue, has landed: a held one is never drawn over it. */
   let liveSends = false;
   let liveQueue = false;
+  /** Whether the daemon refused the grant: the held copy is dropped and never painted (a peek that answers late stays unpainted). */
+  let refused = false;
+  /** What {@link ChatRefreshInput.onHeld} drew from the held copy and no live read has replaced. */
+  let heldSendsDrawn = false;
+  let heldQueueDrawn = false;
 
   const historyStatus = (): TranscriptHistoryStatus => {
     if (history.tail === null) return 'unavailable';
@@ -1098,6 +1109,15 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
           input.onSends?.(sends.value);
         }
         if (sends.status === 'rejected') input.onSendsFailed?.(errorMessage(sends.reason));
+        if (
+          !refused &&
+          [logs, session, sends, queue].some(read => read.status === 'rejected' && isGrantRefusal(read.reason))
+        ) {
+          refused = true;
+          input.onHeldDropped?.({ sends: heldSendsDrawn && !liveSends, queue: heldQueueDrawn && !liveQueue });
+          heldSendsDrawn = false;
+          heldQueueDrawn = false;
+        }
         const errors: string[] = [];
         const quiet = input.quiet ?? (() => false);
         let silenced = false;
@@ -1174,9 +1194,11 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
    */
   const paintHeld = async (): Promise<void> => {
     const held = await (input.api.held?.(input.ferretId) ?? Promise.resolve(undefined)).catch(() => undefined);
-    if (held === undefined || stopped || liveLanded || input.onHeld === undefined) return;
+    if (held === undefined || stopped || liveLanded || refused || input.onHeld === undefined) return;
     const placed = withTail(EMPTY_HISTORY, held.tail);
     if (placed.kind !== 'applied') return;
+    heldSendsDrawn = held.sends !== undefined && !liveSends;
+    heldQueueDrawn = held.queue !== undefined && !liveQueue;
     input.onHeld({
       entries: transcriptEntriesFromLog(
         historyLog(placed.history),

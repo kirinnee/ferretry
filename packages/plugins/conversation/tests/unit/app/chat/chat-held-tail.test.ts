@@ -214,3 +214,113 @@ describe('held rows are display only: nothing painted from the store is sent aga
     expect(world.asked.every(read => read.route.startsWith('GET '))).toBe(true);
   });
 });
+
+describe('a grant refusal stops the chat drawing what this device held', () => {
+  /** The last visit fills the store; this visit's daemon then refuses the transcript, or the whole chat, with a 403. */
+  const refusedWorld = async (code: string) => {
+    const world = daemon(() => '[10:11:12] assistant/message: from the last visit');
+    const seed = startChatRefresh({
+      api: chatReadApi(world.client),
+      ferretId: 'f',
+      environment: environment(),
+      onTranscript: () => undefined,
+      onSession: () => undefined,
+      onError: () => undefined,
+    });
+    await seed.initial;
+    seed.stop();
+    const refusal = Object.assign(new Error('this device may not read this ferret'), { status: 403, code });
+    return { world, refusal };
+  };
+
+  test('the held tail is painted, then a 403 grant_not_granted drops it: the chat is told to stop drawing it', async () => {
+    const { world, refusal } = await refusedWorld('grant_not_granted');
+    const api = chatReadApi(world.client);
+    const held: HeldPaint[] = [];
+    const dropped: Array<{ readonly sends: boolean; readonly queue: boolean }> = [];
+    const control = startChatRefresh({
+      api: {
+        ...api,
+        // The held peek answers first; the live read of the tail is refused afterwards.
+        logPage: async () => {
+          await new Promise(resolve => setTimeout(resolve, 20));
+          throw refusal;
+        },
+        sends: async () => {
+          throw refusal;
+        },
+        queue: async () => {
+          throw refusal;
+        },
+      },
+      ferretId: 'f',
+      environment: environment(),
+      onTranscript: () => undefined,
+      onHeld: copy => held.push(copy),
+      onHeldDropped: what => dropped.push(what),
+      onSession: () => undefined,
+      onError: () => undefined,
+    });
+    await control.initial;
+    control.stop();
+
+    expect(held).toHaveLength(1);
+    expect(dropped).toEqual([{ sends: true, queue: true }]);
+  });
+
+  test('a 403 that beats the held peek: nothing held is painted afterwards', async () => {
+    const { world, refusal } = await refusedWorld('grant_not_granted');
+    const api = chatReadApi(world.client);
+    const held: HeldPaint[] = [];
+    const control = startChatRefresh({
+      api: {
+        ...api,
+        held: async id => {
+          await new Promise(resolve => setTimeout(resolve, 40));
+          return api.held?.(id);
+        },
+        logPage: async () => {
+          throw refusal;
+        },
+      },
+      ferretId: 'f',
+      environment: environment(),
+      onTranscript: () => undefined,
+      onHeld: copy => held.push(copy),
+      onHeldDropped: () => undefined,
+      onSession: () => undefined,
+      onError: () => undefined,
+    });
+    await control.initial;
+    await new Promise(resolve => setTimeout(resolve, 80));
+    control.stop();
+
+    expect(held).toEqual([]);
+  });
+
+  test('a step-up request is not a refusal of the grant: the held copy stays', async () => {
+    const { world, refusal } = await refusedWorld('grant_step_up_required');
+    const api = chatReadApi(world.client);
+    const dropped: unknown[] = [];
+    const control = startChatRefresh({
+      api: {
+        ...api,
+        logPage: async () => {
+          await new Promise(resolve => setTimeout(resolve, 20));
+          throw refusal;
+        },
+      },
+      ferretId: 'f',
+      environment: environment(),
+      onTranscript: () => undefined,
+      onHeld: () => undefined,
+      onHeldDropped: what => dropped.push(what),
+      onSession: () => undefined,
+      onError: () => undefined,
+    });
+    await control.initial;
+    control.stop();
+
+    expect(dropped).toEqual([]);
+  });
+});
