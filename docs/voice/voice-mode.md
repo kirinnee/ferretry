@@ -98,6 +98,39 @@ with this phone's own speech."), the machine's microphone is released, a scripte
 from the microphone level and `(voice) Please check the build` is sent once. A machine unreachable on press starts on the phone
 with no stream opened. At 390 and 1440 px, light and dark: no sideways scroll, 44 px controls.
 
+### Hands-free on the phone (V-7)
+
+Voice mode is for a phone that is put down, so the panel does four things around the conversation. All of it is in
+`app/components/voice-mode-phone.tsx` (the pieces `HandsFree` and `KeepOpenBanner`) and `app/lib/voice-mode/wake.ts`; the
+machine's panel draws them through its slots (`belowStatus`, `banner`), the phone-engine panel draws them directly. Labels:
+**D** read in code, **M** measured, **G** guess.
+
+- **Screen Wake Lock (D).** Held while voice mode is on (`navigator.wakeLock.request('screen')`), asked for again when the page
+  is visible again (a browser lets go of it whenever the page is hidden), released on End or when the panel goes. A browser
+  without a wake lock, or one that refuses, gets nothing: the conversation works the same and the screen may sleep.
+- **Pocket view (D).** After `POCKET_AFTER_MS` = 10 s with no touch, click or key, a black full-screen layer replaces the panel: the machine's
+  state in one large word (Starting, Listening, Hearing, Working, Muted) and one End button, at least 44 px and 31 % of the
+  screen's height. A tap anywhere else wakes the panel (and the ten seconds start again); a tap on End ends voice mode (it is
+  not counted as a wake, so the click is not lost). **Never on a desktop**: it is off when `(pointer: fine)` matches, and in a
+  page that cannot tell. The colours are fixed (black, white, a dark red End), not the theme's, in light and dark alike.
+- **Data used (D).** "Data used: 12 MB" under the status line: the stream's `bytesSent() + bytesReceived()` (V-0's counters), read
+  once a second, decimal units as a data plan counts. A reopened stream adds to the total, so it counts the voice-mode session. The
+  counters are the frames handed to / read from the socket; the shell's own sealing and framing are not in it (so the real radio
+  total is a little higher). **Up-bytes are offered, not delivered (D):** the plugin's socket (`PluginSocket`: `send`, `close`) exposes no buffered amount, so on a saturated link
+  what is still queued in the socket is counted as sent and the number can run ahead of the radio. (Received bytes are exact.) The phone engine moves text only and shows none.
+- **Keep Ferretry open (G).** Once the page has been hidden since voice mode started, the panel says "Keep Ferretry open while
+  talking" until it is dismissed. iOS Safari stops the microphone when a web app goes to the background (G, the owner's phone
+  is to verify); this declares it, it does not work around it.
+
+**Measured here (2026-12-08, real Chrome, fake `navigator.wakeLock`, fake clock).**
+`tests/integration/app/voice-mode-handsfree.visual.test.ts`: at 390 and 1440 px, light and dark, the lock is requested once and
+held while voice mode is on and released after End; "Data used" is never below the bytes of the units the page really sent;
+at 390 px the pocket view appears after 10 s (not at 9 s), is black, shows the state word at ≥ 40 px, one End of ≥ 44 px and
+≥ 30 % of the height inside the screen, a tap wakes it, End from it ends voice mode and releases the lock; at 1440 px it never
+appears; hiding the page shows the banner with no sideways scroll. Unit tests (`wake.test.ts`, `voice-mode-handsfree.test.tsx`)
+cover the lock being asked for again, no stacked lock, a lock granted after End being released, an unsupported or refusing
+browser, the idle watcher, the byte formatting, and the counter across a reopened stream.
+
 ### Barge-in: talking over a reply
 
 While the **machine's** voice speaks, the microphone stays open and the page listens for the person: **300 ms of speech**

@@ -437,7 +437,7 @@ function VoiceModeSession({
           ? 'Working… you can keep talking.'
           : STATE_SENTENCE[shown](machine);
 
-  const slotProps = { ferretId, machine, state: shown, stream };
+  const slotProps = { ferretId, machine, state: shown, stream, end };
 
   return (
     <section
