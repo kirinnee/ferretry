@@ -6,9 +6,9 @@
  *
  * ONE JOURNEY, in one browser context (so the second part sees what the first left on the device):
  *
- *   First time: install skipped -> pair (fake code) -> Machine name -> Claude (installed, signed in, Choose -> settings /
- *   skills pages -> import -> permission) -> Codex (Import everything) -> Warden -> Lessons -> Shells skipped (nix found)
- *   -> This device: Appearance, Layout, Voice -> end page.
+ *   First time: install skipped -> pair (fake code) -> Which AI tools -> Sign in (one page, one row per tool) -> Bring your setup
+ *   over? (Bring everything is the default; Choose opens the checklist inline; Next imports both tools) -> the closing page,
+ *   where the steps nobody was asked (name, permissions, Warden, Lessons, Shells, Appearance, Layout, Voice) answer themselves.
  *   Then a SECOND machine: the "Only on <machine>" chip shows, and the Pair journey skips what this device already set.
  *
  * AT EVERY PAGE: no sidebar or app chrome, no sideways scroll, the living background is moving, Back and Next work (Back
@@ -74,8 +74,6 @@ interface Observed {
   /** `<variant>:<page>` of every page whose Back/Next footer is below the first screen. */
   footerOffScreen: string[];
   /** Action buttons on the pairing pages that are the row wide or under 44px tall. */
-  /** Codex import kind pages walked in Import everything mode (the gate says that mode is ONE page). */
-  codexKindPagesInEverything: number;
   /** Requests the fake machines had no answer for. */
   unanswered: string[];
   pageErrors: string[];
@@ -90,7 +88,6 @@ const seen: Observed = {
   pairPageChrome: -1,
   pairConnectedChrome: -1,
   footerOffScreen: [],
-  codexKindPagesInEverything: -1,
   unanswered: [],
   pageErrors: [],
   counters: [],
@@ -546,39 +543,9 @@ const next = async (tab: Page, to: string): Promise<void> => {
   await reach(tab, to);
 };
 
-/** Back then Next: Back lands on the page the person came from and Next comes straight back. */
-const backAndForth = async (tab: Page, from: string, key: string): Promise<void> => {
-  await tab.locator('[data-step-back]').click();
-  await reach(tab, from);
-  await next(tab, key);
-};
-
-/** The runtime-import proposals the machine has been sent so far: an import that was asked for makes one, Later makes none. */
+/** The runtime-import proposals the machine has been sent so far: one per tool brought over. */
 const proposalsOf = async (tab: Page, daemon: string): Promise<number> =>
   (await daemonOf(tab, daemon)).mutations.filter(mutation => mutation.route === 'POST /v1/runtimes/proposals').length;
-
-/**
- * Later on an import page: the flow goes on to another page, and the machine was sent NO import proposal (leaving an import
- * for later imports nothing). Then Back to the page, so the walk below carries on from where it was.
- */
-const laterThenBack = async (tab: Page, daemon: string, key: string): Promise<void> => {
-  const proposals = await proposalsOf(tab, daemon);
-  await tab.locator('[data-step-later]').click();
-  await tab.waitForFunction(
-    from => document.querySelector('[data-flow-page]')?.getAttribute('data-flow-page') !== from,
-    key,
-    { timeout: 8_000 },
-  );
-  const landed = await keyOf(tab);
-  expect(landed, `${key}: Later left the page`).not.toBe(key);
-  expect(await proposalsOf(tab, daemon), `${key}: Later sent no import proposal`).toBe(proposals);
-  for (let steps = 0; (await keyOf(tab)) !== key && steps < 12; steps += 1) {
-    await tab.locator('[data-step-back]').click();
-    await tab.waitForTimeout(500);
-  }
-  await reach(tab, key);
-  expect(await proposalsOf(tab, daemon), `${key}: coming back sent no import proposal either`).toBe(proposals);
-};
 
 /** The daemon has taken an answer for the step (`<plugin>.<step>`), and the page has not been answered twice. */
 const recorded = async (tab: Page, daemon: string, key: string): Promise<string> => {
@@ -601,51 +568,6 @@ const recorded = async (tab: Page, daemon: string, key: string): Promise<string>
     `${key}: its final answer reached the machine exactly once`,
   ).toBe(1);
   return final;
-};
-
-/** A page that asks something and answers with Next: the daemon holds `done` for it afterwards. */
-const answerWithNext = async (
-  tab: Page,
-  variant: Variant,
-  daemon: string,
-  key: string,
-  to: string,
-  opts: { first?: boolean; before?: string } = {},
-): Promise<void> => {
-  await reach(tab, key);
-  walked.push(key);
-  await inspect(tab, variant, key, opts.first === true ? { first: true } : {});
-  await shot(tab, variant, key);
-  if (opts.first !== true && opts.before !== undefined) await backAndForth(tab, opts.before, key);
-  await next(tab, to);
-  expect(await recorded(tab, daemon, key), `${key}: the machine recorded the answer`).toBe('done');
-};
-
-/**
- * A tool's Ready page (O9-6) names the runtime that tool's own sign-in made, and says its status. `index` is where that runtime
- * stands in the order the machine made them (Claude's sign-in came first, Codex's second): a page that spoke for another
- * login's runtime, or for none, fails here.
- */
-const expectReady = async (tab: Page, daemon: string, tool: string, index: number): Promise<void> => {
-  const made = (await daemonOf(tab, daemon)).runtimesMade;
-  expect(made.length, `${tool}: the machine made its runtime by signing in`).toBeGreaterThan(index);
-  const page = tab.locator('[data-runtime-ready]');
-  expect(await page.getAttribute('data-runtime-ready'), `${tool}: its runtime can start`).toBe('ready');
-  expect(await tab.locator('[data-ready-headline]').innerText(), `${tool}: the headline`).toContain(`${tool} is ready`);
-  expect(await tab.locator('[data-ready-names]').innerText(), `${tool}: names the runtime its sign-in made`).toBe(
-    `Runtime: ${made[index]}.`,
-  );
-};
-
-/** The counter's words and the bar, read as numbers: "page n of m" and how many segments the bar draws. */
-const counterNumbers = async (tab: Page): Promise<{ n: number; of: number; bar: number }> => {
-  const words = (await tab.locator('.fy-sp-progress__text').textContent()) ?? '';
-  const read = /^Step (\d+) of (\d+)/u.exec(words);
-  return {
-    n: Number(read?.[1]),
-    of: Number(read?.[2]),
-    bar: await tab.locator('[data-step-progress] [data-segment]').count(),
-  };
 };
 
 /** The counters one variant printed so far, as `{ key, n, of, bar }` (see `inspect`). */
@@ -983,74 +905,51 @@ describe('the first run, end to end', () => {
         // Claude AND Codex: this journey walks both harnesses (both are installed here, so both are ticked).
         // The bar draws the segments of the harnesses picked, so it is read once the pick is the one the run walks.
         await tab.waitForFunction(
-          () => document.querySelectorAll('[data-step-progress] [data-segment]').length >= 7,
+          // The merged flow's bar: Which AI, Sign in, both install pages (passed over), Your setup.
+          () => document.querySelectorAll('[data-step-progress] [data-segment]').length === 5,
           undefined,
           { timeout: loadAware(15_000, IDLE_FRAME_MS) },
         );
         await inspect(tab, variant, 'onboarding.agents', { first: true });
         await shot(tab, variant, 'onboarding.agents');
         await tab.locator('[data-step-next]').click();
-        await reach(tab, 'claude-code.sign-in');
+        await reach(tab, 'onboarding.sign-in');
 
-        // ── Claude: sign in (O9-6). The machine has NO login and NO runtime: the sign-in below is what makes them ────────────
-        walked.push('claude-code.sign-in');
+        // ── Sign in (O6b): ONE page, one row per ticked tool with no login. The machine has NO login and NO runtime: signing in is what makes them ──
+        walked.push('onboarding.sign-in');
         expect((await daemonOf(tab, A)).runtimesMade, 'the machine starts with no runtime').toEqual([]);
-        // Onboarding O3: the idle page's one answer is "Sign in to Claude Code" and it is the FOOTER's primary (no Next, no second
-        // primary in the body); Back and Finish later are the step bar's.
-        await inspect(tab, variant, 'claude-code.sign-in', { held: true, footer: ['Sign in to Claude Code'] });
-        await shot(tab, variant, 'claude-code.sign-in');
+        await inspect(tab, variant, 'onboarding.sign-in', { held: true });
+        await shot(tab, variant, 'onboarding.sign-in');
         expect(
-          await tab.locator('[data-harness-sign-in="claude-code"] [data-change-submit]').count(),
-          'the body draws no sign-in button of its own',
-        ).toBe(0);
+          await tab.locator('[data-choice]').evaluateAll(rows => rows.map(row => row.getAttribute('data-choice'))),
+          'one row per ticked tool',
+        ).toEqual(['claude-code', 'codex']);
         expect(
           await tab
-            .locator('[data-step-footer] button')
-            .evaluateAll(buttons => buttons.map(button => (button as HTMLButtonElement).disabled)),
-          'the footer primary is enabled',
-        ).toEqual([false]);
-        // O12 S1: the idle page shows the how-to picture, and the heading stays where it is when the sign-in card replaces it.
-        expect(
-          await tab.locator('[data-harness-sign-in="claude-code"] [data-sign-in-demo]').count(),
-          'the idle sign-in page shows the how-to picture',
-        ).toBe(1);
-        const headTop = (): Promise<number> =>
-          tab.evaluate(() => (document.querySelector('.fy-spf__head') as HTMLElement).getBoundingClientRect().top);
-        // The page has just been reached, and a slow machine's reads (100 ms late) are still landing: the heading is measured
-        // once it has stopped settling, never while the stage is still centring a page that is still filling.
-        let idleHeadTop = await headTop();
-        for (let tries = 0; tries < 30; tries += 1) {
-          await tab.waitForTimeout(100);
-          const again = await headTop();
-          if (again === idleHeadTop) break;
-          idleHeadTop = again;
-        }
-        await tab.locator('[data-step-next]', { hasText: 'Sign in to Claude Code' }).click();
-        await tab.locator('[data-claude-login-code] input').waitFor({ state: 'visible' });
-        expect(await headTop(), 'the heading does not move when the link is shown').toBe(idleHeadTop);
-        await shot(tab, variant, 'claude-code.sign-in-link');
-        // While the sign-in runs the footer is Next again, and Next is NOT disabled: pressing it shows the refusal on the page, stays on
-        // the sign-in and records nothing, while Back and Later stay live (O10 Q2, https://github.com/kirinnee/ferretry/pull/2413).
+            .locator('[data-sign-in-way]')
+            .evaluateAll(buttons => buttons.map(button => button.getAttribute('data-sign-in-way'))),
+          'the open row offers Sign in and Use an API key',
+        ).toEqual(['sign-in', 'key']);
+        // Next is the one primary and it is refused while a ticked tool has no login: the refusal names the tools and leaves the flow here.
         await tab.locator('[data-step-next]').click();
         await tab.locator('[data-flow-commit-error]').waitFor({ state: 'visible' });
-        expect(
-          await tab.locator('[data-flow-commit-error]').innerText(),
-          'Next refuses with the reason until Claude is signed in',
-        ).toContain('Sign in to Claude to continue');
-        expect(await keyOf(tab), 'the refusal leaves the flow on the sign-in').toBe('claude-code.sign-in');
+        expect(await tab.locator('[data-flow-commit-error]').innerText(), 'Next refuses with the reason').toContain(
+          'Sign in to Claude Code and Codex, or press Later.',
+        );
+        expect(await keyOf(tab), 'the refusal leaves the flow on the sign-in').toBe('onboarding.sign-in');
+        expect((await daemonOf(tab, A)).states['onboarding.sign-in'], 'a refused Next records nothing').toBeUndefined();
+        // Claude: Sign in opens Claude's OWN flow (a link, then the code the person pastes) and starts it at once.
+        await tab.locator('[data-sign-in-way="sign-in"]').click();
+        await tab.locator('[data-claude-login-code] input').waitFor({ state: 'visible' });
+        await shot(tab, variant, 'onboarding.sign-in-link');
         expect(
           await tab
             .locator('[data-step-progress] button, [data-step-footer] button')
             .evaluateAll(buttons => buttons.map(button => (button as HTMLButtonElement).disabled)),
-          'Back, Finish later and Next are all enabled after the refusal',
+          'Back, Finish later and Next stay enabled while a sign-in runs',
         ).toEqual([false, false, false]);
-        expect(
-          (await daemonOf(tab, A)).states['claude-code.sign-in'],
-          'a refused Next records nothing',
-        ).toBeUndefined();
         await tab.locator('[data-claude-login-code] input').fill('FAKE-CODE-0001');
         await tab.getByRole('button', { name: 'Finish sign-in' }).click();
-        // Next is enabled before AND after the sign-in, so the sign-in's end is the machine holding its one runtime.
         await tab.waitForFunction(
           machine =>
             (window as unknown as { __fake: { daemon: (id: string) => { runtimesMade: unknown[] } } }).__fake.daemon(
@@ -1059,142 +958,10 @@ describe('the first run, end to end', () => {
           A,
         );
         expect((await daemonOf(tab, A)).runtimesMade, 'the sign-in made Claude its one runtime').toHaveLength(1);
-        // Signed in: the page stops refusing, so the refusal it showed is gone.
-        await tab.locator('[data-flow-commit-error]').waitFor({ state: 'detached' });
-        // The sign-in page REFUSES Next until the person is signed in: the press above is not an answer's wait, so what the
-        // sampler saw there is not what "the Next spinner never flashes" is about. It counts again from the next press on.
-        await tab.waitForFunction(() => document.querySelector('[data-step-next] .fy-spinner') === null);
-        await tab.waitForTimeout(200);
-        await tab.evaluate(() => {
-          (window as unknown as { __nextSpinner: unknown[] }).__nextSpinner.length = 0;
-        });
-        await shot(tab, variant, 'claude-code.sign-in-done');
-        await next(tab, 'claude-code.import-choice');
-        expect(await recorded(tab, A, 'claude-code.sign-in'), 'Claude sign-in recorded').toBe('done');
-
-        // ── Claude: installed is never asked; Choose what to import ─────────────────────────────────────────────────
-        walked.push('claude-code.import-choice');
-        await inspect(tab, variant, 'claude-code.import-choice');
-        // Q7: the count holds only the pages known at this point: Import everything (the default) shows no checklist page, so the
-        // total has none of the five; choosing "Choose" below ADDS them (the total grows by five, this page's place stays).
-        const everything = await counterNumbers(tab);
-        await shot(tab, variant, 'claude-code.import-choice');
-        // Back from here lands on the sign-in, which is already done and so passes itself over (`not-needed`): there is no back-and-forth to walk to it.
-        await laterThenBack(tab, A, 'claude-code.import-choice');
-        // An arrow key moves the FOCUS and writes nothing: no request, no answer, nothing on the device ledger, and the
-        // card is not chosen until Enter (or Space, or a click).
-        const before = await daemonOf(tab, A);
-        const ledgerBefore = JSON.stringify(await ledgerOf(tab));
-        await tab.locator('input[name]:checked, input[type="radio"]:checked').first().focus();
-        await tab.keyboard.press('ArrowRight');
-        await tab.waitForTimeout(300);
-        const after = await daemonOf(tab, A);
-        expect(after.mutations.length, 'an arrow key sent nothing to the machine').toBe(before.mutations.length);
-        expect(after.answers.length, 'an arrow key recorded no answer').toBe(before.answers.length);
-        expect(JSON.stringify(await ledgerOf(tab)), 'an arrow key wrote nothing on this device').toBe(ledgerBefore);
-        expect(
-          await tab.locator('label[data-choice="choose"]').getAttribute('data-selected'),
-          'the arrow chose nothing',
-        ).toBe('false');
-        await tab.keyboard.press('Enter');
-        await tab.waitForTimeout(300);
-        expect(await tab.locator('label[data-choice="choose"]').getAttribute('data-selected'), 'Enter chose it').toBe(
-          'true',
-        );
-        // Enter picked Choose: the five checklist pages join the total on this very page, and the place does not move.
-        expect(
-          await counterNumbers(tab),
-          'Claude: Choose adds its five checklist pages to the total as soon as it is picked',
-        ).toEqual({ n: everything.n, of: everything.of + 5, bar: everything.bar + 5 });
-        await tab.locator('label[data-choice="choose"]').click();
-        await shot(tab, variant, 'claude-code.import-choice-chosen');
-        await next(tab, 'claude-code.import-settings');
-        expect(await recorded(tab, A, 'claude-code.import-choice')).toBe('done');
-        for (const [key, to] of [
-          ['claude-code.import-settings', 'claude-code.import-model-set'],
-          ['claude-code.import-model-set', 'claude-code.import-instructions'],
-          ['claude-code.import-instructions', 'claude-code.import-skills'],
-          ['claude-code.import-skills', 'claude-code.import-mcp'],
-          ['claude-code.import-mcp', 'claude-code.conversations'],
-        ] as const) {
-          walked.push(key);
-          await inspect(tab, variant, key);
-          if (key === 'claude-code.import-settings') {
-            // r11-1c C1 (the gate's count): the real flow's `.fy-sf-slot` text with ONLY the card titles (group headings and
-            // card labels) taken out, whitespace folded — the scanned key names, the page line and every sentence counted.
-            await tab.waitForTimeout(1_800);
-            const slot = await tab.evaluate(() => {
-              const root = document.querySelector('.fy-sf-slot') as HTMLElement;
-              const flat = (value: string) => value.replace(/\s+/gu, ' ').trim();
-              let text = flat(root.innerText);
-              for (const title of root.querySelectorAll('h4, .text-row')) {
-                const own = flat((title as HTMLElement).innerText);
-                if (own !== '') text = text.replace(own, '');
-              }
-              return flat(text);
-            });
-            console.log(`C1 Settings page slot text ${variant.name} (${String(slot.length)} chars): ${slot}`);
-            expect(
-              slot.length,
-              `Settings page slot text, card titles out and nothing else: ${slot}`,
-            ).toBeLessThanOrEqual(160);
-          }
-          await shot(tab, variant, key);
-          if (key === 'claude-code.import-skills') {
-            // A kind page's tick is the run's memory, not a write: leave one skill out and nothing is sent.
-            const mutations = (await daemonOf(tab, A)).mutations.length;
-            await tab.locator('input[type="checkbox"]').last().uncheck();
-            expect((await daemonOf(tab, A)).mutations.length, 'a tick sent nothing').toBe(mutations);
-          }
-          await next(tab, to);
-          expect(await recorded(tab, A, key)).toBe('done');
-        }
-        await answerWithNext(tab, variant, A, 'claude-code.conversations', 'claude-code.import-run');
-
-        // The import page: name the runtime and import; the machine gets a proposal and applies it.
-        await reach(tab, 'claude-code.import-run');
-        walked.push('claude-code.import-run');
-        // L270: the import waits for its own button, so the footer is Back and Later: never Next + Later + Import.
-        await inspect(tab, variant, 'claude-code.import-run', { noNext: true });
-        expect(await tab.getByRole('button', { name: 'Import', exact: true }).count(), 'the one Import button').toBe(1);
-        await shot(tab, variant, 'claude-code.import-run');
-        await tab.getByRole('button', { name: 'Import', exact: true }).click();
-        await tab.waitForFunction(
-          id =>
-            (window as unknown as { __fake: { daemon: (id: string) => { mutations: { route: string }[] } } }).__fake
-              .daemon(id)
-              .mutations.some(mutation => /\/v1\/runtimes\/proposals\/[^/]+\/apply$/u.test(mutation.route)),
-          A,
-          { timeout: 10_000 },
-        );
-        await tab.waitForTimeout(500);
-        await shot(tab, variant, 'claude-code.import-run-done');
-        await tab.locator('[data-step-next]').waitFor();
-        await next(tab, 'claude-code.ready');
-        expect(await recorded(tab, A, 'claude-code.import-run')).toBe('done');
-
-        // Ready (O9-6): the Claude segment ENDS by saying what the sign-in above came to: the runtime it made, launchable.
-        await reach(tab, 'claude-code.ready');
-        walked.push('claude-code.ready');
-        await inspect(tab, variant, 'claude-code.ready');
-        await shot(tab, variant, 'claude-code.ready');
-        await expectReady(tab, A, 'Claude Code', 0);
-        await next(tab, 'codex.sign-in');
-        expect(await recorded(tab, A, 'claude-code.ready')).toBe('done');
-
-        // ── Codex: sign in (O9-6): no Codex login yet, so the page offers to make one and sign it in ───────────────────────
-        await reach(tab, 'codex.sign-in');
-        walked.push('codex.sign-in');
-        expect((await daemonOf(tab, A)).runtimesMade, 'only Claude has a runtime so far').toHaveLength(1);
-        // Onboarding O3: the one press is the footer's primary, not a button in the page.
-        await inspect(tab, variant, 'codex.sign-in', { footer: ['Sign in to Codex'] });
-        await shot(tab, variant, 'codex.sign-in');
-        expect(
-          await tab.locator('[data-add-login-locked="codex"] [data-change-submit]').count(),
-          'the body draws no sign-in button of its own',
-        ).toBe(0);
-        await tab.locator('[data-step-next]', { hasText: 'Sign in to Codex' }).click();
-        // The device grant is approved elsewhere: the second poll (2 s apart) finds it done, and the page ends by itself.
+        await tab.locator('[data-choice="claude-code"] .fy-cl__pill[data-status="ready"]').waitFor();
+        // Codex: choose its row, Sign in opens Codex's OWN flow (a device grant, approved elsewhere: the page ends by itself).
+        await tab.locator('[data-choice="codex"]').click();
+        await tab.locator('[data-sign-in-way="sign-in"]').click();
         await tab.waitForFunction(
           machine =>
             (window as unknown as { __fake: { daemon: (id: string) => { runtimesMade: string[] } } }).__fake.daemon(
@@ -1203,41 +970,50 @@ describe('the first run, end to end', () => {
           A,
           { timeout: 30_000 },
         );
-        await recorded(tab, A, 'codex.sign-in');
-        await next(tab, 'codex.import-choice');
+        await tab.locator('[data-choice="codex"] .fy-cl__pill[data-status="ready"]').waitFor();
+        await tab.locator('[data-flow-commit-error]').waitFor({ state: 'detached' });
+        await tab.waitForFunction(() => document.querySelector('[data-step-next] .fy-spinner') === null);
+        await tab.waitForTimeout(200);
+        await tab.evaluate(() => {
+          (window as unknown as { __nextSpinner: unknown[] }).__nextSpinner.length = 0;
+        });
+        await shot(tab, variant, 'onboarding.sign-in-done');
+        await next(tab, 'runtimes.your-setup');
+        expect(await recorded(tab, A, 'onboarding.sign-in'), 'the Sign in page recorded').toBe('done');
 
-        // ── Codex: Import everything ────────────────────────────────────────────────────────────────────────────────
-        await reach(tab, 'codex.import-choice');
-        walked.push('codex.import-choice');
-        await inspect(tab, variant, 'codex.import-choice');
-        await shot(tab, variant, 'codex.import-choice');
-        await laterThenBack(tab, A, 'codex.import-choice');
-        // Everything is already selected: Next is the answer. Count the pages Codex then walks before the Warden.
+        // ── Your setup: ONE page for what both tools keep on this computer ─────────────────────────────────────────
+        await reach(tab, 'runtimes.your-setup');
+        walked.push('runtimes.your-setup');
+        await inspect(tab, variant, 'runtimes.your-setup');
+        for (const tool of ['claude-code', 'codex'])
+          expect(
+            await tab.locator(`[data-your-setup-tool="${tool}"] input[value="everything"]`).isChecked(),
+            `${tool}: Bring everything is the default`,
+          ).toBe(true);
+        expect(await tab.locator('[data-step-next]').count(), 'one primary: the footer Next').toBe(1);
+        expect(await tab.locator('[data-your-setup] button').count(), 'the page draws no button of its own').toBe(0);
+        await shot(tab, variant, 'runtimes.your-setup');
+        // A pick writes nothing: Choose opens Claude's checklist inline, and unticking a skill sends nothing.
+        const sent = (await daemonOf(tab, A)).mutations.length;
+        await tab.locator('[data-your-setup-tool="claude-code"] [data-choice="choose"]').click();
+        await tab.locator('[data-found-list="claude-code"]').waitFor();
+        await tab.locator('[data-found-list="claude-code"] input[type="checkbox"]').last().uncheck();
+        await shot(tab, variant, 'runtimes.your-setup-choose');
+        expect((await daemonOf(tab, A)).mutations.length, 'a pick and a tick sent nothing').toBe(sent);
+        expect(await proposalsOf(tab, A), 'no import proposal before Next').toBe(0);
+        // Next runs both imports, then the flow ends (the steps nobody was asked settle at the closing page).
         await tab.locator('[data-step-next]').click();
-        let codexPages = 0;
-        for (;;) {
-          await tab.waitForTimeout(500);
-          const key = await keyOf(tab);
-          if (!key.startsWith('codex.')) break;
-          codexPages += 1;
-          walked.push(key);
-          // L270: Codex's import waits for its own button too: no footer Next until it has been pressed.
-          const importing = key === 'codex.import-run';
-          await inspect(tab, variant, key, importing ? { noNext: true } : {});
-          await shot(tab, variant, key);
-          if (importing) {
-            await tab.getByRole('button', { name: 'Import', exact: true }).click();
-            await tab.locator('[data-step-next]').waitFor();
-          }
-          // The Codex segment ENDS on its Ready page: the runtime Codex's own sign-in made, with its name and status.
-          if (key === 'codex.ready') await expectReady(tab, A, 'Codex', 1);
-          await tab.locator('[data-step-next]').click();
-        }
-        seen.codexKindPagesInEverything = walked.filter(key =>
-          /^codex\.import-(settings|model-set|instructions|skills|mcp)$/u.test(key),
-        ).length;
-        expect(codexPages, 'Codex walked at least its own page').toBeGreaterThanOrEqual(1);
-        expect((await daemonOf(tab, A)).states['codex.import-choice'], 'Codex choice recorded').toBe('done');
+        await tab.waitForFunction(
+          id =>
+            (window as unknown as { __fake: { daemon: (id: string) => { mutations: { route: string }[] } } }).__fake
+              .daemon(id)
+              .mutations.filter(mutation => /\/v1\/runtimes\/proposals\/[^/]+\/apply$/u.test(mutation.route)).length >=
+            2,
+          A,
+          { timeout: 15_000 },
+        );
+        expect(await proposalsOf(tab, A), 'one import proposal per tool').toBe(2);
+        expect(await recorded(tab, A, 'runtimes.your-setup')).toBe('done');
 
         // ── the steps the setup never asks answer themselves at the closing page ──────────────────────────────────────
         await reach(tab, 'end');
@@ -1327,11 +1103,12 @@ describe('the first run, end to end', () => {
         // The end page says what was set up in a sentence: no raw dump of page titles or ids.
         const summary = await tab.locator('[data-onboarding-summary]').innerText();
         expect(summary, 'the end page has the machine checklist').toMatch(/^this machine\s/iu); // innerText reads the heading's small caps as capitals;
-        for (const raw of ['What to bring over', 'Bring it over', 'import-choice', 'claude-code.', 'Conversations'])
+        for (const raw of ['What to bring over', 'Bring it over', 'import-choice', 'claude-code.'])
           expect(summary, `the end page does not list the page title '${raw}'`).not.toContain(raw);
         // One row per segment, each with a drawn mark; a segment left for later says so quietly and links to its Settings.
         const rows = await tab.locator('[data-onboarding-summary] [data-end-row]').count();
-        expect(rows, 'the end page has one row per segment').toBeGreaterThanOrEqual(2);
+        // The merged flow asks one segment on the machine: Runtimes' "Your setup" (the install pages are never asked here, the sign-in is the machine's own).
+        expect(rows, 'the end page has one row per segment').toBeGreaterThanOrEqual(1);
         expect(await tab.locator('[data-onboarding-summary] [data-end-row] svg').count(), 'every row has a mark').toBe(
           rows,
         );
@@ -1365,18 +1142,7 @@ describe('the first run, end to end', () => {
           ).toBe(1);
         }
         expect(walked, 'the first-run pages, in order').toEqual(
-          expect.arrayContaining([
-            'onboarding.agents',
-            'claude-code.sign-in',
-            'claude-code.import-choice',
-            'claude-code.import-settings',
-            'claude-code.import-skills',
-            'claude-code.import-run',
-            'claude-code.ready',
-            'codex.ready',
-            'codex.sign-in',
-            'codex.import-choice',
-          ]),
+          expect.arrayContaining(['onboarding.agents', 'onboarding.sign-in', 'runtimes.your-setup']),
         );
         for (const never of ['claude-code.installed', 'codex.installed', 'shells.nix'])
           expect(walked.includes(never), `${never} is never drawn on a machine that has it`).toBe(false);
@@ -1695,9 +1461,6 @@ describe('the gaps the gate found, now closed', () => {
   });
   it('the passkey offer after pairing has no sidebar or app chrome', () => {
     expect(seen.pairConnectedChrome).toBe(0);
-  });
-  it('Import everything is ONE page for Codex (the kind pages are passed over, not drawn)', () => {
-    expect(seen.codexKindPagesInEverything).toBe(0);
   });
   it('the fixed fake code is the only code used', () => {
     expect(FAKE_CODE).toBe('ABCD-EFGH');

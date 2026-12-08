@@ -10,7 +10,7 @@ import { readRecord, writeRecord, type KeyValueStore } from '@ferretry/app';
 import { z } from 'zod';
 import type { LinkMode, LinkModePort } from '../../../contract/index.ts';
 import type { CarrierDrop } from '../../lib/carrier-drops.ts';
-import { INITIAL_LINK_STATE, type LinkHints, type LinkState, readLink } from './detector.ts';
+import { INITIAL_LINK_STATE, type LinkHints, type LinkState, median, readLink, RTT_STALE_MS } from './detector.ts';
 
 /** The sole browser-storage key for the switch. */
 export const LINK_MODE_SETTING_KEY = 'fy-link-mode-v1';
@@ -85,6 +85,14 @@ export class LinkModeStore implements LinkModePort {
   }
 
   linkMode = (): LinkMode => this.#mode;
+
+  /** The median of the round trips still fresh now (the detector's own measure), or `undefined` where none is. */
+  medianRttMs = (): number | undefined => {
+    const now = this.deps.now();
+    return median(
+      this.#state.rtts.filter(sample => sample.at <= now && now - sample.at <= RTT_STALE_MS).map(s => s.ms),
+    );
+  };
 
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener);

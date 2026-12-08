@@ -64,15 +64,5 @@ export function onboardingPanels(load: () => Promise<Record<string, unknown>>, c
   const pages = onboardingPages(load);
   return {
     'onboarding-installed': stepPage(pages, client, 'installed', 'InstalledPage'),
-    'onboarding-sign-in': stepPage(pages, client, 'sign-in', 'SignInPage'),
-    'onboarding-import-choice': stepPage(pages, client, 'import-choice', 'ImportChoicePage'),
-    'onboarding-import-settings': stepPage(pages, client, 'import-settings', 'SettingsPage'),
-    'onboarding-import-model-set': stepPage(pages, client, 'import-model-set', 'ModelSetPage'),
-    'onboarding-import-instructions': stepPage(pages, client, 'import-instructions', 'InstructionsPage'),
-    'onboarding-import-skills': stepPage(pages, client, 'import-skills', 'SkillsPage'),
-    'onboarding-import-mcp': stepPage(pages, client, 'import-mcp', 'McpPage'),
-    'onboarding-conversations': stepPage(pages, client, 'conversations', 'ConversationsPage'),
-    'onboarding-import-run': stepPage(pages, client, 'import-run', 'ImportRunPage'),
-    'onboarding-ready': stepPage(pages, client, 'ready', 'ReadyPage'),
   };
 }

@@ -36,32 +36,8 @@ export interface RecordedAnswer {
   readonly state: StepState;
 }
 
-const CLAUDE = [
-  ['installed', 'Install Claude Code', 20],
-  ['sign-in', 'Sign in to Claude', 21],
-  ['import-choice', 'What to bring over', 22],
-  ['import-settings', 'Settings', 23],
-  ['import-model-set', 'Models', 24],
-  ['import-instructions', 'CLAUDE.md', 25],
-  ['import-skills', 'Skills', 26],
-  ['import-mcp', 'MCP servers', 27],
-  ['conversations', 'Conversations', 28],
-  ['import-run', 'Bring it over', 29],
-  ['ready', 'Your runtime', 31],
-] as const;
-const CODEX = [
-  ['installed', 'Install Codex', 40],
-  ['sign-in', 'Sign in to Codex', 41],
-  ['import-choice', 'What to bring over', 42],
-  ['import-settings', 'Settings', 43],
-  ['import-model-set', 'Models', 44],
-  ['import-instructions', 'AGENTS.md', 45],
-  ['import-skills', 'Skills', 46],
-  ['import-mcp', 'MCP servers', 47],
-  ['conversations', 'Conversations', 48],
-  ['import-run', 'Bring it over', 49],
-  ['ready', 'Your runtime', 51],
-] as const;
+const CLAUDE = [['installed', 'Install Claude Code', 20]] as const;
+const CODEX = [['installed', 'Install Codex', 40]] as const;
 
 const stepsOf = (plugin: string, rows: readonly (readonly [string, string, number])[], group: string): FakeStep[] =>
   rows.map(([id, title, order]) => ({ plugin, id, title, order, group }));
@@ -69,6 +45,7 @@ const stepsOf = (plugin: string, rows: readonly (readonly [string, string, numbe
 /** What every machine carries. */
 const COMMON: readonly FakeStep[] = [
   { plugin: 'onboarding', id: 'agents', title: 'Which AI tools should your ferrets use?', order: 2, group: 'AI tools' },
+  { plugin: 'onboarding', id: 'sign-in', title: 'Sign in to your AI tools', order: 3, group: 'Sign in' },
   { plugin: 'onboarding', id: 'name', title: 'Name this machine', order: 5, group: 'This machine', asked: false },
   { plugin: 'onboarding', id: 'permissions', title: 'Permissions', order: 6, group: 'This machine', asked: false },
   {
@@ -82,6 +59,8 @@ const COMMON: readonly FakeStep[] = [
   },
   { plugin: 'layouts', id: 'layout', title: 'Layout', order: 2, side: 'client', asked: false },
   ...stepsOf('claude-code', CLAUDE, 'Claude Code'),
+  // What both tools keep on this computer, and a copy from another machine: ONE page, after both tools' sign-ins (runtimes.your-setup).
+  { plugin: 'runtimes', id: 'your-setup', title: 'Bring your setup over?', order: 50, group: 'Your setup' },
   {
     plugin: 'warden',
     id: 'warden',

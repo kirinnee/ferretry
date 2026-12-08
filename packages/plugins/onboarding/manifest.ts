@@ -114,6 +114,8 @@ export default definePlugin({
       // Onboarding's own two pages: name this machine (the machine's) and appearance (this device's).
       // The first page of setup: which AI the person wants (the flow hides the pages of every harness not picked).
       panel('onboarding.step', { id: 'agents-step', order: 2 }),
+      // The second page: one row per ticked tool with no login that works (shown only then).
+      panel('onboarding.step', { id: 'sign-in-step', order: 3 }),
       panel('onboarding.step', { id: 'name-step', order: 5 }),
       // One Permissions page for every harness the person picked (Claude Code and Codex together).
       panel('onboarding.step', { id: 'permissions-step', order: 6 }),
@@ -123,6 +125,7 @@ export default definePlugin({
 
   onboarding: [
     { id: 'agents', title: 'Which AI tools should your ferrets use?', order: 2, group: 'AI tools', stepHost: true },
+    { id: 'sign-in', title: 'Sign in to your AI tools', order: 3, group: 'Sign in', stepHost: true },
     { id: 'name', title: 'Name this machine', order: 5, group: 'This machine', stepHost: true, asked: false },
     { id: 'permissions', title: 'Permissions', order: 6, group: 'This machine', stepHost: true, asked: false },
     {
