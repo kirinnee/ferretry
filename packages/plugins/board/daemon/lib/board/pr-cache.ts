@@ -11,8 +11,11 @@
  *   task can never sit behind its own PR because an event was missed (the daemon was off, the task was
  *   refiled after the merge, the PR was linked late). A task sent back after its PR merged stays back
  *   (`lane-facts.ts`); `release.running` reads this machine's version.
- * - **Never backwards.** Every move goes through {@link triggerMove}, which refuses a move back and records
- *   "… while blocked by &F18" when a dependency had not shipped: reality wins over the gate (§2.7).
+ * - **Forward only, on an edge (&F6753).** Every move goes through {@link triggerMove}, which refuses a move back and
+ *   records "… while blocked by &F18" when a dependency had not shipped: reality wins over the gate (§2.7). A trigger
+ *   fires only when the link's cached state CHANGED, and not when a person or ferret moved the task after the event
+ *   (a merge is dated `mergedAt`, a release its `at`, the rest the poll). The reconcile after it is forward-only too, so
+ *   a poll that learned nothing moves nothing.
  * - **A PR closed unmerged** moves nothing: it adds a note and asks the watcher to nudge the task's ferret.
  *   CI going red moves nothing either; the task shows it, and its ferret is nudged once. Who that is — the
  *   assignee, else the nearest live lead — is decided where the message is sent (`notice-route.ts`).
@@ -28,6 +31,7 @@ import {
   prUrlParts,
   type ReleasedIn,
 } from '../../../contract/index.ts';
+import { lastManualMoveMs } from './lane-facts.ts';
 import { type TaskContext, reconcileFacts, requireStanding, triggerMove, withEvent } from './task-actions.ts';
 import type { PrAlertReason } from './notice-route.ts';
 
@@ -112,6 +116,8 @@ const TRIGGER_ORDER: readonly LaneTrigger[] = ['pr.opened', 'pr.ready', 'ci.gree
 interface PendingTrigger {
   readonly trigger: LaneTrigger;
   readonly reason: string;
+  /** When the fact happened: GitHub's own date where it gave one, else this poll. */
+  readonly atMs: number;
 }
 
 interface LinkChange {
@@ -188,18 +194,28 @@ const nextLink = (pr: PrLink, update: PrUpdate, now: string): LinkChange => {
   const link = changed || relabel ? { ...facts, polledAt: now } : pr;
   const name = `PR #${pr.number}`;
   const triggers: PendingTrigger[] = [];
+  const polled = Date.parse(now);
+  const dated = (date: string | null | undefined): number => {
+    const parsed = date === null || date === undefined ? Number.NaN : Date.parse(date);
+    return Number.isNaN(parsed) ? polled : parsed;
+  };
   const wasOpen = pr.state === 'open';
-  if (link.state === 'open' && !wasOpen) triggers.push({ trigger: 'pr.opened', reason: `${name} opened` });
+  if (link.state === 'open' && !wasOpen)
+    triggers.push({ trigger: 'pr.opened', reason: `${name} opened`, atMs: polled });
   if (link.state === 'open' && !link.draft && (!wasOpen || pr.draft)) {
-    triggers.push({ trigger: 'pr.ready', reason: `${name} ready for review` });
+    triggers.push({ trigger: 'pr.ready', reason: `${name} ready for review`, atMs: polled });
   }
   if (link.state === 'open' && link.checks === 'passing' && pr.checks !== 'passing') {
-    triggers.push({ trigger: 'ci.green', reason: `${name} checks passed` });
+    triggers.push({ trigger: 'ci.green', reason: `${name} checks passed`, atMs: polled });
   }
   if (link.state === 'merged' && pr.state !== 'merged')
-    triggers.push({ trigger: 'pr.merged', reason: `${name} merged` });
+    triggers.push({ trigger: 'pr.merged', reason: `${name} merged`, atMs: dated(link.mergedAt) });
   if (link.releasedIn !== null && pr.releasedIn === null) {
-    triggers.push({ trigger: 'release.published', reason: `${name} released in ${link.releasedIn.version}` });
+    triggers.push({
+      trigger: 'release.published',
+      reason: `${name} released in ${link.releasedIn.version}`,
+      atMs: dated(link.releasedIn.at),
+    });
   }
   return {
     link,
@@ -255,7 +271,9 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
   const triggers = changes
     .flatMap(change => change.triggers)
     .toSorted((left, right) => TRIGGER_ORDER.indexOf(left.trigger) - TRIGGER_ORDER.indexOf(right.trigger));
+  const manual = lastManualMoveMs(task);
   for (const pending of triggers) {
+    if (manual !== null && pending.atMs <= manual) continue;
     next = triggerMove(next, pending.trigger, pending.reason, context) ?? next;
   }
   next =

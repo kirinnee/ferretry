@@ -137,54 +137,27 @@ describe('laneFromFacts: never backward, never sideways', () => {
   });
 });
 
-describe('laneFromFacts: an open PR pulls a shipped card back', () => {
+describe('laneFromFacts: an open PR never pulls a card back (&F6753)', () => {
   const shipped = merged(1008, release('4.110.0'));
   const open = (number: number, overrides: Partial<PrLink> = {}) => pr(number, { state: 'open', ...overrides });
   const move = (subject: Task, runningVersion: string | null = null) =>
     laneFromFacts(subject, lanes(), subject.workflow, { prs: subject.links.prs, runningVersion });
 
-  it.each(['merged', 'released', 'tested'])('should move a card in %s back to review for an open PR', lane => {
-    const subject = at(lane, [shipped, open(1013)]);
-    should(move(subject, '4.110.0')).match({
-      lane: { id: 'review' },
-      trigger: 'pr.ready',
-      backward: true,
-      reason: 'moved back to Review/CI: PR #1013 ready for review',
+  it.each(['merged', 'released', 'tested'])(
+    'should keep a card in %s where it is for an open PR beside the shipped one',
+    lane => {
+      should(move(at(lane, [shipped, open(1013)]), '4.110.0')).be.null();
+      should(move(at(lane, [shipped, open(1013, { draft: true })]))).be.null();
+      should(move(at(lane, [shipped, open(1005, { createdAt: '2026-10-30T08:00:00Z' })]))).be.null();
+      should(move(at(lane, [shipped, open(1013), open(1014, { draft: true })]))).be.null();
+    },
+  );
+
+  it('should still carry a merged card forward to the release when the other PR was closed unmerged', () => {
+    should(move(at('merged', [merged(1008, release('4.110.0')), pr(1009, { state: 'closed' })]))).match({
+      lane: { id: 'released' },
+      trigger: 'release.published',
     });
-  });
-
-  it('should pull a card back for a parallel PR that was opened before the merge', () => {
-    should(move(at('tested', [shipped, open(1005, { createdAt: '2026-10-30T08:00:00Z' })]))).match({
-      lane: { id: 'review' },
-      backward: true,
-    });
-    should(move(at('tested', [shipped, open(1013, { createdAt: null })]))?.backward).be.true();
-    should(move(at('tested', [shipped, open(1013, { repo: 'kirinnee/other' })]))?.backward).be.true();
-  });
-
-  it('should go back through an owner gate, because a fact is leaving To test, not deciding it', () => {
-    should(move(at('tested', [shipped, open(1013, { draft: true })]))).match({
-      lane: { id: 'review' },
-      trigger: 'pr.opened',
-      backward: true,
-      reason: 'moved back to Review/CI: PR #1013 open',
-    });
-  });
-
-  it('should name every open PR, and fall to the draft lane when only drafts are open', () => {
-    should(move(at('tested', [shipped, open(1013), open(1014, { draft: true })]))?.reason).equal(
-      'moved back to Review/CI: PR #1013 ready for review',
-    );
-    should(move(at('tested', [shipped, open(1013, { draft: true }), open(1014, { draft: true })]))?.reason).equal(
-      'moved back to Review/CI: PR #1013, #1014 open',
-    );
-  });
-
-  it('should ignore a PR closed unmerged, among several mixed PRs', () => {
-    const closedOnly = at('tested', [shipped, pr(1009, { state: 'closed' })]);
-    should(move(closedOnly, '4.110.0')).be.null();
-    const mixed = at('tested', [shipped, pr(1009, { state: 'closed' }), open(1013), merged(1010, release('4.111.0'))]);
-    should(move(mixed)?.reason).equal('moved back to Review/CI: PR #1013 ready for review');
   });
 
   it('should leave a card in review, a closed card and a dropped card where they are', () => {
@@ -194,45 +167,9 @@ describe('laneFromFacts: an open PR pulls a shipped card back', () => {
     should(move(dropped)).be.null();
   });
 
-  it('should move a card with nothing merged forward only: an open PR alone has shipped nothing to pull back', () => {
+  it('should move a card with nothing merged forward only', () => {
     should(move(at('tested', [open(1013)]))).be.null();
-    should(move(at('implement', [open(1013)]))).match({ lane: { id: 'review' }, backward: false });
-  });
-
-  it('should not count its own move back as the owner sending the card back', () => {
-    const base = at('review', [shipped, pr(1013, { state: 'closed' })]);
-    const pulled: TaskEvent = {
-      seq: 2,
-      at: '2026-10-30T10:05:00Z',
-      actor: { kind: 'daemon' },
-      type: 'moved',
-      from: 'tested',
-      to: 'review',
-      backward: true,
-      reason: 'moved back to Review/CI: PR #1013 ready for review',
-      auto: true,
-      trigger: 'pr.ready',
-    };
-    // The new PR was abandoned: what shipped still ships, so the task goes on to the release.
-    const subject = { ...base, history: [base.history[0] as TaskEvent, pulled] };
-    should(move(subject, '4.110.0')).match({ lane: { id: 'tested' }, trigger: 'release.running', backward: false });
-  });
-
-  it('should still keep a card the owner sent back where it is sent', () => {
-    const base = at('implement', [shipped, open(1013)]);
-    const sent: TaskEvent = {
-      seq: 2,
-      at: '2026-10-30T10:05:00Z',
-      actor: { kind: 'owner' },
-      type: 'reopened',
-      from: 'tested',
-      to: 'implement',
-      reason: 'not good',
-      ask: { text: 'again', source: 'owner' },
-    };
-    const subject = { ...base, history: [base.history[0] as TaskEvent, sent] };
-    should(move(subject)).match({ lane: { id: 'review' }, backward: false });
-    should(move({ ...subject, links: { ...subject.links, prs: [shipped] } })).be.null();
+    should(move(at('implement', [open(1013)]))).match({ lane: { id: 'review' } });
   });
 });
 
@@ -272,16 +209,35 @@ describe('laneFromFacts: a card the owner sent back', () => {
     },
   );
 
-  it('should still follow an open PR on a card that was sent back', () => {
-    const base = at('implement', [merged(1), open(2)]);
-    const subject = { ...base, history: [created(base), sentBack('reopened', '2026-10-30T09:45:00Z')] };
-    should(verdict(subject)).deepEqual(['review', 'pr.ready']);
+  it('should follow an open PR opened after the card was sent back, and not one opened before', () => {
+    const sent = (opened: string) => {
+      const base = at('implement', [merged(1), { ...open(2), createdAt: opened }]);
+      return { ...base, history: [created(base), sentBack('reopened', '2026-10-30T09:45:00Z')] };
+    };
+    should(verdict(sent('2026-10-30T10:00:00Z'))).deepEqual(['review', 'pr.ready']);
+    should(verdict(sent('2026-10-30T09:00:00Z'))).be.null();
   });
 
-  it('should ignore a merge time it cannot read: such a PR still counts', () => {
+  it('should keep a card a person moved FORWARD from being moved by an older fact, the same way', () => {
+    const base = at('implement', [{ ...open(2), createdAt: '2026-10-30T09:00:00Z' }]);
+    const moved: TaskEvent = {
+      seq: 2,
+      at: '2026-10-30T09:45:00Z',
+      actor: { kind: 'owner' },
+      type: 'moved',
+      from: 'implement',
+      to: 'tested',
+      backward: false,
+      reason: null,
+    };
+    should(verdict({ ...base, history: [created(base), moved] })).be.null();
+  });
+
+  it("should treat a merge time it cannot read as older than a person's move", () => {
     const base = at('implement', [pr(1, { state: 'merged', mergedAt: null })]);
     const subject = { ...base, history: [created(base), sentBack('reopened', '2026-10-30T09:45:00Z')] };
-    should(verdict(subject)).deepEqual(['merged', 'pr.merged']);
+    should(verdict(subject)).be.null();
+    should(verdict(base)).deepEqual(['merged', 'pr.merged']);
   });
 });
 
@@ -371,20 +327,9 @@ describe('laneFromFacts: the action-first Ferretry lanes', () => {
     should(on(at('released', [merged(1, release('4.110.0'))]), '4.112.0')).be.null();
   });
 
-  it('should pull a card waiting to be tested back in progress when an open PR sits beside the shipped one', () => {
-    // Act
-    const move = laneFromFacts(at('released', [merged(1, release('4.110.0')), open(2)]), live, 'quick', {
-      prs: [merged(1, release('4.110.0')), open(2)],
-      runningVersion: '4.110.0',
-    });
-
-    // Assert
-    should(move).match({
-      lane: { id: 'implement' },
-      trigger: 'pr.ready',
-      backward: true,
-      reason: 'moved back to In progress: PR #2 ready for review',
-    });
+  it('should keep a card waiting to be tested where it is when an open PR sits beside the shipped one', () => {
+    const prs = [merged(1, release('4.110.0')), open(2)];
+    should(laneFromFacts(at('released', prs), live, 'quick', { prs, runningVersion: '4.110.0' })).be.null();
   });
 
   it('should never close a card on a fact: only the owner’s Done does', () => {

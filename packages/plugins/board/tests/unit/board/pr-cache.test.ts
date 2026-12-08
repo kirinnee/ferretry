@@ -262,11 +262,10 @@ describe('applyPrUpdate', () => {
       links: { prs: [link({ url: second, number: 941 }), link()], branch: null, commits: [], docs: [] },
     });
     const { task } = apply(subject, { observed: [merged(), observed({ url: second })] });
-    // #941 is still open beside the merged #940, so the facts end with the task back in review.
+    // #941 is still open beside the merged #940, and an open PR never pulls the task back from Merged.
     should(moves(task)).deepEqual([
       ['review', 'pr.opened', 'PR #941 opened'],
       ['merged', 'pr.merged', 'PR #940 merged'],
-      ['review', 'pr.ready', 'moved back to Review/CI: PR #941 ready for review'],
     ]);
   });
 
@@ -295,7 +294,36 @@ describe('applyPrUpdate', () => {
     ).be.null();
   });
 
-  it('should still pull a merged card back to review for an open PR where no gate holds it', () => {
+  it('should not move a card on a merge that happened before a person moved it, and move it for a later one', () => {
+    const base = withPr({ state: 'open', checks: 'passing', polledAt: NOW }, { laneId: 'implement' });
+    const sent = (at: string): Task => ({
+      ...base,
+      history: [
+        ...base.history,
+        {
+          seq: 2,
+          at,
+          actor: { kind: 'owner' },
+          type: 'moved',
+          from: 'review',
+          to: 'implement',
+          backward: true,
+          reason: null,
+        },
+      ],
+    });
+    should(apply(sent('2026-10-30T09:30:00Z'), { observed: [merged()] }).task?.laneId).equal('implement');
+    should(apply(sent('2026-10-30T08:30:00Z'), { observed: [merged()] }).task?.laneId).equal('merged');
+  });
+
+  it('should fire a trigger once: the poll after the edge adds no move', () => {
+    const first = apply(withPr({ state: 'open', checks: 'passing', polledAt: NOW }), { observed: [merged()] })
+      .task as Task;
+    should(moves(first)).have.length(1);
+    should(apply(first, { observed: [merged()] }).task).be.null();
+  });
+
+  it('should leave a merged card in Merged when an open PR sits beside the shipped one, whatever the poll learned', () => {
     const shipped = link({ state: 'merged', mergedAt: MERGED_AT, mergeSha: SHA, polledAt: NOW });
     const second = 'https://github.com/kirinnee/ferretry/pull/939';
     const subject = boardTask({
@@ -304,9 +332,9 @@ describe('applyPrUpdate', () => {
       links: { prs: [shipped, link({ url: second, number: 939 })], branch: null, commits: [], docs: [] },
     });
     const { task } = apply(subject, { observed: [observed({ url: second, createdAt: '2026-10-30T08:00:00Z' })] });
-    should(task?.laneId).equal('review');
+    should(task?.laneId).equal('merged');
     should(task?.links.prs[1]?.createdAt).equal('2026-10-30T08:00:00Z');
-    should(moves(task)).deepEqual([['review', 'pr.ready', 'moved back to Review/CI: PR #939 ready for review']]);
+    should(moves(task)).be.empty();
   });
 
   it('should learn when a cached PR was opened without changing anything else, and keep it when GitHub says nothing', () => {
