@@ -207,7 +207,8 @@ export function startBridge(engines: Engines, scene: { css: string; js: string }
             return bytes.byteLength;
           },
           close: () => undefined,
-          bufferedBytes: () => 0,
+          // Behind the shaper this stays near 0 (it reads the stream's upstream eagerly), so the daemon's 64 KB overload close cannot fire here: declared in the README.
+          bufferedBytes: () => ws.getBufferedAmount(),
         };
         const stream = new VoiceStream({
           engine: engines.speech,

@@ -9,6 +9,7 @@
  * and a machine stamp subtract (same box). Nothing leaves this file except through `window.__rig`.
  */
 import { createRoot } from 'react-dom/client';
+import { publishLinkMode } from '@ferretry/plugin-connections/contract';
 import { splitVoice } from '@ferretry/plugin-conversation/contract';
 import {
   DOWNLINK_UNIT_BYTES,
@@ -44,11 +45,25 @@ export interface RigLog {
   /** Live lines: handed to the voice, and what became of each. */
   lines: { at: number; id: string; what: string }[];
   closed: { at: number; code: number; reason: string }[];
+  /** Link-mode edges the rig's stand-in for Connections' detector published (it starts `normal`). */
+  link: { at: number; mode: 'normal' | 'saver'; why: string }[];
+  /** The panel drew the phone's engine (the handoff happened): what it was told. */
+  phone: { at: number; banner: string }[];
 }
 
 const now = (): number => performance.timeOrigin + performance.now();
 const cfg = (globalThis as unknown as { __cfg: Cfg }).__cfg;
-const log: RigLog = { uplink: [], frames: [], audio: [], polls: [], store: [], lines: [], closed: [] };
+const log: RigLog = {
+  uplink: [],
+  frames: [],
+  audio: [],
+  polls: [],
+  store: [],
+  lines: [],
+  closed: [],
+  link: [],
+  phone: [],
+};
 (globalThis as unknown as { __rig: RigLog }).__rig = log;
 
 const rmsOf = (pcm: Int16Array): number => {
@@ -147,6 +162,37 @@ const client = {
   },
 };
 
+// A STAND-IN for Connections' link-quality detector (D: `connections/app/features/link-quality/detector.ts`: round trips
+// over 600 ms for 30 s). The rig has no Connections, so without a published mode the panel can never hand off
+// (`useLinkMode()` stays `normal`). The rig's round trips are the transcript polls over the shaped link; a failed poll counts
+// as bad. The 2-drops-in-5-min and browser-hint triggers are NOT modelled (G).
+const RTT_BAD_MS = 600;
+const RTT_BAD_FOR_MS = 30_000;
+let linkMode: 'normal' | 'saver' = 'normal';
+let badSince: number | undefined;
+const linkListeners = new Set<() => void>();
+publishLinkMode({
+  linkMode: () => linkMode,
+  subscribe: listener => {
+    linkListeners.add(listener);
+    return () => linkListeners.delete(listener);
+  },
+});
+const seeRoundTrip = (rttMs: number | undefined): void => {
+  const at = now();
+  if (rttMs !== undefined && rttMs <= RTT_BAD_MS) badSince = undefined;
+  else badSince ??= at;
+  const next = badSince !== undefined && at - badSince >= RTT_BAD_FOR_MS ? 'saver' : 'normal';
+  if (next === linkMode) return;
+  linkMode = next;
+  log.link.push({
+    at,
+    mode: next,
+    why: rttMs === undefined ? 'a poll failed' : `poll round trip ${rttMs.toFixed(0)} ms`,
+  });
+  for (const listener of linkListeners) listener();
+};
+
 const store = createVoiceModeStore();
 store.subscribe(() => {
   const state = store.get(FERRET);
@@ -181,16 +227,18 @@ setInterval(() => {
         });
       }
       log.polls.push({ at, doneAt: now(), rows: rows.length, lines });
+      seeRoundTrip(now() - at);
     })
-    .catch((failure: unknown) =>
+    .catch((failure: unknown) => {
       log.polls.push({
         at,
         doneAt: now(),
         rows: 0,
         lines: 0,
         failed: failure instanceof Error ? failure.message : 'failed',
-      }),
-    )
+      });
+      seeRoundTrip(undefined);
+    })
     .finally(() => {
       polling = false;
     });
@@ -209,6 +257,11 @@ if (root !== null)
           </div>
         }
         ferretId={FERRET}
+        // The phone's own engine is not run here (it needs the on-device model); the stub only records that the panel LEFT for it.
+        renderPhone={({ banner }) => {
+          if (log.phone.at(-1)?.banner !== banner) log.phone.push({ at: now(), banner });
+          return <div data-fake-phone-engine="">{banner}</div>;
+        }}
         store={store}
         turn={{ state: 'your-turn', live: true }}
       />

@@ -4,7 +4,7 @@
  *
  * voice-6 uses NO browser: two real `VoiceStream`s (the machine's maximum, D) are fed the clip in real time as units, the way
  * a phone sends it, and the loop meter reads this process's event loop through three windows: the streams alone, the streams
- * while the engine's OWN verify path (`unverified`, the one every load runs) hashes the 652 MB encoder, and the streams while
+ * while the engine's OWN verify path (`unverified`, the one every load runs) hashes the encoder (its size is read from the engine catalog), and the streams while
  * a 20 MB tool result is appended to a transcript and a STAND-IN tail reader (the last 512 KiB window read and parsed line by line,
  * as the claude-code turn watch does every couple of seconds; the product reader is another package's, so it is not imported: G) reads it. THIS PROCESS STANDS IN FOR `fyd`: it also runs the bridge and the
  * recorder, so what it reads is an upper bound on what the stream code alone costs.
@@ -26,7 +26,13 @@ export interface LoadRows {
   readonly jobMs: Readonly<Record<string, number>>;
   /** Streams that missed their 200 ms downlink tick by more than 1 s inside a window, per window (a stalled stream shows here). */
   readonly stalls: Readonly<Record<string, number>>;
+  /** Downlink frames each stream got in a window against the ~5/s it should: a stream that ended or starved makes a window look perfect. */
+  readonly frames: Readonly<Record<string, string>>;
 }
+
+/** The encoder's size in MB, from the catalog (the one fact), for the window's name. */
+const encoderFile = ENGINE_FILES.find(file => file.role === 'encoder');
+export const ENCODER_LABEL = `${encoderFile === undefined ? '?' : (encoderFile.bytes / 1_000_000).toFixed(0)} MB encoder`;
 
 const sleep = (ms: number) => Bun.sleep(ms);
 
@@ -56,6 +62,8 @@ export async function loadRows(options: {
   const windows: Record<string, LoopReading | { why: string }> = {};
   const jobMs: Record<string, number> = {};
   const stalls: Record<string, number> = {};
+  const frames: Record<string, string> = {};
+  const framesIn = [0, 0];
   const stops: (() => void)[] = [];
   const streams: VoiceStream[] = [];
   let lastFrame = performance.now();
@@ -67,6 +75,7 @@ export async function loadRows(options: {
       const downstream: SocketDownstream = {
         send: frame => {
           const at = performance.now();
+          framesIn[index] = (framesIn[index] ?? 0) + 1;
           if (index === 0) {
             worstGap = Math.max(worstGap, at - lastFrame);
             lastFrame = at;
@@ -112,27 +121,42 @@ export async function loadRows(options: {
     }
     const measure = async (name: string, job: (() => Promise<void>) | undefined): Promise<void> => {
       worstGap = 0;
+      framesIn.fill(0);
       const meter = startLoopMeter();
       const began = performance.now();
-      if (job === undefined) await sleep(options.windowS * 1000);
-      else {
-        const done = job().then(() => {
-          jobMs[name] = performance.now() - began;
-        });
-        // The window is the job, but never shorter than the idle window.
-        await Promise.all([done, sleep(options.windowS * 1000)]);
+      try {
+        if (job === undefined) await sleep(options.windowS * 1000);
+        else {
+          const done = job().then(() => {
+            jobMs[name] = performance.now() - began;
+          });
+          // The window is the job, but never shorter than the idle window.
+          await Promise.all([done, sleep(options.windowS * 1000)]);
+        }
+        // A throwing job costs its own window only (the reason is kept), never the windows that finished.
+        windows[name] = meter.stop();
+      } catch (failure) {
+        meter.stop();
+        windows[name] = { why: failure instanceof Error ? failure.message : String(failure) };
       }
-      windows[name] = meter.stop();
       stalls[name] = Math.round(worstGap);
+      const seconds = (performance.now() - began) / 1000;
+      const expected = Math.floor(seconds * 5);
+      const short = framesIn.findIndex(count => count < expected * 0.8);
+      frames[name] =
+        short === -1
+          ? `ok (${framesIn.join(' and ')} of ~${String(expected)})`
+          : `stream ${String(short)} got ${String(framesIn[short])} of ~${String(expected)}: ended or starved`;
     };
     await sleep(3_000);
     await measure('2 streams, idle', undefined);
 
     const encoder = ENGINE_FILES.find(file => file.role === 'encoder');
     const dir = process.env.FY_VOICE_ENGINE_DIR ?? '/tmp/claude-1000/vc-native-bench/real/speech';
-    if (encoder === undefined) windows['2 streams + 652 MB verify'] = { why: 'no encoder in the engine catalog' };
+    if (encoder === undefined)
+      windows[`2 streams + ${ENCODER_LABEL} verify`] = { why: 'no encoder in the engine catalog' };
     else
-      await measure('2 streams + 652 MB verify', async () => {
+      await measure(`2 streams + ${ENCODER_LABEL} verify`, async () => {
         // A fresh files object: its proof memo is empty, so the verify path reads and hashes the whole file, as at boot.
         const bad = await unverified(new DiskFiles(dir), [encoder]);
         if (bad.length > 0) throw new Error('the encoder on disk is not the pinned one');
@@ -142,8 +166,10 @@ export async function loadRows(options: {
     const line = (text: string): string =>
       `${JSON.stringify({ type: 'user', uuid: crypto.randomUUID(), timestamp: new Date().toISOString(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tool-1', content: text }] } })}\n`;
     await writeFile(transcript, line('x'.repeat(2_000)).repeat(20));
+    // Built BEFORE the window: in production the harness CLI writes the transcript and `fyd` only reads it.
+    const big = line('y'.repeat(20 * 1024 * 1024));
     await measure('2 streams + 20 MB tool result appended', async () => {
-      await appendFile(transcript, line('y'.repeat(20 * 1024 * 1024)));
+      await appendFile(transcript, big);
       // What the turn watch does after a growth bigger than its window: read the last 512 KiB and parse it, a few times.
       const window = 512 * 1024;
       for (let look = 0; look < 6; look += 1) {
@@ -159,11 +185,14 @@ export async function loadRows(options: {
         await sleep(500);
       }
     });
+  } catch (failure) {
+    // A setup that throws keeps every window that already finished, and says what stopped the rest.
+    windows['(rig error)'] = { why: failure instanceof Error ? failure.message : String(failure) };
   } finally {
     for (const stop of stops) stop();
     for (const stream of streams) stream.close();
   }
-  return { windows, jobMs, stalls };
+  return { windows, jobMs, stalls, frames };
 }
 
 /** Resident memory of a pid in MB, from /proc (Linux); `undefined` where there is none. */

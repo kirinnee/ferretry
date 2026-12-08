@@ -1,19 +1,19 @@
 /**
- * THE VOICE RIG — manual, NEVER in CI (no test runner or glob matches this file). Measures today's voice lane on the real
+ * THE VOICE RIG — manual, NEVER in CI (it is not a `*.test.ts` and no bunfig, workflow or glob names it). Measures today's voice lane on the real
  * engines and a real Chrome, per link profile (clean, A, B), and writes `results.json` + `results.md`. Read README.md.
  *
  *   cd <repo> && nice -n 19 bun packages/plugins/voice/tests/realworld/voice-rig/run.ts
  *   bun packages/plugins/voice/tests/realworld/voice-rig/run.ts --self-check     # the pure arithmetic only
  */
 import { strict as assert } from 'node:assert';
-import { loadavg } from 'node:os';
+import { cpus, loadavg } from 'node:os';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CLEAN, PROFILE_A, PROFILE_B, type LinkProfile } from '../../../../../../scripts/test/shaper/index.ts';
 import { readPcm, speechSpan, wavOf } from './clip.ts';
-import { startLoopMeter } from './loop-meter.ts';
-import { loadRows, memoryNow, dictationBench, type MemoryRow } from './loads.ts';
+import { blockedOf, startLoopMeter, type LoopReading } from './loop-meter.ts';
+import { ENCODER_LABEL, loadRows, memoryNow, dictationBench, type MemoryRow } from './loads.ts';
 import { deriveRows, utterancesOf, type Capture, type Counters, type RunRows, type Value } from './rows.ts';
 import { describe, mbPerHour, percentile, summarize, table, type Cell } from './stats.ts';
 import { buildScene, epoch, runPage, startBridge, startEngines, startLinks, writeMic } from './world.ts';
@@ -23,8 +23,14 @@ const PROFILES: Record<string, LinkProfile> = { clean: CLEAN, A: PROFILE_A, B: P
 /// The fake agent's reply: about 14 s of speech, so it is still playing when the person talks over it.
 const REPLY_LINE =
   'I looked at the failing login redirect test. The bug was a missing await in the callback, so the page moved on before the session was saved. I added the await, ran the tests again, and all of them pass now.';
-const LABEL = (runs: number): string =>
-  `M (${String(runs)} run${runs === 1 ? '' : 's'}, ${loadavg()[0]?.toFixed(0) ?? '?'} load, loaded box)`;
+/** "quiet" or "loaded": `FY_VOICE_RIG_BOX` says it; otherwise one-minute load per core at the START (half a core busy or more = loaded). */
+const boxOf = (): 'quiet' | 'loaded' => {
+  const said = process.env.FY_VOICE_RIG_BOX;
+  if (said === 'quiet' || said === 'loaded') return said;
+  return (loadavg()[0] ?? 0) / Math.max(1, cpus().length) >= 0.5 ? 'loaded' : 'quiet';
+};
+const LABEL = (runs: number, box: string, startLoad: number | undefined, endLoad: number | undefined): string =>
+  `M (${String(runs)} run${runs === 1 ? '' : 's'}, ${box} box, load ${startLoad?.toFixed(1) ?? '?'} at start, ${endLoad?.toFixed(1) ?? '?'} at end)`;
 
 const pacific = (at: Date): string =>
   new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', dateStyle: 'medium', timeStyle: 'long' }).format(
@@ -69,6 +75,8 @@ export function selfCheck(): void {
         store: [],
         lines: [],
         closed: [],
+        link: [],
+        phone: [],
       },
       host: {
         firstUnitAt: 50,
@@ -84,7 +92,7 @@ export function selfCheck(): void {
         { at: 0, up: 0, down: 0, upWritten: 0, downWritten: 0 },
         { at: 10_000, up: 400_000, down: 450_000, upWritten: 400_000, downWritten: 450_000 },
       ] as readonly [Counters, Counters],
-      loop: { p50Ms: 0, p99Ms: 1, maxMs: 2, cpuPct: 3, seconds: 10 },
+      loop: { p50Ms: 0, p99Ms: 1, maxMs: 2, blockedMs: 0, blockedPct: 0, longestTickMs: 2, cpuPct: 3, seconds: 10 },
     },
     30,
   );
@@ -94,6 +102,9 @@ export function selfCheck(): void {
   assert.equal(rows['voice-4'], 340);
   assert.equal((rows['voice-5'].up as number) / 1_000_000, 144);
   assert.equal(rows.steps['voice-3 uplink: row written → speak frame at the machine'], 520);
+  // A percentile cannot see one long block; the blocked time (delays over 50 ms) and the longest tick can.
+  assert.deepEqual(blockedOf([0, 1, 49, 50, 809, 60]), { blockedMs: 869, longestMs: 809 });
+  assert.deepEqual(blockedOf([]), { blockedMs: 0, longestMs: 0 });
   console.log('voice-rig self-check: ok');
 }
 
@@ -124,6 +135,7 @@ async function oneSession(
     window.push({ at: epoch(), up: c.up, down: c.down, upWritten: c.upWritten, downWritten: c.downWritten });
   };
   let memory: MemoryRow | undefined;
+  let over = false;
   const meter = startLoopMeter();
   try {
     const log = await runPage({
@@ -134,8 +146,10 @@ async function oneSession(
       onMicOpen: () => {
         // Everything below is timed from the first unit the MACHINE receives, which is the same wall clock the phone stamps.
         void (async () => {
-          while (stamps.firstUnitAt === undefined) await Bun.sleep(50);
+          // Bounded by the session's end: a link that never carries a unit must not leave this waiting forever.
+          while (stamps.firstUnitAt === undefined && !over) await Bun.sleep(50);
           const t0 = stamps.firstUnitAt;
+          if (t0 === undefined) return;
           const at = (seconds: number, run: () => void): void =>
             void setTimeout(run, Math.max(0, t0 + seconds * 1000 - epoch()));
           at(2, snap);
@@ -153,6 +167,7 @@ async function oneSession(
     const raw: Capture = { page: log, host: stamps, window: [window[0] as Counters, window[1] as Counters], loop };
     return { rows: deriveRows(raw, shared.wavSeconds), memory, loop, raw };
   } finally {
+    over = true;
     meter.stop();
     links.stop();
     bridge.stop();
@@ -170,11 +185,12 @@ export async function main(): Promise<void> {
   const names = (process.env.FY_VOICE_RIG_PROFILES ?? 'clean,A,B').split(',').filter(name => name in PROFILES);
   const runs = Number(process.env.FY_VOICE_RIG_RUNS ?? '1');
   const only = new Set((process.env.FY_VOICE_RIG_ONLY ?? 'session,load,bench').split(','));
-  const out =
-    process.env.FY_VOICE_RIG_OUT ?? `/tmp/claude-1000/voice-rig/${new Date().toISOString().replaceAll(':', '-')}`;
+  const out = process.env.FY_VOICE_RIG_OUT ?? `${tmpdir()}/voice-rig/${new Date().toISOString().replaceAll(':', '-')}`;
   await mkdir(out, { recursive: true });
   const work = await mkdtemp(join(tmpdir(), 'ferretry-voice-rig-'));
   const started = new Date();
+  const box = boxOf();
+  const loadAtStart = loadavg();
   const log = (message: string): void => console.log(`[${new Date().toISOString().slice(11, 19)}] ${message}`);
   const clip = await readPcm(CLIP);
   const span = speechSpan(clip);
@@ -185,13 +201,30 @@ export async function main(): Promise<void> {
     { at: 1, pcm: clip },
     { at: clip2At, pcm: clip },
   ]);
-  log(`engines: install + load (a cold hash of ~700 MB, slow on a loaded box)`);
+  log(`engines: install + load (a cold hash of ~${ENCODER_LABEL}, slow on a loaded box)`);
   const engines = await startEngines();
   const result: Record<string, unknown> = {};
+  const meta = () => ({
+    label: LABEL(runs, box, loadAtStart[0], loadavg()[0]),
+    startedPacific: pacific(started),
+    loadAverageAtStart: loadAtStart,
+    loadAverageAtEnd: loadavg(),
+    runs,
+    profiles: names,
+    clipSpeechSeconds: span,
+    micTimeline: `clip at 1 s and again at ${String(clip2At)} s, ${wavSeconds.toFixed(1)} s in all`,
+  });
+  // Written after every finished part and again in `finally`: a throw later never drops a row that was already measured.
+  const save = async (): Promise<void> => {
+    const now = meta();
+    await writeFile(join(out, 'results.json'), JSON.stringify({ meta: now, ...result }, null, 2));
+    await writeFile(join(out, 'results.md'), markdown(now, result));
+  };
+  const sessions: Record<string, Record<string, unknown>> = {};
+  result.sessions = sessions;
   try {
     const scene = await buildScene(work);
     const shared = { engines, scene, work, wav, wavSeconds };
-    const sessions: Record<string, Record<string, unknown>> = {};
     if (only.has('session')) {
       for (const name of names) {
         const profile = PROFILES[name] as LinkProfile;
@@ -247,43 +280,61 @@ export async function main(): Promise<void> {
           loop: per.map(item => item.loop),
           'voice-7 memory': per.map(item => item.memory),
         };
+        await save();
       }
     }
-    result.sessions = sessions;
     if (only.has('load')) {
-      log('voice-6: two streams, then + verify of the 652 MB encoder, then + a 20 MB tool result');
-      result.load = await loadRows({ engines, clip, work, windowS: Number(process.env.FY_VOICE_RIG_WINDOW_S ?? '20') });
-      result.loadMemory = await memoryNow();
+      log(`voice-6: two streams, then + verify of the ${ENCODER_LABEL}, then + a 20 MB tool result`);
+      try {
+        result.load = await loadRows({
+          engines,
+          clip,
+          work,
+          windowS: Number(process.env.FY_VOICE_RIG_WINDOW_S ?? '20'),
+        });
+        result.loadMemory = await memoryNow();
+      } catch (failure) {
+        result.loadError = failure instanceof Error ? failure.message : String(failure);
+      }
+      await save();
     }
-    if (only.has('bench')) result.bench = await dictationBench(process.env.FY_APP_DIST);
+    if (only.has('bench')) {
+      try {
+        result.bench = await dictationBench(process.env.FY_APP_DIST);
+      } catch (failure) {
+        result.bench = {
+          ran: false,
+          detail: `the bench threw: ${failure instanceof Error ? failure.message : String(failure)}`,
+        };
+      }
+    }
+  } catch (failure) {
+    result.error = failure instanceof Error ? failure.message : String(failure);
+    throw failure;
   } finally {
-    await engines.stop();
+    // Whatever happened above, the rows measured so far are written, and a failing stop cannot stop that.
+    await engines.stop().catch((failure: unknown) => {
+      result.stopError = failure instanceof Error ? failure.message : String(failure);
+    });
     await rm(work, { recursive: true, force: true });
+    await save();
+    log(`wrote ${join(out, 'results.md')}`);
   }
-  const meta = {
-    label: LABEL(runs),
-    startedPacific: pacific(started),
-    loadAverageAtEnd: loadavg(),
-    runs,
-    profiles: names,
-    clipSpeechSeconds: span,
-    micTimeline: `clip at 1 s and again at ${String(clip2At)} s, ${wavSeconds.toFixed(1)} s in all`,
-  };
-  await writeFile(join(out, 'results.json'), JSON.stringify({ meta, ...result }, null, 2));
-  await writeFile(join(out, 'results.md'), markdown(meta, result));
-  log(`wrote ${join(out, 'results.md')}`);
 }
 
 function markdown(
-  meta: { label: string; startedPacific: string; loadAverageAtEnd: number[] },
+  meta: { label: string; startedPacific: string; loadAverageAtStart: number[]; loadAverageAtEnd: number[] },
   result: Record<string, unknown>,
 ): string {
   const lines = [
     `# Voice rig results`,
     '',
-    `${meta.label}. Started ${meta.startedPacific} (Pacific). Load average at the end: ${meta.loadAverageAtEnd.map(n => n.toFixed(1)).join(' ')}.`,
+    `${meta.label}. Started ${meta.startedPacific} (Pacific). Load average at the start: ${meta.loadAverageAtStart.map(n => n.toFixed(1)).join(' ')}; at the end: ${meta.loadAverageAtEnd.map(n => n.toFixed(1)).join(' ')}.`,
     '',
   ];
+  for (const key of ['error', 'stopError', 'loadError'])
+    if (typeof result[key] === 'string')
+      lines.push(`**${key}: ${result[key]}** (rows measured before it are below)`, '');
   const sessions = (result.sessions ?? {}) as Record<string, Record<string, Cell | Record<string, Cell>>>;
   const names = Object.keys(sessions);
   if (names.length > 0) {
@@ -325,12 +376,10 @@ function markdown(
   }
   const load = result.load as
     | {
-        windows: Record<
-          string,
-          { p50Ms: number; p99Ms: number; maxMs: number; cpuPct: number; seconds: number } | { why: string }
-        >;
+        windows: Record<string, LoopReading | { why: string }>;
         jobMs: Record<string, number>;
         stalls: Record<string, number>;
+        frames: Record<string, string>;
       }
     | undefined;
   if (load !== undefined)
@@ -340,9 +389,12 @@ function markdown(
       table(
         [
           'window',
-          'loop delay p50 / p99 / max (ms)',
+          'loop delay p50 / p99 / max (ms) — p99 CANNOT see one long block, gate on max and blocked time',
+          'time blocked: delays over 50 ms, summed (ms, % of window)',
+          'longest tick of the rig timer (ms)',
           'process CPU (% of one core)',
           "worst gap between one stream's 200 ms ticks (ms)",
+          'frames per stream (liveness)',
           'the job took (ms)',
         ],
         Object.entries(load.windows).map(([name, reading]) => [
@@ -350,8 +402,11 @@ function markdown(
           'why' in reading
             ? reading.why
             : `${reading.p50Ms.toFixed(1)} / ${reading.p99Ms.toFixed(1)} / ${reading.maxMs.toFixed(1)}`,
+          'why' in reading ? '—' : `${reading.blockedMs.toFixed(0)} (${reading.blockedPct.toFixed(1)} %)`,
+          'why' in reading ? '—' : reading.longestTickMs.toFixed(0),
           'why' in reading ? '—' : `${reading.cpuPct.toFixed(0)} %`,
           String(load.stalls[name] ?? '—'),
+          load.frames[name] ?? '—',
           load.jobMs[name] === undefined ? '—' : load.jobMs[name].toFixed(0),
         ]),
       ),
@@ -386,5 +441,4 @@ function markdown(
   return `${lines.join('\n')}\n`;
 }
 
-// Run directly (`bun run.ts`); the test wrapper imports `main` and `selfCheck` instead.
 if (import.meta.main) await main();

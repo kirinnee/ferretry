@@ -90,8 +90,18 @@ export function deriveRows(capture: Capture, runSeconds: number): RunRows {
   const second = talk[1];
   const ended = endOfMachineStream(capture);
   const endedS = ended === undefined || t0 === undefined ? undefined : (ended.at - t0) / 1000;
+  // The stand-in detector's edge (scene.tsx): whether the page ever saw the link go `saver`, which is what lets the panel hand off.
+  const saver = page.link.find(edge => edge.mode === 'saver');
+  const linkNote =
+    saver === undefined || t0 === undefined
+      ? 'link mode never reached saver'
+      : `link mode went saver at +${((saver.at - t0) / 1000).toFixed(1)}s`;
   const gone = (what: string): { why: string } =>
-    why(ended === undefined ? what : `${what}; ${ended.how} at +${(endedS ?? 0).toFixed(1)}s`);
+    why(
+      ended === undefined
+        ? `${what}; ${linkNote}`
+        : `${what}; ${ended.how} at +${(endedS ?? 0).toFixed(1)}s; ${linkNote}`,
+    );
   const steps: Record<string, Value> = {};
 
   // voice-1: last word left the phone → the ferret was sent the message (the recorder's receive time).
