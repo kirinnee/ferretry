@@ -19,7 +19,7 @@ describe('the ferret list and one ferret', () => {
     const h = await host([record('lead'), record('helper', 'lead')]);
     const answer = await h.request('GET', '/v1/ferrets');
     expect(answer.status).toBe(200);
-    expect(answer.headers.get('cache-control')).toContain('no-store');
+    expect(answer.headers.get('cache-control') ?? '').not.toContain('no-store');
     const rows = answer.json<{ id: string; name: string; state: string; parent?: string; folder: string }[]>();
     expect(rows.map(row => row.id).sort()).toEqual(['helper', 'lead']);
     const helper = rows.find(row => row.id === 'helper');

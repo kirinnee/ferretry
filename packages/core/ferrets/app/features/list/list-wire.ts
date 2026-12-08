@@ -1,10 +1,12 @@
 /**
  * READING THE FERRET LIST: `GET /v1/ferrets` through the half's own client, every element parsed with the contract's own
- * schema (parse, don't validate). The route is declared conditional, so where the client offers `conditional` a re-read
- * sends the etag it holds and a `304` keeps the rows it already has.
+ * schema (parse, don't validate). The route is `keep: true`, so the device store holds the last list it answered and
+ * the page draws it at once on a reopen ({@link peekFerretList}) before {@link readFerretList} asks the daemon "has it
+ * changed?": a `304` keeps the held rows, a `200` replaces them. Nothing here keeps an etag or a body of its own.
  */
 
 import type { ReadPress } from '@ferretry/app/ui';
+import { heldRead, peekHeld } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 import { type FerretSummary, FerretSummarySchema } from '../../../contract/index.ts';
 import type { LiveFerretsClient } from '../../lib/client.ts';
@@ -16,12 +18,6 @@ export const UNREADABLE_LIST = 'the daemon answered the ferret list with somethi
 
 const FerretListSchema = z.array(FerretSummarySchema);
 
-/** A read of the list, and the etag that names it when the daemon sent one. */
-export interface FerretListRead {
-  readonly ferrets: readonly FerretSummary[];
-  readonly etag?: string;
-}
-
 const parse = (body: unknown): readonly FerretSummary[] => {
   const parsed = FerretListSchema.safeParse(body);
   if (!parsed.success) throw new Error(UNREADABLE_LIST);
@@ -29,18 +25,27 @@ const parse = (body: unknown): readonly FerretSummary[] => {
 };
 
 /**
- * One read of the list. `held` is the read the caller already has: a `304` answers with it unchanged. `press` marks a
- * Retry's read as the person's own; it is a plain read (no etag), since a failed list holds nothing to match.
+ * One read of the list. `press` marks a Retry's read as the person's own; it is a plain read (no validator), since a
+ * failed list holds nothing to match and the passkey prompt can only open on a call the person made.
  */
-export const readFerretList = async (
-  client: Pick<LiveFerretsClient, 'call' | 'conditional'>,
-  held?: FerretListRead,
+export async function readFerretList(
+  client: Pick<LiveFerretsClient, 'call' | 'conditional' | 'heldStore' | 'keeps'>,
   press: ReadPress = {},
-): Promise<FerretListRead> => {
+): Promise<readonly FerretSummary[]> {
   if (client.conditional === undefined || press.quiet === false)
-    return { ferrets: parse(await client.call<unknown>(LIST_ROUTE, press)) };
-  const answer = await client.conditional(LIST_ROUTE, {}, held?.etag === undefined ? {} : { ifNoneMatch: held.etag });
-  if (answer.status === 304 && held !== undefined) return held;
-  if (answer.status === 304) throw new Error(UNREADABLE_LIST);
-  return { ferrets: parse(answer.body), ...(answer.etag === undefined ? {} : { etag: answer.etag }) };
-};
+    return parse(await client.call<unknown>(LIST_ROUTE, press));
+  return parse((await heldRead(client, LIST_ROUTE)).body);
+}
+
+/**
+ * The list this device holds, and when the store last saw the daemon say it: no request. A held body that is not a list
+ * of ferrets (any page on this origin can write a row) is nothing, never an error.
+ */
+export async function peekFerretList(
+  client: Pick<LiveFerretsClient, 'call' | 'conditional' | 'heldStore' | 'keeps'>,
+): Promise<{ readonly ferrets: readonly FerretSummary[]; readonly savedAt: number } | undefined> {
+  const held = await peekHeld(client, LIST_ROUTE);
+  if (held === undefined) return undefined;
+  const parsed = FerretListSchema.safeParse(held.body);
+  return parsed.success ? { ferrets: parsed.data, savedAt: held.savedAt } : undefined;
+}
