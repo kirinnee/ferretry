@@ -139,6 +139,18 @@ const load = async (
     await tab.waitForFunction(() => document.querySelector('[data-agent-status]')?.textContent !== '');
   // Fonts and the first paint settle before anything is measured (and well inside the page's one re-read at 1.5 s).
   await tab.waitForTimeout(250);
+  // A colour or opacity transition the style switch started is still running at 250 ms in some looks (a Next at 1.1:1 was
+  // sampled mid-fade): measure only once every finite animation and transition has ended. The check itself is unchanged.
+  await tab.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every(
+        animation =>
+          animation.effect?.getComputedTiming().iterations === Infinity ||
+          animation.playState === 'finished' ||
+          animation.playState === 'idle',
+      ),
+  );
 };
 
 /** What the page itself says, read off the DOM. */

@@ -33,6 +33,7 @@ import { SpeechEngine } from './lib/engine/engine.ts';
 import type { CallerGovernance } from '@ferretry/core-gate/contract';
 import { mayUseFleet, type VoiceStreamDeps, voiceStreamAccept } from './lib/stream/accept.ts';
 import { enterVoiceChat } from './lib/stream/entry.ts';
+import { keptRoutes } from './lib/stream/kept.ts';
 import { StreamRegistry } from './lib/stream/registry.ts';
 import { voiceRoutes } from './routes.ts';
 
@@ -211,20 +212,23 @@ export default implementDaemon(manifest, {
     };
 
     return {
-      routes: voiceRoutes(enhancement, speedups, engine, reply, elevenlabs, (body, call) =>
-        enterVoiceChat(
-          {
-            registry,
-            clock: kernel.clock,
-            send,
-            resolveFerret,
-            log: { info: (message, fields) => streamLog.info(message, fields) },
-            mayChat: () =>
-              mayUseFleet((call as { readonly governance?: CallerGovernance }).governance, fleetUseGranted),
-          },
-          body,
+      routes: {
+        ...keptRoutes,
+        ...voiceRoutes(enhancement, speedups, engine, reply, elevenlabs, (body, call) =>
+          enterVoiceChat(
+            {
+              registry,
+              clock: kernel.clock,
+              send,
+              resolveFerret,
+              log: { info: (message, fields) => streamLog.info(message, fields) },
+              mayChat: () =>
+                mayUseFleet((call as { readonly governance?: CallerGovernance }).governance, fleetUseGranted),
+            },
+            body,
+          ),
         ),
-      ),
+      },
       sockets,
       provides: { voice },
     };
