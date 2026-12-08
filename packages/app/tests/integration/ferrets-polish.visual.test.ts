@@ -19,6 +19,9 @@ setDefaultTimeout(90_000);
 
 const shotsDir = process.env.FY_B3_SHOTS_DIR ?? '';
 const appScene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname;
+/** The page the drawer cases open: Projects (the drawer is the same on every page, and this one needs no Board). */
+const DRAWER_PAGE = '/d/ws/projects?theme=studio-light';
+
 let browser: Browser;
 let server: { kill: () => void } | undefined;
 let origin = '';
@@ -31,8 +34,18 @@ beforeAll(async () => {
   const first = await reader.read();
   origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
     .origin;
+  // The scene server is Vite's dev server: it transforms the app's module graph on the FIRST page load (~15 s idle, far more
+  // under a loaded runner), so that cost is paid here, inside this hook's own budget, and never by whichever case runs first.
+  const warm = await browser.newContext({ viewport: { width: 1_440, height: 900 } });
+  try {
+    const page = await warm.newPage();
+    await page.goto(`${origin}${DRAWER_PAGE}`, { timeout: 180_000 });
+    await page.waitForSelector('.fy-drawer [data-ferret-new]', { timeout: 180_000 });
+  } finally {
+    await warm.close();
+  }
   if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 200_000);
+}, 400_000);
 
 afterAll(() => server?.kill());
 
@@ -55,7 +68,7 @@ describe('the drawer’s ferret list', () => {
         const tab = await context.newPage();
         tab.setDefaultTimeout(30_000);
         try {
-          await tab.goto(`${origin}/d/ws/board?theme=studio-${mode}`);
+          await tab.goto(`${origin}${DRAWER_PAGE.replace('studio-light', `studio-${mode}`)}`);
           if (viewport.phone) {
             await tab.click('button[aria-label="Menu"]');
             await tab.waitForSelector('.fy-drawer--overlay');
