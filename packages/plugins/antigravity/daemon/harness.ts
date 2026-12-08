@@ -1,31 +1,33 @@
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import {
   LaunchRefusal,
+  installedPinnedProgram,
+  installPinnedProgram,
   type Harness,
+  type HarnessInstallSource,
   type LaunchSpec,
   type Runner,
   type RunSpec,
 } from '@ferretry/core-ferrets/contract';
 import { err, ok, seconds } from '@ferretry/std';
-import { HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
+import { ANTIGRAVITY_RELEASE_HOST, HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
 import { ANTIGRAVITY_HOME_ENV, isolatedCommand } from './lib/environment.ts';
 import { ANTIGRAVITY_FACTS, antigravityHomes } from './lib/home.ts';
 import { antigravityModels, modelSlug } from './lib/models.ts';
+import { ANTIGRAVITY_PROGRAM, ANTIGRAVITY_VERSION } from './lib/release.ts';
 import { antigravityScreen } from './lib/screen.ts';
 
 /** What agy answers to `--version` that this plugin can name: the first dotted number. */
 const VERSION = /(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)/u;
 
-export function antigravityHarness(kernel: KernelPorts, config: () => HarnessConfig): Harness {
+export function antigravityHarness(
+  kernel: KernelPorts,
+  config: () => HarnessConfig,
+  install: typeof installPinnedProgram = installPinnedProgram,
+): Harness {
   const homes = antigravityHomes(kernel);
-  const probe = async () => {
-    const configured = HarnessConfigSchema.parse(config());
-    let binary = configured.binary;
-    if (binary === undefined) {
-      const found = await kernel.spawn.run('which', ['agy'], { sealed: true, timeout: seconds(5) });
-      if (found.exitCode !== 0 || !found.stdout.trim().startsWith('/')) return undefined;
-      binary = found.stdout.trim();
-    }
+  /** The version `binary --version` prints, or `undefined` when it is not a working agy (a missing path is "not installed", not a failure). */
+  const versionOf = async (binary: string) => {
     const root = kernel.roots.root('agent-homes');
     const at = root.resolve('probe');
     if (!at.ok) return undefined;
@@ -42,6 +44,26 @@ export function antigravityHarness(kernel: KernelPorts, config: () => HarnessCon
     if (version === undefined) return undefined;
     const match = VERSION.exec(version.stdout);
     return version.exitCode === 0 && match?.[1] !== undefined ? { binary, version: match[1] } : undefined;
+  };
+  /**
+   * The program a launch would use, and whose copy it is: the configured `binary` (named, so nothing else is searched), else the
+   * one Ferretry installed (which must report EXACTLY the pinned version, or it is passed over), else the one on PATH.
+   */
+  const probe = async (): Promise<
+    (NonNullable<Awaited<ReturnType<typeof versionOf>>> & { source: HarnessInstallSource }) | undefined
+  > => {
+    const configured = HarnessConfigSchema.parse(config());
+    if (configured.binary !== undefined) {
+      const found = await versionOf(configured.binary);
+      return found === undefined ? undefined : { ...found, source: 'configured' };
+    }
+    const pinned = await installedPinnedProgram(kernel, ANTIGRAVITY_PROGRAM);
+    const managed = pinned === undefined ? undefined : await versionOf(pinned);
+    if (managed?.version === ANTIGRAVITY_VERSION) return { ...managed, source: 'pinned' };
+    const found = await kernel.spawn.run('which', ['agy'], { sealed: true, timeout: seconds(5) });
+    if (found.exitCode !== 0 || !found.stdout.trim().startsWith('/')) return undefined;
+    const onPath = await versionOf(found.stdout.trim());
+    return onPath === undefined ? undefined : { ...onPath, source: 'path' };
   };
   let discovered: Awaited<ReturnType<typeof probe>>;
   const discover = async () => {
@@ -75,7 +97,8 @@ export function antigravityHarness(kernel: KernelPorts, config: () => HarnessCon
       env,
       harness: 'antigravity',
       screenReader: antigravityScreen,
-      execChain: ['env', 'agy'],
+      // The program's own file name: the pinned copy runs as `antigravity`, a PATH or configured one as whatever it is called.
+      execChain: ['env', installed.binary.slice(installed.binary.lastIndexOf('/') + 1)],
     };
     const running = resume === undefined ? await runner.start(run) : await runner.resume(run, resume);
     return running.ok ? ok({ running: running.value }) : running;
@@ -94,6 +117,20 @@ export function antigravityHarness(kernel: KernelPorts, config: () => HarnessCon
       signIn: 'machine',
       homeEnv: ANTIGRAVITY_HOME_ENV,
       detect: discover,
+      // No package manager here, on purpose: setup downloads the pinned tarball and runs nothing from it. It never signs in:
+      // agy's own sign-in is the person's press (`signIn: 'machine'`).
+      installer: {
+        command: `download Antigravity ${ANTIGRAVITY_VERSION} from ${ANTIGRAVITY_RELEASE_HOST} (size and SHA-256 are checked first; the vendor's install script never runs)`,
+        run: async () => {
+          // A program that does not report exactly the pinned version (a musl host, a wrong CPU) is checked as a CANDIDATE
+          // and never promoted to the path discovery reads, so an earlier install survives and nothing wrong is found later.
+          const done = await install(kernel, ANTIGRAVITY_PROGRAM, {
+            accept: async candidate => (await versionOf(candidate))?.version === ANTIGRAVITY_VERSION,
+            refusal: `The pinned Antigravity ${ANTIGRAVITY_VERSION} does not run on this machine.`,
+          });
+          return done.installed ? { installed: true } : done;
+        },
+      },
       models: async () => antigravityModels(),
     },
     discover,

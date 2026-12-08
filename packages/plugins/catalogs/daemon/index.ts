@@ -30,7 +30,8 @@ import { SharedCatalogService } from './lib/shared-catalogs/service.ts';
 import { CatalogsDocumentSchema, EMPTY_CATALOGS_DOCUMENT } from './lib/shared-catalogs/document.ts';
 import { linkUsageOf } from './lib/catalog-links/usage.ts';
 import { CatalogLinkService } from './lib/catalog-links/service.ts';
-import { LinksDocumentSchema, EMPTY_LINKS_DOCUMENT } from './lib/catalog-links/document.ts';
+import { LinksDocumentSchema, EMPTY_LINKS_DOCUMENT, type LinksDocument } from './lib/catalog-links/document.ts';
+import { linkStoreHosts } from './lib/catalog-links/store-origin.ts';
 import { CatalogMemberService } from './lib/catalog-members/service.ts';
 import { MemberPasskeyService } from './lib/catalog-members/passkeys.ts';
 import { MemberJoinGate } from './lib/catalog-members/join.ts';
@@ -94,7 +95,25 @@ export default implementDaemon(manifest, {
       'catalog',
       catalogsDamage,
     );
-    const linkDocuments = store('links', LinksDocumentSchema, EMPTY_LINKS_DOCUMENT, 'link', linksDamage);
+    const linkStore = store('links', LinksDocumentSchema, EMPTY_LINKS_DOCUMENT, 'link', linksDamage);
+    // The network resolver is synchronous, so the stores remembered by links are kept in memory: read once at boot,
+    // then replaced on every link write (a write made before the boot read finishes wins).
+    let rememberedStores: readonly string[] = [];
+    let linkWritten = false;
+    void linkStore
+      .read()
+      .then(document => {
+        if (!linkWritten) rememberedStores = document.links.map(link => link.storeOrigin);
+      })
+      .catch(() => undefined);
+    const linkDocuments = {
+      read: linkStore.read,
+      write: async (document: LinksDocument) => {
+        linkWritten = true;
+        await linkStore.write(document);
+        rememberedStores = document.links.map(link => link.storeOrigin);
+      },
+    };
     const identity = {
       identity: async () => ({ daemonId: kernel.identity.daemonId, signer: kernel.signer }),
       publisherName: () => kernel.identity.daemonName,
@@ -332,7 +351,17 @@ export default implementDaemon(manifest, {
       kernel.jobs.add({ id: `${id}-boot`, schedule: { onceAfterStart: true }, run });
       kernel.jobs.add({ id, schedule: { every: milliseconds(every) }, run });
     }
+    // `network: [{ resolver: 'link-store' }]`: the stores a link may reach, asked at each fetch with nothing about it.
+    const linkStoreNetwork = (): readonly string[] => {
+      const setting = kernel.config.file(CatalogsConfigFile)?.linkStore;
+      return linkStoreHosts({
+        configured: setting !== undefined && 'url' in setting ? setting.url : undefined,
+        directory: facts() === undefined ? undefined : DIRECTORY_ORIGIN,
+        remembered: rememberedStores,
+      });
+    };
     return {
+      resolvers: { 'link-store': linkStoreNetwork },
       routes: routes as DaemonHalf<typeof manifest>['routes'],
       memberRoutes: memberRoutes as DaemonHalf<typeof manifest>['memberRoutes'],
       hooks: {

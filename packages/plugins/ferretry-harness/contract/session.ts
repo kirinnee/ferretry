@@ -26,20 +26,6 @@ export interface SessionEnv {
   readonly readableRoots: readonly string[];
 }
 
-/** The conversation as a mode sees it before each model call. Immutable: a mode returns a new one. */
-export interface SessionState {
-  readonly messages: readonly ModelMessage[];
-  /** 1-based count of the person's prompts so far. */
-  readonly turn: number;
-  /** 1-based model call within the turn. */
-  readonly step: number;
-  /** The provider-reported size of the last request's context, once there has been one. */
-  readonly contextTokens?: number;
-  readonly totals: Usage;
-  /** Set by a mode that wants the loop to stop calling the model this turn (strict's last step). */
-  readonly final?: boolean;
-}
-
 /** What a model's limits are, in tokens, as the catalog knows them. */
 export interface ModelLimits {
   readonly context: number;
@@ -99,10 +85,39 @@ export interface PreparedCall {
   readonly compaction?: CompactionNote;
 }
 
+/**
+ * Running totals of what the provider reported for this session. Counts come ONLY from provider usage, never estimated: a
+ * provider that reports none leaves the numbers at what was last reported (zero before the first call). The loop (A) fills them.
+ */
+export interface SessionTotals {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cachedInputTokens: number;
+  readonly costUsd?: number;
+}
+
 export interface PrepareCallInput {
   readonly messages: readonly ModelMessage[];
   readonly step: number;
+  /** 1-based count of the person's prompts so far. */
+  readonly turn: number;
+  /** The provider-reported size of the last request's context; absent before the first call or when the provider reports none. Never estimated. */
+  readonly contextTokens?: number;
+  /** The provider's usage for the last call, as reported. Absent before the first call. */
+  readonly lastUsage?: Usage;
+  /** Session totals from provider usage only; A fills them. */
+  readonly totals: SessionTotals;
   readonly signal: AbortSignal;
+}
+
+/** What the loop tells a mode when a turn ends. Counts are provider-reported only, never estimated; A fills them. */
+export interface AfterTurnInput {
+  readonly turn: number;
+  readonly contextTokens?: number;
+  readonly lastUsage?: Usage;
+  readonly totals: SessionTotals;
+  /** Wall-clock time the turn took. */
+  readonly elapsedMs: number;
 }
 
 /** The result of an emergency compaction. Like {@link PreparedCall}, `messages` replaces the loop's history. */
@@ -123,7 +138,7 @@ export interface ModeDriver {
   /** Runs before every model call: adopts edits, reminders, prune, compaction (a compaction makes its own call through `deps.summarize`). */
   prepareCall(input: PrepareCallInput): Promise<PreparedCall>;
   /** Runs after a turn ends (free: appends the status line; strict: nothing it must wait for). */
-  afterTurn(): Promise<void>;
+  afterTurn?(input: AfterTurnInput): Promise<void>;
   /** The emergency compaction, called on a `ProviderError` of kind `context-length`; `undefined` when nothing can shrink. */
   compactNow(signal: AbortSignal): Promise<CompactedHistory | undefined>;
   /**

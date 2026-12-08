@@ -9,10 +9,15 @@ import type {
 import { type BackgroundViewProps, type ProseProps, provideToShell, type ShellProvides } from '@ferretry/app';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
-import { CONVERSATION_ADD_TO_CHAT_HOOK, CONVERSATION_DEVICE_OUTBOX_HOOK } from '../contract/app-hooks.ts';
+import {
+  CONVERSATION_ADD_TO_CHAT_HOOK,
+  CONVERSATION_DEVICE_OUTBOX_HOOK,
+  CONVERSATION_ENQUEUE_SEND_HOOK,
+} from '../contract/app-hooks.ts';
 import { addToChatFor } from './composer/add-to-chat.ts';
 import { clearAttachmentCaches } from './composer/attachment-blob-cache.ts';
 import { deviceOutboxFor } from './composer/device-outbox-hook.ts';
+import { enqueueSendFor } from './composer/enqueue-send-hook.ts';
 import { documentDraftStore, documentRestoreStore } from './composer/drafts.ts';
 import { forgetOutbox } from './composer/send-outbox-wiring.ts';
 import { offlineCopy } from './features/offline-copy/offline-copy.ts';
@@ -117,6 +122,8 @@ export default provideToShell(
       [CONVERSATION_ADD_TO_CHAT_HOOK]: ({ daemon }) => addToChatFor(daemon),
       // This device's unsent words for a ferret, read only (Agenda's History draws "Saved on this device" from it).
       [CONVERSATION_DEVICE_OUTBOX_HOOK]: ({ daemon }) => deviceOutboxFor(daemon),
+      // A message into this device's durable outbox, by the caller's own send id (Voice's phone fallback). Not built yet: it refuses.
+      [CONVERSATION_ENQUEUE_SEND_HOOK]: ({ daemon }) => enqueueSendFor(daemon),
     },
     // S12: a later pairing that mints the same daemon id must not read this machine's unsent words back,
     forget: (daemon: string) => {

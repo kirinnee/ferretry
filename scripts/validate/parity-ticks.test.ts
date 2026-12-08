@@ -4,12 +4,16 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { DescriptorRow } from '../../packages/core/kernel/testing/parity.ts';
 import {
+  type KeptRoute,
+  KEPT_ROUTES,
   type RestoredAct,
   RESTORED_ACTS,
+  isKeptRoute,
   isRestoredAct,
   isTightening,
   movedFindings,
   movedPairs,
+  keptRouteFindings,
   readChanges,
   restoredActFindings,
 } from './descriptor-parity.ts';
@@ -311,6 +315,55 @@ describe('parity-ticks: a route also needs descriptor-parity', () => {
       ]);
       const root = join(import.meta.dir, '..', '..');
       expect(restoredActFindings(root, [{ ...todayRow('POST /v1/ferrets'), consultsGrants: true }])).toEqual([]);
+    });
+  });
+
+  describe('a kept route: the one bounded exception for dropping noStore', () => {
+    const KEPT = routeRow('R-0001', 'GET /v1/a');
+    const entry: KeptRoute = {
+      table: 'route',
+      key: 'GET /v1/a',
+      reason: 'held sealed',
+      proof: { file: 'p.test.ts', title: 'held' },
+    };
+    const was = todayRow('GET /v1/a', { noStore: true });
+    const records = new Map([['route\tGET /v1/a', rec('changed')]]);
+
+    test('dropping noStore is a recorded loosening, unless the route is a kept one', () => {
+      const dropped = () => routeWorld([was], [todayRow('GET /v1/a')], records);
+      expect(run([KEPT], ctx(named, dropped))[0]).toContain('not a tightening: noStore true → ∅');
+      const diff = { field: 'noStore' as const, before: 'true', after: '∅' };
+      expect(isKeptRoute(diff, todayRow('GET /v1/a'), [entry])).toBe(true);
+      expect(isKeptRoute(diff, todayRow('GET /v1/b'), [entry])).toBe(false);
+      // It excuses that one removal and nothing else on the route.
+      expect(isKeptRoute({ ...diff, before: '∅', after: 'true' }, todayRow('GET /v1/a'), [entry])).toBe(false);
+      expect(isKeptRoute({ field: 'minimum', before: 'operator', after: 'none' }, todayRow('GET /v1/a'), [entry])).toBe(
+        false,
+      );
+    });
+
+    test('the shipped list names the ferret list and the agenda roll-up, and each one’s proof and keep: true exist in this repository', () => {
+      expect(KEPT_ROUTES.map(kept => `${kept.table} ${kept.key}`)).toEqual([
+        'route GET /v1/ferrets',
+        'route GET /v1/agenda/open',
+      ]);
+      const root = join(import.meta.dir, '..', '..');
+      const keeps = new Set(['route\tGET /v1/ferrets', 'route\tGET /v1/agenda/open']);
+      expect(keptRouteFindings(root, keeps)).toEqual([]);
+      // Each entry is judged on its own: with the roll-up no longer `keep: true`, only the roll-up is a finding.
+      expect(keptRouteFindings(root, new Set(['route\tGET /v1/ferrets'])).map(finding => finding.where)).toEqual([
+        'route GET /v1/agenda/open',
+      ]);
+    });
+
+    test('an entry holds only while its proof test exists and the route is still keep: true', () => {
+      const alive = fixture({ 'p.test.ts': "test('held', () => {})" });
+      const keeps = new Set(['route\tGET /v1/a']);
+      expect(keptRouteFindings(alive, keeps, [entry])).toEqual([]);
+      expect(keptRouteFindings(fixture({}), keeps, [entry])[0]?.message).toContain('names a proof that does not exist');
+      const dead = fixture({ 'p.test.ts': "test.skip('held', () => {})" });
+      expect(keptRouteFindings(dead, keeps, [entry])[0]?.message).toContain('names a proof that does not exist');
+      expect(keptRouteFindings(alive, new Set(), [entry])[0]?.message).toContain('no longer `keep: true`');
     });
   });
 

@@ -286,3 +286,183 @@ describe('O6b: every palette on one style', () => {
         expect(failed.join('\n'), 'palettes that failed a hard check').toBe('');
       });
 });
+
+// ── Antigravity: the row for a tool whose OWN CLI holds the machine's sign-in (install PR4b) ────────────────────────────────────────
+
+const AGY_SCENES = ['closed', 'pressed', 'long', 'codex', 'codex-pressed'] as const;
+type AgyScene = (typeof AGY_SCENES)[number];
+const AGY_PATH = '/home/me/.ferretry/state/antigravity/downloads/agy/1.5.26/antigravity';
+const AGY_LONG_PATH =
+  '/home/a-very-long-user-name/.local/share/ferretry-studio/machines/studio-workstation-01/.ferretry/state/antigravity/downloads/agy/1.5.26/antigravity';
+
+const loadAgy = async (
+  tab: Page,
+  scene: AgyScene,
+  style: string,
+  palette: string,
+  mode: 'light' | 'dark',
+): Promise<void> => {
+  const state = scene.startsWith('codex') ? 'agy-codex' : 'agy';
+  await tab.goto(
+    `${server?.url.origin ?? ''}/?state=${state}${scene === 'long' ? '&path=long' : ''}&style=${style}&palette=${palette}&mode=${mode}&motion=reduced`,
+  );
+  await tab.waitForSelector('[data-choice="antigravity"]');
+  if (scene === 'codex-pressed') await tab.locator('[data-choice="antigravity"]').click();
+  if (scene === 'pressed' || scene === 'long' || scene === 'codex-pressed') {
+    await tab.locator('[data-sign-in-detail="antigravity"] [data-sign-in-way="sign-in"]').click();
+    await tab.waitForSelector('[data-sign-in-command]');
+  }
+  await tab.waitForTimeout(300);
+};
+
+/** One Antigravity look through every hard and soft check. */
+const measureAgy = async (
+  tab: Page,
+  scene: AgyScene,
+  width: number,
+  style: string,
+  palette: string,
+  mode: 'light' | 'dark',
+  loud: boolean,
+): Promise<Row> => {
+  await loadAgy(tab, scene, style, palette, mode);
+  const fails: string[] = [];
+  const warns: string[] = [];
+  const centre = await blockCentred(tab);
+  const attached = await actionsAttached(tab);
+  if (!centre.overflows) {
+    if (centre.share < 0.3 || centre.share > 0.52) fails.push(`centred ${centre.share.toFixed(3)}`);
+    if (Math.abs(centre.offset) > 2) fails.push(`offset ${centre.offset.toFixed(1)}`);
+    if (Math.abs(attached.gap - 32) > 2) fails.push(`actions gap ${attached.gap.toFixed(1)}`);
+  } else if (!attached.inViewport) fails.push('the actions are not in view on a long page');
+  const overflow = await tab.evaluate(() =>
+    Math.max(
+      document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      document.body.scrollWidth - document.body.clientWidth,
+    ),
+  );
+  if (overflow > 0) fails.push(`sideways overflow ${overflow}px`);
+  const primaries = await onePrimary(tab);
+  if (primaries.count !== 1) fails.push(`${primaries.count} primaries, not 1 (${primaries.labels.join(', ')})`);
+
+  const page = await tab.evaluate(() => {
+    const code = document.querySelector<HTMLElement>('[data-sign-in-command]');
+    const detail = document.querySelector<HTMLElement>('[data-sign-in-detail="antigravity"]');
+    const copy = document.querySelector('[data-sign-in-machine] [data-onboarding-copy]');
+    const codeBox = code?.getBoundingClientRect();
+    const detailBox = detail?.getBoundingClientRect();
+    return {
+      rows: [...document.querySelectorAll<HTMLElement>('[data-choice]')].map(row => ({
+        id: row.getAttribute('data-choice') ?? '',
+        height: Math.round(row.getBoundingClientRect().height),
+        pills: [...row.querySelectorAll('.fy-cl__pill')].map(pill => pill.textContent ?? ''),
+        text: row.textContent ?? '',
+      })),
+      ways: [...document.querySelectorAll('[data-sign-in-detail="antigravity"] [data-sign-in-way]')].map(way =>
+        way.getAttribute('data-sign-in-way'),
+      ),
+      command: code?.textContent ?? null,
+      commandOverflow: code === null || code === undefined ? 0 : code.scrollWidth - code.clientWidth,
+      commandInside:
+        codeBox === undefined || detailBox === undefined
+          ? true
+          : codeBox.left >= detailBox.left - 1 && codeBox.right <= detailBox.right + 1,
+      commandLines:
+        code === null || code === undefined
+          ? 0
+          : Math.round((codeBox?.height ?? 0) / Number.parseFloat(getComputedStyle(code).lineHeight)),
+      copyShown: copy !== null,
+      copyBeside:
+        copy === null || codeBox === undefined
+          ? false
+          : copy.getBoundingClientRect().left >= codeBox.right - 1 && copy.getBoundingClientRect().right <= innerWidth,
+      check: document.querySelector('[data-sign-in-check]') !== null,
+      terminalSentence: (document.querySelector('[data-sign-in-machine]')?.textContent ?? '').includes(
+        'terminal on this machine',
+      ),
+    };
+  });
+  const expectedRows = scene.startsWith('codex') ? 2 : 1;
+  if (page.rows.length !== expectedRows) fails.push(`${page.rows.length} rows, not ${expectedRows}`);
+  const agy = page.rows.find(row => row.id === 'antigravity');
+  if (agy === undefined) fails.push('no Antigravity row');
+  else {
+    if (!agy.text.includes('Ferretry stores nothing')) fails.push('the row does not say Ferretry stores nothing');
+    if (agy.pills.length !== 1 || agy.pills[0] !== 'Sign in') fails.push(`pill ${agy.pills.join('|')}`);
+    if (agy.height < 44 || agy.height > 400) fails.push(`the row is ${agy.height}px tall`);
+  }
+  if (page.ways.includes('key')) fails.push('the Antigravity row offers an API key');
+  const pressed = scene === 'pressed' || scene === 'long' || scene === 'codex-pressed';
+  if (pressed) {
+    const expected = scene === 'long' ? AGY_LONG_PATH : AGY_PATH;
+    if (page.command !== expected) fails.push(`the command is ${page.command ?? 'missing'}`);
+    if (!page.copyShown || !page.copyBeside) fails.push('the Copy button is missing or not beside the command');
+    if (!page.check) fails.push('no Check again');
+    if (!page.terminalSentence) fails.push('no "terminal on this machine" sentence');
+    if (page.commandOverflow > 0) fails.push(`the command overflows its box by ${page.commandOverflow}px`);
+    if (!page.commandInside) fails.push('the command box leaves the row');
+    if (scene === 'long' && width === 390 && page.commandLines < 2) fails.push('the long command did not wrap at 390');
+  } else if (page.command !== null) fails.push('a command is shown before the press');
+
+  const text = await textContrast(tab, { within: '[data-step-page]', floor: 4.5 });
+  if (text.checked < 3) fails.push(`contrast measured only ${text.checked} text runs`);
+  for (const line of text.failures) (loud ? warns : fails).push(`contrast ${line}`);
+  const walk = await walkFocusRings(tab);
+  for (const stop of walk.stops) if (!stop.painted) fails.push(`no focus ring on ${stop.label}`);
+  for (const line of walk.violations)
+    if (!(centre.overflows && line.endsWith('on its bottom'))) fails.push(`focus ring clipped: ${line}`);
+  if (walk.stops.length < 1) fails.push(`the keyboard reached ${walk.stops.length} controls`);
+  return { style, palette, mode, width, scene: `agy-${scene}`, fails, warns };
+};
+
+describe('Antigravity row: the Sign in page, in every style, light and dark, at four widths', () => {
+  for (const width of WIDTHS)
+    for (const mode of ['light', 'dark'] as const)
+      for (const scene of AGY_SCENES)
+        it(`${width}-${mode}: ${scene} in ${STYLES.length} styles`, async () => {
+          const { context, tab } = await session(width, mode);
+          const failed: string[] = [];
+          try {
+            for (const entry of STYLES) {
+              const row = await measureAgy(
+                tab,
+                scene,
+                width,
+                entry.id,
+                entry.defaultPalette,
+                mode,
+                entry.loud === true,
+              );
+              rows.push(row);
+              if (row.fails.length > 0) failed.push(`${entry.id}: ${row.fails.join('; ')}`);
+              if (
+                shotsDir !== '' &&
+                ((width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light') || entry.id === 'studio')
+              )
+                await tab.screenshot({ path: join(shotsDir, `agy-${scene}-${entry.id}-${width}-${mode}.png`) });
+            }
+          } finally {
+            await context.close();
+          }
+          expect(failed.join('\n'), 'looks that failed a hard check').toBe('');
+        });
+});
+
+describe('Antigravity row: every palette on one style', () => {
+  for (const width of [390, 1_440] as const)
+    for (const mode of ['light', 'dark'] as const)
+      it(`${width}-${mode}: the pressed row in ${PALETTES.length} palettes of studio`, async () => {
+        const { context, tab } = await session(width, mode);
+        const failed: string[] = [];
+        try {
+          for (const palette of PALETTES) {
+            const row = await measureAgy(tab, 'pressed', width, 'studio', palette.id, mode, false);
+            rows.push(row);
+            if (row.fails.length > 0) failed.push(`${palette.id}: ${row.fails.join('; ')}`);
+          }
+        } finally {
+          await context.close();
+        }
+        expect(failed.join('\n'), 'palettes that failed a hard check').toBe('');
+      });
+});

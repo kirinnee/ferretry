@@ -11,12 +11,16 @@
  *   lane `release.running` enters once this machine runs that release (no shipped template has one); any
  *   merged with none open → `pr.merged`; any open → `pr.ready` (`pr.opened` while all are drafts). A lane
  *   set that lacks the lane a fact names falls back to the next fact down.
- * - **Never backward, never sideways, except for open work.** A task already at or past the lane stays. A
- *   task the owner or a ferret sent back stays back until a PR newer than that move merges; the merges it
- *   was sent back from are spent. The one fact that moves a task back is an open PR, draft or not and
- *   whenever it was opened, on a task that has shipped something: work still in flight means the task is not
- *   shipped, so it is back where `pr.ready` puts it and the history says "moved back to In progress: PR #1013
- *   ready for review". A PR closed unmerged says nothing.
+ * - **Forward only (&F6753).** A fact never moves a task backward, sideways, or out of a lane it has already reached: a
+ *   task at or past the lane stays, and an open PR beside a merged one changes nothing (it once pulled a shipped task
+ *   back to Review three times in two hours). A task in `shipped` or `verify` is moved only by the release facts
+ *   (`release.published`, `release.running`), which go forward.
+ * - **A send-back wins.** The latest reopen, or move BACK, by a person or a ferret (not the daemon) is newer than a fact
+ *   unless the fact happened after it: a merge is dated by `mergedAt`, a release by its `at`, an open PR by
+ *   `createdAt`. A fact with no date is older, and a merge from before the send-back is spent: a release counts only
+ *   for PRs merged after it. So a task sent back stays there until a PR event NEWER than that move says otherwise. A
+ *   FORWARD move (a manual one, a gate the owner passed, a removed lane's refile) masks nothing: a task never sits
+ *   behind its own PR, however late the PR was linked.
  * - **Gates are for decisions, not facts.** A fact moves a task through an `ownerGate` lane, forward out of
  *   Plan/Design or back out of Released · to test. It never enters an owner-gated `closed` lane, nor any
  *   `closed` lane in a set with a `verify` lane: only the owner closes there.
@@ -48,8 +52,6 @@ export interface FactMove {
   /** The trigger whose lane this is: `laneForTrigger(laneSet, workflow, trigger)` is `lane`. */
   readonly trigger: LaneTrigger;
   readonly reason: string;
-  /** The task goes back to an earlier lane, because open work sits beside what it shipped. */
-  readonly backward: boolean;
 }
 
 /** The triggers a fact fires, as opposed to a person or a ferret deciding: their moves are never news. */
@@ -65,12 +67,12 @@ export const FACT_TRIGGERS: ReadonlySet<LaneTrigger> = new Set<LaneTrigger>([
 interface Candidate {
   readonly trigger: LaneTrigger;
   readonly reason: string;
-  /** Open work beside something shipped: the task is not shipped, so this may move it back. */
-  readonly pullsBack?: boolean;
+  /** When the fact happened; `null` when GitHub did not say, which counts as older than any move. */
+  readonly atMs: number | null;
 }
 
-/** When the task was last sent back by a person or a ferret (a reopen, or a move to an earlier lane). */
-const lastSentBackMs = (task: Task): number | null => {
+/** When the task was last sent back by a person or a ferret (a reopen, or a move to an earlier lane); forward moves never count. */
+export const lastSentBackMs = (task: Task): number | null => {
   let latest: number | null = null;
   for (const event of task.history) {
     const back = event.type === 'reopened' || (event.type === 'moved' && event.backward && event.auto !== true);
@@ -80,17 +82,26 @@ const lastSentBackMs = (task: Task): number | null => {
   return latest;
 };
 
+/** Whether a PR merged before the task was sent back: that merge is spent, and says nothing of where it belongs now. */
+export const mergedBefore = (mergedAt: string | null | undefined, sentBack: number | null): boolean => {
+  if (sentBack === null || mergedAt === null || mergedAt === undefined) return false;
+  const merged = Date.parse(mergedAt);
+  return !Number.isNaN(merged) && merged <= sentBack;
+};
+
 /** The PRs that can still say where the task belongs: not closed unmerged, and not merged before it was sent back. */
 const livePrs = (task: Task, prs: readonly PrLink[]): readonly PrLink[] => {
   const sentBack = lastSentBackMs(task);
-  return prs.filter(pr => {
-    if (pr.state === 'closed') return false;
-    if (pr.state !== 'merged' || sentBack === null || pr.mergedAt === null) return true;
-    return Date.parse(pr.mergedAt) > sentBack;
-  });
+  return prs.filter(pr => pr.state !== 'closed' && !(pr.state === 'merged' && mergedBefore(pr.mergedAt, sentBack)));
 };
 
 const named = (prs: readonly PrLink[]): string => `PR ${prs.map(pr => `#${String(pr.number)}`).join(', ')}`;
+
+/** The newest time among the PRs' dates, or `null` when any of them has none (an undated fact is old). */
+const latestMs = (dates: readonly (string | null | undefined)[]): number | null => {
+  const times = dates.map(date => (date === null || date === undefined ? Number.NaN : Date.parse(date)));
+  return times.length === 0 || times.some(Number.isNaN) ? null : Math.max(...times);
+};
 
 /** The facts as candidates, most advanced first. */
 const candidatesOf = (live: readonly PrLink[], running: string | null): readonly Candidate[] => {
@@ -98,23 +109,26 @@ const candidatesOf = (live: readonly PrLink[], running: string | null): readonly
   const merged = live.filter(pr => pr.state === 'merged');
   if (open.length > 0) {
     const ready = open.filter(pr => !pr.draft);
-    const pullsBack = merged.length > 0;
-    const opened: Candidate = { trigger: 'pr.opened', reason: `${named(open)} open`, pullsBack };
+    const atMs = latestMs(open.map(pr => pr.createdAt));
+    const opened: Candidate = { trigger: 'pr.opened', reason: `${named(open)} open`, atMs };
     return ready.length > 0
-      ? [{ trigger: 'pr.ready', reason: `${named(ready)} ready for review`, pullsBack }, opened]
+      ? [{ trigger: 'pr.ready', reason: `${named(ready)} ready for review`, atMs }, opened]
       : [opened];
   }
   if (merged.length === 0) return [];
   const candidates: Candidate[] = [];
+  const mergedMs = latestMs(merged.map(pr => pr.mergedAt));
   const releases = live.flatMap(pr => (pr.state === 'merged' && pr.releasedIn !== null ? [pr.releasedIn] : []));
   if (releases.length === live.length) {
     const first = releases[0];
+    const releasedMs = latestMs(releases.map(release => release.at));
     if (running !== null && first !== undefined) {
       const runsAll = releases.every(release => (compareVersions(running, release.version) ?? -1) >= 0);
       if (runsAll) {
         candidates.push({
           trigger: 'release.running',
           reason: `this machine runs ${running}, which includes ${first.version}`,
+          atMs: releasedMs,
         });
       }
     }
@@ -122,10 +136,11 @@ const candidatesOf = (live: readonly PrLink[], running: string | null): readonly
       candidates.push({
         trigger: 'release.published',
         reason: `${named(live)} released in ${releases.map(release => release.version).join(', ')}`,
+        atMs: releasedMs,
       });
     }
   }
-  candidates.push({ trigger: 'pr.merged', reason: `${named(merged)} merged` });
+  candidates.push({ trigger: 'pr.merged', reason: `${named(merged)} merged`, atMs: mergedMs });
   return candidates;
 };
 
@@ -142,21 +157,15 @@ export const laneFromFacts = (task: Task, laneSet: LaneSet, workflow: Workflow, 
   if (task.dropped !== null) return null;
   const category = categoryOf(laneSet, task.laneId);
   if (!category.ok || category.value === 'closed') return null;
+  const manual = lastSentBackMs(task);
   for (const candidate of candidatesOf(livePrs(task, facts.prs), facts.runningVersion)) {
+    if (manual !== null && (candidate.atMs === null || candidate.atMs <= manual)) continue;
     const found = laneForTrigger(laneSet, workflow, candidate.trigger);
     if (!found.ok || found.value === null || !factMayEnter(found.value, laneSet)) continue;
     if (found.value.id === task.laneId) return null;
     const backward = isBackwardMove(laneSet, task.laneId, found.value.id);
-    if (!backward.ok) return null;
-    if (!backward.value)
-      return { lane: found.value, trigger: candidate.trigger, reason: candidate.reason, backward: false };
-    if (candidate.pullsBack !== true) return null;
-    return {
-      lane: found.value,
-      trigger: candidate.trigger,
-      reason: `moved back to ${found.value.name}: ${candidate.reason}`,
-      backward: true,
-    };
+    if (!backward.ok || backward.value) return null;
+    return { lane: found.value, trigger: candidate.trigger, reason: candidate.reason };
   }
   return null;
 };

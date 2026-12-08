@@ -148,3 +148,183 @@ describe('the device wipes what a machine said', () => {
     expect(runtime.client('d1', 'board')?.keeps).toBeUndefined();
   });
 });
+
+/**
+ * A RELOAD IS A NEW PAGE OVER THE SAME DEVICE: the daemon list and the remembered shape (local storage) and the held
+ * store (IndexedDB) outlive it. Each `open` is a fresh runtime over that storage, as `main.tsx` builds one.
+ */
+function device() {
+  const storage = memoryStore();
+  const backing = new MemoryHeldBacking();
+  const first = new DaemonList({ storage, now: () => 1 });
+  first.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
+  /** One page load: the machine answers its plugin list with `overrides` on this load, or `plugins` answers it. */
+  const open = async (
+    overrides: Parameters<typeof inventoryOf>[1] = {},
+    plugins: (() => ReturnType<typeof json>) | undefined = undefined,
+  ) => {
+    const held = new HeldStores(backing, () => 1);
+    const transport = new FakeTransport(request =>
+      request.path === '/v1/plugins'
+        ? (plugins?.() ?? json(inventoryOf(surfaces, overrides)))
+        : json({ protocol: 1, version: '5.0.0' }),
+    );
+    const daemons = new DaemonList({ storage, now: () => 1 });
+    const runtime = new ShellRuntime({ appVersion: '5.0.0', surfaces, daemons, connect: async () => transport, held });
+    runtime.connection('d1');
+    await settle();
+    const seed = async (): Promise<void> => {
+      await held.for('d1').get(READ);
+      await held.for('d1').put(READ, { etag: '"e1"', body: { rows: ['d1'] } });
+    };
+    const holds = async (): Promise<boolean> => (await held.for('d1').get(READ)) !== undefined;
+    return { runtime, seed, holds };
+  };
+  return { open };
+}
+
+/** The daemon runs another build of Board than this app (an update on one side): Board is `different`, not usable. */
+const SKEWED = { board: { contract: 'board-on-the-daemon' } };
+
+describe('a reload keeps what nothing changed', () => {
+  test('a machine that agrees with this app: the held reads survive the reload', async () => {
+    const d = device();
+    const first = await d.open();
+    await first.seed();
+    const second = await d.open();
+    expect(await second.holds()).toBe(true);
+  });
+
+  test('a machine on another build of a plugin (version skew): the held reads survive the reload', async () => {
+    const d = device();
+    const first = await d.open(SKEWED);
+    expect(first.runtime.connection('d1').kind).toBe('connected');
+    await first.seed();
+    const second = await d.open(SKEWED);
+    expect(await second.holds()).toBe(true);
+  });
+
+  test('a standing that moved between the loads wipes (a plugin switched off meanwhile)', async () => {
+    const d = device();
+    const first = await d.open();
+    await first.seed();
+    const second = await d.open({ board: { on: false } });
+    expect(await second.holds()).toBe(false);
+  });
+
+  test('a standing that moved between the loads wipes (the skew was resolved by an update)', async () => {
+    const d = device();
+    const first = await d.open(SKEWED);
+    await first.seed();
+    const second = await d.open();
+    expect(await second.holds()).toBe(false);
+  });
+
+  test('a standing that moved between the loads wipes (the plugin is no longer in the list: a grant narrowed)', async () => {
+    const d = device();
+    const first = await d.open();
+    await first.seed();
+    const second = await d.open({ board: null });
+    expect(await second.holds()).toBe(false);
+  });
+
+  test('a skewed machine whose standing moves during the page still wipes', async () => {
+    const d = device();
+    const first = await d.open(SKEWED);
+    await first.seed();
+    const connection = first.runtime.connection('d1');
+    if (connection.kind !== 'connected') throw new Error('not connected');
+    // The same page re-reads after Board was switched off on the daemon.
+    (connection.transport as FakeTransport).answer = request =>
+      request.path === '/v1/plugins'
+        ? json(inventoryOf(surfaces, { board: { on: false } }))
+        : json({ protocol: 1, version: '5.0.0' });
+    await connection.client.refresh();
+    await settle();
+    expect(await first.holds()).toBe(false);
+  });
+});
+
+/** The machine is not answering: its daemon is restarting after an update (no connection reaches it). */
+const DOWN = (): never => {
+  throw new Error('connect ECONNREFUSED 127.0.0.1:40245');
+};
+/** The machine answers, but not with a list: a daemon still starting, or a proxy in front of it. */
+const STARTING = () => json({ error: 'starting', code: 'unavailable' }, 503);
+
+describe('a plugin list that did not answer is not a standing change', () => {
+  test('a reopen while the daemon restarts (no connection) keeps the held reads, and so does the open after it', async () => {
+    const d = device();
+    const first = await d.open();
+    await first.seed();
+    const during = await d.open({}, DOWN);
+    const connection = during.runtime.connection('d1');
+    expect(connection.kind === 'connected' && connection.client.inventory?.kind).toBe('unreadable');
+    expect(await during.holds()).toBe(true);
+    const after = await d.open();
+    expect(await after.holds()).toBe(true);
+  });
+
+  test('a reopen while the daemon answers 503 keeps the held reads, and so does the open after it', async () => {
+    const d = device();
+    const first = await d.open();
+    await first.seed();
+    const during = await d.open({}, STARTING);
+    expect(await during.holds()).toBe(true);
+    const after = await d.open();
+    expect(await after.holds()).toBe(true);
+  });
+
+  test('a re-read that fails during the page keeps the held reads; the list answering the same keeps them too', async () => {
+    const d = device();
+    const page = await d.open();
+    await page.seed();
+    const connection = page.runtime.connection('d1');
+    if (connection.kind !== 'connected') throw new Error('not connected');
+    const transport = connection.transport as FakeTransport;
+    const answer = transport.answer;
+    transport.answer = request => (request.path === '/v1/plugins' ? DOWN() : answer(request));
+    await connection.client.refresh();
+    await settle();
+    expect(connection.client.inventory?.kind).toBe('unreadable');
+    expect(await page.holds()).toBe(true);
+    transport.answer = answer;
+    await connection.client.refresh();
+    await settle();
+    expect(await page.holds()).toBe(true);
+  });
+
+  test('a failed read and then a narrowed list still wipes (the change is measured from the last real answer)', async () => {
+    const d = device();
+    const page = await d.open();
+    await page.seed();
+    const connection = page.runtime.connection('d1');
+    if (connection.kind !== 'connected') throw new Error('not connected');
+    const transport = connection.transport as FakeTransport;
+    const answer = transport.answer;
+    transport.answer = request => (request.path === '/v1/plugins' ? DOWN() : answer(request));
+    await connection.client.refresh();
+    await settle();
+    transport.answer = request =>
+      request.path === '/v1/plugins' ? json(inventoryOf(surfaces, { board: null })) : answer(request);
+    await connection.client.refresh();
+    await settle();
+    expect(await page.holds()).toBe(false);
+  });
+
+  test('a refusal IS an answer: a 403 for the plugin list still wipes', async () => {
+    const d = device();
+    const first = await d.open();
+    await first.seed();
+    const refused = await d.open({}, () => json({ error: 'not granted', code: 'grant_not_granted' }, 403));
+    expect(await refused.holds()).toBe(false);
+  });
+
+  test('another protocol IS an answer: a protocol mismatch still wipes', async () => {
+    const d = device();
+    const first = await d.open();
+    await first.seed();
+    const other = await d.open({}, () => json({ protocol: 99, plugins: [] }));
+    expect(await other.holds()).toBe(false);
+  });
+});

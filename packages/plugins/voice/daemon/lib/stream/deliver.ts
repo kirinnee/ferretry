@@ -1,0 +1,108 @@
+import type { Clock } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
+import type { TurnOutcome } from '../../../contract/index.ts';
+import type { Said } from './said.ts';
+
+/**
+ * HANDING A TURN TO THE FERRET, moved out of the dispatcher unchanged (V-0): the one send of a finished turn (its id is stable,
+ * so even a repeat is one message) and the note that tells the ferret what was heard of a cut-off reply.
+ */
+
+const NOTE_RETRY_MS = 2_000; // a refused cut-off note is sent again after this, doubling each time...
+const NOTE_RETRY_MAX_MS = 30_000; // ...up to this
+
+/** What a send answers: the ferret has the message, or the machine could not hand it over (a code, never a sentence). */
+export type SendResult = { readonly ok: true } | { readonly ok: false; readonly code: string };
+
+export type SendMessage = (ferretId: string, message: string, sendId: string) => Promise<SendResult>;
+
+/** What the sending half of the stream needs from the rest of the daemon. */
+interface DeliverParts {
+  /** `undefined` when Conversation is not loaded. */
+  readonly send: SendMessage | undefined;
+  /** Live `fleet.use`, asked again before every send. */
+  readonly mayChat: () => boolean;
+  /** Writes the audit record a typed send leaves, once per message handed over. */
+  readonly recordSent: (ferretId: string) => void;
+  readonly clock: Pick<Clock, 'after'>;
+  readonly streamId: string;
+  readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };
+}
+
+/** What delivering needs from the stream that owns it. */
+export interface DeliverHost {
+  readonly parts: DeliverParts;
+  readonly said: Said;
+  readonly ended: () => boolean;
+  readonly ferretId: () => string | undefined;
+  /** No turn is being heard or decoded: a note may go on its own now. */
+  readonly idle: () => boolean;
+  /** A fatal refusal (the grant was taken away). */
+  readonly refuse: (code: string) => void;
+  /** The turn's outcome. */
+  readonly settle: (outcome: TurnOutcome) => void;
+}
+
+export class Deliverer {
+  private readonly sentTurns = new Set<number>();
+
+  constructor(private readonly host: DeliverHost) {}
+
+  async deliver(text: string, turn: number): Promise<void> {
+    const { host } = this;
+    const { parts } = host;
+    // A turn is handed over once. The send id is stable, so even a repeat of this very call would be ONE message.
+    const ferretId = host.ferretId();
+    if (host.ended() || ferretId === undefined || this.sentTurns.has(turn) || parts.send === undefined) return;
+    if (!parts.mayChat()) return host.refuse('fleet_not_granted');
+    this.sentTurns.add(turn);
+    const sendId = `${parts.streamId}:${turn}`;
+    // A cut-off reply is told to the ferret in front of the person's next words: this message is the note's one way out until it is refused.
+    const sending = host.said.carry();
+    const message = `${sending.note === undefined ? '' : `${sending.note.text} `}(voice) ${text}`;
+    let result: SendResult;
+    try {
+      result = await parts.send(ferretId, message, sendId);
+    } catch {
+      result = { ok: false, code: 'send_refused' };
+    }
+    if (!result.ok) {
+      host.said.failed(sending);
+      return host.settle({ turn, outcome: 'failed', code: result.code });
+    }
+    host.said.delivered(sending);
+    parts.recordSent(ferretId);
+    parts.log.info('voice.stream.sent', { stream: parts.streamId, turn });
+    host.settle({ turn, outcome: 'sent', sendId });
+  }
+
+  /**
+   * Once nobody is speaking (at once after a turn with no words: the pause has passed), a waiting note goes to the ferret on its own, under one send id for this cut-in. A refusal is tried
+   * again under the SAME id, later each time, while the stream is open.
+   */
+  noteSoon(ms: number, attempt = 0): void {
+    const { host } = this;
+    if (host.said.note() === undefined) return;
+    host.parts.clock.after(milliseconds(ms), () => {
+      const { parts } = host;
+      const ferretId = host.ferretId();
+      if (host.ended() || !host.idle() || ferretId === undefined || parts.send === undefined || !parts.mayChat())
+        return;
+      const sending = host.said.alone();
+      if (sending === undefined) return;
+      const { text, n } = sending.note;
+      void parts
+        .send(ferretId, text, `${parts.streamId}:heard:${n}`)
+        .catch(() => undefined)
+        .then(sent => {
+          if (sent?.ok === true) {
+            host.said.delivered(sending);
+            parts.recordSent(ferretId);
+          } else {
+            host.said.failed(sending);
+            this.noteSoon(Math.min(NOTE_RETRY_MS * 2 ** attempt, NOTE_RETRY_MAX_MS), attempt + 1);
+          }
+        });
+    });
+  }
+}

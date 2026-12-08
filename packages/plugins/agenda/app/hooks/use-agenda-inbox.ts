@@ -79,7 +79,7 @@ import { useEveryDaemon } from '@ferretry/app';
 import type { AgendaLaneEditor as LaneEditor } from '../../contract/app-hooks.ts';
 import { type BoardReadFailure, InboxBoardReads, retryDelay } from '../lib/inbox-board-reads.ts';
 import { boardWithRollup, useSaverMode } from '../lib/saver-mode.ts';
-import { type OfflineMachineCopy, useOfflineCopies } from '../features/offline-copy/use-offline-copy.ts';
+import { type HeldMachineRows, heldMachines } from '../features/held-inbox/held-rows.ts';
 
 /** Board's lane editor for the machine a task is on: the inbox is every machine's, and each has its own Board. */
 export type InboxLaneEditor = (daemonId: DaemonId, ...ask: Parameters<LaneEditor>) => ReturnType<LaneEditor>;
@@ -153,10 +153,10 @@ export interface AgendaInbox {
   /** Paired machines this device has not unlocked: their items are not read, and each says so with an Unlock. */
   readonly locked?: readonly LockedInboxMachine[];
   /**
-   * The last open items this device saw on a machine the Inbox cannot read live (its roll-up is pending past a short
-   * grace, or failed), read only, drawn under "Can't reach <machine>" with "Offline copy, as of …".
+   * The open items this device holds of a machine the Inbox has no live read of yet (the page just opened, or the machine
+   * cannot be reached), drawn at once and read only, under "As of …" when old; the machine's own rows replace them.
    */
-  readonly offline?: readonly OfflineMachineCopy[];
+  readonly held?: readonly HeldMachineRows[];
   /** In the high performance mode: reads the board of the ferret a card is on, once, when the card is opened. */
   readonly loadBoard?: (card: InboxCard) => void;
 }
@@ -576,7 +576,7 @@ export function useAgendaInboxModel(
     },
     [saver, client, connectionFor],
   );
-  // The last open items this device saw on a machine it cannot read live (`features/offline-copy`).
+  // The open items this device holds of a machine it has no live read of yet (`features/held-inbox`).
   const copyMachines = useMemo(
     () => machines.map(machine => ({ daemonId: machine.connection.daemonId, name: machine.name })),
     [machines],
@@ -587,7 +587,7 @@ export function useAgendaInboxModel(
     () => new Set<DaemonId>(liveKey === '' ? [] : (liveKey.split(',') as DaemonId[])),
     [liveKey],
   );
-  const offline = useOfflineCopies(copyMachines, rollup, timers ?? browserDeferredTimers, liveRows);
+  const heldRowsDrawn = useMemo(() => heldMachines(copyMachines, rollup, liveRows), [copyMachines, rollup, liveRows]);
   const [resolvedReading, setResolvedReading] = useState(false);
   const resolvedBusy = useRef(false);
   const loadResolved = useCallback((): void => {
@@ -640,7 +640,7 @@ export function useAgendaInboxModel(
       boardOf,
       recordsOf,
       loadBoard,
-      ...(offline.length === 0 ? {} : { offline }),
+      ...(heldRowsDrawn.length === 0 ? {} : { held: heldRowsDrawn }),
     }),
     [
       unread,
@@ -665,7 +665,7 @@ export function useAgendaInboxModel(
       boardOf,
       recordsOf,
       loadBoard,
-      offline,
+      heldRowsDrawn,
     ],
   );
 }

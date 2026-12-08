@@ -4,12 +4,12 @@
  * every paired machine's session list with each session's agenda summary; this store is the same shape for one
  * machine (`getSnapshot().daemons`), so the inbox above it reads it unchanged.
  *
- * Ferrets' list is read on demand and again when Ferrets says a ferret changed; the roll-up is read again when Asks
- * says an ask changed. Both reads are coalesced (`ListRefresh`), so a burst of changes is one read.
+ * Ferrets' list is read on demand (a held read: a `304` when nothing moved) and again when Ferrets says a ferret
+ * changed; the roll-up is read again when Asks says an ask changed. Both reads are coalesced (`ListRefresh`), so a burst of changes is one read.
  */
 
 import type { AgendaRollupStore, RollupSnapshot } from './agenda-rollup.ts';
-import { type AgendaCall, agendaCall } from './agenda-call.ts';
+import { type AgendaCall, agendaHeldRead } from './agenda-call.ts';
 import { FERRETS_LIST } from './agenda-wire.ts';
 import { retryDelay } from './inbox-board-reads.ts';
 import { type FerretView, type ListedFerret, ferretViews, parseFerretList } from './ferret-view.ts';
@@ -98,7 +98,8 @@ export class AgendaFerretStore implements DaemonFleetStore {
 
   async #readList(): Promise<void> {
     try {
-      this.#rows = parseFerretList(await agendaCall(this.client, FERRETS_LIST));
+      // A held read (`keep: true`): a reload or a re-read asks with the tag the device holds, and a `304` keeps the rows.
+      this.#rows = parseFerretList((await agendaHeldRead(this.client, FERRETS_LIST)).body);
       this.#listFailed = false;
       this.#failures = 0;
     } catch {
