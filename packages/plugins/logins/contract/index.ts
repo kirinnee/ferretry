@@ -14,8 +14,10 @@ import {
   type Word,
 } from '@ferretry/kernel/contract';
 import type { AuthorizedOutcome, CredentialPlacement, OutboundHttpRequest } from '@ferretry/core-vault/contract';
+import type { Result } from '@ferretry/std';
 import { z } from 'zod';
 import { configDef } from './config-def.ts';
+import type { ProviderPlan } from './provider-plan.ts';
 import type { ModelListView } from './model-list.ts';
 import {
   BUDGET_PERIODS,
@@ -49,6 +51,7 @@ import {
 } from './wire.ts';
 
 export * from './wire.ts';
+export type { ProviderPlan, ProviderWire } from './provider-plan.ts';
 export { ModelDiscoverySchema, type ModelDiscovery } from './model-discovery.ts';
 export * from './model-list.ts';
 export * from './slots.ts';
@@ -94,6 +97,13 @@ export interface LoginsApi {
    * the kernel (`RootHandle.linkCredential`, single use); a runtime wrapper a person runs links the file itself.
    */
   launchStores(): Promise<readonly LoginLaunchStore[]>;
+  /**
+   * What the built-in agent (`ferretry-free` / `ferretry-strict`) is launched with for this login: the wire it speaks and the
+   * NAMES of the variables that hold the key and the base URL, read from the login's own file and preset halves. Never a value
+   * (the values reach the agent's process through the Vault's child environment). A login it cannot plan — a Claude Pro/Max or
+   * ChatGPT sign-in, a cloud credential, a login with no key variable, no such login — answers one sentence instead.
+   */
+  providerPlan(id: string): Promise<Result<ProviderPlan, string>>;
   /** The login's rate-limit windows and provider quota, as last read. Never reads on an idle timer. */
   quota(id: z.output<typeof LoginIdSchema>): Promise<LoginUsage | undefined>;
   /** The provider presets this machine offers (`endpoints/*.yaml` and the built-in catalogue). */

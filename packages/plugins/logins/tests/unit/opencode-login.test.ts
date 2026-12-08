@@ -69,7 +69,12 @@ test('OpenCode spends existing API-key/endpoint logins with their native env nam
   });
   expect(f.credentials()).toBe(0);
   expect(f.stores()).toBe(0);
-  expect(credentialHarnessKeys({ harness: 'claude', store: 'environment' })).toEqual(['claude-code', 'opencode']);
+  expect(credentialHarnessKeys({ harness: 'claude', store: 'environment' })).toEqual([
+    'claude-code',
+    'opencode',
+    'ferretry-free',
+    'ferretry-strict',
+  ]);
 });
 
 test('an Anthropic subscription is refused by login kind before env, credential or store access', async () => {

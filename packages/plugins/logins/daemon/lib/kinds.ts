@@ -30,6 +30,12 @@ import {
   variableOwner,
 } from './shared/halves.ts';
 import { KEY_TOOLS, keyToolEnv, keyToolOf } from './shared/key-tools.ts';
+import {
+  ANTHROPIC_SUBSCRIPTION_SENTENCE,
+  FERRETRY_KEYS,
+  isFerretryKey,
+  OPENAI_SUBSCRIPTION_SENTENCE,
+} from './provider-plan/index.ts';
 import { looksLikeRawSecret } from '../../contract/secret-shape.ts';
 
 type KindKey = (typeof LOGIN_KINDS)[number];
@@ -95,15 +101,27 @@ const HARNESSES: Readonly<Record<KindKey, readonly HarnessKey[]>> = {
     harnessKey('claude'),
     harnessKey('codex'),
     'opencode',
+    ...FERRETRY_KEYS,
     ...SPENDER_TOOLS,
     ...KEY_TOOLS.map(item => item.tool),
   ],
-  proxy: [harnessKey('claude'), harnessKey('codex'), 'opencode'],
-  endpoint: [harnessKey('claude'), harnessKey('codex'), 'opencode', ...KEY_TOOLS.map(item => item.tool)],
+  proxy: [harnessKey('claude'), harnessKey('codex'), 'opencode', ...FERRETRY_KEYS],
+  endpoint: [
+    harnessKey('claude'),
+    harnessKey('codex'),
+    'opencode',
+    ...FERRETRY_KEYS,
+    ...KEY_TOOLS.map(item => item.tool),
+  ],
 };
 
 /** The registered tools beyond Claude Code and Codex that spend an API-key login. */
-const OTHER_TOOLS: readonly string[] = ['opencode', ...SPENDER_TOOLS, ...KEY_TOOLS.map(item => item.tool)];
+const OTHER_TOOLS: readonly string[] = [
+  'opencode',
+  ...FERRETRY_KEYS,
+  ...SPENDER_TOOLS,
+  ...KEY_TOOLS.map(item => item.tool),
+];
 
 const POLL_MS = 250;
 const POLLS = 20;
@@ -173,7 +191,7 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
       case 'codex':
         return ok({});
       default:
-        return err(unsupportedHarnessSentence(harness));
+        return err(isFerretryKey(harness) ? ANTHROPIC_SUBSCRIPTION_SENTENCE : unsupportedHarnessSentence(harness));
     }
     const view = await viewOf(login, 'anthropic');
     const store = await deps.launchStore(login);
@@ -266,6 +284,9 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
         throw new Error(unsupportedHarnessSentence(harness));
       if (kind !== undefined && loginOwner({ ...file, harness: kind }).kind === 'ambiguous')
         throw new Error(ambiguousLoginSentence(login));
+      // The built-in agent spends API keys, proxies and endpoints only: a harness's own sign-in is that harness's.
+      if (isFerretryKey(harness) && key === 'anthropic') throw new Error(ANTHROPIC_SUBSCRIPTION_SENTENCE);
+      if (isFerretryKey(harness) && key === 'openai') throw new Error(OPENAI_SUBSCRIPTION_SENTENCE);
       if (harness === 'opencode' && key === 'anthropic')
         throw new Error('OpenCode refuses an Anthropic subscription; choose an API key or endpoint login');
       if (harness === 'opencode' && file.store !== 'environment')

@@ -28,6 +28,7 @@ import {
   type ModelPriceCatalog,
   ProviderPresetCatalogSchema,
 } from '../index.ts';
+import type { ProviderPlan } from '../provider-plan.ts';
 import realProviderPresets from './provider-presets.json';
 
 /**
@@ -64,6 +65,8 @@ export function sampleLogin(id: string, overrides: Partial<LoginView> = {}): Log
 }
 
 export interface FakeLogins extends LoginsApi {
+  /** What `providerPlan` answers for one login (default: no such login). Names only, never a value. */
+  setProviderPlan(id: string, plan: Result<ProviderPlan, string>): void;
   setLogins(logins: readonly LoginView[]): void;
   /** What `environmentTemplates` answers (default none): variable templates, never a secret's value. */
   setTemplates(templates: readonly EnvironmentLoginTemplate[]): void;
@@ -151,6 +154,7 @@ export function fakeLogins(initial: readonly LoginView[] = []): FakeLogins {
   let prices: readonly ModelPriceCatalog[] = [];
   let sources: ModelCatalogSourcesView = ModelCatalogSourcesSchema.parse({ catalogs: {}, presets: [] });
   let spendAnswer: AuthorizedOutcome = { kind: 'refused' };
+  const plans = new Map<string, Result<ProviderPlan, string>>();
   const spends: FakeLogins['spends'] = [];
   const list = (): LoginList => LoginListSchema.parse({ format: 1, machine: 'fake', logins });
   return {
@@ -158,7 +162,11 @@ export function fakeLogins(initial: readonly LoginView[] = []): FakeLogins {
     launchRefusal: async (id, harness) =>
       harness === 'opencode' && logins.find(login => login.id === id)?.store !== 'environment'
         ? 'OpenCode refuses subscription sign-ins, including Anthropic Claude subscriptions; choose an API key or endpoint login'
-        : undefined,
+        : (harness === 'ferretry-free' || harness === 'ferretry-strict') &&
+            logins.find(login => login.id === id)?.store !== 'environment'
+          ? 'The built-in agent spends API keys, proxies and endpoints only; pick an API key or another login.'
+          : undefined,
+    providerPlan: async id => plans.get(id) ?? err(`there is no login named ${id} the built-in agent can spend`),
     get: async id => logins.find(login => login.id === id),
     quota: async id => logins.find(login => login.id === id)?.usage,
     environmentTemplates: async () => templates,
@@ -179,6 +187,9 @@ export function fakeLogins(initial: readonly LoginView[] = []): FakeLogins {
     },
     setLogins: next => {
       logins = [...next];
+    },
+    setProviderPlan: (id, plan) => {
+      plans.set(id, plan);
     },
     setModelSources: next => {
       sources = next;

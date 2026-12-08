@@ -81,6 +81,9 @@ const EXCLUSIVE: readonly { readonly tool: string; readonly preset: string; read
   { tool: 'kiro', preset: 'kiro-api-key', variable: 'KIRO_API_KEY' },
 ];
 
+/** The built-in agent's two harness keys (`ferretry-free`, `ferretry-strict`): they spend any environment login that can be planned (`provider-plan.ts`). */
+export const FERRETRY_HARNESS_KEYS: readonly string[] = ['ferretry-free', 'ferretry-strict'];
+
 /** Those tools: the registered tools beyond Claude Code and Codex that a login can be made for by its key. */
 export const SPENDER_TOOLS: readonly string[] = EXCLUSIVE.map(item => item.tool);
 
@@ -139,7 +142,7 @@ export const credentialHarnessKeys = (credential: HalvedCredential): readonly st
         ...credentialHarnesses(credential).map(harnessKey),
         // A tool of a SHARED provider key (dsh, on a DeepSeek login) comes in addition to these, never instead of one (`key-tools.ts`).
         ...(credential.store === 'environment'
-          ? ['opencode', ...(owner.kind === 'shared' ? keyToolsOf(credential) : [])]
+          ? ['opencode', ...FERRETRY_HARNESS_KEYS, ...(owner.kind === 'shared' ? keyToolsOf(credential) : [])]
           : []),
       ];
 };

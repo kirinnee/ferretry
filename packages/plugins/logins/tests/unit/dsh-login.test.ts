@@ -118,14 +118,14 @@ const keysOf = (name: string): readonly string[] => {
 };
 
 test('a DeepSeek login is spent by dsh AND by every tool that spent it before, none taken away', () => {
-  expect(keysOf('ds')).toEqual(['claude-code', 'codex', 'opencode', 'dsh']);
-  expect(keysOf('ds-claude-only')).toEqual(['claude-code', 'opencode', 'dsh']);
-  expect(keysOf('ds-shared')).toEqual(['codex', 'opencode', 'dsh']);
+  expect(keysOf('ds')).toEqual(['claude-code', 'codex', 'opencode', 'ferretry-free', 'ferretry-strict', 'dsh']);
+  expect(keysOf('ds-claude-only')).toEqual(['claude-code', 'opencode', 'ferretry-free', 'ferretry-strict', 'dsh']);
+  expect(keysOf('ds-shared')).toEqual(['codex', 'opencode', 'ferretry-free', 'ferretry-strict', 'dsh']);
 });
 
 test('the declared preset decides: other tools’ keys beside a DeepSeek login never take it over, and a DeepSeek key beside another preset never makes it dsh’s', async () => {
-  expect(keysOf('ds-extras')).toEqual(['claude-code', 'opencode', 'dsh']);
-  expect(keysOf('other-plus-ds')).toEqual(['claude-code', 'opencode']);
+  expect(keysOf('ds-extras')).toEqual(['claude-code', 'opencode', 'ferretry-free', 'ferretry-strict', 'dsh']);
+  expect(keysOf('other-plus-ds')).toEqual(['claude-code', 'opencode', 'ferretry-free', 'ferretry-strict']);
   // dsh gets the DeepSeek key and neither Kiro’s key nor the Copilot token the same file carries.
   expect(await kinds.endpoint.env('ds-extras', 'dsh')).toEqual({ DEEPSEEK_API_KEY: REFERENCE });
   await expect(kinds['api-key'].env('other-plus-ds', 'dsh')).rejects.toThrow('cannot be spent by dsh');
@@ -138,14 +138,19 @@ test('a DeepSeek-preset login that carries no DeepSeek key at all is not dsh’s
     preset: 'deepseek',
     claude: { env: { ANTHROPIC_BASE_URL: 'https://x' } },
   };
-  expect(credentialHarnessKeys(bare as never)).toEqual(['claude-code', 'opencode']);
+  expect(credentialHarnessKeys(bare as never)).toEqual(['claude-code', 'opencode', 'ferretry-free', 'ferretry-strict']);
 });
 
 test('a login that is not DeepSeek’s is never offered to dsh, and Copilot’s and sign-in logins keep what they had', () => {
-  expect(keysOf('anthropic-key')).toEqual(['claude-code', 'opencode']);
+  expect(keysOf('anthropic-key')).toEqual(['claude-code', 'opencode', 'ferretry-free', 'ferretry-strict']);
   expect(keysOf('copilot')).toEqual(['copilot']);
   expect(keysOf('subscription')).toEqual(['claude-code']);
-  expect(credentialHarnessKeys({ harness: 'claude', store: 'environment' })).toEqual(['claude-code', 'opencode']);
+  expect(credentialHarnessKeys({ harness: 'claude', store: 'environment' })).toEqual([
+    'claude-code',
+    'opencode',
+    'ferretry-free',
+    'ferretry-strict',
+  ]);
 });
 
 test('dsh is handed the one DeepSeek variable and nothing else of the login', async () => {
@@ -224,7 +229,9 @@ test('the real Logins port lets dsh start on a DeepSeek login, refuses it on oth
     expect(await api.launchRefusal('nobody', 'dsh')).toBe('Login nobody cannot be spent by dsh');
     expect(await kind.env('ds', 'dsh')).toEqual({ DEEPSEEK_API_KEY: REFERENCE });
     const listed = (await api.list()).logins.find(login => login.id === 'ds');
-    expect(listed?.harnesses).toEqual(expect.arrayContaining(['claude-code', 'codex', 'opencode', 'dsh']));
+    expect(listed?.harnesses).toEqual(
+      expect.arrayContaining(['claude-code', 'codex', 'opencode', 'ferretry-free', 'ferretry-strict', 'dsh']),
+    );
   } finally {
     await host.stop();
   }
