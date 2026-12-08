@@ -111,6 +111,12 @@ describe('the Claude Code installer', () => {
     expect(installer.command).toMatch(/\d+ MB/u);
   });
 
+  test('a failed install hands over a command a person can run for the SAME version, not the sentence', () => {
+    const { installer } = world().pinned;
+    expect(installer.manualCommand).toBe(`npm install -g @anthropic-ai/claude-code@${CLAUDE_VERSION}`);
+    expect(installer.manualCommand).not.toBe(installer.command);
+  });
+
   test('a verified tarball installs, and only uname, tar and the program itself ever run (no npm, no node)', async () => {
     const w = world({ versions: { [CANDIDATE]: CLAUDE_VERSION } });
     expect(await w.pinned.installer.installed()).toBeUndefined();

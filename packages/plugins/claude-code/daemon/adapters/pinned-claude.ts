@@ -2,6 +2,7 @@ import type { FencedPath, KernelPorts } from '@ferretry/kernel/contract';
 import { installedPinnedProgram, installPinnedProgram } from '@ferretry/core-ferrets/contract';
 import type { PinnedInstaller } from '../lib/runtimes-kit/installer.ts';
 import { CLAUDE_MEMBER, CLAUDE_PROGRAM, CLAUDE_VERSION } from '../lib/release.ts';
+import { claudeWordsKit } from '../lib/runtimes-kit/words.ts';
 import { probe } from './update-ports.ts';
 
 const megabytes = (bytes: number): number => Math.round(bytes / 1_000_000);
@@ -66,6 +67,8 @@ export function pinnedClaude(
   const largest = Math.max(...CLAUDE_PROGRAM.releases.map(release => release.bytes));
   const installer: PinnedInstaller = {
     command: `download Claude Code ${CLAUDE_VERSION} from registry.npmjs.org (up to ${String(megabytes(largest))} MB; size and SHA-256 are checked first; npm and Node never run)`,
+    // The package name is the plugin's own (`words.ts`); the version is the pin, so the by-hand install is the one we verified.
+    manualCommand: `npm install -g ${claudeWordsKit.install?.npm ?? '@anthropic-ai/claude-code'}@${CLAUDE_VERSION}`,
     run: async () => {
       // A program that does not print exactly the pinned version is checked as a CANDIDATE and never promoted to the path
       // discovery reads, so an earlier install survives and nothing wrong is found later.
