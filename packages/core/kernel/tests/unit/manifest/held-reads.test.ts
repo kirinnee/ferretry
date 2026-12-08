@@ -341,3 +341,44 @@ describe('memoryHeldStore', () => {
     expect(await store.get('c')).toBeUndefined();
   });
 });
+
+describe('a grant refusal drops what the device holds', () => {
+  const refusal = (code: string, status = 403): Error => Object.assign(new Error(code), { status, code });
+  /** A client that held one body, then answers every later read with `failure`. */
+  const refusing = async (failure: Error) => {
+    const { client } = daemon();
+    const store = memoryHeldStore();
+    const held = { ...client, heldStore: store, keeps: () => true };
+    await heldRead(held, 'GET /v1/x');
+    expect(await peekHeld(held, 'GET /v1/x')).toMatchObject({ body: { v: 1 } });
+    const refused: HeldReadClient = {
+      ...held,
+      conditional: async () => {
+        throw failure;
+      },
+    };
+    return { held, refused };
+  };
+
+  it('drops the held body on a 403 grant_not_granted, rethrows it, and the next peek is a miss', async () => {
+    const { held, refused } = await refusing(refusal('grant_not_granted'));
+    await expect(heldRead(refused, 'GET /v1/x')).rejects.toThrow('grant_not_granted');
+    expect(await peekHeld(held, 'GET /v1/x')).toBeUndefined();
+  });
+
+  for (const code of ['grant_step_up_required', 'unlock_required'])
+    it(`keeps the held body on ${code}: the device is owed a prompt, not a wipe`, async () => {
+      const { held, refused } = await refusing(refusal(code));
+      await expect(heldRead(refused, 'GET /v1/x')).rejects.toThrow(code);
+      expect(await peekHeld(held, 'GET /v1/x')).toMatchObject({ body: { v: 1 } });
+    });
+
+  it('keeps the held body on a failure that is not a grant refusal', async () => {
+    const { held, refused } = await refusing(refusal('http_500', 500));
+    await expect(heldRead(refused, 'GET /v1/x')).rejects.toThrow('http_500');
+    expect(await peekHeld(held, 'GET /v1/x')).toMatchObject({ body: { v: 1 } });
+    const plain = { ...refused, conditional: async () => Promise.reject(new Error('unreachable')) };
+    await expect(heldRead(plain, 'GET /v1/x')).rejects.toThrow('unreachable');
+    expect(await peekHeld(held, 'GET /v1/x')).toMatchObject({ body: { v: 1 } });
+  });
+});
