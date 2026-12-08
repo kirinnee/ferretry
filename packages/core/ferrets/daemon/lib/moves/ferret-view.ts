@@ -52,6 +52,7 @@ export function ferretStateOf(status: SessionStatus): FerretState {
     case 'waiting':
     case 'interrupted':
     case 'rate_limited':
+    case 'login_ended':
     case 'stalled':
       return 'idle';
   }

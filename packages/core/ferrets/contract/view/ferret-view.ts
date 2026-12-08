@@ -254,6 +254,7 @@ export const SessionHealthSchema = z.enum([
   'idle',
   'stalled',
   'rate_limited',
+  'login_ended',
   'crashed',
   'unknown',
 ]);
