@@ -105,6 +105,7 @@ export const hasWardenFormErrors = (errors: WardenFormErrors): boolean => Object
 const AUTO_MOVE_TRIGGER_WORDS: Readonly<Record<WardenAutoMoveTrigger, string>> = {
   rate_limited: 'its login hits a usage limit',
   budget_exceeded: 'its login passes its hard spend budget',
+  login_ended: 'its login ends',
 };
 
 /**
