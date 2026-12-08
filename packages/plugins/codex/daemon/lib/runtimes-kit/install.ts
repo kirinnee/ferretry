@@ -1,23 +1,14 @@
 import type { PinnedRelease } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
+import type { RuntimesHarnessKit } from '@ferretry/plugin-runtimes/contract';
 import { installPinnedCodex, pinnedCodexPath } from '../pinned.ts';
 import { CODEX_RELEASES, CODEX_VERSION } from '../release.ts';
 
 /**
  * What Codex hands Runtimes so ticking Codex installs it when nothing here runs it: Ferretry's own pinned copy
  * (`../pinned.ts`), used when no package manager can (a fresh machine, or an npm that cannot write where it installs).
- * The shape is the kit's `installer` member, declared here until Runtimes' contract carries it.
  */
-export interface CodexInstallerKit {
-  readonly installer: {
-    /** One sentence: what is installed, from where and how big. */
-    readonly command: string;
-    /** Never throws on an expected failure. */
-    readonly run: () => Promise<{ readonly installed: boolean; readonly reason?: string }>;
-    /** The pinned program's path when it is on disk. A look at the disk: nothing is run. */
-    readonly installed: () => Promise<string | undefined>;
-  };
-}
+export type CodexInstallerKit = Required<Pick<RuntimesHarnessKit, 'installer'>>;
 
 /** The tree is about 410 MB on disk and about 150 MB to download; the sentence says the bigger one, as dsh's does. */
 const SIZE_MB = 410;
