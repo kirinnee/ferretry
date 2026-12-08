@@ -17,8 +17,11 @@ import {
   harnessConformance,
 } from '@ferretry/core-ferrets/contract/testing';
 import daemon from '../../daemon/index.ts';
+import { antigravityHarness } from '../../daemon/harness.ts';
+import manifest from '../../manifest.ts';
 import { ANTIGRAVITY_CONFIG } from '../../contract/index.ts';
 import { isolatedEnvironment } from '../../daemon/lib/environment.ts';
+import { ANTIGRAVITY_MEMBER, ANTIGRAVITY_VERSION } from '../../daemon/lib/release.ts';
 import { antigravityScreen } from '../../daemon/lib/screen.ts';
 
 const FAKE_AGY = new URL('../fixtures/bin/agy', import.meta.url).pathname;
@@ -113,7 +116,12 @@ describe('Antigravity on one machine sign-in', () => {
     expect(f.harness.runtime?.signIn).toBe('machine');
     expect(f.harness.accepts).toEqual([]);
     expect(f.harness.runtime?.binary).toBe(FAKE_AGY);
-    expect(await f.harness.discover()).toEqual({ found: true, binary: FAKE_AGY, version: '1.5.7' });
+    expect(await f.harness.discover()).toEqual({
+      found: true,
+      binary: FAKE_AGY,
+      version: '1.5.7',
+      source: 'configured',
+    });
     expect((await f.harness.runtime?.models('antigravity'))?.default).toBe('gemini-3.8-flash');
     await f.host.stop();
   });
@@ -132,7 +140,7 @@ describe('Antigravity on one machine sign-in', () => {
   });
   test('with no configured binary it is found on the PATH by name', async () => {
     const f = await fixture({ binary: null });
-    expect(await f.harness.discover()).toEqual({ found: true, binary: FAKE_AGY, version: '1.5.7' });
+    expect(await f.harness.discover()).toEqual({ found: true, binary: FAKE_AGY, version: '1.5.7', source: 'path' });
     expect(f.harness.runtime?.binary).toBe('agy');
     await f.host.stop();
   });
@@ -152,6 +160,29 @@ describe('Antigravity on one machine sign-in', () => {
     ).rejects.toThrow('unsupported MCP server');
     expect(antigravityScreen.read({ visible: 'anything' })).toEqual({ working: true, atPrompt: false, composer: null });
     await f.host.stop();
+  });
+  test('the manifest lets the plugin run the pinned program by its own file name (the stub kernel in install.test.ts cannot see this rule)', async () => {
+    // This plugin's OWN kernel: the one the daemon half is built with, whose spawn the host checks against the manifest.
+    let own: KernelPorts | undefined;
+    const spy = implementDaemon(manifest, {
+      build(ctx) {
+        own = ctx.kernel;
+        return {
+          hooks: {
+            'harnesses:antigravity': antigravityHarness(ctx.kernel, () => ({ permissionMode: 'skip' })),
+            'start.decide': async () => ({ allow: true }),
+          },
+        };
+      },
+    });
+    const host = await testHost({
+      plugins: [harnessOwner, spy],
+      spawn: program => ({ exitCode: 0, signal: null, stdout: `ran ${program}`, stderr: '' }),
+    });
+    const pinned = `/state/antigravity/downloads/agy/${ANTIGRAVITY_VERSION}/${ANTIGRAVITY_MEMBER}`;
+    // The host refuses an undeclared program before it spawns anything: a declared name matches the program's basename.
+    expect(await own?.spawn.run(pinned, ['--version'], { sealed: true })).toMatchObject({ exitCode: 0 });
+    await host.stop();
   });
   test('a missing binary leads with the install link (a 2-line clamp keeps it) then says it needs a Google sign-in, and a start is unavailable', async () => {
     const f = await fixture({ binary: '/nonexistent/agy' });
