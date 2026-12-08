@@ -17,6 +17,7 @@ import {
 
 const DIALOGS = join(import.meta.dir, '../../fixtures/harness-dialogs');
 const PERMISSIONS = join(import.meta.dir, '../../fixtures/permission-prompts');
+const LOGIN_ENDED = join(import.meta.dir, '../../fixtures/login-ended');
 const fixture = (name: string): string => readFileSync(join(DIALOGS, `${name}.txt`), 'utf8');
 
 const RULE = '─'.repeat(40);
@@ -632,5 +633,113 @@ describe('a notice with no rows to choose (Claude in Chrome, 2.1.327)', () => {
     );
 
     should([readHarnessDialogFrame(bare), readHarnessDialogFrame(confirm)]).deepEqual([undefined, undefined]);
+  });
+});
+
+describe('the login-ended line (Claude Code 2.1.327 wording, read off real dead-login panes)', () => {
+  const COMPOSER = [
+    RULE,
+    '❯ ',
+    RULE,
+    '  👤 dev │ 🤖 Sonnet 5.5 │ 📂 project',
+    '  ⏵⏵ bypass permissions on (shift+tab to cycle)',
+  ];
+  const frameOf = (...above: string[]): string => [...above, ...COMPOSER].join('\n');
+  const kindOf = (frame: string): string | undefined => parseHarnessDialog(frame)?.kind;
+
+  it('reads the real dead-login frames as login-ended, with no option and nothing selected', () => {
+    for (const name of ['claude-login-ended-time-limit', 'claude-login-ended-repeated']) {
+      const frame = readFileSync(join(LOGIN_ENDED, `${name}.txt`), 'utf8');
+      const read = readHarnessDialogFrame(frame);
+      should({ name, kind: read?.dialog.kind, cursorRead: read?.cursorRead }).eql({
+        name,
+        kind: 'login-ended',
+        cursorRead: true,
+      });
+      should(read?.dialog.options).eql([]);
+      should(read?.dialog.selected).be.undefined();
+      should(paneBlockingDialog(frame)).equal('Harness dialog — Login reached its time limit · Please run /login');
+    }
+  });
+
+  it('reads every wording of the ended login, bare or with its run-/login tail, wrapped or not', () => {
+    const wordings = [
+      '● Login reached its time limit · Please run /login',
+      '● Login expired · Please run /login',
+      '● OAuth token revoked · Please run /login',
+      '● OAuth token revoked',
+      '● Please run /login',
+    ];
+    should(wordings.map(line => kindOf(frameOf('', line, '')))).deepEqual(wordings.map(() => 'login-ended'));
+    should(kindOf(frameOf('', '● Login reached its time limit · Please run', '  /login', ''))).equal('login-ended');
+  });
+
+  it('keeps one id however many times the line repeats, and a different id for a different wording', () => {
+    const once = parseHarnessDialog(frameOf('', '● Login expired · Please run /login'));
+    const twice = parseHarnessDialog(
+      frameOf('● Login expired · Please run /login', '', '● Login expired · Please run /login'),
+    );
+    const other = parseHarnessDialog(frameOf('', '● OAuth token revoked'));
+
+    should(twice?.id).equal(once?.id);
+    should(other?.id).not.equal(once?.id);
+    should(HarnessDialogSchema.safeParse(once).success).be.true();
+  });
+
+  it('still reads it with a draft in the composer, and with no "Not logged in" status', () => {
+    const draft = [
+      '● Login expired · Please run /login',
+      '',
+      RULE,
+      '❯ Once fixed, resend your message',
+      RULE,
+      '  ? for shortcuts',
+    ];
+
+    should(kindOf(draft.join('\n'))).equal('login-ended');
+  });
+
+  it('reads nothing when the words are only QUOTED inside a sentence', () => {
+    const quotes = [
+      '● The error said "Login reached its time limit · Please run /login", so I am checking the login.',
+      '● It printed Login reached its time limit · Please run /login on claude-4.',
+      '● Login reached its time limit · Please run /login is what claude-4 shows; claude-atomi is healthy.',
+      '● "Login reached its time limit · Please run /login"',
+    ];
+    should(quotes.map(line => kindOf(frameOf('', line, '')))).deepEqual(quotes.map(() => undefined));
+  });
+
+  it('reads nothing when the whole line is quoted but something was said after it', () => {
+    const frame = frameOf(
+      '● Login reached its time limit · Please run /login',
+      '',
+      '● That was the old login; the new one works.',
+      '',
+    );
+
+    should(kindOf(frame)).be.undefined();
+  });
+
+  it('reads nothing when the line is a tool result or a prompt echo, not a conversation item of Claude’s own', () => {
+    const result = frameOf('● Bash(cat note.txt)', '  ⎿  Login reached its time limit · Please run /login', '');
+    const echo = frameOf('❯ Login reached its time limit · Please run /login', '');
+
+    should([kindOf(result), kindOf(echo)]).deepEqual([undefined, undefined]);
+  });
+
+  it('reads nothing from the words in a pane with no composer under them', () => {
+    should(kindOf('● Login reached its time limit · Please run /login')).be.undefined();
+    should(
+      kindOf(['● Login reached its time limit · Please run /login', '', '  some other output'].join('\n')),
+    ).be.undefined();
+  });
+
+  it('reads nothing from an idle healthy composer', () => {
+    should(kindOf(frameOf('● Done.', ''))).be.undefined();
+  });
+
+  it('is not shadowed by, and does not shadow, a real dialog with a footer', () => {
+    should(parseHarnessDialog(fixture('claude-2.1.281-spend-limit'))?.kind).equal('usage-limit');
+    should(parseHarnessDialog(fixture('claude-2.1.220-mcp-servers'))?.kind).equal('mcp-servers');
   });
 });

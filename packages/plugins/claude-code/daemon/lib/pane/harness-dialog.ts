@@ -352,6 +352,73 @@ export function parseHarnessDialog(pane: string): HarnessDialog | undefined {
 const namesOf = (dialog: HarnessDialog): string[] => [dialog.id, recordedDialogId(dialog)];
 
 /**
+ * CLAUDE'S "THE LOGIN ENDED" LINE, read as the dialog kind `login-ended`. It is NOT a modal: Claude Code prints
+ * `● Login reached its time limit · Please run /login` into the conversation, keeps the composer live, and answers every
+ * message after it with the same line (read off four real dead-login ferret panes on this box, 2026-12-08;
+ * the wording is Claude Code 2.1.327's — the snapshots do not record a version).
+ *
+ * A DIALOG HERE IS ONLY A HINT. Logins decides a login has ended from the login's own file, never from this frame; the
+ * hint just makes it read that file now. Even so, free text is unsafe — two of four sessions whose screen said "reached
+ * its time limit" were on a healthy login and were QUOTING it — so the frame must match all of:
+ *
+ *   1. the message is the WHOLE of the newest conversation item (a `●` line holding nothing but the message, wrapped
+ *      continuation lines joined): a sentence that merely contains the words is never it;
+ *   2. nothing follows that item but blank lines, then the composer's two full-width rules, the composer's own lines
+ *      between them, and the status lines under them (at most {@link STATUS_LINES}) — so the message is what Claude
+ *      last said, not something above later output.
+ *
+ * PURE AND TOTAL: lines in, a frame or `undefined` out.
+ */
+const LOGIN_ENDED_MESSAGE =
+  /^(?:login reached its time limit|login expired|oauth token revoked)(?: · please run \/login)?\.?$|^please run \/login$/iu;
+
+/** How many status-bar lines Claude draws under the composer (3 measured; room for a wrapped one). */
+const STATUS_LINES = 6;
+
+/** How many lines the composer itself may span between its two rules (it grows with a long draft). */
+const COMPOSER_LINES = 12;
+
+/** How many lines a wrapped message may run to. */
+const MESSAGE_LINES = 3;
+
+/** A conversation item's own head: Claude's `●` (assistant), `❯` (a prompt echo), `⎿` (a result) or a tool-call `●`. */
+const ITEM_HEAD = /^\s*[●❯⎿]/u;
+
+function loginEndedFrame(lines: readonly string[]): HarnessDialogFrame | undefined {
+  // Under the composer: status lines only, then the lower rule, the composer, the upper rule.
+  const lower = lines.findLastIndex(line => RULE.test(line));
+  if (lower < 0 || lines.length - 1 - lower > STATUS_LINES) return undefined;
+  let upper = -1;
+  for (let index = lower - 1; upper < 0 && index >= Math.max(0, lower - COMPOSER_LINES - 1); index -= 1)
+    if (RULE.test(lines[index] as string)) upper = index;
+  if (upper < 0) return undefined;
+  // The newest item ends at the last non-blank line over the upper rule and starts at its `●` head.
+  let end = upper - 1;
+  while (end >= 0 && blank(lines[end])) end -= 1;
+  if (end < 0) return undefined;
+  let start = end;
+  while (start > 0 && end - start < MESSAGE_LINES && !ITEM_HEAD.test(lines[start] as string)) start -= 1;
+  if (!/^\s*●/u.test(lines[start] as string)) return undefined;
+  const text = lines
+    .slice(start, end + 1)
+    .map(line => line.trim())
+    .join(' ')
+    .replace(/^●\s*/u, '')
+    .replace(/\s+/gu, ' ');
+  if (!LOGIN_ENDED_MESSAGE.test(text)) return undefined;
+  // No row to choose and no modal to close: Esc on the live composer does nothing, and the schema wants a way out.
+  const dialog = {
+    harness: 'claude-code' as const,
+    kind: 'login-ended' as const,
+    title: clip(text, LIMITS.title),
+    options: [],
+    escape: 'dismiss',
+  };
+  const read: HarnessDialog = { id: promptDigest(JSON.stringify(dialog)), ...dialog };
+  return { dialog: read, cursorRead: true, names: namesOf(read) };
+}
+
+/**
  * The dialog this frame is parked on, with whether its cursor was read: `undefined` only when it shows no dialog at all.
  * An answer needs this, not {@link parseHarnessDialog}: a dialog that changed is GONE, but one whose cursor cannot be
  * read is still there, and the person must be told to answer it at the terminal instead.
@@ -362,7 +429,8 @@ export function readHarnessDialogFrame(pane: string): HarnessDialogFrame | undef
   const lines = all.slice(from);
   const footerAt = lines.length - 1;
   const footer = (lines[footerAt] as string).trim();
-  if (!FOOTER.test(footer) || !FOOTER_KEY.test(footer)) return undefined;
+  // No key-hint footer: not a modal. Claude's "login ended" line sits in a live conversation (see loginEndedFrame).
+  if (!FOOTER.test(footer) || !FOOTER_KEY.test(footer)) return loginEndedFrame(lines);
   if (parsePermissionPrompt(pane) !== undefined) return undefined;
   const list = hooksList(lines, footer);
   if (list !== undefined) return { dialog: list, cursorRead: true, names: namesOf(list) };
