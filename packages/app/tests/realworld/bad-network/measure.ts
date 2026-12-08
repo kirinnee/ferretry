@@ -33,7 +33,7 @@ import {
   routeBytes,
   sessionsAt,
 } from './phases.ts';
-import { chatDarkSends, chatReplies, chatResume, chatSends } from './chat.ts';
+import { chatDarkSends, chatReopen, chatReplies, chatResume, chatSends } from './chat.ts';
 import type { RouteEntry } from './phases.ts';
 import type { World } from './world.ts';
 import { LEAD_FERRET } from './seed.ts';
@@ -555,6 +555,14 @@ export const measureProfile = async (
       'chatReply',
       () =>
         chatReplies(
+          { world, context, options: { runs: options.runs, blackoutMs: options.blackoutMs, log: options.log } },
+          out,
+        ),
+    ],
+    [
+      'chatReopen',
+      () =>
+        chatReopen(
           { world, context, options: { runs: options.runs, blackoutMs: options.blackoutMs, log: options.log } },
           out,
         ),

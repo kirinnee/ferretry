@@ -675,8 +675,29 @@ export const transcriptEntriesFromLog = (
   return projectDeliveries(projectRecords(records, now), clientName);
 };
 
+/**
+ * WHAT THIS DEVICE HELD of one chat from its last visit, read with no request (`chat-reads.ts`): the transcript tail
+ * and, when held, the send ledger and the queue, with when the store last saw the daemon say the tail.
+ */
+export interface HeldChat {
+  readonly tail: LogPage;
+  readonly savedAt: number;
+  readonly sends?: readonly unknown[];
+  readonly queue?: readonly QueuedMessage[];
+}
+
+/** What {@link ChatRefreshInput.onHeld} draws: the held tail as rows, and the ledger and queue as they were. */
+export interface HeldPaint {
+  readonly entries: readonly TranscriptEntry[];
+  readonly savedAt: number;
+  readonly sends?: readonly unknown[];
+  readonly queue?: readonly QueuedMessage[];
+}
+
 /** What the refresh reads, bound to one daemon's client (`chat-reads.ts`). */
 export interface ChatReadApi {
+  /** What the device held from the last visit (no request). Optional: a reader with no store never asks. */
+  readonly held?: (id: string) => Promise<HeldChat | undefined>;
   /** The ferret's view (`GET /v1/ferrets/:ferretId`). */
   readonly get: (id: string) => Promise<ChatSession>;
   /** One page of the transcript: the tail, or the page `before` a byte (`GET …/log-page`). */
@@ -744,6 +765,12 @@ export interface ChatRefreshInput {
   readonly intervalMs?: number;
   readonly environment: ChatRefreshEnvironment;
   readonly onTranscript: (entries: readonly TranscriptEntry[]) => void;
+  /**
+   * The chat as this device HELD it, drawn once at the start, before any read has answered, and never after the first
+   * live transcript has landed. DISPLAY ONLY: what it hands over is drawn and nothing is sent for it. Absent: the chat
+   * draws nothing until the daemon answers.
+   */
+  readonly onHeld?: (held: HeldPaint) => void;
   /**
    * Every good read's raw TAIL text, before it is parsed: what the session cache keeps for the next
    * open. Older pages the reader scrolled up through are not kept — the next open starts at the tail.
@@ -860,6 +887,11 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
   let older: 'idle' | 'loading' | 'error' = 'idle';
   let olderLoad: Promise<void> | null = null;
   let said: TranscriptHistoryStatus | undefined;
+  /** Whether a live read of the transcript has landed: the held copy is never drawn after it. */
+  let liveLanded = false;
+  /** Whether a live read of the ledger, or of the queue, has landed: a held one is never drawn over it. */
+  let liveSends = false;
+  let liveQueue = false;
 
   const historyStatus = (): TranscriptHistoryStatus => {
     if (history.tail === null) return 'unavailable';
@@ -1030,6 +1062,7 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
   const drawTranscript = async (): Promise<void> => {
     const { tail } = await readTranscript();
     if (stopped) return;
+    liveLanded = true;
     input.onLog?.(tail);
     input.onTranscript(historyEntries());
     sayHistory();
@@ -1051,6 +1084,7 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
       .then(([logs, session, sends, queue]) => {
         if (stopped) return;
         if (queue.status === 'fulfilled' && queue.value !== undefined) {
+          liveQueue = true;
           input.onQueue?.(queue.value);
           queueReadAt = environment.now?.() ?? queueReadAt;
           queueFailures = 0;
@@ -1059,7 +1093,10 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
           queueRetryAt =
             (environment.now?.() ?? 0) + Math.min(QUEUE_RETRY_MS * 2 ** (queueFailures - 1), QUEUE_FALLBACK_MS);
         }
-        if (sends.status === 'fulfilled' && sends.value !== undefined) input.onSends?.(sends.value);
+        if (sends.status === 'fulfilled' && sends.value !== undefined) {
+          liveSends = true;
+          input.onSends?.(sends.value);
+        }
         if (sends.status === 'rejected') input.onSendsFailed?.(errorMessage(sends.reason));
         const errors: string[] = [];
         const quiet = input.quiet ?? (() => false);
@@ -1130,8 +1167,32 @@ export const startChatRefresh = (input: ChatRefreshInput): ChatRefreshControl =>
     }, NUDGE_SETTLE_MS);
   };
 
+  /**
+   * The held chat, drawn at once from the device store while the live reads are still in flight. It is paint only: it
+   * never enters `history` (the first live read asks for the whole tail, with the held etag, and confirms or replaces
+   * it), and it is dropped when a live read got there first.
+   */
+  const paintHeld = async (): Promise<void> => {
+    const held = await (input.api.held?.(input.ferretId) ?? Promise.resolve(undefined)).catch(() => undefined);
+    if (held === undefined || stopped || liveLanded || input.onHeld === undefined) return;
+    const placed = withTail(EMPTY_HISTORY, held.tail);
+    if (placed.kind !== 'applied') return;
+    input.onHeld({
+      entries: transcriptEntriesFromLog(
+        historyLog(placed.history),
+        undefined,
+        undefined,
+        historyOffsets(placed.history),
+      ),
+      savedAt: held.savedAt,
+      ...(held.sends === undefined || liveSends ? {} : { sends: held.sends }),
+      ...(held.queue === undefined || liveQueue ? {} : { queue: held.queue }),
+    });
+  };
+
   const interval = environment.setInterval(tick, Math.max(1_000, input.intervalMs ?? 3_000));
   const stopVisibility = environment.onVisibility(() => void refresh());
+  void paintHeld();
   const initial = refresh();
 
   const acted = (): void => {

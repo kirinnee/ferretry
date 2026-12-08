@@ -21,7 +21,7 @@
  */
 
 import { isCarrierOutage, useChatScrollSlot, useDaemonControls, useOptionalRouter } from '@ferretry/app';
-import { useLayoutMode } from '@ferretry/app/ui';
+import { StaleMark, useLayoutMode } from '@ferretry/app/ui';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -37,9 +37,6 @@ import {
   setForegroundPinScope,
 } from '../composer/seam.ts';
 import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
-import { isDeviceRefused } from '../features/offline-copy/device-refused.ts';
-import { OfflineCopyNote } from '../features/offline-copy/offline-copy-note.tsx';
-import { useOfflineCopy } from '../features/offline-copy/use-offline-copy.ts';
 import { QueueActionsContext } from '../queue/queue-actions-context.tsx';
 import { joinOutbox, joinQueue, queueActions } from '../queue/send-queue.ts';
 import { useSendView } from '../queue/use-send-view.ts';
@@ -52,6 +49,7 @@ import { type ChatSession, unreadChatSession } from './chat-session.ts';
 import {
   type ChatRefreshControl,
   type ChatRefreshEnvironment,
+  type HeldPaint,
   queueWatcher,
   sendCanceller,
   sendRetrier,
@@ -61,7 +59,7 @@ import {
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
 import { placeLedgerRows } from './ledger-placement.ts';
 import { landedIdsShown, machineShownIds } from './waiting-fold.ts';
-import { type LedgerSendRecord, ledgerFeed, parseLedgerSendsResponse } from './send-ledger.ts';
+import { type LedgerSendRecord, ledgerFeed, markLedgerUnread, parseLedgerSendsResponse } from './send-ledger.ts';
 import { type AskReply, SessionChatPage } from './session-chat-page.tsx';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
 import type { TranscriptEntry } from './transcript-entries.ts';
@@ -146,11 +144,11 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   const readingPosition = useChatScrollSlot(daemonFerretKey(scope));
   const [view, setView] = useState<ChatSession | null>(null);
   const [entries, setEntries] = useState<readonly TranscriptEntry[]>([]);
-  /** Whether a live read of the transcript has landed: until it has, the offline copy (if any) is what is drawn. */
+  /** Whether a live read of the transcript has landed: until it has, the copy this device held (if any) is what is drawn. */
   const [landed, setLanded] = useState(false);
-  const offline = useOfflineCopy(daemonId, ferretId, entries, landed);
-  const wipeOfflineCopy = useRef(offline.wipe);
-  wipeOfflineCopy.current = offline.wipe;
+  /** The chat as the device store held it from the last visit: drawn until the first live read lands, never sent again. */
+  const [held, setHeld] = useState<HeldPaint | null>(null);
+  const heldEntries = landed || held === null ? null : held.entries;
   /** The ferret's send ledger — where each message the reader (or a teammate) sent actually went. */
   const [sends, setSends] = useState<readonly LedgerSendRecord[]>([]);
   /** The ferret's durable queue — the first ticks of a message, before the ledger has it (`queue/send-queue.ts`). */
@@ -181,6 +179,20 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
         setLanded(true);
       },
       onHistory: setHistoryStatus,
+      // DISPLAY ONLY: the held tail, ledger and queue are drawn and nothing is sent for them. The held ledger's open
+      // rows are marked unread from the moment the store saw them, so none claims the daemon's current word.
+      onHeld: copy => {
+        setHeld(copy);
+        if (copy.sends !== undefined)
+          setSends(
+            markLedgerUnread(parseLedgerSendsResponse(copy.sends), {
+              reason: 'this is the copy held on this device',
+              lastReadAt: copy.savedAt,
+              nowMs: Date.now(),
+            }),
+          );
+        if (copy.queue !== undefined) setQueue(copy.queue);
+      },
       onSends: rows => ledger.onSends(parseLedgerSendsResponse(rows)),
       onSendsFailed: ledger.onSendsFailed,
       onQueue: setQueue,
@@ -192,11 +204,8 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
       onError: setError,
       onTranscriptUnbound: setTranscriptUnbound,
       // A lost carrier is said once by the connection model: the last good view stays, and this says nothing.
-      // A device refusal (`4403`) wipes this machine's offline COPY and says it out loud (not quiet); the outbox stays.
-      quiet: reason => {
-        if (isDeviceRefused(reason)) wipeOfflineCopy.current();
-        return isCarrierOutage(reason);
-      },
+      // A device refusal (`4403`) is said out loud (not quiet); the shell wipes what this device held, the outbox stays.
+      quiet: isCarrierOutage,
     });
     refreshControl.current = control;
     return () => {
@@ -283,8 +292,8 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   const machineSends = useMemo(() => joinQueue(sends, queue), [sends, queue]);
   // What the machine's rows alone would show: this device's row stays, under the send id, until then.
   const machineShown = useMemo(
-    () => machineShownIds(offline.entries ?? entries, machineSends, Date.now()),
-    [offline.entries, entries, machineSends],
+    () => machineShownIds(heldEntries ?? entries, machineSends, Date.now()),
+    [heldEntries, entries, machineSends],
   );
   const joinedSends = useMemo(
     () => joinOutbox(machineSends, outboxEntries, machineShown),
@@ -302,8 +311,8 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   } = useSendView(joinedSends);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `settledTick` re-places the rows when one folds on its own.
   const placedEntries = useMemo(
-    () => placeLedgerRows(offline.entries ?? entries, joinedSends, Date.now(), sendViewState),
-    [offline.entries, entries, joinedSends, sendViewState, settledTick],
+    () => placeLedgerRows(heldEntries ?? entries, joinedSends, Date.now(), sendViewState),
+    [heldEntries, entries, joinedSends, sendViewState, settledTick],
   );
   /** A row's × — puts one undelivered send away on this device; the daemon's ledger is never told. */
   const dismissSend = useCallback<SendDismiss>(record => dismissSends([record.sendId]), [dismissSends]);
@@ -351,7 +360,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
    * its own route) and the composer, with the issue line naming what failed. Only the very first read is waited on.
    */
   const unread = useMemo(() => unreadChatSession(ferretId), [ferretId]);
-  const drawn = view ?? (error === null && offline.entries === null ? null : unread);
+  const drawn = view ?? (error === null && heldEntries === null ? null : unread);
   // What this chat last read of the ferret's turn, for the toolbar's turn word (`toolbar/turn-panel.tsx`): one reading,
   // the refresh's own, so the word follows every turn change the conversation does and never draws an older read.
   const drawnTurn = drawn?.state.turnState;
@@ -366,7 +375,9 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
       <p className="sr-only" data-session-error="" role="alert">
         {issue ?? ''}
       </p>
-      {offline.savedAt === undefined ? null : <OfflineCopyNote savedAt={offline.savedAt} />}
+      {heldEntries === null || held === null ? null : (
+        <StaleMark className="px-3 py-1" now={Date.now()} refreshed={landed} savedAt={held.savedAt} />
+      )}
       {drawn !== null ? (
         <QueueActionsContext.Provider value={queueActionsValue}>
           <ChatTurnContext.Provider value={chatTurn}>
