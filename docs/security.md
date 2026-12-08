@@ -285,7 +285,9 @@ Said plainly, because "zero trust" sounds like more than it is:
   (the machine's rows and key, and the database itself when it was the last machine): when you unpair, forget or remove the
   machine or pair it again (`packages/app/src/shell/runtime.ts`, `#drop`); when it refuses this device (`4403`) or the
   daemon at its address is not the one paired (`#refuse`); and whenever a plugin's standing on the machine changes (the
-  standings handler in `#open`). A read that began before a wipe cannot write itself back. Clearing site data does the same
+  standings handler in `#open`). A plugin list read that got no answer (no connection, a timeout, a `5xx`: a daemon
+  restarting after an update) is not a standing change; the next real answer is compared with the last one. A read that
+  began before a wipe cannot write itself back. Clearing site data does the same
   by the browser's own hand. A narrowed device grant that leaves every plugin's standing alone is **not** a wipe trigger: the
   held body is drawn until the live read is refused (a declared gap).
 - **The chat's offline copy on this device.** So a chat opens on a bad link, the app keeps the last 50 text messages of
