@@ -1454,10 +1454,10 @@
       "guard": {
         "none": "ferret identity records: names, lineage, folders and states, no pane or vault text"
       },
+      "keep": true,
       "key": "GET /v1/ferrets",
       "method": "GET",
       "minimum": "operator",
-      "noStore": true,
       "path": "/v1/ferrets"
     },
     {
