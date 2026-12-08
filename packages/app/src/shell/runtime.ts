@@ -5,7 +5,7 @@ import {
   type RefusedWhy,
   type ShellPluginClient,
 } from '../client/daemon-client.ts';
-import { type Standing, wholeDaemonWhy } from '../client/inventory.ts';
+import { type Standing, standings, wholeDaemonWhy } from '../client/inventory.ts';
 import {
   blockedLine,
   DEVICE_NOT_ACCEPTED_SENTENCE,
@@ -720,19 +720,34 @@ export class ShellRuntime {
     client.onUnasked(() => this.#changed());
     // Seeded from what the client draws NOW (the remembered list, or unread): the first live answer that says the same
     // keeps every half and hook the first draw built, so a reload that changed nothing remounts nothing.
-    let heldStandings: string | undefined = standingsKey(this.surfaces, id => client.standing(id));
+    let drawnStandings = standingsKey(this.surfaces, id => client.standing(id));
+    // The standing the held reads were written under: the REMEMBERED list's, whether or not the client may draw from it.
+    // A plugin on another build than this app (`different`: an update on one side) is not drawn from memory, so the client
+    // seeds `unread`; that first answer is no change for what is held, or every open would wipe the store. With nothing
+    // remembered the standing is unknown, and the first answer wipes.
+    const rememberedStandings =
+      remembered.inventory === undefined ? undefined : standings(remembered.inventory, this.surfaces);
+    let heldStandings: string | undefined =
+      rememberedStandings === undefined
+        ? undefined
+        : standingsKey(this.surfaces, id => rememberedStandings.get(id) ?? { state: 'blocked', reason: 'missing' });
     client.onChange(() => {
-      const standings = standingsKey(this.surfaces, id => client.standing(id));
-      if (standings !== heldStandings) {
-        heldStandings = standings;
+      const live = standingsKey(this.surfaces, id => client.standing(id));
+      if (live !== heldStandings) {
+        heldStandings = live;
         // What a plugin was allowed to say may have narrowed: nothing it said before is drawn again. The whole store goes.
         void this.#held?.for(paired.daemon).wipe();
+      }
+      if (live !== drawnStandings) {
+        drawnStandings = live;
         this.#halves.clearDaemon(paired.daemon);
         this.#hooks.clearDaemon(paired.daemon);
       }
       this.#grants.refresh(paired.daemon);
       this.#changed();
     });
+    // The version the health read learned arrives beside the list, not before it: the shell draws what it now says.
+    client.onVersion(() => this.#changed());
     // A sealed session-end refused this device (S12). Keep the pairing and its key until the person removes it;
     // this page stops dialling and offers "Pair again". A reload asks the daemon again.
     client.onRefused(why => {

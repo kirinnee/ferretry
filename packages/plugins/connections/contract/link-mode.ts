@@ -23,6 +23,8 @@ export type LinkMode = 'normal' | 'saver';
 export interface LinkModePort {
   /** The mode now. */
   linkMode(): LinkMode;
+  /** The median of the newest carrier round trips in ms, or `undefined` where none is fresh (what the app's link class reads). */
+  medianRttMs?(): number | undefined;
   /** Calls `listener` when the mode changes; the returned function stops it. */
   subscribe(listener: () => void): () => void;
 }
@@ -55,6 +57,7 @@ function attach(): void {
  */
 const FOLLOWING: LinkModePort = Object.freeze({
   linkMode: (): LinkMode => published.linkMode(),
+  medianRttMs: (): number | undefined => published.medianRttMs?.(),
   subscribe: (listener: () => void): (() => void) => {
     readers.add(listener);
     if (attached === undefined) attach();
