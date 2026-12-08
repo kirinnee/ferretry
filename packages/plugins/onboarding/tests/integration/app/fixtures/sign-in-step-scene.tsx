@@ -8,6 +8,7 @@
  *   &state=one        Claude is ready, Codex needs a sign-in (the row is open, with Sign in and Use an API key)
  *         ready       both needed one, then both are signed in a moment later (every row Ready)
  *         signing     as `one`; the test presses Sign in and the REAL Codex flow shows its link
+ *   &pool=personal|work   (with state=one) every login file already names that pool; without it no file names one
  *   &motion=reduced   the app's own Motion = Reduced
  */
 import { LivingBackground } from '@ferretry/app/ui';
@@ -39,6 +40,7 @@ if (params.has('style')) {
 if (params.get('motion') === 'reduced') document.documentElement.dataset.motion = 'reduced';
 const mode = params.get('mode') === 'dark' || (params.get('theme') ?? '').endsWith('dark') ? 'dark' : 'light';
 const state = params.get('state') ?? 'one';
+const namedPool = params.get('pool');
 
 const found = (version: string) => ({ found: true as const, version });
 const HARNESSES = [
@@ -86,8 +88,23 @@ const FLOW = {
   state: 'awaiting-callback',
   verificationUrl: 'https://auth.example.test/oauth/authorize?state=fake',
 };
+/** The login files the Personal / Work choice reads and writes: one text per login, as the kernel's config routes serve it. */
+const files = new Map<string, string>();
+const fileOf = (path: string): string => {
+  const id = path.replace(/^logins\//u, '').replace(/\.yaml$/u, '');
+  const harness = id.startsWith('codex') ? 'codex' : 'claude-code';
+  return files.get(path) ?? `harness: ${harness}\nstore: host\n${namedPool === null ? '' : `pool: ${namedPool}\n`}`;
+};
 const client = {
-  call: async (route: string) => {
+  call: async (route: string, options?: { query?: { path?: string }; body?: { path: string; text: string } }) => {
+    if (route === 'GET /v1/config/file') {
+      const path = options?.query?.path ?? '';
+      return { path, exists: true, text: fileOf(path), etag: `etag-${String(files.size)}` };
+    }
+    if (route === 'PUT /v1/config/file' && options?.body !== undefined) {
+      files.set(options.body.path, options.body.text);
+      return { path: options.body.path, etag: 'etag-written', outcome: 'applied' };
+    }
     if (route === 'GET /v1/onboarding') return { harnesses: HARNESSES };
     if (route === 'GET /v1/logins') return current;
     if (route === 'GET /v1/grants') return OPEN;

@@ -14,6 +14,7 @@ import {
 import { type ReactNode, useCallback, useMemo } from 'react';
 import { z } from 'zod';
 import { HarnessViewSchema } from '../../../contract/index.ts';
+import { poolFilesOf } from './pool-files.ts';
 import { type FlowOf, SignInPage } from './sign-in-page.tsx';
 
 /** What each tool opens: its own sign-in slot (Logins fills it), and the subject that locks Logins' add-login panel to its keys. */
@@ -29,6 +30,7 @@ export function createSignInPanel(client: PluginClient) {
       .parse(await client.call('GET /v1/onboarding', { quiet: true })).harnesses ?? [];
   const readLogins = async () => LoginListSchema.parse(await client.call('GET /v1/logins', { quiet: true }));
   const subscribe = (onChange: () => void) => client.subscribe(LoginChanged, onChange);
+  const pools = poolFilesOf(client);
   return function SignInPanel({ step }: PanelProps): ReactNode {
     const daemon = daemonOfClient(client);
     const flowOf = useCallback<FlowOf>(
@@ -49,7 +51,7 @@ export function createSignInPanel(client: PluginClient) {
       },
       [daemon],
     );
-    const stable = useMemo(() => ({ readTools, readLogins, subscribe }), []);
+    const stable = useMemo(() => ({ readTools, readLogins, subscribe, pools }), []);
     return <SignInPage step={step} {...stable} flowOf={flowOf} />;
   };
 }
