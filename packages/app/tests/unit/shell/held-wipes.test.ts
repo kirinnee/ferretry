@@ -14,6 +14,8 @@ import { HeldStores } from '../../../src/storage/held-store.ts';
 import { MemoryHeldBacking } from '../../support/memory-held-backing.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
+import { DaemonClient } from '../../../src/client/daemon-client.ts';
+import { inventoryFromAnswer, type Inventory } from '../../../src/client/inventory.ts';
 import { CORE, FakeTransport, inventoryOf, json, surface } from '../client/fixtures.ts';
 
 const board = surface('board');
@@ -326,5 +328,151 @@ describe('a plugin list that did not answer is not a standing change', () => {
     await first.seed();
     const other = await d.open({}, () => json({ protocol: 99, plugins: [] }));
     expect(await other.holds()).toBe(false);
+  });
+});
+
+/** The machine wants its passkey (the 8 h unlock expired, or a step-up): an answer about the person, not about any plugin. */
+const LOCKED = () => json({ error: 'confirm it is you', code: 'unlock_required' }, 401);
+const LOCKED_403 = () => json({ error: 'confirm it is you', code: 'unlock_required' }, 403);
+const STEP_UP = () => json({ error: 'confirm it is you', code: 'grant_step_up_required' }, 403);
+
+describe('a locked device keeps what it already held, read-only', () => {
+  for (const [name, answer] of [
+    ['401 unlock_required', LOCKED],
+    ['403 unlock_required', LOCKED_403],
+    ['403 grant_step_up_required', STEP_UP],
+  ] as const)
+    test(`a reopen answered ${name} keeps the held reads, and so does the open after the unlock`, async () => {
+      const d = device();
+      const first = await d.open();
+      await first.seed();
+      const locked = await d.open({}, answer);
+      expect(await locked.holds()).toBe(true);
+      const unlocked = await d.open();
+      expect(await unlocked.holds()).toBe(true);
+    });
+
+  test('the locked page still draws from what it remembered: the board stays allowed, the held row is peeked', async () => {
+    const d = device();
+    const first = await d.open();
+    await first.seed();
+    const locked = await d.open({}, LOCKED);
+    const connection = locked.runtime.connection('d1');
+    if (connection.kind !== 'connected') throw new Error('not connected');
+    expect(connection.client.standing('board')).toEqual({ state: 'allowed' });
+    const row = await locked.runtime.client('d1', 'board')?.heldStore?.get(READ);
+    expect(row?.body).toEqual({ rows: ['d1'] });
+  });
+
+  test('the machine locking during the page (a re-read answers locked) keeps the held reads either side of the peek', async () => {
+    const d = device();
+    const page = await d.open();
+    await page.seed();
+    const store = page.runtime.client('d1', 'board')?.heldStore;
+    const connection = page.runtime.connection('d1');
+    if (connection.kind !== 'connected') throw new Error('not connected');
+    expect((await store?.get(READ))?.body).toEqual({ rows: ['d1'] });
+    const transport = connection.transport as FakeTransport;
+    const answer = transport.answer;
+    transport.answer = request => (request.path === '/v1/plugins' ? LOCKED() : answer(request));
+    await connection.client.refresh();
+    await settle();
+    expect(await page.holds()).toBe(true);
+    expect(connection.client.standing('board')).toEqual({ state: 'allowed' });
+    expect((await store?.get(READ))?.body).toEqual({ rows: ['d1'] });
+    transport.answer = answer;
+    await connection.client.refresh();
+    await settle();
+    expect(await page.holds()).toBe(true);
+  });
+
+  test('a locked answer and then a narrowed list still wipes (measured from the last real answer)', async () => {
+    const d = device();
+    const page = await d.open();
+    await page.seed();
+    const connection = page.runtime.connection('d1');
+    if (connection.kind !== 'connected') throw new Error('not connected');
+    const transport = connection.transport as FakeTransport;
+    const answer = transport.answer;
+    transport.answer = request => (request.path === '/v1/plugins' ? LOCKED() : answer(request));
+    await connection.client.refresh();
+    await settle();
+    transport.answer = request =>
+      request.path === '/v1/plugins' ? json(inventoryOf(surfaces, { board: null })) : answer(request);
+    await connection.client.refresh();
+    await settle();
+    expect(await page.holds()).toBe(false);
+  });
+
+  test('a write while locked is still sent and still asks for the unlock; nothing goes without it', async () => {
+    const d = device();
+    const first = await d.open();
+    await first.seed();
+    const asked: unknown[] = [];
+    const transport = new FakeTransport(request =>
+      request.path === '/v1/plugins'
+        ? LOCKED()
+        : request.path === '/v1/health'
+          ? json({ protocol: 1, version: '5.0.0' })
+          : LOCKED(),
+    );
+    const writable = [...CORE, surface('board', { routes: ['POST /v1/write'] })];
+    const remembered = inventoryFromAnswer({ status: 200, body: inventoryOf(writable) }) as Extract<
+      Inventory,
+      { kind: 'read' }
+    >;
+    const client = new DaemonClient({
+      transport,
+      surfaces: writable,
+      remembered,
+      personActing: () => true,
+      passkey: {
+        daemon: {
+          daemon: 'd1',
+          machine: 'laptop',
+          address: 'http://127.0.0.1:40245',
+          deviceId: 'dev',
+          carriers: [],
+          pairedAt: 1,
+          lastSelectedAt: 1,
+        },
+        handler: {
+          ask: async () => false,
+          focus: () => {},
+          locked: () => [],
+          subscribe: () => () => {},
+          need: a => (a.status === 401 ? { kind: 'unlock' } : undefined),
+          confirm: async () => {
+            asked.push('unlock');
+            return false;
+          },
+        },
+      },
+    });
+    await client.start();
+    expect(client.standing('board')).toEqual({ state: 'allowed' });
+    await client
+      .forPackage('board')
+      .call('POST /v1/write')
+      .catch(() => undefined);
+    expect(transport.requests.filter(r => r.path === '/v1/write')).toHaveLength(1);
+    expect(asked).toEqual(['unlock']);
+    client.stop();
+  });
+
+  test('a device the machine does not know (401 unknown_device) still wipes', async () => {
+    const d = device();
+    const first = await d.open();
+    await first.seed();
+    const refused = await d.open({}, () => json({ error: 'unknown device', code: 'unknown_device' }, 401));
+    expect(await refused.holds()).toBe(false);
+  });
+
+  test('a grant narrowed (403 grant_not_granted) still wipes', async () => {
+    const d = device();
+    const first = await d.open();
+    await first.seed();
+    const refused = await d.open({}, () => json({ error: 'not granted', code: 'grant_not_granted' }, 403));
+    expect(await refused.holds()).toBe(false);
   });
 });

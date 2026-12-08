@@ -287,7 +287,9 @@ Said plainly, because "zero trust" sounds like more than it is:
   daemon at its address is not the one paired (`#refuse`); and whenever a plugin's standing on the machine changes (the
   standings handler in `#open`). A plugin list read that got no answer (no connection, a timeout, a `5xx`, a damaged
   answer: a daemon restarting after an update) is not a standing change; the next real answer is compared with the last
-  one. A refusal (`401`/`403`, a locked device included) and another protocol are answers, and wipe. A read that
+  one. A refusal (`401`/`403`) and another protocol are answers, and wipe. **A locked answer is not a refusal** (`unlock_required`
+  after the unlock ended, or a step-up): a locked device keeps showing what it already held, read-only, and acting still
+  needs the passkey. A read that
   began before a wipe cannot write itself back. Clearing site data does the same
   by the browser's own hand. A narrowed device grant that leaves every plugin's standing alone is **not** a wipe trigger: the
   held body is drawn until the live read is refused (a declared gap).

@@ -22,6 +22,7 @@ import {
   eventOwner,
   type Inventory,
   inventoryFromAnswer,
+  isLocked,
   type Standing,
   standings,
   unreadableBecause,
@@ -262,6 +263,8 @@ export class DaemonClient {
   readonly #changeListeners = new Set<() => void>();
   readonly #versionListeners = new Set<() => void>();
   #inventory: Inventory | undefined;
+  /** The last readable list this client drew from (live, or remembered and usable): what a locked machine leaves standing. */
+  #lastRead: Extract<Inventory, { kind: 'read' }> | undefined;
   /** The inventory above is the one this device REMEMBERED, to draw from; no call is admitted until a live read replaces it. */
   #provisional = false;
   readonly #onRead: DaemonClientOptions['onRead'];
@@ -338,6 +341,7 @@ export class DaemonClient {
       );
       if (usable) {
         this.#inventory = remembered;
+        this.#lastRead = remembered;
         this.#standings = drawn;
         this.#provisional = true;
       }
@@ -647,14 +651,19 @@ export class DaemonClient {
     }
     if (this.#stopped) return;
     this.#provisional = false;
-    this.#inventory = inventory;
+    // A LOCKED machine (its unlock expired) is read-only to this device, not blank: the list the device already holds
+    // (the last live one, or the remembered one) keeps drawing, and every act still goes to the daemon, which asks for
+    // the passkey. The list is asked again on the usual backoff.
+    const kept = isLocked(inventory) ? this.#lastRead : undefined;
+    if (inventory.kind === 'read') this.#lastRead = inventory;
+    this.#inventory = kept ?? inventory;
     try {
       this.#onRead?.(inventory);
     } catch {
       // what a device remembers is a convenience; its failure never costs the read
     }
     if (inventory.kind === 'read' && inventory.daemonName !== undefined) this.#learnName?.(inventory.daemonName);
-    this.#standings = standings(inventory, this.#surfaces);
+    this.#standings = standings(this.#inventory, this.#surfaces);
     this.#closeBlockedSockets();
     this.#ensureEvents();
     this.#settle();

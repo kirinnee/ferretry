@@ -59,12 +59,26 @@ interface InventoryRefusal {
 }
 
 /**
- * Whether the daemon said nothing about its plugins: no list yet, or a read that failed on the way (no connection, a
- * timeout, a `5xx`, a `4426`, a damaged body: a daemon restarting after an update). That is not a verdict, so it moves no
- * standing the device keeps anything under. A `401`/`403` refusal and another protocol ARE answers.
+ * Whether the answer is the machine asking for the passkey (`unlock_required`: the 8 h unlock expired; `grant_step_up_required`).
+ * It allowed the device and wants the person: not a refusal of the device, so what the device already holds stays.
+ */
+export function isLocked(inventory: Inventory | undefined): boolean {
+  const code = inventory?.kind === 'unreadable' ? inventory.refusal?.code : undefined;
+  return code === 'unlock_required' || code === 'grant_step_up_required';
+}
+
+/**
+ * Whether the daemon said nothing about its plugins: no list yet, a read that failed on the way (no connection, a
+ * timeout, a `5xx`, a `4426`, a damaged body: a daemon restarting after an update), or a lock ({@link isLocked}). That is
+ * not a verdict, so it moves no standing the device keeps anything under. Any other `401`/`403` refusal and another
+ * protocol ARE answers.
  */
 export function saidNothing(inventory: Inventory | undefined): boolean {
-  return inventory === undefined || (inventory.kind === 'unreadable' && inventory.refusal === undefined);
+  return (
+    inventory === undefined ||
+    isLocked(inventory) ||
+    (inventory.kind === 'unreadable' && inventory.refusal === undefined)
+  );
 }
 
 /** The longest cause kept: a sentence to read to someone, not a log line. */
