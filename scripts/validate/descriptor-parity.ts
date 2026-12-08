@@ -134,6 +134,16 @@ export const KEPT_ROUTES: readonly KeptRoute[] = [
       title: 'R-0134 the ferret list is held on the device: keep, no longer noStore, and no other ferret read is kept',
     },
   },
+  {
+    table: 'route',
+    key: 'GET /v1/agenda/open',
+    reason:
+      "the Inbox's held roll-up is held sealed as view=summary rows, which leave off the long prose; at rest is the title, the reason, the ask and its options, the questions, form field definitions, steps, links, the ask's history entries and your replies, answer receipts, and who raised it and when (an input ask arrives with the list's fixed sentences); an accepted risk, listed in docs/security.md \"The Inbox's held roll-up on this device\"",
+    proof: {
+      file: 'packages/plugins/agenda/tests/unit/daemon/agenda-open-summary.test.ts',
+      title: 'the roll-up is kept on the device and is no longer noStore, with its at-rest reason written beside it',
+    },
+  },
 ];
 
 /** Whether `diff` is the removal of `noStore` that a `KEPT_ROUTES` entry names for this very route. */
