@@ -3,7 +3,6 @@
  * from the generated registry; everything IO from the kernel's adapters.
  */
 import { clearYamlLogSwitches } from '@ferretry/std/yaml';
-import { appendFileSync } from 'node:fs';
 import { chmod, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import type { DaemonImplementation } from '../manifest/implement.ts';
@@ -14,6 +13,7 @@ import { PRODUCT_BINARIES } from './binaries.ts';
 import { PLUGIN_CHILD_FLAG, runPluginChild } from './plugin-child.ts';
 import { runCheck } from './check-run.ts';
 import { bootLog } from './boot-log.ts';
+import { fileLogWriter } from './log-writer.ts';
 import { bootHost } from './host.ts';
 import { listenLocal } from './listener.ts';
 import { operatorLimits } from './operator-limits.ts';
@@ -75,13 +75,8 @@ async function main(): Promise<number> {
     });
   }
   // §9.3: nothing is written before the home is decided (a v4 home has a `logs/fyd.log`): dropped until `onHomeOpened`.
-  const log = bootLog(line => {
-    try {
-      appendFileSync(`${home}/logs/fyd.log`, line, { mode: 0o600 });
-    } catch {
-      // `logs/` is not there
-    }
-  });
+  const writer = fileLogWriter(`${home}/logs/fyd.log`);
+  const log = bootLog(writer.append);
   const sink = filterByLevel(fileLogSink(log.append), resolved.settings.logLevel.value);
   // R247: read once; a value that would lengthen anything refuses the boot, a shortened one is said once.
   const timings = bootTimings(process.env.FYD_TEST_TIMINGS, line => {
@@ -144,6 +139,7 @@ async function main(): Promise<number> {
     () => host.stop(),
     line => process.stderr.write(line),
   );
+  await writer.flush();
   process.exit(0);
 }
 
