@@ -6,6 +6,7 @@ import {
   type StreamSnapshot,
   UNIT_SAMPLES,
   WordsAssembler,
+  KeptAssembler,
   decodeDownlinkUnit,
   encodeUplinkUnit,
   type StreamControl,
@@ -46,6 +47,7 @@ interface Rig {
   /** The ferret ids a send was audited for. */
   readonly audited: string[];
   readonly transcribed: number[];
+  readonly registry: StreamRegistry;
   readonly stream: VoiceStream;
   snapshot(): StreamSnapshot;
   /** Every snapshot sent so far, oldest first. */
@@ -125,6 +127,10 @@ async function rig(
     resolveFerret: overrides.resolveFerret ?? (async reference => reference),
     recordSent: ferretId => void audited.push(ferretId),
     claimFerret: overrides.claimFerret ?? (ferret => registry.claimFerret(ferret)),
+    kept: {
+      keep: (ferretId, kept) => registry.kept.keep('device:d1', ferretId, kept, clock.nowMs()),
+      peek: ferretId => registry.kept.peek('device:d1', ferretId, clock.nowMs()),
+    },
     entry: {
       enter: ferret => registry.enterVoice(ferret, clock.nowMs()),
       leave: ferret => registry.leaveVoice(ferret),
@@ -145,6 +151,7 @@ async function rig(
     entered,
     audited,
     transcribed,
+    registry,
     stream,
     snapshot: () => snapshots().at(-1) as StreamSnapshot,
     snapshots,
@@ -431,6 +438,81 @@ describe('the voice stream: when it sends, and when it must not', () => {
     await speakThenPause(r, { dead: true });
     expect(r.sent).toEqual([]);
     expect(r.snapshot().last).toMatchObject({ turn: 1, outcome: 'cancelled', code: 'phone_silent' });
+  });
+
+  describe('V-5: kept words', () => {
+    const gather = (r: Rig): string | undefined => {
+      const assembler = new KeptAssembler();
+      let whole: string | undefined;
+      for (const snapshot of r.snapshots()) {
+        if (snapshot.kept === undefined) continue;
+        whole = assembler.accept(snapshot.kept)?.words ?? whole;
+      }
+      return whole;
+    };
+
+    test('a turn cancelled because the phone went silent is KEPT for this device and ferret, offered back, never auto-sent', async () => {
+      const r = await rig();
+      r.start(chat);
+      await speakThenPause(r, { dead: true });
+      expect(r.sent).toEqual([]);
+      const entry = r.registry.kept.peek('device:d1', 'fer-1', r.clock.nowMs());
+      expect(entry).toMatchObject({ turn: 1, streamId: 'abc123', state: 'kept' });
+      await r.talk(1_000); // the phone is back: the next units offer the words
+      expect(gather(r)).toBe(entry?.words as string);
+      expect(r.sent).toEqual([]);
+      for (const frame of r.frames) expect(frame.byteLength).toBe(1024);
+    });
+
+    test('the words are offered once per stream, not on every unit', async () => {
+      const r = await rig();
+      r.start(chat);
+      await speakThenPause(r, { dead: true });
+      await r.talk(3_000);
+      const pieces = r.snapshots().filter(snapshot => snapshot.kept !== undefined);
+      expect(pieces).toHaveLength(1);
+    });
+
+    test('a long kept turn arrives in fragments (4,000 bytes of two-byte letters) and reassembles', async () => {
+      const long = 'é'.repeat(2_000);
+      const r = await rig({ engine: { transcribe: async () => ({ text: long, decodeMs: 1, realTimeFactor: 0 }) } });
+      r.start(chat);
+      await speakThenPause(r, { dead: true });
+      await r.talk(4_000);
+      expect(r.snapshots().filter(snapshot => snapshot.kept !== undefined).length).toBeGreaterThan(2);
+      expect(gather(r)).toBe(`(${long})`.slice(1, -1));
+      for (const frame of r.frames) expect(frame.byteLength).toBe(1024);
+    });
+
+    test('over 4 KiB of UTF-8 BYTES is not kept at all (the review L1: bytes, not characters)', async () => {
+      const r = await rig({
+        engine: { transcribe: async () => ({ text: '漢'.repeat(1_400), decodeMs: 1, realTimeFactor: 0 }) },
+      });
+      r.start(chat);
+      await speakThenPause(r, { dead: true });
+      await r.talk(2_000);
+      expect(r.registry.kept.peek('device:d1', 'fer-1', r.clock.nowMs())).toBeUndefined();
+      expect(gather(r)).toBeUndefined();
+      expect(r.snapshot().last).toMatchObject({ outcome: 'cancelled', code: 'phone_silent' });
+    });
+
+    test('a newer cancelled turn replaces the older one for the same ferret', async () => {
+      const r = await rig();
+      r.start(chat);
+      await speakThenPause(r, { dead: true });
+      await r.talk(2_500, { loud: true, dead: true });
+      await r.talk(3_000, { dead: true });
+      const entry = r.registry.kept.peek('device:d1', 'fer-1', r.clock.nowMs());
+      expect(entry?.turn).toBe(2);
+    });
+
+    test('a test stream keeps nothing, and a turn that was sent keeps nothing', async () => {
+      const r = await rig();
+      r.start(chat);
+      await speakThenPause(r);
+      expect(r.sent).toHaveLength(1);
+      expect(r.registry.kept.peek('device:d1', 'fer-1', r.clock.nowMs())).toBeUndefined();
+    });
   });
 
   test('a phone that goes quiet altogether is closed, and nothing is sent', async () => {

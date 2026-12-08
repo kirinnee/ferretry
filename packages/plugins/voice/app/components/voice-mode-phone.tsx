@@ -32,7 +32,14 @@ import type { SttSettings } from '../lib/stt/stt-settings.ts';
 import { PauseWatcher } from '../lib/voice-mode/phone-loop.ts';
 import { ENTRY_RENEW_MS, type StreamState } from '../../contract/index.ts';
 import type { VoiceStreamHandle } from '../lib/stream/voice-stream.ts';
-import { enterVoice, newSessionKey, sendIdOf, sendSpoken } from '../lib/voice-mode/phone-send.ts';
+import {
+  type EnqueueSend,
+  enterVoice,
+  newSessionKey,
+  sendIdOf,
+  sendSpoken,
+  useEnqueueSend,
+} from '../lib/voice-mode/phone-send.ts';
 import { voiceModeSlots } from '../lib/voice-mode/slots.tsx';
 import { type VoiceModeStore, useVoiceMode } from '../lib/voice-mode/voice-mode-store.ts';
 import {
@@ -68,6 +75,8 @@ export interface PhoneSessionProps {
   /** A suite supplies the recognition engine, the meter and the clocks; the page uses the browser's. */
   readonly dictation?: Partial<UseDictationOptions>;
   readonly now?: () => number;
+  /** Conversation's outbox for this machine; a suite supplies its own, the page reads the app hook. */
+  readonly enqueueSend?: EnqueueSend;
 }
 
 export function PhoneSession({
@@ -81,7 +90,10 @@ export function PhoneSession({
   daemon,
   dictation: overrides,
   now = () => globalThis.performance.now(),
+  enqueueSend,
 }: PhoneSessionProps) {
+  const provided = useEnqueueSend();
+  const enqueue = enqueueSend ?? provided;
   // The person's Mute is the shared session's, so a handoff from the machine's panel keeps it: this engine never opens a
   // microphone the person had muted.
   const userMuted = useVoiceMode(store, ferretId).muted;
@@ -105,12 +117,12 @@ export function PhoneSession({
       turnNumber.current += 1;
       const sendId = sendIdOf(sessionKey.current as string, turnNumber.current);
       sending.current = sending.current.then(async () => {
-        const result = await sendSpoken(client, ferretId, text, sendId);
+        const result = await sendSpoken(enqueue, ferretId, text, sendId);
         if (!alive.current) return;
         setNote(result.ok ? NOTE_OF_SENT : `Not sent: ${result.sentence}`);
       });
     },
-    [client, ferretId],
+    [enqueue, ferretId],
   );
 
   const handle = useDictation({
