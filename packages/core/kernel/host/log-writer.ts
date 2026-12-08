@@ -1,8 +1,9 @@
 /**
  * The daemon log sink: lines are buffered in memory and written asynchronously, so a slow disk never holds the loop.
  * The buffer is bounded: when it is full the OLDEST lines are dropped, and the drops are counted and written as one
- * `N lines dropped` line ahead of the lines that were kept. Writes never overlap, so the file keeps its order.
+ * `N lines dropped` line ahead of the lines that were kept. Only ONE write is ever in flight, and lines logged meanwhile stay in the bounded buffer, so a stuck disk cannot grow memory.
  */
+import { appendFileSync } from 'node:fs';
 import { appendFile } from 'node:fs/promises';
 
 /** The most a buffer holds between two flushes: a crash or exit loses at most this much. */
@@ -22,6 +23,8 @@ export interface LogWriter {
   readonly append: (line: string) => void;
   /** Writes everything buffered, in order, and resolves once that write has finished. */
   flush(): Promise<void>;
+  /** Hands the buffered text (dropped-count line included) to a SYNCHRONOUS appender and empties the buffer; for the process exit handler only. */
+  drainSync(appendSync: (text: string) => void): void;
 }
 
 export function createLogWriter(options: LogWriterOptions): LogWriter {
@@ -31,20 +34,36 @@ export function createLogWriter(options: LogWriterOptions): LogWriter {
   let bytes = 0;
   let dropped = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let chain: Promise<void> = Promise.resolve();
+  /** The ONE batch outside the buffer: while it runs, new lines stay buffered (and drop the oldest) instead of queueing. */
+  let writing: Promise<void> | undefined;
 
-  const flush = (): Promise<void> => {
-    if (timer !== undefined) clearTimeout(timer);
-    timer = undefined;
-    const batch = lines;
-    const lost = dropped;
+  const arm = (): void => {
+    timer ??= setTimeout(() => void drain(), interval);
+    timer.unref?.();
+  };
+
+  /** Takes everything buffered, as the text to write (the dropped-count line first), and empties the buffer. */
+  const take = (): string => {
+    const text = (dropped > 0 ? `${dropped} lines dropped (log buffer full)\n` : '') + lines.join('');
     lines = [];
     bytes = 0;
     dropped = 0;
-    const text = (lost > 0 ? `${lost} lines dropped (log buffer full)\n` : '') + batch.join('');
-    if (text === '') return chain;
-    chain = chain.then(() => options.write(text).catch(() => undefined));
-    return chain;
+    return text;
+  };
+
+  const drain = (): Promise<void> => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    if (writing !== undefined) return writing.then(() => drain()); // keep buffering (and dropping) meanwhile
+    const text = take();
+    if (text === '') return Promise.resolve();
+    writing = (async () => options.write(text))()
+      .catch(() => undefined)
+      .finally(() => {
+        writing = undefined;
+        if (lines.length > 0 || dropped > 0) arm();
+      });
+    return writing;
   };
 
   return {
@@ -57,14 +76,34 @@ export function createLogWriter(options: LogWriterOptions): LogWriter {
         bytes -= Buffer.byteLength(old);
         dropped++;
       }
-      timer ??= setTimeout(() => void flush(), interval);
-      timer.unref?.();
+      arm();
     },
-    flush,
+    flush: drain,
+    drainSync: appendSync => {
+      const text = take();
+      if (text !== '') appendSync(text);
+    },
   };
 }
 
 /** The daemon's log file, appended to with the same `0600` mode the synchronous sink used. */
 export function fileLogWriter(path: string, options: Omit<LogWriterOptions, 'write'> = {}): LogWriter {
   return createLogWriter({ ...options, write: text => appendFile(path, text, { mode: 0o600 }) });
+}
+
+/**
+ * Writes the lines still buffered once, synchronously, when the process exits: Bun runs `exit` handlers on an uncaught
+ * throw, an unhandled rejection, `process.exit(n)` and a natural end with `exitCode` set, so a refused boot, a failed
+ * stop and a crash keep their last lines. The batch a write already holds is the OS's; at most one ≤ 64 KiB batch is at risk.
+ */
+export function drainOnExit(writer: LogWriter, path: string, proc: Pick<NodeJS.Process, 'on'> = process): void {
+  proc.on('exit', () =>
+    writer.drainSync(text => {
+      try {
+        appendFileSync(path, text, { mode: 0o600 });
+      } catch {
+        // The process is already leaving; there is nowhere left to report a log that cannot be written.
+      }
+    }),
+  );
 }

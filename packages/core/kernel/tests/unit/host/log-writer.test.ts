@@ -69,3 +69,76 @@ test('writes never overlap: a second flush waits for the first to finish', async
   await Promise.all([first, second]);
   expect(maxActive).toBe(1);
 });
+
+test('a write that never finishes holds memory to the cap plus one in-flight batch', async () => {
+  const handedOver: string[] = [];
+  const writer = createLogWriter({
+    write: text => {
+      handedOver.push(text);
+      return new Promise<void>(() => undefined); // a stuck disk: never resolves
+    },
+    flushIntervalMs: 10_000,
+  });
+  const line = 'y'.repeat(1023) + '\n'; // 1 KiB each
+  for (let round = 0; round < 100; round++) {
+    for (let i = 0; i < 64; i++) writer.append(line);
+    void writer.flush(); // the timer's own call, again and again
+  }
+  let rest = '';
+  writer.drainSync(text => {
+    rest += text;
+  });
+  const held = handedOver.reduce((sum, t) => sum + Buffer.byteLength(t), 0) + Buffer.byteLength(rest);
+  // 6.4 MiB went in; only the one batch the OS has plus the capped buffer may be alive.
+  expect(held).toBeLessThanOrEqual(2 * LOG_BUFFER_BYTES + 200);
+  expect(handedOver.length).toBe(1);
+  expect(/^\d+ lines dropped/.test(rest)).toBe(true);
+});
+
+test('10 MiB of appends during a stuck write keeps the buffer at the cap', () => {
+  const writer = createLogWriter({ write: () => new Promise<void>(() => undefined), flushIntervalMs: 10_000 });
+  writer.append('first\n');
+  void writer.flush();
+  const line = 'z'.repeat(1023) + '\n';
+  for (let i = 0; i < 10 * 1024; i++) writer.append(line);
+  let rest = '';
+  writer.drainSync(text => {
+    rest += text;
+  });
+  expect(Buffer.byteLength(rest)).toBeLessThanOrEqual(LOG_BUFFER_BYTES + 200);
+  expect(/^\d+ lines dropped/.test(rest)).toBe(true);
+});
+
+test('drainSync writes the dropped count and the buffer once, then nothing', () => {
+  const writer = createLogWriter({ write: async () => undefined, flushIntervalMs: 10_000 });
+  writer.append('a\n');
+  writer.append('b\n');
+  const out: string[] = [];
+  writer.drainSync(text => out.push(text));
+  writer.drainSync(text => out.push(text));
+  expect(out).toEqual(['a\nb\n']);
+});
+
+test('lines appended while a write is running are written after it, in order', async () => {
+  const writes: string[] = [];
+  let release: () => void = () => undefined;
+  const writer = createLogWriter({
+    write: text => {
+      writes.push(text);
+      return new Promise<void>(resolve => {
+        release = resolve;
+      });
+    },
+    flushIntervalMs: 10_000,
+  });
+  writer.append('one\n');
+  const first = writer.flush();
+  writer.append('two\n');
+  const second = writer.flush();
+  release();
+  await new Promise(r => setTimeout(r, 5)); // the second batch starts only after the first finished
+  expect(writes).toEqual(['one\n', 'two\n']);
+  release();
+  await Promise.all([first, second]);
+  expect(writes).toEqual(['one\n', 'two\n']);
+});

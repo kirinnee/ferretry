@@ -13,7 +13,7 @@ import { PRODUCT_BINARIES } from './binaries.ts';
 import { PLUGIN_CHILD_FLAG, runPluginChild } from './plugin-child.ts';
 import { runCheck } from './check-run.ts';
 import { bootLog } from './boot-log.ts';
-import { fileLogWriter } from './log-writer.ts';
+import { drainOnExit, fileLogWriter } from './log-writer.ts';
 import { bootHost } from './host.ts';
 import { listenLocal } from './listener.ts';
 import { operatorLimits } from './operator-limits.ts';
@@ -76,6 +76,7 @@ async function main(): Promise<number> {
   }
   // §9.3: nothing is written before the home is decided (a v4 home has a `logs/fyd.log`): dropped until `onHomeOpened`.
   const writer = fileLogWriter(`${home}/logs/fyd.log`);
+  drainOnExit(writer, `${home}/logs/fyd.log`); // every exit path (refused boot, failed stop, crash) keeps its last lines
   const log = bootLog(writer.append);
   const sink = filterByLevel(fileLogSink(log.append), resolved.settings.logLevel.value);
   // R247: read once; a value that would lengthen anything refuses the boot, a shortened one is said once.
