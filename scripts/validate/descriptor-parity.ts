@@ -128,7 +128,7 @@ export const KEPT_ROUTES: readonly KeptRoute[] = [
     table: 'route',
     key: 'GET /v1/ferrets',
     reason:
-      'the ferret list is names, titles, folders, states and launch notices (no pane, vault or credential text); the app holds it sealed per machine (AES-GCM, non-extractable key), wipes it on unpair, refusal and a changed standing, and draws it before the daemon answers',
+      'the ferret list is name, title, folder, state, notice, login, runtime, harness conversation (resume) id, transcript path, provenance, quota and waiting condition (no tokens); the app holds it sealed per machine (AES-GCM, non-extractable key), wipes it on unpair, refusal and a changed standing, and draws it before the daemon answers',
     proof: {
       file: 'packages/core/ferrets/tests/unit/list-compression.test.ts',
       title: 'R-0134 the ferret list is held on the device: keep, no longer noStore, and no other ferret read is kept',

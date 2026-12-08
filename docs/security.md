@@ -266,7 +266,7 @@ Said plainly, because "zero trust" sounds like more than it is:
   `git-accounts`, `grants`, `input-requests`, `phone-approvals`, `security`, `audit`, `push`, `tunnel`, `connector`,
   `vault`, `config`, `mcp`, `terminals`, `shells`, `browser` — a second lock the manifest cannot open
   (`packages/app/src/client/held-routes.ts`, one test per family). A route that is `noStore` today and wants to be held must
-  drop `noStore` and write why a sealed copy at rest is acceptable beside `keep`. **The ferret list** (`GET /v1/ferrets`) is kept: it holds each ferret's name, title, folder, state and launch notice (no pane, vault or credential text), so a held list shows the folders and titles of your ferrets to anyone who can open the browser's files and the key. **How it is stored:** one row per read,
+  drop `noStore` and write why a sealed copy at rest is acceptable beside `keep`. **The ferret list** (`GET /v1/ferrets`) is kept: it holds each ferret's name, title, folder, state, notice, login, runtime, harness conversation (resume) id, transcript path, provenance, quota and waiting condition (no tokens, no pane, vault or credential text), so a held list shows those to anyone who can open the browser's files and the key; a grant refusal (`403 grant_*` other than a step-up) drops it. **How it is stored:** one row per read,
   `{ etag, body }` as JSON sealed with AES-GCM under a non-extractable key per machine, additional data = the machine's id
   and the read's key; the row's name is a hash, so the route and its parameters are not in the clear (the machine's id is,
   to find its rows). **It is a speed bump, not a vault:** the browser keeps the key beside the data, so it stops a casual

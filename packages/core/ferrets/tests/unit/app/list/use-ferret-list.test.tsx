@@ -263,3 +263,46 @@ describe('the live ferret list', () => {
     expect(mounted.container.textContent).toBe('1');
   });
 });
+
+describe('a grant refusal of the list', () => {
+  const refusal = (code: string): Error => Object.assign(new Error(code), { status: 403, code });
+  const reopened = async (failure: Error) => {
+    const store = memoryHeldStore();
+    await probe(listDaemon([ferretSummary('a')], { store }));
+    await mounted?.unmount();
+    mounted = undefined;
+    const daemon = listDaemon([ferretSummary('a')], { store });
+    daemon.failWith = failure;
+    return { daemon, store, line: await probe(daemon) };
+  };
+
+  it('drops the held rows and fails in words, rather than keeping them stale; the next open holds nothing', async () => {
+    const { daemon, line } = await reopened(refusal('grant_not_granted'));
+    expect(line.getAttribute('data-kind')).toBe('failed');
+    expect(line.textContent).toBe('grant_not_granted');
+    await mounted?.unmount();
+    mounted = undefined;
+    daemon.hold = new Promise<void>(() => undefined);
+    const again = await probe(daemon);
+    expect(again.getAttribute('data-kind')).toBe('loading');
+  });
+
+  it('drops live rows too when the answer turns into a refusal', async () => {
+    const daemon = listDaemon([ferretSummary('a')]);
+    const line = await probe(daemon);
+    daemon.failWith = refusal('grant_not_granted');
+    await interact(() => daemon.announce('a'));
+    await settle();
+    expect(line.getAttribute('data-kind')).toBe('failed');
+  });
+
+  it('a step-up or unlock refusal still leaves the held rows drawn, stale', async () => {
+    for (const code of ['grant_step_up_required', 'unlock_required']) {
+      const { line } = await reopened(refusal(code));
+      expect(line.getAttribute('data-kind')).toBe('ready');
+      expect(line.hasAttribute('data-stale')).toBe(true);
+      await mounted?.unmount();
+      mounted = undefined;
+    }
+  });
+});

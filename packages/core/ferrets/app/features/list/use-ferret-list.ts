@@ -13,6 +13,7 @@
  */
 
 import { type ReadPress, readPress } from '@ferretry/app/ui';
+import { isGrantRefusal } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FerretsChanged, type FerretSummary } from '../../../contract/index.ts';
 import type { LiveFerretsClient } from '../../lib/client.ts';
@@ -70,8 +71,11 @@ export function useFerretList(client: LiveFerretsClient): UseFerretList {
           setRead({ kind: 'ready', ferrets, stale: false });
         } catch (reason) {
           if (!alive) break;
+          // A refusal of the grant is not a dropped connection: the held rows were dropped from the store, so drop them here.
           setRead(previous =>
-            previous.kind === 'ready' ? { ...previous, stale: true } : { kind: 'failed', sentence: sentenceOf(reason) },
+            previous.kind === 'ready' && !isGrantRefusal(reason)
+              ? { ...previous, stale: true }
+              : { kind: 'failed', sentence: sentenceOf(reason) },
           );
         }
         if (!queued) break;
