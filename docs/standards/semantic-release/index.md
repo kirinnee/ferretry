@@ -78,7 +78,7 @@ curl -fsSL https://github.com/kirinnee/ferretry/releases/download/TAG/install.sh
 ```
 
 Cutting one is a person's act: `git tag v5.0.0-rc.1 <commit on rebuild/5.0-after> && git push origin v5.0.0-rc.1` (agents never push tags).
-The macOS smoke job still gates the release; the owner's `MACOS_SMOKE=skip` switch skips it as for any other tag. A pre-release
+The macOS smoke job still gates the release, and the owner's `MACOS_SMOKE=skip` switch never skips it for a pre-release (`compile`, `smoke-darwin` and `goreleaser` read the `-` in the tag, so an rc is never published with its darwin binary unproven). The `sign` job does not run for a pre-release either: code from an unprotected branch must never reach `DAEMON_RELEASE_SIGNING_KEY`. A pre-release
 does not self-update to the next one (its update check reads the stable line): run the install line again with the new tag.
 
 ## Release notes
@@ -161,7 +161,7 @@ config, which outranks repo, worktree and global files; an inherited `GIT_CONFIG
    tag.
 4. The tag fires `cd.yaml`, which first proves the darwin-arm64 binary on a macOS runner (required, re-queued
    up to 3 times if GitHub has no runner; see [CI/CD](../ci-cd/index.md#macos-runner-shortage); with the
-   owner's `MACOS_SMOKE=skip` switch both the smoke and the `compile` that feeds it are skipped), then runs
+   owner's `MACOS_SMOKE=skip` switch both the smoke and the `compile` that feeds it are skipped, except for a `-` pre-release tag, which always runs both), then runs
    `nix develop .#releaser -c ./scripts/release/publish.sh`. After it, `sign` and `fury` (Gemfury) run as
    separate jobs; neither blocks the other nor the GitHub release.
 5. `publish.sh` compiles the standalone binaries into `prebuilt/` (it survives GoReleaser's

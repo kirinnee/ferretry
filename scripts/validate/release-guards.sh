@@ -121,6 +121,11 @@ if [[ -f ${cd_workflow} ]]; then
     fail "${cd_workflow}: main-only must admit a tag with a '-' only as vX.Y.Z-rc.N on origin/rebuild/5.0-after"
   json "${cd_workflow}" | jq -e '.jobs.fury.if | contains("!contains(github.ref_name, '"'"'-'"'"')")' >/dev/null ||
     fail "${cd_workflow}: the fury (apt/yum) job must skip a pre-release, which apt upgrade would offer a v4 machine"
+  # Code from an unprotected branch must never reach DAEMON_RELEASE_SIGNING_KEY: the signing job skips a '-' tag.
+  json "${cd_workflow}" | jq -e '.jobs.sign.if | contains("!contains(github.ref_name, '"'"'-'"'"')")' >/dev/null ||
+    fail "${cd_workflow}: the sign job must skip a pre-release, whose code comes from an unprotected branch and must never reach the signing key"
+  json "${cd_workflow}" | jq -e '[.jobs.compile.if, .jobs["smoke-darwin"].if, .jobs.goreleaser.if] | all(contains("contains(github.ref_name, '"'"'-'"'"')"))' >/dev/null ||
+    fail "${cd_workflow}: a pre-release must always run the darwin smoke (compile, smoke-darwin and goreleaser must read the tag, so MACOS_SMOKE=skip never skips an rc)"
   json "${cd_workflow}" | jq -e '[.jobs.goreleaser.steps[] | select((.if // "") | contains("contains(github.ref_name, '"'"'-'"'"')")) | .run // ""]
     | any(contains("isPrerelease"))' >/dev/null ||
     fail "${cd_workflow}: the goreleaser job must prove a '-' tag was published as a GitHub pre-release (gh release view --json isPrerelease)"

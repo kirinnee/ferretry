@@ -105,10 +105,45 @@ describe('scripts/validate/release-guards.sh', () => {
 
     test('a Gemfury (apt/yum) push that no longer skips a pre-release is refused', () => {
       const result = gate(
-        checkout(p => edit(p('.github/workflows/cd.yaml'), " && !contains(github.ref_name, '-') }}", ' }}')),
+        // The first such `if:` is the fury job's (sign comes after it).
+        checkout(p =>
+          edit(
+            p('.github/workflows/cd.yaml'),
+            /(\n    if: \$\{\{ !cancelled\(\) && needs\.goreleaser\.result == 'success') && !contains\(github\.ref_name, '-'\) \}\}/u,
+            '$1 }}',
+          ),
+        ),
       );
       expect(result.status).toBe(1);
       expect(result.err).toContain('fury (apt/yum) job must skip a pre-release');
+    });
+
+    test('a sign job that runs for a pre-release is refused', () => {
+      const result = gate(
+        checkout(p =>
+          edit(
+            p('.github/workflows/cd.yaml'),
+            /(nothing was cancelled\)\.\n    if: [^\n]*?) && !contains\(github\.ref_name, '-'\)/u,
+            '$1',
+          ),
+        ),
+      );
+      expect(result.status).toBe(1);
+      expect(result.err).toContain('sign job must skip a pre-release');
+    });
+
+    test('a smoke that MACOS_SMOKE=skip could skip for a pre-release is refused', () => {
+      const result = gate(
+        checkout(p =>
+          edit(
+            p('.github/workflows/cd.yaml'),
+            "vars.MACOS_SMOKE != 'skip' || contains(github.ref_name, '-') }}",
+            "vars.MACOS_SMOKE != 'skip' }}",
+          ),
+        ),
+      );
+      expect(result.status).toBe(1);
+      expect(result.err).toContain('a pre-release must always run the darwin smoke');
     });
 
     test('a goreleaser job that stops proving the pre-release flag is refused', () => {

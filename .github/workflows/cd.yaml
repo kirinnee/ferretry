@@ -53,7 +53,7 @@ jobs:
     timeout-minutes: 15
     name: Compile Binaries
     needs: main-only
-    if: ${{ vars.MACOS_SMOKE != 'skip' }}
+    if: ${{ vars.MACOS_SMOKE != 'skip' || contains(github.ref_name, '-') }}
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -88,7 +88,7 @@ jobs:
     needs: compile
     # The owner's switch (docs/standards/ci-cd, "macOS runner shortage"): `vars.MACOS_SMOKE == 'skip'` skips the
     # job, and `goreleaser` then says so and publishes the darwin binary unproven. Unset runs it.
-    if: ${{ vars.MACOS_SMOKE != 'skip' }}
+    if: ${{ vars.MACOS_SMOKE != 'skip' || contains(github.ref_name, '-') }}
     permissions:
       contents: read
     uses: ./.github/workflows/smoke-darwin.yaml
@@ -104,7 +104,7 @@ jobs:
     # 'skip'): `compile` AND the smoke both succeeded (a failed compile also leaves `smoke-darwin` skipped,
     # which must never publish). Switch on ('skip'): the owner skipped both, so both are 'skipped' and this job
     # starts at once. A smoke that failed publishes nothing, switch or no switch.
-    if: ${{ !cancelled() && needs.main-only.result == 'success' && ((vars.MACOS_SMOKE != 'skip' && needs.compile.result == 'success' && needs.smoke-darwin.result == 'success') || (vars.MACOS_SMOKE == 'skip' && needs.compile.result == 'skipped' && needs.smoke-darwin.result == 'skipped')) }}
+    if: ${{ !cancelled() && needs.main-only.result == 'success' && (((vars.MACOS_SMOKE != 'skip' || contains(github.ref_name, '-')) && needs.compile.result == 'success' && needs.smoke-darwin.result == 'success') || ((vars.MACOS_SMOKE == 'skip' && !contains(github.ref_name, '-')) && needs.compile.result == 'skipped' && needs.smoke-darwin.result == 'skipped')) }}
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -114,7 +114,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Say that the macOS smoke was skipped
-        if: ${{ vars.MACOS_SMOKE == 'skip' }}
+        if: ${{ vars.MACOS_SMOKE == 'skip' && !contains(github.ref_name, '-') }}
         run: ./scripts/ci/macos-smoke-skipped.sh
       - uses: ./.github/actions/install-nix
         with:
@@ -183,7 +183,7 @@ jobs:
     # GitHub skips a job whose dependency CHAIN holds a skipped job, even when the job in between ran. With
     # the macOS smoke skipped by the owner's switch that chain is skipped, so the implicit success() would
     # skip the signing: spell the gate out instead (goreleaser published, nothing was cancelled).
-    if: ${{ !cancelled() && needs.goreleaser.result == 'success' }}
+    if: ${{ !cancelled() && needs.goreleaser.result == 'success' && !contains(github.ref_name, '-') }}
     environment: daemon-release
     permissions:
       contents: write
