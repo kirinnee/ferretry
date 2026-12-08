@@ -97,7 +97,8 @@ export function antigravityHarness(
       env,
       harness: 'antigravity',
       screenReader: antigravityScreen,
-      execChain: ['env', 'agy'],
+      // The program's own file name: the pinned copy runs as `antigravity`, a PATH or configured one as whatever it is called.
+      execChain: ['env', installed.binary.slice(installed.binary.lastIndexOf('/') + 1)],
     };
     const running = resume === undefined ? await runner.start(run) : await runner.resume(run, resume);
     return running.ok ? ok({ running: running.value }) : running;

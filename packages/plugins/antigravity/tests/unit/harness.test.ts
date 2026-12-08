@@ -184,6 +184,46 @@ describe('Antigravity on one machine sign-in', () => {
     expect(await own?.spawn.run(pinned, ['--version'], { sealed: true })).toMatchObject({ exitCode: 0 });
     await host.stop();
   });
+  test('a launch of the pinned copy execs through env and ends on that file’s own name, "antigravity" (the name the pane reports), never "agy"', async () => {
+    let own: KernelPorts | undefined;
+    let harness: Harness | undefined;
+    const spy = implementDaemon(manifest, {
+      build(ctx) {
+        own = ctx.kernel;
+        harness = antigravityHarness(ctx.kernel, () => ({ permissionMode: 'skip' }));
+        return { hooks: { 'harnesses:antigravity': harness, 'start.decide': async () => ({ allow: true }) } };
+      },
+    });
+    const host = await testHost({
+      plugins: [harnessOwner, spy],
+      spawn(program, args) {
+        // Only the pinned copy answers `--version`; the real program is never needed to see which chain a launch declares.
+        if (program === 'which') return { exitCode: 1, signal: null, stdout: '', stderr: '' };
+        return args[0] === '--version'
+          ? { exitCode: 0, signal: null, stdout: `agy ${ANTIGRAVITY_VERSION}\n`, stderr: '' }
+          : { exitCode: 1, signal: null, stdout: '', stderr: '' };
+      },
+    });
+    const downloads = own?.roots.root('downloads');
+    const at = downloads?.resolve(`agy/${ANTIGRAVITY_VERSION}/${ANTIGRAVITY_MEMBER}`);
+    if (downloads === undefined || at === undefined || !at.ok || harness === undefined)
+      throw new Error('no downloads root');
+    await downloads.publish(at.value, new TextEncoder().encode('pinned'), { mode: 0o700 });
+    const { login: _none, ...base } = sampleLaunchSpec('antigravity');
+    const spec = { ...base, home: await harness.homeFor(base.ferret), model: 'gemini-3.8-flash' };
+    const runner = new FakeRunner();
+    let run: RunSpec | undefined;
+    const start = runner.start.bind(runner);
+    runner.start = (async (given: RunSpec) => {
+      run = given;
+      return await start(given);
+    }) as never;
+    expect((await harness.start(spec as never, runner, emptyChildEnvironment())).ok).toBe(true);
+    // A limited ferret binds mid-chain (systemd-run -> env), and the first turn only moves along the chain to this last name.
+    expect(run?.execChain).toEqual(['env', ANTIGRAVITY_MEMBER]);
+    expect(run?.command).toContain(at.value);
+    await host.stop();
+  });
   test('a missing binary leads with the install link (a 2-line clamp keeps it) then says it needs a Google sign-in, and a start is unavailable', async () => {
     const f = await fixture({ binary: '/nonexistent/agy' });
     const found = await f.harness.discover();
