@@ -46,7 +46,7 @@ import { HarnessLoginService } from './lib/harness-login/service.ts';
 import { loginKinds } from './lib/kinds.ts';
 import { registerHealth } from './lib/health/index.ts';
 import { registerNotices } from './lib/notices/index.ts';
-import { tokenLoginRoutes } from './lib/token-login/index.ts';
+import { tokenLoginRoutes } from './adapters/token-login/wire.ts';
 import { environmentTemplates } from './lib/profile-templates.ts';
 import { ModelCatalogService } from './lib/models/service.ts';
 import { PublishedModelCatalogService } from './lib/models/published.ts';

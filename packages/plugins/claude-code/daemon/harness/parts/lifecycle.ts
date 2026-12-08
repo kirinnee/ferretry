@@ -14,7 +14,13 @@ import { autoPermissionModeRefusal } from '../../adapters/update-ports.ts';
 import { err, ok, type Result } from '@ferretry/std';
 import { isConversationId } from '../../lib/harness/claude-path.ts';
 import { API_KEY_SEED_SHELL } from '../../lib/harness/api-key-seed.ts';
-import { channelsOn, HOME_FILES, launchCommand, settingsFlags } from '../../lib/harness/launch.ts';
+import {
+  CLAUDE_TOKEN_HANDOFF_ENV,
+  channelsOn,
+  HOME_FILES,
+  launchCommand,
+  settingsFlags,
+} from '../../lib/harness/launch.ts';
 import { HarnessUpdateRefusal } from '../../lib/update/service.ts';
 import { type ClaudeCore, claudeHome, fenced, type Serves } from './core.ts';
 import { prepareHomeFrom, requirePrivateChain } from './home.ts';
@@ -46,10 +52,13 @@ export const lifecyclePart = (
     // ONE read of the configuration per launch: the home, the argv and the record all describe the same settings, so a
     // reload between them cannot leave a record that differs from what the process runs on.
     const inputs = await launchInputs(core, spec.runtime);
-    await prepareHomeFrom(core, spec, inputs, found.version);
+    // Whether the login hands Claude a 1-year token (its name is in the launch environment; the value never is here).
+    const tokenLogin = env.names.includes(CLAUDE_TOKEN_HANDOFF_ENV);
+    await prepareHomeFrom(core, spec, { ...inputs, tokenLogin }, found.version);
     const channels = channelsOn(inputs.channels, spec.parts);
     const command = launchCommand({
       binary: found.binary,
+      tokenLogin,
       flags: settingsFlags(inputs.settings),
       home: spec.home,
       permissionMode: inputs.permissionMode,
