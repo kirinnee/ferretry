@@ -1,4 +1,4 @@
-import { AgendaOpenPageSchema, type AgendaOpenPage } from '../../contract/index.ts';
+import { AgendaOpenPageSchema, type AgendaOpenPage, AGENDA_OPEN_SUMMARY } from '../../contract/index.ts';
 /**
  * EVERY CONVERSATION'S OPEN AND PARKED ITEMS, read once per machine (docs/agenda.md § The roll-up).
  *
@@ -7,14 +7,19 @@ import { AgendaOpenPageSchema, type AgendaOpenPage } from '../../contract/index.
  * counted-for. `GET /v1/agenda/open` answers every session's items in pages; this reads all the pages of a machine
  * into one map the Inbox lists from.
  *
+ * IT IS READ AS LIST ROWS (`view=summary`) THROUGH A HELD READ. A row is the item without the long prose a card never
+ * draws, so a lead's whole roll-up is small; each page is held on this device (the route is `keep: true`) and asked for
+ * again with its etag, so a page that did not move costs a header (`304`), and the next open can draw the held rows
+ * before the daemon has answered ({@link peekAgendaRollup}).
+ *
  * A read that fails keeps what the last good read said and says nothing is complete, so the page never claims more
  * than it read.
  */
 
 import type { AgendaItem } from '@ferretry/core-asks/contract';
-import { AGENDA_READ_HEADERS, type AgendaCall, agendaCall, DaemonResponseError } from './agenda-call.ts';
+import { peekHeld, type HeldReadInit } from '@ferretry/kernel/manifest';
+import { AGENDA_READ_HEADERS, type AgendaCall, agendaHeldRead, DaemonResponseError } from './agenda-call.ts';
 import { AGENDA_OPEN } from './agenda-wire.ts';
-import { nextReadStamp } from './read-stamp.ts';
 import type { DaemonConnection, DaemonId } from './machine.ts';
 
 /** More pages than a machine could hold: a daemon that never stops saying `next` is not read forever. */
@@ -23,22 +28,57 @@ export const ROLLUP_MAX_PAGES = 200;
 /** The items each session holds on one machine. */
 export type RollupBoards = ReadonlyMap<string, readonly AgendaItem[]>;
 
-/** Reads every page of the machine's roll-up. */
-export const fetchAgendaRollup = async (_daemon: DaemonConnection, client: AgendaCall): Promise<RollupBoards> => {
+/** The one read of one page: the held read and the peek must name the same key, so both are built here. */
+const pageInit = (after: string | undefined): HeldReadInit => ({
+  query: { view: AGENDA_OPEN_SUMMARY, ...(after === undefined ? {} : { after }) },
+  headers: AGENDA_READ_HEADERS,
+});
+
+/** Reads every page of the machine's roll-up. `unchanged` says every page was the one this device already held. */
+export const fetchAgendaRollup = async (
+  _daemon: DaemonConnection,
+  client: AgendaCall,
+): Promise<{ readonly boards: RollupBoards; readonly unchanged: boolean }> => {
   const boards = new Map<string, readonly AgendaItem[]>();
+  let unchanged = true;
   let after: string | undefined;
   for (let page = 0; page < ROLLUP_MAX_PAGES; page += 1) {
-    const read: AgendaOpenPage = AgendaOpenPageSchema.parse(
-      await agendaCall(client, AGENDA_OPEN, {
-        ...(after === undefined ? {} : { query: { after } }),
-        headers: AGENDA_READ_HEADERS,
-      }),
-    );
+    const answer = await agendaHeldRead(client, AGENDA_OPEN, pageInit(after));
+    unchanged &&= answer.unchanged;
+    const read: AgendaOpenPage = AgendaOpenPageSchema.parse(answer.body);
     for (const session of read.sessions) boards.set(session.sessionId, session.items);
-    if (read.next === undefined) return boards;
+    if (read.next === undefined) return { boards, unchanged };
     after = read.next;
   }
   throw new DaemonResponseError(502, 'the roll-up did not end', undefined);
+};
+
+/** The roll-up this device holds, with when the store last saw the daemon say it. */
+interface HeldRollup {
+  readonly boards: RollupBoards;
+  readonly savedAt: number;
+}
+
+/**
+ * The roll-up this device already holds, whole and with no request: every page from the first to the last, or nothing
+ * (a page that is missing, or that no longer parses, makes the rest say nothing: a part of a roll-up is never drawn as
+ * the whole). `savedAt` is the oldest page's.
+ */
+const peekAgendaRollup = async (client: AgendaCall): Promise<HeldRollup | undefined> => {
+  const boards = new Map<string, readonly AgendaItem[]>();
+  let savedAt = Number.POSITIVE_INFINITY;
+  let after: string | undefined;
+  for (let page = 0; page < ROLLUP_MAX_PAGES; page += 1) {
+    const held = await peekHeld(client, AGENDA_OPEN, pageInit(after));
+    if (held === undefined) return undefined;
+    const parsed = AgendaOpenPageSchema.safeParse(held.body);
+    if (!parsed.success) return undefined;
+    savedAt = Math.min(savedAt, held.savedAt);
+    for (const session of parsed.data.sessions) boards.set(session.sessionId, session.items);
+    if (parsed.data.next === undefined) return { boards, savedAt };
+    after = parsed.data.next;
+  }
+  return undefined;
 };
 
 /**
@@ -50,11 +90,14 @@ export interface RollupSnapshot {
   readonly boards: ReadonlyMap<DaemonId, RollupBoards>;
   readonly complete: ReadonlySet<DaemonId>;
   readonly failed: ReadonlySet<DaemonId>;
-  /** When the read that produced each machine's held boards STARTED (`read-stamp.ts`): what a refusal is ordered against. */
-  readonly began: ReadonlyMap<DaemonId, number>;
+  /**
+   * What this device held of a machine's roll-up when the page opened, until the machine answers: drawn read-only,
+   * never counted, never said to be the whole (`complete` is only ever a live read).
+   */
+  readonly held: ReadonlyMap<DaemonId, HeldRollup>;
 }
 
-const NOTHING: RollupSnapshot = { boards: new Map(), complete: new Set(), failed: new Set(), began: new Map() };
+const NOTHING: RollupSnapshot = { boards: new Map(), complete: new Set(), failed: new Set(), held: new Map() };
 
 /** The roll-ups of every machine the Inbox has read, behind the store shape `useSyncExternalStore` wants. */
 export class AgendaRollupStore {
@@ -62,6 +105,8 @@ export class AgendaRollupStore {
   readonly #listeners = new Set<() => void>();
   readonly #inFlight = new Map<DaemonId, Promise<void>>();
   readonly #generations = new Map<DaemonId, number>();
+  /** Machines whose held roll-up was already looked for: it is looked for once, at the first read. */
+  readonly #peeked = new Set<DaemonId>();
 
   /**
    * `client` is the half's one client (one machine per half); a reader that holds several machines' clients (a test of
@@ -81,13 +126,16 @@ export class AgendaRollupStore {
     const existing = this.#inFlight.get(daemon.daemonId);
     if (existing !== undefined) return existing;
     const generation = this.#generations.get(daemon.daemonId) ?? 0;
-    const began = nextReadStamp();
     const client = typeof this.client === 'function' ? this.client(daemon) : this.client;
+    this.#paint(daemon.daemonId, client, generation);
     const promise = fetchAgendaRollup(daemon, client)
       .then(
-        boards => {
-          if ((this.#generations.get(daemon.daemonId) ?? 0) === generation)
-            this.#hold(daemon.daemonId, boards, true, began);
+        ({ boards, unchanged }) => {
+          if ((this.#generations.get(daemon.daemonId) ?? 0) !== generation) return;
+          // Every page answered `304`: what is held is what the daemon says, so nothing is replaced (nothing re-renders).
+          if (unchanged && this.#snapshot.complete.has(daemon.daemonId) && this.#snapshot.boards.has(daemon.daemonId))
+            this.#settle(daemon.daemonId);
+          else this.#hold(daemon.daemonId, boards);
         },
         () => {
           if ((this.#generations.get(daemon.daemonId) ?? 0) === generation) this.#fail(daemon.daemonId);
@@ -104,27 +152,55 @@ export class AgendaRollupStore {
   clearDaemon(daemonId: DaemonId): void {
     this.#generations.set(daemonId, (this.#generations.get(daemonId) ?? 0) + 1);
     this.#inFlight.delete(daemonId);
-    const { boards: held, complete: whole, failed: gone, began: started } = this.#snapshot;
-    if (!held.has(daemonId) && !whole.has(daemonId) && !gone.has(daemonId)) return;
+    this.#peeked.delete(daemonId);
+    const { boards: held, complete: whole, failed: gone, held: kept } = this.#snapshot;
+    if (!held.has(daemonId) && !whole.has(daemonId) && !gone.has(daemonId) && !kept.has(daemonId)) return;
     const boards = new Map(held);
     const complete = new Set(whole);
     const failed = new Set(gone);
-    const began = new Map(started);
+    const heldRollups = new Map(kept);
     boards.delete(daemonId);
     complete.delete(daemonId);
     failed.delete(daemonId);
-    began.delete(daemonId);
-    this.#publish({ boards, complete, failed, began });
+    heldRollups.delete(daemonId);
+    this.#publish({ boards, complete, failed, held: heldRollups });
   }
 
-  #hold(daemonId: DaemonId, held: RollupBoards, whole: boolean, started: number): void {
+  /**
+   * Looks for the roll-up this device holds of the machine, once, and publishes it unless the machine has answered by
+   * then. It is a look at the device's own store: it waits on no request, and what it finds is never the live read.
+   */
+  #paint(daemonId: DaemonId, client: AgendaCall, generation: number): void {
+    if (this.#peeked.has(daemonId)) return;
+    this.#peeked.add(daemonId);
+    void peekAgendaRollup(client).then(
+      found => {
+        if (found === undefined || (this.#generations.get(daemonId) ?? 0) !== generation) return;
+        if (this.#snapshot.boards.has(daemonId)) return;
+        this.#publish({ ...this.#snapshot, held: new Map(this.#snapshot.held).set(daemonId, found) });
+      },
+      () => undefined,
+    );
+  }
+
+  #hold(daemonId: DaemonId, held: RollupBoards): void {
     const boards = new Map(this.#snapshot.boards).set(daemonId, held);
-    const began = new Map(this.#snapshot.began).set(daemonId, started);
-    const complete = new Set(this.#snapshot.complete);
+    const complete = new Set(this.#snapshot.complete).add(daemonId);
     const failed = new Set(this.#snapshot.failed);
-    if (whole) complete.add(daemonId);
     failed.delete(daemonId);
-    this.#publish({ boards, complete, failed, began });
+    const heldRollups = new Map(this.#snapshot.held);
+    heldRollups.delete(daemonId);
+    this.#publish({ boards, complete, failed, held: heldRollups });
+  }
+
+  /** A read that changed nothing still clears an earlier failure and retires the held rows. */
+  #settle(daemonId: DaemonId): void {
+    if (!this.#snapshot.failed.has(daemonId) && !this.#snapshot.held.has(daemonId)) return;
+    const failed = new Set(this.#snapshot.failed);
+    failed.delete(daemonId);
+    const heldRollups = new Map(this.#snapshot.held);
+    heldRollups.delete(daemonId);
+    this.#publish({ ...this.#snapshot, failed, held: heldRollups });
   }
 
   #fail(daemonId: DaemonId): void {
@@ -132,7 +208,7 @@ export class AgendaRollupStore {
     const complete = new Set(this.#snapshot.complete);
     const failed = new Set(this.#snapshot.failed).add(daemonId);
     complete.delete(daemonId);
-    this.#publish({ boards: this.#snapshot.boards, complete, failed, began: this.#snapshot.began });
+    this.#publish({ boards: this.#snapshot.boards, complete, failed, held: this.#snapshot.held });
   }
 
   #publish(snapshot: RollupSnapshot): void {

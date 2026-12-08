@@ -23,10 +23,21 @@ const PAGING: readonly VerbOptionDecl[] = [
 
 export default manifestFragment({
   routes: [
+    // AT-REST REASON FOR `keep: true` (and for no longer `noStore`; docs/security.md "The Inbox on this device"). `noStore`
+    // said "may carry credentials, working-tree bytes, or a live feed whose value is freshness". None holds here:
+    //  - what is served is authored ask text only (`guard`: no pane, page or vault text); an `input` task's words are already
+    //    swapped for the list's fixed sentences, so a secret's name, length and origin are never in a row;
+    //  - the app reads it as `view=summary`, whose rows leave off the long prose (premise, decided, still open, impact,
+    //    context, the main tab, the ferret's tabs, the folded detail), so what lands on disk is the title, the reason,
+    //    the ask and its options, the questions, the form fields and the revisions' names, bounded by the store's
+    //    512 KiB per entry (a larger page is simply not held) and 4 MiB per machine;
+    //  - freshness is kept honest by the etag: a held page is drawn at once, marked "As of" when old, and replaced or
+    //    confirmed (`304`) by the next read, so a stale page is never what is acted on (an answer names its ask's version).
+    // An ask's words can still quote anything the ferret saw: the same accepted risk the Inbox's offline copy carried.
     route('GET /v1/agenda/open', {
       minimum: 'operator',
       caller: 'person',
-      noStore: true,
+      keep: true,
       compress: true,
       audit: { skip: 'a read of the roll-up' },
       guard: { none: 'asks are authored text; no pane, page or vault text' },
