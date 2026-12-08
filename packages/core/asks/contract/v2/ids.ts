@@ -1,0 +1,44 @@
+import type { Brand } from '@ferretry/std';
+import { z } from 'zod';
+import { RequestIdSchema } from '../request-id.ts';
+
+/**
+ * An ask's id in AsksApi v2: `A12`, unique on the whole machine (PLAN §1 rule 2). It is the only thing a call needs to
+ * name an ask, so a reader never needs a session or a ferret to resolve `^A12`.
+ */
+export type AskId = Brand<string, 'AskId'>;
+export const AskIdSchema = z
+  .string()
+  .regex(/^A[1-9][0-9]{0,14}$/u, 'an ask id is A and a number')
+  .transform(value => value as AskId);
+
+/** What a raise returns and every later call names: the ask's id. */
+export type AskRef = AskId;
+
+/** `A12` → `^A12`: how the ask is cited in text (the reference grammar's sigil). */
+export const askRefText = (id: AskId): string => `^${id}`;
+
+/**
+ * An escalation key (PLAN §4): a raise that carries one is made ONCE, however many requests ask for it. A loop's trouble
+ * is `(loop, fail class, streak start)`, a task gate `(task, gate, entry seq)`; the owner of the key composes it.
+ */
+export const RaiseKeySchema = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9:_./-]{0,191}$/u, 'a raise key is 1 to 192 characters');
+export type RaiseKey = z.infer<typeof RaiseKeySchema>;
+
+/**
+ * What every mutation carries (PLAN §4): the caller's request id, minted once per act and reused on every retry. The
+ * caller is part of what an id means: the same id from another caller is another request. `by` is the transport's
+ * decision (a device holder, a plugin id, a ferret), never a claim of the payload; absent, it is the port view's own
+ * caller (the plugin that was handed the port).
+ */
+export const RequestMetaSchema = z.strictObject({
+  requestId: RequestIdSchema,
+  by: z.string().min(1).max(256).optional(),
+});
+export type RequestMeta = z.infer<typeof RequestMetaSchema>;
+
+/** A raise's options: the request meta, plus the escalation key. */
+export const RaiseMetaSchema = RequestMetaSchema.extend({ raiseKey: RaiseKeySchema.optional() });
+export type RaiseMeta = z.infer<typeof RaiseMetaSchema>;

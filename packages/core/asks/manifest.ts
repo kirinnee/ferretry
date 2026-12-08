@@ -12,6 +12,7 @@ import {
   AsksPort,
   AskVersionsFiles,
 } from './contract/index.ts';
+import { AsksPortV2 } from './contract/v2/index.ts';
 import generated, { ui } from './manifest/generated/actions.ts';
 
 /**
@@ -100,7 +101,7 @@ export default definePlugin({
     { word: 'answer', means: 'your reply to an ask', insteadOf: ['response'] },
   ],
   needs: { gate: GatePort },
-  provides: { asks: AsksPort },
+  provides: { asks: AsksPort, asksV2: AsksPortV2 },
   ui,
   data: {
     config: [AsksConfigFile as ConfigDef<any>],

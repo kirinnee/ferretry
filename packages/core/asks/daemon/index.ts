@@ -31,6 +31,7 @@ import manifest from '../manifest.ts';
 import { askDelivery } from './adapters/ask-delivery.ts';
 import { ferretLifecycle } from './adapters/ferret-lifecycle.ts';
 import { asksPort } from './adapters/asks-port.ts';
+import { v2Bridge } from './adapters/v2-bridge.ts';
 import { AskEvents } from './adapters/ask-events.ts';
 import { sourceAnswers } from './adapters/source-answers.ts';
 import { TASK_SOURCE, taskAskAnswers } from './adapters/task-ask-answers.ts';
@@ -179,6 +180,9 @@ export default implementDaemon(manifest, {
     const withTell = asksPort(agenda, boards, sources, tellFerret(replies));
     const { tell: _tell, ...withoutTell } = withTell;
 
+    // TRAIN-ONLY: AsksApi v2 served from today's engine until A1 (see v2-bridge.ts).
+    const v2 = v2Bridge({ asks: withTell, agenda, now });
+
     return {
       routes: {
         ...agendaRoutes(
@@ -196,6 +200,7 @@ export default implementDaemon(manifest, {
         // ferret something (Vault, when its request ends; Accounts, when the owner says "Not me" to a phone approval);
         // every other needer's view has no `tell`.
         asks: perNeeder(needer => (TELLING_PLUGINS.has(needer.id) ? withTell : withoutTell)),
+        asksV2: perNeeder(needer => v2(needer.id)),
       },
     };
   },
