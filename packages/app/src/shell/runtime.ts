@@ -733,6 +733,8 @@ export class ShellRuntime {
       this.#grants.refresh(paired.daemon);
       this.#changed();
     });
+    // The version the health read learned arrives beside the list, not before it: the shell draws what it now says.
+    client.onVersion(() => this.#changed());
     // A sealed session-end refused this device (S12). Keep the pairing and its key until the person removes it;
     // this page stops dialling and offers "Pair again". A reload asks the daemon again.
     client.onRefused(why => {

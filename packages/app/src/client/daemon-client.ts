@@ -47,15 +47,17 @@ import {
  * not at the view: it also blocks calls, subscriptions and sockets.
  *
  * 1. **The safe bootstrap read.** After the session principal exists, the first and only call is `GET /v1/plugins`;
- *    until it answers nothing else is sent and no plugin code starts (calls made meanwhile WAIT, unsent). Then
- *    `GET /v1/health` tells which side is newer, for the sentence.
+ *    until it answers nothing else is sent and no plugin code starts (calls made meanwhile WAIT, unsent).
+ *    `GET /v1/health` is sent beside it and tells which side is newer, for the sentence; it never holds a call.
  * 2. **Before every route call, event subscription and socket open** the owning package's entry is checked: present,
  *    `on`, and effective hash equal to the compiled one. Anything else fails `plugin_paused` without sending, the
  *    subscription is never made, and no decoder for that package is installed: an event for a package the client did
  *    not subscribe to, or one that is blocked, is dropped unparsed.
- * 3. **Re-checked on change.** On reconnect the inventory is re-read before anything resumes; on
- *    `kernel.plugins-changed` it is re-read, the sockets of every package now blocked are closed, and subscriptions of
- *    packages now allowed resume (their listeners simply start hearing again).
+ * 3. **Re-checked on change.** On a plain reconnect to the same daemon the inventory is re-read while the held LIVE one
+ *    keeps admitting (the daemon still decides every call); the answer replaces it, closes the sockets of every package
+ *    now blocked, and a refused or replaced daemon is never admitted on it. On `kernel.plugins-changed` the list is
+ *    known stale: it is dropped and calls wait for the new one, and subscriptions of packages now allowed resume (their
+ *    listeners simply start hearing again).
  * 4. **A passkey refusal is a pause, not a failure** (G105). A call the daemon refused for want of an unlock or a
  *    step-up is shown to Access's passkey handler (`passkey/passkey.ts`); once the person has confirmed it is sent
  *    again ONCE, through the same guard. Every plugin's call takes this path, so none of them asks for itself.
@@ -207,6 +209,10 @@ export function fillPath(template: string, params: Readonly<Record<string, strin
   });
 }
 
+function deviceRefused(): DaemonCallError {
+  return new DaemonCallError(0, DEVICE_REFUSED_CODE, DEVICE_NOT_ACCEPTED_SENTENCE);
+}
+
 function paused(owner: string, standing: Standing): DaemonCallError {
   const reason = standing.state === 'blocked' ? standing.reason : 'allowed';
   return new DaemonCallError(0, KERNEL_REFUSALS.pluginPaused.code, `${owner} is paused on this daemon (${reason}).`);
@@ -254,6 +260,7 @@ export class DaemonClient {
   readonly #subscriptions = new Map<string, Subscription>();
   readonly #sockets = new Set<OpenSocket>();
   readonly #changeListeners = new Set<() => void>();
+  readonly #versionListeners = new Set<() => void>();
   #inventory: Inventory | undefined;
   /** The inventory above is the one this device REMEMBERED, to draw from; no call is admitted until a live read replaces it. */
   #provisional = false;
@@ -263,6 +270,8 @@ export class DaemonClient {
   #standings: ReadonlyMap<string, Standing>;
   #daemonVersion: string | undefined;
   #daemonBuild: number | undefined;
+  /** Which read is the latest, so a health answer that arrives after a newer read began is dropped. */
+  #readCount = 0;
   #ready: Promise<void>;
   #settle: () => void = () => {};
   #reading: Promise<void> | undefined;
@@ -338,7 +347,7 @@ export class DaemonClient {
 
   /** The bootstrap read; resolves once the inventory answered (whatever it said). */
   start(): Promise<void> {
-    this.#stopReconnect ??= this.#transport.onReconnect(() => void this.refresh());
+    this.#stopReconnect ??= this.#transport.onReconnect(() => void this.#reread(true));
     this.#subscribeInternal(PluginsChanged, () => void this.refresh());
     return this.refresh();
   }
@@ -362,8 +371,19 @@ export class DaemonClient {
 
   /** Re-reads the inventory. Calls made meanwhile wait; nothing else is sent until it answers. */
   refresh(): Promise<void> {
+    return this.#reread(false);
+  }
+
+  /**
+   * The re-read. A plain reconnect to the SAME daemon keeps the held LIVE list admitting while the new one is read (the
+   * daemon still decides every call, and a standing the answer narrows closes what it covered); the list is dropped, and
+   * calls wait for the new answer, when it is known stale (`kernel.plugins-changed`), was not a readable list, or this
+   * client was refused (`4403`) or found the daemon replaced.
+   */
+  #reread(reconnect: boolean): Promise<void> {
     if (this.#reading !== undefined) return this.#reading;
-    if (this.#inventory !== undefined && !this.#provisional) {
+    const keep = reconnect && !this.#refused && this.#inventory?.kind === 'read' && !this.#provisional;
+    if (this.#inventory !== undefined && !this.#provisional && !keep) {
       this.#inventory = undefined;
       this.#standings = standings(undefined, this.#surfaces);
       this.#ready = this.#pending();
@@ -522,6 +542,16 @@ export class DaemonClient {
     return () => this.#refusedListeners.delete(listener);
   }
 
+  /**
+   * Fires when the health read lands a different version or build, which is after the plugin list in the usual case: it
+   * is told apart from {@link onChange} because a version moving is no change of any package's standing, so nothing that
+   * follows a standing (the grants re-read, held pages) should run for it.
+   */
+  onVersion(listener: () => void): () => void {
+    this.#versionListeners.add(listener);
+    return () => this.#versionListeners.delete(listener);
+  }
+
   /** Fires after every inventory change; the shell re-renders from {@link standing}. */
   onChange(listener: () => void): () => void {
     this.#changeListeners.add(listener);
@@ -576,30 +606,44 @@ export class DaemonClient {
     return this.#bootstrapDeadlineMs ?? LINK_BUDGETS[this.#linkClass()].deadlineMs;
   }
 
-  async #read(): Promise<void> {
-    let inventory: Inventory;
-    try {
-      const answer = await within(
-        signal => this.#transport.request({ method: 'GET', path: parseRouteKey(INVENTORY_ROUTE).path, signal }),
-        this.#bootstrapDeadline(),
-      );
-      inventory = inventoryFromAnswer(answer);
-    } catch (error) {
-      if (isDeviceRefusal(error)) this.#refuse();
-      else if (isDaemonReplaced(error)) this.#refuse(REPLACED);
-      inventory = unreadableBecause(error);
-    }
+  /** The health read, started beside the plugin list: what it learns lands when it answers and never gates a call. */
+  async #readHealth(read: number): Promise<void> {
+    let version: string | undefined;
+    let build: number | undefined;
     try {
       const health = await within(
         signal => this.#transport.request({ method: 'GET', path: parseRouteKey(HEALTH_ROUTE).path, signal }),
         this.#bootstrapDeadline(),
       );
       const parsed = HealthEnvelopeSchema.safeParse(health.body);
-      this.#daemonVersion = parsed.success ? parsed.data.version : undefined;
-      this.#daemonBuild = parsed.success ? parsed.data.build : undefined;
+      version = parsed.success ? parsed.data.version : undefined;
+      build = parsed.success ? parsed.data.build : undefined;
     } catch {
-      this.#daemonVersion = undefined;
-      this.#daemonBuild = undefined;
+      // no version is told: the sentence for which side is newer simply is not said
+    }
+    // A later read owns the answer; an earlier one that arrives late never replaces it.
+    if (this.#stopped || read !== this.#readCount) return;
+    if (version === this.#daemonVersion && build === this.#daemonBuild) return;
+    this.#daemonVersion = version;
+    this.#daemonBuild = build;
+    for (const listener of [...this.#versionListeners]) listener();
+  }
+
+  async #read(): Promise<void> {
+    const read = ++this.#readCount;
+    const listing = within(
+      signal => this.#transport.request({ method: 'GET', path: parseRouteKey(INVENTORY_ROUTE).path, signal }),
+      this.#bootstrapDeadline(),
+    );
+    // Beside the plugin list, not after it: no call waits for it (`#admit` never reads it).
+    void this.#readHealth(read);
+    let inventory: Inventory;
+    try {
+      inventory = inventoryFromAnswer(await listing);
+    } catch (error) {
+      if (isDeviceRefusal(error)) this.#refuse();
+      else if (isDaemonReplaced(error)) this.#refuse(REPLACED);
+      inventory = unreadableBecause(error);
     }
     if (this.#stopped) return;
     this.#provisional = false;
@@ -657,6 +701,8 @@ export class DaemonClient {
     while ((this.#inventory === undefined || this.#provisional) && !this.#stopped) await this.#ready;
     // A stopped client admits nothing, whatever it remembers: a kept reference never reads from the cache alone.
     if (this.#stopped) throw stopped();
+    // A machine that refused this device, or is not the one paired, is not asked again, whatever list was held.
+    if (this.#refused) throw deviceRefused();
     for (const id of new Set([caller, owner])) if (!this.#allowed(id)) throw paused(id, this.standing(id));
   }
 
@@ -827,7 +873,7 @@ export class DaemonClient {
   async #sent(request: Parameters<DaemonTransport['request']>[0]): Promise<TransportAnswer> {
     // Once this machine has refused this device (`4403`) nothing more is dialled on this client: a call that captured
     // the client before the refusal gets the same answer without asking the daemon again.
-    if (this.#refused) throw new DaemonCallError(0, DEVICE_REFUSED_CODE, DEVICE_NOT_ACCEPTED_SENTENCE);
+    if (this.#refused) throw deviceRefused();
     const generation = this.#generation;
     let answer: TransportAnswer;
     try {
@@ -1044,6 +1090,7 @@ export class DaemonClient {
     listeners: SocketListeners,
     query?: Readonly<Record<string, string>>,
   ): TransportSocket {
+    if (this.#refused) throw deviceRefused();
     for (const id of new Set([caller, owner])) if (!this.#allowed(id)) throw paused(id, this.standing(id));
     const { path } = parseRouteKey(key);
     const entry: { open?: OpenSocket } = {};
