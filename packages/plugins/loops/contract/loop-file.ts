@@ -4,7 +4,7 @@
  * typo never silently does nothing. Whether a change LOOSENS is L1's `defineConfig` (it needs the manifest); this file
  * only says what a loop may contain.
  */
-import { CardIdSchema, LaneCategorySchema } from '@ferretry/plugin-board/contract';
+import { BoardProjectIdSchema, CardIdSchema, LaneCategorySchema } from '@ferretry/plugin-board/contract';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 
@@ -55,6 +55,11 @@ const LoopCardSchema = z
 
 const positive = z.number().int().min(1).max(1_000_000);
 
+/**
+ * A loop's own budget. OPTIONAL, and it only TIGHTENS: the project's settings (`limits.ts`) hold a value for every one of these,
+ * so a loop that names none still has minutes, runs and a halt rule, and a value here larger than the project's changes
+ * nothing (`effectiveLimits`, `effective.ts`).
+ */
 export const LoopBudgetSchema = z.strictObject({
   minutes: z.number().int().min(1).max(MAX_RUN_MINUTES).optional(),
   runsPerDay: positive.optional(),
@@ -64,6 +69,7 @@ export const LoopBudgetSchema = z.strictObject({
   concurrent: z.number().int().min(1).max(64).optional(),
 });
 
+/** A loop's own stop rule. OPTIONAL; `maxRuns` and `haltAfter` only TIGHTEN the project's (`effective.ts`). */
 export const LoopStopSchema = z.strictObject({
   /** A card reaching a category, the run outcome `done`, or a date. */
   until: z
@@ -80,6 +86,8 @@ export const LoopReportSchema = z.strictObject({
 });
 
 export const LoopFileSchema = z.strictObject({
+  /** The board project this loop belongs to (the board's own id, or `unfiled`). Moving it is a loosening, held (PLAN §14b). */
+  project: BoardProjectIdSchema,
   title: z.string().trim().min(1).max(MAX_LOOP_TITLE_LENGTH),
   goal: z.string().trim().min(1).max(MAX_LOOP_GOAL_LENGTH),
   card: LoopCardSchema.optional(),

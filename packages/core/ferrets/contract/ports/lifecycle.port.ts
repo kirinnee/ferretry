@@ -272,10 +272,13 @@ export interface LifecycleApi {
   /**
    * Additive, types only (F0 implements it and makes `reserve` required): reserves the id a start with this `requestId` WILL have,
    * durably and idempotently, BEFORE anything is spawned. The same `requestId` and `digest` (of the request) answer the same id;
-   * the same `requestId` with another digest rejects. A caller that crashes between `reserve` and `start` replays both and
+   * the same `requestId` with another digest is refused `digest-mismatch`. A caller that crashes between `reserve` and `start` replays both and
    * re-attaches to the one ferret.
    */
-  reserve?(requestId: string, digest: string): Promise<FerretId>;
+  reserve?(
+    requestId: string,
+    digest: string,
+  ): Promise<Result<FerretId, { readonly code: 'digest-mismatch' } | StartFailure>>;
   /** Stops a ferret; `reason` is recorded in its history (today's default: "stopped by client"). */
   stop(ferret: FerretId, how: 'polite' | 'now', reason?: string): Promise<void>;
   /**

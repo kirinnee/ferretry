@@ -16,12 +16,15 @@ describe('loop and run ids', () => {
   });
 
   test('a run id L12:r7 round-trips', () => {
-    for (const id of ['L1:r1', 'L12:r7', 'L999999999:r123456']) {
+    for (const id of ['L1:r1', 'L12:r7', 'L999999999:r123456', 'L12:r7.2', 'L12:r7.999']) {
       const parsed = parseRunId(id);
       should(parsed.ok).equal(true);
       if (parsed.ok) should(formatRunId(parsed.value)).equal(id);
     }
-    should(parseRunId('L12:r7')).eql({ ok: true, value: { loop: 'L12', seq: 7 } });
+    should(parseRunId('L12:r7')).eql({ ok: true, value: { loop: 'L12', seq: 7, attempt: 1 } });
+    should(parseRunId('L12:r7.2')).eql({ ok: true, value: { loop: 'L12', seq: 7, attempt: 2 } });
+    should(formatRunId({ loop: 'L12', seq: 7, attempt: 1 })).equal('L12:r7');
+    should(formatRunId({ loop: 'L12', seq: 7, attempt: 3 })).equal('L12:r7.3');
   });
 
   test('a run id refuses every near miss', () => {
@@ -37,6 +40,12 @@ describe('loop and run ids', () => {
       ' L12:r7',
       'L12:r7 ',
       'L12:r7:x',
+      'L12:r7.1',
+      'L12:r7.0',
+      'L12:r7.02',
+      'L12:r7.',
+      'L12:r7.1000',
+      'L12:r7.2.3',
       '~L12:r7',
     ])
       should(parseRunId(bad).ok).equal(false);

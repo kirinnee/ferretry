@@ -1,4 +1,5 @@
 import { definePort } from '@ferretry/kernel/contract';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { Result } from '@ferretry/std';
 import type { LoopId, RunId } from './ids.ts';
 import type { LoopRow, Page, RunOutcome, RunRow } from './wire.ts';
@@ -18,9 +19,14 @@ export interface LoopsApi {
   show(id: LoopId): Promise<LoopRow | undefined>;
   runs(id: LoopId, options: { readonly cursor?: string; readonly limit?: number }): Promise<Page<RunRow>>;
   /**
-   * The run's own ferret, while the run is `running`, says how it went: once, bound to that ferret (a second report or
-   * another ferret's is refused `forbidden`). `text` is at most 4 KiB.
+   * The run's own ferret (`by`, as the board's port names its caller), while the run is `running`, says how it went: once, bound
+   * to that ferret (a second report or another ferret's is refused `forbidden`). `text` is at most 4 KiB.
    */
-  report(runId: RunId, outcome: Exclude<RunOutcome, 'no-report'>, text: string): Promise<Result<RunRow, LoopsRefusal>>;
+  report(
+    by: FerretId,
+    runId: RunId,
+    outcome: Exclude<RunOutcome, 'no-report'>,
+    text: string,
+  ): Promise<Result<RunRow, LoopsRefusal>>;
 }
 export const LoopsPort = definePort<LoopsApi>('loops');

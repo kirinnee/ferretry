@@ -4,6 +4,7 @@ import { LoopFileSchema } from '../../../contract/index.ts';
 
 /** The plan's §2.3 example, as the YAML parser would hand it over. */
 const example = {
+  project: 'unfiled',
   title: 'Review rounds for my PRs',
   goal: 'Each PR I open reaches READY',
   card: '&F8400',
@@ -32,7 +33,7 @@ describe('LoopFileSchema', () => {
     should(ok({ ...example, report: { ...example.report, nope: 1 } })).equal(false);
   });
 
-  test('needs a title, a goal, a runtime and a brief; the rest has defaults', () => {
+  test('needs a project, a title, a goal, a runtime and a brief; the rest has defaults', () => {
     const { card: _c, on: _o, tz: _t, budget: _b, stop: _s, report: _r, enabled: _e, ...minimal } = example;
     const parsed = LoopFileSchema.safeParse(minimal);
     should(parsed.success).equal(true);
@@ -40,7 +41,7 @@ describe('LoopFileSchema', () => {
       should(parsed.data.enabled).equal(false);
       should(parsed.data.on).eql({ manual: true });
     }
-    for (const key of ['title', 'goal', 'runtime', 'brief'] as const) {
+    for (const key of ['project', 'title', 'goal', 'runtime', 'brief'] as const) {
       const { [key]: _gone, ...without } = minimal;
       should(ok(without)).equal(false);
     }
@@ -75,6 +76,18 @@ describe('LoopFileSchema', () => {
   test('stop.until takes a card category, an outcome or a date', () => {
     for (const until of ['card.review', 'card.shipped', 'card.closed', 'outcome.done', '2026-12-31T00:00:00-08:00'])
       should(ok({ ...example, stop: { until } })).equal(true);
+  });
+
+  test('a project is the board project id or unfiled', () => {
+    should(ok({ ...example, project: '0b6f3f3e-1c0e-4c1e-9a3c-2f6a2a8d9e11' })).equal(true);
+    should(ok({ ...example, project: 'ferretry' })).equal(false);
+    should(ok({ ...example, project: '' })).equal(false);
+  });
+
+  test('budget and stop are optional and only tighten (no budget is a valid loop)', () => {
+    const parsed = LoopFileSchema.safeParse({ ...example, budget: undefined, stop: undefined });
+    should(parsed.success).equal(true);
+    if (parsed.success) should(parsed.data.budget).eql({});
   });
 
   test('a brief is bounded', () => {

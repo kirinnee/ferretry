@@ -4,6 +4,7 @@
  * on a lane page or in the board count, shows in its parent's "Steps" page and its ferret's panel, and never keeps a
  * ferret live. It is cited like any card (`&F456`). Nothing reads this yet; B4 moves steps off the board.
  */
+import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { z } from 'zod';
 import { CardIdSchema } from './refs.ts';
 
@@ -17,6 +18,10 @@ export const STEP_VISIBILITY = 'private' as const;
 export const isStep = (card: { readonly visibility?: 'public' | 'private' | undefined }): boolean =>
   card.visibility === STEP_VISIBILITY;
 
-/** A step and the card it sits under, both by id. */
-export const StepRefSchema = z.strictObject({ id: CardIdSchema, parent: CardIdSchema });
+/** A step, the card it sits under (`null` for a ferret's step under no card), and the ferret that owns it. */
+export const StepRefSchema = z.strictObject({
+  id: CardIdSchema,
+  card: CardIdSchema.nullable(),
+  ferret: FerretIdSchema,
+});
 export type StepRef = z.infer<typeof StepRefSchema>;
