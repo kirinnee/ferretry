@@ -133,6 +133,10 @@ const coldOpens = async (
       if (opened.ok) cell(out, key, 'ms').values.push(opened.ms);
       else cell(out, key, 'ms').failures.push(opened.reason);
       if (mode === 'current') {
+        if (opened.firstRowsMs !== undefined) cell(out, 'openFirstRows', 'ms').values.push(opened.firstRowsMs);
+        else cell(out, 'openFirstRows', 'ms').failures.push(opened.reason);
+      }
+      if (mode === 'current') {
         // The bytes of a cold open that did not finish are what it moved before it gave up. DELIVERED = written to the far
         // side (to the phone for `Down`, to the server for `Up`); OFFERED = handed to the link, some of it still queued, or lost
         // in a blackout, when the run ended.
@@ -210,7 +214,7 @@ const offlineOpens = async (phone: Phone, out: Record<string, Mutable>): Promise
         `the page painted nothing in 20 s (said: "${await screenText(page)}")`,
       );
     }
-    // Offline the app shows its saved copy: those rows carry `data-agenda-offline-item`, never `data-agenda-row`.
+    // Offline the app draws the rows it holds: those rows carry `data-agenda-held-item`, never `data-agenda-row`.
     // Only this step accepts one; every other step counts live `[data-agenda-row]` rows only. Either way the row must be
     // VISIBLE (it has a box and is not hidden) and carry non-empty text, and the step records WHICH marker matched.
     const marker = await page
@@ -229,7 +233,7 @@ const offlineOpens = async (phone: Phone, out: Record<string, Mutable>): Promise
               );
             });
           if (shown('[data-agenda-row]')) return 'live row [data-agenda-row]';
-          if (shown('[data-agenda-offline-item]')) return 'saved copy [data-agenda-offline-item]';
+          if (shown('[data-agenda-held-item]')) return 'held rows [data-agenda-held-item]';
           return null;
         },
         null,

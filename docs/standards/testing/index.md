@@ -102,7 +102,9 @@ measurement changes.
 no assertion dropped, if a FAST blocking file in `tests/integration/` still proves every distinct behaviour
 once, on one form factor, over the same scene. The shared rig lives in `tests/integration/support/`; the
 blocking file names what it dropped. The first one is `nav-cache` (Back, reload and the session cache):
-`tests/integration/shell/nav-cache.test.ts` blocks, `tests/realworld/shell/nav-cache.visual.test.ts` is the matrix.
+`tests/integration/shell/nav-cache.test.ts` blocks, `tests/realworld/shell/nav-cache.visual.test.ts` is the matrix. The same shape (the rig takes the part of
+the matrix a file runs, so both files assert the same things) holds `packages/app`'s `round-safe-settings` (blocking: Gen Z and Neumorphism, 390, light; ~1,690 s down to ~300 s) and
+`step-frame-centred` (blocking: 1440, light; ~700 s down to ~110 s), measured 2026-12-08 for the nightly's 60-minute cap.
 
 **A fixture never hands a daemon a port it guessed.** Probing a free port, closing it and passing the number
 on is a check-then-use race: a parallel test file or the kernel's outgoing-connection ports can take the

@@ -5,15 +5,11 @@
  *
  *   (3, 5)  at 1280 the cards are STACKED (one x and width, y increasing), the demo is in `[data-step-demo]` to the RIGHT of
  *           them (gap > 32 px, top within 8 px of the first card's top), the page's own words are <= 160 characters, and the
- *           page has no button of its own (conversations, import-choice). At 390 the demo is ABOVE the cards and
+ *           page has no button of its own. At 390 the demo is ABOVE the cards and
  *           <= 140 px tall, the three footer buttons are inside the viewport, and nothing scrolls sideways.
  *   (1, 5)  Back / Later / Next are 136 px wide (+-1) and >= 44 px tall at 1280; equal thirds inside the viewport at 390.
- *   (6)     no Codex page says "Claude" (the whole screen's text, light and dark, 390 and 1280), and the sign-in page is the
- *           PRODUCTION WIRING: `SignInPage` through the app's own `PanelSlot`, filled with the REAL views Logins registers
- *           (`add-login`, `codex-login`). On the real DOM: no chooser, no provider grid, the link first with a device code
- *           behind it, and the one-press add keeps its flow when the daemon publishes `LoginChanged` BEFORE it answers the
- *           add (the link flow starts once, and its UI stays).
- *   save    the conversations page has no choice and writes nothing; Next goes on.
+ *   (6)     no Codex page says "Claude" (the whole screen's text, light and dark, 390 and 1280). Signing in and bringing
+ *           the setup over are Runtimes' "Your setup" page, not a Codex page.
  *
  * Set `FY_O5_SHOTS_DIR` to keep a screenshot of each case.
  */
@@ -36,11 +32,7 @@ const VIEWPORTS = [
 type Viewport = (typeof VIEWPORTS)[number];
 
 /** Every page, with whether it has cards, a demo, and a button of its own. */
-const PAGES = [
-  { page: 'installed', cards: 0, demo: true },
-  { page: 'import-choice', cards: 3, demo: true },
-  { page: 'conversations', cards: 0, demo: true },
-] as const;
+const PAGES = [{ page: 'installed', cards: 0, demo: true }] as const;
 
 let browser: Browser;
 let directory = '';
@@ -202,19 +194,4 @@ describe('r11 O5: every Codex page, laid out as the owner asked', () => {
           await context.close();
         }, 60_000);
       }
-});
-
-describe('r11 O5: the conversations page writes nothing', () => {
-  const puts = (tab: Page) => tab.evaluate(() => window.__puts as { text: string; path: string }[]);
-
-  it('conversations: no choice and nothing to press; Next writes nothing', async () => {
-    const context = await newContext(VIEWPORTS[1], 'light');
-    const tab = await open(context, 'conversations', 'light');
-    expect(await tab.locator('[data-choice], input[type="radio"]').count()).toBe(0);
-    expect(await tab.locator('[data-conversations-words]').count()).toBe(1);
-    await tab.locator('[data-step-next]').click();
-    await tab.waitForTimeout(300);
-    expect(await puts(tab)).toEqual([]);
-    await context.close();
-  }, 60_000);
 });

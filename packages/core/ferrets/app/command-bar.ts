@@ -91,7 +91,7 @@ const ferretResults = (context: PluginCommandContext) => {
       // A failed read lists no ferrets; the bar's places stand regardless.
       readFerretList(context.client).then(
         read => {
-          ferrets = read.ferrets;
+          ferrets = read;
           context.changed();
         },
         () => {

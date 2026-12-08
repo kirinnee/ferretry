@@ -145,7 +145,7 @@ import { AgendaSwipeDeck } from './agenda-swipe-deck.tsx';
 import { ownsKeys } from './agenda-swipe-gesture.ts';
 import { AgendaUndoToast } from './agenda-undo-toast.tsx';
 import { OrphanedFailures } from './orphaned-failures.tsx';
-import { OfflineCopyList } from '../offline-copy/offline-copy-list.tsx';
+import { HeldInboxList } from '../held-inbox/held-inbox-list.tsx';
 import { CardKindChip } from './card-kind-chip.tsx';
 import { CardMetaLine, hasWords, joinMeta } from './card-meta-line.tsx';
 import { ClearAgentsControl } from './clear-agents.tsx';
@@ -2092,7 +2092,7 @@ export function AgendaInboxPage({
       <AgentsBulk inbox={inbox} kind={kind} machines={machines} port={clearPort} />
       <OrphanedFailures inbox={inbox} />
       {filter === 'open' ? <UnreadableMachines inbox={inbox} /> : null}
-      {filter === 'open' ? <OfflineCopyList copies={inbox.offline ?? []} /> : null}
+      {filter === 'open' ? <HeldInboxList held={inbox.held ?? []} now={now ?? readClock()} /> : null}
       {filter === 'open' ? <LockedMachines inbox={inbox} /> : null}
       {finding ? (
         <InboxFindResults

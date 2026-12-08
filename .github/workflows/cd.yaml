@@ -25,7 +25,19 @@ jobs:
         run: |
           set -euo pipefail
           # fetch-depth 0 brought every branch head, main included, so no credentialed fetch is needed here.
-          if ! git merge-base --is-ancestor "${GITHUB_SHA}" refs/remotes/origin/main; then
+          # A pre-release is the one exception: `vX.Y.Z-rc.N` (and only that spelling) is cut from the 5.0 branch, where
+          # `rebuild/5.0-after` may not have reached main yet. It is published as a GitHub pre-release (.goreleaser.yaml
+          # `prerelease: auto`), which no v4 updater reads, and it touches no cask, no apt/yum channel and no nix pin.
+          if [[ ${GITHUB_REF_NAME} == *-* ]]; then
+            if [[ ! ${GITHUB_REF_NAME} =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then
+              echo "❌ ${GITHUB_REF_NAME}: a tag with a pre-release part must be vX.Y.Z-rc.N" >&2
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor "${GITHUB_SHA}" refs/remotes/origin/rebuild/5.0-after; then
+              echo "❌ ${GITHUB_REF_NAME} tags ${GITHUB_SHA}, which is not on rebuild/5.0-after; a pre-release is only cut from there" >&2
+              exit 1
+            fi
+          elif ! git merge-base --is-ancestor "${GITHUB_SHA}" refs/remotes/origin/main; then
             echo "❌ ${GITHUB_REF_NAME} tags ${GITHUB_SHA}, which is not on main; a release is only ever cut from main" >&2
             exit 1
           fi
@@ -41,7 +53,7 @@ jobs:
     timeout-minutes: 15
     name: Compile Binaries
     needs: main-only
-    if: ${{ vars.MACOS_SMOKE != 'skip' }}
+    if: ${{ vars.MACOS_SMOKE != 'skip' || contains(github.ref_name, '-') }}
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -76,7 +88,7 @@ jobs:
     needs: compile
     # The owner's switch (docs/standards/ci-cd, "macOS runner shortage"): `vars.MACOS_SMOKE == 'skip'` skips the
     # job, and `goreleaser` then says so and publishes the darwin binary unproven. Unset runs it.
-    if: ${{ vars.MACOS_SMOKE != 'skip' }}
+    if: ${{ vars.MACOS_SMOKE != 'skip' || contains(github.ref_name, '-') }}
     permissions:
       contents: read
     uses: ./.github/workflows/smoke-darwin.yaml
@@ -92,7 +104,7 @@ jobs:
     # 'skip'): `compile` AND the smoke both succeeded (a failed compile also leaves `smoke-darwin` skipped,
     # which must never publish). Switch on ('skip'): the owner skipped both, so both are 'skipped' and this job
     # starts at once. A smoke that failed publishes nothing, switch or no switch.
-    if: ${{ !cancelled() && needs.main-only.result == 'success' && ((vars.MACOS_SMOKE != 'skip' && needs.compile.result == 'success' && needs.smoke-darwin.result == 'success') || (vars.MACOS_SMOKE == 'skip' && needs.compile.result == 'skipped' && needs.smoke-darwin.result == 'skipped')) }}
+    if: ${{ !cancelled() && needs.main-only.result == 'success' && (((vars.MACOS_SMOKE != 'skip' || contains(github.ref_name, '-')) && needs.compile.result == 'success' && needs.smoke-darwin.result == 'success') || ((vars.MACOS_SMOKE == 'skip' && !contains(github.ref_name, '-')) && needs.compile.result == 'skipped' && needs.smoke-darwin.result == 'skipped')) }}
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -102,7 +114,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Say that the macOS smoke was skipped
-        if: ${{ vars.MACOS_SMOKE == 'skip' }}
+        if: ${{ vars.MACOS_SMOKE == 'skip' && !contains(github.ref_name, '-') }}
         run: ./scripts/ci/macos-smoke-skipped.sh
       - uses: ./.github/actions/install-nix
         with:
@@ -111,6 +123,20 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: nix develop .#releaser -c ./scripts/release/publish.sh
+      # A pre-release must never be GitHub's "latest": every v4 updater reads `releases/latest`. GoReleaser sets the flag
+      # from the tag; this proves it, and turns the run red if it ever did not.
+      - name: Prove a pre-release is marked as one
+        if: ${{ contains(github.ref_name, '-') }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          flag="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json isPrerelease --jq .isPrerelease)"
+          if [[ ${flag} != true ]]; then
+            echo "❌ ${TAG} was published as a full release; v4 machines read it as the latest. Mark it a pre-release now: gh release edit ${TAG} --prerelease" >&2
+            exit 1
+          fi
   # Pushes the deb/rpm packages of the tag's GitHub release to Gemfury (the apt/yum channel). It runs after
   # `goreleaser` and nothing waits for it: Gemfury indexes an rpm for ~85 s, and behind the GitHub release
   # that was three minutes `sign` waited for a channel the signature has nothing to do with. A failed push
@@ -120,7 +146,8 @@ jobs:
     timeout-minutes: 15
     name: Push Linux packages to Gemfury
     needs: goreleaser
-    if: ${{ !cancelled() && needs.goreleaser.result == 'success' }}
+    # Not for a pre-release: a deb/rpm pushed to the apt/yum channel is what `apt upgrade` offers a v4 machine.
+    if: ${{ !cancelled() && needs.goreleaser.result == 'success' && !contains(github.ref_name, '-') }}
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -156,7 +183,7 @@ jobs:
     # GitHub skips a job whose dependency CHAIN holds a skipped job, even when the job in between ran. With
     # the macOS smoke skipped by the owner's switch that chain is skipped, so the implicit success() would
     # skip the signing: spell the gate out instead (goreleaser published, nothing was cancelled).
-    if: ${{ !cancelled() && needs.goreleaser.result == 'success' }}
+    if: ${{ !cancelled() && needs.goreleaser.result == 'success' && !contains(github.ref_name, '-') }}
     environment: daemon-release
     permissions:
       contents: write

@@ -67,17 +67,8 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 const THEMES = ['studio-light', 'studio-dark'] as const;
-const CARD_PAGES = ['import-choice'] as const;
-const KIND_PAGES = ['kind-settings', 'kind-model-set', 'kind-instructions', 'kind-skills', 'kind-mcp'] as const;
-const DEMO_PAGES = [...CARD_PAGES, 'conversations', 'installed', ...KIND_PAGES] as const;
+const DEMO_PAGES = ['installed'] as const;
 const FOOTER = ['Back', 'Later', 'Next'] as const;
-
-type Tab = Awaited<ReturnType<Awaited<ReturnType<typeof sharedChromium>>['newPage']>>;
-interface Fake {
-  puts: { path: string; text: string }[];
-  gets: number;
-  advanced: boolean;
-}
 
 async function open(
   viewport: { readonly width: number; readonly height: number; readonly phone: boolean },
@@ -99,8 +90,6 @@ async function open(
   await tab.locator('[data-onboarding-step]').waitFor({ state: 'visible' });
   return { tab, close: () => context.close() };
 }
-
-const fakeOf = (tab: Tab) => tab.evaluate(() => (window as unknown as { __fake: Fake }).__fake);
 
 describe('the Claude pages: stacked cards, the demo on the right, few words', () => {
   for (const viewport of VIEWPORTS)
@@ -155,7 +144,6 @@ describe('the Claude pages: stacked cards, the demo on the right, few words', ()
             });
             const { cards, demo, buttons } = geometry;
             expect(buttons.map(b => b.label)).toEqual([...FOOTER]);
-            if (page.startsWith('kind-')) expect(geometry.checklist, 'the kind page keeps its checklist').toBe(true);
             console.log(
               `O4 ${page} ${viewport.name} ${theme}: text ${String(geometry.text.length)} chars; cards ${String(cards.length)}; demo x ${String(Math.round(demo.x))} y ${String(Math.round(demo.y))} h ${String(Math.round(demo.h))}; first card right ${String(Math.round(cards[0]?.right ?? 0))} y ${String(Math.round(cards[0]?.y ?? 0))}; footer widths ${buttons.map(b => String(Math.round(b.w))).join('/')}`,
             );
@@ -172,9 +160,6 @@ describe('the Claude pages: stacked cards, the demo on the right, few words', ()
               if (cards.length > 0) {
                 expect(demo.x).toBeGreaterThan((cards[0]?.right ?? 0) + 32);
                 expect(Math.abs(demo.y - (cards[0]?.y ?? 0))).toBeLessThanOrEqual(8);
-              } else if (page.startsWith('kind-') || page === 'conversations') {
-                expect(demo.x, 'the demo is right of the checklist').toBeGreaterThan(geometry.step.right + 16);
-                expect(Math.abs(demo.y - geometry.step.y)).toBeLessThanOrEqual(8);
               }
               for (const button of buttons)
                 expect(
@@ -185,8 +170,6 @@ describe('the Claude pages: stacked cards, the demo on the right, few words', ()
               expect(demo.h).toBeLessThanOrEqual(140);
               expect(demo.clipped, 'nothing of the demo is cut off by the 140px limit').toBe(0);
               if (cards.length > 0) expect(demo.bottom).toBeLessThanOrEqual((cards[0]?.y ?? 0) + 1);
-              else if (page.startsWith('kind-') || page === 'conversations')
-                expect(demo.bottom).toBeLessThanOrEqual(geometry.step.y + 1);
               // The three footer buttons share the row inside the screen (equal thirds).
               expect(Math.min(...buttons.map(b => b.w))).toBeGreaterThan(80);
             }
@@ -196,69 +179,6 @@ describe('the Claude pages: stacked cards, the demo on the right, few words', ()
             await close();
           }
         });
-});
-
-/**
- * r11-1c C1: the Settings import page, the whole page frame (the flow's `.fy-sf-slot` content) with the kit's checklist cards in it.
- * "Page text" = the same count the gate makes on the real slot: the frame's innerText minus the card titles (group headings,
- * card labels) and nothing else but the page title, the footer buttons (outside the slot) and the demo (an aria-hidden
- * picture, outside the slot). The scanned key NAMES are counted. At most 160 characters at both widths; the same count is
- * asserted on the real flow's `.fy-sf-slot` in packages/app onboarding-e2e. The Environment-keys card's Vault paragraph
- * (190) was the main cost; it is one short line now, and the old sentences stay on it as its hover text. The strict count
- * (card titles out, title/footer/demo counted too) is logged for reference.
- */
-describe('the Settings import page: the page text reads short', () => {
-  for (const viewport of VIEWPORTS)
-    it(`kind-settings: page text <= 160 characters at ${viewport.name}`, async () => {
-      const { tab, close } = await open(viewport, 'studio-light', '&page=kind-settings');
-      try {
-        await tab.waitForTimeout(1_200);
-        const { text, strict, hasKeysCard, vaultLine } = await tab.evaluate(() => {
-          const page = document.querySelector('[data-step-page]') as HTMLElement;
-          const flat = (value: string) => value.replace(/\s+/g, ' ').trim();
-          const without = (from: string, parts: readonly Element[]) => {
-            let words = from;
-            for (const part of parts) {
-              const own = flat((part as HTMLElement).innerText);
-              if (own !== '') words = words.replace(own, '');
-            }
-            return flat(words);
-          };
-          const titles = [...page.querySelectorAll('h4, .text-row')];
-          const chrome = [...page.querySelectorAll('.fy-spf__title, [data-step-footer], [data-step-demo]')];
-          return {
-            text: without(flat(page.innerText), [...titles, ...chrome]),
-            strict: without(flat(page.innerText), titles),
-            hasKeysCard: page.querySelector('[data-found-locked]') !== null,
-            vaultLine: (page.querySelector('[data-found-vault]') as HTMLElement | null)?.innerText ?? '',
-          };
-        });
-        console.log(
-          `C1 kind-settings ${viewport.name}: page text ${String(text.length)} chars (strict, demo/title/footer/keys counted: ${String(strict.length)}): ${text}`,
-        );
-        expect(hasKeysCard, 'the scene draws the Environment-keys card').toBe(true);
-        expect(vaultLine.length, 'the Vault sentence is one short line').toBeLessThanOrEqual(40);
-        expect(text.length, `page text: ${text}`).toBeLessThanOrEqual(160);
-      } finally {
-        await close();
-      }
-    });
-});
-
-describe('the conversations page: no choice, Next writes nothing', () => {
-  it('draws one sentence and a generic demo, no card and no button; Next goes on without a write (1280)', async () => {
-    const { tab, close } = await open(VIEWPORTS[0], 'studio-light', '&page=conversations');
-    try {
-      expect(await tab.locator('[data-step-page] .fy-spf__body button').count()).toBe(0);
-      expect(await tab.locator('[data-choice], input[type="radio"]').count()).toBe(0);
-      expect(await tab.locator('[data-conversations-one-way]').count()).toBe(1);
-      await tab.locator('[data-step-next]').click();
-      await tab.locator('[data-next-page]').waitFor({ state: 'visible' });
-      expect((await fakeOf(tab)).puts.length).toBe(0);
-    } finally {
-      await close();
-    }
-  });
 });
 
 describe('the installed page', () => {
@@ -308,20 +228,6 @@ describe('the demos say what they show', () => {
       } finally {
         await close();
       }
-    }
-  });
-
-  it('Choose what to import labels its two ticked items as an example; the other answers do not (1280)', async () => {
-    const { tab, close } = await open(VIEWPORTS[0], 'studio-light', '&page=import-choice');
-    try {
-      await tab.locator('[data-choice="choose"]').click();
-      await tab.locator('[data-demo="import-choose"] [data-demo-example]').waitFor({ state: 'visible' });
-      expect(await tab.locator('[data-demo-example]').innerText()).toContain('example');
-      await tab.locator('[data-choice="everything"]').click();
-      await tab.locator('[data-demo="import-everything"]').waitFor({ state: 'visible' });
-      expect(await tab.locator('[data-demo-example]').count()).toBe(0);
-    } finally {
-      await close();
     }
   });
 });

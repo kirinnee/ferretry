@@ -360,6 +360,24 @@ export interface RuntimesHarnessKit {
     readonly nixpkgs: string;
     readonly label: string;
   };
+  /**
+   * Ferretry's own pinned copy of the harness, for a machine where no package manager can install it (none present, no write access,
+   * a read-only nix npm). Runtimes plans a manager first and falls back to this; it never runs a vendor script or `sudo`.
+   * Absent: the harness has no pinned copy and the manager plan is all there is.
+   */
+  readonly installer?: {
+    /** The one sentence shown before it runs: what is downloaded, from where, and its size. */
+    readonly command: string;
+    /**
+     * What a person may run by hand for the SAME pinned version (`npm install -g <package>@<version>`) when the install fails,
+     * so the hand-over is a command and not the sentence above. Absent: Runtimes hands over its own manager command.
+     */
+    readonly manualCommand?: string;
+    /** Run the pinned install. An expected failure is answered, never thrown. */
+    readonly run: () => Promise<{ readonly installed: boolean; readonly reason?: string }>;
+    /** The absolute path of the pinned copy when it is on disk and runs, else `undefined`. Cheap: no launch of the harness. */
+    readonly installed: () => Promise<string | undefined>;
+  };
   /** The model catalog a sign-in lists models from. Runtimes reads it from its table of plugin-off facts (`harness-kind.ts`), which a drift test pins to this. */
   readonly signInCatalog?: string;
   /** Whether every runtime of the harness keeps its state database in one directory they share (the shared history pool). */

@@ -4,28 +4,17 @@
  * rule 8). Nothing reads a network. Every name, path and command below is made up. The daemon records what reached it on
  * `window.__fake` (every PUT of the config file, with its YAML), so the visual test can prove what Next wrote.
  *
- *   ?page=installed|installed-manual|import-choice|conversations
- *        |kind-settings|kind-model-set|kind-instructions|kind-skills|kind-mcp
+ *   ?page=installed|installed-manual
  *   ?theme=<family>-<mode>   ?save=fail (the first PUT is refused)
  *   ?reread=withheld (the read AFTER a refused PUT is withheld, the one after that readable again)
  *   ?read=pending (the file carries a change held for the owner)   ?read=pending-once (held at the first read only: the owner confirmed it)
  */
 import { StepPageFrame } from '@ferretry/app';
-import type { StepHost, StepSegmentMemory } from '@ferretry/kernel/contract';
+import type { StepHost } from '@ferretry/kernel/contract';
 import { useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../../../../app/features/onboarding/onboarding.css';
-import { ConversationsPage } from '../../../../app/features/onboarding/import/conversations-page.tsx';
-import { ImportChoicePage } from '../../../../app/features/onboarding/import-choice-page.tsx';
 import { InstalledPage } from '../../../../app/features/onboarding/installed-page.tsx';
-import {
-  InstructionsPage,
-  McpPage,
-  ModelSetPage,
-  SettingsPage,
-  SkillsPage,
-} from '../../../../app/features/onboarding/import/kind-page.tsx';
-import { importRoutes, scanOf } from '../../../fixtures/onboarding/scan.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -35,25 +24,7 @@ let refuse = params.get('save') === 'fail';
 const TITLES: Record<string, string> = {
   installed: 'Install Claude Code',
   'installed-manual': 'Install Claude Code',
-  'import-choice': 'What to bring over',
-  conversations: 'Conversations',
-  'kind-settings': 'Settings',
-  'kind-model-set': 'Models',
-  'kind-instructions': 'CLAUDE.md',
-  'kind-skills': 'Skills',
-  'kind-mcp': 'MCP servers',
 };
-const KIND_PAGES = {
-  'kind-settings': SettingsPage,
-  'kind-model-set': ModelSetPage,
-  'kind-instructions': InstructionsPage,
-  'kind-skills': SkillsPage,
-  'kind-mcp': McpPage,
-} as const;
-/** What a run remembers when the person chose "Choose what to import": a couple of items left out. */
-const SEGMENT: StepSegmentMemory = page.startsWith('kind-')
-  ? { importMode: 'choose', 'skip:mcp': JSON.stringify(['claude-code:mcp:issues']) }
-  : {};
 
 interface Fake {
   /** Every PUT of `harness-claude-code.yaml` the page made, in order. */
@@ -72,7 +43,6 @@ let withheldServed = false;
 
 const FILE = 'binary: /fake/bin/claude\npermissionMode: skip\nhostHistory: true\n';
 let etag = 1;
-const kindRoutes = page.startsWith('kind-') ? importRoutes(scanOf()) : {};
 const table: Record<string, (request?: { body?: unknown }) => unknown> = {
   'GET /v1/claude-code/update': () => ({ location: { state: 'absent', searched: ['/fake/bin'] } }),
   'GET /v1/runtimes/setup/scan': () => ({
@@ -119,9 +89,6 @@ const table: Record<string, (request?: { body?: unknown }) => unknown> = {
     return { path: body.path, etag: `e${String(etag)}`, outcome: 'applied' };
   },
 };
-// The import pages read the fake host scan (the kind pages) instead of the installer's plan.
-for (const [route, answer] of Object.entries(kindRoutes))
-  table[route] = typeof answer === 'function' ? (answer as (request?: { body?: unknown }) => unknown) : () => answer;
 const client = {
   call: async (route: string, request?: { body?: unknown }) => {
     const answer = table[route];
@@ -143,7 +110,7 @@ function Host() {
   hostRef.current ??= {
     phase: 'daemon',
     appliesTo: [],
-    segment: SEGMENT,
+    segment: {},
     remember: () => undefined,
     ready: () => setReady(true),
     skip: () => undefined,
@@ -180,19 +147,7 @@ function Host() {
   };
   if (moved) return <main data-next-page="">The next page</main>;
   const step = hostRef.current;
-  const body =
-    page === 'installed' || page === 'installed-manual' ? (
-      <InstalledPage client={client} step={step} />
-    ) : page === 'import-choice' ? (
-      <ImportChoicePage client={client} step={step} />
-    ) : page in KIND_PAGES ? (
-      (() => {
-        const Kind = KIND_PAGES[page as keyof typeof KIND_PAGES];
-        return <Kind client={client} step={step} />;
-      })()
-    ) : (
-      <ConversationsPage client={client} step={step} />
-    );
+  const body = <InstalledPage client={client} step={step} />;
   return (
     <div style={{ height: '100vh', overflow: 'auto' }}>
       <StepPageFrame
