@@ -27,6 +27,7 @@ import {
   ACP_PROTOCOL_VERSION,
   AcpLaunchSchema,
   type AcpApi,
+  type AcpExtensionMethod,
   type AcpRecord,
   type AcpSendOutcome,
   CLOSE_GRACE_MS,
@@ -34,6 +35,7 @@ import {
   NewSessionResultSchema,
   PermissionParamsSchema,
   PromptResultSchema,
+  type RpcFailure as ExtensionFailure,
   RESTART_CUT_OFF,
   RESTART_LEFTOVER,
   SessionUpdateSchema,
@@ -47,8 +49,22 @@ import type { PendingTurns, TranscriptFiles } from './adapters/transcripts.ts';
 import { isSettableName, refusedArgv } from './lib/argv.ts';
 import { counted } from './lib/count.ts';
 import { codeLabel } from './lib/codec.ts';
-import { hasUnmaskable, scrubber, type Scrubber, secretValues } from './lib/scrub.ts';
+import { hasUnmaskable, maskDeep, scrubber, type Scrubber, secretValues } from './lib/scrub.ts';
+import {
+  ANSWER_TOO_LARGE,
+  BAD_METHOD,
+  clampDeadline,
+  failureOf,
+  isExtensionMethod,
+  jsonText,
+  MAX_EXTENSION_PARAMS_BYTES,
+  MAX_EXTENSION_RESULT_BYTES,
+  NO_AGENT,
+  TOO_LARGE,
+  UNMASKABLE,
+} from './lib/extension.ts';
 import { mcpRefusal, wireServers } from './lib/mcp.ts';
+import { metaOf, resumeMeta } from './lib/meta.ts';
 import { allowOnce, choiceOf, type HeldRequest, holdRequest, outcomeOf } from './lib/permission.ts';
 import {
   FRESH_VIEW,
@@ -80,6 +96,12 @@ export interface AcpDeps {
     ferret: FerretId,
     servers: readonly AcpMcpServer[],
   ) => Promise<Result<readonly AcpMcpServer[], string>>;
+  /**
+   * Where the agent child runs (Terminals' Placement port): the argv the child execs INSIDE the ferret's own memory-capped slice
+   * (Linux) or at a lowered CPU and disk priority (macOS), docs/ferret-limits.md. Absent, the command runs as it is given. An error
+   * is the owner's own `enabled: true` that this host cannot honour: the agent is then not started.
+   */
+  readonly place?: (ferret: FerretId, command: readonly string[]) => Promise<Result<readonly string[], string>>;
 }
 
 /** One running agent. The map below holds it from a successful start until its stop. */
@@ -101,6 +123,14 @@ interface Live {
   sending: Promise<void> | undefined;
   /** A `session/load` replays the old conversation as updates: they are dropped, so the transcript is not doubled. */
   replaying: boolean;
+  /** True from the spawn until the handshake is done: an update then counts only if it is numbered (a resumed agent re-sending what was cut off). */
+  starting: boolean;
+  /**
+   * The highest `seq` this session has seen, the recorded ones included (read from the transcript at a resume). An update numbered at
+   * or below it was seen already and is dropped, so every numbered event reaches the transcript exactly once. 0 for an agent that
+   * numbers nothing: it is then never consulted.
+   */
+  seen: number;
   exit: RunnerExit | undefined;
   readonly ended: Promise<void>;
   readonly end: () => void;
@@ -242,7 +272,19 @@ export class AcpRunner implements Runner, AcpApi {
       log.warn('an ACP start was refused: the daemon is stopping', { ferret: spec.ferret });
       return err('unavailable');
     }
-    const [program, ...args] = spec.command;
+    // The child's own slice (Linux) or lowered priority (macOS), for every ACP agent: the wrapper execs in place, so the pid and
+    // the process group below are the agent's. The guard above has already checked the command it wraps.
+    const placed = this.deps.place === undefined ? ok(spec.command) : await this.deps.place(spec.ferret, spec.command);
+    if (!placed.ok || placed.value.length === 0) {
+      // Only the owner's own `enabled: true` that this host cannot honour gets here; the words of the refusal are never logged.
+      log.warn('an ACP start was refused: the ferret limits cannot be applied to the agent', { ferret: spec.ferret });
+      return err('unavailable');
+    }
+    if (this.#closing) {
+      log.warn('an ACP start was refused: the daemon is stopping', { ferret: spec.ferret });
+      return err('unavailable');
+    }
+    const [program, ...args] = placed.value;
     let handle: ChildHandle;
     try {
       handle = this.deps.spawn.start(program as string, args, {
@@ -272,6 +314,8 @@ export class AcpRunner implements Runner, AcpApi {
       queue: [],
       sending: undefined,
       replaying: false,
+      starting: true,
+      seen: 0,
       exit: undefined,
       ended: new Promise<void>(resolve => {
         end = resolve;
@@ -304,15 +348,26 @@ export class AcpRunner implements Runner, AcpApi {
       sessionId = parsed.data.sessionId;
     } else {
       live.replaying = launch.data.resume === 'session/load';
+      // What this session's transcript already holds, BEFORE the agent speaks: the agent is told where to pick up (`lastSeq`), and
+      // whatever it re-sends at or below that is dropped. A session that numbers nothing has none, and is asked exactly as before.
+      live.transcript = this.deps.transcripts.nameOf(spec.ferret, conversation);
+      live.sessionId = conversation;
+      live.seen = await this.deps.transcripts.highSeq(live.transcript);
       const reopened = await child.call(
         launch.data.resume,
-        { sessionId: conversation, cwd: spec.cwd, mcpServers: servers },
+        {
+          sessionId: conversation,
+          cwd: spec.cwd,
+          mcpServers: servers,
+          ...(live.seen > 0 ? resumeMeta(live.seen) : {}),
+        },
         deadline,
       );
       live.replaying = false;
       if (!reopened.ok) return this.#failed(live, launch.data.resume, reopened.error);
     }
     if (this.#closing) return this.#failed(live, 'startup', { kind: 'closing' });
+    live.starting = false;
     live.sessionId = sessionId as string;
     live.transcript = this.deps.transcripts.nameOf(spec.ferret, live.sessionId);
     for (const [configId, value] of Object.entries(launch.data.config ?? {})) {
@@ -419,12 +474,32 @@ export class AcpRunner implements Runner, AcpApi {
     if (method !== 'session/update' || live.replaying) return;
     const envelope = UpdateParamsSchema.safeParse(params);
     if (!envelope.success || envelope.data.sessionId !== live.sessionId) return;
+    const meta = metaOf(params, envelope.data.update);
+    // During the handshake only a numbered update counts: a resumed agent re-sends what a restart cut off, nothing else is expected.
+    if (live.starting && meta.seq === undefined) return;
+    if (meta.seq !== undefined) {
+      // EXACTLY ONCE: a position at or below the highest seen is a re-send (a resume replaying, an agent repeating itself).
+      if (meta.seq <= live.seen) return;
+      live.seen = meta.seq;
+    }
+    const at = this.deps.clock.now();
     const update = SessionUpdateSchema.safeParse(envelope.data.update);
     if (update.success)
       this.#record(live, {
         t: 'update',
         update: live.scrub.deep(update.data) as typeof update.data,
-        at: this.deps.clock.now(),
+        at,
+        ...(meta.seq === undefined ? {} : { seq: meta.seq }),
+        // An app rides on a tool call's own update; on any other kind it is not read.
+        ...(meta.app !== undefined && 'toolCallId' in update.data ? { app: meta.app } : {}),
+      });
+    // A compaction is its own record, whatever kind of update carried it (an agent names it in `_meta`, not in a standard update).
+    if (meta.compaction !== undefined)
+      this.#record(live, {
+        t: 'compaction',
+        at,
+        compaction: meta.compaction,
+        ...(meta.seq === undefined ? {} : { seq: meta.seq }),
       });
   }
 
@@ -522,6 +597,36 @@ export class AcpRunner implements Runner, AcpApi {
     if (live.queue.length >= MAX_QUEUED_PROMPTS) return 'unavailable';
     live.queue.push(text);
     return 'handed';
+  }
+
+  /**
+   * One request to the ferret's live agent in an extension method (`_ferretry/…`), for a harness's own protocol (an MCP App call the
+   * person approved). BOUNDED: the method namespace is closed, the params and the answer have a size, the wait has a deadline and
+   * the agent's pending requests have a limit. MASKED: the answer passes the runner's own scrubber and the kernel's Vault masker
+   * before it leaves. NEVER LOGGED: neither the params nor the answer reach a log line or the transcript, and a failure is said in
+   * fixed words, never the agent's.
+   */
+  async request(
+    ferret: string,
+    method: AcpExtensionMethod,
+    params: unknown,
+    deadlineMs: number,
+  ): Promise<Result<unknown, ExtensionFailure>> {
+    if (!isExtensionMethod(method)) return err(BAD_METHOD);
+    const live = this.#byFerret.get(ferret as FerretId);
+    const child = live?.child;
+    if (live === undefined || child === undefined || live.view.phase === 'exited') return err(NO_AGENT);
+    const sent = jsonText(params);
+    if (sent === undefined || sent.length > MAX_EXTENSION_PARAMS_BYTES) return err(TOO_LARGE);
+    const answered = await child.call(method, params, milliseconds(clampDeadline(deadlineMs)));
+    if (!answered.ok) return err(failureOf(answered.error));
+    const received = jsonText(answered.value);
+    if (received === undefined || received.length > MAX_EXTENSION_RESULT_BYTES) return err(ANSWER_TOO_LARGE);
+    const masked = await this.deps.redaction
+      .read(scope => maskDeep(live.scrub.deep(answered.value), scope.text))
+      .catch(() => undefined);
+    // A masker that fails drops the answer (fail closed), as it does for a record.
+    return masked === undefined && answered.value !== undefined ? err(UNMASKABLE) : ok(masked);
   }
 
   async session(ferret: string): Promise<string | undefined> {

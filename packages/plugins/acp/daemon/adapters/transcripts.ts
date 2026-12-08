@@ -48,6 +48,18 @@ export class TranscriptFiles {
     return read === undefined ? [] : read.records.slice(-limit);
   }
 
+  /**
+   * The highest `seq` any record of a file carries: how far the agent's own numbering has been committed (0 when it numbered nothing,
+   * as dsh does). It is read from the end of the file, where a numbered session's newest records are. A resume names it as
+   * `lastSeq`, and an update at or below it is a duplicate.
+   */
+  async highSeq(name: string): Promise<number> {
+    return (await this.records(name, Number.MAX_SAFE_INTEGER)).reduce(
+      (high, record) => Math.max(high, record.seq ?? 0),
+      0,
+    );
+  }
+
   /** The ferret's most recently written transcript: the one its latest session wrote. */
   async latest(ferret: FerretId): Promise<string | undefined> {
     const names = (await this.state.list(ACP_TRANSCRIPTS).catch(() => [] as readonly string[])).filter(name =>

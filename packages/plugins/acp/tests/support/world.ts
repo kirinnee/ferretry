@@ -8,7 +8,7 @@ import { instantFromEpochMs, ok, type Instant, type Result } from '@ferretry/std
 import { ChildLedger, type ProcessGroups } from '../../daemon/adapters/children.ts';
 import { hostProcessGroups } from '../../daemon/adapters/process-groups.ts';
 import { PendingTurns, TranscriptFiles } from '../../daemon/adapters/transcripts.ts';
-import { AcpRunner } from '../../daemon/runner.ts';
+import { type AcpDeps, AcpRunner } from '../../daemon/runner.ts';
 import type { AcpRecord } from '../../contract/index.ts';
 
 const AGENT = new URL('../fixtures/fake-acp-agent.ts', import.meta.url).pathname;
@@ -31,6 +31,11 @@ export interface Script {
   readonly newErrorCode?: number;
   /** The agent never answers `initialize`: a start stays in its handshake. */
   readonly holdInitialize?: boolean;
+  /** What the agent re-sends on a resume: the entries numbered above the `lastSeq` it was given (all of them with `resendAll`). */
+  readonly journal?: readonly { readonly seq: number; readonly update: unknown }[];
+  readonly resendAll?: boolean;
+  /** A file the agent writes its own `/proc/self/cgroup` to when it initializes. */
+  readonly cgroup?: string;
 }
 
 /** A real child on the fake agent: a `ChildHandle` over `Bun.spawn`, the way the real kernel's spawn port hands one back. */
@@ -169,6 +174,10 @@ export async function world(
   mcp?: (servers: readonly AcpMcpServer[]) => Promise<Result<readonly AcpMcpServer[], string>>,
   /** Values the kernel's Vault holds (a login, say) that the runner was NEVER handed as MCP data: the kernel masker hides each as `[vault]`. */
   vault: readonly string[] = [],
+  /** Terminals' Placement port, as the daemon hands it to the runner: absent, a command runs as it is given. */
+  place?: AcpDeps['place'],
+  /** The kernel's masker is down: every read of it fails (a record is dropped, an extension answer is refused). */
+  maskerDown = false,
 ): Promise<World> {
   const dir = await mkdtemp(join(tmpdir(), 'fy-acp-'));
   const lines: string[] = [];
@@ -206,7 +215,12 @@ export async function world(
     },
   };
   const hide = (value: string): string => vault.reduce((out, secret) => out.split(secret).join('[vault]'), value);
-  const redaction: Redaction = { read: async fn => await fn({ text: hide } as never) };
+  const redaction: Redaction = {
+    read: async fn => {
+      if (maskerDown) throw new Error('masker down');
+      return await fn({ text: hide } as never);
+    },
+  };
   const state = memoryState();
   const transcripts = new TranscriptFiles(state, redaction);
   const deps = {
@@ -219,6 +233,7 @@ export async function world(
     children: new ChildLedger(state, hostProcessGroups()),
     mcp: async (_ferret: unknown, servers: readonly AcpMcpServer[]) =>
       mcp === undefined ? ok(servers) : await mcp(servers),
+    ...(place === undefined ? {} : { place }),
   };
   const runner = new AcpRunner(deps);
   runner.trust(TRUSTED);
