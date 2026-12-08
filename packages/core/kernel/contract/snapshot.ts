@@ -86,6 +86,11 @@ export interface StepHost {
   readonly appliesTo: readonly { readonly daemon: string; readonly name: string }[];
   readonly segment: StepSegmentMemory;
   /**
+   * The plugin ids of the AI tools ticked on "Which AI tools" in THIS run (read-only; `undefined` until that page was
+   * answered, e.g. after a reload). A page that is not itself a tool's page reads it to leave an unticked tool alone.
+   */
+  readonly picked?: readonly string[] | undefined;
+  /**
    * Adds to this plugin's segment memory for its later pages: held in memory for this run only; never stored, never a
    * secret.
    */
