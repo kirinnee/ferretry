@@ -727,6 +727,7 @@
         "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-runtimes": "workspace:*",
         "@ferretry/std": "workspace:*",
         "lucide-react": "^0.468.0",
         "react": "^19.0.0",
