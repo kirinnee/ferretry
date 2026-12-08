@@ -191,6 +191,20 @@ describe('the roll-up held on this device', () => {
     expect(snapshot.complete.has(daemon.daemonId)).toBe(false);
   });
 
+  it('a peek draws the held roll-up of a locked machine and asks the machine nothing', async () => {
+    const world = heldWorld({ '': one });
+    await new RollupStoreOver(world.client()).read(daemon);
+    world.daemon.asked.length = 0;
+
+    const locked = new RollupStoreOver(world.client());
+    locked.peek(daemon, world.client());
+    await settleMicrotasks();
+
+    expect([...(locked.getSnapshot().held.get(daemon.daemonId)?.boards.keys() ?? [])]).toEqual(['s']);
+    expect(locked.getSnapshot().complete.has(daemon.daemonId)).toBe(false);
+    expect(world.daemon.asked).toEqual([]);
+  });
+
   it('asks again with the tag it holds, and a 304 on every page replaces nothing and tells nobody', async () => {
     const world = heldWorld({ '': two[''], a: two.a });
     const first = new RollupStoreOver(world.client());

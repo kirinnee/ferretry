@@ -18,8 +18,8 @@ import { GrantRowSchema, type GrantRow } from './grants-cache.ts';
  *   nothing for a plugin until the LIVE plugin list has answered (`DaemonClient` admits on the live read only).
  * - **Keyed by daemon AND device.** One record per daemon, holding the device id it was learned under: another device
  *   id (a re-pair) reads as nothing, and the next live answer replaces the record. It is removed on unpair, on a re-pair and whenever the daemon answers anything but
- *   a plugin list or a grants list (refused, protocol mismatch, locked grants, unreadable grants). A plugin list read that got no
- *   answer at all (`saidNothing`: a daemon restarting, an unauthenticated `4426`) or a locked one (`unlock_required`) preserves both.
+ *   a plugin list or a grants list (refused, protocol mismatch, locked, unreadable grants). A plugin list read that got no
+ *   answer at all (`saidNothing`: a daemon restarting, an unauthenticated `4426`) preserves both.
  * - **Storage may be refused** (a private window, a sandbox): every call is total and falls back to "nothing remembered".
  */
 const RememberedSchema = z.strictObject({

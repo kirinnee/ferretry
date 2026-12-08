@@ -59,10 +59,8 @@ describe('the shape store', () => {
     expect(memory.read('d1', 'dev-a')).toEqual({});
   });
 
-  test('a read that got no answer (a daemon restarting) or a locked one (unlock_required) forgets nothing', () => {
+  test('a read that got no answer (a daemon restarting) forgets nothing', () => {
     for (const none of [
-      { kind: 'unreadable', refusal: { status: 401, code: 'unlock_required' } },
-      { kind: 'unreadable', refusal: { status: 403, code: 'grant_step_up_required' } },
       { kind: 'unreadable', cause: 'connect ECONNREFUSED' },
       { kind: 'unreadable' },
       { kind: 'unreadable', versionUnsupported: true },
