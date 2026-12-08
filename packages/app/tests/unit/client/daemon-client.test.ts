@@ -243,11 +243,11 @@ describe('events', () => {
     expect(heard).toEqual([{ id: 'B' }]);
   });
 
-  test('a reconnect re-reads the inventory before anything resumes', async () => {
+  test('a reconnect re-reads the inventory and keeps admitting on the held live one meanwhile', async () => {
     const { transport, client } = daemon();
     await client.start();
     transport.reconnect();
-    expect(client.standing('board')).toEqual({ state: 'blocked', reason: 'unread' });
+    expect(client.standing('board')).toEqual({ state: 'allowed' });
     await client.refresh();
     expect(client.standing('board')).toEqual({ state: 'allowed' });
     expect(transport.paths().filter(p => p === 'GET /v1/plugins')).toHaveLength(2);

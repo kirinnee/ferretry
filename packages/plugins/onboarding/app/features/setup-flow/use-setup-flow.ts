@@ -76,7 +76,7 @@ import {
   summaryOf,
 } from './flow-model.ts';
 import { defaultPick, segmentsOf } from '../agents/agents-model.ts';
-import { foreseenPassedOver, undecidedPages } from './foresight.ts';
+import { undecidedPages } from './foresight.ts';
 import { readFlowAddress } from './flow-href.ts';
 
 /** What the flow needs from its surroundings; the defaults are the browser's. Tests hand in fakes. */
@@ -524,11 +524,10 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
           ready.flow,
           pages,
           answered,
-          // The pages the answers leave out of the count: the ones they foresee passing over, the ones of a harness the default
+          // The pages the answers leave out of the count: the ones of a harness the default
           // pick (before "Which AI" is answered) or the person's pick leaves out. A page that passes itself over while the run goes
           // on is NOT here: it stays counted, so the total moves only when an answer changes.
           new Set([
-            ...foreseenPassedOver(pages, memoryOf),
             ...undecidedPages(
               pages,
               new Set(ready.flow.harnesses.map(harness => harness.key)),
