@@ -107,6 +107,73 @@ export const RESTORED_ACTS: readonly RestoredAct[] = [
   },
 ];
 
+/**
+ * The other named, bounded exception: a route 4.x served `noStore` that 5.0 lets the DEVICE hold sealed at rest
+ * (`keep: true`, `packages/app/src/client/held-routes.ts`), so it can no longer say `noStore`. A route is one entry, never a
+ * rule over a field: it names why a sealed copy at rest is acceptable, and is honoured only while the route's manifest entry
+ * still says `keep: true` AND `proof` (a live test in that file with that exact title) exists; `check` fails when either
+ * is gone, so an entry cannot outlive its reason. It excuses exactly the removal of `noStore`: any other difference on the
+ * route is still judged as a tightening.
+ */
+export interface KeptRoute {
+  readonly table: string;
+  /** The 5.0 route key. */
+  readonly key: string;
+  readonly reason: string;
+  readonly proof: { readonly file: string; readonly title: string };
+}
+
+export const KEPT_ROUTES: readonly KeptRoute[] = [
+  {
+    table: 'route',
+    key: 'GET /v1/ferrets',
+    reason:
+      'the ferret list is names, titles, folders, states and launch notices (no pane, vault or credential text); the app holds it sealed per machine (AES-GCM, non-extractable key), wipes it on unpair, refusal and a changed standing, and draws it before the daemon answers',
+    proof: {
+      file: 'packages/core/ferrets/tests/unit/list-compression.test.ts',
+      title: 'R-0134 the ferret list is held on the device: keep, no longer noStore, and no other ferret read is kept',
+    },
+  },
+];
+
+/** Whether `diff` is the removal of `noStore` that a `KEPT_ROUTES` entry names for this very route. */
+export function isKeptRoute(diff: FieldDiff, now: DescriptorRow, kept: readonly KeptRoute[] = KEPT_ROUTES): boolean {
+  return (
+    diff.field === 'noStore' &&
+    diff.before === 'true' &&
+    diff.after === '∅' &&
+    kept.some(entry => entry.table === now.table && entry.key === now.key)
+  );
+}
+
+/** Findings for an entry whose proof test is missing or dead, or whose route is no longer `keep: true`. `keeps` is the table + key of every kept route. */
+export function keptRouteFindings(
+  root: string,
+  keeps: ReadonlySet<string>,
+  kept: readonly KeptRoute[] = KEPT_ROUTES,
+): Finding[] {
+  const check = 'descriptor-parity';
+  const out: Finding[] = [];
+  for (const entry of kept) {
+    const where = `${entry.table} ${entry.key}`;
+    const file = join(root, entry.proof.file);
+    if (!(existsSync(file) && readFileSync(file, 'utf8').includes(`test('${entry.proof.title}'`)))
+      out.push({
+        check,
+        where,
+        message: `kept route names a proof that does not exist: ${entry.proof.file} "${entry.proof.title}"`,
+      });
+    if (!keeps.has(`${entry.table}\t${entry.key}`))
+      out.push({
+        check,
+        where,
+        message:
+          'is no longer `keep: true`; remove it from KEPT_ROUTES (a route that is not held may not drop noStore)',
+      });
+  }
+  return out;
+}
+
 /** Whether `diff` is an addition a `RESTORED_ACTS` entry names for this very route. */
 export function isRestoredAct(
   diff: FieldDiff,
@@ -308,11 +375,17 @@ export const check: Check = {
     const changes = existsSync(changesFile) ? readChanges(readFileSync(changesFile, 'utf8')) : new Map();
     const model = await ctx.model();
     const next = model.loaded.flatMap(s => rowsOf(s.manifest));
+    const keeps = new Set(
+      model.loaded.flatMap(s =>
+        (s.manifest.actions?.routes ?? []).filter(r => r.keep === true).map(r => `route\t${r.key}`),
+      ),
+    );
     const result = parity(today, next, changes);
     const findings = [
       ...result.findings,
       ...movedFindings(today, next, changes),
       ...restoredActFindings(ctx.root, next),
+      ...keptRouteFindings(ctx.root, keeps),
     ];
     if (result.unresolved > 0)
       console.error(`descriptor-parity: ${result.unresolved} unresolved field(s) in today's table were not compared`);

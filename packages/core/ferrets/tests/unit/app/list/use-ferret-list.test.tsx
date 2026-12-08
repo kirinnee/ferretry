@@ -3,6 +3,7 @@
  * with at most one read in flight and one queued, a `gone` ferret dropped at once, a failed re-read keeping the rows.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
+import { memoryHeldStore } from '@ferretry/kernel/manifest';
 import { STALE_LIST, useFerretList } from '../../../../app/features/list/use-ferret-list.ts';
 import { UNREADABLE_LIST } from '../../../../app/features/list/list-wire.ts';
 import { interact, type Mounted, mount } from '../support/dom.ts';
@@ -25,7 +26,11 @@ function Probe({ daemon, on }: { readonly daemon: ListDaemon; readonly on?: (ret
   const { read, retry } = useFerretList(daemon.client);
   on?.(retry);
   return (
-    <p data-kind={read.kind} data-stale={read.kind === 'ready' && read.stale ? '' : undefined}>
+    <p
+      data-held={read.kind === 'ready' && read.heldAt !== undefined ? '' : undefined}
+      data-kind={read.kind}
+      data-stale={read.kind === 'ready' && read.stale ? '' : undefined}
+    >
       {read.kind === 'ready'
         ? read.ferrets.map(ferret => ferret.id).join(',')
         : read.kind === 'failed'
@@ -164,6 +169,64 @@ describe('the live ferret list', () => {
     await interact(() => daemon.announce('b', true));
     await settle();
     expect(line.textContent).toBe('a');
+  });
+
+  it('a reopened list shows the held rows before any read answers, and the live answer takes the mark off', async () => {
+    const store = memoryHeldStore();
+    await probe(listDaemon([ferretSummary('a'), ferretSummary('b')], { store }));
+    await mounted?.unmount();
+    mounted = undefined;
+
+    const reopened = listDaemon([ferretSummary('a'), ferretSummary('b'), ferretSummary('c')], { store });
+    let release = (): void => undefined;
+    reopened.hold = new Promise<void>(resolve => (release = resolve));
+    mounted = await mount(<Probe daemon={reopened} />);
+    await settle();
+    const line = mounted.container.querySelector('p') as HTMLElement;
+    expect(line.getAttribute('data-kind')).toBe('ready');
+    expect(line.textContent).toBe('a,b');
+    expect(line.hasAttribute('data-held')).toBe(true);
+    expect(reopened.reads).toBe(1);
+
+    reopened.hold = undefined;
+    release();
+    await settle();
+    expect(line.textContent).toBe('a,b,c');
+    expect(line.hasAttribute('data-held')).toBe(false);
+  });
+
+  it('an unchanged list costs a 304 and keeps the rows on screen', async () => {
+    const store = memoryHeldStore();
+    await probe(listDaemon([ferretSummary('a')], { store }));
+    await mounted?.unmount();
+    mounted = undefined;
+    const reopened = listDaemon([ferretSummary('a')], { store });
+    const line = await probe(reopened);
+    expect(reopened.reads).toBe(1);
+    expect(line.textContent).toBe('a');
+    expect(line.hasAttribute('data-held')).toBe(false);
+    expect(line.hasAttribute('data-stale')).toBe(false);
+  });
+
+  it('held rows stay drawn, and say they may be stale, when the daemon cannot be reached', async () => {
+    const store = memoryHeldStore();
+    await probe(listDaemon([ferretSummary('a')], { store }));
+    await mounted?.unmount();
+    mounted = undefined;
+    const offline = listDaemon([ferretSummary('a')], { store });
+    offline.failWith = new Error('the daemon is unreachable');
+    const line = await probe(offline);
+    expect(line.getAttribute('data-kind')).toBe('ready');
+    expect(line.textContent).toBe('a');
+    expect(line.hasAttribute('data-stale')).toBe(true);
+  });
+
+  it('a first-ever open (nothing held) still says it is loading', async () => {
+    const daemon = listDaemon([ferretSummary('a')], { store: memoryHeldStore() });
+    daemon.hold = new Promise<void>(() => undefined);
+    mounted = await mount(<Probe daemon={daemon} />);
+    await settle();
+    expect(mounted.container.querySelector('p')?.getAttribute('data-kind')).toBe('loading');
   });
 
   it('stops listening and ignores a read that lands after it was closed', async () => {
