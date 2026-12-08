@@ -112,13 +112,14 @@ const expandHome = (value: string, home: string): string | undefined => {
 
 /**
  * THE ONE RULE (`docs/harness-paths.md`): the exact file the config names, then the config's search
- * directories in order, then the inherited `PATH`. A named path that resolves to nothing fails loudly and
+ * directories in order, then the copy Ferretry installed (`pinned`), then the inherited `PATH`. A named path that resolves to nothing fails loudly and
  * searches no further. A candidate is found by starting it with `--version`, in the throwaway environment.
  */
 export function locationSource(
   spawn: SpawnPort,
   config: () => HarnessConfig | undefined,
   host: ReturnType<typeof hostFacts>,
+  pinned?: { readonly path: () => Promise<string | undefined> },
 ): LocationSource {
   const starts = async (path: string): Promise<boolean> => {
     const run = await spawnRun(
@@ -159,6 +160,10 @@ export function locationSource(
         if (await starts(path))
           return { outcome: 'located', path, rule: 'search directory', declaredBy: `${key} searchPaths[${index}]` };
       }
+      // The copy Ferretry itself installed (already checked to print the pinned version): after what the operator named, before PATH.
+      const installed = await pinned?.path();
+      if (installed !== undefined)
+        return { outcome: 'located', path: installed, rule: 'pinned copy', declaredBy: 'Ferretry install' };
       const onPath = (await fact(spawn, 'which', ['claude']))?.trim();
       if (onPath !== undefined && onPath !== '')
         return { outcome: 'located', path: onPath, rule: 'inherited environment', declaredBy: 'PATH' };

@@ -368,6 +368,11 @@ export interface RuntimesHarnessKit {
   readonly installer?: {
     /** The one sentence shown before it runs: what is downloaded, from where, and its size. */
     readonly command: string;
+    /**
+     * What a person may run by hand for the SAME pinned version (`npm install -g <package>@<version>`) when the install fails,
+     * so the hand-over is a command and not the sentence above. Absent: Runtimes hands over its own manager command.
+     */
+    readonly manualCommand?: string;
     /** Run the pinned install. An expected failure is answered, never thrown. */
     readonly run: () => Promise<{ readonly installed: boolean; readonly reason?: string }>;
     /** The absolute path of the pinned copy when it is on disk and runs, else `undefined`. Cheap: no launch of the harness. */
