@@ -7,6 +7,8 @@ import {
   codexPathDirectory,
   installPinnedCodex,
   pinnedCodexPath,
+  pinIsStale,
+  verifiedPinnedCodexPath,
   pinnedLaunchPrefix,
 } from '../../daemon/lib/pinned.ts';
 import { codexInstallKit } from '../../daemon/lib/runtimes-kit/install.ts';
@@ -219,6 +221,31 @@ describe('finding the pinned Codex', () => {
   });
 });
 
+describe('after a pin bump', () => {
+  const OLDER = 'aaaaaaaaaaaaaaaa';
+  const older = () => {
+    const w = world({ existing: true });
+    w.files.delete(BINARY);
+    w.folders.delete(`/downloads/codex/${OLD}`);
+    const folder = `0.0.1-${OLDER}`;
+    w.files.set(CURRENT, `${folder}\n`);
+    w.files.set(`/downloads/codex/${folder}/vendor/${TRIPLE}/bin/codex`, '');
+    return { w, binary: `/downloads/codex/${folder}/vendor/${TRIPLE}/bin/codex` };
+  };
+  test('the older verified copy is still found, so Codex never reads as not installed, but it is not the current pin', async () => {
+    const { w, binary } = older();
+    expect(await verifiedPinnedCodexPath(w.kernel)).toBe(binary);
+    expect(await pinnedCodexPath(w.kernel)).toBeUndefined();
+    expect(await pinIsStale(w.kernel)).toBe(true);
+  });
+  test('the current pin is found by both and is not stale', async () => {
+    const w = world({ existing: true });
+    expect(await verifiedPinnedCodexPath(w.kernel)).toBe(BINARY);
+    expect(await pinIsStale(w.kernel)).toBe(false);
+    expect(await pinIsStale(world().kernel)).toBe(false);
+  });
+});
+
 describe('launching the pinned Codex', () => {
   test('its codex-path folder goes first on PATH so rg and the code-mode host are found', () => {
     expect(codexPathDirectory(BINARY)).toBe(`/downloads/codex/${OLD}/vendor/${TRIPLE}/codex-path`);
@@ -290,6 +317,6 @@ describe('the Codex installer the kit offers Runtimes', () => {
     const w = world({ served: new Uint8Array([1]) });
     const done = await kit(w).installer.run();
     expect(done.installed).toBe(false);
-    expect(typeof done.reason).toBe('string');
+    expect(done.reason).toContain(`npm install -g @openai/codex@${CODEX_VERSION}`);
   });
 });

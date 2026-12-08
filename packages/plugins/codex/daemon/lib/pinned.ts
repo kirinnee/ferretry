@@ -37,25 +37,50 @@ export type PinnedCodexOutcome =
 
 const binaryIn = (folder: string, triple: string): string => `${BASE}/${folder}/vendor/${triple}/bin/codex`;
 
-/** The install folder `codex/current` names, when it is one of this release's. */
-async function currentFolder(kernel: Pick<KernelPorts, 'roots'>): Promise<string | undefined> {
+/** The install folder `codex/current` names, of ANY release this plugin installed (a pin bump leaves the old one in use). */
+async function pointerFolder(kernel: Pick<KernelPorts, 'roots'>): Promise<string | undefined> {
   const root = kernel.roots.root('downloads');
   const pointer = root.resolve(CURRENT);
   if (!pointer.ok || (await root.lstat(pointer.value))?.kind !== 'file') return undefined;
   const named = (await root.readText(pointer.value, 64).catch(() => undefined))?.trim();
-  return named !== undefined && FOLDER.test(named) && named.startsWith(`${CODEX_VERSION}-`) ? named : undefined;
+  return named !== undefined && FOLDER.test(named) ? named : undefined;
 }
 
-/** The pinned `codex` when this plugin installed it, else `undefined`. A look at the disk: nothing is run. */
-export async function pinnedCodexPath(kernel: Pick<KernelPorts, 'roots'>): Promise<string | undefined> {
+/** The install folder in use, when it is of THIS release (the pin this build carries). */
+async function currentFolder(kernel: Pick<KernelPorts, 'roots'>): Promise<string | undefined> {
+  const named = await pointerFolder(kernel);
+  return named?.startsWith(`${CODEX_VERSION}-`) === true ? named : undefined;
+}
+
+/** The `codex` inside an install folder, when it is there. */
+async function binaryOfFolder(kernel: Pick<KernelPorts, 'roots'>, folder: string): Promise<string | undefined> {
   const root = kernel.roots.root('downloads');
-  const folder = await currentFolder(kernel).catch(() => undefined);
-  if (folder === undefined) return undefined;
   for (const triple of Object.values(CODEX_TRIPLES)) {
     const at = root.resolve(binaryIn(folder, triple));
     if (at.ok && (await root.lstat(at.value).catch(() => undefined))?.kind === 'file') return at.value;
   }
   return undefined;
+}
+
+/** The pinned `codex` of THIS release when this plugin installed it, else `undefined`. A look at the disk: nothing is run. */
+export async function pinnedCodexPath(kernel: Pick<KernelPorts, 'roots'>): Promise<string | undefined> {
+  const folder = await currentFolder(kernel).catch(() => undefined);
+  return folder === undefined ? undefined : await binaryOfFolder(kernel, folder);
+}
+
+/**
+ * The copy discovery uses: this release's, else the one an earlier release left in use. A daemon update that moves the pin
+ * therefore never turns a working Codex into "not installed"; the new pin is installed over it by `pinIsStale`'s boot job.
+ */
+export async function verifiedPinnedCodexPath(kernel: Pick<KernelPorts, 'roots'>): Promise<string | undefined> {
+  const folder = await pointerFolder(kernel).catch(() => undefined);
+  return folder === undefined ? undefined : await binaryOfFolder(kernel, folder);
+}
+
+/** Whether the install in use is of an earlier release than this build's pin (so the new pin should be installed). */
+export async function pinIsStale(kernel: Pick<KernelPorts, 'roots'>): Promise<boolean> {
+  const folder = await pointerFolder(kernel).catch(() => undefined);
+  return folder !== undefined && !folder.startsWith(`${CODEX_VERSION}-`);
 }
 
 /** The `codex-path` folder beside a pinned `bin/codex`. */

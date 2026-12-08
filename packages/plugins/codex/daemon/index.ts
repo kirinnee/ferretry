@@ -43,7 +43,7 @@ import {
   openaiFallbackChoices,
 } from './lib/fast-mode.ts';
 import { codexHooksSource, codexSettingsSource } from './lib/profile-components.ts';
-import { pinnedCodexPath } from './lib/pinned.ts';
+import { pinIsStale, verifiedPinnedCodexPath } from './lib/pinned.ts';
 import { codexRuntimesKit } from './lib/runtimes-kit/index.ts';
 import { codexInstallKit } from './lib/runtimes-kit/install.ts';
 import { codexProjectApprovals } from './lib/project-approvals.ts';
@@ -51,6 +51,9 @@ import { codexSettingsPut } from './features/host-import/index.ts';
 
 /** The one job that reads the held catalog: once at boot, then each time a fast start finds it missing or stale. */
 const CATALOG_JOB = 'codex-fast-catalog';
+/** The job that installs a newer pin over the earlier one a daemon update left in use, and when it starts after serve. */
+const PIN_REFRESH_JOB = 'codex-pin-refresh';
+const PIN_REFRESH_DELAY = seconds(30);
 /**
  * When the boot read starts: a few seconds after serve, on the MAIN lane (O8-4). It used to wait for the worker lane, which
  * opens two minutes after serve, so every fast Codex start in a boot's first two minutes was refused as "still loading".
@@ -102,7 +105,7 @@ export default implementDaemon(manifest, {
           platform: await host.platform(),
           xdgStateHome: await host.environment('XDG_STATE_HOME'),
         }),
-        async () => await pinnedCodexPath(kernel),
+        async () => await verifiedPinnedCodexPath(kernel),
       );
     };
 
@@ -174,6 +177,20 @@ export default implementDaemon(manifest, {
       warn: message => kernel.log.warn(message),
     });
     void catalog.loaded();
+    // Ticking Codex on a machine that has none installs Ferretry's pinned copy (`lib/pinned.ts`).
+    const installKit = codexInstallKit(kernel, async path => {
+      const seen = await probe.version(path);
+      return seen.state === 'ok' ? seen.version : undefined;
+    });
+    // A daemon update that moves the pin leaves the earlier verified copy in use (discovery still finds it); this puts the new
+    // pin over it a little after boot. A machine that never installed the pinned copy has nothing stale and does nothing.
+    kernel.jobs.add({
+      id: PIN_REFRESH_JOB,
+      schedule: { onceAfterStart: true, delay: PIN_REFRESH_DELAY },
+      run: async () => {
+        if (await pinIsStale(kernel)) await installKit.installer.run();
+      },
+    });
     kernel.jobs.add({
       id: CATALOG_JOB,
       schedule: { onceAfterStart: true, delay: CATALOG_BOOT_DELAY },
@@ -252,10 +269,7 @@ export default implementDaemon(manifest, {
             {
               ...codexRuntimesKit,
               // Ticking Codex on a machine that has none installs Ferretry's pinned copy (`lib/pinned.ts`).
-              ...codexInstallKit(kernel, async path => {
-                const seen = await probe.version(path);
-                return seen.state === 'ok' ? seen.version : undefined;
-              }),
+              ...installKit,
             },
           ),
           // The setup import's write of a Codex settings component: this plugin's own file, create only.

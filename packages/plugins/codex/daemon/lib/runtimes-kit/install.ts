@@ -22,6 +22,9 @@ export interface CodexInstallerKit {
 /** The tree is about 410 MB on disk and about 150 MB to download; the sentence says the bigger one, as dsh's does. */
 const SIZE_MB = 410;
 
+/** What a person can run themselves when the pinned install fails and no package manager did it. */
+const YOURSELF = `Install it yourself: npm install -g @openai/codex@${CODEX_VERSION}`;
+
 /**
  * @param version What `--version` of the program at that path says (its bare version), or `undefined` when it does not run.
  * @param releases The pinned releases; the real ones unless a test brings smaller ones.
@@ -42,9 +45,9 @@ export function codexInstallKit(
             { accept: async candidate => (await version(candidate)) === CODEX_VERSION, refusal },
             releases,
           );
-          return done.installed ? { installed: true } : { installed: false, reason: done.sentence };
+          return done.installed ? { installed: true } : { installed: false, reason: `${done.sentence} ${YOURSELF}` };
         } catch {
-          return { installed: false, reason: `Codex ${CODEX_VERSION} could not be installed.` };
+          return { installed: false, reason: `Codex ${CODEX_VERSION} could not be installed. ${YOURSELF}` };
         }
       },
       installed: async () => await pinnedCodexPath(kernel),
