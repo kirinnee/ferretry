@@ -107,6 +107,8 @@ interface FerretsApiAtBase {
   runtimeRecords?(): Promise<readonly FerretRuntimeRecord[]>;
   repointRuntime?(rename: FerretRuntimeRename): Promise<number>;
   markStalled?(ferret: FerretId, stalled: boolean): Promise<boolean>;
+  markLoginEnded?(loginId: string, signIn: number, reason: string): Promise<void>;
+  markLoginRestored?(loginId: string, signIn: number): Promise<void>;
   exclusive?<T>(ferret: FerretId, work: () => Promise<T>): Promise<T>;
   runtimeControl?: RuntimeControlApi['runtimeControl'];
   relocationSource?(ferret: FerretId): Promise<RelocationSource | undefined>;

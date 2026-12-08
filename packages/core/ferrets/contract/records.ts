@@ -74,6 +74,8 @@ export const SessionStatusSchema = z.enum([
   'awaiting_user',
   'interrupted',
   'rate_limited',
+  /** Its login ended (expired, revoked, rejected): it waits for a sign-in, or a move to another login. */
+  'login_ended',
   'retrying',
   'kill_failed',
   'waiting',

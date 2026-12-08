@@ -93,6 +93,7 @@ export const HarnessDialogKindSchema = z.enum([
   'settings-error',
   'directory-trust',
   'usage-limit',
+  'login-ended',
   'other',
 ]);
 export type HarnessDialogKind = z.infer<typeof HarnessDialogKindSchema>;

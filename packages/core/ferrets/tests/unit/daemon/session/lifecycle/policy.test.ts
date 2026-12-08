@@ -230,6 +230,7 @@ describe('session lifecycle policy', () => {
       awaiting_user: 'running',
       interrupted: 'running',
       rate_limited: 'running',
+      login_ended: 'running',
       retrying: 'running',
       waiting: 'running',
       kill_failed: 'kill_failed',
