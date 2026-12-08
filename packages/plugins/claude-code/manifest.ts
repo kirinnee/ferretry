@@ -230,17 +230,9 @@ export default definePlugin({
     panels: [
       panel('conversation.above-composer', { id: 'permission-request', order: 20 }),
       panel('conversation.above-composer', { id: 'harness-dialog', order: 30 }),
-      // The Claude segment's first-run pages (r10 O7); each draws only for its own step. The import pages (O7b) are the seven after the choice.
+      // The Claude segment's first-run pages; each draws only for its own step. What Claude Code keeps on this computer is brought
+      // over on Runtimes' "Bring your setup over?" page.
       panel('onboarding.step', { id: 'onboarding-installed', order: 20 }),
-      panel('onboarding.step', { id: 'onboarding-import-choice', order: 22 }),
-      panel('onboarding.step', { id: 'onboarding-import-settings', order: 23 }),
-      panel('onboarding.step', { id: 'onboarding-import-model-set', order: 24 }),
-      panel('onboarding.step', { id: 'onboarding-import-instructions', order: 25 }),
-      panel('onboarding.step', { id: 'onboarding-import-skills', order: 26 }),
-      panel('onboarding.step', { id: 'onboarding-import-mcp', order: 27 }),
-      panel('onboarding.step', { id: 'onboarding-conversations', order: 28 }),
-      panel('onboarding.step', { id: 'onboarding-import-run', order: 29 }),
-      panel('onboarding.step', { id: 'onboarding-ready', order: 31 }),
     ],
     settings: [settingsTab('claude-code', { icon: 'sparkles', group: 'tools', label: 'Claude Code', order: 20 })],
   },
@@ -267,20 +259,8 @@ export default definePlugin({
   // The one sentence that keeps Claude's dangerous-rm guard from stopping a Claude ferret (c58 O11b). Claude only: Codex has no such guard.
   instructions: [{ id: 'rm-targets', text: 'instructions/rm.md', when: { role: 'any', harness: CLAUDE_CODE } }],
 
-  // The Claude segment (side: daemon, group: Claude Code: both are the defaults). The import steps 23-29 have their pages
-  // in O7b; the retired `harness` step is replaced by `installed`.
-  onboarding: [
-    { id: 'installed', title: 'Install Claude Code', order: 20, stepHost: true },
-    { id: 'import-choice', title: 'What to bring over', order: 22, stepHost: true },
-    { id: 'import-settings', title: 'Settings', order: 23, stepHost: true },
-    { id: 'import-model-set', title: 'Models', order: 24, stepHost: true },
-    { id: 'import-instructions', title: 'CLAUDE.md', order: 25, stepHost: true },
-    { id: 'import-skills', title: 'Skills', order: 26, stepHost: true },
-    { id: 'import-mcp', title: 'MCP servers', order: 27, stepHost: true },
-    { id: 'conversations', title: 'Conversations', order: 28, stepHost: true },
-    { id: 'import-run', title: 'Bring it over', order: 29, stepHost: true },
-    { id: 'ready', title: 'Your runtime', order: 31, stepHost: true, informational: true },
-  ],
+  // The Claude segment (side: daemon, group: Claude Code: both are the defaults).
+  onboarding: [{ id: 'installed', title: 'Install Claude Code', order: 20, stepHost: true }],
   doctor: ['claude-code-paths'],
 
   permissions: {

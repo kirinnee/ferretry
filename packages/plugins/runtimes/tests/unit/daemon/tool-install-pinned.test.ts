@@ -225,6 +225,31 @@ describe('installing from the pinned copy', () => {
     should(outcome).have.property('cause', 'not-found-after-install');
   });
 
+  it('answers a pinned installer that throws as a failure with its message, never as a crash', async () => {
+    const kit: Kit = {
+      install: NPM_INSTALL,
+      installer: {
+        command: PINNED_SENTENCE,
+        run: async () => {
+          throw new Error('the download folder is not writable');
+        },
+        installed: async () => undefined,
+      },
+    };
+    const service = new ToolInstallService({
+      kits: () => new Map<HarnessKind, Kit>([['claude', kit]]),
+      platform: 'linux',
+      executables: { resolve: () => undefined, runnable: () => false },
+      locate: harness => ({ kind: harness, outcome: 'absent', searched: [] }),
+      environment: {},
+      run: async () => ({ kind: 'exited', code: 0, tail: [] }),
+    });
+    const outcome = one(await service.install({ harnesses: ['claude'] }, OWNER));
+    if (outcome.outcome !== 'failed') throw new Error(`expected a failure, got ${JSON.stringify(outcome)}`);
+    should(outcome.cause).equal('failed');
+    should(outcome.reason).match(/the download folder is not writable/u);
+  });
+
   it('accepts the pinned sentence as the command the person was shown', async () => {
     const { service } = world();
     const [outcome] = await service.install(
