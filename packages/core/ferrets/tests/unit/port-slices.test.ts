@@ -68,6 +68,7 @@ interface FerretsApiAtBase {
     readonly { readonly harness: HarnessKey; readonly sources: readonly HarnessHistorySource[] }[]
   >;
   start(request: StartRequest, origin: LaunchOrigin): Promise<Result<FerretId, StartFailure>>;
+  reserve?(requestId: string, digest: string): Promise<FerretId>;
   stop(ferret: FerretId, how: 'polite' | 'now', reason?: string): Promise<void>;
   resume(
     ferret: FerretId,

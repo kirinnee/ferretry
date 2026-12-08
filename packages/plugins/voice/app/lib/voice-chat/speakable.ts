@@ -332,6 +332,8 @@ const spokenReference = (reference: Reference): string => {
       return `task ${reference.id}`;
     case 'attention':
       return `agenda item ${String(reference.id).replace(/^!/u, '')}`;
+    case 'loop':
+      return `loop ${reference.id}`;
     case 'surface':
       return `${reference.surface} ${reference.key}`;
     case 'skill':
