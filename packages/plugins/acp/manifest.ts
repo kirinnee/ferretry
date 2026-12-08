@@ -1,7 +1,7 @@
 import { definePlugin } from '@ferretry/kernel/manifest';
 import { Runners } from '@ferretry/core-ferrets/contract';
 import { PlacementPort } from '@ferretry/plugin-terminals/contract';
-import { ACP, ACP_CHILDREN, ACP_PENDING, ACP_TRANSCRIPTS, AcpPort } from './contract/index.ts';
+import { ACP, ACP_CHILDREN, ACP_HIGH_SEQ, ACP_PENDING, ACP_TRANSCRIPTS, AcpPort } from './contract/index.ts';
 
 /**
  * The ACP runner (`runners:acp`): one stdio JSON-RPC agent child per ferret and no pane. It is a runner like Terminals', so a
@@ -18,7 +18,7 @@ export default definePlugin({
   /** Terminals (optional): the Placement port that puts each agent child in its ferret's own slice (docs/ferret-limits.md). */
   uses: { placement: PlacementPort },
   provides: { acp: AcpPort },
-  data: { state: [ACP_TRANSCRIPTS, ACP_PENDING, ACP_CHILDREN] },
+  data: { state: [ACP_TRANSCRIPTS, ACP_PENDING, ACP_CHILDREN, ACP_HIGH_SEQ] },
   hooks: { takes: [{ hook: Runners, key: ACP }] },
   /**
    * `env` starts the agent. The rest are what Terminals' Placement wraps it in (docs/ferret-limits.md): `systemd-run` (a scope in the ferret's

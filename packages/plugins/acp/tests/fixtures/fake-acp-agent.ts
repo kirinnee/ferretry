@@ -9,6 +9,9 @@
  * `resendAll`, an agent that ignores it); `_ferretry/echo` answers its params, `_ferretry/fail` answers an error, `_ferretry/hang`
  * never answers; `cgroup` is a file the agent writes its own `/proc/self/cgroup` to when it initializes.
  *
+ * `resumePermission` is a permission request the agent asks DURING a `session/resume` / `load` and waits on before it answers the handshake
+ * (the way dsh / OpenCode can); what it was answered is logged as `resumePermissionAnswer`.
+ *
  * Script: { log, received, session?, newError?, newErrorCode?, holdInitialize?, replay?: update[], journal?: { seq, update }[], resendAll?: boolean, cgroup?: string, stderr?: string, prompts: Step[][] }
  * Step:   { update, seq?, meta? } | { permission } | { wait: ms } | { hang } | { crash: code } | { garbage } | { closeStdout } | { orphan } | { fail: code } | { end: stopReason }
  */
@@ -25,6 +28,7 @@ interface Script {
   replay?: unknown[];
   journal?: { seq: number; update: unknown }[];
   resendAll?: boolean;
+  resumePermission?: Record<string, unknown>;
   cgroup?: string;
   stderr?: string;
   orphanPid?: string;
@@ -102,10 +106,11 @@ function handle(message: {
   method?: string;
   params?: Record<string, unknown>;
   result?: unknown;
+  error?: unknown;
 }): void {
   const { id, method, params } = message;
   if (method === undefined) {
-    if (id !== undefined) waiting.get(id)?.(message.result);
+    if (id !== undefined) waiting.get(id)?.(message.error === undefined ? message.result : { error: message.error });
     return;
   }
   log({ method });
@@ -141,7 +146,21 @@ function handle(message: {
               params: { sessionId: SESSION, update: numbered(entry.update, entry.seq) },
             });
       }
-      send({ id, result: {} });
+      if (script.resumePermission === undefined) send({ id, result: {} });
+      else {
+        const requestId = nextId++;
+        const answered = new Promise<unknown>(resolve => waiting.set(requestId, resolve));
+        send({
+          id: requestId,
+          method: 'session/request_permission',
+          params: { sessionId: SESSION, ...script.resumePermission },
+        });
+        // The handshake is answered only once the person's answer (or a refusal) comes back: a held request stalls it.
+        void answered.then(result => {
+          log({ resumePermissionAnswer: result });
+          send({ id, result: {} });
+        });
+      }
       break;
     case 'session/set_config_option':
       send({ id, result: {} });

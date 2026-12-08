@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { RunnerHandle } from '@ferretry/core-ferrets/contract';
-import { RESTART_CUT_OFF } from '../../contract/index.ts';
+import { ACP_TRANSCRIPTS, type AcpRecord, RESTART_CUT_OFF } from '../../contract/index.ts';
 import { FERRET, until, type Script, type World, world } from '../support/world.ts';
 
 /**
@@ -250,5 +250,95 @@ describe('a resume picks up where the transcript stops', () => {
     expect(records.filter(record => record.kind === 'tool-update')).toHaveLength(1);
     expect(JSON.parse(await w.received())._meta).toEqual({ 'ferretry.dev': { lastSeq: 2 } });
     await after.stop(handle, 'now');
+  });
+});
+
+const RESENT = [
+  { seq: 1, update: tool },
+  { seq: 2, update: done },
+  { seq: 3, update: text('after the cut') },
+];
+
+describe('a resume after a transcript tail with no numbered record', () => {
+  test('a prompt over 1 MiB pushes the numbered records out of the tail read, and lastSeq is still the highest seq', async () => {
+    const w = await open();
+    const first = await w.runner.start(
+      await w.spec({
+        prompts: [[{ update: tool, seq: 1 }, { update: done, seq: 2 }, { end: 'end_turn' }], [{ end: 'end_turn' }]],
+      }),
+    );
+    if (!first.ok) throw new Error('start refused');
+    await w.runner.deliver(first.value.handle, { text: 'one' });
+    await until(async () => (await w.runner.look(first.value.handle))?.atPrompt === true);
+    await w.runner.deliver(first.value.handle, { text: 'y'.repeat(1_300_000) });
+    await until(async () => (await w.runner.look(first.value.handle))?.atPrompt === true);
+    await w.runner.stop(first.value.handle, 'now');
+
+    const handle = await resumed(w, w.restarted(), { journal: RESENT, resendAll: true });
+    await Bun.sleep(150);
+    expect(JSON.parse(await w.received())._meta).toEqual({ 'ferretry.dev': { lastSeq: 2 } });
+    // The re-sent tool and tool-update (seq 1, 2) are dropped, not doubled. The whole file is read: its tail holds no numbered record.
+    const records = (await w.state.records(ACP_TRANSCRIPTS, w.transcripts.nameOf(FERRET, 'sess-1')))
+      .records as AcpRecord[];
+    expect(records.some(record => record.kind === 'user' && record.text.length > 1_000_000)).toBe(true);
+    expect((await w.records()).every(record => record.seq === undefined)).toBe(true);
+    expect(records.filter(record => record.kind === 'tool')).toHaveLength(1);
+    expect(records.filter(record => record.kind === 'tool-update')).toHaveLength(1);
+    await w.runner.stop(handle, 'now');
+  });
+});
+
+describe('a permission request during the resume handshake', () => {
+  const ASK = {
+    toolCall: { toolCallId: 'tc-9', title: 'Run ls', kind: 'execute', rawInput: { command: 'ls' } },
+    options: [
+      { optionId: 'yo', name: 'Allow once', kind: 'allow_once' },
+      { optionId: 'no', name: 'Reject once', kind: 'reject_once' },
+    ],
+  };
+
+  test('is refused, as before, so the handshake is not stalled (the test timeout bounds it); no dialog is held', async () => {
+    const w = await open();
+    const handle = await resumed(w, w.runner, { resumePermission: ASK, journal: RESENT });
+    const log = await Bun.file(w.logPath).text();
+    expect(log).toContain('"resumePermissionAnswer":{"error":');
+    expect((await w.runner.look(handle))?.permission).toBeFalsy();
+    await w.runner.stop(handle, 'now');
+  });
+
+  test('seq dedupe still works in the same resume', async () => {
+    const w = await open();
+    const first = await w.runner.start(
+      await w.spec({ prompts: [[{ update: tool, seq: 1 }, { update: done, seq: 2 }, { end: 'end_turn' }]] }),
+    );
+    if (!first.ok) throw new Error('start refused');
+    await w.runner.deliver(first.value.handle, { text: 'one' });
+    await until(async () => (await w.runner.look(first.value.handle))?.atPrompt === true);
+    await w.runner.stop(first.value.handle, 'now');
+    const handle = await resumed(w, w.restarted(), { resumePermission: ASK, journal: RESENT, resendAll: true });
+    expect((await w.records()).filter(record => record.kind === 'tool')).toHaveLength(1);
+    await w.runner.stop(handle, 'now');
+  });
+});
+
+describe('a seq that goes backwards once the agent is up', () => {
+  test('is dropped and said once, in fixed words', async () => {
+    const w = await open();
+    const start = await w.runner.start(
+      await w.spec({
+        prompts: [[{ update: tool, seq: 5 }, { update: done, seq: 3 }, { update: done, seq: 2 }, { end: 'end_turn' }]],
+      }),
+    );
+    if (!start.ok) throw new Error('start refused');
+    handles.push([w, start.value.handle]);
+    await w.runner.deliver(start.value.handle, { text: 'go' });
+    await until(async () => (await w.runner.look(start.value.handle))?.atPrompt === true);
+    expect((await w.records()).filter(record => record.kind === 'tool-update')).toHaveLength(0);
+    const said = w
+      .logLines()
+      .split('\n')
+      .filter(line => line.includes('numbered an update below'));
+    expect(said).toHaveLength(1);
+    expect(said[0]).not.toMatch(/[0-9]{1}\b.*seq/);
   });
 });

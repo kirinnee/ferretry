@@ -34,6 +34,8 @@ export interface Script {
   /** What the agent re-sends on a resume: the entries numbered above the `lastSeq` it was given (all of them with `resendAll`). */
   readonly journal?: readonly { readonly seq: number; readonly update: unknown }[];
   readonly resendAll?: boolean;
+  /** A permission request the agent asks during `session/resume` and waits on before it answers the handshake. */
+  readonly resumePermission?: Record<string, unknown>;
   /** A file the agent writes its own `/proc/self/cgroup` to when it initializes. */
   readonly cgroup?: string;
 }
@@ -93,8 +95,27 @@ function memoryState(): StatePort {
       files.set(at, [...(files.get(at) ?? []), entry]);
       touched.set(at, touched.size + 1);
     },
-    async tail(file: { readonly name: string }, options: { name?: string }) {
-      return { records: files.get(key(file, options.name)) ?? [], unreadable: 0 };
+    async tail(file: { readonly name: string }, options: { name?: string; maxBytes?: number }) {
+      // Like the real store: only the newest records that fit `maxBytes` are read.
+      const all = files.get(key(file, options.name)) ?? [];
+      const kept: unknown[] = [];
+      let bytes = 0;
+      for (const record of [...all].reverse()) {
+        bytes += JSON.stringify(record).length + 1;
+        if (options.maxBytes !== undefined && bytes > options.maxBytes) break;
+        kept.unshift(record);
+      }
+      return { records: kept, unreadable: 0 };
+    },
+    /** Every record of a file, however large (the bounded `tail` is what a reader gets; this is what a test checks). */
+    async records(file: { readonly name: string }, name?: string) {
+      return { records: files.get(key(file, name)) ?? [], skipped: 0 };
+    },
+    async update(file: { readonly name: string }, fn: (current: unknown) => unknown, name?: string) {
+      const current = documents.get(key(file, name));
+      const next = fn(current);
+      if (next !== current) documents.set(key(file, name), next);
+      return { ok: true, value: next };
     },
     async list(file: { readonly name: string }) {
       return namesOf(file, [...files.keys(), ...documents.keys()]);

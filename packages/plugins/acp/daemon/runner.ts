@@ -131,6 +131,8 @@ interface Live {
    * numbers nothing: it is then never consulted.
    */
   seen: number;
+  /** The backwards-seq warning is said once per agent, not once per update. */
+  warnedBackwards: boolean;
   exit: RunnerExit | undefined;
   readonly ended: Promise<void>;
   readonly end: () => void;
@@ -316,6 +318,7 @@ export class AcpRunner implements Runner, AcpApi {
       replaying: false,
       starting: true,
       seen: 0,
+      warnedBackwards: false,
       exit: undefined,
       ended: new Promise<void>(resolve => {
         end = resolve;
@@ -437,7 +440,9 @@ export class AcpRunner implements Runner, AcpApi {
       return;
     }
     const parsed = PermissionParamsSchema.safeParse(params);
-    if (!parsed.success || parsed.data.sessionId !== live.sessionId || live.held !== undefined) {
+    // Not while the handshake is open: the session id is set early (so a resumed agent's re-sends are placed), but nothing can be
+    // asked of the person yet. The agent is told no, as before, and goes on to answer the handshake.
+    if (live.starting || !parsed.success || parsed.data.sessionId !== live.sessionId || live.held !== undefined) {
       child.respondError(id, -32602, 'invalid params');
       return;
     }
@@ -479,7 +484,16 @@ export class AcpRunner implements Runner, AcpApi {
     if (live.starting && meta.seq === undefined) return;
     if (meta.seq !== undefined) {
       // EXACTLY ONCE: a position at or below the highest seen is a re-send (a resume replaying, an agent repeating itself).
-      if (meta.seq <= live.seen) return;
+      if (meta.seq <= live.seen) {
+        // A number that goes BACKWARDS once the agent is up is not a re-send: said once per agent, in fixed words, no values.
+        if (meta.seq < live.seen && !live.starting && !live.warnedBackwards) {
+          live.warnedBackwards = true;
+          this.deps.log.warn('an ACP agent numbered an update below one it already sent: it was dropped', {
+            ferret: live.ferret,
+          });
+        }
+        return;
+      }
       live.seen = meta.seq;
     }
     const at = this.deps.clock.now();
