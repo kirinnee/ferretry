@@ -218,19 +218,42 @@ describe('laneFromFacts: a card the owner sent back', () => {
     should(verdict(sent('2026-10-30T09:00:00Z'))).be.null();
   });
 
-  it('should keep a card a person moved FORWARD from being moved by an older fact, the same way', () => {
-    const base = at('implement', [{ ...open(2), createdAt: '2026-10-30T09:00:00Z' }]);
-    const moved: TaskEvent = {
+  it('should NOT let a person moving a card FORWARD mask an older fact: a card never sits behind its own PR', () => {
+    const forward = (from: string, to: string): TaskEvent => ({
       seq: 2,
-      at: '2026-10-30T09:45:00Z',
+      at: '2026-10-30T09:15:00Z',
       actor: { kind: 'owner' },
       type: 'moved',
-      from: 'implement',
-      to: 'tested',
+      from,
+      to,
       backward: false,
       reason: null,
-    };
-    should(verdict({ ...base, history: [created(base), moved] })).be.null();
+    });
+    // PR merged 09:00, the card moved Backlog -> In progress 09:15, the PR was linked late.
+    const base = at('implement', [merged(1)]);
+    should(verdict({ ...base, history: [created(base), forward('todo', 'implement')] })).deepEqual([
+      'merged',
+      'pr.merged',
+    ]);
+    // The same for an open PR opened before the owner passed a gate.
+    const opened = at('implement', [{ ...open(2), createdAt: '2026-10-30T09:00:00Z' }]);
+    should(verdict({ ...opened, history: [created(opened), forward('plan', 'implement')] })).deepEqual([
+      'review',
+      'pr.ready',
+    ]);
+  });
+
+  it('should spend a merge from before the send-back, so a release of it moves nothing', () => {
+    // Merged 09:00, sent back 09:15, released 09:30.
+    const base = at('implement', [merged(1, release('4.110.0'))]);
+    const subject = { ...base, history: [created(base), sentBack('reopened', '2026-10-30T09:15:00Z')] };
+    should(verdict(subject)).be.null();
+    should(verdict(subject, '4.110.0')).be.null();
+    // A second PR merged AFTER the send-back, and released, still carries the card.
+    const later = { ...merged(2, release('4.111.0')), mergedAt: '2026-10-30T09:20:00Z' };
+    const both = at('implement', [merged(1, release('4.110.0')), later]);
+    const sent = { ...both, history: [created(both), sentBack('reopened', '2026-10-30T09:15:00Z')] };
+    should(verdict(sent)).deepEqual(['released', 'release.published']);
   });
 
   it("should treat a merge time it cannot read as older than a person's move", () => {

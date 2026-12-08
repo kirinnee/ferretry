@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import type { Task, TaskGate, LaneSet, PrLink, ReleasedIn } from '../../../contract/index.ts';
+import type { Task, TaskEvent, TaskGate, LaneSet, PrLink, ReleasedIn } from '../../../contract/index.ts';
 import should from 'should';
 import {
   applyPrUpdate,
@@ -410,6 +410,45 @@ describe('applyPrUpdate', () => {
       },
     );
     should(apply(sentBack, { observed: [merged()], runningVersion: '4.114.0' }).task).be.null();
+  });
+
+  const movedBy = (seq: number, at: string, from: string, to: string, backward: boolean): TaskEvent => ({
+    seq,
+    at,
+    actor: { kind: 'owner' },
+    type: 'moved',
+    from,
+    to,
+    backward,
+    reason: null,
+  });
+  const createdEvent: TaskEvent = {
+    seq: 1,
+    at: MERGED_AT,
+    actor: { kind: 'daemon' },
+    type: 'created',
+    laneId: 'todo',
+  };
+
+  it('should carry a card forward to Merged when it was moved forward by hand AFTER its PR merged, the PR linked late', () => {
+    // PR merged 09:00; the owner moved Backlog -> In progress 09:15; the first poll sees the merged PR.
+    const subject = withPr(
+      { state: 'unknown' },
+      { laneId: 'implement', history: [createdEvent, movedBy(2, '2026-10-30T09:15:00Z', 'todo', 'implement', false)] },
+    );
+    const { task } = apply(subject, { observed: [merged()] });
+    should(task?.laneId).equal('merged');
+  });
+
+  it('should not move a card the owner reopened after its PR merged when that PR is released afterwards', () => {
+    // Merged 09:00, reopened 09:15, release cut 09:30 (RELEASE.at).
+    const subject = withPr(
+      { state: 'merged', checks: 'passing', mergedAt: MERGED_AT, mergeSha: SHA, polledAt: NOW },
+      { laneId: 'implement', history: [createdEvent, movedBy(2, '2026-10-30T09:15:00Z', 'tested', 'implement', true)] },
+    );
+    should(apply(subject, { releases: [{ url: URL, releasedIn: RELEASE }] }).task?.laneId ?? 'implement').equal(
+      'implement',
+    );
   });
 
   it('should catch a stale card up to its facts on any poll, with no event to fire', () => {

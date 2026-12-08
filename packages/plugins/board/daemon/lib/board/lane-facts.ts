@@ -15,10 +15,12 @@
  *   task at or past the lane stays, and an open PR beside a merged one changes nothing (it once pulled a shipped task
  *   back to Review three times in two hours). A task in `shipped` or `verify` is moved only by the release facts
  *   (`release.published`, `release.running`), which go forward.
- * - **A person's move wins.** The latest move or reopen by a person or a ferret (not the daemon) is newer than a fact
+ * - **A send-back wins.** The latest reopen, or move BACK, by a person or a ferret (not the daemon) is newer than a fact
  *   unless the fact happened after it: a merge is dated by `mergedAt`, a release by its `at`, an open PR by
- *   `createdAt`. A fact with no date is older. So a task sent back or put somewhere stays there until a PR event
- *   NEWER than that move says otherwise.
+ *   `createdAt`. A fact with no date is older, and a merge from before the send-back is spent: a release counts only
+ *   for PRs merged after it. So a task sent back stays there until a PR event NEWER than that move says otherwise. A
+ *   FORWARD move (a manual one, a gate the owner passed, a removed lane's refile) masks nothing: a task never sits
+ *   behind its own PR, however late the PR was linked.
  * - **Gates are for decisions, not facts.** A fact moves a task through an `ownerGate` lane, forward out of
  *   Plan/Design or back out of Released · to test. It never enters an owner-gated `closed` lane, nor any
  *   `closed` lane in a set with a `verify` lane: only the owner closes there.
@@ -69,19 +71,29 @@ interface Candidate {
   readonly atMs: number | null;
 }
 
-/** When a person or a ferret last moved or reopened the task, in either direction; the daemon's own moves do not count. */
-export const lastManualMoveMs = (task: Task): number | null => {
+/** When the task was last sent back by a person or a ferret (a reopen, or a move to an earlier lane); forward moves never count. */
+export const lastSentBackMs = (task: Task): number | null => {
   let latest: number | null = null;
   for (const event of task.history) {
-    const manual = event.type === 'reopened' || (event.type === 'moved' && event.auto !== true);
+    const back = event.type === 'reopened' || (event.type === 'moved' && event.backward && event.auto !== true);
     const at = Date.parse(event.at);
-    if (manual && !Number.isNaN(at) && (latest === null || at > latest)) latest = at;
+    if (back && !Number.isNaN(at) && (latest === null || at > latest)) latest = at;
   }
   return latest;
 };
 
-/** The PRs that can still say where the task belongs: not closed unmerged. */
-const livePrs = (prs: readonly PrLink[]): readonly PrLink[] => prs.filter(pr => pr.state !== 'closed');
+/** Whether a PR merged before the task was sent back: that merge is spent, and says nothing of where it belongs now. */
+export const mergedBefore = (mergedAt: string | null | undefined, sentBack: number | null): boolean => {
+  if (sentBack === null || mergedAt === null || mergedAt === undefined) return false;
+  const merged = Date.parse(mergedAt);
+  return !Number.isNaN(merged) && merged <= sentBack;
+};
+
+/** The PRs that can still say where the task belongs: not closed unmerged, and not merged before it was sent back. */
+const livePrs = (task: Task, prs: readonly PrLink[]): readonly PrLink[] => {
+  const sentBack = lastSentBackMs(task);
+  return prs.filter(pr => pr.state !== 'closed' && !(pr.state === 'merged' && mergedBefore(pr.mergedAt, sentBack)));
+};
 
 const named = (prs: readonly PrLink[]): string => `PR ${prs.map(pr => `#${String(pr.number)}`).join(', ')}`;
 
@@ -145,8 +157,8 @@ export const laneFromFacts = (task: Task, laneSet: LaneSet, workflow: Workflow, 
   if (task.dropped !== null) return null;
   const category = categoryOf(laneSet, task.laneId);
   if (!category.ok || category.value === 'closed') return null;
-  const manual = lastManualMoveMs(task);
-  for (const candidate of candidatesOf(livePrs(facts.prs), facts.runningVersion)) {
+  const manual = lastSentBackMs(task);
+  for (const candidate of candidatesOf(livePrs(task, facts.prs), facts.runningVersion)) {
     if (manual !== null && (candidate.atMs === null || candidate.atMs <= manual)) continue;
     const found = laneForTrigger(laneSet, workflow, candidate.trigger);
     if (!found.ok || found.value === null || !factMayEnter(found.value, laneSet)) continue;

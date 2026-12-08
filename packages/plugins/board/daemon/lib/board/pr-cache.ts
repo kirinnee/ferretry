@@ -9,11 +9,12 @@
  * - **Triggers fire on a change, in the order a PR lives them.** Then every poll RECONCILES the task
  *   ({@link reconcileFacts}): whatever the cached facts say of its PRs, the task is caught up to it, so a
  *   task can never sit behind its own PR because an event was missed (the daemon was off, the task was
- *   refiled after the merge, the PR was linked late). A task sent back after its PR merged stays back
- *   (`lane-facts.ts`); `release.running` reads this machine's version.
+ *   refiled after the merge, the PR was linked late). A task SENT BACK after its PR merged stays back, and
+ *   that merge is spent for its release too (`lane-facts.ts`); a forward move by hand masks nothing.
+ *   `release.running` reads this machine's version.
  * - **Forward only, on an edge (&F6753).** Every move goes through {@link triggerMove}, which refuses a move back and
  *   records "… while blocked by &F18" when a dependency had not shipped: reality wins over the gate (§2.7). A trigger
- *   fires only when the link's cached state CHANGED, and not when a person or ferret moved the task after the event
+ *   fires only when the link's cached state CHANGED, and not when a person or ferret SENT it back after the event
  *   (a merge is dated `mergedAt`, a release its `at`, the rest the poll). The reconcile after it is forward-only too, so
  *   a poll that learned nothing moves nothing.
  * - **A PR closed unmerged** moves nothing: it adds a note and asks the watcher to nudge the task's ferret.
@@ -31,7 +32,7 @@ import {
   prUrlParts,
   type ReleasedIn,
 } from '../../../contract/index.ts';
-import { lastManualMoveMs } from './lane-facts.ts';
+import { lastSentBackMs, mergedBefore } from './lane-facts.ts';
 import { type TaskContext, reconcileFacts, requireStanding, triggerMove, withEvent } from './task-actions.ts';
 import type { PrAlertReason } from './notice-route.ts';
 
@@ -118,6 +119,8 @@ interface PendingTrigger {
   readonly reason: string;
   /** When the fact happened: GitHub's own date where it gave one, else this poll. */
   readonly atMs: number;
+  /** For a release: when the PR it shipped was merged, so a merge from before a send-back is not news. */
+  readonly mergedAt?: string | null;
 }
 
 interface LinkChange {
@@ -215,6 +218,7 @@ const nextLink = (pr: PrLink, update: PrUpdate, now: string): LinkChange => {
       trigger: 'release.published',
       reason: `${name} released in ${link.releasedIn.version}`,
       atMs: dated(link.releasedIn.at),
+      mergedAt: link.mergedAt,
     });
   }
   return {
@@ -271,9 +275,10 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
   const triggers = changes
     .flatMap(change => change.triggers)
     .toSorted((left, right) => TRIGGER_ORDER.indexOf(left.trigger) - TRIGGER_ORDER.indexOf(right.trigger));
-  const manual = lastManualMoveMs(task);
+  const sentBack = lastSentBackMs(task);
   for (const pending of triggers) {
-    if (manual !== null && pending.atMs <= manual) continue;
+    if (sentBack !== null && pending.atMs <= sentBack) continue;
+    if (pending.trigger === 'release.published' && mergedBefore(pending.mergedAt, sentBack)) continue;
     next = triggerMove(next, pending.trigger, pending.reason, context) ?? next;
   }
   next =

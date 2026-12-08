@@ -1346,15 +1346,20 @@ tool) is alive, so it is now nudged itself; it used to fall through to the owner
 
 ## Lanes follow PR facts
 
-A task never sits behind its own PR. `laneFromFacts` (`packages/daemon/src/lib/board/lane-facts.ts`) is the one
+A task never sits behind its own PR. `laneFromFacts` (`packages/plugins/board/daemon/lib/board/lane-facts.ts`) is the one
 owner of where PR facts put a task: all PRs merged and released is the `release.published` lane (Released · to
 test; in a hand-made set that still has a `release.running` lane, that one once this machine runs the release), any
 merged with none open is `pr.merged`, any open is `pr.opened` / `pr.ready`, and otherwise no opinion. It moves a
 task FORWARD only, with no exception: an open PR beside a merged one changes nothing (it once pulled a shipped task
 back to Review/CI three times in two hours, &F6753). A trigger fires on an EDGE — the link's cached state changed — and
-never because a poll saw the same state again. A person's or ferret's move or reopen wins over a fact that happened
-before it (a merge is dated `mergedAt`, a release its `at`, an open PR `createdAt`; an undated fact counts as
-older). A PR closed unmerged says nothing. Nor does a fact move a task out of Closed or a drop, or into a Closed lane in a set with a
+never because a poll saw the same state again. A person's or ferret's **send-back** (a reopen, or a move to an earlier
+lane) wins over a fact that happened before it. A forward move by hand, an owner passing a gate, and the refile when a
+lane is removed win over nothing, so a task is never held behind its own PR. A merge from before the send-back is spent:
+a release counts only for PRs merged after it. Facts are dated as GitHub dates them where it does: a merge by
+`mergedAt`, a release by its `at`, and an open PR by `createdAt` when the poll RECONCILES; an EDGE of `pr.opened`,
+`pr.ready` or `ci.green` is dated by the POLL that saw it, since GitHub does not date those, and an undated fact
+counts as older. So a task sent back within one poll (about a minute, longer if the daemon was off) of a PR going ready
+is moved forward again by that edge — a declared window, not a bug. A PR closed unmerged says nothing. Nor does a fact move a task out of Closed or a drop, or into a Closed lane in a set with a
 `verify` lane. A fact never passes a gate: it moves a task into one and stops there, and it neither moves nor pulls back
 a task waiting at one (Plan/Design, Released), whatever its PRs say
 ([Tasks show progress](#tasks-show-progress-their-asks-ride-the-agenda)).
