@@ -38,26 +38,36 @@ export function pinnedClaude(
   readonly installer: PinnedInstaller;
 } {
   const version = probe(kernel.spawn).version;
-  const downloads = kernel.roots.root('downloads');
+  // Asked for on first use, never at build: a host that builds this half without the `downloads` root (a test, a plugin set) still builds.
+  const downloads = () => kernel.roots.root('downloads');
   const printsPinned = async (path: string): Promise<boolean> => {
     const answer = await version(path);
     return answer.state === 'ok' && answer.version === CLAUDE_VERSION;
   };
   const at = (relative: string): FencedPath | undefined => {
-    const resolved = downloads.resolve(relative);
+    const resolved = downloads().resolve(relative);
     return resolved.ok ? resolved.value : undefined;
   };
   /** The version folders an earlier pin left, newest first, that still hold the program. A stat per folder, nothing started. */
   const earlier = async (): Promise<readonly { readonly folder: string; readonly path: string }[]> => {
     const root = at(CLAUDE_PROGRAM.key);
     if (root === undefined) return [];
-    const names = await downloads.list(root).catch(() => [] as readonly string[]);
+    const names = await downloads()
+      .list(root)
+      .catch(() => [] as readonly string[]);
     const found: { folder: string; path: string }[] = [];
     for (const name of names
       .filter(entry => VERSION_FOLDER.test(entry) && entry !== CLAUDE_VERSION)
       .toSorted(newestFirst)) {
       const path = at(`${CLAUDE_PROGRAM.key}/${name}/${CLAUDE_MEMBER}`);
-      if (path !== undefined && (await downloads.lstat(path).catch(() => undefined))?.kind === 'file')
+      if (
+        path !== undefined &&
+        (
+          await downloads()
+            .lstat(path)
+            .catch(() => undefined)
+        )?.kind === 'file'
+      )
         found.push({ folder: name, path });
     }
     return found;
@@ -88,7 +98,10 @@ export function pinnedClaude(
       if (!done.installed) return;
       for (const { folder } of await earlier()) {
         const gone = at(`${CLAUDE_PROGRAM.key}/${folder}`);
-        if (gone !== undefined) await downloads.remove(gone).catch(() => undefined);
+        if (gone !== undefined)
+          await downloads()
+            .remove(gone)
+            .catch(() => undefined);
       }
     })();
   };
