@@ -354,12 +354,18 @@ export async function openApp(
       return latest;
     },
     ready: async () => {
-      // `connection` opens the session on the first ask; the client's bootstrap read then fills the inventory.
+      // `connection` opens the session on the first ask; the client's bootstrap read then fills the inventory. The health read
+      // (the daemon's version and build stamp) is started beside it and lands when it answers, never gating a call (70f1aadbe4):
+      // the sentences say which side is older only once it has, so a scenario is ready when both have landed.
       await poll(() => {
         const connection = runtime.connection(daemonId);
         if (connection.kind === 'unreachable') throw new Error('the app could not open a session to the daemon');
-        return connection.kind === 'connected' && connection.client.inventory !== undefined ? true : undefined;
-      }, 'the app to read the daemon’s plugin inventory');
+        return connection.kind === 'connected' &&
+          connection.client.inventory !== undefined &&
+          connection.client.daemonVersion !== undefined
+          ? true
+          : undefined;
+      }, 'the app to read the daemon’s plugin inventory and its version');
     },
   };
 }

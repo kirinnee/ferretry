@@ -242,6 +242,19 @@ describe('The living background', () => {
       it(`${scene.name} ${variant.name}: the content has the same boxes with and without the background`, async () => {
         const { tab, close } = await open(scene, variant);
         try {
+          // The flow page eases in: read its boxes only once every FINITE animation has ended (the background's own loop never
+          // ends and is what this test removes), or two reads a moment apart differ by the distance it moved (352 against 350.2 on CI).
+          await tab.evaluate(
+            async () =>
+              await Promise.all(
+                document
+                  .getAnimations()
+                  .filter(animation =>
+                    Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Number.POSITIVE_INFINITY),
+                  )
+                  .map(animation => animation.finished.catch(() => undefined)),
+              ),
+          );
           const before = await boxes(tab, scene.content);
           await tab.evaluate(() => document.querySelector('[data-living-background]')?.remove());
           expect(await boxes(tab, scene.content)).toEqual(before);
