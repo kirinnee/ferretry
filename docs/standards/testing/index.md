@@ -136,6 +136,16 @@ group's 100% is exactly what one serial run would conclude. If a file is only co
 groups, the job names it with each group's hit/found count; give it a test in the group that owns
 it. Locally, `task test` still runs each tier serially and judges it the same way.
 
+**A new plugin's integration tests need no edit to `config/test-groups.json`.** A file's group is decided by
+`scripts/ci/test-group-owners.ts`, the one answer both `scripts/ci/group-files.sh` (the runner) and
+`scripts/validate/test-tiers.sh` (the gate) read: (1) a **pin**, a group `prefixes` entry the file starts with
+(kept where measured test time balanced the shards); else (2) for an **int** file under `packages/core/<id>/` or
+`packages/plugins/<id>/`, the **folder's stable hash**: the first four bytes of `sha256("packages/plugins/<id>")`
+mod the number of groups that set `"folderDefault": true` (their names sorted, so file order never moves a folder).
+The whole plugin lands in one group, as the ledger needs. To put a folder somewhere on purpose, add a pin. A file
+no pin claims outside those folders (`packages/app`, `packages/std`, …) is in no group and the gate fails it, so
+does a file two pins claim.
+
 **A pull request into `rebuild/5.0-after` that only touches plugins runs a SCOPED unit tier** (the changed plugins, their dependents and
 every platform package; `scripts/ci/scope.ts`, [CI/CD](../ci-cd/index.md)). The ledger is then judged for the packages that ran and says
 "SCOPED ... NOT the complete unit production ledger"; the complete ledger is still the `full-ci` run's and `main`'s. A test you write
