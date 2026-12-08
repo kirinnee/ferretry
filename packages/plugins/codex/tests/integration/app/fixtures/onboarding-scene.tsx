@@ -3,7 +3,7 @@
  * app's own `StepPageFrame` (the frame the setup flow draws every page in). Nothing reads a network. Every name, path
  * and command below is made up.
  *
- *   ?page=installed|import-choice|conversations
+ *   ?page=installed
  *         ?theme=<family>-<mode>   &held=1 (a write is held)   &pending=1 (the file read says a held
  *         edit waits until `window.__clearHeld()`)
  *
@@ -13,8 +13,6 @@
 import { StepPageFrame } from '@ferretry/app';
 import { noteClientDaemon } from '@ferretry/app/testing/settings-shell';
 import { createRoot } from 'react-dom/client';
-import { ConversationsPage } from '../../../../app/features/onboarding/import/conversations-page.tsx';
-import { ImportChoicePage } from '../../../../app/features/onboarding/import-choice-page.tsx';
 import { InstalledPage } from '../../../../app/features/onboarding/installed-page.tsx';
 import type { StepHost } from '../../../../app/features/onboarding/onboarding-api.ts';
 
@@ -24,8 +22,6 @@ const page = params.get('page') ?? 'installed';
 
 const COPY: Record<string, { title: string; line: string }> = {
   installed: { title: 'Install Codex', line: 'Codex runs your agents on this machine.' },
-  'import-choice': { title: 'What to bring over', line: 'Copy your setup from the Codex on this computer.' },
-  conversations: { title: 'Conversations', line: 'Your terminal’s Codex history.' },
 };
 
 declare global {
@@ -126,20 +122,11 @@ const step: StepHost = {
   back: () => undefined,
 };
 
-const body =
-  page === 'installed' ? (
-    <InstalledPage client={client} step={step} />
-  ) : page === 'conversations' ? (
-    <ConversationsPage step={step} />
-  ) : (
-    <ImportChoicePage client={client} step={step} />
-  );
+const body = <InstalledPage client={client} step={step} />;
 
 const copy = COPY[page] ?? COPY.installed;
 const STEP: Record<string, number> = {
   installed: 1,
-  'import-choice': 2,
-  conversations: 3,
 };
 const Scene = () => {
   return (

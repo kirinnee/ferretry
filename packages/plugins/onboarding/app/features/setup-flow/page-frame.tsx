@@ -37,6 +37,8 @@ export interface FlowPageProps {
   readonly direction: 'forward' | 'back';
   readonly canBack: boolean;
   readonly segment: () => StepHost['segment'];
+  /** The AI tools ticked on "Which AI tools" in this run (`StepHost.picked`); absent until that page was answered. */
+  readonly picked?: () => readonly string[] | undefined;
   readonly remember: StepHost['remember'];
   readonly onDone: () => void;
   readonly onSkip: (why: 'not-needed' | 'already-set') => void;
@@ -146,6 +148,9 @@ export function FlowPage(props: FlowPageProps): ReactNode {
       appliesTo: step.appliesTo,
       get segment() {
         return latest.current.segment();
+      },
+      get picked() {
+        return latest.current.picked?.();
       },
       remember: patch => latest.current.remember(patch),
       ready: () => {
