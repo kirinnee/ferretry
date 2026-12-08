@@ -147,8 +147,8 @@ describe('the bootstrap deadline in the link mode', () => {
     });
     let settled = false;
     void client.start().then(() => (settled = true));
-    await wait(220);
-    expect(settled).toBe(false); // two reads of 60 ms (plugin list, health) are over by 120 ms; two of 180 ms are not
+    await wait(110);
+    expect(settled).toBe(false); // a read of 60 ms is over by 110 ms; one of 180 ms is not
     await until(() => settled, 'the tripled deadline', 1_000);
     expect(client.inventory?.kind).toBe('unreadable');
     client.stop();

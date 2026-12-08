@@ -452,7 +452,7 @@ describe('a bootstrap read that never answers cannot hold sockets for ever', () 
     return { closes, listeners: { onFrame: () => {}, onClose: (r: string, c?: number) => void closes.push([r, c]) } };
   };
 
-  test('the live list answered but the health read is held: stop() tells the waiting socket once, and none ever opens', async () => {
+  test('the live list answered but the health read is held: the socket opens on the live list at once, and stop() closes it', async () => {
     const transport = new FakeTransport((request: TransportRequest) =>
       request.path === '/v1/plugins' ? json(inventoryOf(withSocket)) : never,
     );
@@ -461,15 +461,12 @@ describe('a bootstrap read that never answers cannot hold sockets for ever', () 
     client.forPackage('stream').socket('GET /v1/stream', {}, listeners);
     void client.start();
     await wait(10);
-    expect(transport.sockets).toHaveLength(0);
+    expect(transport.sockets).toHaveLength(1);
     expect(closes).toEqual([]);
     client.stop();
-    await wait(10);
-    expect(closes).toHaveLength(1);
-    expect(closes[0]?.[1]).toBe(1008);
-    expect(transport.sockets).toHaveLength(0);
+    expect(transport.sockets[0]?.closed).toBe(true);
     client.stop();
-    expect(closes).toHaveLength(1);
+    expect(transport.sockets).toHaveLength(1);
   });
 
   test('a health read that never answers is given up after the deadline and the socket opens on the live list', async () => {
