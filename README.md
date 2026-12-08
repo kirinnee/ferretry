@@ -85,3 +85,9 @@ hacked, and what is **not** protected: [docs/security.md](docs/security.md).
 - Offline dry run of the whole pipeline: `./scripts/release/publish.sh --snapshot`.
 
 See [INSTALLATION.md](INSTALLATION.md) for the user-facing install channels.
+
+## License
+
+Ferretry is free software under the [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`).
+Copyright (C) 2026 kirinnee. If you run a modified Ferretry for other people, including as a network service, you must
+offer them its source. Third-party code keeps its own licence and notices.
