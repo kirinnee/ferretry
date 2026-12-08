@@ -2,11 +2,11 @@
  * PROJECT SETUP SURVIVES A RELAUNCH, in a real browser over the REAL app (C59 O8-13, review fix on PR 2366).
  *
  * The flow is driven for real: the setup flow's last machine step ("Name this machine") -> Next -> the Projects plugin's own
- * "Add your projects" page. Nothing here draws the page itself: the title, the footer and Skip for now are the flow's, the body is
+ * "Your first ferret" page. Nothing here draws the page itself: the title, the footer and Skip for now are the flow's, the body is
  * the Projects plugin's. A RELAUNCH is a second page of the same browser opened at `/` (what the manifest's start_url opens): it
  * shares the device's storage (the paired list, the onboarding ledger, the later list) but not the first page's tab memory.
  *
- *   (b) leave mid-way, relaunch from /  -> back on "Add your projects" (red on the old head: the relaunch opened the machine)
+ *   (b) leave mid-way, relaunch from /  -> back on "Your first ferret" (red on the old head: the relaunch opened the machine)
  *   (a) Skip for now, relaunch          -> not asked again: the machine's home
  *   a device that was never shown project setup is not taken to it; neither is a deep link
  */
@@ -38,9 +38,22 @@ afterAll(() => {
   server?.kill();
 });
 
-const newDevice = async (): Promise<BrowserContext> => {
+/** The two looks the journey is walked in: a desktop in light, a phone in dark. */
+const LOOKS = [
+  { name: '1280-light', width: 1_280, height: 800, dark: false },
+  { name: '390-dark', width: 390, height: 844, dark: true },
+] as const;
+
+const newDevice = async (
+  look: { width: number; height: number; dark: boolean } = LOOKS[0],
+): Promise<BrowserContext> => {
   const browser = await sharedChromium();
-  const context = await browser.newContext({ viewport: { width: 1_280, height: 800 } });
+  const phone = look.width < 600;
+  const context = await browser.newContext({
+    viewport: { width: look.width, height: look.height },
+    colorScheme: look.dark ? 'dark' : 'light',
+    ...(phone ? { deviceScaleFactor: 2, hasTouch: true, isMobile: true } : {}),
+  });
   // No network: only the scene's own origin answers.
   await context.route('**/*', async route =>
     new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
@@ -72,24 +85,27 @@ const reach = async (tab: Page, key: string): Promise<void> => {
   }
 };
 
-/** The real flow, from the last machine step into project setup: the name is saved, Next lands on "Add your projects". */
+/** The real flow, from the last machine step into project setup: the name is saved, Next lands on "Your first ferret". */
 const intoProjectSetup = async (tab: Page): Promise<void> => {
   await tab.goto(`${origin}${FLOW}`);
   await reach(tab, 'onboarding.name');
   await tab.getByLabel('Machine name').last().fill('harbor-lamp');
   await tab.locator('[data-step-next]').click();
-  await reach(tab, 'projects.folders');
+  await reach(tab, 'projects.first-ferret');
 };
 
 const pathOf = (tab: Page): string => new URL(tab.url()).pathname;
 
 describe('project setup, driven from the last machine step', () => {
-  it('lands on "Add your projects" with the flow\'s own footer and Skip for now', async () => {
+  it('lands on "Your first ferret" with the flow\'s own footer and Skip for now', async () => {
     const context = await newDevice();
     const tab = await context.newPage();
     await intoProjectSetup(tab);
-    expect(await tab.locator('[data-flow-page="projects.folders"]').count()).toBe(1);
-    expect(await tab.locator('[data-projects-step="folders"]').count(), 'the Projects plugin draws the body').toBe(1);
+    expect(await tab.locator('[data-flow-page="projects.first-ferret"]').count()).toBe(1);
+    expect(
+      await tab.locator('[data-onboarding-step-body="first-ferret"]').count(),
+      'the Projects plugin draws the body',
+    ).toBe(1);
     expect((await tab.locator('[data-flow-later]').innerText()).trim()).toBe('Skip for now');
     expect(await tab.locator('[data-step-next]').count()).toBe(1);
     await context.close();
@@ -104,9 +120,9 @@ describe('project setup, driven from the last machine step', () => {
 
     const relaunch = await context.newPage();
     await relaunch.goto(`${origin}/`);
-    await reach(relaunch, 'projects.folders');
+    await reach(relaunch, 'projects.first-ferret');
     expect(pathOf(relaunch), "the relaunch is on the machine's setup flow").toBe(`/d/${MACHINE}/onboarding/setup`);
-    expect(await relaunch.locator('[data-projects-step="folders"]').count()).toBe(1);
+    expect(await relaunch.locator('[data-onboarding-step-body="first-ferret"]').count()).toBe(1);
     await context.close();
   });
 
@@ -119,7 +135,7 @@ describe('project setup, driven from the last machine step', () => {
     expect(
       await tab.evaluate(() => (window as unknown as { __fake: { later: () => string | null } }).__fake.later()),
       "the skip is on the device's later list",
-    ).toContain('projects.folders');
+    ).toContain('projects.first-ferret');
     await tab.close();
 
     const relaunch = await context.newPage();
@@ -151,4 +167,56 @@ describe('project setup, driven from the last machine step', () => {
     expect(pathOf(deep)).toBe(`/d/${MACHINE}/settings`);
     await context.close();
   });
+});
+
+/**
+ * THE FIRST FERRET, TO ITS CONVERSATION (onboarding O7), over the real flow: Next on the last machine step lands on "Your first
+ * ferret"; its one primary ("Start ferret") makes the project, starts ONE ferret in auto mode and opens that ferret's
+ * conversation, with no end page between. A relaunch is then not asked again (the step is on the device's ledger).
+ */
+describe('the first ferret, from the last machine step to its conversation', () => {
+  for (const look of LOOKS)
+    it(`${look.name}: Start ferret makes one project and one ferret and opens its conversation`, async () => {
+      const context = await newDevice(look);
+      const tab = await context.newPage();
+      await intoProjectSetup(tab);
+      expect(await tab.locator('[data-first-ferret-prompt]').inputValue(), 'the first job is prefilled').toContain(
+        'five bullets',
+      );
+      expect(await tab.locator('[data-first-ferret-chip][aria-pressed="true"]').count(), 'one chip is pressed').toBe(1);
+      expect(await tab.locator('[data-step-next]').count(), 'one primary: the footer').toBe(1);
+      expect((await tab.locator('[data-step-next]').innerText()).trim()).toBe('Start ferret');
+      expect(
+        await tab.locator('[data-onboarding-step-body="first-ferret"] button.kt-btn').count(),
+        'the page draws no button of its own',
+      ).toBe(0);
+      await tab.locator('[data-step-next]').click();
+      await tab.waitForURL(/\/ferrets\/ferret-1\/chat/u, { timeout: 30_000 });
+      expect(await tab.locator('[data-flow-end]').count(), 'no end page between the step and the conversation').toBe(0);
+      const fake = await tab.evaluate(() => {
+        const window_ = window as unknown as {
+          __fake: {
+            started: () => [string, string][];
+            registered: () => unknown[];
+            mutations: () => { route: string; body: unknown }[];
+          };
+        };
+        return {
+          started: window_.__fake.started(),
+          registered: window_.__fake.registered().length,
+          starts: window_.__fake.mutations().filter(mutation => mutation.route === 'POST /v1/ferrets'),
+        };
+      });
+      expect(fake.started, 'exactly one ferret was started').toHaveLength(1);
+      expect(fake.registered, 'exactly one project was made').toBe(1);
+      expect(fake.starts[0]?.body).toMatchObject({ mode: 'auto', folder: expect.stringContaining('/home/sam/') });
+      // The step is answered on this device: a relaunch is not asked again.
+      await tab.close();
+      const relaunch = await context.newPage();
+      await relaunch.goto(`${origin}/`);
+      await relaunch.waitForFunction(() => location.pathname.startsWith('/d/'), undefined, { timeout: 30_000 });
+      await relaunch.waitForTimeout(1_500);
+      expect(await relaunch.locator('[data-flow-page], [data-flow-end]').count()).toBe(0);
+      await context.close();
+    });
 });

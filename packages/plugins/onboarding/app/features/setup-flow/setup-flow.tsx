@@ -5,11 +5,11 @@
  * It decides nothing about any plugin's page: `flow-model.ts` walks them, `use-setup-flow.ts` records the answers, and
  * `page-frame.tsx` draws one page under its loading cover.
  */
-import { PanelSlot } from '@ferretry/app';
+import { PanelSlot, useOptionalRouter } from '@ferretry/app';
 import { Button, LivingBackground, Loading } from '@ferretry/app/ui';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
-import { type ReactNode, useLayoutEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
 import { DefaultsHost } from './defaults-host.tsx';
 import { EndPage } from './end-page.tsx';
 import { NextPagePrefetch } from './next-page-prefetch.tsx';
@@ -43,6 +43,19 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
       arrivedAt.current = here;
       resetScroll(root.current);
     }, [here]);
+    // The first ferret (projects' last step) said where its conversation is: once the closing steps have settled their
+    // defaults, the flow goes there instead of drawing the end page. A settle that failed keeps the end page, with its retry.
+    const router = useOptionalRouter();
+    const { openHref, firstFerretId } = flow.memoryOf(PROJECTS_PLUGIN);
+    const opening = typeof firstFerretId === 'string' && typeof openHref === 'string' ? openHref : undefined;
+    const goes = opening !== undefined && router !== null && flow.unsaved.length === 0;
+    const opened = useRef(false);
+    useEffect(() => {
+      if (!goes || router === null || opening === undefined) return;
+      if (flow.at !== END || flow.toSettle.length > 0 || opened.current) return;
+      opened.current = true;
+      router.navigate(opening);
+    }, [goes, flow.at, flow.toSettle.length, router, opening]);
     const body = ((): ReactNode => {
       if (flow.loading === 'failed')
         return (
@@ -59,6 +72,12 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
         return (
           <div className="fy-sf-cover" data-flow-loading="">
             <Loading kind="page" label="Looking at what this machine can set up…" />
+          </div>
+        );
+      if ((flow.at === END || flow.page === undefined) && goes)
+        return (
+          <div className="fy-sf-cover" data-flow-opening="">
+            <Loading kind="page" label="Opening your ferret…" />
           </div>
         );
       if (flow.at === END || flow.page === undefined) {

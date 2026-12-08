@@ -285,35 +285,46 @@ Said plainly, because "zero trust" sounds like more than it is:
   (the machine's rows and key, and the database itself when it was the last machine): when you unpair, forget or remove the
   machine or pair it again (`packages/app/src/shell/runtime.ts`, `#drop`); when it refuses this device (`4403`) or the
   daemon at its address is not the one paired (`#refuse`); and whenever a plugin's standing on the machine changes (the
-  standings handler in `#open`). A read that began before a wipe cannot write itself back. Clearing site data does the same
+  standings handler in `#open`). A plugin list read that got no answer (no connection, a timeout, a `5xx`, a damaged
+  answer: a daemon restarting after an update) is not a standing change; the next real answer is compared with the last
+  one. A refusal (`401`/`403`, a locked device included) and another protocol are answers, and wipe. A read that
+  began before a wipe cannot write itself back. Clearing site data does the same
   by the browser's own hand. A narrowed device grant that leaves every plugin's standing alone is **not** a wipe trigger: the
   held body is drawn until the live read is refused (a declared gap).
-- **The chat's offline copy on this device.** So a chat opens on a bad link, the app keeps the last 50 text messages of
-  each of the 10 most recent ferrets, per machine, in this browser (`fy-conversation-offline`) and shows them with
-  "Offline copy, as of 3:42 PM" until the live read arrives. It is **sealed with AES-GCM under a non-extractable key, but the
-  browser keeps that key next to the data**, so it is a speed bump: it stops a casual read of the raw browser files and a
-  backup taken without the page, and it does **not** stop code running on this origin or anyone holding your unlocked phone.
-  What goes in is the text of your messages and the ferret's replies as the chat shows it — only values the Vault already
-  knows are masked there, so **a ferret's reply can quote anything the ferret saw** and that is in the copy too. No tool output, images,
-  attachments, `fy-render` blocks, terminal previews, questions, permission or sign-in prompts, input requests or vault
-  material, and never the words you typed that have not been sent yet. **Accepted risk:** your own messages hold whatever you
-  typed or pasted into them, so a password you pasted into a message is in the copy (50 messages at most, 10 ferrets at most,
-  text only); **don't paste secrets into a chat.** The copy is deleted when you unpair the machine **and** when the machine
-  refuses this device (a refusal can be forged by a relay, and a copy is only a cache). **The refusal wipe happens when this
-  device next reaches the machine and is refused** — on whatever the app reads first, not only inside a chat. A device that never
-  comes back online keeps its copy until it does, or until you unpair: that is true of any offline copy. The messages you typed
-  and have not sent are a separate store, deleted only when you unpair, never on a refusal.
-- **The Inbox's offline copy on this device.** So the Inbox opens on a bad link, the app keeps each machine's open asks (title,
-  body, option labels, when it began waiting; at most 100 per machine) in this browser (`fy-agenda-offline`) and shows them,
-  read only, under "Can't reach <machine>" with "Offline copy, as of 3:42 PM" until the live read arrives. It is **sealed with
-  AES-GCM under a non-extractable key, but the browser keeps that key next to the data**, so it is a speed bump: it stops a
-  casual read of the raw browser files and a backup taken without the page, and it does **not** stop code running on this
-  origin or anyone holding your unlocked phone. No history, versions, answers, attachments, secure-entry (`input`) asks or
-  vault material go in, and snoozed, replied and waiting-on-the-ferret items stay out. **A ferret's ask can quote anything the
-  ferret saw**, and that text is in the copy: an accepted risk. The copy is deleted when you unpair the machine **and** when
-  the machine refuses this device (a refusal can be forged by a relay, and a copy is only a cache); **the refusal wipe happens
-  when this device next reaches the machine and is refused**, and a device that never comes back online keeps its copy until it
-  does or until you unpair. The answers you gave and have not got through are a separate store (below), never wiped by a refusal.
+- **The chat's held tail on this device.** So a chat opens on a bad link, the chat's three reads — the transcript tail
+  (`GET /v1/ferrets/:ferretId/log-page`, the tail only; an older page is never held), the send ledger (`…/sends`) and the
+  queue (`…/queue`) — are `keep: true` reads held in the device's held store (above: sealed, a speed bump, wiped on
+  unpair, `4403`, a changed standing and a grant refusal (a `403 grant_*` other than a step-up request: the held read is dropped
+  from the store and the chat stops drawing it, however the refusal and the first paint ordered), bounded). They were `noStore`; each dropped it and says why in its manifest entry.
+  The chat draws them with "As of 3:42 PM" (Pacific) until the live read lands, and the first live read of the tail sends the
+  held tag, so an unchanged chat costs a `304`. **What is at rest is the transcript as the chat shows it, not only text:**
+  the daemon's redacted tail (only values the Vault already knows are masked), so tool-call and tool-result rows, a
+  ferret's replies that **quote anything the ferret saw**, and the words of your sent and queued messages are in it. That is
+  wider than the 50-text-message copy it replaces (no tool output); it is bounded by the entry limit (a tail over 512 KiB is
+  not held) and it is the same text you can read in the chat. **Accepted risk:** your own messages hold whatever you typed
+  or pasted into them; **don't paste secrets into a chat.** Not held: questions, permission or sign-in prompts, input
+  requests, attachments or images, terminals, vault material, and never the words you typed that have not been sent yet
+  (the outbox, a separate store, not encrypted, wiped only by your own unpair). **Held rows are display only:** nothing
+  drawn from the store is ever sent or queued again — the outbox is the only sender — and a held ledger row still open is
+  marked unread from the moment the store saw it, so it never claims the daemon's current word.
+- **The Inbox's held roll-up on this device.** So the Inbox draws what waits on you before the machine has answered, the roll-up
+  read (`GET /v1/agenda/open`, `keep: true`, no longer `noStore`) is one of the device's held reads (above). The app asks for it
+  as `view=summary`: every open and parked ask as a list row, which leaves off the long prose a list row never draws (premise,
+  decided, still open, impact, context, the main tab, the ferret's own tabs, the folded detail), on the item and in each
+  revision's record of what it said before. **At rest, then, is whatever else a row carries:** the title, the reason, the ask
+  and its options, the questions, form field definitions, steps, links, the ask's history entries and your replies, answer
+  receipts, and who raised it and when. An `input` (secure entry) ask already arrives with the list's fixed sentences, so a
+  secret's name, length and origin are never in a row. **Why that may be held, where `noStore` said it may not:** the route
+  serves authored ask text only (its guard: no pane, page or vault text); nothing in it is a credential, a working-tree byte or
+  a live value whose worth is freshness, because the next read confirms or replaces it by its etag (`304` when nothing moved)
+  and an answer is always sent with its ask's version, so the machine refuses one that was shaped from a changed ask
+  (`ask_changed`). **A ferret's ask can quote anything the ferret saw**, and that text is in a row: an accepted risk, the same
+  one the Inbox's old offline copy carried. What is **drawn** from a held roll-up is a smaller whitelist than what is held:
+  title, reason (2,000 characters), option labels, when it began waiting, for an open item or notice on your turn, newest 100
+  per machine, read only with no answer control, under "As of 3:42 PM" when it is more than 10 seconds old, and gone the moment
+  the machine's own read lands. Held rows are never counted and never make "Nothing needs you" true. Bounds and wipes are the
+  held reads' own (unpair, `4403`, a narrowed standing); the old `fy-agenda-offline` database and its own key are no longer
+  written or read. The answers you gave and have not got through are a separate store (below), never wiped by a refusal.
 - **What this device keeps of what you answered.** An agenda answer you give is kept in this browser (`fy-agenda-outbox`, IndexedDB)
   from the moment you give it until the machine has it or refuses it, and so are the chat messages you typed and have not
   sent (above). **They are not encrypted** — the sealing above covers only the offline copies — so anyone holding your

@@ -345,6 +345,7 @@ export function lifecyclePhase(status: RecordedSessionStatus): LifecycleSessionS
     case 'awaiting_user':
     case 'interrupted':
     case 'rate_limited':
+    case 'login_ended':
     case 'retrying':
     case 'waiting':
       return 'running';
