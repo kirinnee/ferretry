@@ -286,12 +286,27 @@ export default definePlugin({
   permissions: {
     // Every ferret home links these entries to one pool of this plugin's own (`RootHandle.linkHistory`).
     historyPool: { state: CLAUDE_CODE_HISTORY_POOL.name, entries: CLAUDE_CODE_HISTORY_ENTRIES },
-    roots: ['agent-homes', 'harness-history', 'project-files'],
+    roots: ['agent-homes', 'harness-history', 'project-files', 'downloads'],
     // A project's own local Claude settings: read for the servers it approves, and ONE key written when a person approves a `.mcp.json` server (`daemon/lib/project-settings.ts`).
     projectFiles: ['.claude/settings.local.json'],
+    // The registry answers the newest-version question AND serves the one pinned tarball (`downloads`); `tar` unpacks its verified bytes.
     network: ['registry.npmjs.org'],
     // tmux: the answers type into the ferret's pane; which, readlink, uname, printenv: the facts the kernel has no port for.
-    spawn: ['claude', 'npm', 'pnpm', 'bun', 'volta', 'brew', 'nix', 'tmux', 'which', 'readlink', 'uname', 'printenv'],
+    spawn: [
+      'claude',
+      'npm',
+      'pnpm',
+      'bun',
+      'volta',
+      'brew',
+      'nix',
+      'tmux',
+      'which',
+      'readlink',
+      'uname',
+      'printenv',
+      'tar',
+    ],
     secrets: [],
   },
 });
