@@ -66,6 +66,9 @@ One rule, in the order an operator would expect it, applied per harness:
 1. **explicit override** — the path they named, from `FY_<KIND>_BIN` or `harness.paths.<kind>`.
 2. **extra search path** — `<directory>/<kind>` for each declared directory, the environment's
    first, then the document's.
+   **Codex only: pinned copy** — between 2 and 3, the copy Ferretry itself installed when somebody ticked Codex on a
+   machine that had none (`downloads/codex/current` names its folder; a look at the disk, nothing is run). It is
+   found ahead of `PATH` only because it exists, and it never exists unless it was asked for.
 3. **inherited environment** — the ordinary `PATH` lookup this daemon has always done.
 4. **install folders** — only when 1–3 found nothing: `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`,
    `~/.nix-profile/bin`, `${XDG_STATE_HOME:-~/.local/state}/nix/profile/bin`, `/usr/local/bin`, and
