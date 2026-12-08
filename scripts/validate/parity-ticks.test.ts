@@ -342,10 +342,16 @@ describe('parity-ticks: a route also needs descriptor-parity', () => {
       );
     });
 
-    test('the shipped list names the ferret list, and its proof and keep: true exist in this repository', () => {
-      expect(KEPT_ROUTES.map(kept => `${kept.table} ${kept.key}`)).toEqual(['route GET /v1/ferrets']);
+    test('the shipped list names the ferret list and the chat tail, ledger and queue, and their proofs and keep: true exist in this repository', () => {
+      const keys = [
+        'GET /v1/ferrets',
+        'GET /v1/ferrets/:ferretId/log-page',
+        'GET /v1/ferrets/:ferretId/sends',
+        'GET /v1/ferrets/:ferretId/queue',
+      ];
+      expect(KEPT_ROUTES.map(kept => `${kept.table} ${kept.key}`)).toEqual(keys.map(key => `route ${key}`));
       const root = join(import.meta.dir, '..', '..');
-      expect(keptRouteFindings(root, new Set(['route\tGET /v1/ferrets']))).toEqual([]);
+      expect(keptRouteFindings(root, new Set(keys.map(key => `route\t${key}`)))).toEqual([]);
     });
 
     test('an entry holds only while its proof test exists and the route is still keep: true', () => {
