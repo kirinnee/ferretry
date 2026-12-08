@@ -22,7 +22,9 @@ import type { SecretNameSource } from '../speedups/ports.ts';
  * ElevenLabs as the reply voice. One line of speech is ONE call to the JSON `with-timestamps` endpoint through the Vault's
  * outbound holder (the key is placed by the holder, as `xi-api-key`, and this file never holds it). The holder answers only
  * parsed JSON, so raw audio is not on offer (owner decision O4): the audio comes back as base64 inside the JSON, asked for as
- * 16 kHz PCM so it is already the stream's rate and needs no decoder.
+ * 16 kHz PCM so it is already the stream's rate and needs no decoder. The decode is bounded (`MAX_LINE_BASE64_CHARS`) and the
+ * result stays raw PCM16: nothing here resamples or encodes (the host's real-time lane does that once the stream carries
+ * Opus, V-2), so no audio work grows with the length of a line on the daemon's thread beyond one bounded decode.
  *
  * https://elevenlabs.io/docs/api-reference/text-to-speech/convert-with-timestamps
  *
@@ -32,8 +34,16 @@ import type { SecretNameSource } from '../speedups/ports.ts';
  */
 
 const TIMEOUT_MS = 20_000;
-/** The Vault's own ceiling for a JSON reply. A line of at most 280 characters is far under it (PCM is 32 KB a second). */
-const MAX_REPLY_BYTES = 4 * 1024 * 1024;
+/**
+ * How much audio ONE line may come back as: 30 seconds of 16 kHz PCM16 (32 KB a second). A line is at most a few hundred
+ * characters (about 20 seconds spoken), so this is a bound against a provider that answers something else, not a limit a line
+ * meets. The base64 text of that much audio is the most that is decoded: anything longer is refused BEFORE it is decoded, so
+ * the daemon's thread never decodes more than this, whatever the provider sends.
+ */
+export const MAX_LINE_PCM_BYTES = 30 * STREAM_SAMPLE_RATE * 2;
+export const MAX_LINE_BASE64_CHARS = Math.ceil(MAX_LINE_PCM_BYTES / 3) * 4;
+/** The Vault's own ceiling for a JSON reply: the audio's base64 plus the timestamps the endpoint adds (a few KB). */
+const MAX_REPLY_BYTES = MAX_LINE_BASE64_CHARS + 256 * 1024;
 const VOICES_TIMEOUT_MS = 10_000;
 const VOICES_MAX_BYTES = 1024 * 1024;
 const PLACEMENT = { header: 'xi-api-key' } as const;
@@ -233,7 +243,9 @@ export class ElevenLabsReplyVoice implements ReplySpeakerApi {
     }
     const parsed = SpeechReplySchema.safeParse(outcome.payload);
     const audio =
-      parsed.success && BASE64.test(parsed.data.audio_base64)
+      parsed.success &&
+      parsed.data.audio_base64.length <= MAX_LINE_BASE64_CHARS &&
+      BASE64.test(parsed.data.audio_base64)
         ? Buffer.from(parsed.data.audio_base64, 'base64')
         : undefined;
     const samples = audio === undefined ? undefined : pcm16Samples(new Uint8Array(audio));

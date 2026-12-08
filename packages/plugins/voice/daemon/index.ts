@@ -1,5 +1,6 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
-import { DEFAULT_VOICE_CONFIG, type VoiceApi, VOICE_CONFIG } from '../contract/index.ts';
+import { milliseconds } from '@ferretry/std';
+import { DEFAULT_VOICE_CONFIG, MODELS_STATE, type VoiceApi, VOICE_CONFIG } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { voiceNativeSelftest } from './adapters/native-selftest.ts';
 import { OutboundProviderAuthorizer } from './adapters/outbound-provider-authorizer.ts';
@@ -8,20 +9,20 @@ import { JevProbe } from './lib/speedups/jev-probe.ts';
 import { SpeedupsService } from './lib/speedups/service.ts';
 import { type CleanupSettings, DEFAULT_CLEANUP_SETTINGS } from './lib/stt/enhancement.ts';
 import { SttEnhancementService } from './lib/stt/enhancer.ts';
-import { freemem } from 'node:os';
+import { FileProofs } from './adapters/file-proofs.ts';
 import { StateEngineFiles } from './adapters/state-engine-files.ts';
-import { startChildThread } from './adapters/child-speech-thread.ts';
+import { StateVerifiedMemo } from './adapters/state-verified-memo.ts';
 import {
+  BULK_WORKER_URL,
   GOOGLE_WORKER_URL,
-  nativeHostCommand,
   REPLY_WORKER_URL,
-  SPEECH_HOST_URL,
-  startReplyThread,
-  startSpeechThread,
   SPEECH_WORKER_URL,
-} from './adapters/worker-speech-thread.ts';
+  VOICE_HOST_URL,
+  VoiceHost,
+  voiceHostCommand,
+} from './adapters/voice-host-client.ts';
 import type { ReplyThread, SpeechThread } from './lib/engine/ports.ts';
-import { GOOGLE_MODEL, GOOGLE_SMALL_MEMORY_BYTES, GOOGLE_SMALL_MODEL, googleTargetFor } from './lib/google/catalog.ts';
+import { GOOGLE_MODEL, GOOGLE_SMALL_MODEL, googleTargetFor } from './lib/google/catalog.ts';
 import type { GoogleThread } from './lib/google/turns.ts';
 import { nativeTargetFor, nativeThreads, type NativeParts } from './lib/native/catalog.ts';
 import { REPLY_DIR, replyNativeThreads } from './lib/reply/catalog.ts';
@@ -46,12 +47,13 @@ import { voiceRoutes } from './routes.ts';
  * transcript could ride in.
  */
 export default implementDaemon(manifest, {
-  // The machine speech engine's thread: `fyd --check` starts and stops it, and a compiled binary embeds it.
+  // The voice host's program and the programs it runs on its threads: `fyd --check` starts and stops each, and a compiled binary embeds them.
   workers: {
     speech: SPEECH_WORKER_URL,
     reply: REPLY_WORKER_URL,
-    'speech-host': SPEECH_HOST_URL,
     google: GOOGLE_WORKER_URL,
+    bulk: BULK_WORKER_URL,
+    'voice-host': VOICE_HOST_URL,
   },
   selftest: { voice: voiceNativeSelftest() },
   build(ctx) {
@@ -81,10 +83,28 @@ export default implementDaemon(manifest, {
       platform: `${kernel.hostFacts.platform}-${process.arch}`,
     };
 
+    // ONE voice host holds every engine (speech, voice detection, Google's, the reply voice) and the bulk lane that hashes and writes
+    // model files: a fault or an out-of-memory kill ends it, never the daemon (docs/voice/host.md). It starts at the first use.
+    const hostLog = kernel.log.child('host');
+    const host = new VoiceHost({ spawn: kernel.spawn, clock: kernel.clock, command: voiceHostCommand(), log: hostLog });
+    kernel.lifecycle.onStop(() => void host.terminate());
+    // What this machine has already proved is the pinned bytes (state/voice/verified.json), shared by every engine's files.
+    const proofs = new FileProofs({
+      bulk: host.bulk,
+      store: new StateVerifiedMemo(kernel.state),
+      // The state port's etag (inode, size, mtime, device, ctime), only while it is settled: the identity a row is keyed by.
+      identity: async name => {
+        const version = await kernel.state.version(MODELS_STATE, name);
+        return version?.settled === true ? version.etag : undefined;
+      },
+      nowMs: () => kernel.clock.nowMs(),
+      sleep: async ms => await new Promise<void>(resolve => void kernel.clock.after(milliseconds(ms), resolve)),
+    });
+
     const engineLog = kernel.log.child('engine');
     const engine = new SpeechEngine({
       http: { request: async (url, init) => await kernel.fetch.request(url, init) },
-      files: new StateEngineFiles(kernel.state, kernel.hostFacts),
+      files: new StateEngineFiles(kernel.state, kernel.hostFacts, host.bulk, proofs),
       clock: kernel.clock,
       machine: () => kernel.identity.daemonName,
       native,
@@ -92,31 +112,14 @@ export default implementDaemon(manifest, {
       google: {
         target: googleTargetFor(kernel.hostFacts.platform, process.arch),
         model: GOOGLE_MODEL,
-        small: { model: GOOGLE_SMALL_MODEL, memoryBytes: GOOGLE_SMALL_MEMORY_BYTES },
+        small: { model: GOOGLE_SMALL_MODEL },
         platform: `${kernel.hostFacts.platform}-${process.arch}`,
       },
       // Which Google model runs is the person's pick in voice.yaml (`machineEngine`), read at each use; absent is the larger one.
       choice: () => kernel.config.file(VOICE_CONFIG)?.machineEngine,
-      startGoogle: () =>
-        startChildThread({
-          spawn: kernel.spawn,
-          clock: kernel.clock,
-          command: nativeHostCommand('google'),
-          words: 'speech engine',
-        }) as GoogleThread,
-      // The WebAssembly engine is a worker thread; the NATIVE engine is a child process, so a fault in its library ends that
-      // child and not this daemon.
-      start: kind =>
-        kind === 'native'
-          ? (startChildThread({
-              spawn: kernel.spawn,
-              clock: kernel.clock,
-              command: nativeHostCommand('speech'),
-              words: 'speech engine',
-              log: engineLog,
-            }) as SpeechThread)
-          : startSpeechThread(kernel.workers, kernel.clock),
-      availableMemory: () => freemem(),
+      startGoogle: () => host.channel('google', 'speech engine') as GoogleThread,
+      // Every engine, native or WebAssembly, is a channel of the one host: a fault in a native library ends the host and not this daemon.
+      start: () => host.channel('speech', 'speech engine') as SpeechThread,
       log: {
         info: (message, fields) => engineLog.info(message, fields),
         warn: (message, fields) => engineLog.warn(message, fields),
@@ -128,21 +131,11 @@ export default implementDaemon(manifest, {
     const replyLog = kernel.log.child('reply');
     const reply = new ReplyVoiceEngine({
       http: { request: async (url, init) => await kernel.fetch.request(url, init) },
-      files: new StateEngineFiles(kernel.state, kernel.hostFacts, REPLY_DIR),
+      files: new StateEngineFiles(kernel.state, kernel.hostFacts, host.bulk, proofs, REPLY_DIR),
       clock: kernel.clock,
       machine: () => kernel.identity.daemonName,
       native: { ...native, threads: () => replyNativeThreads(kernel.hostFacts.cpus) },
-      start: kind =>
-        kind === 'native'
-          ? (startChildThread({
-              spawn: kernel.spawn,
-              clock: kernel.clock,
-              command: nativeHostCommand('reply'),
-              words: 'reply voice',
-              log: replyLog,
-            }) as ReplyThread)
-          : startReplyThread(kernel.workers, kernel.clock),
-      availableMemory: () => freemem(),
+      start: () => host.channel('reply', 'reply voice') as ReplyThread,
       log: {
         info: (message, fields) => replyLog.info(message, fields),
         warn: (message, fields) => replyLog.warn(message, fields),

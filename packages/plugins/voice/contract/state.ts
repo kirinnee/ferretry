@@ -39,3 +39,18 @@ export const REPLY_SPEND_STATE = defineState({
     narrower: 'today’s spoken-character count starts again from zero; the keys and settings are unaffected',
   },
 });
+
+/**
+ * `state/voice/verified.json`: which model and library files this machine already proved are the pinned bytes, each as a
+ * name, the file's identity (device, inode, size, times), the digest it was proved against and when, so a restart does not hash
+ * 700 MB again (`daemon/lib/native/memo.ts`). One row per file, bounded, and no row is trusted for a file whose identity moved.
+ * A document that is missing or unreadable reads as "nothing proved": the files are hashed again.
+ */
+export const VERIFIED_STATE = defineState({
+  name: 'verified',
+  path: 'verified.json',
+  store: 'json',
+  format: 1,
+  schema: z.looseObject({ rows: z.array(z.unknown()) }),
+  onDamaged: { narrower: 'every model file is hashed again at its next load; nothing else is affected' },
+});

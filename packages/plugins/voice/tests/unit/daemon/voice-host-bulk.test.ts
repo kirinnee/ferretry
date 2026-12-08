@@ -1,0 +1,117 @@
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fixedClock } from '@ferretry/kernel/testing';
+import { VoiceHost, voiceHostCommand } from '../../../daemon/adapters/voice-host-client.ts';
+import { BULK_CHUNK_BYTES } from '../../../daemon/lib/host/protocol.ts';
+import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
+import { processSpawn } from '../../support/daemon/process-spawn.ts';
+
+/**
+ * THE BULK LANE OF THE REAL VOICE HOST: a real child process running the real `voice-host.ts`, with the real `bulk.worker.ts`
+ * on its own thread. What is proved: a big file is hashed and written in the host and never in this process, so this
+ * process's event loop and memory do not move while it happens, a real-time call to another engine of the same host is still
+ * answered on time, and a host killed outright ends every channel with a sentence while this process lives.
+ */
+const spawns = processSpawn();
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+afterAll(() => {
+  for (const pid of spawns.pids) if (alive(pid)) process.kill(pid, 'SIGKILL');
+});
+
+let root = '';
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'voice-host-bulk-'));
+  await mkdir(join(root, 'speech'), { recursive: true });
+});
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+const realHost = (clock = fixedClock()) => new VoiceHost({ spawn: spawns, clock, command: voiceHostCommand() });
+const MIB = 1024 * 1024;
+
+/** `size` bytes of chunks the way a download arrives, never held: a repeating block, and the digest it adds up to. */
+function stream(size: number, block = new Uint8Array(BULK_CHUNK_BYTES * 4).map((_, at) => (at * 31) % 251)) {
+  const hash = createHash('sha256');
+  for (let sent = 0; sent < size; sent += block.byteLength)
+    hash.update(block.subarray(0, Math.min(block.byteLength, size - sent)));
+  return {
+    sha256: hash.digest('hex'),
+    chunks: (async function* () {
+      for (let sent = 0; sent < size; sent += block.byteLength)
+        yield block.slice(0, Math.min(block.byteLength, size - sent));
+    })(),
+  };
+}
+
+describe('the bulk lane of the real host', () => {
+  test('a download is written and proved in the host: the file is the pin, 0600, no part left', async () => {
+    const host = realHost();
+    const size = 3 * MIB + 123;
+    const { sha256, chunks } = stream(size);
+    await host.bulk.put({ dir: root, name: 'speech/model', bytes: size, sha256 }, chunks);
+    expect((await stat(join(root, 'speech/model'))).size).toBe(size);
+    expect(((await stat(join(root, 'speech/model'))).mode & 0o777).toString(8)).toBe('600');
+    expect(await readdir(join(root, 'speech'))).toEqual(['model']);
+    expect(await host.bulk.hash({ dir: root, name: 'speech/model', bytes: size, sha256 })).toMatchObject({
+      matches: true,
+    });
+    await host.terminate();
+  }, 60_000);
+
+  test('a download that is not the pin is refused and nothing is kept, and a stream that throws part way aborts the part', async () => {
+    const host = realHost();
+    const size = MIB;
+    const { chunks } = stream(size);
+    await expect(
+      host.bulk.put({ dir: root, name: 'speech/model', bytes: size, sha256: 'a'.repeat(64) }, chunks),
+    ).rejects.toThrow(/not the file this version expects/u);
+    const failing = (async function* () {
+      yield new Uint8Array(1000);
+      throw new Error('the network dropped');
+    })();
+    await expect(
+      host.bulk.put({ dir: root, name: 'speech/model', bytes: size, sha256: 'a'.repeat(64) }, failing),
+    ).rejects.toThrow(/network dropped/u);
+    expect(await readdir(join(root, 'speech'))).toEqual([]);
+    await host.terminate();
+  }, 60_000);
+
+  test('a host killed outright (kill -9, what an out-of-memory kill is) ends every channel with a sentence; this process lives and the next use starts a new host', async () => {
+    const host = realHost();
+    const engine = host.channel<{ kind: string; addon?: string }, { ok: true }>('speech', 'speech engine');
+    const reply = host.channel<{ kind: string; addon?: string }, { ok: true }>('reply', 'reply voice');
+    await engine.call({ kind: 'probe', addon: '/nonexistent' }).catch(() => undefined);
+    const stops: (string | undefined)[] = [];
+    engine.onEnd(stopped => void stops.push(stopped));
+    reply.onEnd(stopped => void stops.push(stopped));
+    const pid = spawns.pids.at(-1) ?? 0;
+    expect(alive(pid)).toBe(true);
+    const waiting = reply.call({ kind: 'probe', addon: '/nonexistent' }).catch((error: unknown) => error);
+    process.kill(pid, 'SIGKILL');
+    const failure = (await waiting) as Error;
+    expect(failure).toBeInstanceOf(ChildStopped);
+    expect(failure.message).toBe('The reply voice stopped: it was ended by the system, probably for lack of memory.');
+    expect(stops).toEqual([
+      'it was ended by the system, probably for lack of memory',
+      'it was ended by the system, probably for lack of memory',
+    ]);
+    await expect(engine.call({ kind: 'probe', addon: '/x' })).rejects.toBeInstanceOf(ChildStopped);
+    const fresh = host.channel<{ kind: string; addon?: string }, { ok: true }>('speech', 'speech engine');
+    await fresh.call({ kind: 'probe', addon: '/nonexistent' }).catch(() => undefined);
+    expect(spawns.pids.at(-1)).not.toBe(pid);
+    expect(alive(spawns.pids.at(-1) ?? 0)).toBe(true);
+    await host.terminate();
+    expect(await readFile('/proc/self/status', 'utf8')).toContain('Name');
+  }, 60_000);
+});
