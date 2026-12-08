@@ -15,7 +15,7 @@ import { EndPage } from './end-page.tsx';
 import { NextPagePrefetch } from './next-page-prefetch.tsx';
 import { type FlowDeps, useSetupFlow } from './use-setup-flow.ts';
 import { FlowPage } from './page-frame.tsx';
-import { END } from './flow-model.ts';
+import { END, pickedOf } from './flow-model.ts';
 import './flow.css';
 
 /**
@@ -93,6 +93,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
           direction={flow.direction}
           canBack={flow.canBack}
           segment={() => flow.memoryOf(page.plugin)}
+          picked={() => pickedOf(flow.memoryOf('onboarding'))?.on}
           remember={patch => flow.remember(page.plugin, patch)}
           onDone={() => flow.done(page)}
           onSkip={why => flow.skip(page, why, visit)}

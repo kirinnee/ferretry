@@ -46,7 +46,7 @@ const client = {
 const step: StepHost = {
   phase: 'daemon',
   appliesTo: [],
-  segment: { importMode: 'choose' },
+  segment: {},
   remember: () => undefined,
   ready: () => undefined,
   skip: () => undefined,
@@ -96,7 +96,7 @@ function Fallback() {
 
 let move: (subject: string) => void = () => undefined;
 function Slot() {
-  const [subject, setSubject] = useState('claude-code.import-choice');
+  const [subject, setSubject] = useState('claude-code.installed');
   move = setSubject;
   return (
     <Suspense fallback={<Fallback />}>

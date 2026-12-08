@@ -98,6 +98,17 @@ async function quietly<T>(work: () => Promise<T>): Promise<T | undefined> {
   }
 }
 
+/**
+ * A `403 grant_*` refusal that says this device NO LONGER HOLDS the capability (`grant_not_granted`, …): what it held
+ * for the route is not its to draw any more. `grant_step_up_required` and `unlock_required` are not that: the daemon
+ * allowed the act and wants a passkey, so the held body stays until the person answers.
+ */
+export function isGrantRefusal(failure: unknown): boolean {
+  if (typeof failure !== 'object' || failure === null) return false;
+  const { status, code } = failure as { readonly status?: unknown; readonly code?: unknown };
+  return status === 403 && typeof code === 'string' && code.startsWith('grant_') && code !== 'grant_step_up_required';
+}
+
 /** The answer of one held read: the body (held or new) and whether the daemon said it is the one already held. */
 export interface HeldRead<Body> {
   readonly body: Body;
@@ -128,11 +139,18 @@ export async function heldRead<Body = unknown>(
   const key = keyOf(route, init);
   // Captured BEFORE the request, so a read that evicts it meanwhile cannot leave a `304` with nothing to stand for.
   const held = await quietly(() => store.get(key));
-  const answer = await conditional.call(client, route, init.params ?? {}, {
-    ...(held === undefined ? {} : { ifNoneMatch: held.etag }),
-    ...(init.query === undefined ? {} : { query: init.query }),
-    ...(init.headers === undefined ? {} : { headers: init.headers }),
-  });
+  let answer: Awaited<ReturnType<typeof conditional>>;
+  try {
+    answer = await conditional.call(client, route, init.params ?? {}, {
+      ...(held === undefined ? {} : { ifNoneMatch: held.etag }),
+      ...(init.query === undefined ? {} : { query: init.query }),
+      ...(init.headers === undefined ? {} : { headers: init.headers }),
+    });
+  } catch (failure) {
+    // A device that no longer holds the grant must not keep drawing what it was once allowed to read.
+    if (isGrantRefusal(failure)) await quietly(() => store.drop(key));
+    throw failure;
+  }
   if (answer.status === 304) {
     if (held === undefined) throw new Error('the daemon answered 304 Not Modified to a read that sent no validator');
     await quietly(() => store.put(key, { etag: held.etag, body: held.body }));
