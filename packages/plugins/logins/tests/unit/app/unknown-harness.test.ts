@@ -1,6 +1,6 @@
 import { THIRD_HARNESS_KEY } from '@ferretry/core-ferrets/contract/testing';
 import { describe, expect, test } from 'bun:test';
-import { harnessOfSubject } from '../../../app/features/add-login-panel.tsx';
+import { harnessOfSubject, keysOfSubject } from '../../../app/features/add-login-panel.tsx';
 import {
   HARNESSES,
   loginGroups,
@@ -41,6 +41,14 @@ describe('the app with a harness Logins has no behaviour for', () => {
     expect(harnessOfSubject('harness:claude-code')).toBeUndefined();
     expect(harnessOfSubject('harness:gemni')).toBeUndefined();
     expect(harnessOfSubject(undefined)).toBeUndefined();
+  });
+
+  test('locks a keys-only panel to a tool a keys: subject names by its command', () => {
+    expect(keysOfSubject('keys:claude')).toBe('claude-code');
+    expect(keysOfSubject('keys:codex')).toBe('codex');
+    expect(keysOfSubject('harness:codex')).toBeUndefined();
+    expect(keysOfSubject('keys:gemni')).toBeUndefined();
+    expect(keysOfSubject(undefined)).toBeUndefined();
   });
 
   test('words a summary for one tool by dropping every other tool’s sentence', () => {

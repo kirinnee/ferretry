@@ -34,6 +34,11 @@ export interface HarnessSignInEmbedProps {
   readonly beforeMake?: ReactNode;
   /** A first-run page's footer takes the idle "Sign in to <tool>" press as its primary (`StepHost.act`); absent, the panel draws the button. */
   readonly onAct?: ActSink;
+  /**
+   * The person already pressed "Sign in" on the page that mounts this panel: start at once (the login that needs it, or make one
+   * and start it) instead of waiting for a second press. A start that is refused (a passkey said no) leaves the ordinary press.
+   */
+  readonly autoStart?: boolean;
 }
 
 /** `refresh_due` is still a login that works: the harness refreshes it on its own. */
@@ -78,6 +83,7 @@ export function HarnessSignInEmbed({
   label,
   beforeMake,
   onAct,
+  autoStart = false,
 }: HarnessSignInEmbedProps) {
   const changes = useLoginChanges(client);
   const [list, setList] = useState<LoginList | null>(null);
@@ -154,6 +160,12 @@ export function HarnessSignInEmbed({
         }
       : null,
   );
+  const autoMade = useRef(false);
+  useEffect(() => {
+    if (!autoStart || !idle || autoMade.current || changes.busy) return;
+    autoMade.current = true;
+    void make();
+  });
   if (failure !== null)
     return (
       <p role="alert" className="m-0 text-cell leading-base text-warn">
@@ -169,7 +181,7 @@ export function HarnessSignInEmbed({
         login={login}
         machineName={list.machine}
         client={client}
-        autoStart={login.id === made}
+        autoStart={login.id === made || autoStart}
         {...(onAct === undefined ? {} : { onAct })}
         onSignedIn={() => {
           void reload();
@@ -265,6 +277,7 @@ export function harnessSignIn(
       : undefined;
   };
   const onAct = actSinkOf(props);
+  const autoStart = props.autoStart === true;
   const [onSignedIn, onShown, onAlreadySignedIn] = [
     callback('onSignedIn'),
     callback('onShown'),
@@ -277,5 +290,6 @@ export function harnessSignIn(
     ...(onShown === undefined ? {} : { onShown }),
     ...(onAlreadySignedIn === undefined ? {} : { onAlreadySignedIn }),
     ...(onAct === undefined ? {} : { onAct }),
+    ...(autoStart ? { autoStart } : {}),
   });
 }

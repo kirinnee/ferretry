@@ -194,6 +194,22 @@ describe('the store and its switch', () => {
     expect(heard).toEqual(['saver']);
   });
 
+  test('the median round trip is the fresh ones only, and none once they are all stale', () => {
+    const { store, clock } = storeWith();
+    expect(store.medianRttMs()).toBeUndefined();
+    for (const [at, ms] of [
+      [0, 800],
+      [5 * S, 2_000],
+      [10 * S, 900],
+    ] as const) {
+      clock.at = at;
+      store.rtt(ms);
+    }
+    expect(store.medianRttMs()).toBe(900);
+    clock.at = 10 * S + RTT_STALE_MS + 1;
+    expect(store.medianRttMs()).toBeUndefined();
+  });
+
   test('the manual switch overrides Auto both ways, and is stored', () => {
     const { store, clock, storage } = storeWith();
     store.setSetting('on');

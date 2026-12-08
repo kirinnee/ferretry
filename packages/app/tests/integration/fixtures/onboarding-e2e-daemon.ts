@@ -38,7 +38,6 @@ export interface RecordedAnswer {
 
 const CLAUDE = [
   ['installed', 'Install Claude Code', 20],
-  ['sign-in', 'Sign in to Claude', 21],
   ['import-choice', 'What to bring over', 22],
   ['import-settings', 'Settings', 23],
   ['import-model-set', 'Models', 24],
@@ -51,7 +50,6 @@ const CLAUDE = [
 ] as const;
 const CODEX = [
   ['installed', 'Install Codex', 40],
-  ['sign-in', 'Sign in to Codex', 41],
   ['import-choice', 'What to bring over', 42],
   ['import-settings', 'Settings', 43],
   ['import-model-set', 'Models', 44],
@@ -69,6 +67,7 @@ const stepsOf = (plugin: string, rows: readonly (readonly [string, string, numbe
 /** What every machine carries. */
 const COMMON: readonly FakeStep[] = [
   { plugin: 'onboarding', id: 'agents', title: 'Which AI tools should your ferrets use?', order: 2, group: 'AI tools' },
+  { plugin: 'onboarding', id: 'sign-in', title: 'Sign in to your AI tools', order: 3, group: 'Sign in' },
   { plugin: 'onboarding', id: 'name', title: 'Name this machine', order: 5, group: 'This machine', asked: false },
   { plugin: 'onboarding', id: 'permissions', title: 'Permissions', order: 6, group: 'This machine', asked: false },
   {

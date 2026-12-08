@@ -161,9 +161,3 @@
     opacity: 0;
   }
 }
-/* O12 S1 (S-25, O9-15): the sign-in page is top-aligned on every width, like Codex's, so the heading stays where it is while the block
-   under it changes (idle, "Starting sign-in…", the link shown). The block reserves one height for every state, so the room under it
-   does not change either. */
-.cc-step[data-onboarding-step='claude-code.sign-in'] {
-  min-block-size: 11rem;
-}
