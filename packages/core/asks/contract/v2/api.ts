@@ -10,8 +10,13 @@ import type {
   AskVersion,
   Page,
 } from './find.ts';
+import type { AnswersScope, AskAnswerV2 } from './answers.ts';
 import type { AskRef, RaiseMeta, RequestMeta } from './ids.ts';
-import type { AnswerInput, CloseInput, RaiseInput, SnoozeInput } from './input.ts';
+import type { AskSourceV2 } from './sources.ts';
+import type { AnswerInput, CloseInput, OwnerAction, RaiseInput, SnoozeInput } from './input.ts';
+
+/** What a notice is: a raise without a question's shape (no kind, options or fields). */
+export type NoticeInput = Omit<RaiseInput, 'kind' | 'options' | 'fields'>;
 
 /** The same request id with a different payload (or a different verb): the id is never mistaken for new. */
 export class AskConflictError extends Error {
@@ -47,26 +52,57 @@ export class AskQueryError extends Error {
  * mutations. Every mutation takes a request id; the same id from the same caller with the same payload returns the first
  * result, the same id with another payload is {@link AskConflictError}.
  *
+ * **Who acts** (M2, in the contract so A1 inherits it): a call acts as `actorOf(caller, meta.by)`. `by` is believed only from a
+ * transport plugin ({@link TRANSPORT_PLUGINS}); everyone else is pinned to their own caller id. Only the owner (`host`,
+ * `device:<holder>`) answers, snoozes or dismisses; `close`, whatever its reason, is the owner's or the raiser's; an `agent`
+ * raise names the caller's own ferret as `from`. A refusal is {@link AskForbiddenError}.
+ *
  * Reads are never "everything": {@link AsksApiV2.find} is one page of summary rows (≤ 200, ≤ 512 B each), {@link AsksApiV2.show}
  * is one ask, and tabs, messages and versions are child pages.
  */
 export interface AsksApiV2 {
   /**
    * Raises an ask. Idempotent twice over: by `requestId` (a retry) and by `raiseKey` (a second request for the same
-   * escalation). Both return the same {@link AskRef}.
+   * escalation). Both return the same {@link AskRef}. With `mode: 'standing'` the raise keeps ONE notice or task current
+   * (see {@link RaiseMeta}): the wording is replaced in place while the ask is open, and a closed one makes a new ask.
    */
   raise(input: RaiseInput, meta: RaiseMeta): Promise<AskRef>;
-  /** The owner's (or an answering ferret's) answer, applied once by `requestId`. */
+  /** A notice: something the owner should know; no answer. Exactly like a `notice` raise (and standing with `mode: 'standing'`). */
+  notify(input: NoticeInput, meta: RaiseMeta): Promise<AskRef>;
+  /**
+   * The owner's answers to the asks THE CALLER raised, oldest first by `sequence`, narrowed by `scope`; `after` is a
+   * cursor from {@link answerCursor}. A consumer applies each answer once, by `answerId`, and learns of one from
+   * {@link AskAnsweredV2} (a wake-up, never the truth). An `input` ask's value never rides here (the Vault holds it).
+   */
+  answers(scope: AnswersScope, after?: string): Promise<Page<AskAnswerV2>>;
+  /**
+   * Registers this caller's `apply` hook (see {@link AskSourceV2}): the store runs it BEFORE it marks an ask THIS caller
+   * raised as answered. One registration per caller; a later one replaces the earlier. Called at build time, never per ask.
+   */
+  registerSource(source: AskSourceV2): void;
+  /** Reserves a durable owner-order barrier: a number greater than every owner answer given so far. */
+  ownerAnswerBarrier(): Promise<number>;
+  /**
+   * The owner's verbs on the machine's own asks (dismiss, resolve, snooze, unsnooze), applied once by `requestId`. Only a
+   * transport (the Agenda plugin) speaks for the owner here; the ask must be one the machine agenda holds. Returns the ask after.
+   */
+  ownerAction(action: OwnerAction, meta: RequestMeta): Promise<AskFull>;
+  /**
+   * Tells a ferret something in its own terminal, once per `sendId` (`'known'`: already queued, sent or delivered). ONLY the
+   * Vault's and Accounts' views have this; every other caller's view has no `tell`. The text is the caller's and never a secret.
+   */
+  tell?(ferret: string, text: string, sendId: string): Promise<'queued' | 'known'>;
+  /** The owner's (or an answering ferret's) answer, applied once by `requestId`; the raiser's `apply` runs first. */
   answer(ref: AskRef, answer: AnswerInput, meta: RequestMeta): Promise<void>;
-  /** Closes without an answer (`dismissed` is the owner's own clear). A closed ask closes again as a no-op. */
+  /** Closes without an answer (`dismissed` is the owner's own clear). Owner or raiser only. A closed ask closes again as a no-op. */
   close(ref: AskRef, input: CloseInput, meta: RequestMeta): Promise<void>;
   /** Snooze until a future instant; `until: null` brings it back. */
   snooze(ref: AskRef, input: SnoozeInput, meta: RequestMeta): Promise<void>;
-  /** One page of summary rows. */
+  /** One page of summary rows. `key` finds the ask a raise key made. */
   find(query: AskFindQuery): Promise<Page<AskRow>>;
   /** The full ask, or `undefined`. */
   show(ref: AskRef): Promise<AskFull | undefined>;
-  /** A child page of one ask. */
+  /** A child page of one ask; `limit` and `cursor` page it like any other. */
   child(ref: AskRef, which: 'tabs', query?: AskChildQuery): Promise<Page<AskTab>>;
   child(ref: AskRef, which: 'messages', query?: AskChildQuery): Promise<Page<AskMessage>>;
   child(ref: AskRef, which: 'versions', query?: AskChildQuery): Promise<Page<AskVersion>>;

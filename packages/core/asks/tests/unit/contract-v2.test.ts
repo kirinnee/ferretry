@@ -7,9 +7,16 @@ import {
   RaiseInputSchema,
   RaiseMetaSchema,
 } from '../../contract/v2/index.ts';
-import { asksV2Conformance, StubAsksV2 } from '../../contract/testing/v2.ts';
+import { asksV2Conformance, StubAsksV2Store } from '../../contract/testing/v2.ts';
 
-asksV2Conformance('StubAsksV2', () => ({ api: new StubAsksV2() }));
+asksV2Conformance('StubAsksV2', () => {
+  const store = new StubAsksV2Store();
+  return {
+    view: caller => store.view(caller),
+    ferret: 's1',
+    published: () => store.answered,
+  };
+});
 
 describe('v2 ids and inputs', () => {
   test('ask ids are machine-wide A-numbers', () => {

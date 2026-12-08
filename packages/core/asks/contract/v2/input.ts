@@ -1,6 +1,13 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
-import { AgendaFormFieldSchema } from '../snapshot/agenda.ts';
+import {
+  AgendaFormFieldSchema,
+  agendaTabNameProblem,
+  MAX_AGENDA_TAB_NAME_LENGTH,
+  MAX_AGENDA_TABS,
+  MAX_AGENDA_TABS_LENGTH,
+} from '../snapshot/agenda.ts';
+import { AskIdSchema } from './ids.ts';
 
 /** Limits are today's (`contract/index.ts` MAX_ASK_*): v2 changes where asks live, not how long their words may be. */
 export const MAX_TITLE = 240;
@@ -38,8 +45,11 @@ export const ASK_STATES = ['open', 'answered', 'dismissed', 'archived'] as const
 export const AskStateSchema = z.enum(ASK_STATES);
 export type AskState = z.infer<typeof AskStateSchema>;
 
-/** Who the ask waits on, derived from state: `owner` (needs you) or `ferret` (resting on its ferret's turn). */
-export const AskWaitingSchema = z.enum(['owner', 'ferret']);
+/**
+ * Who the ask waits on, derived from state: `owner` (needs you), `ferret` (resting on its ferret's turn) or `snoozed`
+ * (parked until `snoozedUntil`: nobody's turn, never "needs you").
+ */
+export const AskWaitingSchema = z.enum(['owner', 'ferret', 'snoozed']);
 export type AskWaiting = z.infer<typeof AskWaitingSchema>;
 
 /** 0 = low … 3 = interrupt now. Open asks sort by it first. */
@@ -60,6 +70,19 @@ export const AskOptionSchema = z.strictObject({
 });
 export type AskOption = z.infer<typeof AskOptionSchema>;
 
+/** One tab of the ferret's own: bounded as v1's (≤ 6 tabs, ≤ 200 KB together). */
+export const RaiseTabSchema = z.strictObject({
+  name: z
+    .string()
+    .max(MAX_AGENDA_TAB_NAME_LENGTH)
+    .superRefine((value, context) => {
+      const problem = agendaTabNameProblem(value);
+      if (problem !== undefined) context.addIssue({ code: 'custom', message: problem });
+    }),
+  body: z.string().max(MAX_AGENDA_TABS_LENGTH),
+});
+export type RaiseTab = z.infer<typeof RaiseTabSchema>;
+
 export const RAISERS = ['human', 'agent', 'daemon'] as const;
 export const RaisedBySchema = z.enum(RAISERS);
 export type RaisedBy = z.infer<typeof RaisedBySchema>;
@@ -75,6 +98,8 @@ export const RaiseInputSchema = z
     context: z.string().max(MAX_CONTEXT).optional(),
     options: z.array(AskOptionSchema).min(2).max(MAX_OPTIONS).optional(),
     fields: z.array(AgendaFormFieldSchema).min(1).optional(),
+    /** The ferret's own tabs, after the main tab and the full picture: point-read only, never in a list. */
+    tabs: z.array(RaiseTabSchema).max(MAX_AGENDA_TABS).optional(),
     urgency: AskUrgencySchema.default(1),
     about: AskAboutSchema.default({ kind: 'machine' }),
     /** The ferret raising it (its own asks are the only ones it may touch). A daemon or owner raise names none. */
@@ -89,6 +114,15 @@ export const RaiseInputSchema = z
     const labels = (input.options ?? []).map(option => option.label);
     if (new Set(labels).size !== labels.length)
       context.addIssue({ code: 'custom', path: ['options'], message: 'option labels must be unique' });
+    const tabNames = (input.tabs ?? []).map(tab => tab.name.toLowerCase());
+    if (new Set(tabNames).size !== tabNames.length)
+      context.addIssue({ code: 'custom', path: ['tabs'], message: 'tab names must be unique' });
+    if ((input.tabs ?? []).reduce((sum, tab) => sum + tab.body.length, 0) > MAX_AGENDA_TABS_LENGTH)
+      context.addIssue({
+        code: 'custom',
+        path: ['tabs'],
+        message: `the tabs together hold at most ${MAX_AGENDA_TABS_LENGTH} characters`,
+      });
     if (input.raisedBy === 'agent' && input.from === undefined)
       context.addIssue({ code: 'custom', path: ['from'], message: 'an agent raise names its ferret' });
   });
@@ -134,3 +168,15 @@ export type CloseInput = z.infer<typeof CloseInputSchema>;
 /** Snooze needs a future instant; unsnooze is `until: null`. */
 export const SnoozeInputSchema = z.strictObject({ until: InstantSchema.nullable() });
 export type SnoozeInput = z.infer<typeof SnoozeInputSchema>;
+
+/**
+ * The owner's verbs on the machine's own asks (v1 `AskOwnerAction`, with machine ids): the Agenda plugin speaks for the
+ * owner. Snooze keeps today's required future `until`.
+ */
+export const OwnerActionSchema = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('dismiss'), ask: AskIdSchema, note: z.string().max(MAX_CONTEXT).optional() }),
+  z.strictObject({ action: z.literal('resolve'), ask: AskIdSchema, note: z.string().max(MAX_CONTEXT).optional() }),
+  z.strictObject({ action: z.literal('snooze'), ask: AskIdSchema, until: InstantSchema }),
+  z.strictObject({ action: z.literal('unsnooze'), ask: AskIdSchema }),
+]);
+export type OwnerAction = z.infer<typeof OwnerActionSchema>;

@@ -1,4 +1,6 @@
+import { z } from 'zod';
 import { AskQueryError } from './api.ts';
+import { type AnswerId, type AskAnswerV2, answerCursor, compareAnswers, parseAnswerCursor } from './answers.ts';
 import {
   ASK_ROW_MAX_BYTES,
   ASK_SORTS,
@@ -9,6 +11,8 @@ import {
   type AskRow,
   decodeCursor,
   encodeCursor,
+  FIND_DEFAULT_LIMIT,
+  FIND_MAX_LIMIT,
   FIND_MAX_PAGE_BYTES,
   type Page,
   queryHash,
@@ -49,6 +53,7 @@ export function fitRow(row: AskRow): AskRow {
 const inScope = (row: AskRow, scope: string | undefined): boolean => {
   if (scope === undefined || scope === 'machine') return true;
   if (scope === 'me') return row.state === 'open' && row.waiting === 'owner';
+  // (`waiting: 'snoozed'` is not the owner's turn, so a snoozed ask is never "me".)
   const [kind, ref] = [scope.slice(0, scope.indexOf(':')), scope.slice(scope.indexOf(':') + 1)];
   if (kind === 'ferret') return row.from === ref || (row.about.kind === 'ferret' && row.about.ref === ref);
   return row.about.kind === kind && 'ref' in row.about && row.about.ref === ref;
@@ -123,5 +128,72 @@ export function findRows(
     version: meta.version,
     indexedAt: meta.now,
     ...(query.since === undefined ? {} : { reset: true as const }),
+  };
+}
+
+const offsetOf = (cursor: string | undefined): number => {
+  if (cursor === undefined) return 0;
+  try {
+    const parsed = z
+      .number()
+      .int()
+      .nonnegative()
+      .parse(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')));
+    return parsed;
+  } catch {
+    throw new AskQueryError('that cursor is not from this read: re-read the first page');
+  }
+};
+
+/** One page of a short, ordered list (a child page, an answers read) by offset: `limit` defaults to 50, caps at 200. */
+export function slicePage<Row>(
+  rows: readonly Row[],
+  query: { readonly limit?: number | undefined; readonly cursor?: string | undefined },
+  meta: { readonly entity: string; readonly version: number; readonly now: string },
+): Page<Row> {
+  const limit = Math.min(query.limit ?? FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT);
+  if (!Number.isInteger(limit) || limit < 1) throw new AskQueryError('limit is 1 to 200');
+  const from = offsetOf(query.cursor);
+  const page = rows.slice(from, from + limit);
+  const more = from + page.length < rows.length;
+  return {
+    v: 1,
+    entity: meta.entity,
+    rows: page,
+    next: more ? Buffer.from(JSON.stringify(from + page.length)).toString('base64url') : null,
+    version: meta.version,
+    indexedAt: meta.now,
+  };
+}
+
+/**
+ * One page of answers, oldest first by `(sequence, answerId)`, strictly after the `after` cursor. `next` is the cursor of the
+ * page's last answer when more follow; a consumer that has read to the end keeps `answerCursor(last)` for its next read.
+ */
+export function answersPage(
+  all: readonly AskAnswerV2[],
+  after: string | undefined,
+  meta: { readonly version: number; readonly now: string },
+  limit = FIND_DEFAULT_LIMIT,
+): Page<AskAnswerV2> {
+  const position = after === undefined ? undefined : parseAnswerCursor(after);
+  if (after !== undefined && position === undefined) throw new AskQueryError('that cursor is not from answers');
+  const sorted = [...all].sort(compareAnswers);
+  const rest =
+    position === undefined
+      ? sorted
+      : sorted.filter(
+          answer =>
+            compareAnswers(answer, { sequence: position.sequence, answerId: position.answerId as AnswerId }) > 0,
+        );
+  const rows = rest.slice(0, Math.min(limit, FIND_MAX_LIMIT));
+  const last = rows.at(-1);
+  return {
+    v: 1,
+    entity: 'ask.answers',
+    rows,
+    next: last !== undefined && rest.length > rows.length ? answerCursor(last) : null,
+    version: meta.version,
+    indexedAt: meta.now,
   };
 }

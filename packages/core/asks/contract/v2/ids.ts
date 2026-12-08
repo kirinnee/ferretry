@@ -39,6 +39,20 @@ export const RequestMetaSchema = z.strictObject({
 });
 export type RequestMeta = z.infer<typeof RequestMetaSchema>;
 
-/** A raise's options: the request meta, plus the escalation key. */
-export const RaiseMetaSchema = RequestMetaSchema.extend({ raiseKey: RaiseKeySchema.optional() });
+/**
+ * A raise's options: the request meta, plus the escalation key and its mode (PLAN §4).
+ *
+ * - `raiseKey` alone: ONE ask for the key for life. After it closes the key still names that closed ask, and a raise with
+ *   it returns it (no new ask, no new wording).
+ * - `raiseKey` with `mode: 'standing'`: ONE ask the raiser keeps current. While it is open a raise replaces its wording in
+ *   place (same id, version + 1, nothing written when the wording is the same); once it closed, a raise makes a NEW ask,
+ *   so a cause that comes back is said again. A standing ask is a notice or a task, never a question.
+ */
+export const RaiseMetaSchema = RequestMetaSchema.extend({
+  raiseKey: RaiseKeySchema.optional(),
+  mode: z.literal('standing').optional(),
+}).refine(meta => meta.mode === undefined || meta.raiseKey !== undefined, {
+  path: ['raiseKey'],
+  message: 'a standing raise names its raiseKey',
+});
 export type RaiseMeta = z.infer<typeof RaiseMetaSchema>;

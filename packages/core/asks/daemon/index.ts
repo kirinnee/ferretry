@@ -31,7 +31,8 @@ import manifest from '../manifest.ts';
 import { askDelivery } from './adapters/ask-delivery.ts';
 import { ferretLifecycle } from './adapters/ferret-lifecycle.ts';
 import { asksPort } from './adapters/asks-port.ts';
-import { v2Bridge } from './adapters/v2-bridge.ts';
+import { type V2Announcement, v2Bridge } from './adapters/v2-bridge.ts';
+import { AskAnsweredV2 } from '../contract/v2/index.ts';
 import { AskEvents } from './adapters/ask-events.ts';
 import { sourceAnswers } from './adapters/source-answers.ts';
 import { TASK_SOURCE, taskAskAnswers } from './adapters/task-ask-answers.ts';
@@ -74,6 +75,7 @@ export default implementDaemon(manifest, {
     // Lineage and task context are Ferrets' and Board's (`agenda.context`), read at each call; an answer that cannot be had
     // is the safe side of its question (see `agendaContext`). A notice with no owner home lands on the machine agenda
     // (bound there); a gate item or a follow-up never does.
+    let announceV2: ((note: V2Announcement) => void) | undefined;
     const context = agendaContext(key => hooks.provider(AgendaContext, key), warn);
     const agenda = new AgendaService(
       repository,
@@ -82,7 +84,8 @@ export default implementDaemon(manifest, {
       { raised: async () => undefined },
       new AgendaChangeFanout([
         new AgendaReplyDelivery({ add: (sessionId, key, message) => replies.add(sessionId, key, message) }, 'fy'),
-        new AskEvents(kernel.events),
+        // TRAIN-ONLY: the v2 bridge wakes the raiser of an answered ask (bound below, once it exists).
+        new AskEvents(kernel.events, note => announceV2?.(note)),
       ]),
       context.focus,
       context.subFerrets,
@@ -181,7 +184,15 @@ export default implementDaemon(manifest, {
     const { tell: _tell, ...withoutTell } = withTell;
 
     // TRAIN-ONLY: AsksApi v2 served from today's engine until A1 (see v2-bridge.ts).
-    const v2 = v2Bridge({ asks: withTell, agenda, now });
+    const v2 = v2Bridge({
+      asks: withTell,
+      agenda,
+      tellers: TELLING_PLUGINS,
+      publish: payload => kernel.events.publish(AskAnsweredV2, payload),
+      now,
+      nowMs: () => clock.nowMs(),
+    });
+    announceV2 = v2.announce;
 
     return {
       routes: {

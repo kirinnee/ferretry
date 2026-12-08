@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { sha256Hex } from '../snapshot/sha256.ts';
-import { AskIdSchema } from './ids.ts';
+import { AskIdSchema, RaiseKeySchema } from './ids.ts';
 import {
   AskAboutSchema,
   AskKindSchema,
@@ -14,10 +14,16 @@ import {
 export const FIND_DEFAULT_LIMIT = 50;
 export const FIND_MAX_LIMIT = 200;
 export const FIND_MAX_PAGE_BYTES = 256 * 1024;
+/**
+ * How far behind a store's version a `since` may be and still get a delta (L5). A `since` older than that, or AHEAD of
+ * the store's version (one it never issued), answers `reset`: the caller re-reads page one. A store with no change log
+ * (the train's bridge) always answers `reset`; A2 serves deltas inside the window.
+ */
+export const FIND_SINCE_WINDOW = 1_000;
 /** A row is a summary: at most this many bytes of JSON (F10). */
 export const ASK_ROW_MAX_BYTES = 512;
 
-/** `in`: whose asks. `me` = what waits on the owner. */
+/** `in`: whose asks. `me` = what waits on the owner right now (open, not snoozed, not resting on its ferret). */
 export const AskScopeSchema = z
   .string()
   .regex(
@@ -35,6 +41,11 @@ export const AskFindQuerySchema = z.strictObject({
   /** Default: `open`. */
   state: z.array(AskStateSchema).max(4).optional(),
   in: AskScopeSchema.optional(),
+  /**
+   * The raise key the ask was raised with: how a source finds the ask for a gate or a standing notice. Keys are the
+   * raiser's (the store reads them per raiser), and the filter is the store's, like a WHERE.
+   */
+  key: RaiseKeySchema.optional(),
   search: z.string().trim().min(1).max(200).optional(),
   sort: z.enum(ASK_SORTS).default('-at'),
   limit: z.number().int().min(1).max(FIND_MAX_LIMIT).default(FIND_DEFAULT_LIMIT),
@@ -54,6 +65,8 @@ export const AskRowSchema = z.strictObject({
   title: z.string().max(240),
   urgency: AskUrgencySchema,
   waiting: AskWaitingSchema,
+  /** When a snoozed ask comes back (`waiting: 'snoozed'`). */
+  snoozedUntil: z.string().optional(),
   about: AskAboutSchema,
   from: z.string().max(128).optional(),
   raisedBy: RaisedBySchema,
@@ -62,7 +75,11 @@ export const AskRowSchema = z.strictObject({
 });
 export type AskRow = z.infer<typeof AskRowSchema>;
 
-/** A page of rows (platform s02 §2.1). */
+/**
+ * A page of rows (platform s02 §2.1). `version` is THIS store's write counter: the train's bridge counts only writes made
+ * through it (a v1 raise, an engine-side answer or a sweep does not bump it), so a consumer there never reads it as "nothing
+ * changed". A1's store counts every write.
+ */
 export interface Page<Row> {
   readonly v: 1;
   readonly entity: string;
@@ -116,9 +133,15 @@ export interface AskVersion {
 
 // ─── the cursor ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** The query a cursor belongs to, without the cursor itself: two queries with the same hash have the same cursors. */
+/**
+ * The query a cursor belongs to, without the cursor itself: two queries with the same hash have the same cursors. The page
+ * size is part of it (L4, decided): a walk keeps its `limit`; changing it mid-walk is refused like any other query change,
+ * and the caller re-reads page one.
+ */
 export const queryHash = (query: AskFindParsed): string =>
-  sha256Hex(JSON.stringify([query.type, query.state, query.in, query.search, query.sort, query.limit])).slice(0, 16);
+  sha256Hex(
+    JSON.stringify([query.type, query.state, query.in, query.key, query.search, query.sort, query.limit]),
+  ).slice(0, 16);
 
 /** The keyset a cursor holds: the last row's sort value and id, bound to the query hash (F3). */
 export interface AskCursor {
