@@ -51,4 +51,16 @@ describe('the GitHub latest-release read', () => {
     const draft = answering(() => Response.json({ ...RELEASE, draft: true }));
     should((await source(draft.port).latest()).kind).equal('failed');
   });
+
+  it('refuses an answer over 64 KiB without parsing it', async () => {
+    const huge = new Response(new Blob([new Uint8Array(10 * 1024 * 1024).fill(0x20)]), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+    const { port } = answering(() => huge);
+    should(await source(port).latest()).deepEqual({
+      kind: 'failed',
+      reason: 'GitHub answer too large',
+    });
+  });
 });

@@ -40,9 +40,41 @@ export class GitHubLatestRelease implements LatestReleaseSource {
       return { kind: 'failed', reason: 'could not reach GitHub' };
     }
     if (!response.ok) return { kind: 'failed', reason: `GitHub answered ${String(response.status)}` };
-    const release = parseGitHubLatestRelease(await response.json().catch(() => undefined));
+    const body = await readCappedText(response, MAX_ANSWER_BYTES);
+    if (body === undefined) return { kind: 'failed', reason: 'GitHub answer too large' };
+    const release = parseGitHubLatestRelease(parseJson(body));
     return release === undefined
       ? { kind: 'failed', reason: 'GitHub did not name a published release' }
       : { kind: 'ok', release };
+  }
+}
+
+/** The release answer is a few hundred bytes; anything past this is refused unread-to-the-end. */
+const MAX_ANSWER_BYTES = 64 * 1024;
+
+/** Reads the body as text up to `limit` bytes; `undefined` when it is larger (the rest is cancelled). */
+async function readCappedText(response: Response, limit: number): Promise<string | undefined> {
+  if (response.body === null) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const part = await reader.read();
+    if (part.done) break;
+    total += part.value.byteLength;
+    if (total > limit) {
+      await reader.cancel().catch(() => undefined);
+      return undefined;
+    }
+    chunks.push(part.value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
   }
 }
