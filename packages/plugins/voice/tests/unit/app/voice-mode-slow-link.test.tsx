@@ -89,7 +89,7 @@ const press = async (r: ReturnType<typeof stub>, store = createVoiceModeStore())
   return store;
 };
 
-const mic: MicSource = { start: async () => undefined, stop: () => undefined };
+const mic: MicSource = { start: async () => undefined, setMuted: () => undefined, stop: () => undefined };
 const reader = {
   supported: true,
   getState: () => IDLE,

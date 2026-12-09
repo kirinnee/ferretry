@@ -1,20 +1,19 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
+import { type StreamSnapshot, uplinkUnitBytesOf } from '../../../contract/index.ts';
 import {
-  DOWNLINK_UNIT_BYTES,
-  REPLY_DOWNLINK_UNIT_BYTES,
-  UPLINK_UNIT_BYTES,
-  type StreamSnapshot,
-  encodeDownlinkUnit,
-  encodeReplyDownlinkUnit,
-} from '../../../contract/index.ts';
-import { type MicSource, openVoiceStream, type ReplyPlayer } from '../../../app/lib/stream/voice-stream.ts';
+  type MicSource,
+  type MicUnit,
+  openVoiceStream,
+  type ReplyPlayer,
+} from '../../../app/lib/stream/voice-stream.ts';
+import { DOWN_UNIT, downUnit, micUnit } from '../../support/app/stream-wire.ts';
 
 const NONCE = 'cccccccccccccccc';
 
 function rig(reply: boolean) {
   let listeners!: PluginSocketListeners;
-  let onUnit: ((pcm: Int16Array) => void) | undefined;
+  let onUnit: ((unit: MicUnit) => void) | undefined;
   const socket: PluginSocket = { send: () => undefined, close: () => undefined };
   const client = {
     socket: (_route: string, _params: unknown, given: PluginSocketListeners) => {
@@ -26,6 +25,7 @@ function rig(reply: boolean) {
     start: async unit => {
       onUnit = unit;
     },
+    setMuted: () => undefined,
     stop: () => undefined,
   };
   const player: ReplyPlayer = {
@@ -37,20 +37,20 @@ function rig(reply: boolean) {
   };
   const handle = openVoiceStream(
     client,
-    reply ? { t: 'start', v: 1, purpose: 'test', reply: 'machine' } : { t: 'start', v: 1, purpose: 'test' },
+    reply
+      ? { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test', reply: 'machine' }
+      : { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' },
     mic,
     { onSnapshot: () => undefined, onWords: () => undefined, onEnded: () => undefined, onMicFailed: () => undefined },
     { player },
   );
-  const down = (patch: Partial<StreamSnapshot>, pcm = new Int16Array(0)): Uint8Array => {
-    const snapshot: StreamSnapshot = { v: 1, state: 'listening', nonce: NONCE, turn: 0, ...patch };
-    return reply ? encodeReplyDownlinkUnit(snapshot, pcm) : encodeDownlinkUnit(snapshot);
-  };
+  const down = (patch: Partial<StreamSnapshot>, packets: readonly Uint8Array[] = []): Uint8Array =>
+    downUnit({ nonce: NONCE, ...patch }, packets);
   return {
     handle,
     open: () => listeners.onOpen?.(),
     frame: (bytes: Uint8Array) => listeners.onFrame?.(bytes),
-    mic: (pcm = new Int16Array(640)) => onUnit?.(pcm),
+    mic: () => onUnit?.(micUnit(0)),
     down,
   };
 }
@@ -92,7 +92,7 @@ describe('the stream seams', () => {
     const lines: number[] = [];
     r.handle.onFirstLine(id => lines.push(id));
     r.open();
-    const sound = new Int16Array(100).fill(5);
+    const sound = [new Uint8Array(160).fill(5)];
     r.frame(r.down({ audio: { id: 0, samples: 100, last: false } }, sound));
     r.frame(r.down({ audio: { id: 0, samples: 100, last: true } }, sound));
     r.frame(r.down({ audio: { id: 1, samples: 0, last: true, failed: 'reply_voice_failed' } }));
@@ -115,23 +115,25 @@ describe('the stream seams', () => {
 
   test('bytesSent counts what went to the socket and bytesReceived what came from it', () => {
     const r = rig(false);
-    const start = new TextEncoder().encode(JSON.stringify({ t: 'start', v: 1, purpose: 'test' })).byteLength;
+    const start = new TextEncoder().encode(
+      JSON.stringify({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' }),
+    ).byteLength;
     expect(r.handle.bytesSent()).toBe(0);
     expect(r.handle.bytesReceived()).toBe(0);
     r.open();
     expect(r.handle.bytesSent()).toBe(start);
     r.mic();
     r.mic();
-    expect(r.handle.bytesSent()).toBe(start + 2 * UPLINK_UNIT_BYTES);
+    expect(r.handle.bytesSent()).toBe(start + 2 * uplinkUnitBytesOf('clean'));
     r.frame(r.down({}));
     r.frame(r.down({}));
-    expect(r.handle.bytesReceived()).toBe(2 * DOWNLINK_UNIT_BYTES);
+    expect(r.handle.bytesReceived()).toBe(2 * DOWN_UNIT);
   });
 
-  test('a stream that asked for the reply voice counts its larger unit', () => {
+  test('a stream that asked for the reply voice has the same unit size: the audio area is only empty or not', () => {
     const r = rig(true);
     r.open();
     r.frame(r.down({}));
-    expect(r.handle.bytesReceived()).toBe(REPLY_DOWNLINK_UNIT_BYTES);
+    expect(r.handle.bytesReceived()).toBe(DOWN_UNIT);
   });
 });

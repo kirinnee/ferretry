@@ -7,6 +7,7 @@ import { Mic, Square } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StreamSnapshot, StreamState } from '../../../contract/index.ts';
 import { browserMic } from '../../lib/stream/mic-source.ts';
+import { testClassOf } from '../../lib/voice-mode/link-switch.ts';
 import { type MicSource, openVoiceStream, type VoiceStreamHandle } from '../../lib/stream/voice-stream.ts';
 import { SettingRow, useOptionalVoiceClient, type VoicePluginClient } from '../../shell-voice.ts';
 
@@ -84,27 +85,32 @@ export function TalkToTest({ machine, client: injected, createMic = browserMic, 
     setOutcome(null);
     setRunning(true);
     let turn = 0;
-    handle.current = openVoiceStream(client, { t: 'start', v: 1, purpose: 'test' }, createMic(), {
-      onSnapshot: (snapshot: StreamSnapshot) => {
-        setState(snapshot.state);
-        if (snapshot.turn !== turn) {
-          turn = snapshot.turn;
-          setHeard(null);
-          setOutcome(null);
-        }
-        if (snapshot.last !== undefined) setOutcome(OUTCOME_SENTENCE[snapshot.last.outcome] ?? null);
+    handle.current = openVoiceStream(
+      client,
+      { t: 'start', v: 2, codec: 'opus', class: testClassOf(), purpose: 'test' },
+      createMic(),
+      {
+        onSnapshot: (snapshot: StreamSnapshot) => {
+          setState(snapshot.state);
+          if (snapshot.turn !== turn) {
+            turn = snapshot.turn;
+            setHeard(null);
+            setOutcome(null);
+          }
+          if (snapshot.last !== undefined) setOutcome(OUTCOME_SENTENCE[snapshot.last.outcome] ?? null);
+        },
+        onWords: words => setHeard({ text: words.text, final: words.final }),
+        onEnded: ended => {
+          clearLimit();
+          handle.current = null;
+          setRunning(false);
+          setState(null);
+          if (ended.sentence !== undefined) setProblem(ended.sentence);
+          else if (ended.code !== 1000 && ended.code !== undefined) setProblem(refusalSentence(ended.code, machine));
+        },
+        onMicFailed: () => setProblem('The microphone could not be opened. Allow it for this site and try again.'),
       },
-      onWords: words => setHeard({ text: words.text, final: words.final }),
-      onEnded: ended => {
-        clearLimit();
-        handle.current = null;
-        setRunning(false);
-        setState(null);
-        if (ended.sentence !== undefined) setProblem(ended.sentence);
-        else if (ended.code !== 1000 && ended.code !== undefined) setProblem(refusalSentence(ended.code, machine));
-      },
-      onMicFailed: () => setProblem('The microphone could not be opened. Allow it for this site and try again.'),
-    });
+    );
     clearLimit();
     if (limitMs !== undefined)
       limit.current = setTimeout(() => {

@@ -23,7 +23,7 @@ import { DiskFiles, liveHosts, nativeFor, nativeHost } from './disk-files.ts';
 const FILES = process.env.FY_GOOGLE_FILES;
 const CLIPS = process.env.FY_GOOGLE_CLIPS ?? '/tmp/f6418-u0/corpus';
 
-const after = (delay: number | { valueOf(): number }, fn: () => void) => {
+const after = (delay: number | { unitValue(): number }, fn: () => void) => {
   const timer = setTimeout(fn, Number(delay));
   return () => clearTimeout(timer);
 };

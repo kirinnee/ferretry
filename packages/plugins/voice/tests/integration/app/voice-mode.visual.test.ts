@@ -173,7 +173,13 @@ describe('Voice mode settings', () => {
           const heard = tab.locator('[data-voice-heard]');
           await tab.locator('[data-voice-heard="interim"]').waitFor({ state: 'visible' });
           expect(await heard.innerText()).toBe('please check the build');
-          expect(JSON.parse((await fakeOf(tab)).starts[0] as string)).toEqual({ t: 'start', v: 1, purpose: 'test' });
+          expect(JSON.parse((await fakeOf(tab)).starts[0] as string)).toEqual({
+            t: 'start',
+            v: 2,
+            codec: 'opus',
+            class: 'a',
+            purpose: 'test',
+          });
           expect((await fakeOf(tab)).units).toBeGreaterThan(0);
           if (shotsDir !== '')
             await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-talk-hearing.png`) });
@@ -304,7 +310,9 @@ describe('Voice mode settings', () => {
           // The machine is asked for its voice, in the stream's own start record, and the sentence leaves in one fixed-size frame.
           expect(JSON.parse(fake.hearStarts[0] as string)).toEqual({
             t: 'start',
-            v: 1,
+            v: 2,
+            codec: 'opus',
+            class: 'a',
             purpose: 'test',
             reply: 'machine',
           });

@@ -8,7 +8,8 @@ import { chromium } from 'playwright-core';
 import { sceneBuilder } from '@ferretry/app/testing/browser';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
 import { SpeechEngine } from '../../daemon/lib/engine/engine.ts';
-import { DOWNLINK_UNIT_BYTES, decodeDownlinkUnit, decodeReplyDownlinkUnit } from '../../contract/index.ts';
+import { decodeDownlinkUnit } from '../../contract/index.ts';
+import { realCodecs } from '../support/daemon/stream-codec.ts';
 import { VoiceStream } from '../../daemon/lib/stream/session.ts';
 import { DiskFiles, nativeFor, nativeHost } from './disk-files.ts';
 
@@ -59,9 +60,8 @@ function wavOf(clip: Int16Array, lead: number, tail: number): Uint8Array {
   return out;
 }
 
-/** The browser asks for the machine's reply voice, so its units are the larger kind; read each by its size. */
-const snapshotOf = (frame: Uint8Array) =>
-  frame.byteLength === DOWNLINK_UNIT_BYTES ? decodeDownlinkUnit(frame) : decodeReplyDownlinkUnit(frame).snapshot;
+/** A page with no round trip yet is on a cold link, so it opens the stream in class A: read every unit by that class. */
+const snapshotOf = (frame: Uint8Array) => decodeDownlinkUnit('a', frame).snapshot;
 
 const realClock = {
   nowMs: () => performance.now(),
@@ -160,6 +160,7 @@ describe.skipIf(!ASKED)('voice mode in a real browser with the real speech engin
             const stream = new VoiceStream({
               engine,
               clock: realClock as never,
+              codecs: realCodecs(),
               downstream,
               streamId: 'real',
               nonce: () =>
@@ -270,7 +271,9 @@ describe.skipIf(!ASKED)('voice mode in a real browser with the real speech engin
         expect(started).toEqual([
           {
             t: 'start',
-            v: 1,
+            v: 2,
+            codec: 'opus',
+            class: 'a',
             purpose: 'chat',
             ferretId: 'real-ferret',
             session: expect.stringMatching(/^vm-/u),

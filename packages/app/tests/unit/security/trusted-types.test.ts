@@ -214,6 +214,20 @@ describe('isWorkerScriptUrl', () => {
     }
   });
 
+  it('accepts the Opus speech-stream worker the build emits (V-2), and its dev-server address', () => {
+    expect(isWorkerScriptUrl('/assets/opus-worker-Bq2x9Lk_.js')).toBe(true);
+    expect(isWorkerScriptUrl(DEV('opus'))).toBe(true);
+    for (const url of [
+      '/assets/opus-worker-.js',
+      '/assets/opus-worker-abc.js?x=1',
+      'https://evil.test/assets/opus-worker-abc.js',
+      '/assets/opus-abc.js',
+      DEV('opus').replace('?worker_file&type=module', ''),
+    ]) {
+      expect(isWorkerScriptUrl(url)).toBe(false);
+    }
+  });
+
   it('accepts only the app’s own worker, under its base path, with a machine label at most', () => {
     expect(isWorkerScriptUrl('/sw.verified.js')).toBe(true);
     expect(isWorkerScriptUrl('/app/sw.verified.js')).toBe(true);

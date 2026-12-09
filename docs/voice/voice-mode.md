@@ -87,7 +87,17 @@ the person's words). Mute stops the take too.
 If the engine cannot listen at all (no dictation engine chosen yet, the microphone refused, the engine unavailable), voice mode
 **ends** with the engine's own sentence and the composer comes back: nothing else would ever send.
 
-**Declared gaps.** The fallback is one way: the phone does not go back to the machine by itself (End, then Voice mode again, asks
+**The stream's class follows the link (V-2).** The panel opens the machine stream in the class the device's link reads as
+(`app/lib/voice-mode/link-switch.ts`; the thresholds are Connections', read through `currentLinkClass`, never copied here) and
+re-asks on a **fixed 10 s timer**: a worse link takes the stream down a class at the next boundary (the stream is reopened under the
+same session, so the ferret is not told again), a better one is believed after 60 s, and a turn in flight waits for the next boundary. The class change itself drains first: the old stream is closed only once the machine has looked at every unit already sent and no line of its voice is playing (bounded like the slow-link handoff; past the bound it is deferred to the next boundary, never forced).
+A backlog (more than 2 s of audio sent and not yet looked at for 5 s, while the machine is idle) steps clean to A and A to the phone,
+with the same wait for a turn in flight as the slow-link handoff. **The way back:** a loop that went to the phone **because of the link** (not
+by choice, not because the machine was lost) returns to the machine after 60 s of a better link, keeping its session and Mute;
+anything else stays on the phone. Talk to test and the reply voice's "Hear it" open in the class the link reads as (B opens as A:
+they have no phone to hand to).
+
+**Declared gaps.** A loop that left for the phone because the machine was lost or by choice does not go back by itself (End, then Voice mode again, asks
 the machine first). A machine that is wholly unreachable cannot take the phone's sends either: the panel says "Not sent" for each.
 The phone engine has no live words unless the chosen engine gives them (the browser's voice does; Parakeet does with
 "Live words"). Real-device proof (a phone's own Parakeet in a real chat) is the owner's: the harness below scripts the engine.
@@ -390,8 +400,8 @@ first-run Voice step. What is still open:
 - **Real-device numbers** (the owner's phone and iPad: battery, iOS background behaviour, the microphone with the screen
   off) are not measured; the numbers in these docs are from a desktop browser and the machine.
 - **Declared for the next voice round** (design: the voice plan of 2026-12-08): one voice host process for every engine
-  (the WebAssembly fallbacks still run as threads inside the daemon, see [host.md](host.md)), Opus audio sized by link class
-  (the stream is PCM today, [stream.md](stream.md)), the machine speaking from the transcript itself, and machine dictation for a device whose own engines do not fit.
+  (the WebAssembly fallbacks still run as threads inside the daemon, see [host.md](host.md)), ~~Opus audio sized by link class~~ (done: V-2, [stream.md](stream.md)), the machine speaking from the transcript itself,
+  and machine dictation for a device whose own engines do not fit.
 - ~~A machine-wide default chosen during onboarding~~ — done: New machine setup's Voice step renders
   `VoiceEngineChoice` and saves the choice as `voice.yaml`'s `defaultEngine`; a device that has not picked an
   engine dictates with it until it picks its own. Settings › Dictation still shows the device's own choice

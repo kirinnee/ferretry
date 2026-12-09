@@ -11,12 +11,8 @@
  * `heard` runs on to the final words, `refused` is the machine saying it has no memory and closing.
  */
 import { createRoot } from 'react-dom/client';
-import {
-  encodeDownlinkUnit,
-  encodeReplyDownlinkUnit,
-  type ReplyState,
-  type StreamSnapshot,
-} from '../../../../contract/index.ts';
+import type { ReplyState, StreamSnapshot } from '../../../../contract/index.ts';
+import { COLD_LINK_CLASS, downUnit, replyUnit, unitOf } from '../../../support/app/stream-wire.ts';
 import type { MicSource, ReplyPlayer } from '../../../../app/lib/stream/voice-stream.ts';
 import type { SpeakerPort } from '../../../../app/lib/voice-chat/ports.ts';
 import { VoiceModeSettings } from '../../../../app/features/settings/voice-mode-settings.tsx';
@@ -285,8 +281,7 @@ const client = {
 };
 
 const talk = params.get('talk') ?? 'heard';
-const snapshot = (patch: Partial<StreamSnapshot>): Uint8Array =>
-  encodeDownlinkUnit({ v: 1, state: 'listening', nonce: '0123456789abcdef', turn: 0, ...patch });
+const snapshot = (patch: Partial<StreamSnapshot>): Uint8Array => downUnit(patch, [], COLD_LINK_CLASS);
 const words = (text: string, final: boolean) => ({
   turn: 1,
   rev: final ? 2 : 1,
@@ -300,13 +295,14 @@ const fakeMic: MicSource = {
   start: async onUnit => {
     const timer = setInterval(() => {
       fake.units += 1;
-      onUnit(new Int16Array(640));
+      onUnit(unitOf(new Int16Array(640), true));
     }, 40);
     fakeMic.stop = () => {
       fake.micStopped += 1;
       clearInterval(timer);
     };
   },
+  setMuted: () => undefined,
   stop: () => undefined,
 };
 
@@ -366,11 +362,8 @@ const talkClient = {
 };
 
 const hear = params.get('hear') ?? 'ok';
-const replySnapshot = (state: ReplyState, patch: Partial<StreamSnapshot> = {}, pcm = new Int16Array(0)): Uint8Array =>
-  encodeReplyDownlinkUnit(
-    { v: 1, state: 'listening', nonce: '0123456789abcdef', turn: 0, reply: state, ...patch },
-    pcm,
-  );
+const replySnapshot = (state: ReplyState, patch: Partial<StreamSnapshot> = {}): Uint8Array =>
+  replyUnit({ reply: state, ...patch });
 
 const hearClient = {
   socket: (
@@ -405,21 +398,11 @@ const hearClient = {
         }
         // Three seconds-worth of sound would take too long to wait for: two slots and an ending are enough to see the page react.
         setTimeout(
-          () =>
-            listeners.onFrame(
-              replySnapshot(
-                'ready',
-                { audio: { id: 0, samples: 3_200, last: false } },
-                new Int16Array(3_200).fill(900),
-              ),
-            ),
+          () => listeners.onFrame(replySnapshot('ready', { audio: { id: 0, samples: 3_200, last: false } })),
           1_100,
         );
         setTimeout(
-          () =>
-            listeners.onFrame(
-              replySnapshot('ready', { audio: { id: 0, samples: 800, last: true } }, new Int16Array(800).fill(900)),
-            ),
+          () => listeners.onFrame(replySnapshot('ready', { audio: { id: 0, samples: 800, last: true } })),
           1_300,
         );
       },
@@ -437,8 +420,8 @@ const fakeDevice: SpeakerPort = {
   stop: () => undefined,
 };
 const fakePlayer: ReplyPlayer = {
-  play: pcm => {
-    fake.played += pcm.length;
+  play: (_packets, samples) => {
+    fake.played += samples;
   },
   position: () => undefined,
   stop: () => undefined,

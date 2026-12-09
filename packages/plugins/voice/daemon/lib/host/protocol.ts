@@ -11,7 +11,7 @@
  */
 
 /** The engine programs a channel can hold, each a declared worker of the plugin. */
-export const HOST_PROGRAMS = ['speech', 'reply', 'google'] as const;
+export const HOST_PROGRAMS = ['speech', 'reply', 'google', 'opus'] as const;
 export type HostProgram = (typeof HOST_PROGRAMS)[number];
 
 /** The most one file the bulk lane will hash or write: well over the largest model (652 MB), a bound against a confused caller. */

@@ -10,13 +10,9 @@
  *   &talk=heard|hearing|refused                     what the machine says to Talk to test (default heard)
  * An install starts the download; every read after it moves 35 % (engine) or 50 % (reply voice) further until Ready.
  */
-import {
-  encodeDownlinkUnit,
-  encodeReplyDownlinkUnit,
-  type ReplyState,
-  type StreamSnapshot,
-} from '../../../../contract/index.ts';
+import type { ReplyState, StreamSnapshot } from '../../../../contract/index.ts';
 import type { MicSource, ReplyPlayer } from '../../../../app/lib/stream/voice-stream.ts';
+import { COLD_LINK_CLASS, downUnit, replyUnit, unitOf } from '../../../support/app/stream-wire.ts';
 import type { SpeakerPort } from '../../../../app/lib/voice-chat/ports.ts';
 
 type State = 'not_installed' | 'installing' | 'ready' | 'failed';
@@ -115,8 +111,7 @@ export function machine(params: URLSearchParams) {
     },
   };
 
-  const snapshot = (patch: Partial<StreamSnapshot>): Uint8Array =>
-    encodeDownlinkUnit({ v: 1, state: 'listening', nonce: '0123456789abcdef', turn: 0, ...patch });
+  const snapshot = (patch: Partial<StreamSnapshot>): Uint8Array => downUnit(patch, [], COLD_LINK_CLASS);
   const words = (text: string, final: boolean) => ({
     turn: 1,
     rev: final ? 2 : 1,
@@ -128,12 +123,13 @@ export function machine(params: URLSearchParams) {
 
   const mic: MicSource = {
     start: async onUnit => {
-      const timer = setInterval(() => onUnit(new Int16Array(640)), 40);
+      const timer = setInterval(() => onUnit(unitOf(new Int16Array(640), true)), 40);
       mic.stop = () => {
         fake.micStopped += 1;
         clearInterval(timer);
       };
     },
+    setMuted: () => undefined,
     stop: () => undefined,
   };
 
@@ -182,11 +178,8 @@ export function machine(params: URLSearchParams) {
     },
   };
 
-  const replySnapshot = (state: ReplyState, patch: Partial<StreamSnapshot> = {}, pcm = new Int16Array(0)): Uint8Array =>
-    encodeReplyDownlinkUnit(
-      { v: 1, state: 'listening', nonce: '0123456789abcdef', turn: 0, reply: state, ...patch },
-      pcm,
-    );
+  const replySnapshot = (state: ReplyState, patch: Partial<StreamSnapshot> = {}): Uint8Array =>
+    replyUnit({ reply: state, ...patch });
   const hearClient = {
     socket: (_route: string, _params: unknown, listeners: Listeners) => {
       setTimeout(() => listeners.onOpen?.(), 0);
@@ -199,10 +192,7 @@ export function machine(params: URLSearchParams) {
             return;
           }
           setTimeout(
-            () =>
-              listeners.onFrame(
-                replySnapshot('ready', { audio: { id: 0, samples: 800, last: true } }, new Int16Array(800).fill(900)),
-              ),
+            () => listeners.onFrame(replySnapshot('ready', { audio: { id: 0, samples: 800, last: true } })),
             300,
           );
         },

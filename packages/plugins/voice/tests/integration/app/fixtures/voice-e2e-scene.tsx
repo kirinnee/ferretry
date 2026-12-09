@@ -20,6 +20,7 @@ import { decodeLineFrame, SPEAK_FRAME_BYTES } from '../../../../contract/index.t
 import { VoiceModeButton } from '../../../../app/components/voice-mode-button.tsx';
 import { VoiceModeSlot } from '../../../../app/components/voice-mode-panel.tsx';
 import { ReadAloudProvider } from '../../../../app/hooks/use-read-aloud.ts';
+import { createPacketEncoder, type PacketEncoder } from '../../../../app/lib/stream/opus-encoder.ts';
 import { createReplyPlayer, type PlayerContext } from '../../../../app/lib/stream/reply-player.ts';
 import type { MicSource, ReplyPlayer } from '../../../../app/lib/stream/voice-stream.ts';
 import { createReadAloud } from '../../../../app/lib/voice-chat/read-aloud.ts';
@@ -137,10 +138,10 @@ const audio: PlayerContext = {
 const makePlayer = (): ReplyPlayer => {
   const real = createReplyPlayer(audio);
   return {
-    play: (pcm, id) => {
-      played.push({ id, samples: pcm.length, at: performance.now() });
+    play: (packets, samples, id) => {
+      played.push({ id, samples, at: performance.now() });
       currentLine = id;
-      real.play(pcm, id);
+      real.play(packets, samples, id);
     },
     position: () => {
       const where = real.position();
@@ -159,17 +160,34 @@ const makePlayer = (): ReplyPlayer => {
 
 // ─── the microphone: a quiet room, loud while the person talks ───────────────────────────────────────────────────────
 
+let micMuted = false;
 const mic: MicSource = {
-  start: async onUnit => {
+  start: async (onUnit, linkClass) => {
+    // The page's REAL encoder (WebCodecs in this browser), so the machine's real stream decodes real Opus.
+    const encoder: PacketEncoder = await createPacketEncoder(linkClass);
     const begun = performance.now();
     let sent = 0;
+    let chain: Promise<void> = Promise.resolve();
     const timer = setInterval(() => {
       // Units are due 40 ms apart on the wall clock, so a late timer catches up instead of drifting.
       const due = Math.floor((performance.now() - begun) / 40);
       if (due - sent > 5) sent = due - 5;
-      for (; sent < due; sent += 1) onUnit(new Int16Array(640).fill(page.__loud === true ? 7_000 : 0));
+      for (; sent < due; sent += 1) {
+        // A tone, not a constant: Opus's voice mode filters out a steady offset, so a constant "loud" would reach the machine as silence.
+        const loud = page.__loud === true && !micMuted;
+        const samples = Int16Array.from({ length: 640 }, (_, index) =>
+          loud ? Math.round(12_000 * Math.sin(((sent * 640 + index) * 2 * Math.PI * 300) / 16_000)) : 0,
+        );
+        chain = chain.then(async () => onUnit({ samples, packet: await encoder.encode(samples) }));
+      }
     }, 20);
-    mic.stop = () => clearInterval(timer);
+    mic.stop = () => {
+      clearInterval(timer);
+      encoder.close();
+    };
+  },
+  setMuted: muted => {
+    micMuted = muted;
   },
   stop: () => undefined,
 };
