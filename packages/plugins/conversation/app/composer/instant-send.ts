@@ -22,6 +22,8 @@ export type SendEnd =
   | { readonly ok: false; readonly cause: unknown };
 
 export interface SendStart {
+  /** The caller's own id (a durable dedup key: the same id is the same message, now and after a reload); the outbox mints one when absent. */
+  readonly id?: string;
   readonly message: string;
   readonly attachmentIds: readonly string[];
   /** Files that waited for the connection: the outbox uploads them before it sends. */
@@ -35,7 +37,8 @@ export interface SendStart {
 
 export interface SendWhere {
   readonly outbox: SendOutbox | null;
-  readonly api: ComposerApi;
+  /** The composer's own sender (it carries the reference prefix); `undefined` leaves the entry to the sender the outbox was offered. */
+  readonly api: ComposerApi | undefined;
   readonly daemonId: string;
   readonly ferretId: string;
 }
@@ -64,6 +67,7 @@ export const startSend = (
   if (outbox === null) {
     const end = (async (): Promise<SendEnd> => {
       try {
+        if (api === undefined) return { ok: false, cause: new Error('there is no way to send from here') };
         // Nothing to wait for is not waited for: the request leaves in this very tick.
         const sharedDraft = send.clear instanceof Promise ? await send.clear : send.clear;
         return answered(await api.send(ferretId, { ...body, ...(sharedDraft === undefined ? {} : { sharedDraft }) }));
@@ -75,6 +79,7 @@ export const startSend = (
   }
   const { entry, result, durable, gone } = outbox.start(
     {
+      ...(send.id === undefined ? {} : { id: send.id }),
       daemonId,
       ferretId,
       message: send.message,
@@ -84,7 +89,7 @@ export const startSend = (
       references: send.references,
       ...(send.clear === undefined ? {} : { sharedDraft: send.clear }),
     },
-    { send: (target, input, requestId) => api.send(target, input, requestId) },
+    api === undefined ? undefined : { send: (target, input, requestId) => api.send(target, input, requestId) },
   );
   const end = result.then(
     async ({ outcome, stored }): Promise<SendEnd> => {

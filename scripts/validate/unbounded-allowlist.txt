@@ -76,7 +76,7 @@
 1 packages/plugins/access/daemon/adapters/pairing/boot-redirect-sweep.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 1 packages/plugins/access/daemon/adapters/push/state-ask-buzz-ledger.ts::whole-read  # today: file or journal read whole (a bounded tail or an index page replaces it)
 5 packages/plugins/accounts/manifest.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
-2 packages/plugins/acp/contract/index.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
+3 packages/plugins/acp/contract/index.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap); pending, high-seq and child markers are one small record each
 1 packages/plugins/acp/daemon/adapters/children.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 1 packages/plugins/acp/daemon/adapters/process-groups.ts::whole-read  # today: whole file read
 1 packages/plugins/acp/daemon/adapters/transcripts.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
@@ -132,7 +132,6 @@
 2 packages/plugins/packs/daemon/lib/cleanup/service.ts::whole-read  # today: whole file read
 1 packages/plugins/projects/contract/state-def.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/plugins/projects/manifest.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
-1 packages/plugins/pulls/contract/watch.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/plugins/pulls/daemon/features/watch/store.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 7 packages/plugins/pulls/daemon/lib/cache/store.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 2 packages/plugins/relocate/contract/wire.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
@@ -167,8 +166,7 @@
 5 packages/plugins/usage/contract/state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 4 packages/plugins/usage/daemon/adapters/analytics/sqlite-analytics-store.ts::sqlite  # today: query with no LIMIT (CORE-9 index pages replace the list ones)
 1 packages/plugins/usage/daemon/lib/analytics/results.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
-2 packages/plugins/voice/contract/state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
-1 packages/plugins/voice/daemon/adapters/native-selftest.ts::whole-read  # today: whole file read
+1 packages/plugins/voice/daemon/worker/bulk-ops.ts::walk  # .part-* sweep: opendir stops after SWEEP_MAX_ENTRIES (1024), so the folder is never listed whole
 3 packages/plugins/warden/contract/state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/plugins/warden/daemon/adapters/jev-checks.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 1 packages/plugins/warden/daemon/adapters/report-files.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)

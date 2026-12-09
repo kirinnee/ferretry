@@ -59,6 +59,25 @@ you work, speak the result.`, with the stable id `voice-on:<session>`; every oth
   device that died, lost its network or entered a tunnel cannot echo it; the turn is cancelled
   (`phone_silent`) and nothing is sent. Units that arrive for a moment after a phone dies carry the OLD nonce, which proves
   nothing. A stream with no unit for 5 s is closed (4408).
+- **Exactly once, said out loud (V-5).**
+  - **Kept words.** A turn cancelled for `phone_silent` is **kept** on the machine, in memory, for **10 minutes**: ONE entry
+    per (device, ferret), a newer turn replaces the older, at most **4,096 UTF-8 bytes** (counted in bytes, so two-byte and CJK
+    text is not let through at three times the cap). A turn over the cap is not kept at all: half a message offered for Send is
+    worse than a lost one. The machine offers the entry back in the snapshot's `kept` field, **a piece at a time like `words`**
+    (never whole in one slot, and only in a unit that carries no piece of the words), once per stream, to the same device and
+    ferret. A restart loses it (declared). It is never sent by the machine.
+  - **Send / Drop.** The phone shows "Not sent: “…” · Send · Drop" (`app/components/kept-words.tsx`, in the panel's
+    `belowStatus` slot). `POST /v1/voice/kept/:turn/send` and `…/drop` take `{ferretId, streamId}` (the stream that offered the words: turn numbers restart on every stream, so a `(streamId, turn)` that is not the held entry answers 409 `kept_changed` and sends nothing); they are a person's, behind `voice.use`,
+    and Send asks `fleet.use` again at that moment. Send delivers `(voice) <words>` under the turn's **original** id
+    `<streamId>:<turn>`, so a double tap or a retry is one message (the Mailbox ledger); the second tap answers `sent` (the entry
+    stays, marked sent, until it expires) and does not send or audit again. A refusal (`send_refused`, 502) keeps the words kept.
+    Drop is idempotent. Neither route returns the words.
+  - **A restart is said.** A stream that closes abnormally (no code, 1001, 1006, 1012…) with a turn open and no outcome loses
+    that turn; the phone's banner adds "The connection dropped — that turn may not have been sent. If it is offered back as “Not sent”, tap Send; if not, say it again." (it cannot know whether the machine kept the turn, so it never says it was lost) (`lostATurn`, `phone-loop.ts`).
+  - **The phone's own engine sends through Conversation's durable outbox.** `conversation.enqueue-send(ferret, text, sendId)`
+    (the same outbox writer `instant-send.ts` uses; one writer) stores the message on the device first and retries it, under id
+    `phone-<loopKey>:<n>` with a random key per loop instance, so a reload resends the same id and a new loop never reuses an old
+    one. The phone has no retry of its own. A machine that refuses (no `fleet.use`) is refused as a typed send is.
 - **Words while you speak.** The engine has no streaming decode, so a turn of at most 5 s is re-decoded about every 1.2 s
   (5 s of speech decodes in about 1.9 s, above); a longer turn keeps its last words until the final decode. Past that the
   final decode has 5 s plus half the audio's length. **Interim words and the early decode are best-effort**: while one
@@ -66,8 +85,8 @@ you work, speak the result.`, with the stable id `voice-on:<session>`; every oth
   pause is still heard) and is not counted as unseen; the engine is then left alone for as long as that decode took (a
   busy engine skips interim words, it never queues them); one that runs over its budget is dropped, not a lost turn.
 - **Fails out loud.** More than 2 s of audio the VAD itself has not had (`engine_behind`) or a FINAL decode over its
-  budget (`engine_timeout`) loses that turn, with a sentence; three lost turns in a row end the stream (`engine_overloaded`, 4450). Not enough memory to
-  load speech ends it at once (`voice_no_memory`). Audio is never silently skipped inside a turn. Only the engine's
+  budget (`engine_timeout`) loses that turn, with a sentence; three lost turns in a row end the stream (`engine_overloaded`, 4450). A speech host that cannot load speech
+  ends it at once (`voice_not_ready` or `engine_failed`). Audio is never silently skipped inside a turn. Only the engine's
   public API is used: the load generation and the idle unload are the engine's own, and a load superseded by an unload is
   asked again once.
 - **Never stored.** Audio lives in the stream's memory for the turn and is dropped when the turn ends.

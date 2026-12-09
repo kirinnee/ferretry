@@ -73,6 +73,9 @@ function openReference(
     case 'attention':
       surface.onAgendaOpen?.(target.id, opener);
       return;
+    case 'loop':
+      // No opener until the Loops screens (L4) lend one.
+      return;
     case 'surface':
       surface.onSurfaceOpen?.(target, opener);
       return;
@@ -94,6 +97,8 @@ function openerOf(surface: ReferenceSurface, agentPath: (t: never) => string | u
         return surface.onTaskOpen !== undefined;
       case 'attention':
         return surface.onAgendaOpen !== undefined;
+      case 'loop':
+        return false;
       case 'surface':
         return surface.onSurfaceOpen !== undefined;
       case 'skill':
