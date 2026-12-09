@@ -356,9 +356,20 @@ export function mapStrings<T>(value: T, mask: (text: string) => string, depth = 
   return WITHHELD_VALUE as T;
 }
 
-/** One scope whose `text` also applies the address rule, after the inner scope's own masking. */
+/**
+ * One scope whose `text` also applies the address rule, after the inner scope's own masking. The sliced `textAsync`
+ * (when the inner scope has one) gets the same rule: the spread would otherwise carry it over unwrapped, and a caller that
+ * moved to it would skip the rule.
+ */
 function scopeWithRule(scope: RedactionScope): RedactionScope {
-  return { ...scope, text: text => hideCredentialFragments(scope.text(text)) };
+  const sliced = scope.textAsync;
+  return {
+    ...scope,
+    text: text => hideCredentialFragments(scope.text(text)),
+    ...(sliced === undefined
+      ? {}
+      : { textAsync: async (text: string) => hideCredentialFragments(await sliced.call(scope, text)) }),
+  };
 }
 
 /**

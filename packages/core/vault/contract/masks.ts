@@ -17,7 +17,9 @@ import { z } from 'zod';
  * CRLF-only and no-trailing-break forms hold their own where a line break falls in the first 12 characters. A CUT
  * (truncated) output loses its last 11 characters, replaced by `…[cut]`, whatever they are: no hash of a short prefix is
  * kept, so a split value is hidden without knowing any value (a surviving prefix of 12 or more characters is named
- * whole, by its 32-bit anchor alone); the cost is up to 11 real characters at a cut. A vault value's
+ * whole, by its 32-bit anchor alone); the cost is up to 11 real characters at a cut.
+ * A terminal capture is masked through `cellsAsync` and a transcript through `textAsync` / `dataAsync`, sliced by work like a
+ * file (the synchronous `cells` takes at most 64 KiB, like `lines`). A vault value's
  * file verdict does not cover one with U+FFFD in it, nor a multi-line value (a PEM key) in a file mixing LF and CRLF. A DECLARED provider that throws,
  * is unavailable or has been removed REFUSES the read or run (fail closed, S19), so turning Accounts off can never
  * leave a saved value unmasked; an UNDECLARED provider masks nothing.
