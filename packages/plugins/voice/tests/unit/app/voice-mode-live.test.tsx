@@ -7,16 +7,16 @@ import {
   UNIT_SAMPLES,
   SPEAK_FRAME_BYTES,
   decodeLineFrame,
-  encodeReplyDownlinkUnit,
 } from '../../../contract/index.ts';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
-import type { MicSource, ReplyPlayer } from '../../../app/lib/stream/voice-stream.ts';
+import type { MicSource, MicUnit, ReplyPlayer } from '../../../app/lib/stream/voice-stream.ts';
 import { BARGE_IN_MS } from '../../../app/lib/voice-mode/barge-in.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import type { SpeakerPort } from '../../../app/lib/voice-chat/ports.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
+import { replyUnit, unitOf } from '../../support/app/stream-wire.ts';
 
 /**
  * V4 in the panel: a `<voice>` line the ferret finishes mid-turn plays at once through the machine's voice, a stale progress
@@ -30,8 +30,7 @@ afterEach(async () => {
 });
 
 const NONCE = 'dddddddddddddddd';
-const unit = (patch: Partial<StreamSnapshot> = {}, pcm = new Int16Array(0)): Uint8Array =>
-  encodeReplyDownlinkUnit({ v: 1, state: 'listening', nonce: NONCE, turn: 0, reply: 'ready', ...patch }, pcm);
+const unit = (patch: Partial<StreamSnapshot> = {}): Uint8Array => replyUnit({ nonce: NONCE, reply: 'ready', ...patch });
 const SPEECH = new Int16Array(UNIT_SAMPLES).fill(7_000);
 const QUIET = new Int16Array(UNIT_SAMPLES).fill(60);
 
@@ -39,14 +38,16 @@ function rig() {
   const sent: (string | Uint8Array)[] = [];
   const starts: Record<string, unknown>[] = [];
   let listeners!: PluginSocketListeners;
-  let onUnit: ((pcm: Int16Array) => void) | undefined;
-  const played: Int16Array[] = [];
+  let onUnit: ((unit: MicUnit) => void) | undefined;
+  let micMuted = false;
+  /** How many samples each play call was told are sound. */
+  const played: number[] = [];
   let stops = 0;
   const fakePlayer: ReplyPlayer = {
     // The person has heard half of what was played, all of it line 0.
     position: () =>
-      played.length === 0 ? undefined : { id: 0, samples: played.reduce((all, pcm) => all + pcm.length, 0) / 2 },
-    play: pcm => void played.push(pcm),
+      played.length === 0 ? undefined : { id: 0, samples: played.reduce((all, samples) => all + samples, 0) / 2 },
+    play: (_packets, samples) => void played.push(samples),
     stop: () => {
       stops += 1;
     },
@@ -70,6 +71,10 @@ function rig() {
     start: async next => {
       onUnit = next;
     },
+    // The real microphone makes the silence of a mute itself: so does this one.
+    setMuted: muted => {
+      micMuted = muted;
+    },
     stop: () => undefined,
   };
   const device: SpeakerPort = {
@@ -90,7 +95,7 @@ function rig() {
     controller: createReadAloud({ speaker: device, language: () => 'en-US' }),
     store: createVoiceModeStore(),
     listeners: () => listeners,
-    pcm: (pcm: Int16Array) => onUnit?.(pcm),
+    pcm: (pcm: Int16Array) => onUnit?.(unitOf(pcm, micMuted)),
     lineFrames: () =>
       sent
         .filter((frame): frame is string => typeof frame === 'string' && frame.length === SPEAK_FRAME_BYTES)
@@ -143,9 +148,7 @@ describe('V4: voice mode speaks while the ferret works', () => {
     );
     expect(r.lineFrames()).toEqual([{ t: 'speak', id: 0, text: 'Looking at the build.' }]);
     expect(r.controller.getState().status).not.toBe('reading');
-    await interact(() =>
-      r.listeners().onFrame?.(unit({ audio: { id: 0, samples: 100, last: false } }, new Int16Array(100).fill(3))),
-    );
+    await interact(() => r.listeners().onFrame?.(unit({ audio: { id: 0, samples: 100, last: false } })));
     expect(r.played).toHaveLength(1);
     expect(q('[data-voice-mode]')?.getAttribute('data-reply-voice')).toBe('machine');
     expect(q('[data-voice-mode-status]')?.textContent).toContain('Talk any time to interrupt');
@@ -195,9 +198,7 @@ describe('V4: voice mode speaks while the ferret works', () => {
           .live('ferret-1')
           ?.say({ id: 'A long line to talk over.', text: 'A long line to talk over.', kind: 'first' }, () => undefined),
     );
-    await interact(() =>
-      r.listeners().onFrame?.(unit({ audio: { id: 0, samples: 100, last: false } }, new Int16Array(100).fill(3))),
-    );
+    await interact(() => r.listeners().onFrame?.(unit({ audio: { id: 0, samples: 100, last: false } })));
     const stopsBefore = r.stops();
     const needed = Math.ceil(BARGE_IN_MS / UNIT_MS);
     await talk(r, SPEECH, needed - 1);

@@ -45,6 +45,7 @@ import {
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
 import { splitForSpeech } from '../../../daemon/lib/reply/chunks.ts';
 import { VoiceStream } from '../../../daemon/lib/stream/session.ts';
+import { realCodecs } from '../../support/daemon/stream-codec.ts';
 
 setDefaultTimeout(180_000);
 
@@ -352,6 +353,7 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
               },
             },
             clock: realClock as never,
+            codecs: realCodecs(),
             downstream,
             streamId: 'e2e',
             nonce: () =>

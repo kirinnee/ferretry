@@ -108,7 +108,7 @@ export interface EventLoopView {
   readonly lagMs: number;
   /** The worst lateness since this process started. */
   readonly maxLagMs: number;
-  /** The 99th-percentile lateness of the last {@link LAG_WINDOW} ticks (about ten seconds at the busy tick, longer while idle). */
+  /** The 99th-percentile lateness of the last {@link LAG_WINDOW} ticks (about ten seconds at the busy tick, about 17 minutes while idle). */
   readonly p99Ms: number;
   /** How many ticks were late by at least the stall threshold. */
   readonly stalls: number;
@@ -126,8 +126,8 @@ type LoopObserver = (lagMs: number, atMs: number, during: () => readonly string[
 
 /** A tick every 10 ms while there is work in flight, and a stall at 100 ms late: the daemon's budget is no main-thread slice over 100 ms. */
 const LOOP_INTERVAL_MS = 10;
-/** The tick with nothing in flight: a tenth of the wakeups, and a stall still shows (as coarsely as this). */
-const LOOP_IDLE_INTERVAL_MS = 100;
+/** The tick with nothing in flight: a tenth of the wakeups of 100 ms (CORE-2c), and a stall longer than this still shows. It is also the watchdog's beat, so it stays far under DEFAULT_WATCHDOG_LIMIT_MS. */
+const LOOP_IDLE_INTERVAL_MS = 1_000;
 /** Work counts toward the fast tick for this long after it starts: a promise open longer is parked on I/O, not using the thread. */
 export const BUSY_AGE_MS = 250;
 const LOOP_STALL_MS = 100;
@@ -228,10 +228,9 @@ export function createLoopMeter(options: {
 
 /**
  * Drives {@link LoopMeter.tick}: every {@link LOOP_INTERVAL_MS} while `busy()` (work that started lately is in flight, or the daemon booting),
- * every {@link LOOP_IDLE_INTERVAL_MS} while it is not, so an idle daemon wakes a tenth as often. `wake()` is every start of work: while slow it ticks at once (so a stall that has already happened is on the record) and goes fast without
- * waiting out a slow period; the way back is noticed by the next fast tick. An idle stall reads coarser: a hold that
- * starts partway through a 100 ms wait reads as about its length minus the wait left, so one a little over the stall
- * threshold can read under it.
+ * every {@link LOOP_IDLE_INTERVAL_MS} while it is not, so an idle daemon wakes a tenth as often as at 100 ms. `wake()` is every start of work: while slow it ticks at once (so a stall that has already happened is on the record) and goes fast without
+ * waiting out a slow period; the way back is noticed by the next fast tick. An idle stall reads coarser, and is judged against the interval in force (a late tick is late by what passed beyond it): a hold that
+ * starts partway through a 1,000 ms wait reads as about its length minus the wait left, so a hold over about a second always shows, and a shorter one may read under the stall threshold.
  */
 export function startLoopTicks(options: {
   readonly meter: LoopMeter;

@@ -125,6 +125,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
       reason:
         'a build-time Vite plugin the shell config registers: it runs the installed Durian package stylesheet script with bun; it never runs in a browser or a daemon',
     },
+    {
+      pkg: 'voice',
+      folder: 'app/vite-voice.ts',
+      reason:
+        "a build-time Vite plugin the shell config registers (the Voice speech workers' build): it reads one installed .wasm file (libopus) into the phone's Opus worker script; it never runs in a browser or a daemon",
+    },
     { pkg: 'connections', folder: 'worker/', reason: 'the standalone Cloudflare relay Worker, deployed on its own' },
     {
       pkg: 'ferretry-harness',

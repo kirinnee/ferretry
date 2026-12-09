@@ -11,7 +11,7 @@ import type { TerminalStreamService } from './stream-bridge.ts';
 export type StreamAct = (
   sessionId: string,
   terminalId: string,
-  read: (scope: RedactionScope) => TerminalCapture,
+  read: (scope: RedactionScope) => Promise<TerminalCapture>,
   capture: () => Promise<TerminalCapture>,
 ) => Promise<{ readonly shown: TerminalCapture } | { readonly held: true }>;
 

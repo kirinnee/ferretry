@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import type { ReactElement } from 'react';
-import { type StreamSnapshot, encodeDownlinkUnit } from '../../../contract/index.ts';
+import type { StreamSnapshot } from '../../../contract/index.ts';
+import { COLD_LINK_CLASS, downUnit } from '../../support/app/stream-wire.ts';
 import { PhoneSession } from '../../../app/components/voice-mode-phone.tsx';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
@@ -442,7 +443,7 @@ describe('the panel on the phone’s own engine', () => {
 
 const NONCE = 'aaaaaaaaaaaaaaaa';
 const unit = (patch: Partial<StreamSnapshot> = {}): Uint8Array =>
-  encodeDownlinkUnit({ v: 1, state: 'listening', nonce: NONCE, turn: 0, ...patch });
+  downUnit({ nonce: NONCE, ...patch }, [], COLD_LINK_CLASS);
 
 const machineRig = () => {
   const p = phone();
@@ -458,6 +459,7 @@ const machineRig = () => {
   };
   const mic: MicSource = {
     start: async () => undefined,
+    setMuted: () => undefined,
     stop: () => {
       micStops += 1;
     },

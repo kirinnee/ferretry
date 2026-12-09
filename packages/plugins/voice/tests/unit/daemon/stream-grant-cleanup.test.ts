@@ -1,3 +1,4 @@
+import { fakeCodecs } from '../../support/daemon/stream-codec.ts';
 import { turnsOver } from '../../support/daemon/turns.ts';
 import { expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
@@ -27,6 +28,7 @@ async function open() {
     },
   };
   const accept = voiceStreamAccept({
+    codecs: fakeCodecs(),
     engine: {
       view: async () => ({ state: 'ready', machine: 'synthetic' }) as never,
       detectSpeech: async () => [],
@@ -70,7 +72,7 @@ async function open() {
   };
 }
 
-const chat = JSON.stringify({ t: 'start', v: 1, purpose: 'chat', ferretId: 'fer-1' });
+const chat = JSON.stringify({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'chat', ferretId: 'fer-1' });
 
 for (const checkThrows of [false, true]) {
   test(`missed grant notification closes idle chat within one loop period (reader throws: ${checkThrows})`, async () => {
@@ -79,12 +81,14 @@ for (const checkThrows of [false, true]) {
       r.stream.fromClient(chat);
       await new Promise(resolve => setTimeout(resolve, 0));
       await r.clock.advance(TICK_MS * 2);
-      expect(r.frames.map(decodeDownlinkUnit).at(-1)?.state).toBe('listening');
+      expect(r.frames.map(frame => decodeDownlinkUnit('clean', frame).snapshot).at(-1)?.state).toBe('listening');
       expect(r.registry.claimFerret('fer-1')).toBeUndefined();
       r.cut({ checkThrows }); // Deliberately never call the grant watcher.
       await r.clock.advance(TICK_MS);
       expect(r.closes).toEqual([STREAM_CLOSES.forbidden]);
-      expect(r.frames.map(decodeDownlinkUnit).at(-1)?.error?.code).toBe('fleet_not_granted');
+      expect(r.frames.map(frame => decodeDownlinkUnit('clean', frame).snapshot).at(-1)?.error?.code).toBe(
+        'fleet_not_granted',
+      );
       expect(r.watchers.size).toBe(0);
       expect(r.registry.wouldAdmit('device:phone')).toBe('ok');
       expect(r.registry.claimFerret('fer-1')).toBeFunction();
@@ -123,7 +127,7 @@ test('fatal frame send throwing still closes and releases both claims, timers an
 test('Talk to test remains open when a fleet check would fail', async () => {
   const r = await open();
   try {
-    r.stream.fromClient(JSON.stringify({ t: 'start', v: 1, purpose: 'test' }));
+    r.stream.fromClient(JSON.stringify({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' }));
     r.cut({ checkThrows: true });
     for (const notify of r.watchers) notify();
     await r.clock.advance(TICK_MS);

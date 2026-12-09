@@ -18,6 +18,7 @@ import { STREAM_CLOSES, type StreamSnapshot } from '../../../contract/index.ts';
 import { type MicSource, openVoiceStream, type VoiceStreamHandle } from '../stream/voice-stream.ts';
 import type { VoicePluginClient } from '../../shell-voice.ts';
 import { browserMic } from '../stream/mic-source.ts';
+import { testClassOf } from '../voice-mode/link-switch.ts';
 import {
   BrowserRecognitionError,
   type BrowserRecognitionSessionOptions,
@@ -131,47 +132,52 @@ class MachineSession implements OnDeviceSession {
   start(): void {
     const mic = (this.#host.createMic ?? browserMic)();
     const wrapped: MicSource = {
-      start: async onUnit => {
-        await mic.start(onUnit);
+      start: async (onUnit, linkClass, onFailed) => {
+        await mic.start(onUnit, linkClass, onFailed);
         if (this.#over) return;
         this.#micOn = true;
         this.#callbacks.onStart();
       },
       stop: () => mic.stop(),
-      ...(mic.setMuted === undefined ? {} : { setMuted: (muted: boolean) => mic.setMuted?.(muted) }),
+      setMuted: (muted: boolean) => mic.setMuted(muted),
     };
-    this.#handle = openVoiceStream(this.#host.client, { t: 'start', v: 1, purpose: 'dictate' }, wrapped, {
-      onSnapshot: snapshot => this.#onSnapshot(snapshot),
-      onWords: words => {
-        if (this.#over) return;
-        if (words.final) this.#settle({ text: words.text });
-        else this.#callbacks.onTranscript(words.text);
+    this.#handle = openVoiceStream(
+      this.#host.client,
+      { t: 'start', v: 2, codec: 'opus', class: testClassOf(), purpose: 'dictate' },
+      wrapped,
+      {
+        onSnapshot: snapshot => this.#onSnapshot(snapshot),
+        onWords: words => {
+          if (this.#over) return;
+          if (words.final) this.#settle({ text: words.text });
+          else this.#callbacks.onTranscript(words.text);
+        },
+        onEnded: ended => {
+          if (this.#over) return;
+          if (this.#answer === undefined) {
+            const refused = ended.sentence !== undefined || ended.code !== STREAM_CLOSES.ended.code;
+            this.#settle({
+              failure: new BrowserRecognitionError(
+                'recognition-failed',
+                ended.sentence ?? (refused ? COULD_NOT : 'The machine ended the take before it sent any words.'),
+              ),
+            });
+          }
+          this.#over = true;
+          this.#wake?.();
+          if (this.#answer !== undefined && 'failure' in this.#answer && !this.#finishing)
+            this.#callbacks.onFailure(this.#answer.failure);
+        },
+        onMicFailed: cause => {
+          if (this.#over) return;
+          const failure = browserRecognitionErrorFrom(cause);
+          this.#settle({ failure });
+          // Said once: the stream closes itself next, and that close must not say it again.
+          this.#over = true;
+          this.#callbacks.onFailure(failure);
+        },
       },
-      onEnded: ended => {
-        if (this.#over) return;
-        if (this.#answer === undefined) {
-          const refused = ended.sentence !== undefined || ended.code !== STREAM_CLOSES.ended.code;
-          this.#settle({
-            failure: new BrowserRecognitionError(
-              'recognition-failed',
-              ended.sentence ?? (refused ? COULD_NOT : 'The machine ended the take before it sent any words.'),
-            ),
-          });
-        }
-        this.#over = true;
-        this.#wake?.();
-        if (this.#answer !== undefined && 'failure' in this.#answer && !this.#finishing)
-          this.#callbacks.onFailure(this.#answer.failure);
-      },
-      onMicFailed: cause => {
-        if (this.#over) return;
-        const failure = browserRecognitionErrorFrom(cause);
-        this.#settle({ failure });
-        // Said once: the stream closes itself next, and that close must not say it again.
-        this.#over = true;
-        this.#callbacks.onFailure(failure);
-      },
-    });
+    );
     this.#limit = this.#timers.setTimeout(
       () => this.#callbacks.onLimit(),
       this.#callbacks.maxDurationMs ?? TAKE_LIMIT_MS,

@@ -158,18 +158,30 @@ type Marker = ' ' | '+' | '-' | '\\';
 /** The section heading of a hunk header (`@@ -3,3 +3,5 @@ heading`): its text and where it starts. */
 function headingOf(line: string): { readonly text: string; readonly start: number } | undefined {
   const match = /^@@+ .*? @@+ /.exec(line);
-  if (match === null) return undefined;
-  const start = match[0].length;
+  const start = match?.[0].length;
+  forget();
+  if (start === undefined) return undefined;
   const text = line.slice(start);
   return text === '' ? undefined : { text, start };
+}
+
+/**
+ * A regular expression that matches keeps its whole input in `RegExp.input` (and `lastMatch`, its contexts) until another
+ * one replaces it, and a hunk header's heading is a source line that is not masked yet. So a header is read once and the
+ * statics are reset at once, by a match of nothing against nothing. (No other regular expression touches a diff line.)
+ */
+function forget(): void {
+  /(?:)/u.exec('');
 }
 
 /** The old-file lines a hunk header covers (`-3,3`): the first it shows and the last. A combined diff has none. */
 function spanOf(line: string): { readonly start: number; readonly end: number } | undefined {
   const match = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@/.exec(line);
-  if (match === null) return undefined;
-  const first = Number(match[1]);
-  const count = match[2] === undefined ? 1 : Number(match[2]);
+  const numbers = match === null ? undefined : { first: match[1], count: match[2] };
+  forget();
+  if (numbers === undefined) return undefined;
+  const first = Number(numbers.first);
+  const count = numbers.count === undefined ? 1 : Number(numbers.count);
   // A hunk of no old lines (`-5,0`) sits after line 5.
   return count === 0 ? { start: first + 1, end: first } : { start: first, end: first + count - 1 };
 }
@@ -227,7 +239,8 @@ async function look(
 ): Promise<void> {
   if (entries.length === 0) return;
   const raws = entries.map(at => `${body[at]?.text ?? ''}\n`);
-  const stripped = raws.map(text => text.replace(/\r?\n$/, '\n'));
+  // No regular expression on an unmasked line (a match would keep it in `RegExp.input`): slice the `\r` before the break.
+  const stripped = raws.map(text => (text.endsWith('\r\n') ? `${text.slice(0, -2)}\n` : text));
   const expanded = stripped.map(text => `${text.slice(0, -1)}\r\n`);
   for (const texts of [raws, stripped, expanded]) {
     await pace(YIELD_CHARS);
@@ -238,7 +251,8 @@ async function look(
       const after = masked[position] ?? before;
       const row = covered[at];
       if (row === undefined) continue;
-      const content = (body[at]?.text ?? '').replace(/\r$/, '').length;
+      const own = body[at]?.text ?? '';
+      const content = own.endsWith('\r') ? own.length - 1 : own.length;
       for (let unit = 0; unit < content; unit++) if (after[unit] !== before[unit]) row[unit] = true;
       await pace(content + 1);
     }

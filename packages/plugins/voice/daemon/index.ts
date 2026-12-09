@@ -15,6 +15,7 @@ import { StateVerifiedMemo } from './adapters/state-verified-memo.ts';
 import {
   BULK_WORKER_URL,
   GOOGLE_WORKER_URL,
+  OPUS_WORKER_URL,
   REPLY_WORKER_URL,
   SPEECH_WORKER_URL,
   VOICE_HOST_URL,
@@ -42,6 +43,7 @@ import {
 } from './lib/stream/accept.ts';
 import { enterVoiceChat } from './lib/stream/entry.ts';
 import { keptRoutes } from './lib/stream/kept.ts';
+import { codecOverThread, type CodecPort, type OpusThread } from './lib/stream/opus.ts';
 import { StreamRegistry } from './lib/stream/registry.ts';
 import { voiceRoutes } from './routes.ts';
 
@@ -59,6 +61,7 @@ export default implementDaemon(manifest, {
     speech: SPEECH_WORKER_URL,
     reply: REPLY_WORKER_URL,
     google: GOOGLE_WORKER_URL,
+    opus: OPUS_WORKER_URL,
     bulk: BULK_WORKER_URL,
     'voice-host': VOICE_HOST_URL,
   },
@@ -197,9 +200,14 @@ export default implementDaemon(manifest, {
       return address.kind === 'ferret' ? address.id : undefined;
     };
     const fleetUseGranted = (): boolean => gate.policy()?.grants.fleet.use === true;
+    // The sound codec of each stream (Opus, WebAssembly) is a channel of the voice host: a stream's sound is never decoded here.
+    const codecs: CodecPort = {
+      open: linkClass => codecOverThread(() => host.channel('opus', 'sound codec') as OpusThread, linkClass),
+    };
     const sockets = {
       'GET /v1/voice/stream': voiceStreamAccept({
         engine,
+        codecs,
         reply: replyVoice,
         clock: kernel.clock,
         registry,

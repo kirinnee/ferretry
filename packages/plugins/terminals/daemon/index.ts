@@ -57,6 +57,7 @@ import {
 } from '../contract/index.ts';
 import manifest, { JobAttachments, JobFiles } from '../manifest.ts';
 import { WorktreeGuard } from './lib/terminal/worktree-guard.ts';
+import { maskedText } from './lib/terminal/redacted-capture.ts';
 import { hostPlatform, hostUserId, readText, realpath, signalProcess, stat } from './adapters/host/fs.ts';
 import { ExecutableCodePrograms } from './adapters/system/executable-code-programs.ts';
 import { KernelProgramProof } from './adapters/system/kernel-program-proof.ts';
@@ -445,7 +446,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     generations.get(paneKeys.get(terminalId) ?? terminalId) ?? 0;
   const terminalTarget = async (terminalId: string) => targetRef('terminal', await keyOf(terminalId));
   const streamAct: StreamAct = async (_ferret, terminalId, read, capture) => {
-    let shown: ReturnType<typeof read> | undefined;
+    let shown: Awaited<ReturnType<typeof read>> | undefined;
     const answer = await kernel.act(await terminalTarget(terminalId), 'stream', async () => {
       await capture();
       shown = await kernel.redaction.read(scope => read(scope));
@@ -770,7 +771,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   const shownJobs = async <T>(
     ferret: string,
     build: () => Promise<T>,
-    mask: (scope: RedactionScope, value: T) => T,
+    mask: (scope: RedactionScope, value: T) => T | Promise<T>,
   ): Promise<T> => {
     const answer = await kernel.act(targetRef('terminal', `job:${ferret}`), 'read', async () => {
       const value = await build();
@@ -799,9 +800,9 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       await shownJobs(
         ferret,
         async () => await jobService.output(ferret, key, request),
-        (scope, view) => ({
+        async (scope, view) => ({
           ...view,
-          text: scope.text(view.text),
+          text: await maskedText(scope, view.text),
           job: maskJob(scope, view.job),
         }),
       ).catch(jobError),
@@ -882,9 +883,9 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
               const args = extent === 'screen' ? ['capture-pane', '-p'] : ['capture-pane', '-p', '-S', '-'];
               const captured = await tmux.execute([...args, '-t', pane.paneId]);
               if (captured.code !== 0) throw new Error(captured.stderr.trim() || `tmux exited ${captured.code}`);
-              return await kernel.redaction.read(scope => ({
+              return await kernel.redaction.read(async scope => ({
                 kind: 'content' as const,
-                text: scope.text(captured.stdout),
+                text: await maskedText(scope, captured.stdout),
               }));
             });
             if (!answer.ok) throw new ApiError(423, 'the pane is held; it cannot be read now', 'held');

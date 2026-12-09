@@ -11,13 +11,8 @@
 import { createRoot } from 'react-dom/client';
 import { publishLinkMode } from '@ferretry/plugin-connections/contract';
 import { splitVoice } from '@ferretry/plugin-conversation/contract';
-import {
-  DOWNLINK_UNIT_BYTES,
-  UNIT_SAMPLES,
-  decodeDownlinkUnit,
-  decodeReplyDownlinkUnit,
-  decodeUplinkUnit,
-} from '../../../contract/index.ts';
+import { decodeDownlinkUnit, decodeUplinkUnit, uplinkUnitBytesOf } from '../../../contract/index.ts';
+import { createPacketDecoder, type PacketDecoder } from '../../../app/lib/stream/opus-decoder.ts';
 import { VoiceModeButton } from '../../../app/components/voice-mode-button.tsx';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
@@ -52,6 +47,10 @@ export interface RigLog {
 }
 
 const now = (): number => performance.timeOrigin + performance.now();
+/** The class the page opens its stream in (see `world.ts`: a cold link is class A). */
+const RIG_CLASS = 'a' as const;
+/** The page's own Opus decoder, to read how loud each unit it sent was. */
+const listener: Promise<PacketDecoder> = createPacketDecoder();
 const cfg = (globalThis as unknown as { __cfg: Cfg }).__cfg;
 const log: RigLog = {
   uplink: [],
@@ -79,9 +78,18 @@ WebSocket.prototype.send = function patched(this: WebSocket, data: string | Arra
     const bytes = ArrayBuffer.isView(data)
       ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
       : new Uint8Array(data);
-    if (bytes.byteLength >= UNIT_SAMPLES * 2) {
+    if (bytes.byteLength === uplinkUnitBytesOf(RIG_CLASS)) {
       try {
-        log.uplink.push({ at: now(), rms: rmsOf(decodeUplinkUnit(bytes).pcm) });
+        // The unit leaves now; how loud it was is read back from its Opus packet by the page's own decoder (a moment later).
+        const entry = { at: now(), rms: 0 };
+        log.uplink.push(entry);
+        const { packet } = decodeUplinkUnit(RIG_CLASS, bytes);
+        if (packet.length > 0)
+          void listener
+            .then(decoder => decoder.decode(packet))
+            .then(floats => {
+              entry.rms = rmsOf(Int16Array.from(floats, sample => Math.round(sample * 32768)));
+            });
       } catch {
         // Not a unit: nothing to stamp.
       }
@@ -136,9 +144,8 @@ const client = {
       if (typeof event.data === 'string') return listeners.onFrame(event.data);
       const frame = new Uint8Array(event.data as ArrayBuffer);
       try {
-        const reply = frame.byteLength === DOWNLINK_UNIT_BYTES ? undefined : decodeReplyDownlinkUnit(frame);
-        const snapshot = reply === undefined ? decodeDownlinkUnit(frame) : reply.snapshot;
-        const firstNonZero = reply === undefined ? -1 : reply.pcm.findIndex(sample => sample !== 0);
+        const { snapshot, packets } = decodeDownlinkUnit(RIG_CLASS, frame);
+        const firstNonZero = packets.length === 0 ? -1 : 0;
         log.frames.push({
           at: now(),
           state: snapshot.state,
