@@ -10,6 +10,7 @@
  * method and its parameters; the sha256 in the path binds the server, and no session id or app-supplied id rides
  * along.
  */
+import { FY_REQUEST_ID_HEADER } from '@ferretry/app';
 import { AppCallResponse, AppHtmlResponse, type McpAppCallRequest, type AppRef } from './mcp-app-wire.ts';
 
 export interface McpAppPorts {
@@ -27,7 +28,14 @@ export interface McpAppPorts {
  * The slice of the surface's client the adapter reads; `PluginClient['call']` fits it.
  */
 export interface McpAppRouteClient {
-  call(key: string, init?: { readonly params?: Record<string, string>; readonly body?: unknown }): Promise<unknown>;
+  call(
+    key: string,
+    init?: {
+      readonly params?: Record<string, string>;
+      readonly body?: unknown;
+      readonly headers?: Readonly<Record<string, string>>;
+    },
+  ): Promise<unknown>;
 }
 
 /**
@@ -43,11 +51,15 @@ export function daemonMcpAppPorts(
   routes: McpAppRoutes,
   ferretId: string,
   parent: Pick<McpAppPorts, 'draft' | 'openLink'>,
+  mintRequestId: () => string = () => crypto.randomUUID(),
 ): McpAppPorts {
   return {
     async call(app, request) {
+      // The call route runs a tool, so the daemon keeps a receipt per request id (CORE-6b) and refuses a call with none: ONE fresh id
+      // per logical call, which the client's own retries of this same call reuse, so a retry never runs the tool twice.
       const raw = await client.call(routes.call, {
         body: request,
+        headers: { [FY_REQUEST_ID_HEADER]: mintRequestId() },
         params: { ferretId, sha256: app.sha256 },
       });
       return AppCallResponse.parse(raw).result;

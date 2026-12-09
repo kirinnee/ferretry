@@ -58,9 +58,10 @@ const withPages = (page: () => Promise<unknown>): TranscriptReadService =>
     page,
   } as never);
 
-const withSearch = (search: (query: { accept: (event: TranscriptEvent) => boolean }) => Promise<unknown>) =>
+const withSearch = (search: (query: { accept: (event: TranscriptEvent) => Promise<boolean> }) => Promise<unknown>) =>
   new TranscriptReadService({ tail: async () => ({ kind: 'read', events: [] }) }, NEVER, CODEC, undefined, undefined, {
-    search: async (_session: string, query: { accept: (event: TranscriptEvent) => boolean }) => await search(query),
+    search: async (_session: string, query: { accept: (event: TranscriptEvent) => Promise<boolean> }) =>
+      await search(query),
   } as never);
 
 const failureOf = async (promise: Promise<unknown>) =>
@@ -106,12 +107,14 @@ describe('TranscriptReadService.logSearch', () => {
     const accepted: Record<string, boolean[]> = {};
     const probe = async (label: string, query: { who?: string; tools?: boolean }) => {
       await withSearch(async search => {
-        accepted[label] = [
-          event({ role: 'assistant' }),
-          event({ role: 'user' }),
-          event({ role: 'tool', kind: 'tool-result', result: { text: 'hello world', content: [] } }),
-          event({ role: 'assistant', kind: 'reasoning' }),
-        ].map(each => search.accept(each));
+        accepted[label] = await Promise.all(
+          [
+            event({ role: 'assistant' }),
+            event({ role: 'user' }),
+            event({ role: 'tool', kind: 'tool-result', result: { text: 'hello world', content: [] } }),
+            event({ role: 'assistant', kind: 'reasoning' }),
+          ].map(async each => await search.accept(each)),
+        );
         return { kind: 'read', events: [], truncated: false, file: 'f' };
       }).logSearch('s1', { q: 'hello', ...query });
     };
