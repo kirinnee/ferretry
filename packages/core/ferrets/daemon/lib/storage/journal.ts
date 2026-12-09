@@ -59,6 +59,8 @@ export interface JournalScan {
   readonly lastSequence: number;
   /** The 1-based line number after the last line read. Persisted so tail reconciliation can resume by line. */
   readonly lineAtOffset: number;
+  /** The byte just past the last line read (see {@link IndexedSession.journalEnd}). */
+  readonly end: number;
 }
 
 export function createSessionEvent(
@@ -173,6 +175,7 @@ export class JournalScanner {
       problems: this.#problems,
       lastSequence: this.#lastSequence,
       lineAtOffset: this.#line,
+      end: this.#end,
     };
   }
 }

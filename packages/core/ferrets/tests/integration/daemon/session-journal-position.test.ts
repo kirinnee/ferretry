@@ -325,3 +325,25 @@ describe('session journal — replay by pages', () => {
     should(spy.ranges - before).be.belowOrEqual(4);
   });
 });
+
+describe('session journal — lines after the last good event', () => {
+  it('should not count lines after the last good event again on every replay', async () => {
+    // Arrange: 500 good lines, then two lines that pass the file check but are bad events (sequences already used)
+    const { storage, fs } = await grown(500);
+    const text = (await fs.readText(journalPath)) ?? '';
+    fs.seed(journalPath, `${text}${line(500)}\n${line(499)}\n`);
+    await storage.replay(id, 0, 10);
+    const settled = storage.findSession(id);
+
+    // Act
+    for (let at = 0; at < 20; at += 1) await storage.replay(id, 0, 10);
+    const after = storage.findSession(id);
+    const next = await storage.append(id, 'tick', { n: 501 });
+
+    // Assert — the row's counts are the journal's, not the number of replays; the next event is 501
+    should([settled?.journal?.size, settled?.journalLine]).deepEqual([502, 503]);
+    should([after?.journal?.size, after?.journalLine]).deepEqual([502, 503]);
+    should(next?.sequence).equal(501);
+    should(storage.findSession(id)?.journal?.size).equal(503);
+  });
+});

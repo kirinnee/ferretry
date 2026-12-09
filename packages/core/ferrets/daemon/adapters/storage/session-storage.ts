@@ -269,6 +269,7 @@ export class DaemonStorage {
           problems: [],
           lastSequence: current.lastSequence,
           lineAtOffset: current.journalLine,
+          ...(current.journalEnd === undefined ? {} : { end: current.journalEnd }),
         },
         fingerprint: journal,
         ...(current.journalVersion === undefined ? {} : { version: current.journalVersion }),
@@ -683,7 +684,8 @@ export class DaemonStorage {
       const held = (await journalLinesAt(this.state, id, [last])).get(last.byteOffset);
       const event = held === undefined ? undefined : parseSessionEvent(held, id);
       if (event?.sequence === last.sequence && event.time === last.time && event.type === last.type) {
-        from = last.byteOffset + last.byteLength + 1;
+        const past = last.byteOffset + last.byteLength + 1;
+        from = await this.resumeAt(id, current.journalEnd, past, version.size);
         lines = current.journal.size;
         line = current.journalLine;
         sequence = current.lastSequence;
@@ -737,6 +739,20 @@ export class DaemonStorage {
       });
     }
     return committed ? { session: this.index.findSession(id) } : undefined;
+  }
+
+  /**
+   * Where a resumed read begins: the row's recorded journal end (the lines between the last event and it were already
+   * read and counted, so reading them again would count them twice), if it is a line boundary of the journal as it now
+   * stands (it lies inside the file and the byte before it is a newline); else just past the last event pointer.
+   */
+  private async resumeAt(id: SessionId, end: number | undefined, past: number, size: number): Promise<number> {
+    if (end === undefined || end < past || end > size) return past;
+    if (end === past) return end;
+    const range = await this.state
+      .range(FerretHistoryFiles, { offset: end - 1, length: 1, name: id })
+      .catch(() => undefined);
+    return range !== undefined && range.next === end ? end : past;
   }
 
   private async synchronizedSession(id: SessionId): Promise<IndexedSession | undefined> {
@@ -1046,6 +1062,7 @@ export class DaemonStorage {
         journalLine: position + 2,
         journal: journalFingerprint(position + 1),
         journalVersion: undefined,
+        journalEnd: placed.offset + placed.length + 1,
       };
       const pointer: EventPointer = {
         sessionId: id,
