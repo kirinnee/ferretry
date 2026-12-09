@@ -41,8 +41,8 @@ export interface HostCommand {
  * compiled form passes the host's spawn guard, and the source form (a `bun` run of the module by path) does not, so a daemon run
  * from source is refused a host.
  */
-export function voiceHostCommand(): HostCommand {
-  return import.meta.url.endsWith('.ts')
+export function voiceHostCommand(moduleUrl: string = import.meta.url): HostCommand {
+  return moduleUrl.endsWith('.ts')
     ? { program: process.execPath, args: [fileURLToPath(VOICE_HOST_URL)] }
     : { program: process.execPath, args: ['--plugin-child', 'voice-host'] };
 }
@@ -161,10 +161,6 @@ class HostProcess {
       extraPipes: 1,
     });
     this.read();
-  }
-
-  get pid(): number {
-    return this.child.pid;
   }
 
   private finish(reason: string | undefined): void {
