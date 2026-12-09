@@ -19,15 +19,15 @@ cd "${root_dir}"
 tsc="./node_modules/.bin/tsc"
 [ ! -x "${tsc}" ] && echo "❌ typescript is not installed: ${tsc}" >&2 && exit 1
 
-# ONE TYPECHECK AT A TIME ON THIS MACHINE.
+# A BOUNDED NUMBER OF TYPECHECKS AT A TIME ON THIS MACHINE.
 #
-# A `tsc` over this workspace peaks at about 4.5 GB (2026-11-06, Linux x64), and
-# the pre-commit hook runs this script on every commit. A machine running many
-# agents in many worktrees commits from several of them at once, and N checks side
-# by side held N × 2–4.5 GB of the same user's memory budget — enough to push
-# the daemon itself into reclaim and swap. So a run takes a per-user lock first
-# and the others queue behind it. Queueing costs a commit tens of seconds; the
-# memory it saves is what kept the machine answering.
+# A `tsc` over this workspace peaks at 10-11 GB cold (about 3-6 GB incremental; 2026-12-09, Linux x64) and uses
+# every core for about a minute, and the pre-commit hook runs this script on every commit. A machine running many
+# agents in many worktrees commits from several of them at once, so a run takes a slot in a per-user lock first
+# and the others wait for one. ONE slot was the first bound and it became the queue (twenty worktrees committing
+# waited twenty typechecks, 40-90 minutes); the number of slots is now what the box can really carry — memory AND
+# idle cores, between 1 and 4 — and is computed by scripts/local/typecheck-lock.sh, which also owns how a slot is
+# taken. A busy or unreadable machine gets one slot, never none.
 #
 # The lock lives in a directory only this user can write: `$XDG_RUNTIME_DIR`, else
 # `${XDG_CACHE_HOME:-$HOME/.cache}/ferretry` (created 0700). Never a predictable
@@ -37,31 +37,32 @@ tsc="./node_modules/.bin/tsc"
 # check runs WITHOUT the lock and says why — a commit is never failed over the lock.
 #
 # That validation is BEST EFFORT and deliberately small: it checks the leaf only, and
-# the lock is opened by path with `exec 9>>"$lock"` — an append-open, which writes
-# no byte and cannot truncate. The script writes NOTHING into the lock directory (no
-# holder note). A lock path that is a symlink or anything but a regular file (a FIFO
-# would block the open forever, a dangling link would have its target created) is
-# refused BEFORE the open, with a warning and an unlocked run.
+# a slot is opened by path with an append-open, which writes no byte and cannot
+# truncate. The script writes NOTHING into the lock directory (no holder note). A lock
+# path that is a symlink or anything but a regular file (a FIFO would block the open
+# forever, a dangling link would have its target created) is refused BEFORE the open,
+# with a warning and an unlocked run.
 #
 # Residual, accepted: that check-then-open gap, like the directory check itself, can
 # only be exploited by someone who can write in (or swap) the user-owned 0700
 # directory — in practice the user, or an owner of a parent directory. At worst they
-# defeat serialization (two checks at once — the behaviour before this lock existed),
+# defeat the bound (more checks at once — the behaviour before the lock existed),
 # make the open block, or leave an empty file created; they can never truncate or
 # write to an existing file.
 #
 # The wait is bounded: at most `TYPECHECK_LOCK_WAIT` seconds (600 by default), then
 # the check runs anyway rather than failing a commit over a stuck neighbour. CI runs
-# one check per job, so it never takes the lock; neither does a machine without
+# one check per job, so it never takes a slot; neither does a machine without
 # `flock` (macOS ships none), which runs as before.
 #
 # A check started from inside a locked one (a hook calling a hook) inherits
-# descriptor 9, an open file description the ancestor already holds the lock on. If
-# descriptor 9 is open AND is the same file as the lock, this run reuses it, and
-# `flock -n 9` succeeds at once because flock locks belong to the description. No
-# environment marker is involved, so a descendant that closed descriptor 9 simply
-# opens the lock fresh and waits like anyone else.
+# descriptor 9, an open file description the ancestor already holds a slot on; the
+# helper reuses it. No environment marker is involved, so a descendant that closed
+# descriptor 9 simply takes a slot like anyone else.
 lock_wait="${TYPECHECK_LOCK_WAIT:-600}"
+
+# shellcheck source=scripts/local/typecheck-lock.sh
+source "${root_dir}/scripts/local/typecheck-lock.sh"
 
 # Succeeds when "$1" is a directory only this user can write, creating it (0700)
 # if it is absent. A concurrent first run creating it too is expected, not an error.
@@ -74,11 +75,6 @@ trusted_lock_dir() {
   fi
   [ -d "${candidate}" ] && [ ! -L "${candidate}" ] && [ -O "${candidate}" ] || return 1
   [ -z "$(find "${candidate}" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]
-}
-
-# Prints "device:inode" of what "$1" resolves to; fails when it does not exist.
-file_id() {
-  stat -L -c '%d:%i' "$1" 2>/dev/null || stat -L -f '%d:%i' "$1" 2>/dev/null
 }
 
 if [ -z "${CI:-}" ] && command -v flock >/dev/null 2>&1; then
@@ -94,22 +90,19 @@ if [ -z "${CI:-}" ] && command -v flock >/dev/null 2>&1; then
   if [ -z "${lock_dir}" ] || [ -z "${product}" ]; then
     echo '⚠️  no trusted per-user directory for the typecheck lock (need an own-only directory under XDG_RUNTIME_DIR or ~/.cache, and a package name); checking without it' >&2
   else
-    lock="${lock_dir}/${product}-typecheck.lock"
-    have_lock_fd=0
-    fd9_id="$(file_id /dev/fd/9)" || fd9_id=""
-    lock_id="$(file_id "${lock}")" || lock_id=""
-    if [ -n "${fd9_id}" ] && [ "${fd9_id}" = "${lock_id}" ]; then
-      have_lock_fd=1 # an ancestor's open lock descriptor, inherited
-    elif [ -L "${lock}" ] || { [ -e "${lock}" ] && [ ! -f "${lock}" ]; } || ! { exec 9>>"${lock}"; } 2>/dev/null; then
-      echo "⚠️  cannot open the typecheck lock ${lock}; checking without it" >&2
-    else
-      have_lock_fd=1
-    fi
-    if [ "${have_lock_fd}" = 1 ] && ! flock -n 9; then
-      echo "⏳ waiting for another typecheck on this machine (up to ${lock_wait} s)" >&2
-      flock -w "${lock_wait}" 9 || echo "⚠️  the typecheck lock is still held after ${lock_wait} s; checking anyway" >&2
-    fi
+    cores="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || true)"
+    slots="$(typecheck_slot_count /proc/meminfo /proc/loadavg "${cores}")"
+    typecheck_take_slot "${lock_dir}" "${product}" "${slots}" "${lock_wait}"
   fi
+fi
+
+# INCREMENTAL BY DEFAULT, PER WORKTREE. One `tsbuildinfo` per project under this worktree's own git-ignored
+# `node_modules/.cache/fy-tsc` (never shared between worktrees: each one's files differ). tsc still checks every
+# project; it only skips files whose own text and dependencies' signatures are unchanged — measured on this
+# workspace: cold 109 s / 516 CPU-s, no edit 19 s / 87 CPU-s, one edited file 65 s / 187 CPU-s. An explicit
+# `FY_TSC_CACHE_DIR` (CI sets one) wins; `FY_TSC_CACHE_DIR=` (empty) turns it off and checks from scratch.
+if [ -z "${CI:-}" ] && [ -z "${FY_TSC_CACHE_DIR+x}" ] && [ -d node_modules ]; then
+  FY_TSC_CACHE_DIR="${root_dir}/node_modules/.cache/fy-tsc"
 fi
 
 # The hosts import the git-ignored generated registries, so they are regenerated before anything is checked.

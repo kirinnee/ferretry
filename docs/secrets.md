@@ -1718,7 +1718,7 @@ answers a SANITIZED reply, so the plugin never holds it.
 
 ## The one exception: a running ferret gets its own renewed MCP token
 
-"No route returns a secret value" has **exactly one** exception, and it is narrow in four ways at once:
+"No route returns a secret value" has **exactly two** exceptions, each a running ferret getting back its OWN renewed token, and each narrow in four ways at once. The first is MCP's:
 `POST /v1/ferrets/:ferretId/mcp/token` (MCP, [mcp-oauth.md](mcp-oauth.md#a-ferret-that-outlives-its-token)) hands a RUNNING
 Claude ferret the renewed access token of an MCP server its own launch already holds, so Claude's `headersHelper`
 (`fy mcp token <VARIABLE>`) can keep a ferret that outlives a twelve-hour token working.
@@ -1734,7 +1734,7 @@ Claude ferret the renewed access token of an MCP server its own launch already h
 - **One Vault operation, for what the caller itself wrote.** The Vault has no general getter and none may be added.
   `MintedValueReader.mintedValue(name)` is the single exception: it is not a member of `VaultApi` at all
   (read through `mintedValueOf`) and exists only for a plugin whose manifest declares
-  `permissions.revealMinted`, which only MCP may declare. The kernel enforces that at boot, from the manifest alone and before
+  `permissions.revealMinted`, which only MCP and the ChatGPT sign-in may declare. The kernel enforces that at boot, from the manifest alone and before
   the plugin builds, so it holds whether the other plugin needs the Vault, only uses it (optional) or names no Vault at all:
   any such plugin is marked failed, naming the permission (the Vault builds a port only for a plugin that asks for one, so
   it could not be the place that refuses the optional and absent cases). The getter itself reads only what MCP's own ledger entries say MCP wrote. It answers only a secret the Vault's own mint ledger says THAT plugin wrote the
@@ -1749,6 +1749,22 @@ Claude ferret the renewed access token of an MCP server its own launch already h
   token after each rotation; another ferret, the owner and a ferret without the server get nothing).
 
 Declared GAP: **Codex has no helper hook**, so a Codex ferret's token is its launch-time one.
+
+### The second exception, same shape: a running ferret gets its own renewed ChatGPT access token
+
+The `chatgpt` login ([chatgpt-sign-in.md](chatgpt-sign-in.md)) gives a Ferretry-harness ferret an access token that lives ONE
+hour, resolved once at launch into `OPENAI_API_KEY`. So `POST /v1/ferrets/:ferretId/chatgpt/token` (the `chatgpt-signin`
+plugin) hands that RUNNING ferret the renewed token of the ChatGPT login its own runtime spends, and it is narrow in the same
+four ways: **self only** (its own session credential; the admin token, a device, the warden and every other ferret get 403
+`not_this_ferret`; also governed as `secrets.use`); **only what its own launch holds** (the variable must be `OPENAI_API_KEY`
+and the ferret's runtime must spend a held ChatGPT login, else 404 `not_this_ferrets_login`; the route names no secret);
+**one Vault operation** (`MintedValueReader.mintedValue` for a secret THIS plugin minted, read through `mintedValueOf`;
+`permissions.revealMinted` is declarable by exactly `mcp` and `chatgpt-signin`, enforced at boot); **`noStore`, audited by
+name** (`secrets.used`, never the token) and rate-limited per ferret. The refresh token never leaves the plugin's sealed
+document. What it does NOT protect against is the same GAP: an agent can read its own environment and this token; it lives one
+hour and is good only for plan usage on `api.openai.com/v1`. Tests:
+`packages/plugins/chatgpt-signin/tests/unit/routes-and-kind.test.ts` and
+`packages/core/kernel/tests/integration/host/reveal-minted.test.ts`.
 
 ## Device-held speed-up keys
 

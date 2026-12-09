@@ -2220,7 +2220,7 @@ export class FerretsService implements FerretsApi {
       // Port errors can contain launch environment values: never return their text to a caller.
       failure = { code: 'failed', reason: 'a launch dependency failed before the ferret could start' };
     }
-    if (this.tokens.revoke(record.id)) {
+    if (this.tokens.revoke(record.id, this.ports.now())) {
       try {
         await this.ports.saveTokens(this.tokens.snapshot());
       } catch {
@@ -2400,7 +2400,7 @@ export class FerretsService implements FerretsApi {
     }
     if (said.relocated?.pending) {
       // Reuse the same verified home/unpack path, but stop before admission or any harness process/turn.
-      this.tokens.revoke(record.id);
+      this.tokens.revoke(record.id, this.ports.now());
       await this.ports.saveTokens(this.tokens.snapshot());
       const cause = { kind: 'stopped' } as const;
       await this.write(
@@ -2957,7 +2957,7 @@ export class FerretsService implements FerretsApi {
     cause?: FerretEndCause,
     keepLease = false,
   ): Promise<void> {
-    if (this.tokens.revoke(record.id)) await this.ports.saveTokens(this.tokens.snapshot());
+    if (this.tokens.revoke(record.id, this.ports.now())) await this.ports.saveTokens(this.tokens.snapshot());
     const { handle: _handle, cause: _before, ...rest } = record;
     await this.write(
       { ...rest, state, stateAt: this.ports.now(), ...(state === 'stopped' && cause !== undefined ? { cause } : {}) },
