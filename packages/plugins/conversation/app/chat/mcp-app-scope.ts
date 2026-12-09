@@ -15,7 +15,10 @@ import type { McpAppMountContext } from '../render/mcp-app-mount.tsx';
 import { daemonMcpAppPorts, openInNewTab } from '../render/mcp-app-ports.ts';
 import { McpAppRuns } from '../render/mcp-app-runs.ts';
 
-/** What `conversation.yaml` says about showing apps: ON only when it says `mcpApps: true` (a missing file or key is OFF). */
+/**
+ * What `conversation.yaml` SAYS about showing apps: ON only when it says `mcpApps: true` (a missing file or key is OFF). This is
+ * the text on disk, which is NOT what is in effect while the kernel holds an edit of it (`useMcpAppsEnabled` asks for that).
+ */
 export const mcpAppsOn = (text: string): boolean => {
   const read = readConfigText(text);
   if (!read.ok) return false;
@@ -28,7 +31,11 @@ export const mcpAppsOn = (text: string): boolean => {
 /** Ferret states in which its run is over; the host also ends a run's grants on them (a second, best-effort clear). */
 const ENDED = new Set(['stopped', 'completed', 'failed']);
 
-/** The switch as this machine has it saved; OFF while it cannot be read. */
+/**
+ * The switch as this machine has it IN EFFECT; OFF while it cannot be read. The file route answers the text on disk together with
+ * its `state`: only `ok` means the text is what is in effect. A held (`pending`) or invalid file keeps its text — a held "turn
+ * apps on" edit says `mcpApps: true` and must NOT run third-party code before the owner confirms it — so anything but `ok` is OFF.
+ */
 function useMcpAppsEnabled(client: Pick<PluginClient, 'call'>): boolean {
   const [on, setOn] = useState(false);
   useEffect(() => {
@@ -37,8 +44,9 @@ function useMcpAppsEnabled(client: Pick<PluginClient, 'call'>): boolean {
       try {
         const file = (await client.call('GET /v1/config/file', { query: { path: CONVERSATION_CONFIG_FILE } })) as {
           readonly text?: unknown;
+          readonly state?: unknown;
         };
-        if (live) setOn(typeof file.text === 'string' && mcpAppsOn(file.text));
+        if (live) setOn(file.state === 'ok' && typeof file.text === 'string' && mcpAppsOn(file.text));
       } catch {
         if (live) setOn(false);
       }

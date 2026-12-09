@@ -1,5 +1,5 @@
 import { AppRefSchema } from '@ferretry/plugin-acp/contract';
-import { formatAppMarker } from '../../../../contract/wire-app-marker.ts';
+import { formatAppMarker, formatCallMarker, isMarkerCallId } from '../../../../contract/wire-app-marker.ts';
 import type { TranscriptEvent } from './types.ts';
 
 /**
@@ -9,13 +9,29 @@ import type { TranscriptEvent } from './types.ts';
 const APP_ENTRY_ID = /^[st]\d+:app(\+\d+)?$/u;
 
 /**
- * The marker line for a tool result that IS an app entry, or `undefined`: its id is an app entry's and its content is exactly
- * `{ app }` with an `app` the harness's strict schema accepts.
+ * Whether a harness key is one of Ferretry's own (`ferretry-free`, `ferretry-strict`). Only their records can name an app or
+ * carry the call id an app pairs with: another harness's record never reaches a marker, whatever it says.
+ */
+export const isFerretryHarness = (harness: string): boolean =>
+  harness === 'ferretry-free' || harness === 'ferretry-strict';
+
+/**
+ * The marker line for a tool result that IS an app entry, or `undefined`: it is a Ferretry harness's, its id is an app entry's and
+ * its content is exactly `{ app, call }` with an `app` the harness's strict schema accepts and the ACP `call` id it belongs to.
  */
 export function appMarkerOf(event: TranscriptEvent): string | undefined {
-  if (event.kind !== 'tool-result' || !APP_ENTRY_ID.test(event.result.callId)) return undefined;
+  if (event.kind !== 'tool-result' || !isFerretryHarness(event.harness) || !APP_ENTRY_ID.test(event.result.callId))
+    return undefined;
   const content = event.result.content;
   if (typeof content !== 'object' || content === null || Array.isArray(content)) return undefined;
-  const app = AppRefSchema.safeParse((content as Record<string, unknown>).app);
-  return app.success ? formatAppMarker(app.data) : undefined;
+  const { app: ref, call } = content as Record<string, unknown>;
+  const app = AppRefSchema.safeParse(ref);
+  return app.success && isMarkerCallId(call) ? formatAppMarker(app.data, call) : undefined;
+}
+
+/** The line that names a Ferretry harness's tool call by its ACP id, or `undefined` for any other call. */
+export function callMarkerOf(event: TranscriptEvent): string | undefined {
+  return event.kind === 'tool-call' && isFerretryHarness(event.harness) && isMarkerCallId(event.call.id)
+    ? formatCallMarker(event.call.id)
+    : undefined;
 }

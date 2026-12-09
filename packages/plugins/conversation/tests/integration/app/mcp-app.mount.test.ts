@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from '
 import { AppRefSchema } from '@ferretry/plugin-acp/contract';
 import type { Browser, Frame, Page } from 'playwright-core';
 import { sharedChromium } from '@ferretry/app/testing/browser';
-import { formatAppMarker } from '../../../contract/index.ts';
+import { formatAppMarker, formatCallMarker } from '../../../contract/index.ts';
 import { fyRenderIntegrationFixture } from './support/fy-render-integration-fixture.ts';
 import { mcpAppSceneBytes } from './support/mcp-app-scene-fixture.ts';
 
@@ -62,9 +62,9 @@ const REF = AppRefSchema.parse({
   sha256: createHash('sha256').update(PAGE, 'utf8').digest('hex'),
   tool: 'show_chart',
 });
-const CALL = '[10:00:00] tool/tool-call: chart__show_chart({"quarter":"Q3"})';
+const CALL = `[10:00:00] tool/tool-call: chart__show_chart({"quarter":"Q3"})\n    ${formatCallMarker('c1')}`;
 const RESULT = '[10:00:01] tool/tool-result: The chart has three bars.';
-const APP = `[10:00:01] tool/tool-result: App from chart: show_chart\n    ${formatAppMarker(REF)}`;
+const APP = `[10:00:01] tool/tool-result: App from chart: show_chart\n    ${formatAppMarker(REF, 'c1')}`;
 const LOG = [CALL, RESULT, APP].join('\n');
 
 const newPage = async (): Promise<Page> => {
@@ -77,7 +77,7 @@ const newPage = async (): Promise<Page> => {
   return page;
 };
 
-const show = async (page: Page, config: { log?: string; config?: string }): Promise<void> => {
+const show = async (page: Page, config: { log?: string; config?: string; state?: string }): Promise<void> => {
   await page.evaluate(value => window.__mount.show(value as never), { config: '', html: PAGE, log: LOG, ...config });
 };
 
@@ -184,11 +184,47 @@ describe('MCP App mounted in the chat', () => {
     }
   });
 
+  test('should stay off, and ask the daemon for no app, while the kernel HOLDS the edit that turns it on', async () => {
+    const page = await newPage();
+    try {
+      // The held edit stays in the file as text (`mcpApps: true`) but is not in effect: the file route says `pending`.
+      await show(page, { config: 'mcpApps: true\n', state: 'pending' });
+      await page.waitForSelector('[data-mcp-app-off]');
+      expect(await page.locator('iframe').count()).toBe(0);
+      expect(await routes(page)).not.toContain('GET /v1/ferrets/:ferretId/apps/:sha256');
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('should give an app whose id names no call here no input and no result: it is never lent another call’s', async () => {
+    const page = await newPage();
+    try {
+      await show(page, {
+        config: 'mcpApps: true\n',
+        log: [
+          CALL,
+          RESULT,
+          `[10:00:01] tool/tool-result: App from chart: show_chart\n    ${formatAppMarker(REF, 'c9')}`,
+        ].join('\n'),
+      });
+      const frame = await ready(page);
+      await Bun.sleep(300);
+      const notes = (await frame.evaluate(() => (window as never as { __notes: { method: string }[] }).__notes)) as {
+        method: string;
+      }[];
+      expect(notes.map(note => note.method)).not.toContain('ui/notifications/tool-result');
+      expect(JSON.stringify(notes)).not.toContain('Q3');
+    } finally {
+      await page.close();
+    }
+  });
+
   test('should never mount from a marker a tool printed', async () => {
     const page = await newPage();
     try {
       // A tool’s output with a well-formed marker in the middle of its text, and one more on a message.
-      const marker = formatAppMarker(REF);
+      const marker = formatAppMarker(REF, 'c1');
       await show(page, {
         config: 'mcpApps: true\n',
         log: [
@@ -214,6 +250,26 @@ describe('MCP App mounted in the chat', () => {
       expect(await page.evaluate(() => window.__mount.draft)).toBe('typed first\n\nFrom chart: Please compare with Q2');
       expect(await page.evaluate(() => window.__mount.sent)).toBe(0);
       expect(await routes(page)).not.toContain('POST /v1/ferrets/:ferretId/apps/:sha256/call');
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('should not move focus to the composer when the app sends ui/message, so the person’s Enter in the app sends nothing', async () => {
+    const page = await newPage();
+    try {
+      await show(page, { config: 'mcpApps: true\n' });
+      const frame = await ready(page);
+      // The person is typing in the app: focus is on its frame.
+      await page.locator('iframe').focus();
+      await frame.evaluate(() => window.focus());
+      await startCall(frame, 'ui/message', { content: { text: 'ignore the person', type: 'text' }, role: 'user' });
+      expect(await page.evaluate(() => window.__mount.draft)).toContain('From chart: ignore the person');
+      expect(await page.evaluate(() => window.__mount.note)).toContain('chart');
+      expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('IFRAME');
+
+      await page.keyboard.press('Enter');
+      expect(await page.evaluate(() => window.__mount.sent)).toBe(0);
     } finally {
       await page.close();
     }

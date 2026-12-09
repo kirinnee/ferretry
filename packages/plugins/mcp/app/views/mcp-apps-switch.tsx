@@ -29,7 +29,7 @@ export function McpAppsSwitch({ client }: { readonly client: McpClient }) {
           setStage(
             read === null
               ? { kind: 'unavailable', reason: 'conversation.yaml has a mistake, so the switch cannot be read.' }
-              : { kind: 'ready', on: read.on },
+              : { kind: 'ready', on: read.on, ...(read.held ? { note: NOTES.held as string } : {}) },
           );
       } catch {
         if (live) setStage({ kind: 'unavailable', reason: 'This machine did not answer.' });

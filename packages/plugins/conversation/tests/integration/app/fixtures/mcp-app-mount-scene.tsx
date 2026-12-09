@@ -19,6 +19,8 @@ interface Config {
   readonly log: string;
   /** What `conversation.yaml` says. */
   readonly config: string;
+  /** The state the kernel reports for that file (`ok`; `pending` while an edit of it is held). */
+  readonly state?: string;
   /** What `GET …/apps/:sha256` serves. */
   readonly html: string;
   readonly status?: string;
@@ -36,7 +38,9 @@ declare global {
       readonly calls: Recorded[];
       /** The composer box's draft, and how many times anything was sent (nothing can send in this scene). */
       draft: string;
-      readonly sent: number;
+      /** The note the composer would show beside delivered words. */
+      note: string | null;
+      sent: number;
       show(config: Config): void;
       setStatus(status: string): void;
       scope(): McpAppMountContext | undefined;
@@ -57,7 +61,13 @@ const client = {
       ...(init?.body === undefined ? {} : { body: init.body }),
     });
     if (key === 'GET /v1/config/file')
-      return { etag: 'e1', exists: true, path: 'conversation.yaml', text: current?.config ?? '' };
+      return {
+        etag: 'e1',
+        exists: true,
+        path: 'conversation.yaml',
+        state: current?.state ?? 'ok',
+        text: current?.config ?? '',
+      };
     if (key === 'GET /v1/ferrets/:ferretId/apps/:sha256') return { html: current?.html ?? '' };
     if (key === 'POST /v1/ferrets/:ferretId/apps/:sha256/call')
       return { result: { content: [{ text: 'called', type: 'text' }] }, tool: 'refresh' };
@@ -85,13 +95,30 @@ function Page({ config, status }: { readonly config: Config; readonly status: st
 }
 
 const box = { draft: 'typed first' };
+/**
+ * The scene's stand-in for the composer's box: a real textarea that SENDS on Enter (counted in `sent`), so that where the
+ * focus is decides whether a key sends. Its registry entry mirrors the real composer's contract: a plain delivery focuses it,
+ * `{ focus: false }` leaves focus and caret alone.
+ */
+const field = document.createElement('textarea');
+field.id = 'composer';
+field.addEventListener('keydown', event => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    window.__mount.sent += 1;
+  }
+});
+document.body.prepend(field);
 registerComposerQuoteTarget({
   daemonId: 'daemon-1',
   draft: () => box.draft,
   ferretId: 'ferret-1',
-  replaceDraft: next => {
+  replaceDraft: (next, options) => {
     box.draft = next;
+    field.value = next;
     window.__mount.draft = next;
+    if (options?.focus !== false) field.focus();
+    window.__mount.note = options?.note ?? null;
   },
 });
 
@@ -104,6 +131,7 @@ let status = 'running';
 window.__mount = {
   calls,
   draft: box.draft,
+  note: null,
   scope: () => latest,
   sent: 0,
   setStatus(next) {

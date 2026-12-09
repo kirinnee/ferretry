@@ -8,7 +8,7 @@ import { click, mountSettled } from './mcp-view-support.tsx';
 
 const GET = 'GET /v1/config/file';
 const PUT = 'PUT /v1/config/file';
-const file = (text: string) => ({ etag: 'e1', exists: true, path: 'conversation.yaml', text });
+const file = (text: string, state = 'ok') => ({ etag: 'e1', exists: true, path: 'conversation.yaml', state, text });
 
 let mounted: Mounted | undefined;
 afterEach(async () => {
@@ -28,6 +28,30 @@ describe('the switch file', () => {
     expect(await readMcpAppsSwitch(scriptedClient({ [GET]: file('mcpApps: true\n') }))).toMatchObject({ on: true });
     expect(await readMcpAppsSwitch(scriptedClient({ [GET]: file('- a\n') }))).toMatchObject({ on: false });
     expect(await readMcpAppsSwitch(scriptedClient({ [GET]: file('mcpApps: [x') }))).toBeNull();
+  });
+
+  it('reads OFF and held when the file says ON but the kernel holds the edit: the text is not the value in effect', async () => {
+    for (const state of ['pending', 'invalid'])
+      expect(await readMcpAppsSwitch(scriptedClient({ [GET]: file('mcpApps: true\n', state) }))).toMatchObject({
+        held: true,
+        on: false,
+      });
+    expect(await readMcpAppsSwitch(scriptedClient({ [GET]: file('mcpApps: true\n') }))).toMatchObject({
+      held: false,
+      on: true,
+    });
+    expect(await readMcpAppsSwitch(scriptedClient({ [GET]: file('') }))).toMatchObject({ held: false, on: false });
+  });
+
+  it('says held, not applied, when asked to turn ON what a held edit already says', async () => {
+    const calls: Call[] = [];
+    expect(await saveMcpAppsSwitch(scriptedClient({ [GET]: file('mcpApps: true\n', 'pending') }, calls), true)).toBe(
+      'held',
+    );
+    expect(calls.map(call => call.route)).toEqual([GET]);
+    expect(await saveMcpAppsSwitch(scriptedClient({ [GET]: file('mcpApps: false\n', 'pending') }), false)).toBe(
+      'applied',
+    );
   });
 
   it('writes only the key, keeps the owner’s comments, and sends the etag it read', async () => {
@@ -60,6 +84,12 @@ describe('DOM tests — the switch', () => {
     const root = await show({ [GET]: file('') });
     expect(box(root).checked).toBe(false);
     expect(root.textContent).toContain('Show MCP apps in chat');
+  });
+
+  it('shows OFF with a Held note on a fresh read of a file whose ON edit is held', async () => {
+    const root = await show({ [GET]: file('mcpApps: true\n', 'pending') });
+    expect(box(root).checked).toBe(false);
+    expect(must(root.querySelector('[data-mcp-apps-note]'), 'note').textContent).toMatch(/Held/);
   });
 
   it('turns ON through the kernel’s file service and stays on', async () => {

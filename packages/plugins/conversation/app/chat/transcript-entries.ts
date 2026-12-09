@@ -27,6 +27,8 @@ export interface ToolCall {
   readonly orphanResult?: boolean;
   /** The MCP App this call's result named (`[fy-app …]`, `wire-app-marker.ts`): mounted under the row when apps are shown. */
   readonly app?: AppRef;
+  /** The ACP call id a Ferretry harness named this call by (`[fy-call …]`): what an app pairs with. */
+  readonly callId?: string;
 }
 
 /**

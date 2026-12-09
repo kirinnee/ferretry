@@ -108,7 +108,8 @@ export function transcriptEntries(records: readonly AcpRecord[]): readonly Trans
             at: at(record),
             role: 'tool',
             text: `App from ${server}: ${tool}`,
-            data: { app },
+            // `call` is the ACP call this app belongs to: the chat pairs the app with that call by id, never by guessing.
+            data: { app, call: record.id },
             tools: { results: [record.id] },
           },
         ];

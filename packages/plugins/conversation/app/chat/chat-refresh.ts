@@ -2,10 +2,11 @@ import type { ReadPress } from '@ferretry/app/ui';
 import { isGrantRefusal, type PluginClient } from '@ferretry/kernel/manifest';
 import type { QueuedMessage } from '@ferretry/core-mailbox/contract';
 import type { AppRef } from '@ferretry/plugin-acp/contract';
-import { parseAppRef } from '../render/mcp-app-wire.ts';
+import { parseAppMarker } from '../render/mcp-app-wire.ts';
 import {
   type LogPageOptions,
   splitAppMarker,
+  splitCallMarker,
   splitTranscriptImageMarkers,
   type TranscriptImageMarker,
 } from '../../contract/index.ts';
@@ -250,6 +251,8 @@ interface ToolRun {
     ts?: string;
     orphanResult?: boolean;
     app?: AppRef;
+    /** The ACP call id the harness named this call by (`[fy-call …]`), what an app pairs with. */
+    callId?: string;
   }[];
 }
 
@@ -312,15 +315,6 @@ const followedByImages = (records: readonly LogRecord[], index: number, skipped:
     return showsImages(record);
   }
   return false;
-};
-
-/**
- * The call an app belongs to: the newest call of the run that has no app yet and whose name carries the app's tool (the
- * harness names a tool by its server and tool), else the newest call that has none. Nothing when the run has no call to own it.
- */
-const appOwner = (calls: ToolRun['calls'], app: AppRef): ToolRun['calls'][number] | undefined => {
-  const free = calls.filter(call => call.app === undefined && call.orphanResult !== true);
-  return free.findLast(call => call.use.name?.includes(app.tool) === true) ?? free[free.length - 1];
 };
 
 /** Adds pictures to the run's image read, opening it when the run has none yet. */
@@ -581,15 +575,23 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
       const key = idFor(`${record.clock ?? ''}|${record.kind}|${text}`);
       if (record.kind === 'tool-call') {
         const at = instants[index];
-        run.calls.push({ key, use: toolUse(text), ...(at === undefined ? {} : { ts: new Date(at).toISOString() }) });
+        const named = splitCallMarker(text);
+        run.calls.push({
+          key,
+          use: toolUse(named.text),
+          ...(named.call === undefined ? {} : { callId: named.call }),
+          ...(at === undefined ? {} : { ts: new Date(at).toISOString() }),
+        });
         return;
       }
-      // An app entry is a second answer to a call that already has one: it names the app that call produced and never takes a waiting call.
-      const named = splitAppMarker(text, parseAppRef);
-      if (named.app !== undefined) {
-        const owner = appOwner(run.calls, named.app);
-        if (owner === undefined) run.calls.push({ key, use: { name: 'result' }, app: named.app, orphanResult: true });
-        else owner.app = named.app;
+      // It belongs to the call whose ACP id it names and to no other: with no such call in the run (the call is outside the loaded
+      // page) it is an orphan with no input and no result, never lent another call's.
+      const named = splitAppMarker(text, parseAppMarker);
+      if (named.marked !== undefined) {
+        const { call, app } = named.marked;
+        const owner = run.calls.find(candidate => candidate.callId === call && candidate.app === undefined);
+        if (owner === undefined) run.calls.push({ key, use: { name: 'result' }, app, orphanResult: true });
+        else owner.app = app;
         return;
       }
       const waiting = run.calls.find(call => call.result === undefined && call.orphanResult !== true);

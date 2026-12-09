@@ -57,8 +57,16 @@ const mount = async (element: ReactElement): Promise<ReactTestRenderer> => {
 
 describe('useMcpAppScope', () => {
   test('should read the switch from conversation.yaml, OFF when it cannot be read', async () => {
-    await mount(<Probe client={clientSaying(async () => ({ text: 'mcpApps: true\n' }))} status="running" />);
+    await mount(
+      <Probe client={clientSaying(async () => ({ state: 'ok', text: 'mcpApps: true\n' }))} status="running" />,
+    );
     should(seen.scope?.enabled).be.true();
+
+    // THE FILE'S TEXT IS NOT THE VALUE IN EFFECT: a held "turn apps on" edit keeps its text in the file and runs nothing.
+    for (const state of ['pending', 'invalid', undefined, 7]) {
+      await mount(<Probe client={clientSaying(async () => ({ state, text: 'mcpApps: true\n' }))} status="running" />);
+      should(seen.scope?.enabled).be.false();
+    }
 
     await mount(
       <Probe
@@ -70,7 +78,7 @@ describe('useMcpAppScope', () => {
     );
     should(seen.scope?.enabled).be.false();
 
-    await mount(<Probe client={clientSaying(async () => ({ text: 7 }))} status="running" />);
+    await mount(<Probe client={clientSaying(async () => ({ state: 'ok', text: 7 }))} status="running" />);
     should(seen.scope?.enabled).be.false();
   });
 

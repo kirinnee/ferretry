@@ -17,14 +17,16 @@ describe('appDraftToComposer', () => {
     while (cleanups.length > 0) cleanups.pop()?.();
   });
   const open = (ferretId: string, draft: string) => {
-    const state = { draft };
+    const state = { draft, focus: undefined as boolean | undefined, note: undefined as string | undefined };
     cleanups.push(
       registerComposerQuoteTarget({
         daemonId: 'd1',
         draft: () => state.draft,
         ferretId,
-        replaceDraft: next => {
+        replaceDraft: (next, options) => {
           state.draft = next;
+          state.focus = options?.focus;
+          state.note = options?.note;
         },
       }),
     );
@@ -37,6 +39,15 @@ describe('appDraftToComposer', () => {
     appDraftToComposer('d1', 'f1')({ from: 'chart', text: 'more' });
 
     should(box.draft).equal('typed\n\nFrom chart: more');
+  });
+
+  test('should deliver it WITHOUT taking focus, and say where the words came from', () => {
+    const box = open('f1', '');
+
+    appDraftToComposer('d1', 'f1')({ from: 'chart', text: 'more' });
+
+    should(box.focus).equal(false);
+    should(box.note).containEql('chart');
   });
 
   test('should do nothing for a ferret with no message box open, and never reach another ferret’s box', () => {

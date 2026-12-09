@@ -13,13 +13,28 @@
  */
 import { type AppRef, AppRefSchema } from '@ferretry/plugin-acp/contract';
 import { z } from 'zod';
+import { isMarkerCallId } from '../../contract/wire-app-marker.ts';
 
 export type { AppRef };
 
 /** The shared `AppRef` an agent recorded, or nothing: the one parser every reader of a marker hands in. */
-export const parseAppRef = (value: unknown): AppRef | undefined => {
+const parseAppRef = (value: unknown): AppRef | undefined => {
   const parsed = AppRefSchema.safeParse(value);
   return parsed.success ? parsed.data : undefined;
+};
+
+/** What an app marker names: the ACP call the app belongs to, and the app. */
+export interface AppMarker {
+  readonly call: string;
+  readonly app: AppRef;
+}
+
+/** The `{call, app}` an app marker holds, or nothing: the one parser the browser hands `splitAppMarker`. */
+export const parseAppMarker = (value: unknown): AppMarker | undefined => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const { call, app, ...rest } = value as Record<string, unknown>;
+  const ref = parseAppRef(app);
+  return Object.keys(rest).length === 0 && isMarkerCallId(call) && ref !== undefined ? { app: ref, call } : undefined;
 };
 
 /** Static shell, served by the app's own origin. Not exported from the package: only this half mounts it. */

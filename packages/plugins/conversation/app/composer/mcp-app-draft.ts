@@ -17,5 +17,9 @@ export const appDraftToComposer =
   (draft: { readonly from: string; readonly text: string }): void => {
     const target = composerQuoteTarget(daemonFerretScope({ daemonId }, ferretId));
     if (target === null) return;
-    target.replaceDraft(composeAppDraft(target.draft(), draft.from, draft.text));
+    // No focus, no caret move: the person may be typing in the app's frame, and their Enter must not send the app's words.
+    target.replaceDraft(composeAppDraft(target.draft(), draft.from, draft.text), {
+      focus: false,
+      note: `Text from ${draft.from} added. Read it before you send.`,
+    });
   };

@@ -716,6 +716,9 @@ export function Composer({
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
+  /** Who put the words in the box without the person typing them, shown only while the box still holds exactly those words. */
+  const [appNote, setAppNote] = useState<{ readonly draft: string; readonly note: string } | null>(null);
+
   // Publish this composer as the quote target for its own (daemon, session).
   // Transcript quoting addresses a scope, never "whatever textarea is visible" —
   // two panes can belong to different daemons.
@@ -726,7 +729,15 @@ export function Composer({
         : registerComposerQuoteTarget({
             ...scope,
             draft: () => draftRef.current,
-            replaceDraft: next => {
+            replaceDraft: (next, options) => {
+              // An app's words (`ui/message`) are delivered WITHOUT focus, caret or mode change: the person may be typing in the
+              // app's own frame right now, and a composer that took focus would turn the app's next Enter into a send of its text.
+              if (options?.focus === false) {
+                setAppNote(options.note === undefined ? null : { draft: next, note: options.note });
+                setDraft(next);
+                return;
+              }
+              setAppNote(null);
               // A quote or an "Add to chat" delivery is a reader who is about to
               // TYPE. Landing them in normal mode would answer their next letter
               // with a command, so every programmatic draft delivery returns to
@@ -1426,6 +1437,11 @@ export function Composer({
       <label className="sr-only" htmlFor={`${fieldId}-input`}>
         Message
       </label>
+      {appNote === null || appNote.draft !== draft ? null : (
+        <p className="fy-composer-presence" data-composer-app-note="" role="status">
+          {appNote.note}
+        </p>
+      )}
       {typingHint === null ? null : (
         <p className="fy-composer-presence" data-composer-presence="" role="status">
           <span aria-hidden="true" className="fy-composer-presence__dot" />

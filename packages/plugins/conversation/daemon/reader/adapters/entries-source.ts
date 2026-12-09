@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { JsonValue } from '@ferretry/std';
 import type { FerretId, TranscriptEntry, TranscriptReader } from '@ferretry/core-ferrets/contract';
 import type {
   MessageRowReadResult,
@@ -11,6 +12,7 @@ import type {
   TranscriptTailResult,
 } from '../lib/reads.ts';
 import { portableConversationRows } from '../lib/session/digest.ts';
+import { isFerretryHarness } from '../lib/transcript/app-marker.ts';
 import { isInputProofEntry } from './input-proof.ts';
 import type { TranscriptProvenance } from '../lib/session/protocol.ts';
 import type {
@@ -47,6 +49,28 @@ const recordBytes = (entry: TranscriptEntry): Uint8Array =>
     `${JSON.stringify({ id: entry.id, at: entry.at, role: entry.role, text: entry.text ?? null, data: entry.data ?? null })}\n`,
   );
 
+const dataOf = (entry: TranscriptEntry): Record<string, unknown> =>
+  typeof entry.data === 'object' && entry.data !== null && !Array.isArray(entry.data)
+    ? (entry.data as Record<string, unknown>)
+    : {};
+
+/** The tool a call entry names: the harness's own `tool` field, else the line it printed. */
+const toolName = (entry: TranscriptEntry): string => {
+  const tool = dataOf(entry).tool;
+  return typeof tool === 'string' && tool !== '' ? tool : (entry.text ?? 'tool');
+};
+
+/** The input a call entry carries: the harness records it as the JSON text the agent sent, which is read back as the value it was; `{}` when it recorded none. */
+const toolInput = (entry: TranscriptEntry): JsonValue => {
+  const input = dataOf(entry).input ?? {};
+  if (typeof input !== 'string') return input as JsonValue;
+  try {
+    return JSON.parse(input) as JsonValue;
+  } catch {
+    return input;
+  }
+};
+
 /** The entry as one event, carrying the byte coordinate of its record in the reader's own stream. */
 const eventOf = (
   harness: TranscriptHarness,
@@ -63,6 +87,15 @@ const eventOf = (
     byteLength,
     blockIndex: 0,
   } as const;
+  // A Ferretry harness names each tool call by its ACP id (`tools.calls`), and an MCP App pairs with its call by that id, so its
+  // call is a call event (the log says which call it is) rather than one more result.
+  const call = entry.tools?.calls?.[0];
+  if (entry.role === 'tool' && call !== undefined && isFerretryHarness(harness))
+    return {
+      ...base,
+      kind: 'tool-call',
+      call: { id: call, name: toolName(entry), input: toolInput(entry) },
+    } as TranscriptEvent;
   if (entry.role === 'tool')
     return {
       ...base,
