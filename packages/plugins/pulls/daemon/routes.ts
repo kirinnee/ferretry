@@ -18,8 +18,8 @@ export interface PullsServices {
   readonly projects: Pick<ProjectsApi, 'find'>;
   readonly accounts: Pick<GitAccountsApi, 'list'>;
   readonly nowMs: () => number;
-  /** E7: what a post needs besides the client (Gate's audit door, the exactly-once ledger). */
-  readonly post: Pick<PostServices, 'record' | 'ledger' | 'log'>;
+  /** E7: what a post needs besides the client (Gate's audit door). */
+  readonly post: Pick<PostServices, 'record' | 'log'>;
 }
 
 /** Each unit adds ONE line here, naming its routes. */

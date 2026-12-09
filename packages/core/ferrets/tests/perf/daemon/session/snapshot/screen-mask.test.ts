@@ -30,6 +30,11 @@ describe('F-0326 #U4 the masker stays inside the stop bound on a big, busy scree
             for (const line of lines) asked += line.length;
             return scope.lines(lines);
           },
+          // A screen is past the sync `lines`' 64 KiB, so the masker asks the sliced one.
+          linesAsync: async lines => {
+            for (const line of lines) asked += line.length;
+            return (await scope.linesAsync?.(lines)) ?? scope.lines(lines);
+          },
         },
         screen,
       ),

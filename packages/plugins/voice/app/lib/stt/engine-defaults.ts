@@ -2,12 +2,10 @@
  * WHICH ENGINE A DEVICE DICTATES WITH WHEN NOBODY HAS PICKED ONE — from the on-device speech research
  * of 2026-10-22 (`research-numbers.ts`), and the owner's call of 2026-11-20 ("voice default to parakeet 110M"):
  *
- *   - EVERY device, phone or computer, defaults to Parakeet TDT 110M: as accurate as Parakeet 0.6B on
- *     everyday speech, a fifth of the download, a third of the memory, and its text arrives 1.7 s after
- *     Stop on a phone-speed CPU where 0.6B takes 7.1 s;
- *   - Parakeet TDT 0.6B v3 stays one press away under "Show every engine": it is the most accurate engine
- *     measured and the only multilingual one, for a person who picks it. A pick is never changed — only an
- *     unset engine reads as 110M.
+ *   - EVERY device, phone or computer, defaults to Parakeet TDT 110M: its text arrives 1.7 s after Stop on a
+ *     phone-speed CPU, with a download of about 150 MB. Google live words (the larger Parakeet 0.6B, run on
+ *     LiteRT) and the browser's own voice are the other two engines (V-6b cut the rest). A pick is never
+ *     changed — only an unset engine reads as 110M; a pick naming a removed engine reads as unset.
  *
  * The order is: the device's own choice (Settings › Voice), then the machine's default (`voice.yaml`,
  * chosen in setup) — whose "parakeet" means "Parakeet on this device", so it resolves to this device

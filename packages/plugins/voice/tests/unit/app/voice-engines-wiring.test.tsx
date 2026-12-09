@@ -15,11 +15,8 @@ const BUILT_WITHOUT = 'built without the on-device speech engine';
 const client = { call: async () => ({}) } as never;
 
 const assets = {
-  workerUrl: '/assets/parakeet-worker-aaaa.js',
-  runtimeUrl: '/assets/ort-wasm-simd-threaded-bbbb.wasm',
   sherpa: { workerUrl: '/assets/sherpa-worker-cccc.js', runtimeUrl: '/assets/asr-dddd.wasm' },
-  vosk: { workerUrl: '/assets/vosk-worker-eeee.js', runtimeUrl: '/assets/vosk-ffff.wasm' },
-  whisper: { workerUrl: '/assets/whisper-worker-gggg.js', runtimeUrl: '/assets/ort-wasm-simd-threaded-bbbb.wasm' },
+  google: { workerUrl: '/assets/google-worker-eeee.js', runtimeUrl: '/assets/audio-ffff.wasm' },
 };
 
 let mounted: Mounted | null = null;
@@ -87,13 +84,13 @@ describe('the Voice app half in the built app', () => {
     expect(index).toContain('loadSpeechAssets');
   });
 
-  test('speech-assets.ts binds the worker and binary of all five engines', () => {
+  test('speech-assets.ts binds the worker and binary of both on-device engines', () => {
     const file = source('../../../app/speech-assets.ts');
-    for (const worker of ['parakeet', 'sherpa', 'vosk', 'whisper'])
-      expect(file).toContain(`./worker/${worker}-worker.ts?worker&url`);
-    for (const binary of ['sherpa-runtime-wasm?url', 'vosk.wasm?url', 'ort-wasm-simd-threaded.wasm?url'])
+    for (const worker of ['sherpa', 'google']) expect(file).toContain(`./worker/${worker}-worker.ts?worker&url`);
+    for (const binary of ['sherpa-runtime-wasm?url', 'audio_wasm_module_internal.wasm?url'])
       expect(file).toContain(binary);
-    for (const key of ['workerUrl', 'runtimeUrl', 'sherpa:', 'vosk:', 'whisper:']) expect(file).toContain(key);
+    for (const key of ['sherpa:', 'google:']) expect(file).toContain(key);
+    for (const removed of ['parakeet-worker', 'ort-wasm']) expect(file).not.toContain(removed);
   });
 
   test('the shell’s Vite config takes the speech workers and resolutions from Voice', () => {
@@ -104,16 +101,15 @@ describe('the Voice app half in the built app', () => {
     expect(config).toContain('alias: voiceBuild.alias');
   });
 
-  test('the worker build is ES modules with the eval-free Vosk glue; the aliases name the sherpa loader and binary', () => {
+  test('the worker build is ES modules; the aliases name the sherpa loader and binary', () => {
     expect(voiceBuild.worker.format).toBe('es');
-    expect(voiceBuild.worker.plugins().map(plugin => plugin.name)).toEqual(['fy-vosk-eval-free-glue']);
+    expect(voiceBuild.worker.plugins()).toEqual([]);
     const replacements = voiceBuild.alias.map(entry => entry.replacement);
-    expect(replacements).toContain('onnxruntime-web/wasm');
+    expect(replacements.some(path => path.includes('onnxruntime'))).toBe(false);
     expect(replacements.some(path => path.endsWith('/prebuilt/asr.wasm'))).toBe(true);
     expect(replacements.some(path => /\/asr-[A-Za-z0-9_-]+\.js$/u.test(path))).toBe(true);
     const aliased = (id: string) => voiceBuild.alias.find(entry => entry.find.test(id))?.replacement;
-    expect(aliased('onnxruntime-web')).toBe('onnxruntime-web/wasm');
-    expect(aliased('onnxruntime-web/webgpu')).toBe('onnxruntime-web/wasm');
-    expect(aliased('onnxruntime-web/ort-wasm-simd-threaded.wasm')).toBeUndefined();
+    expect(aliased('onnxruntime-web')).toBeUndefined();
+    expect(aliased('sherpa-glue')).toBeDefined();
   });
 });

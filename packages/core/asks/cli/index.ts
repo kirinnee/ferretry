@@ -1,5 +1,7 @@
 import { implementCli } from '@ferretry/kernel/manifest';
+import { milliseconds } from '@ferretry/std';
 import manifest from '../manifest.ts';
+import { callOnce, MAY_HAVE_APPLIED_WORDS } from '../contract/index.ts';
 import { AsksController } from './lib/controller.ts';
 import { itemVerbs } from './lib/item-verbs.ts';
 import { composeNoticeRequest } from './lib/notify.ts';
@@ -77,7 +79,23 @@ export default implementCli(manifest, {
           } catch (error) {
             return fail(error instanceof Error ? error.message : String(error));
           }
-          await client.call('POST /v1/ferrets/:ferretId/agenda', { params: { ferretId: ferret }, body: request });
+          // One id per call, on every send of it: the daemon applies a request once per id.
+          const headers = { 'x-fy-request-id': crypto.randomUUID() };
+          const sent = await callOnce(
+            () =>
+              client.call('POST /v1/ferrets/:ferretId/agenda', {
+                params: { ferretId: ferret },
+                body: request,
+                headers,
+              }),
+            () => client.call('GET /v1/ferrets/:ferretId/agenda', { params: { ferretId: ferret } }),
+            { pause: async ms => void (await ctx.sleep?.(milliseconds(ms))) },
+          );
+          if (sent.kind === 'may-have-applied') {
+            io.err(`${MAY_HAVE_APPLIED_WORDS}\n`);
+            io.out(`${JSON.stringify(sent.reconciled).slice(0, 2_000)}\n`);
+            return 1;
+          }
           io.out(`Sent. The owner sees it in this ferret's agenda${buzzes ? ' and their phone buzzes' : ''}.\n`);
           return 0;
         },

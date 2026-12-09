@@ -92,46 +92,46 @@ describe('isWorkerScriptUrl', () => {
   });
 
   it('accepts the speech worker the build emits, and its dev-server address', () => {
-    expect(isWorkerScriptUrl('/assets/parakeet-worker-D-Ue--TH.js')).toBe(true);
-    expect(isWorkerScriptUrl(DEV('parakeet'))).toBe(true);
-    expect(isWorkerScriptUrl('/assets/whisper-worker-CgpPCptw.js')).toBe(true);
-    expect(isWorkerScriptUrl(DEV('whisper'))).toBe(true);
+    expect(isWorkerScriptUrl('/assets/sherpa-worker-D-Ue--TH.js')).toBe(true);
+    expect(isWorkerScriptUrl(DEV('sherpa'))).toBe(true);
+    expect(isWorkerScriptUrl('/assets/google-worker-CgpPCptw.js')).toBe(true);
+    expect(isWorkerScriptUrl(DEV('google'))).toBe(true);
     expect(isWorkerScriptUrl('/assets/sherpa-worker-BxnMm6wE.js')).toBe(true);
     expect(isWorkerScriptUrl(DEV('sherpa'))).toBe(true);
     for (const url of [
-      '/assets/parakeet-worker-.js',
-      '/assets/parakeet-worker-abc.js?x=1',
-      'https://evil.test/assets/parakeet-worker-abc.js',
-      '/app/assets/parakeet-worker-abc.js',
+      '/assets/sherpa-worker-.js',
+      '/assets/sherpa-worker-abc.js?x=1',
+      'https://evil.test/assets/sherpa-worker-abc.js',
+      '/app/assets/sherpa-worker-abc.js',
       '/assets/other-worker-abc.js',
-      DEV('parakeet').replace('?worker_file&type=module', ''),
+      DEV('sherpa').replace('?worker_file&type=module', ''),
     ]) {
       expect(isWorkerScriptUrl(url)).toBe(false);
     }
   });
 
   it('accepts the dev server\u2019s address of Voice\u2019s workers wherever the checkout is, and no other file or path', () => {
-    expect(isWorkerScriptUrl(DEV('parakeet', '/Users/jo-1/My Code/ferretry.worktrees/g22'))).toBe(true);
-    expect(isWorkerScriptUrl(DEV('whisper', '/home/dev/a.b_c-d'))).toBe(true);
+    expect(isWorkerScriptUrl(DEV('sherpa', '/Users/jo-1/My Code/ferretry.worktrees/g22'))).toBe(true);
+    expect(isWorkerScriptUrl(DEV('google', '/home/dev/a.b_c-d'))).toBe(true);
     // A URL parser writes a space as %20; any other escape is refused.
-    expect(isWorkerScriptUrl(DEV('whisper', '/home/dev/My%20Code'))).toBe(true);
+    expect(isWorkerScriptUrl(DEV('google', '/home/dev/My%20Code'))).toBe(true);
     // The shape measured from a running dev server in a worktree (a dot-led folder name).
     expect(isWorkerScriptUrl(DEV('google', '/home/dev/Workspace/ferretry/.worktrees/g22'))).toBe(true);
     for (const url of [
       DEV('evil'),
-      DEV('parakeet', '/home/dev/../../etc'),
-      DEV('parakeet', '/home/dev/./x'),
-      DEV('parakeet', '/..'),
-      DEV('parakeet', '/home/dev/%2e%2e'),
-      DEV('parakeet', '/home/dev/a%2Fb'),
-      DEV('parakeet', '/home/dev//x'),
-      DEV('parakeet').replace('/@fs', '/@fsx'),
-      DEV('parakeet').replace('/plugins/voice/', '/plugins/other/'),
-      DEV('parakeet').replace('/app/worker/', '/app/lib/worker/'),
-      `https://evil.test${DEV('parakeet')}`,
-      `${DEV('parakeet')}&x=1`,
-      DEV('parakeet').replace('/@fs/', '/@fs/%2e%2e/'),
-      '/src/worker/parakeet-worker.ts?worker_file&type=module',
+      DEV('sherpa', '/home/dev/../../etc'),
+      DEV('sherpa', '/home/dev/./x'),
+      DEV('sherpa', '/..'),
+      DEV('sherpa', '/home/dev/%2e%2e'),
+      DEV('sherpa', '/home/dev/a%2Fb'),
+      DEV('sherpa', '/home/dev//x'),
+      DEV('sherpa').replace('/@fs', '/@fsx'),
+      DEV('sherpa').replace('/plugins/voice/', '/plugins/other/'),
+      DEV('sherpa').replace('/app/worker/', '/app/lib/worker/'),
+      `https://evil.test${DEV('sherpa')}`,
+      `${DEV('sherpa')}&x=1`,
+      DEV('sherpa').replace('/@fs/', '/@fs/%2e%2e/'),
+      '/src/worker/sherpa-worker.ts?worker_file&type=module',
     ]) {
       expect(isWorkerScriptUrl(url)).toBe(false);
     }
@@ -139,14 +139,14 @@ describe('isWorkerScriptUrl', () => {
 
   it('refuses the dev server address outside development mode (a release)', () => {
     delete process.env.DEV;
-    expect(isWorkerScriptUrl(DEV('parakeet'))).toBe(false);
-    expect(() => trustedWorkerUrl(DEV('parakeet'))).toThrow(TypeError);
+    expect(isWorkerScriptUrl(DEV('sherpa'))).toBe(false);
+    expect(() => trustedWorkerUrl(DEV('sherpa'))).toThrow(TypeError);
   });
 
   it('accepts the Durian worker chunk the build emits, and nothing near it', () => {
     expect(isWorkerScriptUrl('/assets/durian-worker-DonRcPBX.js')).toBe(true);
     expect(isDurianWorkerScriptUrl('/assets/durian-worker-a_b-9.js')).toBe(true);
-    expect(isDurianWorkerScriptUrl('/assets/parakeet-worker-abc.js')).toBe(false);
+    expect(isDurianWorkerScriptUrl('/assets/sherpa-worker-abc.js')).toBe(false);
     for (const url of [
       '/assets/durian-worker-.js',
       '/assets/durian-worker-abc.js?x=1',
@@ -207,17 +207,10 @@ describe('isWorkerScriptUrl', () => {
     }
   });
 
-  it('accepts the Vosk speech worker the build emits, and its dev-server address', () => {
-    expect(isWorkerScriptUrl('/assets/vosk-worker-DonRcPBX.js')).toBe(true);
-    expect(isWorkerScriptUrl(DEV('vosk'))).toBe(true);
-    for (const url of [
-      '/assets/vosk-worker-.js',
-      '/assets/vosk-worker-abc.js?x=1',
-      'https://evil.test/assets/vosk-worker-abc.js',
-      '/assets/vosk-abc.js',
-      DEV('vosk').replace('?worker_file&type=module', ''),
-    ]) {
-      expect(isWorkerScriptUrl(url)).toBe(false);
+  it('refuses the speech workers this build no longer emits', () => {
+    for (const removed of ['parakeet', 'vosk', 'whisper']) {
+      expect(isWorkerScriptUrl(`/assets/${removed}-worker-DonRcPBX.js`)).toBe(false);
+      expect(isWorkerScriptUrl(DEV(removed))).toBe(false);
     }
   });
 

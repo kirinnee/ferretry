@@ -133,6 +133,8 @@ export const startWorld = async (options: { readonly seed: number; readonly talk
           'content-type': 'application/json',
           'x-ferretry-client': 'cli',
           ...(ferret === undefined ? {} : { 'x-ferretry-session-id': ferret }),
+          // Every mutating route is exactly-once (CORE-6b): one id per logical call.
+          ...(method === 'GET' ? {} : { 'x-fy-request-id': crypto.randomUUID() }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
       });

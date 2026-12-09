@@ -51,7 +51,7 @@ const buildLog = (records: TranscriptionLogRecords | null = fakeRecords()): Tran
 
 const dictation = (overrides: Partial<NewTranscriptionEntry> = {}): NewTranscriptionEntry => ({
   at: NOW,
-  engine: 'parakeet',
+  engine: 'parakeet-tdt-110m',
   raw: 'um hello there',
   outcome: 'inserted',
   ...overrides,
@@ -133,7 +133,7 @@ const refusing = async (): Promise<void> => {
 };
 
 describe('textOf', () => {
-  const entry: TranscriptionEntry = { id: 'a', at: 1, engine: 'parakeet', raw: 'raw', outcome: 'pending' };
+  const entry: TranscriptionEntry = { id: 'a', at: 1, engine: 'parakeet-tdt-110m', raw: 'raw', outcome: 'pending' };
 
   it('should prefer the words the owner edited in, then the cleaned text, then the raw', () => {
     expect(textOf({ ...entry, inserted: 'edited', cleaned: 'clean' })).toBe('edited');
@@ -145,7 +145,7 @@ describe('textOf', () => {
 describe('TranscriptionLogSettings timings', () => {
   const timed = (speechMs: number, cleanupMs: number): NewTranscriptionEntry['timeline'] => ({
     totalMs: speechMs + cleanupMs + 50,
-    speech: { engine: 'parakeet', totalMs: speechMs },
+    speech: { engine: 'parakeet-tdt-110m', totalMs: speechMs },
     cleanup: { provider: 'groq', via: 'device', outcome: 'cleaned', attempts: 1, totalMs: cleanupMs },
   });
 
@@ -212,7 +212,7 @@ describe('TranscriptionLogSettings', () => {
     // Assert
     const [first, second, third] = entries(view);
     expect(first).toContain(callTime(NOW));
-    expect(first).toContain('Fix the build · Parakeet in-browser · 2.3 s · Polish prompt · Discarded');
+    expect(first).toContain('Fix the build · Parakeet 110M in-browser · 2.3 s · Polish prompt · Discarded');
     expect(first).toContain('Heard: um hello there');
     expect(first).toContain('Cleaned: Hello there.');
     expect(second).toContain('Web Speech · Not decided');

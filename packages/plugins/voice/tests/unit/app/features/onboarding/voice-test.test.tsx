@@ -24,8 +24,8 @@ import { interact, mount, must } from '../../../../support/app/dom.ts';
 import { settleUntil } from '../../../../support/app/settle.ts';
 
 const MODEL = must(
-  ON_DEVICE_MODELS.find(model => model.id === 'sherpa-zipformer-en'),
-  'the Sherpa model',
+  ON_DEVICE_MODELS.find(model => model.id === 'parakeet-tdt-110m'),
+  'the Parakeet 110M model',
 );
 
 class Store implements ModelInstaller {
@@ -125,9 +125,7 @@ describe('<VoiceTest> permission', () => {
     const mic = micOf({ kind: 'prompt' });
     const voices = await voicesOf(voiceOf(INSTALLED, 'hi'));
     const { controller } = speakerOf();
-    const view = await mount(
-      withSpeech(controller, <VoiceTest pick="sherpa-zipformer-en" voices={voices} mic={mic} />),
-    );
+    const view = await mount(withSpeech(controller, <VoiceTest pick="parakeet-tdt-110m" voices={voices} mic={mic} />));
     await settleUntil(() => action(view.container, 'allow') !== null, 'the Allow button', interact);
     expect(mic.requests).toBe(0);
     expect(action(view.container, 'record')?.disabled).toBe(true);
@@ -142,9 +140,7 @@ describe('<VoiceTest> permission', () => {
     const mic = micOf({ kind: 'denied', message: MIC_DENIED_MESSAGE }, { kind: 'denied', message: MIC_DENIED_MESSAGE });
     const voices = await voicesOf(voiceOf(INSTALLED, 'hi'));
     const { controller } = speakerOf();
-    const view = await mount(
-      withSpeech(controller, <VoiceTest pick="sherpa-zipformer-en" voices={voices} mic={mic} />),
-    );
+    const view = await mount(withSpeech(controller, <VoiceTest pick="parakeet-tdt-110m" voices={voices} mic={mic} />));
     await settleUntil(() => view.container.querySelector('[data-mic="denied"]') !== null, 'the denied line', interact);
     expect(view.container.textContent).toContain('lock icon');
     expect(action(view.container, 'allow')?.textContent).toContain('Try again');
@@ -156,9 +152,7 @@ describe('<VoiceTest> permission', () => {
     const mic = micOf({ kind: 'unavailable', message: 'No microphone was found.', retry: true });
     const voices = await voicesOf(voiceOf(INSTALLED, 'hi'));
     const { controller } = speakerOf();
-    const view = await mount(
-      withSpeech(controller, <VoiceTest pick="sherpa-zipformer-en" voices={voices} mic={mic} />),
-    );
+    const view = await mount(withSpeech(controller, <VoiceTest pick="parakeet-tdt-110m" voices={voices} mic={mic} />));
     await settleUntil(
       () => view.container.querySelector('[data-mic="unavailable"]') !== null,
       'the unavailable line',
@@ -178,7 +172,7 @@ describe('<VoiceTest> record a line', () => {
     const view = await mount(
       withSpeech(
         controller,
-        <VoiceTest pick="sherpa-zipformer-en" voices={voices} mic={micOf({ kind: 'granted' })} clock={FAST} />,
+        <VoiceTest pick="parakeet-tdt-110m" voices={voices} mic={micOf({ kind: 'granted' })} clock={FAST} />,
       ),
     );
     await settleUntil(() => action(view.container, 'record')?.disabled === false, 'Record to unlock', interact);
@@ -196,7 +190,7 @@ describe('<VoiceTest> record a line', () => {
     const quiet = await mount(
       withSpeech(
         controller,
-        <VoiceTest pick="sherpa-zipformer-en" voices={silent} mic={micOf({ kind: 'granted' })} clock={FAST} />,
+        <VoiceTest pick="parakeet-tdt-110m" voices={silent} mic={micOf({ kind: 'granted' })} clock={FAST} />,
       ),
     );
     await settleUntil(() => action(quiet.container, 'record')?.disabled === false, 'Record to unlock', interact);
@@ -215,7 +209,7 @@ describe('<VoiceTest> record a line', () => {
     const failed = await mount(
       withSpeech(
         controller,
-        <VoiceTest pick="sherpa-zipformer-en" voices={broken} mic={micOf({ kind: 'granted' })} clock={FAST} />,
+        <VoiceTest pick="parakeet-tdt-110m" voices={broken} mic={micOf({ kind: 'granted' })} clock={FAST} />,
       ),
     );
     await settleUntil(() => action(failed.container, 'record')?.disabled === false, 'Record to unlock', interact);
@@ -229,10 +223,10 @@ describe('<VoiceTest> record a line', () => {
     const voices = await voicesOf(voiceOf({ state: 'absent' }, 'hi'));
     const { controller } = speakerOf();
     const absent = await mount(
-      withSpeech(controller, <VoiceTest pick="sherpa-zipformer-en" voices={voices} mic={micOf({ kind: 'granted' })} />),
+      withSpeech(controller, <VoiceTest pick="parakeet-tdt-110m" voices={voices} mic={micOf({ kind: 'granted' })} />),
     );
     await settleUntil(
-      () => absent.container.textContent?.includes('Install Sherpa') === true,
+      () => absent.container.textContent?.includes('Install Parakeet 110M') === true,
       'the install note',
       interact,
     );
@@ -253,7 +247,7 @@ describe('<VoiceTest> hear a sample', () => {
     const voices = await voicesOf(voiceOf(INSTALLED, 'hi'));
     const { controller, said } = speakerOf();
     const view = await mount(
-      withSpeech(controller, <VoiceTest pick="sherpa-zipformer-en" voices={voices} mic={micOf({ kind: 'granted' })} />),
+      withSpeech(controller, <VoiceTest pick="parakeet-tdt-110m" voices={voices} mic={micOf({ kind: 'granted' })} />),
     );
     await interact(() => action(view.container, 'play')?.click());
     expect(said).toEqual([SAMPLE_LINE]);
@@ -265,7 +259,7 @@ describe('<VoiceTest> hear a sample', () => {
     const voices = await voicesOf(voiceOf(INSTALLED, 'hi'));
     const { controller } = speakerOf(false);
     const view = await mount(
-      withSpeech(controller, <VoiceTest pick="sherpa-zipformer-en" voices={voices} mic={micOf({ kind: 'granted' })} />),
+      withSpeech(controller, <VoiceTest pick="parakeet-tdt-110m" voices={voices} mic={micOf({ kind: 'granted' })} />),
     );
     expect(view.container.textContent).toContain('no voice to read aloud');
     expect(action(view.container, 'play')?.disabled).toBe(true);

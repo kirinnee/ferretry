@@ -1,5 +1,6 @@
 import type { CliContext, Manifest, VerbInvocation } from '@ferretry/kernel/manifest';
 import type { AsksController } from './controller.ts';
+import { milliseconds } from '@ferretry/std';
 import { RouteAgendaGateway } from './gateway.ts';
 import type { IAgendaPrompt } from './ports.ts';
 import { type Flags, type GrammarName, readVerb } from './verb-flags.ts';
@@ -7,7 +8,7 @@ import { type Flags, type GrammarName, readVerb } from './verb-flags.ts';
 /** What the item verbs read of the shell: the plugin client, the terminal, the environment, files, the clock and a yes. */
 type ItemVerbContext<M extends Manifest> = Pick<
   CliContext<M>,
-  'client' | 'io' | 'env' | 'readText' | 'clock' | 'confirm'
+  'client' | 'io' | 'env' | 'readText' | 'clock' | 'confirm' | 'sleep'
 >;
 
 /**
@@ -20,7 +21,7 @@ export function itemVerbs<M extends Manifest, C extends AsksController>(
   ctx: ItemVerbContext<M>,
   make: (...args: ConstructorParameters<typeof AsksController>) => C,
 ) {
-  const { client, io, env, readText, clock, confirm } = ctx;
+  const { client, io, env, readText, clock, confirm, sleep } = ctx;
   const own = env?.FY_SESSION_ID?.trim() || undefined;
   const prompt: IAgendaPrompt | undefined =
     io.isTty && confirm !== undefined
@@ -28,7 +29,12 @@ export function itemVerbs<M extends Manifest, C extends AsksController>(
       : undefined;
   const controller = (): C =>
     make(
-      new RouteAgendaGateway(client, own),
+      new RouteAgendaGateway(
+        client,
+        own,
+        sentence => io.err(`${sentence}\n`),
+        async ms => void (await sleep?.(milliseconds(ms))),
+      ),
       { success: message => io.out(`${message}\n`), diagnostic: message => io.err(`${message}\n`) },
       own,
       readText === undefined ? undefined : { read: readText },
