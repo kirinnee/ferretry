@@ -288,6 +288,42 @@ describe('instruction files', () => {
       await instructionPaths(fake({}), { ...search, globalFiles: [], extra: ['https://example.com/x.md'] }),
     ).toEqual([]);
   });
+
+  it('should add configured extra files: absolute by glob, `~/` from home, relative by search upward', async () => {
+    const globbed: [string, string][] = [];
+    const fs: InstructionFs = {
+      ...fake({ '/w/app/rules.md': 'R' }),
+      glob: (pattern, directory) => {
+        globbed.push([pattern, directory]);
+        return Promise.resolve([`${directory === '/' ? '' : directory}/${pattern}`]);
+      },
+    };
+    const paths = await instructionPaths(fs, {
+      ...search,
+      globalFiles: [],
+      home: '/home/me',
+      extra: ['/abs/dir/*.md', '/root.md', '~/notes/more.md', 'rules.md'],
+    });
+    expect(globbed).toEqual([
+      ['*.md', '/abs/dir'],
+      ['root.md', '/'],
+      ['more.md', '/home/me/notes'],
+    ]);
+    expect(paths).toEqual(['/abs/dir/*.md', '/root.md', '/home/me/notes/more.md', '/w/app/rules.md']);
+  });
+
+  it('should leave `~/` as a relative name when no home is known', async () => {
+    const found: string[] = [];
+    const fs: InstructionFs = {
+      ...fake({}),
+      findUp: name => {
+        found.push(name);
+        return Promise.resolve([]);
+      },
+    };
+    await instructionPaths(fs, { ...search, globalFiles: [], extra: ['~/x.md'] });
+    expect(found).toContain('~/x.md');
+  });
 });
 
 describe('strictTools', () => {

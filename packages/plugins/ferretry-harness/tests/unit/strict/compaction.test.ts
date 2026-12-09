@@ -462,3 +462,27 @@ describe('splitConversation (what stays verbatim)', () => {
     expect(splitConversation([], 15_000)).toBeUndefined();
   });
 });
+
+describe('estimatePrompt tool states on the measured anchor', () => {
+  it('should count an errored tool call’s message and ignore one still pending', () => {
+    const errored: Message['parts'][number] = {
+      type: 'tool',
+      tool: 'bash',
+      callId: 'e1',
+      input: { command: 'x' },
+      state: { status: 'error', error: ofTokens(40) },
+    };
+    const pending: Message['parts'][number] = {
+      type: 'tool',
+      tool: 'bash',
+      callId: 'p1',
+      input: { command: 'y' },
+      state: { status: 'pending' },
+    };
+    const messages: Message[] = [
+      user('u1', 'x'),
+      assistant('a1', [text('y'), errored, pending], { tokens: tokens(1_000, 100) }),
+    ];
+    expect(estimatePrompt(messages, NONE)).toEqual({ measured: 1_100, estimated: 40 });
+  });
+});
