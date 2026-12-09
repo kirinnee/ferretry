@@ -66,8 +66,9 @@ export interface LoginKindDeps {
   /** The login health job's hint door: reads this login's file soon (single flight, 30 s floor). The hint decides nothing. */
   hintEnded?(id: string): void;
   /**
-   * A Codex start's claim on the login's sign-in file: waits (at most 30 s) for a health refresh already running on it, then
-   * marks the start in progress so no refresh begins until the returned release runs. Absent: no refresh job exists.
+   * A Codex start's claim on the login's sign-in file: waits (at most 40 s) for a health refresh already running on it, then
+   * marks the start in progress so no refresh begins until the returned release runs. Rejects (`LaunchWaitTimeout`) when the
+   * refresh is still running at the end of the wait: the start is refused. Absent: no refresh job exists.
    */
   holdLaunch?(id: string): Promise<() => void>;
 }
@@ -237,7 +238,16 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
             const unavailable = (sentence: string): LoginCredentialAnswer => ({ kind: 'unavailable', sentence });
             known(login, key);
             if (harness !== harnessKey('codex')) return unavailable(`the login ${login} is spent by Codex only`);
-            const releaseLaunch = (await deps.holdLaunch?.(login)) ?? (() => undefined);
+            let releaseLaunch: () => void;
+            try {
+              releaseLaunch = (await deps.holdLaunch?.(login)) ?? (() => undefined);
+            } catch (error) {
+              return unavailable(
+                error instanceof Error
+                  ? error.message
+                  : `the login ${login} is being renewed, so the ferret was not started`,
+              );
+            }
             try {
               // The store and the file's state come first; the status word is the cached reading, renewed below only when due.
               const problem = await deps.credentialProblem(login);

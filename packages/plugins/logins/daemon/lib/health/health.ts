@@ -17,7 +17,7 @@
  */
 import type { Clock } from '@ferretry/kernel/contract';
 import type { LoginEnded, LoginHealthState, LoginView } from '../../../contract/index.ts';
-import { instantFromEpochMs } from '@ferretry/std';
+import { instantFromEpochMs, milliseconds } from '@ferretry/std';
 import { SingleFlight } from '../credentials/token-refresh.ts';
 import { type HarnessKind, isKind } from '../shared/harness.ts';
 import {
@@ -38,6 +38,12 @@ export const HEALTH_BUDGET_MS = 45_000;
 export const HINT_FLOOR_MS = 30_000;
 /** A Codex login is renewed once its `last_refresh` is older than this (Codex itself renews at 8 d; its access token lives 10 d). */
 export const CODEX_IDLE_REFRESH_AFTER_MS = 6 * 24 * 60 * 60 * 1_000;
+/** Every step that reaches another plugin (the logins list, the roster, a mark) is given this long; a timeout is a "maybe". */
+export const PORT_DEADLINE_MS = 5_000;
+/** A login's own file read is given this long (the housekeeping worker's own deadline is 30 s). */
+const READ_DEADLINE_MS = 25_000;
+/** After a renewal that changed nothing (or failed), the same login is left alone this long. */
+export const REFRESH_BACKOFF_MS = 12 * 60 * 60 * 1_000;
 /** Refreshes running at once, machine-wide. */
 const MAX_CONCURRENT_REFRESHES = 2;
 
@@ -78,7 +84,7 @@ export interface LoginHealthPorts {
 }
 
 export interface LoginHealthOptions {
-  readonly clock: Pick<Clock, 'nowMs'>;
+  readonly clock: Pick<Clock, 'nowMs' | 'after'>;
   readonly leases: Pick<RefreshLeases, 'tryHoldRefresh' | 'launching'>;
   /**
    * The daily Claude keep-alive switch. SHIPPED OFF and not implemented: it stays off until the idle-vs-cap measurement and a
@@ -107,6 +113,13 @@ export class LoginHealth {
   readonly #flight = new SingleFlight<boolean>();
   readonly #lastRead = new Map<string, number>();
   readonly #refreshing = new Set<string>();
+  /** Logins whose mark to Ferrets is on its way (one at a time per login), and the newest one waiting behind it. */
+  readonly #marking = new Set<string>();
+  readonly #queuedMark = new Map<string, Effect>();
+  /** When a renewal last changed nothing (or failed) on a login: the back-off's start. */
+  readonly #noEffect = new Map<string, number>();
+  /** The held document was PRESENT but could not be read: it is never written over (the first warning is the only one). */
+  #unreadable = false;
 
   constructor(
     private readonly ports: LoginHealthPorts,
@@ -117,11 +130,30 @@ export class LoginHealth {
   load(): Promise<void> {
     this.#loading ??= this.ports.store
       .load()
-      .catch(() => ({}))
+      .catch(() => {
+        // A document that is there but cannot be read is NOT "none held": saving over it would restart every counter at 0
+        // and repeat keys (`loginId + signIn`) other plugins may have closed. It is kept in memory until the next restart.
+        this.#unreadable = true;
+        this.ports.warn('the login health state could not be read; it is kept in memory and left as it is on disk');
+        return {};
+      })
       .then(logins => {
         this.#held = { ...logins };
       });
     return this.#loading;
+  }
+
+  /**
+   * At boot: states every SAVED ended level to Ferrets at once, from the held state alone (no file read, no wait for the first
+   * pass), so a ferret already `login_ended` that exits right after a restart is not read as a crash. Idempotent on
+   * `loginId + signIn`; the passes state it again.
+   */
+  async reassertEnded(): Promise<void> {
+    await this.load();
+    for (const [id, entry] of Object.entries(this.#held ?? {})) {
+      if (entry.ended !== undefined)
+        this.#mark(id, { kind: 'ended', signIn: entry.ended.signIn, reason: entry.ended.reason });
+    }
   }
 
   /** What a row carries: the counter and, while it holds, the ended level. A cache read; nothing before the first load. */
@@ -143,7 +175,13 @@ export class LoginHealth {
   async pass(signal: AbortSignal): Promise<PassResult> {
     await this.load();
     const started = this.options.clock.nowMs();
-    const logins = await this.ports.logins();
+    const listed = await this.#within(() => this.ports.logins(), PORT_DEADLINE_MS);
+    // No list in time: nothing is examined and nothing is judged removed (the next pass tries again).
+    if (listed.timedOut) {
+      this.ports.warn('the logins list did not answer in time; this pass read nothing');
+      return { examined: 0, deferred: 0, refreshesStarted: 0 };
+    }
+    const logins = listed.value;
     // A login held in state and gone from the list was removed (a missed event is caught here): its counter moves up once.
     const present = new Set(logins.map(login => login.id));
     for (const [id, entry] of Object.entries(this.#held ?? {})) {
@@ -161,7 +199,7 @@ export class LoginHealth {
       const startedRefresh = await this.#flight
         .run(login.id, async () => {
           this.#lastRead.set(login.id, this.options.clock.nowMs());
-          return await this.#examine(login, true);
+          return (await this.#examine(login, true)).started;
         })
         .catch(() => false);
       if (startedRefresh) refreshesStarted += 1;
@@ -183,14 +221,48 @@ export class LoginHealth {
       await this.#flight.run(id, async () => false);
       return;
     }
-    const last = this.#lastRead.get(id);
-    if (last !== undefined && this.options.clock.nowMs() - last < HINT_FLOOR_MS) return;
-    const login = (await this.ports.logins()).find(candidate => candidate.id === id);
+    if (this.#withinFloor(id)) return;
+    const listed = await this.#within(() => this.ports.logins(), PORT_DEADLINE_MS);
+    if (listed.timedOut) return;
+    const login = listed.value.find(candidate => candidate.id === id);
     if (login === undefined) return;
+    // The floor again, after the await: a read that finished while the list was coming back already answered this hint.
+    if (this.#withinFloor(id)) return;
+    if (this.#flight.busy(id)) {
+      await this.#flight.run(id, async () => false);
+      return;
+    }
     await this.#flight.run(id, async () => {
       this.#lastRead.set(id, this.options.clock.nowMs());
-      return await this.#examine(login, false);
+      await this.#examine(login, false);
+      return false;
     });
+  }
+
+  #withinFloor(id: string): boolean {
+    const last = this.#lastRead.get(id);
+    return last !== undefined && this.options.clock.nowMs() - last < HINT_FLOOR_MS;
+  }
+
+  /**
+   * Runs `work` against a deadline. A rejection propagates; a timeout answers `timedOut` and the work, when it ends later,
+   * is ignored (its own rejection is swallowed so it never surfaces as an unhandled one).
+   */
+  async #within<T>(
+    work: () => Promise<T>,
+    deadlineMs: number,
+  ): Promise<{ readonly timedOut: false; readonly value: T } | { readonly timedOut: true }> {
+    const running = work();
+    running.catch(() => undefined);
+    let cancel: () => void = () => undefined;
+    const timeout = new Promise<{ readonly timedOut: true }>(resolve => {
+      cancel = this.options.clock.after(milliseconds(deadlineMs), () => resolve({ timedOut: true }));
+    });
+    try {
+      return await Promise.race([running.then(value => ({ timedOut: false as const, value })), timeout]);
+    } finally {
+      cancel();
+    }
   }
 
   /** `LoginSignedIn`: the counter goes up and the ended level clears at once; the next read decides the new sign-in. */
@@ -214,14 +286,24 @@ export class LoginHealth {
     this.#lastRead.delete(id);
   }
 
-  /** Reads one login, applies the step, and (a pass only) may start an idle Codex renewal. Returns whether it started one. */
-  async #examine(login: HealthLogin, mayRefresh: boolean): Promise<boolean> {
-    const reading = await this.ports.read(login.id).catch(() => undefined);
+  /** Reads one login, applies the step, and (a pass only) may start an idle Codex renewal: whether it did, and what was read. */
+  async #examine(
+    login: HealthLogin,
+    mayRefresh: boolean,
+  ): Promise<{ readonly started: boolean; readonly reading: HealthReading | undefined }> {
+    const reading = await this.#readLogin(login);
     const prev = this.#held?.[login.id];
     const step = observe(prev, reading?.observation ?? { kind: 'unknown' }, this.options.clock.nowMs());
     await this.#apply(login.id, step.entry, step.changed, step.effect);
-    if (!mayRefresh || reading === undefined || reading.observation.kind !== 'alive') return false;
-    return await this.#maybeRefresh(login, reading);
+    if (!mayRefresh || reading === undefined || reading.observation.kind !== 'alive')
+      return { started: false, reading };
+    return { started: await this.#maybeRefresh(login, reading), reading };
+  }
+
+  /** One bounded read; a timeout or a throw reads as "could not be made". */
+  async #readLogin(login: HealthLogin): Promise<HealthReading | undefined> {
+    const read = await this.#within(() => this.ports.read(login.id), READ_DEADLINE_MS).catch(() => undefined);
+    return read === undefined || read.timedOut ? undefined : read.value;
   }
 
   async #apply(id: string, entry: LoginHealthEntry, changed: boolean, effect: Effect | undefined): Promise<void> {
@@ -231,20 +313,51 @@ export class LoginHealth {
       this.#persist();
       this.ports.changed(id);
     }
-    if (effect === undefined) return;
-    try {
-      if (effect.kind === 'ended') await this.ports.marks?.ended?.(id, effect.signIn, effect.reason);
-      else await this.ports.marks?.restored?.(id, effect.signIn);
-    } catch {
-      // The mark is re-stated on the next pass; a Ferrets that refuses it is named once per failure, never fatal.
+    if (effect !== undefined) this.#mark(id, effect);
+  }
+
+  /**
+   * Tells Ferrets, WITHOUT the lane waiting for the answer: a mark that stalls behind Ferrets' own queue must not hold the
+   * shared housekeeping lane. One mark per login is on its way at a time (the newest one waits behind it); each is given
+   * {@link PORT_DEADLINE_MS}, and a timeout counts like a throw. The next pass states the level again either way.
+   */
+  #mark(id: string, effect: Effect): void {
+    if (this.#marking.has(id)) {
+      this.#queuedMark.set(id, effect);
+      return;
+    }
+    this.#marking.add(id);
+    void this.#sendMark(id, effect).finally(() => {
+      this.#marking.delete(id);
+      const next = this.#queuedMark.get(id);
+      if (next === undefined) return;
+      this.#queuedMark.delete(id);
+      this.#mark(id, next);
+    });
+  }
+
+  async #sendMark(id: string, effect: Effect): Promise<void> {
+    const failed = (): void =>
       this.ports.warn('Ferrets did not take the login mark; it is sent again on the next pass', {
         login: id,
         signIn: effect.signIn,
       });
+    try {
+      const sent = await this.#within(
+        () =>
+          (effect.kind === 'ended'
+            ? this.ports.marks?.ended?.(id, effect.signIn, effect.reason)
+            : this.ports.marks?.restored?.(id, effect.signIn)) ?? Promise.resolve(),
+        PORT_DEADLINE_MS,
+      );
+      if (sent.timedOut) failed();
+    } catch {
+      failed();
     }
   }
 
   #persist(): void {
+    if (this.#unreadable) return;
     const snapshot = { ...this.#held };
     this.#saving = this.#saving
       .then(() => this.ports.store.save(snapshot))
@@ -264,29 +377,41 @@ export class LoginHealth {
     if (last === undefined || this.options.clock.nowMs() - last <= CODEX_IDLE_REFRESH_AFTER_MS) return false;
     if (this.#refreshing.size >= MAX_CONCURRENT_REFRESHES || this.#refreshing.has(login.id)) return false;
     if (this.options.leases.launching(login.id)) return false;
-    // "Maybe a ferret is on it" is a no: a list that cannot be read never starts a renewal.
-    const live = await this.ports.liveFerrets(login.id).catch(() => undefined);
-    if (live !== 0) return false;
+    const idle = this.#noEffect.get(login.id);
+    if (idle !== undefined && this.options.clock.nowMs() - idle < REFRESH_BACKOFF_MS) return false;
+    // "Maybe a ferret is on it" is a no: a roster that cannot be read, or not in time, never starts a renewal.
+    const asked = await this.#within(() => this.ports.liveFerrets(login.id), PORT_DEADLINE_MS).catch(() => undefined);
+    if (asked === undefined || asked.timedOut || asked.value !== 0) return false;
     // Re-check after the await: another login's start may have taken the cap, or a start may have begun on this one.
-    if (this.#refreshing.size >= MAX_CONCURRENT_REFRESHES) return false;
+    if (this.#refreshing.size >= MAX_CONCURRENT_REFRESHES || this.#refreshing.has(login.id)) return false;
+    if (this.options.leases.launching(login.id)) return false;
     const release = this.options.leases.tryHoldRefresh(login.id);
     if (release === undefined) return false;
     this.#refreshing.add(login.id);
     // START AND RETURN: the lane never waits for the harness child. When it ends, the login is read once more.
     void this.ports
       .refresh(login.id)
-      .catch(() => {
-        this.ports.warn('the idle Codex renewal could not be run', { login: login.id });
-      })
-      .finally(() => {
+      .then(
+        () => true,
+        () => {
+          this.ports.warn('the idle Codex renewal could not be run', { login: login.id });
+          return false;
+        },
+      )
+      .then(async ran => {
         this.#refreshing.delete(login.id);
         release();
-      })
-      .then(async () => {
+        // A renewal that changed nothing (Codex renews only when it is due itself) or failed is not repeated every pass.
+        const after: { reading?: HealthReading } = {};
         await this.#flight.run(login.id, async () => {
           this.#lastRead.set(login.id, this.options.clock.nowMs());
-          return await this.#examine(login, false);
+          after.reading = (await this.#examine(login, false)).reading;
+          return false;
         });
+        const newest = after.reading?.lastRefreshAt;
+        const moved = newest !== undefined && newest > (reading.lastRefreshAt ?? 0);
+        if (!ran || !moved) this.#noEffect.set(login.id, this.options.clock.nowMs());
+        else this.#noEffect.delete(login.id);
       })
       .catch(() => undefined);
     return true;

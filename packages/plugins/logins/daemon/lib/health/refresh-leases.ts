@@ -5,14 +5,29 @@
  *
  * Both sides are Logins' own code, so the lease lives here: the health job takes it ({@link RefreshLeases.tryHoldRefresh})
  * and the Codex launch hook (`kinds.ts` `credential`, the one path every Codex start passes) holds it for the start and
- * waits at most {@link LAUNCH_WAIT_MS} for a refresh already running ({@link RefreshLeases.holdLaunch}).
+ * waits at most {@link LAUNCH_WAIT_MS} for a refresh already running ({@link RefreshLeases.holdLaunch}) and REFUSES the start
+ * when that wait runs out.
  * Process-local on purpose: one daemon owns a login's store.
  */
 import { milliseconds } from '@ferretry/std';
 import type { Clock } from '@ferretry/kernel/contract';
 
-/** How long a start waits for a refresh that is already running on its login. */
-export const LAUNCH_WAIT_MS = 30_000;
+/**
+ * How long a start waits for a refresh that is already running on its login. Strictly longer than the whole refresh bound:
+ * the lease is taken before the pre-spawn work (catalog read, status flight, file read), and the child itself is killed 30 s
+ * after the spawn (`token-refresh.ts` `TIMEOUT_MS`), so 30 s was not enough to outlast it. READ, not measured.
+ */
+export const LAUNCH_WAIT_MS = 40_000;
+
+/** A start waited for a running refresh and it was still running: the start is refused, never run beside it. */
+export class LaunchWaitTimeout extends Error {
+  constructor(login: string) {
+    super(
+      `the login ${login} is being renewed right now and did not finish in time, so the ferret was not started; try again in a minute`,
+    );
+    this.name = 'LaunchWaitTimeout';
+  }
+}
 
 export class RefreshLeases {
   readonly #refreshing = new Map<string, Promise<void>>();
@@ -51,18 +66,19 @@ export class RefreshLeases {
 
   /**
    * A start on `login`: waits (at most `timeoutMs`) for a refresh running on it, then marks the start in progress. The
-   * returned function ends it (idempotent). A wait that times out still proceeds: the harness renews its own file on
-   * first use, exactly as it would have.
+   * returned function ends it (idempotent). A wait that times out THROWS {@link LaunchWaitTimeout} and holds nothing: a start
+   * beside a live renewal would spend the same single-use refresh token twice.
    */
   async holdLaunch(login: string, timeoutMs: number = LAUNCH_WAIT_MS): Promise<() => void> {
     const running = this.#refreshing.get(login);
     if (running !== undefined) {
       let cancel: () => void = () => undefined;
-      const timeout = new Promise<void>(resolve => {
-        cancel = this.clock.after(milliseconds(timeoutMs), resolve);
+      const timeout = new Promise<'late'>(resolve => {
+        cancel = this.clock.after(milliseconds(timeoutMs), () => resolve('late'));
       });
       try {
-        await Promise.race([running, timeout]);
+        const first = await Promise.race([running.then(() => 'done' as const), timeout]);
+        if (first === 'late' && this.#refreshing.get(login) === running) throw new LaunchWaitTimeout(login);
       } finally {
         cancel();
       }

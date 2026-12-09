@@ -51,6 +51,19 @@ describe('a Codex start claims the login for its duration', () => {
     should(events).eql(['hold:team', 'release:team']);
   });
 
+  it('a start refused by the lease is answered as unavailable with its sentence, and nothing runs', async () => {
+    const kinds = kindsWith({
+      holdLaunch: async () => {
+        throw new Error('the login team is being renewed right now, so the ferret was not started');
+      },
+    });
+    const answer = await kinds.openai.credential?.('team', 'codex');
+    should(answer).eql({
+      kind: 'unavailable',
+      sentence: 'the login team is being renewed right now, so the ferret was not started',
+    });
+  });
+
   it('a wrong harness never claims it', async () => {
     const events: string[] = [];
     const kinds = kindsWith({

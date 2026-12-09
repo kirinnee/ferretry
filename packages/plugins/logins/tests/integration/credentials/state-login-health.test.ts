@@ -41,8 +41,16 @@ describe('the login health, held in state', () => {
     should(await store.load()).deepEqual(LOGINS);
   });
 
-  it('reads a damaged or unreadable document as none held', async () => {
-    should(await new StateLoginHealth(memoryState({ failRead: true }) as never).load()).deepEqual({});
+  it('a document that is present but unreadable THROWS (it is never read as none held)', async () => {
+    await new StateLoginHealth(memoryState({ failRead: true }) as never).load().then(
+      () => should.fail(undefined, undefined, 'should have thrown'),
+      error => should((error as Error).message).containEql('unreadable'),
+    );
+    const damaged = { read: async () => ({ ok: false }) as StateRead<never>, write: async () => undefined };
+    await new StateLoginHealth(damaged as never).load().then(
+      () => should.fail(undefined, undefined, 'should have thrown'),
+      error => should((error as Error).message).containEql('could not be read'),
+    );
   });
 
   it('refuses a document with a word outside the closed set, or a field no one declared', () => {

@@ -345,10 +345,12 @@ export function buildLoginsDaemon() {
         // The binary the person types (fy, or the name the operator gave it), never the product name.
         clientName: kernel.identity.binaries.client,
         onSignedIn: loginId => {
-          // The sign-in counter goes up before the event, so a consumer keyed on it never sees the old number.
-          void healthRegistered?.health.onSignedIn(loginId).catch(() => undefined);
-          events.publish(LoginSignedIn, { loginId: loginId as LoginId });
-          events.publish(LoginChanged, { loginId: loginId as LoginId, change: 'status' });
+          // The sign-in counter goes up, and THEN the events are published, so a consumer keyed on it never reads the old number.
+          void (async () => {
+            await healthRegistered?.health.onSignedIn(loginId).catch(() => undefined);
+            events.publish(LoginSignedIn, { loginId: loginId as LoginId });
+            events.publish(LoginChanged, { loginId: loginId as LoginId, change: 'status' });
+          })();
         },
       });
       lifecycle.onStop(async () => {

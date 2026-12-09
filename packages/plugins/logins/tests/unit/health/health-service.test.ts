@@ -11,6 +11,8 @@ import type { LoginHealthState } from '../../../contract/index.ts';
 import {
   CODEX_IDLE_REFRESH_AFTER_MS,
   HEALTH_BUDGET_MS,
+  PORT_DEADLINE_MS,
+  REFRESH_BACKOFF_MS,
   type HealthLogin,
   type HealthReading,
   HINT_FLOOR_MS,
@@ -21,7 +23,7 @@ import { RefreshLeases } from '../../../daemon/lib/health/refresh-leases.ts';
 
 const DAY = 24 * 60 * 60 * 1_000;
 
-function harness(logins: readonly HealthLogin[]) {
+function harness(logins: readonly HealthLogin[], override: Partial<LoginHealthPorts> = {}) {
   const clock = fixedClock('2026-12-08T20:00:00.000Z');
   const readings = new Map<string, HealthReading | undefined>();
   const reads: string[] = [];
@@ -31,6 +33,7 @@ function harness(logins: readonly HealthLogin[]) {
   const changed: string[] = [];
   const live = new Map<string, number | undefined>();
   const saved: LoginHealthState['logins'][] = [];
+  const warns: string[] = [];
   let readDelayMs = 0;
   const ports: LoginHealthPorts = {
     logins: async () => logins,
@@ -60,7 +63,10 @@ function harness(logins: readonly HealthLogin[]) {
       },
     },
     changed: id => changed.push(id),
-    warn: () => undefined,
+    warn: message => {
+      warns.push(message);
+    },
+    ...override,
   };
   const leases = new RefreshLeases(clock);
   const health = new LoginHealth(ports, { clock, leases });
@@ -76,6 +82,7 @@ function harness(logins: readonly HealthLogin[]) {
     changed,
     live,
     saved,
+    warns,
     setReadDelay: (ms: number) => {
       readDelayMs = ms;
     },
@@ -360,6 +367,162 @@ describe('the job’s budget and the hint door', () => {
     const h = harness([{ id: 'a', harness: 'claude' }]);
     h.health.hint('nobody');
     await new Promise(resolve => setTimeout(resolve, 10));
+    should(h.reads).eql([]);
+  });
+});
+
+const never = <T>(): Promise<T> => new Promise<T>(() => undefined);
+const tick = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+
+describe('every step into another plugin is bounded (M1)', () => {
+  it('a Ferrets mark that never answers does not hold the pass, and is named after the deadline', async () => {
+    const h = harness([{ id: 'claude-4', harness: 'claude' }], { marks: { ended: () => never() } });
+    h.readings.set('claude-4', ended);
+    const result = await h.pass();
+    should(result.examined).equal(1);
+    should(h.health.peek('claude-4')?.ended?.reason).equal('time_limit');
+    should(h.warns).eql([]);
+    await h.clock.advance(PORT_DEADLINE_MS);
+    await tick();
+    should(h.warns).eql(['Ferrets did not take the login mark; it is sent again on the next pass']);
+  });
+
+  it('a logins list that never answers ends the pass with nothing read', async () => {
+    const h = harness([{ id: 'a', harness: 'claude' }], { logins: () => never() });
+    const pass = h.pass();
+    await tick();
+    await h.clock.advance(PORT_DEADLINE_MS);
+    should((await pass).examined).equal(0);
+    should(h.reads).eql([]);
+  });
+
+  it('a roster that never answers means no refresh', async () => {
+    const h = harness([{ id: 'cx', harness: 'codex' }], { liveFerrets: () => never() });
+    h.readings.set('cx', alive(h.clock.nowMs() - 7 * DAY));
+    const pass = h.pass();
+    for (let step = 0; step < 4; step += 1) {
+      await tick();
+      await h.clock.advance(PORT_DEADLINE_MS);
+    }
+    should((await pass).refreshesStarted).equal(0);
+    should(h.refreshes).eql([]);
+  });
+
+  it('marks to one login go one at a time: the newest waits behind a slow one', async () => {
+    const sent: string[] = [];
+    const gates: Array<() => void> = [];
+    const h = harness([{ id: 'c', harness: 'claude' }], {
+      marks: {
+        ended: async (_id, signIn) => {
+          sent.push(`ended:${String(signIn)}`);
+          await new Promise<void>(resolve => gates.push(resolve));
+        },
+        restored: async (_id, signIn) => {
+          sent.push(`restored:${String(signIn)}`);
+        },
+      },
+    });
+    h.readings.set('c', ended);
+    await h.pass();
+    await h.health.onSignedIn('c');
+    should(sent).eql(['ended:0']);
+    gates[0]?.();
+    await tick();
+    await tick();
+    should(sent).eql(['ended:0', 'restored:1']);
+  });
+});
+
+describe('an unreadable health document is never saved over (L2)', () => {
+  it('keeps the held state in memory, says so once, and writes nothing', async () => {
+    const h = harness([{ id: 'claude-4', harness: 'claude' }], {
+      store: {
+        load: async () => {
+          throw new Error('present but unreadable');
+        },
+        save: async () => {
+          throw new Error('must never be called');
+        },
+      },
+    });
+    h.readings.set('claude-4', ended);
+    await h.pass();
+    await h.pass();
+    await h.health.settled();
+    should(h.health.peek('claude-4')?.ended?.reason).equal('time_limit');
+    should(h.warns.filter(message => message.includes('could not be read'))).have.length(1);
+    should(h.warns.filter(message => message.includes('could not be saved'))).have.length(0);
+  });
+});
+
+describe('a hint burst costs one read even when the logins list is slow (L3)', () => {
+  it('a hint whose list comes back after another read finished does not read again', async () => {
+    let release: () => void = () => undefined;
+    let slow = true;
+    const list: HealthLogin[] = [{ id: 'a', harness: 'claude' }];
+    const h = harness(list, {
+      logins: async () => {
+        if (slow) await new Promise<void>(resolve => (release = resolve));
+        return list;
+      },
+    });
+    h.readings.set('a', alive());
+    h.health.hint('a');
+    await tick();
+    h.health.hint('a');
+    await tick();
+    slow = false;
+    release();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    should(h.reads).have.length(1);
+  });
+});
+
+describe('a renewal that changed nothing is not repeated every pass (L4)', () => {
+  const codex = [{ id: 'cx', harness: 'codex' }] as const;
+
+  it('last_refresh did not move → no new renewal for the back-off, then one more', async () => {
+    const h = harness(codex);
+    h.readings.set('cx', alive(h.clock.nowMs() - 7 * DAY));
+    await h.pass();
+    should(h.refreshes).eql(['cx']);
+    h.releases.get('cx')?.();
+    await tick();
+    await tick();
+    await h.pass();
+    should(h.refreshes).eql(['cx']);
+    await h.clock.advance(REFRESH_BACKOFF_MS);
+    h.readings.set('cx', alive(h.clock.nowMs() - 7 * DAY));
+    await h.pass();
+    should(h.refreshes).eql(['cx', 'cx']);
+  });
+
+  it('last_refresh moved → it is a normal renewal and nothing is held back', async () => {
+    const h = harness(codex);
+    h.readings.set('cx', alive(h.clock.nowMs() - 7 * DAY));
+    await h.pass();
+    h.readings.set('cx', alive(h.clock.nowMs()));
+    h.releases.get('cx')?.();
+    await tick();
+    await tick();
+    h.readings.set('cx', alive(h.clock.nowMs() - 7 * DAY));
+    await h.pass();
+    should(h.refreshes).eql(['cx', 'cx']);
+  });
+});
+
+describe('boot re-asserts the saved ended levels (P3d review 2)', () => {
+  it('marks every saved ended login before any read or pass, and none that is not ended', async () => {
+    const saved = {
+      dead: { signIn: 3, alive: false, ended: { signIn: 3, reason: 'time_limit' as const, since: 1 } },
+      fine: { signIn: 0, alive: true },
+    };
+    const h = harness([{ id: 'dead', harness: 'claude' }], {
+      store: { load: async () => saved, save: async () => undefined },
+    });
+    await h.health.reassertEnded();
+    await tick();
+    should(h.marks).eql(['ended:dead:3:time_limit']);
     should(h.reads).eql([]);
   });
 });

@@ -2,7 +2,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { fixedClock } from '@ferretry/kernel/testing';
-import { LAUNCH_WAIT_MS, RefreshLeases } from '../../../daemon/lib/health/refresh-leases.ts';
+import { LAUNCH_WAIT_MS, LaunchWaitTimeout, RefreshLeases } from '../../../daemon/lib/health/refresh-leases.ts';
 
 describe('RefreshLeases', () => {
   it('holds one refresh per login; a second is refused until the first releases (idempotent)', () => {
@@ -43,20 +43,26 @@ describe('RefreshLeases', () => {
     done();
   });
 
-  it('a start waits at most 30 s: it goes on when the refresh is still running', async () => {
+  it('a start waits strictly longer than the refresh child’s own 30 s bound', () => {
+    should(LAUNCH_WAIT_MS).be.above(30_000);
+  });
+
+  it('a start still facing a running refresh at the end of the wait is REFUSED and holds nothing', async () => {
     const clock = fixedClock();
     const leases = new RefreshLeases(clock);
     leases.tryHoldRefresh('a');
-    let started = false;
-    const start = leases.holdLaunch('a').then(done => {
-      started = true;
-      return done;
-    });
+    let outcome: unknown;
+    const start = leases.holdLaunch('a').then(
+      () => (outcome = 'proceeded'),
+      error => (outcome = error),
+    );
     await clock.advance(LAUNCH_WAIT_MS - 1);
     await Promise.resolve();
-    should(started).be.false();
+    should(outcome).be.undefined();
     await clock.advance(1);
-    (await start)();
-    should(started).be.true();
+    await start;
+    should(outcome).be.instanceOf(LaunchWaitTimeout);
+    should((outcome as Error).message).containEql('was not started');
+    should(leases.launching('a')).be.false();
   });
 });

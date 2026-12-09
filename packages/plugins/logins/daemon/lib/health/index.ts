@@ -11,6 +11,7 @@ import {
   LoginHealth,
   type LoginHealthPorts,
 } from './health.ts';
+import { liveFerretsOn } from './live-ferrets.ts';
 import { RefreshLeases } from './refresh-leases.ts';
 
 /** What Logins' `build` hands a module: its needs, uses, kernel ports and hooks. */
@@ -86,7 +87,7 @@ export function registerHealth(context: LoginsDaemonContext, deps: HealthDeps): 
       liveFerrets: async id => {
         const api = ferrets();
         if (api === undefined) return undefined;
-        return (await api.list()).filter(ferret => ferret.login === id && ferret.state !== 'stopped').length;
+        return await liveFerretsOn(api, id);
       },
       refresh: async id => {
         await deps.renew(id);
@@ -127,6 +128,7 @@ export function registerHealth(context: LoginsDaemonContext, deps: HealthDeps): 
       await health.pass(signal);
     },
   });
-  void health.load();
+  // The saved ended levels go to Ferrets now, before the first pass (+20 s) reads any file.
+  void health.reassertEnded().catch(() => undefined);
   return { health, leases };
 }
