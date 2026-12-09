@@ -650,11 +650,13 @@ Closed or dropped tasks are archived (one id per call, never an open task), and 
 deleted in transactions of at most 500 rows (the task row stays, so `&F123` still opens). **Only a task that is closed
 AND archived loses history**: the delete re-checks that in the same transaction, and **a write that leaves a task open
 clears `archived_at`** (a reopened task is back on its lane, and a note written after the reopen is kept), as a session
-archive's "a write brings it back". A ferret's focus is a `focus_rows` row (not `focus.json`, which is deleted), removed
+archive's "a write brings it back"; **a write to a task that stays closed and archived restarts `archived_at` to now**
+(it stays archived and the 30-day purge clock starts again, so a late note is never purged with the old history). The
+board offers its `Archivable` with `kernel.retention.offer` at start and withdraws it on stop. A ferret's focus is a `focus_rows` row (not `focus.json`, which is deleted), removed
 by the same archive.
 
 **Declared GAPs (B4):** (1) Ferrets emits `archived`, `removed` and `revived` nowhere until CORE-21 (the hook's enum gains
-`revived` then; the board already reads it as a string), and nothing registers the board's `Archivable` until CORE-20's
+`revived` then; the board already reads it as a string), and nothing runs the board's offered `Archivable` until CORE-20's
 runner exists, so neither fires yet. (2) Focus is not refused for an archived ferret: `FerretsApi.get` still answers for
 one, so a focus written after its archive re-creates its row until the next archive. (3) The event purge mark is the
 newest `archived_at` purged, so one failed `remove` followed by a later success skips the earlier task for ever (history

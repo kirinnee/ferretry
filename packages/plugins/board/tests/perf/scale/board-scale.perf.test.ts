@@ -329,6 +329,7 @@ async function plantBoard(
     serial: new KeyedSerial(),
     diagnostics: { warn: () => undefined },
     machineId: () => MACHINE_ID,
+    now: () => new Date().toISOString(),
     categoryOf: async task => taskCategory(task, new Map([[PROJECT, lanes]])),
   });
   await writeFile(

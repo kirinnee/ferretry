@@ -12,7 +12,9 @@
  * `due` takes a CUTOFF (core's answer, CORE-20a renames the parameter `now` → `cutoff`): the runner passes
  * `now − archiveAfter` (`deleteAfter` for delete). The board returns the tasks whose own time (`closed_at` to archive,
  * `archived_at` to delete) is at or before it, oldest first. It adds NO age of its own and never reads `retention.yaml`.
- * Only a task that is closed AND archived can lose its history; a write that reopens a task un-archives it (fix1 H1).
+ * Only a task that is closed AND archived can lose its history. A write that reopens a task un-archives it (fix1 H1); a
+ * write to a task that stays closed and archived restarts `archived_at` to now (B4b N1), so its history is kept a full
+ * delete age after the LAST write. The board offers this to the kernel at start (`kernel.retention.offer`).
  */
 import type { Archivable, RetentionAction, RetentionCandidate, RetentionOutcome } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
