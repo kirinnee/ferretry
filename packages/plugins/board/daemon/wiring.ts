@@ -42,7 +42,7 @@ import {
   isBoardKey,
   isGateEffect,
 } from './adapters/asks.ts';
-import { AnswerFeed } from './adapters/answer-feed.ts';
+import { AnswerFeed, type FeedOutcome } from './adapters/answer-feed.ts';
 import { KernelAnswerLog } from './adapters/store/answer-log.ts';
 import { FerretsHelpers, FerretsLiveness, FerretsNames, FerretsParents } from './adapters/ferrets.ts';
 import { GhSpawnRunner, GitSpawnCopies } from './adapters/github.ts';
@@ -166,7 +166,7 @@ export interface BoardWorld {
   /** The owner's answer to an ask the board raised (a gate, a lane proposal): applied once by its answer id, however often it arrives. */
   readonly applyAnswer: (answer: ApplyingAnswer) => Promise<'applied' | { readonly refused: string }>;
   /** Reads the owner's answers after the durable cursor and applies each once; run at boot, on `asks.v2.answered` and in each sweep. */
-  readonly drainAnswers: (signal?: AbortSignal) => Promise<number>;
+  readonly drainAnswers: (signal?: AbortSignal) => Promise<void>;
   readonly sweepTick: (signal?: AbortSignal) => Promise<void>;
   readonly lines: (ferret: string) => Promise<readonly SitrepLine[]>;
   readonly heldBy: (ferret: string) => Promise<readonly TaskView[]>;
@@ -633,50 +633,90 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
    */
   const proposalAcceptance = new LaneProposalAcceptance(lanes);
   const appliedProposals = new Set<string>();
-  const applyAnswer = async (answer: ApplyingAnswer): Promise<'applied' | { readonly refused: string }> => {
+  type Applied = 'applied' | { readonly refused: string; readonly kind: 'gone' | 'transient' | 'final' };
+  const refusal = (refused: string, kind: 'gone' | 'transient' | 'final'): Applied => ({ refused, kind });
+  const applyDetailed = async (answer: ApplyingAnswer): Promise<Applied> => {
     const entry = entryOfKey(answer.raiseKey ?? '');
     // The board applies only answers to asks in its own key namespace.
     if (!isBoardKey(answer.raiseKey ?? ''))
-      return { refused: 'that question is not one the board raised, so nothing was moved' };
+      return refusal('that question is not one the board raised, so nothing was moved', 'final');
     // A lane proposal's Accept (a daemon ask whose key names the project and version), once per answer id.
     if (parseGateReference(entry) === undefined) {
       if (parseLaneProposalReference(entry) === undefined)
-        return { refused: 'that question is not a task’s gate, so nothing was moved' };
+        return refusal('that question is not a task’s gate, so nothing was moved', 'final');
       // Only the owner accepts a lane change: a lead may answer its sub-ferret's ask, but never as the owner (H1).
-      if (!isOwner(answer.by)) return { refused: 'only the owner accepts a lane change' };
+      if (!isOwner(answer.by)) return refusal('only the owner accepts a lane change', 'final');
       if (appliedProposals.has(answer.answerId)) return 'applied';
-      appliedProposals.add(answer.answerId);
-      await proposalAcceptance.answered({
+      const written = await proposalAcceptance.answered({
         source: LANE_PROPOSAL_SOURCE,
         entry,
         effect: answer.answer.effect,
         choice: answer.answer.choice,
       });
+      // Applied only when the write happened: a failed one is tried again (the feed counts the tries), never lost.
+      if (!written) return refusal('the lanes could not be written, so nothing was moved', 'transient');
+      appliedProposals.add(answer.answerId);
       return 'applied';
     }
     // Any other act of the owner (a dismissal, a done, an approve) is not an answer to a gate: nothing to apply.
     if (!isGateEffect(answer.answer.effect)) return 'applied';
     const shaped = await gateAnswerOf(asks, answer);
-    if (shaped === undefined) return { refused: 'that question can no longer be read, so nothing was moved' };
+    if (shaped === undefined) return refusal('that question can no longer be read, so nothing was moved', 'final');
     const outcome = await gates.answer(shaped);
     // An answer to a `card` entry that is not a gate's moved nothing: it is refused, so Asks keeps the ask open.
-    if (!outcome.handled) return { refused: 'that question is not a task’s gate, so nothing was moved' };
+    if (!outcome.handled) return refusal('that question is not a task’s gate, so nothing was moved', 'final');
     if ('applied' in outcome) return 'applied';
-    return { refused: outcome.refused.message };
+    // A refusal that may clear by itself (the store failed) is transient: the feed retries it, within a bound. A task that
+    // moved on is nothing left to do; any other refusal is the board's own verdict and is final.
+    return refusal(
+      outcome.refused.message,
+      outcome.refused.retry === true ? 'transient' : outcome.refused.code === 'moved-on' ? 'gone' : 'final',
+    );
+  };
+  /** The apply hook: Asks keeps the ask open on any refusal, so the owner can answer again. */
+  const applyAnswer = async (answer: ApplyingAnswer): Promise<'applied' | { readonly refused: string }> => {
+    const outcome = await applyDetailed(answer);
+    return outcome === 'applied' ? 'applied' : { refused: outcome.refused };
+  };
+  /** The answers feed: the answer is already committed, so what happens next is about the CURSOR, not the ask. */
+  const applyFromFeed = async (answer: ApplyingAnswer): Promise<FeedOutcome> => {
+    const outcome = await applyDetailed(answer);
+    if (outcome === 'applied') return 'applied';
+    if (outcome.kind === 'gone') return 'gone';
+    return { refused: outcome.refused, retry: outcome.kind === 'transient' };
   };
 
   // The answers feed: the apply hook above is the fast path, this is the truth (an answer committed while the board was off is owed).
   const answerFeed: AnswerFeed = new AnswerFeed(
     asks,
     answerLog,
-    applyAnswer,
+    applyFromFeed,
     async answer => {
       // Now that it is recorded (and Asks' turn is over), the task's asks follow the task.
       askLinks.invalidate();
       await gates.recorded(entryOfKey(answer.raiseKey ?? ''));
     },
     diagnostics,
+    () => kernel.clock.nowMs(),
+    // The board gave up on the owner's answer: a gate asks them again (a lane proposal is asked from the Board).
+    async answer => {
+      await gates.askAgain(entryOfKey(answer.raiseKey ?? ''));
+    },
   );
+
+  /**
+   * A drain that fails (an answer the board could not write yet) never takes the other work with it: the failure is
+   * said once and the gate sweep and the backfill still run; the next drain tries that answer again, within its bound.
+   * An abort is the job's own stop and still ends it.
+   */
+  const drainWithoutHalting = async (signal?: AbortSignal): Promise<void> => {
+    try {
+      await answerFeed.drain(signal);
+    } catch (error) {
+      signal?.throwIfAborted();
+      diagnostics.warn(String(error instanceof Error ? error.message : error));
+    }
+  };
 
   const heldBy = async (ferret: string): Promise<readonly TaskView[]> =>
     (await service.board(BoardQuerySchema.parse({ ferret, state: 'open', limit: 100 }))).cards;
@@ -698,14 +738,14 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     parents,
     watchEnabled: () => kernel.config.file(defs.config)?.github.watch ?? true,
     gateReconcile: async signal => {
-      await answerFeed.drain(signal);
+      await drainWithoutHalting(signal);
       await gates.backfill(signal);
     },
     applyAnswer,
-    drainAnswers: async signal => await answerFeed.drain(signal),
+    drainAnswers: async signal => await drainWithoutHalting(signal),
     sweepTick: async signal => {
       await sweep.tick(signal);
-      await answerFeed.drain(signal);
+      await drainWithoutHalting(signal);
       await gates.sweep(signal);
     },
     lines: async ferret => {

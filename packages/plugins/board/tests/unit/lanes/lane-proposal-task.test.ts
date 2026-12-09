@@ -247,7 +247,7 @@ describe('LaneProposalAcceptance', () => {
       },
     });
 
-    await subject.answered(answer(laneProposalReference(FERRETRY_ID, 2)));
+    should(await subject.answered(answer(laneProposalReference(FERRETRY_ID, 2)))).be.true();
 
     should(accepted).deepEqual([[FERRETRY_ID, 2]]);
   });
@@ -280,6 +280,13 @@ describe('LaneProposalAcceptance', () => {
       },
     });
 
-    await subject.answered(answer(laneProposalReference(FERRETRY_ID, 2)));
+    should(await subject.answered(answer(laneProposalReference(FERRETRY_ID, 2)))).be.false();
+  });
+
+  it('should say it handled an answer that is not an Accept, and a proposal that has moved on', async () => {
+    const subject = new LaneProposalAcceptance({ acceptProposal: async () => false });
+
+    should(await subject.answered(answer(null))).be.true();
+    should(await subject.answered(answer(laneProposalReference(FERRETRY_ID, 2)))).be.true();
   });
 });
