@@ -1509,6 +1509,17 @@ command says so at the moment somebody might be tempted to do that instead.
   seven section); a device paired before B5 reads as the default, `fleet.use` only, so it lost that access
   on upgrade and must be widened deliberately.
 
+- **An MCP App's tool call needs only `fleet.use`, and the consent sheet is not a grant.** The Ferretry harness's
+  `POST /v1/ferrets/:ferretId/apps/:sha256/call` ([ferretry-harness.md](ferretry-harness.md#mcp-apps)) is `fleet.use`, a person's
+  call, and needs an unlock from a governed device. The "Allow this tool" sheet is drawn by the page, so it is a client-side
+  control: any unlocked device that holds `fleet.use`, **including one paired with `fy pair --limited`**, can post the call
+  directly, with no sheet, and so run any app-visible tool of that app's own MCP server with any arguments. That goes around
+  the ferret's own permission mode (`ask` or `allow-once`) and around the Warden, which see only the agent's own tool
+  calls. It is bound to the server that served the app, and it is recorded (`ferretry-harness.app-called`, the ferret and the
+  tool name). Until app calls go through the agent's own permission path (planned in the wiring pull request), **`fleet.use`
+  on a device means it can also use every app-visible tool of the MCP servers a ferret has connected**. The tool's `app`
+  visibility is checked only by the agent: the daemon has no tool list.
+
 ## Installing from a catalog file
 
 Catalog installs use the same split as the session MCP add below: `filesystem` governs a write into a
