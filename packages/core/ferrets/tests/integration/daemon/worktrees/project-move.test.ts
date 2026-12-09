@@ -525,6 +525,16 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect((await w.apply(reviewed)).status).toBe(409);
   });
 
+  test('a checkout whose Git link is gone (Git calls it prunable) is refused at apply, never moved', async () => {
+    const w = await fixture('project-move-unlisted');
+    const reviewed = await w.offer();
+    await rm(path.join(w.target, '.git'));
+    const refused = await w.apply(reviewed);
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.json)).toContain('only an existing linked worktree can move');
+    expect(await Bun.file(path.join(w.target, 'README.md')).text()).toBe('# fixture\n');
+  });
+
   test('a replacement folder with identical Git metadata and HEAD cannot use the reviewed offer', async () => {
     const w = await fixture('project-move-replacement');
     const reviewed = await w.offer();

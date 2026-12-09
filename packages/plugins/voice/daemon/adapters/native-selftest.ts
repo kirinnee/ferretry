@@ -5,7 +5,7 @@ import { ENGINE_DIR, type EngineFile } from '../lib/engine/catalog.ts';
 import { NATIVE_ADDON_ROLE, type NativeTarget, nativeTargetFor, NATIVE_VERSION } from '../lib/native/catalog.ts';
 import { reasonOf } from '../lib/native/install.ts';
 import { REPLY_DIR } from '../lib/reply/catalog.ts';
-import { VoiceHost, voiceHostCommand } from './voice-host-client.ts';
+import { type HostCommand, VoiceHost, voiceHostCommand } from './voice-host-client.ts';
 import { hashFile } from '../worker/bulk-ops.ts';
 import type { SpeechCall, SpeechReply } from '../lib/engine/protocol.ts';
 
@@ -32,7 +32,7 @@ export function voiceNativeSelftest(
   deps: NativeSelftestDeps = {
     platform: process.platform,
     arch: process.arch,
-    load: loadInChild,
+    load: loadInChild(),
   },
 ): SelftestProbe {
   return {
@@ -83,16 +83,18 @@ export function voiceNativeSelftest(
  * library that crashes on this machine ends the child (and says so on the `voice` line), not the check. The child is the
  * daemon's own executable (`$daemon`), asked once to load the addon and to say its version, and ended again.
  */
-async function loadInChild(path: string, environment: SelftestEnvironment): Promise<string> {
-  if (environment.spawn === undefined) throw new Error('this check cannot start a child process');
-  const host = new VoiceHost({ spawn: environment.spawn, clock: environment.clock, command: voiceHostCommand() });
-  const thread = host.channel<SpeechCall, SpeechReply & { readonly ok: true }>('speech', 'native speech engine');
-  try {
-    const reply = await thread.call({ kind: 'probe', addon: path });
-    if (reply.kind !== 'probe') throw new Error('it answered something else');
-    return reply.version;
-  } finally {
-    await thread.terminate();
-    await host.terminate();
-  }
-}
+export const loadInChild =
+  (command: HostCommand = voiceHostCommand()) =>
+  async (path: string, environment: SelftestEnvironment): Promise<string> => {
+    if (environment.spawn === undefined) throw new Error('this check cannot start a child process');
+    const host = new VoiceHost({ spawn: environment.spawn, clock: environment.clock, command });
+    const thread = host.channel<SpeechCall, SpeechReply & { readonly ok: true }>('speech', 'native speech engine');
+    try {
+      const reply = await thread.call({ kind: 'probe', addon: path });
+      if (reply.kind !== 'probe') throw new Error('it answered something else');
+      return reply.version;
+    } finally {
+      await thread.terminate();
+      await host.terminate();
+    }
+  };

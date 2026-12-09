@@ -1,0 +1,8 @@
+# packages/plugins/agenda: the unbounded reads and unmarked write routes this package may keep, exact both ways.
+# Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
+
+4 packages/plugins/agenda/contract/state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
+1 packages/plugins/agenda/daemon/adapters/state-buzz-ledger.ts::whole-read  # today: file or journal read whole (a bounded tail or an index page replaces it)
+1 packages/plugins/agenda/manifest/actions/10-roll-up.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
+1 packages/plugins/agenda/manifest/actions/20-mode.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
+1 packages/plugins/agenda/manifest/actions/30-push-seen.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)

@@ -31,7 +31,7 @@ export const COPILOT_HOMES = defineState({ name: 'agentHomes', path: 'agent-home
 export const COPILOT_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 export const COPILOT_SESSIONS = defineState({
   name: 'sessions',
-  path: 'sessions/*.json',
+  path: 'bindings/*.json',
   store: 'json',
   format: 1,
   schema: z.strictObject({ format: z.literal(1), session: z.string().regex(COPILOT_SESSION_ID) }),

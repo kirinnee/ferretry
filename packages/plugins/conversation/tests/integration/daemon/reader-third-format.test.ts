@@ -70,7 +70,10 @@ const reader = (format: string, parsers: readonly TranscriptParser[]) =>
       matches: async (input, tag) =>
         Buffer.from(createHmac('sha256', 'k').update(input).digest()).equals(Buffer.from(tag)),
     },
-    redactor: { redact: async text => text, batch: async work => work({ text: value => value, data: value => value }) },
+    redactor: {
+      redact: async text => text,
+      batch: async work => work({ text: async value => value, data: async value => value }),
+    },
     now: () => 0,
     parsers: () => parsers,
   });

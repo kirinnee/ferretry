@@ -55,6 +55,82 @@ describe('readStoredApp refuses bytes that are not text', () => {
 
 const at = '2026-12-02T09:00:01.000Z';
 
+describe('the entries the chat pairs an app by', () => {
+  test('are exactly what the conversation plugin’s pairing test reads (call, answer and app share the ACP call id)', () => {
+    const records = [
+      {
+        v: 1,
+        at: '2026-02-01T10:00:01.000Z',
+        kind: 'tool',
+        seq: 1,
+        id: 'c1',
+        title: 'chart: show',
+        tool: 'chart__show',
+        input: '{"series":[1,2]}',
+      },
+      {
+        v: 1,
+        at: '2026-02-01T10:00:02.000Z',
+        kind: 'tool-update',
+        seq: 2,
+        id: 'c1',
+        status: 'completed',
+        output: 'shown',
+      },
+      {
+        v: 1,
+        at: '2026-02-01T10:00:02.000Z',
+        kind: 'app',
+        seq: 3,
+        id: 'c1',
+        app: {
+          bytes: 4,
+          resourceUri: 'ui://chart/view',
+          server: 'chart',
+          sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          tool: 'show',
+        },
+      },
+      {
+        v: 1,
+        at: '2026-02-01T10:00:03.000Z',
+        kind: 'tool',
+        seq: 4,
+        id: 'c2',
+        title: 'chart: show',
+        tool: 'chart__show',
+        input: '{"series":[3]}',
+      },
+      {
+        v: 1,
+        at: '2026-02-01T10:00:04.000Z',
+        kind: 'tool-update',
+        seq: 5,
+        id: 'c2',
+        status: 'completed',
+        output: 'shown again',
+      },
+      {
+        v: 1,
+        at: '2026-02-01T10:00:04.000Z',
+        kind: 'app',
+        seq: 6,
+        id: 'c2',
+        app: {
+          bytes: 4,
+          resourceUri: 'ui://chart/view',
+          server: 'chart',
+          sha256: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+          tool: 'show',
+        },
+      },
+    ] as unknown as readonly AcpRecord[];
+    expect(JSON.stringify(transcriptEntries(records))).toBe(
+      '[{"id":"s1:tool","at":"2026-02-01T10:00:01.000Z","role":"tool","text":"chart: show","data":{"tool":"chart__show","status":null,"input":"{\\"series\\":[1,2]}"},"tools":{"calls":["c1"]}},{"id":"s2:tool-update","at":"2026-02-01T10:00:02.000Z","role":"tool","text":"shown","data":{"status":"completed"},"tools":{"results":["c1"]}},{"id":"s3:app","at":"2026-02-01T10:00:02.000Z","role":"tool","text":"App from chart: show","data":{"app":{"server":"chart","tool":"show","resourceUri":"ui://chart/view","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","bytes":4},"call":"c1"},"tools":{"results":["c1"]}},{"id":"s4:tool","at":"2026-02-01T10:00:03.000Z","role":"tool","text":"chart: show","data":{"tool":"chart__show","status":null,"input":"{\\"series\\":[3]}"},"tools":{"calls":["c2"]}},{"id":"s5:tool-update","at":"2026-02-01T10:00:04.000Z","role":"tool","text":"shown again","data":{"status":"completed"},"tools":{"results":["c2"]}},{"id":"s6:app","at":"2026-02-01T10:00:04.000Z","role":"tool","text":"App from chart: show","data":{"app":{"server":"chart","tool":"show","resourceUri":"ui://chart/view","sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","bytes":4},"call":"c2"},"tools":{"results":["c2"]}}]',
+    );
+  });
+});
+
 describe('the transcript shows an app’s sandbox rules and an error as the records say', () => {
   test('an app record carries its csp domains and border preference through', () => {
     const records: readonly AcpRecord[] = [
@@ -72,13 +148,17 @@ describe('the transcript shows an app’s sandbox rules and an error as the reco
           bytes: 10,
           csp: { connectDomains: ['https://api.example'], resourceDomains: ['https://cdn.example'] },
           prefersBorder: true,
+          serverDigest: 'abcdef0123456789',
         },
       },
     ];
     const text = JSON.stringify(transcriptEntries(records));
+    expect(text).toContain('abcdef0123456789');
     expect(text).toContain('https://api.example');
     expect(text).toContain('https://cdn.example');
     expect(text).toContain('prefersBorder');
+    // The ACP call the app belongs to rides in the entry, so the chat pairs the app with that call by id.
+    expect(transcriptEntries(records)[0]?.data).toMatchObject({ call: 't1' });
   });
 
   test('an error record is an error in the tail', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { definePort, type FerretId } from '@ferretry/kernel/contract';
+import { definePort, type FerretId, type Redaction } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost, fixedClock } from '@ferretry/kernel/testing';
 import {
@@ -19,6 +19,7 @@ import { fakeLogins } from '@ferretry/plugin-logins/contract/testing';
 import type { LoginsApi, ModelListView } from '@ferretry/plugin-logins/contract';
 import { err, ok, type Result } from '@ferretry/std';
 import type { AcpApi, AcpRecord, AcpSendOutcome } from '@ferretry/plugin-acp/contract';
+import { MASKED, SECRET, standIn } from '../support/masking-stand-in.ts';
 import daemon from '../../daemon/index.ts';
 import { PROVIDER_PLAN_FILE, SUBSCRIPTION_REFUSAL, type ProviderPlan } from '../../contract/index.ts';
 
@@ -162,12 +163,14 @@ async function fixture(
     noLogins?: boolean;
     acp?: Parameters<typeof fakeAcp>[0];
     config?: Record<string, unknown>;
+    redaction?: Redaction;
   } = {},
 ) {
   const loginsPort = logins(options);
   const acp = fakeAcp(options.acp);
   const host = await testHost({
     plugins: [harnessOwner, daemon],
+    ...(options.redaction === undefined ? {} : { redaction: options.redaction }),
     clock: fixedClock('2026-12-02T09:00:00Z'),
     executables: options.noFy === true ? [] : [FY],
     searchPath: '/opt/ferretry/bin',
@@ -443,6 +446,43 @@ for (const [key, mode, name, permissions] of [
       expect(await harness.hasConversation?.({ ...spec, ferret: '../x' as FerretId }, SESSION)).toBeUndefined();
       await f.host.stop();
     });
+
+    test('CORE-4c-3: entries are masked through textAsync with the sync text’s answer, and never asks the sync text for a large one (cap WINDOW records of 256 KiB, acp transcript)', async () => {
+      const records = (filler: string): readonly AcpRecord[] => [
+        { v: 1, at: at(1), kind: 'user', text: `say ${SECRET}`, seq: 1 },
+        {
+          v: 1,
+          at: at(4),
+          kind: 'tool',
+          id: 't1',
+          title: 'Read a.txt',
+          tool: 'read',
+          status: 'pending',
+          input: `{"p":"${SECRET}"}`,
+          seq: 2,
+        },
+        { v: 1, at: at(5), kind: 'tool-update', id: 't1', status: 'completed', output: `${SECRET} ${filler}`, seq: 3 },
+        { v: 1, at: at(9), kind: 'assistant', text: 'ok', seq: 4 },
+      ];
+      const gauges = { sync: { big: 0, sliced: 0 }, sliced: { big: 0, sliced: 0 } };
+      const old = await fixture({ redaction: standIn(gauges.sync, false), acp: { records: records('x') } });
+      const now = await fixture({ redaction: standIn(gauges.sliced, true), acp: { records: records('x') } });
+      const before = await (await old.open(key)).harness.transcript.read('f1' as FerretId);
+      const opened = await now.open(key);
+      const after = await opened.harness.transcript.read(opened.spec.ferret);
+      expect(after).toEqual(before);
+      expect(JSON.stringify(after)).not.toContain(SECRET);
+      expect(JSON.stringify(after)).toContain(MASKED);
+      expect(gauges.sliced.sliced).toBeGreaterThan(0);
+      const large = await fixture({
+        redaction: standIn(gauges.sliced, true),
+        acp: { records: records('y'.repeat(256 * 1024)) },
+      });
+      const heavy = await large.open(key);
+      await heavy.harness.transcript.read(heavy.spec.ferret);
+      expect(gauges.sliced.big).toBe(0);
+      for (const f of [old, now, large]) await f.host.stop();
+    }, 60_000);
 
     test('transcript entries are what a person reads, on seq ids; the cursor works', async () => {
       const f = await fixture();

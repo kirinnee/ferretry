@@ -382,6 +382,38 @@ describe('recording a turn change that carries what the pane shows', () => {
     should(Object.hasOwn(after, 'permissionRequest')).be.false();
   });
 
+  it('should pass a login-ended hint on once the change is written, and never let a hint that fails undo it', async () => {
+    // Arrange
+    const storage = await openStorage();
+    const hinted: string[] = [];
+    await storage.writeState(ID, { id: ID, status: 'running', turn: 1, turnState: 'working' });
+
+    // Act
+    const passed = await recordTurnChange(
+      storage,
+      ID,
+      { from: 'working', to: 'working', loginEndedHint: true } as never,
+      NOW,
+      false,
+      id => hinted.push(id),
+    );
+    const thrown = await recordTurnChange(
+      storage,
+      ID,
+      { from: 'working', to: 'your-turn', loginEndedHint: true } as never,
+      NOW,
+      false,
+      () => {
+        throw new Error('Logins cannot be told');
+      },
+    );
+
+    // Assert
+    should([passed, thrown]).deepEqual([true, true]);
+    should(hinted).deepEqual([ID]);
+    should(((await storage.readState(ID)) as Record<string, unknown>).turnState).equal('your-turn');
+  });
+
   it('should clear the turn of a ferret that is no longer live, and the date of its last turn too unless told to keep it', async () => {
     // Arrange
     const storage = await openStorage();

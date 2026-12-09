@@ -821,6 +821,34 @@ describe('ManagedWorktreeAdapter removal', () => {
     should(await files.type(created.managed.path)).equal('symlink');
     should(await Bun.file(path.join(replacement.root, 'README.md')).exists()).be.true();
   });
+
+  it('should refuse a checkout whose files changed between the final preflight and the pinned status read', async () => {
+    // Arrange — a file arrives after the last evidence refresh, before the pinned read of the same checkout
+    const base = await scenario('svc-remove-late-file');
+    await tempRemote(base.sourceCwd, 'origin', 'main');
+    await setupGit(base.sourceCwd, 'fetch', '--quiet', 'origin');
+    const created = await adapter().create(request(base));
+    let refreshes = 0;
+
+    // Act
+    const actual = await error(
+      adapter().remove({
+        ...removalInput(base, created.managed),
+        refreshEvidence: async () => {
+          refreshes += 1;
+          if (refreshes === 2) await Bun.write(path.join(created.managed.path, 'late-arrival.txt'), 'keep me');
+          return removalInput(base, created.managed);
+        },
+      }),
+    );
+
+    // Assert
+    should(refreshes).equal(2);
+    should(code(actual)).equal('unsafe_remove');
+    should((actual as WorktreeError).message).containEql('status changed at the mutation boundary');
+    should(await files.type(created.managed.path)).equal('directory');
+    should(await Bun.file(path.join(created.managed.path, 'late-arrival.txt')).text()).equal('keep me');
+  });
 });
 
 describe('ManagedWorktreeAdapter live refresh', () => {

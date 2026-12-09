@@ -1,4 +1,4 @@
-import { expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { AskDraft, SourceKey } from '../../../contract/index.ts';
 import { asksPort } from '../../../daemon/adapters/asks-port.ts';
@@ -148,4 +148,40 @@ it('a board ledger that cannot be read does not poison the index: that raise fai
   unreadable = false;
 
   expect(await api.raise(draft('e1'))).toMatchObject({ ferret: 's1' });
+});
+
+describe('snapshots through the port', () => {
+  it('says the owner removed a ferret whose registry no longer holds it, and otherwise what the board said', async () => {
+    const { agenda } = counted();
+    const removed = asksPort(
+      { ...agenda, missing: async () => true },
+      { ferrets: async () => ['b1'] },
+      () => 'unavailable',
+    );
+    const unknown = asksPort(agenda, { ferrets: async () => ['b1'] }, () => 'unavailable');
+
+    await expect(removed.snapshots({ ferret: 'b1' as FerretId })).rejects.toMatchObject({
+      name: 'AskOwnerActionError',
+      code: 'owner-removed',
+    });
+    await expect(unknown.snapshots({ ferret: 'b1' as FerretId })).rejects.toMatchObject({
+      name: 'AskOwnerActionError',
+      code: 'not-found',
+    });
+  });
+
+  it('reads every board in full on request, and refuses the whole read when one board cannot be read', async () => {
+    const { agenda } = counted();
+    const api = asksPort(agenda, { ferrets: async () => ['s1'] }, () => 'unavailable');
+    await api.raise(draft('e1'));
+    const broken = asksPort(agenda, { ferrets: async () => ['s1', 'b1'] }, () => 'unavailable');
+
+    const complete = await api.snapshots({ complete: true });
+
+    expect(complete.map(board => [board.sessionId, board.count])).toEqual([['s1', 1]]);
+    await expect(broken.snapshots({ complete: true })).rejects.toMatchObject({
+      name: 'AskOwnerActionError',
+      code: 'not-found',
+    });
+  });
 });

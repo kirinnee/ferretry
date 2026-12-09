@@ -150,11 +150,19 @@ async function window(
   }
   // The same record gets the same id in a whole read and in a cut one: an id that has none of its own is its byte offset
   // IN THE FILE (`from + keep` is where these bytes begin in it), not a place within whatever window was read.
-  const entries = await core.deps.redaction.read(scope =>
-    parseEntries(bytes.subarray(keep), from + keep).map(entry =>
-      entry.text === undefined ? entry : { ...entry, text: scope.text(entry.text) },
-    ),
-  );
+  // Each text through the scope's sliced `textAsync` (one reaches the window, 8 MiB), else its `text`.
+  const entries = await core.deps.redaction.read(async scope => {
+    const masked: TranscriptEntry[] = [];
+    for (const entry of parseEntries(bytes.subarray(keep), from + keep)) {
+      const text = entry.text;
+      masked.push(
+        text === undefined
+          ? entry
+          : { ...entry, text: scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text) },
+      );
+    }
+    return masked;
+  });
   return { entries, cut };
 }
 
