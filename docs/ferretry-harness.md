@@ -40,13 +40,13 @@ each launch; the values reach the child through the Vault's child environment.
 
 All optional, so agents that send none (dsh, OpenCode) are read as before.
 
-| Extension                       | Direction      | Purpose                                                                                |
-| ------------------------------- | -------------- | -------------------------------------------------------------------------------------- |
-| `seq` on every `session/update` | agent → runner | Monotonic per session; a record's identity is its seq, never its content.              |
-| `lastSeq` on `session/resume`   | runner → agent | The highest seq recorded; the agent re-emits what is after it, the runner drops dupes. |
-| `app` on `tool_call_update`     | agent → runner | An MCP App to show (`AppRef`): never the HTML.                                         |
-| `compaction` update             | agent → runner | `{trigger, tokensBefore?, tokensAfter?}` → the `compaction` transcript record.         |
-| `_ferretry/app_call` request    | runner → agent | An app's request (hash and its record's server); answered masked.                      |
+| Extension                       | Direction      | Purpose                                                                                                                                |
+| ------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `seq` on every `session/update` | agent → runner | Monotonic per session; a record's identity is its seq, never its content.                                                              |
+| `lastSeq` on `session/resume`   | runner → agent | The highest seq recorded; the agent re-emits what is after it, the runner drops dupes.                                                 |
+| `app` on `tool_call_update`     | agent → runner | An MCP App to show (`AppRef`): never the HTML.                                                                                         |
+| `compaction` update             | agent → runner | `{trigger, tokensBefore?, tokensAfter?}` → the `compaction` transcript record.                                                         |
+| `_ferretry/app_call` request    | runner → agent | An app's request (hash and its record's server); a `tools/call` is asked of the ferret's permission layer first, then answered masked. |
 
 `AcpApi.request(ferret, method, params, deadlineMs)` is the runner's way to send an extension request.
 
@@ -76,21 +76,52 @@ routes answer `503` until the daemon half is built.
 
 ### Declared gaps
 
-- **The consent sheet is a client-side control.** It is drawn by the page. Any device that holds `fleet.use` and has unlocked the
-  machine, including one paired with `fy pair --limited`, can `POST /v1/ferrets/:ferretId/apps/:sha256/call` directly with no
-  sheet, and so run any app-visible tool of that app's server with any arguments. Visibility defaults to `["model","app"]`, so
-  that is most tools. Such a call goes **around the ferret's own permission mode** (`ask` or `allow-once`) and **around the
-  Warden**. It is still audited, and it is still bound to the server that served the app. Routing app calls through the agent's own
-  permission path is planned in the wiring pull request; until then do not treat the sheet as the only thing between an app and
-  its server's tools, and do not give `fleet.use` to a device you would not trust with every tool of every connected server.
+- **An app's tool call is asked of the ferret's own permission layer; on `allow-once` that is an automatic yes.** The consent sheet
+  is drawn by the page, so it is not the gate. The agent finds the app by the hash in the session's own journal, then sends
+  `session/request_permission` (kind `other`, the server, the tool and its arguments, one-time options only) on THAT session, and
+  calls the MCP server only on an explicit allow. A ferret on `ask` shows its person the question (recorded like any other tool's ask; under `allow-once` it is only the automatic "chose" line), so a
+  device that posts `POST /v1/ferrets/:ferretId/apps/:sha256/call` directly (including one paired with `fy pair --limited`) can no
+  longer run a tool unseen. A ferret on `allow-once` (free mode's default) answers yes by itself, exactly as it does for its own
+  tools, so on such a ferret an unlocked `fleet.use` device can still run an app-visible tool of that app's server with any
+  arguments (visibility defaults to `["model","app"]`, so that is most tools). Every call is audited and bound to the server that
+  served the app. A `resources/read` of the app's own `ui://` resource is a read and is not asked. Do not give `fleet.use` to a
+  device you would not trust with the tools of an `allow-once` ferret.
+- **An app's ask ends with its request, and only one is held at a time.** The daemon waits 120 s (the runner's own cap) for the whole
+  call. The agent ends its ask 35 s before that (the call's own 30 s and a 5 s margin kept back), and when the request ends, for any
+  reason, the runner answers a question still held for it `cancelled` and drops it. So an Allow that comes too late finds no question and
+  nothing runs, an app that was told "failed" never has the tool run behind its back, and the model's own asks are not blocked by a
+  stale one. The runner holds one question per ferret, so while one app ask is held a second concurrent app call (or a model ask) is
+  refused `invalid params` and the app sees the one fixed refusal; nothing queues.
 - **The agent's home is writable by the model.** Bash runs as the owner in both modes, so a prompt-injected ferret can rewrite
   `apps/<sha>.json`, the file that records which MCP server served an app. Before the server was bound that would have sent an
   app's calls to a different connected server than the one its `AppRef` and the sheet name. Now the daemon sends the server from
   the runner's own record of that app (which the model cannot write) and the agent compares it with that file, so a rewritten
   file makes the call **refuse**, never reach another server. It also cannot add an app or change an app's HTML: the stored
   record and the hash stop that. What remains is a ferret that can still make its own calls fail.
-- **App calls are not wired yet.** `_ferretry/app_call` reaches the agent's `callFromApp` on no branch until the wiring pull
-  request, so the route answers `501` today.
+- **A refusal is one fixed sentence.** The agent's answer to a call it will not make (not allowed, not its app, the MCP server's
+  own refusal) never carries the server's text or an argument, so the page can show only that it did not happen.
+
+## A key that expires: the ChatGPT sign-in's renewal
+
+A launch whose key is a Sign-in-with-ChatGPT access token (an hour's life) says so in its provider plan: `renew: "chatgpt"`, written
+by the daemon from the login's kind, one word and no value. On a `401` before any reply the provider adapter asks `renewKey()`
+**once**, and sends the same request again with the answer. The call is composed by `fy acp`'s slim root, which may import the
+sign-in's client where this plugin may not: it posts `{variable: "OPENAI_API_KEY"}` to `/v1/ferrets/<own id>/chatgpt/token` with the
+ferret's own `fys_` credential as the bearer, and that credential never leaves the slim root's transport (the agent does not hold
+it). The route decides again whether this launch would bind that variable to a ChatGPT login (harness, login kind, binding), so a
+plan edited to say `renew` gains nothing. The fresh key is held in memory only: it replaces the key the next call starts with,
+and is masked in every tool's output (strict tools, free mode's bash, MCP output) like the first; it is never logged, journaled, put in a tool's environment or in an error. Any other answer
+(a refusal, a sign-in that must be redone, a limit, a daemon that is away) gives no key and the person sees the provider's own 401.
+`chatgpt` is **not** in the harness's `accepts` yet (the approved sign-in button and the plan notices come first), so no ferret
+carries the marker today.
+
+## The last step may not call a tool
+
+The loop hands every mode its own step limit (`PrepareCallInput.maxSteps`). On the last allowed step strict mode adds its
+MAX-STEPS reminder and returns `toolChoice: "none"`, which the wires send **to the two first-party APIs only** (`api.anthropic.com`, `api.openai.com`; `tool_choice` `none`, the tools
+stay declared so the cached prefix is unchanged), so a model that would rather call one is told, and made, to answer in text.
+A compatible service (DeepSeek, GLM, MiniMax, a local server) may answer that field with a 400 or ignore it, so it is never sent
+there; the reminder still reads the same and the turn loop's own step cap ends the turn if the model calls a tool anyway.
 
 ## Strict tools: what bash sees, what output shows
 

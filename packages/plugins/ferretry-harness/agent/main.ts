@@ -15,12 +15,12 @@ import {
   type ModeDeps,
   type ModeDriver,
   PROVIDER_PLAN_FILE,
+  type ProviderHooks,
   type ProviderPlan,
   ProviderPlanSchema,
 } from '../contract/index.ts';
 import { AcpAgent, type ToolSession } from './core/agent.ts';
 import { mergeHosts } from './core/merge-hosts.ts';
-import { OwnCredential } from './core/own-credential.ts';
 import { RpcPeer } from './core/rpc.ts';
 import { readInstructionFiles, workFacts } from './core/work-facts.ts';
 import { connectMcp } from './mcp/index.ts';
@@ -32,9 +32,13 @@ import { createMasker } from './tools/mask.ts';
 
 export type { AgentEnv, AgentIo } from '../contract/index.ts';
 
-/** What the slim root read from the process before calling: the ferret's own `fys_` credential, when it has one. */
+/** What the slim root composed from the process before calling. The ferret's own `fys_` credential stays in the slim root, inside the renewal closure: this agent never holds it. */
 export interface AgentSession {
-  readonly credential?: string | undefined;
+  /**
+   * Asks Ferretry for a renewed provider key (the ChatGPT sign-in's access token), as the ferret itself. Composed by the slim root, which may
+   * import the sign-in's client where this plugin may not; absent when the ferret has no credential. `undefined` = no new key.
+   */
+  readonly renewKey?: (() => Promise<string | undefined>) | undefined;
 }
 
 /** Variables that carry a Ferretry credential: never handed to a provider adapter. */
@@ -113,23 +117,20 @@ export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSess
     io.log(`fy acp: ${config}`);
     return 2;
   }
-  // The ferret's own credential is held in memory for the key-renewal call (PR L) and goes nowhere else: not to the provider, not to a tool.
-  const own = new OwnCredential(session.credential);
-  void own;
   const provided: Record<string, string> = {};
   for (const [name, value] of Object.entries(env.vars)) if (!CREDENTIAL_VARIABLES.has(name)) provided[name] = value;
   const { home, mode } = env;
   const { plan } = config;
-  const provider = createProvider(plan, provided);
+  // The masker reads this record on every use, so a key a renewal brings is masked at once (the launch's own stays in `process.env`).
+  const maskVars: Record<string, string> = { ...env.vars };
+  const provider = createProvider(plan, provided, renewHook(plan, session.renewKey, [provided, maskVars]));
   const shellEnv = shellEnvOf(env.vars, plan);
   // Names whose VALUES are masked wherever they would reach the chat, though only the key is kept out of the shell.
   const secretEnvNames = [plan.keyVar, ...CREDENTIAL_VARIABLES];
   // MCP output is masked by the SAME masker the strict tools use: the provider key, the session token and every credential-named variable.
-  const mask = createMasker({ shellEnv: env.vars, secretEnvNames }).apply;
-  // Free mode builds its one bash tool from the SAME shell environment strict mode's tools get, and masks the same names.
-  const freeDeps = { shellEnv, secretVars: secretEnvNames };
-  const modeFor = (deps: ModeDeps): ModeDriver =>
-    mode === 'free' ? freeMode({ ...deps, ...freeDeps }) : strictMode(deps);
+  const mask = createMasker({ shellEnv: maskVars, secretEnvNames }).apply;
+  // Both modes are typed the same shell environment and the same masked names (`ModeDeps`).
+  const modeFor = (deps: ModeDeps): ModeDriver => (mode === 'free' ? freeMode(deps) : strictMode(deps));
   const peer = new RpcPeer(io);
   const agent = new AcpAgent(
     {
@@ -137,6 +138,9 @@ export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSess
       mode,
       version: HARNESS_VERSION,
       createDriver: modeFor,
+      shellEnv,
+      secretVars: secretEnvNames,
+      maskEnv: maskVars,
       provider,
       defaultModel: plan.defaultModel ?? '',
       modelInfo: () => ({
@@ -169,11 +173,13 @@ export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSess
           home,
           skillsDir: join(home, 'skills'),
           shellEnv,
+          maskEnv: maskVars,
           secretEnvNames,
         };
         const connected = mcp.servers.filter(server => server.connected).map(server => server.name);
         return {
           host: mode === 'strict' ? mergeHosts(strictTools(toolContext), mcp.tools) : mcp.tools,
+          callFromApp: input => mcp.callFromApp(input),
           ...(connected.length === 0 ? {} : { mcpNote: `MCP servers reachable: ${connected.join(', ')}.` }),
           dispose: async () => mcp.close(),
         };
@@ -194,4 +200,26 @@ export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSess
     await agent.shutdown();
   }
   return 0;
+}
+
+/**
+ * The provider's key-renewal hook, only for a launch whose plan says its key is a ChatGPT sign-in's (`plan.renew`) and only when
+ * the slim root could compose one. A renewed key is written into every record in `targets` under the key's variable (the provider's
+ * environment, so the next call starts with it and does not hit 401 again, and the masker's, so it is masked like the first); it is
+ * never logged, journaled or put in a shell.
+ */
+export function renewHook(
+  plan: ProviderPlan,
+  renew: AgentSession['renewKey'],
+  targets: readonly Record<string, string>[],
+): Pick<ProviderHooks, 'renewKey'> {
+  if (plan.renew !== 'chatgpt' || renew === undefined) return {};
+  return {
+    renewKey: async () => {
+      const fresh = await renew();
+      if (fresh === undefined || fresh === '') return undefined;
+      for (const target of targets) target[plan.keyVar] = fresh;
+      return fresh;
+    },
+  };
 }

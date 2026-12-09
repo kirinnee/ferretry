@@ -16,7 +16,7 @@ const KEPT_IN_SHELL = ['FY_SESSION_TOKEN', 'FY_TOKEN'];
 const MIN_LENGTH = 8;
 
 type Named = Pick<StrictToolContext, 'secretEnvNames'>;
-type Sources = Pick<StrictToolContext, 'shellEnv' | 'secretEnvNames'>;
+type Sources = Pick<StrictToolContext, 'shellEnv' | 'maskEnv' | 'secretEnvNames'>;
 
 export const isSecretName = (name: string, ctx: Named): boolean =>
   SECRET_NAME.test(name) || (ctx.secretEnvNames ?? []).includes(name);
@@ -45,7 +45,7 @@ export interface Masker {
 /** [value, name] of every dropped variable in the agent's own environment or the host's named one, longest first. */
 function entries(ctx: Sources): ReadonlyArray<readonly [string, string]> {
   const found = new Map<string, string>();
-  for (const source of [ctx.shellEnv ?? {}, process.env]) {
+  for (const source of [ctx.maskEnv ?? {}, ctx.shellEnv ?? {}, process.env]) {
     for (const [name, value] of Object.entries(source)) {
       if (value !== undefined && value.length >= MIN_LENGTH && isSecretName(name, ctx) && !found.has(value)) {
         found.set(value, name);

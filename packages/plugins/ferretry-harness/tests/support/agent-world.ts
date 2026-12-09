@@ -165,6 +165,8 @@ export function world(options: {
       mode: 'strict',
       version: 'test',
       createDriver: () => options.driver ?? plainDriver,
+      shellEnv: {},
+      secretVars: [],
       provider: options.model.provider,
       defaultModel: 'test-model',
       modelInfo: () => ({ providerId: 'test', limit: { context: 1000 } }),

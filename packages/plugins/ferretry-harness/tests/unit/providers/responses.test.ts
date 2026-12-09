@@ -203,19 +203,19 @@ describe('the Responses stream', () => {
     expect(d.push({ event: undefined, data: '{"type":"response.output_text.delta","delta":"z"}' })).toEqual([]);
   });
 
+  const decodeJson = (body: unknown) => createResponsesDecoder().json?.(body) ?? [];
+
   test('a service that ignored stream answers with one JSON object', () => {
-    const events = createResponsesDecoder().json!({
+    const events = decodeJson({
       status: 'completed',
       model: 'm',
       output: [message, 'junk', { type: 'message', content: [{ type: 'refusal' }] }, call],
       usage: { input_tokens: 5, output_tokens: 1 },
     });
     expect(events.map(e => e.type)).toEqual(['text', 'tool-call', 'usage', 'stop']);
-    expect(createResponsesDecoder().json!({ error: { code: 'invalid_api_key' } })).toEqual([
-      expect.objectContaining({ kind: 'auth' }),
-    ]);
-    expect(createResponsesDecoder().json!({ status: 'queued' })).toEqual([expect.objectContaining({ kind: 'stream' })]);
-    expect(createResponsesDecoder().json!(null)).toEqual([expect.objectContaining({ kind: 'stream' })]);
+    expect(decodeJson({ error: { code: 'invalid_api_key' } })).toEqual([expect.objectContaining({ kind: 'auth' })]);
+    expect(decodeJson({ status: 'queued' })).toEqual([expect.objectContaining({ kind: 'stream' })]);
+    expect(decodeJson(null)).toEqual([expect.objectContaining({ kind: 'stream' })]);
   });
 
   test('usage and effort names', () => {
@@ -253,6 +253,12 @@ describe('the Responses request', () => {
       parameters: expect.any(Object),
       strict: false,
     });
+  });
+
+  test('the last step may not call a tool: tool_choice none; otherwise none is sent', () => {
+    const o = { baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' };
+    expect(buildResponses(request({ toolChoice: 'none' }), o).body).toMatchObject({ tool_choice: 'none' });
+    expect(buildResponses(request({ toolChoice: 'auto' }), o).body).not.toHaveProperty('tool_choice');
   });
 
   test('a session id that is not a UUID is a cache key but no session header; defaults and extra', () => {
