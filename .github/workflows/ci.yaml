@@ -279,6 +279,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/install-nix
+      - name: Install dependencies
+        run: ./scripts/ci/in-devshell.sh ./scripts/ci/setup.sh
       - name: Counter gates
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/counter-gates.sh
 
