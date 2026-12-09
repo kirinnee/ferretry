@@ -1,4 +1,4 @@
-// Ported from anomalyco/opencode@36ba068fa066832bbbd360480558bbfedcbaf25f:packages/core/src/session/compaction.ts:292-340,466-560,640-745 (`compact`, `summarize`, `deliver`) — MIT, Copyright (c) 2025 opencode. Changes: Promise-based with the summarising model call injected; no background pre-summary, no native compaction, no hooks; the request is always sent as text; a checkpoint message replaces the history instead of a stored compaction row.
+// Ported from anomalyco/opencode@36ba068fa066832bbbd360480558bbfedcbaf25f:packages/core/src/session/compaction.ts:292-340,466-560,640-745 (`compact`, `summarize`, `deliver`) — MIT, Copyright (c) 2025 opencode. Changes: Promise-based with the summarising model call injected; no background pre-summary, no native compaction, no hooks; the request is always sent as text; a checkpoint message replaces the history instead of a stored compaction row; the recent context leads with the latest user request verbatim (see transcript.ts).
 import { estimateTokens, type ModelInfo, type Message, type Tokens } from '../model.ts';
 import { calculateCeiling, compactionBudget, SHRINK_STEPS } from './ceiling.ts';
 import { estimatePrompt, isDue, total, type RequestOverhead } from './estimate.ts';
@@ -8,9 +8,9 @@ import { flattenAndDropOldest, recentText, splitConversation } from './transcrip
 /** The newest tokens of messages kept verbatim beside a summary (upstream default `keep`). */
 const DEFAULT_KEEP = 15_000;
 
-/** A message as it goes to the summarising model. Adjacent same-role messages are allowed; adapters merge them. */
+/** A message as it goes to the summarising model: a compaction request is user messages only (the transcript is text); adapters merge adjacent ones. */
 export interface WireMessage {
-  readonly role: 'user' | 'assistant';
+  readonly role: 'user';
   readonly content: string;
 }
 

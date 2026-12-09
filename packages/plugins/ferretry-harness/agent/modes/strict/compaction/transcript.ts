@@ -1,6 +1,6 @@
-// Ported from anomalyco/opencode@36ba068fa066832bbbd360480558bbfedcbaf25f:packages/core/src/session/compaction.ts:127-176,760-815,1070-1190 and recent-text.ts:12-90 — MIT, Copyright (c) 2025 opencode. Changes: works on the strict mode's own message model; the request is always sent as text (the unchanged-request cache path and native compaction are not ported).
+// Ported from anomalyco/opencode@36ba068fa066832bbbd360480558bbfedcbaf25f:packages/core/src/session/compaction.ts:127-176,760-815,1070-1190 and recent-text.ts:12-90 — MIT, Copyright (c) 2025 opencode. Changes: the latest real user message is kept verbatim in a <current-request> block when the kept tail starts after it (a mid-turn compaction would otherwise leave the turn's brief only as a summary bullet); works on the strict mode's own message model; the request is always sent as text (the unchanged-request cache path and native compaction are not ported).
 import { CLEARED_OUTPUT } from '../prune.ts';
-import { estimateTokens, type Message, type Part } from '../model.ts';
+import { estimateTokens, type Message } from '../model.ts';
 
 /** Characters kept, from the start and end, of a cut tool input, tool output, or user message. */
 const TRANSCRIPT_CLIP = 2_000;
@@ -50,12 +50,8 @@ const userText = (message: Message): string =>
     )
     .join('\n');
 
-const outputText = (part: Extract<Part, { type: 'tool' }>): string | undefined =>
-  part.state.status !== 'completed'
-    ? undefined
-    : part.state.compactedAt !== undefined
-      ? CLEARED_OUTPUT
-      : part.state.output;
+const outputText = (state: { readonly output: string; readonly compactedAt?: number }): string =>
+  state.compactedAt !== undefined ? CLEARED_OUTPUT : state.output;
 
 /**
  * One message as the recent, verbatim part of a summary shows it (`messageToText`). Empty for messages that part
@@ -74,7 +70,7 @@ const messageToText = (message: Message): string => {
       if (part.type === 'reasoning') return [];
       const call = `[Assistant tool call]: ${part.tool}(${inputText(part.input)})`;
       if (part.state.status === 'completed')
-        return [call, `[Tool result]: ${truncateToolOutput(outputText(part) ?? '')}`];
+        return [call, `[Tool result]: ${truncateToolOutput(outputText(part.state))}`];
       if (part.state.status === 'error') return [call, `[Tool error]: ${part.state.error}`];
       return [call];
     })
@@ -106,7 +102,7 @@ const flattenMessage = (message: Message, level: number): string => {
       }
       if (part.state.status !== 'completed') return [call];
       if (level >= OUTPUTS_REMOVED) return [call, '[Tool result omitted]'];
-      const output = outputText(part) ?? '';
+      const output = outputText(part.state);
       return [call, `[Tool result]: ${level >= OUTPUTS_CLIPPED ? clip(output) : output}`];
     })
     .join('\n');
@@ -160,12 +156,45 @@ export const splitConversation = (messages: readonly Message[], keep: number): S
   return { keepId: entries[start]?.message.id };
 };
 
-/** The recent text a checkpoint keeps: every message from `keepId` on, joined as upstream's `messageToText` shows. */
+const CURRENT_REQUEST_OPEN = '<current-request>\n';
+const CURRENT_REQUEST_CLOSE = '\n</current-request>';
+
+/** The text of a `<current-request>` block that starts a previous checkpoint's recent text, or undefined. */
+const pinnedRequest = (recent: string): string | undefined =>
+  recent.startsWith(CURRENT_REQUEST_OPEN)
+    ? /^<current-request>\n([\s\S]*?)\n<\/current-request>(?=\n\n|$)/u.exec(recent)?.[1]
+    : undefined;
+
+/**
+ * The user's request the conversation is working on, verbatim: the latest real (non-checkpoint, non-reminder) user
+ * message, or, when there is none after a previous checkpoint, the request that checkpoint pinned. `undefined` when
+ * it is inside the part kept verbatim anyway (from `keepId` on) or there is no request at all.
+ */
+const currentRequest = (messages: readonly Message[], keepId: string | undefined): string | undefined => {
+  const latest = messages.findLastIndex(
+    message => message.role === 'user' && message.checkpoint === undefined && userText(message) !== '',
+  );
+  const keptFrom = keepId === undefined ? messages.length : messages.findIndex(message => message.id === keepId);
+  if (latest >= 0) {
+    const message = messages[latest];
+    return message === undefined || (keptFrom >= 0 && latest >= keptFrom) ? undefined : userText(message);
+  }
+  const previous = messages[0]?.checkpoint;
+  return previous === undefined ? undefined : pinnedRequest(previous.recent);
+};
+
+/**
+ * The recent text a checkpoint keeps: every message from `keepId` on, joined as upstream's `messageToText` shows. When
+ * the kept part starts after the latest user request (a long agentic turn is all tool steps), that request leads it
+ * in full inside a `<current-request>` block, so the work in progress never survives only as a summary bullet.
+ */
 export const recentText = (messages: readonly Message[], keepId: string | undefined): string => {
-  if (keepId === undefined) return '';
-  const index = messages.findIndex(message => message.id === keepId);
-  if (index < 0) return '';
-  return messages.slice(index).map(messageToText).filter(Boolean).join('\n\n');
+  const index = keepId === undefined ? -1 : messages.findIndex(message => message.id === keepId);
+  const kept = index < 0 ? '' : messages.slice(index).map(messageToText).filter(Boolean).join('\n\n');
+  const request = currentRequest(messages, index < 0 ? undefined : keepId);
+  if (request === undefined) return kept;
+  const block = `${CURRENT_REQUEST_OPEN}${request}${CURRENT_REQUEST_CLOSE}`;
+  return kept ? `${block}\n\n${kept}` : block;
 };
 
 // ---- The transcript sent to the summarising model ----------------------------------------------------------------

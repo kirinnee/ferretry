@@ -108,12 +108,23 @@ describe('the max-steps prompt', () => {
     expect(isLastStep(1_000_000, undefined)).toBe(false);
   });
 
-  it('should append an ASSISTANT message after every model message on the last step only', () => {
+  it('should append a user-side system-reminder after every model message on the last step only', () => {
     const messages = [user('u1', 'x'), assistant('a1', [text('y')])];
     expect(withMaxSteps(messages, false, 'm')).toBe(messages);
     const out = withMaxSteps(messages, true, 'm');
     expect(out).toHaveLength(3);
-    expect(out.at(-1)).toMatchObject({ id: 'm', role: 'assistant', parts: [{ type: 'text', text: MAX_STEPS_PROMPT }] });
+    expect(out.at(-1)).toMatchObject({
+      id: 'm',
+      role: 'user',
+      parts: [{ type: 'text', text: `<system-reminder>\n${MAX_STEPS_PROMPT}\n</system-reminder>`, synthetic: true }],
+    });
     expect(messages).toHaveLength(2);
+  });
+
+  it('should never end the request on an assistant message (a prefill), and join a trailing user message', () => {
+    const out = withMaxSteps([user('u1', 'x')], true, 'm');
+    expect(out).toHaveLength(1);
+    expect(out[0]?.parts).toHaveLength(2);
+    expect(out[0]?.parts[1]).toMatchObject({ synthetic: true });
   });
 });

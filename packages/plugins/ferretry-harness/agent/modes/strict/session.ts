@@ -76,6 +76,10 @@ export interface StrictSession {
 
 export const createStrictSession = (config: StrictConfig): StrictSession => {
   const agent = config.agent ?? 'build';
+  // After a failed automatic compaction no further automatic attempt is made for the rest of that user turn (every step would
+  // otherwise pay for a summary call that fails the same way). A step number that does not rise marks a new turn.
+  let backedOff = false;
+  let lastStep = 0;
 
   const system = async (): Promise<readonly string[]> => {
     const files =
@@ -121,15 +125,18 @@ export const createStrictSession = (config: StrictConfig): StrictSession => {
     system,
     async prepareCall({ messages, step, signal }) {
       const parts = await system();
+      if (step <= lastStep) backedOff = false;
+      lastStep = step;
       let state = messages;
       let compaction: CompactionRecord | undefined;
       let compactionFailure: PreparedCall['compactionFailure'];
-      const outcome = await run(state, 'auto', signal, parts);
+      const outcome: CompactOutcome = backedOff ? { status: 'skipped' } : await run(state, 'auto', signal, parts);
       if (outcome.status === 'completed') {
         state = outcome.messages;
         compaction = { trigger: outcome.trigger, tokensBefore: outcome.tokensBefore, tokensAfter: outcome.tokensAfter };
       } else if (outcome.status === 'failed') {
         compactionFailure = outcome.error;
+        backedOff = true;
       }
       const reminded = applyReminders({ messages: state, agent, planMode: config.planMode ?? { kind: 'classic' } });
       const request = withMaxSteps(reminded, isLastStep(step, config.maxSteps), config.newId());

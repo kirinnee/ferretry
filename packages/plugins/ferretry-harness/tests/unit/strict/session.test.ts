@@ -43,9 +43,15 @@ describe('prepareCall', () => {
     expect(provider.requests).toHaveLength(0);
     expect(out.compaction).toBeUndefined();
     expect(out.state).toBe(messages);
-    expect(out.request[0]?.parts).toHaveLength(2);
+    // the plan reminder, then the max-steps reminder, join the trailing user message: never an assistant (prefill) message
+    expect(out.request).toHaveLength(1);
+    expect(out.request[0]?.parts).toHaveLength(3);
     expect(out.request[0]?.parts[1]).toMatchObject({ synthetic: true });
-    expect(out.request.at(-1)).toMatchObject({ role: 'assistant', parts: [{ text: MAX_STEPS_PROMPT }] });
+    expect(out.request.at(-1)).toMatchObject({ role: 'user' });
+    expect(out.request[0]?.parts[2]).toMatchObject({
+      text: `<system-reminder>\n${MAX_STEPS_PROMPT}\n</system-reminder>`,
+      synthetic: true,
+    });
     // the stored conversation never keeps a reminder or the max-steps prompt
     expect(out.state[0]?.parts).toHaveLength(1);
   });
@@ -74,9 +80,81 @@ describe('prepareCall', () => {
     expect(out.compaction?.tokensBefore).toBeGreaterThanOrEqual(170_000);
     expect(out.state).toHaveLength(1);
     expect(out.state[0]?.parts[0]).toEqual({ type: 'text', text: renderCheckpoint(FILLED, '[User]: more') });
-    // reminders go on the LAST user message — the checkpoint now — and the cap goes after it
-    expect(out.request[0]?.parts).toHaveLength(2);
-    expect(out.request).toHaveLength(2);
+    // reminders go on the LAST user message — the checkpoint now — and the cap joins it, as the request ends on a user message
+    expect(out.request[0]?.parts).toHaveLength(3);
+    expect(out.request).toHaveLength(1);
+  });
+
+  it('should keep the current user brief verbatim through a mid-turn compaction of a long agentic turn', async () => {
+    const provider = fakeProvider();
+    const session = createStrictSession(config({ summarize: provider.summarize }));
+    const brief = `Build the importer. ${'Requirement: keep every column. '.repeat(40)}END-OF-BRIEF`;
+    const steps = Array.from({ length: 80 }, (_, i) =>
+      assistant(`a${i}`, [text(`step ${i}`), tool(`c${i}`, 'read', ofTokens(400))]),
+    );
+    const last = steps.pop();
+    const messages = [
+      user('u0', 'earlier ask'),
+      assistant('a-old', [text('done')]),
+      user('u1', brief),
+      ...steps,
+      ...(last === undefined ? [] : [{ ...last, tokens: tokens(175_000, 100) }]),
+    ];
+    const out = await session.prepareCall({ messages, step: 81, signal: signal() });
+    expect(out.compaction).toBeDefined();
+    const recent = out.state[0]?.checkpoint?.recent ?? '';
+    // the kept tail is all tool steps, yet the brief survives whole, first, in a labelled block
+    expect(recent.startsWith(`<current-request>\n${brief}\n</current-request>`)).toBe(true);
+    expect(recent).not.toContain('earlier ask');
+    expect(recent).toContain('[Assistant tool call]: read');
+    expect(JSON.stringify(out.request)).toContain('END-OF-BRIEF');
+  });
+
+  it('should carry a pinned brief through a second compaction with no new user message', async () => {
+    const session = createStrictSession(config({ summarize: fakeProvider().summarize }));
+    const brief = 'Please port the module. KEEP-ME';
+    const first = await session.compactNow(
+      [
+        user('u1', brief),
+        ...Array.from({ length: 30 }, (_, i) =>
+          assistant(`a${i}`, [text(`s${i}`), tool(`c${i}`, 'read', ofTokens(1_000))]),
+        ),
+      ],
+      signal(),
+    );
+    if (first.status !== 'completed') throw new Error('expected completed');
+    expect(first.messages[0]?.checkpoint?.recent.startsWith('<current-request>\nPlease port')).toBe(true);
+    const second = await session.compactNow(
+      [
+        ...first.messages,
+        ...Array.from({ length: 30 }, (_, i) =>
+          assistant(`b${i}`, [text(`t${i}`), tool(`d${i}`, 'read', ofTokens(1_000))]),
+        ),
+      ],
+      signal(),
+    );
+    if (second.status !== 'completed') throw new Error('expected completed');
+    expect(second.messages[0]?.checkpoint?.recent.startsWith(`<current-request>\n${brief}\n</current-request>`)).toBe(
+      true,
+    );
+  });
+
+  it('should back off from automatic compaction for the rest of a turn after one fails, and try again next turn', async () => {
+    const provider = fakeProvider([new Error('boom')]);
+    const session = createStrictSession(config({ summarize: provider.summarize }));
+    const messages = [
+      user('u1', 'go'),
+      assistant('a1', [text('ok')], { tokens: tokens(175_000, 100) }),
+      user('u2', 'more'),
+    ];
+    expect((await session.prepareCall({ messages, step: 1, signal: signal() })).compactionFailure).toBeDefined();
+    expect(provider.requests).toHaveLength(1);
+    const again = await session.prepareCall({ messages, step: 2, signal: signal() });
+    await session.prepareCall({ messages, step: 3, signal: signal() });
+    expect(provider.requests).toHaveLength(1);
+    expect(again.compactionFailure).toBeUndefined();
+    await session.prepareCall({ messages, step: 1, signal: signal() });
+    expect(provider.requests.length).toBeGreaterThan(1);
   });
 
   it('should carry on with the full conversation when compaction fails, and say why', async () => {

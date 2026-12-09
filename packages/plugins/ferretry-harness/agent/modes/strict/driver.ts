@@ -29,9 +29,7 @@ const FINISH: Readonly<Record<string, SummaryReply['finish']>> = {
 const mergeWire = (messages: readonly WireMessage[]): ModelMessage[] =>
   messages.reduce<ModelMessage[]>((out, message) => {
     const last = out.at(-1);
-    if (message.role === 'assistant') {
-      out.push({ role: 'assistant', parts: [{ type: 'text', text: message.content }] });
-    } else if (last !== undefined && last.role === 'user' && typeof last.content === 'string') {
+    if (last !== undefined && last.role === 'user' && typeof last.content === 'string') {
       out[out.length - 1] = { role: 'user', content: `${last.content}\n\n${message.content}` };
     } else {
       out.push({ role: 'user', content: message.content });
@@ -141,8 +139,15 @@ export function strictMode(deps: ModeDeps): ModeDriver {
     return history.map((message, at) => (at === index ? { ...message, tokens } : message));
   };
 
+  /** Forgets the origins of messages that are no longer in the conversation (a compaction replaces them). */
+  const forget = (messages: readonly Message[]): void => {
+    const live = new Set(messages.map(message => message.id));
+    for (const id of origins.keys()) if (!live.has(id)) origins.delete(id);
+  };
+
   const keep = (messages: readonly Message[]): readonly ModelMessage[] => {
     state = messages;
+    forget(messages);
     return render(messages, origins);
   };
 
@@ -158,6 +163,8 @@ export function strictMode(deps: ModeDeps): ModeDriver {
     },
     async prepareCall(input): Promise<PreparedCall> {
       const known = startsWith(input.messages, handedOut);
+      // The loop's history no longer continues what was handed out: it is read afresh, and the old origins are stale.
+      if (!known) origins.clear();
       const history = ingest(
         known ? state : [],
         known ? input.messages.slice(handedOut.length) : input.messages,
@@ -171,6 +178,7 @@ export function strictMode(deps: ModeDeps): ModeDriver {
         signal: input.signal,
       });
       state = prepared.state;
+      if (prepared.compaction !== undefined) forget(prepared.state);
       handedOut = render(prepared.request, origins);
       const system = prepared.system.join('\n\n');
       const changed = lastSystem !== undefined && system !== lastSystem;
