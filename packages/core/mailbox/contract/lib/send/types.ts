@@ -554,6 +554,7 @@ export const statusOf = (ferret: FerretSummary): SessionStatus => {
     case 'idle':
       return 'awaiting_user';
     case 'stopped':
+      if (ferret.cause?.kind === 'login_ended') return 'login_ended';
       return ferret.cause?.kind === 'completed'
         ? 'completed'
         : ferret.cause === undefined || ferret.cause.kind === 'stopped' || ferret.cause.kind === 'clean_exit'

@@ -122,10 +122,10 @@ function build(
       locate: async () => ({ outcome: 'located', path: '/opt/bin/claude', rule: 'x', declaredBy: 'PATH' }),
     } as never,
     probe: { version: async () => ({ state: 'ok', version: '2.1.220' }) } as never,
-    update: {} as never,
+    update: { names: [] } as never,
     panes: new PaneDirectory(),
-    permission: {} as never,
-    dialog: {} as never,
+    permission: { names: [] } as never,
+    dialog: { names: [] } as never,
     newConversationId: () => CONVERSATION,
     historyHome: async () => owner,
     warn: message => void messages.push(message),
@@ -216,7 +216,7 @@ describe('Claude Code and the shared history pool', () => {
     // Nothing of the home was touched.
     expect((await lstat(join(homeOf('f1'), 'projects'))).isDirectory()).toBe(true);
     expect(await readFile(join(homeOf('f1'), 'projects/-work/mine.jsonl'), 'utf8')).toBe('mine\n');
-    const started = await harness.start(spec('f1'), runner(), {} as never);
+    const started = await harness.start(spec('f1'), runner(), { names: [] } as never);
     expect(started.ok).toBe(true);
   });
 
@@ -241,7 +241,7 @@ describe('Claude Code and the shared history pool', () => {
       expect((await lstat(join(homeOf('f1'), 'projects'))).isDirectory()).toBe(true);
       expect(messages.join('\n')).toContain(unsafe === 'hardlink' ? 'hard_link' : 'link_escape');
       const seen: RunSpec[] = [];
-      const started = await harness.resume(spec('f1'), runner(seen), {} as never, CONVERSATION);
+      const started = await harness.resume(spec('f1'), runner(seen), { names: [] } as never, CONVERSATION);
       expect(started.ok).toBe(true);
       expect(seen).toHaveLength(1);
       expect(seen[0]?.command).toContain(CONVERSATION);
@@ -320,7 +320,7 @@ describe('Claude Code and the shared history pool', () => {
         },
       });
       const seen: RunSpec[] = [];
-      const start = () => harness.start(spec('f1'), runner(seen), {} as never);
+      const start = () => harness.start(spec('f1'), runner(seen), { names: [] } as never);
       await expect(start()).rejects.toBeInstanceOf(LaunchRefusal);
       expect(seen).toEqual([]);
       expect(attempts).toBe(2);
@@ -360,7 +360,7 @@ describe('Claude Code and the shared history pool', () => {
       },
     });
     const seen: RunSpec[] = [];
-    const resume = () => harness.resume(spec('f1'), runner(seen), {} as never, CONVERSATION);
+    const resume = () => harness.resume(spec('f1'), runner(seen), { names: [] } as never, CONVERSATION);
     await expect(resume()).rejects.toBeInstanceOf(LaunchRefusal);
     expect(seen).toEqual([]);
     expect(moves).toHaveLength(1);
@@ -421,7 +421,7 @@ describe('Claude Code and the shared history pool', () => {
 
   test('a pooled ferret reads the transcript of its own conversation through the pool', async () => {
     const { harness } = build();
-    await harness.start(spec('f1'), runner(), {} as never);
+    await harness.start(spec('f1'), runner(), { names: [] } as never);
     await mkdir(join(homeOf('f1'), 'projects/-work'), { recursive: true });
     await writeFile(
       join(homeOf('f1'), `projects/-work/${CONVERSATION}.jsonl`),

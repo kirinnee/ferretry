@@ -19,6 +19,7 @@ import { ModelDiscoverySchema } from './model-discovery.ts';
 import { malformedSecretReference, secretReference, secretReferencesIn } from '@ferretry/core-vault/contract';
 import { HarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { HarnessKeyOnWireSchema } from './harness-words.ts';
+import { RegisteredToolSchema } from './registered-tool.ts';
 import { nameLooksLikeKey, storedEnvironmentIssue } from './secret-shape.ts';
 import { LocalModelsSchema, ModelTierSchema } from './model-catalog-wire.ts';
 
@@ -882,10 +883,7 @@ export const ProviderPresetCatalogSchema = z.strictObject({
    * Every tool the daemon's registry has installed, in its own words: the tool beyond Claude Code and Codex is offered by the
    * same list. `machine`: its own CLI holds the one sign-in for the whole machine, so there is no login to add for it.
    */
-  tools: z
-    .array(z.strictObject({ key: HarnessKeySchema, label: NonEmptyStringSchema, machine: z.literal(true).optional() }))
-    .readonly()
-    .optional(),
+  tools: z.array(RegisteredToolSchema).readonly().optional(),
 });
 export type ProviderPresetCatalog = z.infer<typeof ProviderPresetCatalogSchema>;
 
