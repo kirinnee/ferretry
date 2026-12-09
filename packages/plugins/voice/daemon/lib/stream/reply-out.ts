@@ -87,6 +87,9 @@ export class ReplyOut {
   private readonly dropped = new Set<number>();
   /** The line being made right now. */
   private making: number | undefined;
+  /** The id of the next line the MACHINE chose to say (from the ferret's tail), and the lines whose first sound already went down. */
+  private nextId = 0;
+  private readonly began = new Set<number>();
 
   constructor(private readonly host: ReplyOutHost) {}
 
@@ -128,19 +131,48 @@ export class ReplyOut {
       this.drop(frame.id);
       return;
     }
-    const refusal =
-      this.replyState === 'absent'
-        ? LINE_ABSENT
-        : this.spokenQueue.length >= SPEAK_QUEUE_MAX
-          ? LINE_QUEUE_FULL
-          : undefined;
+    const refusal = this.refusalFor();
     if (refusal !== undefined) {
       this.queueSound(none(frame.id, refusal));
       return;
     }
-    this.said.line(frame.id, frame.text);
-    this.spokenQueue.push({ id: frame.id, text: frame.text });
+    this.enqueue(frame.id, frame.text);
+  }
+
+  private refusalFor(): string | undefined {
+    return this.replyState === 'absent'
+      ? LINE_ABSENT
+      : this.spokenQueue.length >= SPEAK_QUEUE_MAX
+        ? LINE_QUEUE_FULL
+        : undefined;
+  }
+
+  private enqueue(id: number, text: string): void {
+    this.said.line(id, text);
+    this.spokenQueue.push({ id, text });
     void this.drain();
+  }
+
+  /**
+   * A line the machine itself chose to say (the ferret's tail, V-3): it takes the next id and is made like a line the device sent.
+   * `undefined` when it cannot be taken (no reply voice, or too many lines wait): nothing was queued and it is left as text.
+   */
+  say(text: string): number | undefined {
+    if (this.refusalFor() !== undefined) return undefined;
+    const id = this.nextId;
+    this.nextId += 1;
+    this.enqueue(id, text);
+    return id;
+  }
+
+  /** The machine takes a line it chose back (a newer line outdated it): nothing of it is sent unless the person already heard its start. */
+  dropLine(id: number): void {
+    this.drop(id);
+  }
+
+  /** Whether any sound of this line has gone down already (a line the person has begun to hear is never taken back). */
+  hasStarted(id: number): boolean {
+    return this.began.has(id);
   }
 
   /**
@@ -154,6 +186,7 @@ export class ReplyOut {
     else if (this.said.cut(cut)) this.host.noteSoon(this.host.pauseMs());
     this.hushes += 1;
     this.dropped.clear();
+    this.began.clear();
     this.spokenQueue.length = 0;
     this.outgoing.length = 0;
     this.outgoingSamples = 0;
@@ -166,6 +199,7 @@ export class ReplyOut {
    */
   private drop(id: number): void {
     this.said.skip(id);
+    this.began.delete(id);
     this.dropped.add(id);
     const waiting = this.spokenQueue.findIndex(line => line.id === id);
     if (waiting !== -1) this.spokenQueue.splice(waiting, 1);
@@ -316,6 +350,7 @@ export class ReplyOut {
         // A packet never makes a unit bigger than its area: it waits for the next unit.
         if (bytes + packet.length > area) break;
         packets.push(packet);
+        this.began.add(head.id);
         bytes += packet.length;
         const take = Math.min(UNIT_SAMPLES, piece.samples - piece.at * UNIT_SAMPLES);
         samples += take;
@@ -330,7 +365,10 @@ export class ReplyOut {
         break;
       }
     }
-    if (last) this.dropped.delete(head.id);
+    if (last) {
+      this.dropped.delete(head.id);
+      this.began.delete(head.id);
+    }
     return { audio: { id: head.id, samples, last, ...(failed === undefined ? {} : { failed }) }, packets };
   }
 }

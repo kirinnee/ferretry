@@ -143,6 +143,33 @@ appears; hiding the page shows the banner with no sideways scroll. Unit tests (`
 cover the lock being asked for again, no stacked lock, a lock granted after End being released, an unsupported or refusing
 browser, the idle watcher, the byte formatting, and the counter across a reopened stream.
 
+### The machine speaks from the ferret's tail (V-3, daemon half)
+
+A `chat` stream that asked for `reply: 'machine'` can follow its ferret's **Tail records** (`TailFeed`, Ferrets' port) from the
+**end** and speak each `<voice>` line as the ferret finishes it, with no help from the phone: `daemon/lib/stream/tail-speak.ts`,
+one `for await` over `subscribe(ferretId, 'end')`, started once the stream has claimed its ferret and aborted when the stream ends
+(event driven: nothing is paged or drained, one bounded step per record).
+
+- **One reader.** The rules live once, in `contract/voice-reader.ts` (`createTailReader`, over the same `createReader` the phone's
+  fallback uses): end-of-turn reading when no line was said live (an untagged reply is read whole, a tagged one only for the lines
+  not said); a line is progress only once a tool call follows it; lines that finished while nobody was looking, or that existed at
+  entry, are consumed in silence. A line is `recordId#index` (a record keeps its id as its text grows).
+- **A fresh cursor never replays.** It starts at the end, and a cursor that joins in the middle of a turn (a daemon restart, a new
+  stream) reads the rest of that turn in silence until it witnesses a turn begin (a person's message or a turn-start record): no
+  line is said twice, and what was missed is **shown as text, not sound**. A `reset` (the tail was rebuilt) re-anchors at the end
+  with a fresh reader, after one tick so a feed that keeps resetting cannot spin.
+- **Size.** Only assistant text and tool-call markers reach the reader; a `tool-result` is ignored whole (its body is never read). A
+  record's text over **16 KiB** is cut at a sentence and the rest is shown, not spoken.
+- **Queue policy** (moved from the phone): a newer line takes back an older one that is known to be progress, is not the first of
+  the turn and has not begun to go down (`ReplyOut.say` / `dropLine` / `hasStarted`).
+- **What is built, and what is not.** `StreamParts.tail` is wired `undefined` today (no port gives plugins a `TailFeed` until core's
+  Wave C), so a machine speaks only what the phone sends as `speak` frames. The daemon path is proved against a fake feed
+  (`tests/unit/daemon/stream-tail-speak.test.ts`); the phone stops sending `speak` in voice mode, `live-lines.ts` goes and a `speak`
+  on a `chat` stream becomes a protocol error in **V-3b**, the PR that wires the real feed. Until then **no line is spoken by both**.
+- **Measured (M, unit level).** Record in, first sound out: the voice is asked about 30 ms after the record (real clock, `tests/perf/daemon/stream-tail-speak.test.ts`: 29.9 ms on this box under load), and
+  the first unit carrying sound leaves within one 200 ms downlink tick, against the 0.8 s bar. Fake voice and codec: this excludes
+  the real Kokoro first-piece time and the network, which the V-8 rig measures on a live feed.
+
 ### Barge-in: talking over a reply
 
 While the **machine's** voice speaks, the microphone stays open and the page listens for the person: **300 ms of speech**
@@ -400,7 +427,7 @@ first-run Voice step. What is still open:
 - **Real-device numbers** (the owner's phone and iPad: battery, iOS background behaviour, the microphone with the screen
   off) are not measured; the numbers in these docs are from a desktop browser and the machine.
 - **Declared for the next voice round** (design: the voice plan of 2026-12-08): one voice host process for every engine
-  (the WebAssembly fallbacks still run as threads inside the daemon, see [host.md](host.md)), ~~Opus audio sized by link class~~ (done: V-2, [stream.md](stream.md)), the machine speaking from the transcript itself,
+  (the WebAssembly fallbacks still run as threads inside the daemon, see [host.md](host.md)), ~~Opus audio sized by link class~~ (done: V-2, [stream.md](stream.md)), the machine speaking from the transcript itself (the daemon half is built, V-3; the phone half and the live feed are V-3b),
   and machine dictation for a device whose own engines do not fit.
 - ~~A machine-wide default chosen during onboarding~~ — done: New machine setup's Voice step renders
   `VoiceEngineChoice` and saves the choice as `voice.yaml`'s `defaultEngine`; a device that has not picked an

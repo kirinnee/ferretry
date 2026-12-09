@@ -1,0 +1,177 @@
+import { describe, expect, test } from 'bun:test';
+import { TICK_MS } from '../../../contract/index.ts';
+import { paragraphsToSpeak } from '../../../daemon/lib/stream/tail-speak.ts';
+import { CHAT, call, fakeFeed, record, rig, said, settle, turn, user } from '../../support/daemon/tail-rig.ts';
+
+/**
+ * V-3: the machine speaks the ferret's lines from its Tail records. Built against the `TailFeed` TYPE and a fake feed (live data
+ * arrives with core's Wave C): every test drives records through the fake and watches what the stream says down.
+ */
+
+describe('the machine speaks the ferret lines from its tail', () => {
+  test('a chat stream that asked for the machine voice follows its ferret from the END, once', async () => {
+    const r = await rig();
+    expect(r.feed.subscribed).toHaveLength(1);
+    expect(r.feed.subscribed[0]?.ferretId).toBe('id-of-desk');
+    expect(r.feed.subscribed[0]?.from).toBe('end');
+    // Tool-result bodies are not asked for.
+    expect(r.feed.subscribed[0]?.options?.toolResultBodies).toBeUndefined();
+    expect(r.feed.open).toBe(1);
+  });
+
+  test('a line the ferret finishes is spoken; the first sound comes within 0.8 s of clock time on a clean link (fake voice and codec)', async () => {
+    const r = await rig();
+    const before = r.units().length;
+    r.feed.push(user(), said('<voice>On it.</voice>'));
+    await settle();
+    expect(r.spoken).toEqual(['On it.']);
+    // Clock time from the record to the first downlink unit that carries sound: one 200 ms tick away at most.
+    let waited = 0;
+    while (
+      r
+        .units()
+        .slice(before)
+        .every(unit => unit.samples === 0) &&
+      waited < 2_000
+    ) {
+      await r.run(TICK_MS);
+      waited += TICK_MS;
+    }
+    expect(waited).toBeLessThanOrEqual(800);
+    expect(r.audibleIds()).toEqual([0]);
+  });
+
+  test('lines come out in order, one id each; a record grown again adds only its new line', async () => {
+    const r = await rig();
+    r.feed.push(user(), said('<voice>One.</voice>'));
+    await r.run(400);
+    r.feed.push(said('<voice>One.</voice> <voice>Two.</voice>'), said('<voice>One.</voice> <voice>Two.</voice>'));
+    await r.run(1_200);
+    expect(r.spoken).toEqual(['One.', 'Two.']);
+    expect(r.audibleIds()).toEqual([0, 1]);
+  });
+
+  test('a restart in the middle of a reply speaks no line twice: the new stream starts at the end and reads that turn in silence', async () => {
+    const feed = fakeFeed();
+    const first = await rig({ feed });
+    feed.push(user(), said('<voice>One.</voice>'));
+    await first.run(600);
+    expect(first.spoken).toEqual(['One.']);
+    // The daemon restarts: the stream is gone, its following with it.
+    first.stream.close();
+    await settle();
+    expect(feed.open).toBe(0);
+    const second = await rig({ feed });
+    expect(feed.subscribed.at(-1)?.from).toBe('end');
+    // The same record, grown: its first line was said before this stream existed, so it is text now, not sound.
+    feed.push(said('<voice>One.</voice> <voice>Two.</voice>'));
+    await second.run(1_000);
+    expect(second.spoken).toEqual([]);
+    expect(second.audibleIds()).toEqual([]);
+    // The next turn that begins in front of the new stream is spoken.
+    feed.push(user('u2'), said('<voice>Fresh.</voice>', 'a2'));
+    await second.run(600);
+    expect(second.spoken).toEqual(['Fresh.']);
+  });
+
+  test('an untagged reply is read whole at the end of the turn', async () => {
+    const r = await rig();
+    r.feed.push(user(), said('Everything **passed**, see `run.sh`.\n\n```sh\nls\n```\n\nNothing else.'), turn('end'));
+    await r.run(1_000);
+    expect(r.spoken).toEqual(['Everything passed, see run.sh.', 'Nothing else.']);
+  });
+
+  test('a tagged reply that was all said live is not read again at the end', async () => {
+    const r = await rig();
+    r.feed.push(user(), said('<voice>All done.</voice>'));
+    await r.run(400);
+    r.feed.push(turn('end'));
+    await r.run(600);
+    expect(r.spoken).toEqual(['All done.']);
+  });
+
+  test('a tool call after a line marks it progress: a newer line takes it back before it is made, the first and the result are kept', async () => {
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => (open = resolve));
+    const r = await rig({ gate });
+    r.feed.push(user(), said('<voice>First.</voice>'), said('<voice>Narration.</voice>', 'a2'), call());
+    await r.run(200);
+    r.feed.push(said('<voice>Result.</voice>', 'a3'));
+    await r.run(200);
+    open();
+    await r.run(2_000);
+    // The narration waited behind the line being made, was known to be progress, and a newer line came: it was never made.
+    expect(r.spoken).toEqual(['First.', 'Result.']);
+  });
+
+  test('a line already being heard is never taken back, even when it is known to be progress', async () => {
+    const r = await rig();
+    r.feed.push(user(), said('<voice>First.</voice>'), said('<voice>Narration here.</voice>', 'a2'));
+    await r.run(1_000);
+    expect(r.audibleIds()).toContain(1);
+    r.feed.push(call(), said('<voice>Result.</voice>', 'a3'));
+    await r.run(3_000);
+    expect(r.spoken).toEqual(['First.', 'Narration here.', 'Result.']);
+  });
+
+  test('a tool result and its body are never spoken, tag or not', async () => {
+    const r = await rig();
+    r.feed.push(user(), record('tool-result', 'r1', '<voice>LEAK.</voice> body'), said('<voice>Fine.</voice>'));
+    await r.run(600);
+    expect(r.spoken).toEqual(['Fine.']);
+  });
+
+  test('a rebuilt tail is followed again from its end with a fresh reader, after one tick', async () => {
+    const r = await rig();
+    r.feed.push(user(), said('<voice>Before.</voice>'));
+    await r.run(400);
+    r.feed.push({ type: 'reset', epoch: 2 });
+    await settle();
+    await r.run(TICK_MS * 2);
+    expect(r.feed.subscribed).toHaveLength(2);
+    expect(r.feed.subscribed[1]?.from).toBe('end');
+    // The rebuilt tail replays the turn: said before, so silent now.
+    r.feed.push(said('<voice>Before.</voice> <voice>More.</voice>'));
+    await r.run(600);
+    expect(r.spoken).toEqual(['Before.']);
+    r.feed.push(user('u9'), said('<voice>Next.</voice>', 'a9'));
+    await r.run(600);
+    expect(r.spoken).toEqual(['Before.', 'Next.']);
+  });
+
+  test('the following ends with the stream, and a feed that cannot be followed is logged by code, never by words', async () => {
+    const r = await rig();
+    expect(r.feed.open).toBe(1);
+    r.stream.close();
+    await settle();
+    expect(r.feed.open).toBe(0);
+    expect(r.released).toBe(1);
+
+    const logged: { message: string; fields?: unknown }[] = [];
+    const broken = await rig({ feed: fakeFeed({ failWith: new RangeError('no such ferret') }), logged });
+    expect(logged.find(entry => entry.message === 'voice.stream.tail_lost')?.fields).toEqual({
+      stream: 's1',
+      reason: 'RangeError',
+    });
+    // The stream itself goes on.
+    expect(broken.closes).toEqual([]);
+  });
+
+  test('a stream that did not ask for the machine voice, a test stream and a daemon without the feed follow nothing', async () => {
+    const feed = fakeFeed();
+    await rig({ feed, start: { ...CHAT, reply: undefined } });
+    await rig({ feed, start: { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test', reply: 'machine' } });
+    await rig({ feed, noTail: true });
+    expect(feed.subscribed).toEqual([]);
+  });
+});
+
+describe('a reply as the paragraphs a person would say aloud', () => {
+  test('code, links, marks and tags are dropped; a paragraph with no words is skipped', () => {
+    expect(
+      paragraphsToSpeak(
+        '# Title\n\n- one **bold** item\n- two\n\n[docs](http://x.y) and `code`\n\n```\nskip me\n```\n\n---\n\n<voice>Said.</voice>',
+      ),
+    ).toEqual(['Title', 'one bold item', 'two', 'docs and code', 'Said.']);
+  });
+});

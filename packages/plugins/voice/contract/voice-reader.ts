@@ -192,3 +192,130 @@ export function createReader(closedLines: ClosedLines): LiveReader {
     },
   };
 }
+
+// ─── the same rules over the Tail host's records (V-3) ───────────────────────────────────────────────────────────────────────
+
+export interface WaitingLine {
+  readonly kind: LineKind;
+  /** The reader said the ferret went on working after this line, so it is not the end of the turn. */
+  readonly progress: boolean;
+  /** Whether any of its sound has been heard. */
+  readonly started: boolean;
+}
+
+/**
+ * Which of the waiting lines a newer one outdates (by index into `waiting`, oldest first): lines KNOWN to be progress, that are
+ * not the first of the turn, that nobody has started to hear, and that have another line behind them.
+ */
+export const staleProgress = (waiting: readonly WaitingLine[]): readonly number[] =>
+  waiting.flatMap((line, index) =>
+    line.progress && line.kind !== 'first' && !line.started && index < waiting.length - 1 ? [index] : [],
+  );
+
+/** A record's text is read up to this many bytes; the rest of it is shown, never spoken. */
+export const RECORD_TEXT_MAX_BYTES = 16 * 1024;
+/** The most rows a tail reader keeps: a reply is a few records, so the oldest are forgotten past this. */
+const TAIL_ROWS_MAX = 256;
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder('utf-8', { fatal: false });
+
+/**
+ * A record's text as far as the reader looks at it: at most {@link RECORD_TEXT_MAX_BYTES}, cut at the end of a sentence (or at the
+ * byte limit when it has none). A cut can leave a `<voice>` line open, and an open line is never said. Pure and total.
+ */
+export function capRecordText(text: string): string {
+  if (typeof text !== 'string') return '';
+  // Three bytes cover any UTF-16 unit: a text this short cannot be over the limit.
+  if (text.length * 3 <= RECORD_TEXT_MAX_BYTES) return text;
+  const bytes = encoder.encode(text);
+  if (bytes.byteLength <= RECORD_TEXT_MAX_BYTES) return text;
+  // The decoder turns a character cut in half into U+FFFD at the end; that is dropped.
+  const head = decoder.decode(bytes.subarray(0, RECORD_TEXT_MAX_BYTES)).replace(/�+$/u, '');
+  let cut = -1;
+  for (const match of head.matchAll(/[.!?…]["')\]]*(?=\s)/gu)) cut = (match.index ?? 0) + match[0].length;
+  return cut === -1 ? head : head.slice(0, cut);
+}
+
+/** One record, as far as the reader needs it (a `TailRecord` of Ferrets' tail port satisfies it). `tool-result` bodies are never read. */
+export interface TailInput {
+  readonly recordId: string;
+  readonly kind: 'assistant-text' | 'tool-call' | 'tool-result' | 'user' | 'turn';
+  readonly text?: string;
+}
+
+export interface TailLooked extends LiveLooked {
+  /** At the end of a turn the reader watched from its start: what is still to be said of the reply ('' when all of it was said live). */
+  readonly reading?: string;
+}
+
+export interface TailReader {
+  /** One record of the ferret's tail, in order. A record seen again (same id) is the same one grown. */
+  record(input: TailInput): TailLooked;
+  /** The line was handed to the voice: it counts as said from now on (a piece that fails is shown as text, never retried). */
+  accepted(id: string): void;
+  /** The tail was rebuilt or the reader is starting over: forget everything and wait for the next turn to begin. */
+  reset(): void;
+}
+
+/**
+ * THE SAME READING RULES OVER A FERRET'S TAIL RECORDS (V-3). A line is `recordId#index`; a record seen again is the same one
+ * grown, so its text replaces the old. A cursor that starts in the middle of a turn (a restart, a new stream) has not SEEN
+ * what came before, so it reads the rest of that turn in silence: nothing is said twice, and what was missed is shown as text.
+ * Sound starts with the first turn whose start it witnesses (a person's message or a turn-start record). `tool-result`
+ * records are ignored altogether: a result's body never reaches the reader.
+ */
+export function createTailReader(closedLines: ClosedLines): TailReader {
+  const reader = createReader(closedLines);
+  let rows: LiveRow[] = [];
+  let witnessed = false;
+  /** A turn began on this cursor and its end was not yet seen. */
+  let open = false;
+
+  const upsert = (row: LiveRow): void => {
+    const at = rows.findIndex(each => each.id === row.id);
+    if (at === -1) rows.push(row);
+    else rows[at] = row;
+    if (rows.length > TAIL_ROWS_MAX) rows = rows.slice(rows.length - TAIL_ROWS_MAX);
+  };
+  const look = (): LiveLooked => reader.observe(rows, { live: witnessed, visible: true });
+  /** The reply's own words: the rows after the last tool call of the turn. */
+  const reply = (): ReplyWords => {
+    const person = rows.findLastIndex(isPerson);
+    const work = rows.findLastIndex(isWork);
+    const mine = rows.slice(Math.max(person, work) + 1).filter(isAssistantWords);
+    return { markdown: mine.map(row => row.text).join('\n\n'), rows: mine.map(({ id, text }) => ({ id, text })) };
+  };
+
+  return {
+    record(input) {
+      if (input.kind === 'tool-result') return { lines: [], progress: [] };
+      if (input.kind === 'user' || (input.kind === 'turn' && input.text === 'start')) {
+        // A new turn: what came before is done with (the reader follows the person's row to know it).
+        rows = [];
+        upsert({ id: `${input.kind}:${input.recordId}`, kind: 'user', text: '' });
+        witnessed = true;
+        open = true;
+        return look();
+      }
+      if (input.kind === 'turn') {
+        const looked = look();
+        if (!open) return looked;
+        open = false;
+        return { ...looked, reading: reader.unsaid(reply()) };
+      }
+      if (input.kind === 'tool-call') upsert({ id: input.recordId, kind: 'tool', text: '' });
+      else upsert({ id: input.recordId, kind: 'assistant', text: capRecordText(input.text ?? '') });
+      return look();
+    },
+    accepted(id) {
+      reader.accepted(id)('played');
+    },
+    reset() {
+      reader.reset();
+      rows = [];
+      witnessed = false;
+      open = false;
+    },
+  };
+}

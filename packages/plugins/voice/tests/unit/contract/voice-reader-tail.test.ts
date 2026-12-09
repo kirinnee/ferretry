@@ -1,0 +1,147 @@
+import { describe, expect, test } from 'bun:test';
+import { RECORD_TEXT_MAX_BYTES, capRecordText, createTailReader, type TailInput } from '../../../contract/index.ts';
+
+/**
+ * The reading rules over a ferret's Tail records: the same rules the phone's fallback runs over chat rows, with a record as the
+ * unit. A line is `recordId#index`; a cursor that joins mid-turn reads the rest of that turn in silence; a result's body is never read.
+ */
+
+const closed = (text: string): readonly string[] =>
+  Array.from(text.matchAll(/<voice>([^<]*)<\/voice>/gu), m => m[1] ?? '');
+const user = (recordId = 'u1'): TailInput => ({ recordId, kind: 'user', text: 'check the build' });
+const said = (text: string, recordId = 'a1'): TailInput => ({ recordId, kind: 'assistant-text', text });
+const call = (recordId = 't1'): TailInput => ({ recordId, kind: 'tool-call', text: 'ls' });
+const result = (recordId = 'r1'): TailInput => ({ recordId, kind: 'tool-result', text: '<voice>SECRET BODY.</voice>' });
+const turn = (text: 'start' | 'end', recordId = 'x1'): TailInput => ({ recordId, kind: 'turn', text });
+
+describe('the reader over tail records', () => {
+  test('a turn that began on this cursor is spoken: first line first, later lines as lines, a grown record only adds its new lines', () => {
+    const reader = createTailReader(closed);
+    expect(reader.record(user()).lines).toEqual([]);
+    expect(reader.record(said('<voice>On it.</voice>')).lines).toEqual([{ id: 'a1#0', text: 'On it.', kind: 'first' }]);
+    // The same record grown: only the new line comes out.
+    expect(reader.record(said('<voice>On it.</voice> ran. <voice>Almost.</voice>')).lines).toEqual([
+      { id: 'a1#1', text: 'Almost.', kind: 'line' },
+    ]);
+    // The same text again says nothing more (a second reader of the same record never doubles a line).
+    expect(reader.record(said('<voice>On it.</voice> ran. <voice>Almost.</voice>')).lines).toEqual([]);
+  });
+
+  test('a line still being written is not said until it closes', () => {
+    const reader = createTailReader(closed);
+    reader.record(turn('start'));
+    expect(reader.record(said('<voice>Half a sen')).lines).toEqual([]);
+    expect(reader.record(said('<voice>Half a sentence.</voice>')).lines.map(line => line.text)).toEqual([
+      'Half a sentence.',
+    ]);
+  });
+
+  test('a cursor that joins in the middle of a turn says nothing of it: no line is said twice, the rest stays text', () => {
+    const reader = createTailReader(closed);
+    // The first thing seen is a grown record whose first lines were said before this cursor existed.
+    expect(reader.record(said('<voice>One.</voice> <voice>Two.</voice>')).lines).toEqual([]);
+    expect(reader.record(said('<voice>One.</voice> <voice>Two.</voice> <voice>Three.</voice>')).lines).toEqual([]);
+    // Its end says nothing either (this cursor never saw the turn begin).
+    expect(reader.record(turn('end')).reading).toBeUndefined();
+    // The next turn that begins in front of it is spoken.
+    reader.record(user('u2'));
+    expect(reader.record(said('<voice>Fresh.</voice>', 'a2')).lines.map(line => line.text)).toEqual(['Fresh.']);
+  });
+
+  test('a tool-result record is ignored altogether: its body is never read, not even when it holds the tag', () => {
+    const reader = createTailReader(closed);
+    reader.record(user());
+    expect(reader.record(result()).lines).toEqual([]);
+    expect(reader.record(turn('end')).reading).toBe('');
+  });
+
+  test('a tool call after a line marks it progress, once', () => {
+    const reader = createTailReader(closed);
+    reader.record(user());
+    reader.record(said('<voice>Looking.</voice>'));
+    expect(reader.record(call()).progress).toEqual(['a1#0']);
+    expect(reader.record(call('t2')).progress).toEqual([]);
+    // The result that follows the work is not progress.
+    expect(reader.record(said('<voice>All green.</voice>', 'a2')).progress).toEqual([]);
+  });
+
+  test('an untagged reply is read whole at the end of the turn', () => {
+    const reader = createTailReader(closed);
+    reader.record(user());
+    reader.record(said('Everything passed.', 'a1'));
+    expect(reader.record(turn('end')).reading).toBe('Everything passed.');
+    // The turn is over: a second end says nothing more.
+    expect(reader.record(turn('end', 'x2')).reading).toBeUndefined();
+  });
+
+  test('a tagged reply is read at the end only for the lines not said live; none left is the empty reading', () => {
+    const reader = createTailReader(closed);
+    reader.record(user());
+    const first = reader.record(said('<voice>On it.</voice> <voice>Done.</voice>'));
+    // Only the first line was handed to the voice: the second was refused, so it is owed at the end.
+    reader.accepted(first.lines[0]?.id ?? '');
+    expect(reader.record(turn('end')).reading).toBe('<voice>Done.</voice>');
+
+    const all = createTailReader(closed);
+    all.record(user());
+    for (const line of all.record(said('<voice>On it.</voice>')).lines) all.accepted(line.id);
+    expect(all.record(turn('end')).reading).toBe('');
+  });
+
+  test('the end-of-turn reading is the reply after the last tool call, not the narration before it', () => {
+    const reader = createTailReader(closed);
+    reader.record(user());
+    reader.record(said('Let me look.', 'a1'));
+    reader.record(call());
+    reader.record(said('It is fine.', 'a2'));
+    expect(reader.record(turn('end')).reading).toBe('It is fine.');
+  });
+
+  test('a turn-start record begins a turn like a person message, and a reset forgets all and waits for the next turn', () => {
+    const reader = createTailReader(closed);
+    reader.record(turn('start'));
+    expect(reader.record(said('<voice>Hi.</voice>')).lines).toHaveLength(1);
+    reader.reset();
+    expect(reader.record(said('<voice>Old.</voice> <voice>Older.</voice>', 'a9')).lines).toEqual([]);
+    reader.record(turn('start', 'x2'));
+    expect(reader.record(said('<voice>New.</voice>', 'a10')).lines.map(line => line.text)).toEqual(['New.']);
+  });
+
+  test('a record without text, and a very long history, are handled', () => {
+    const reader = createTailReader(closed);
+    reader.record(user());
+    expect(reader.record({ recordId: 'a1', kind: 'assistant-text' }).lines).toEqual([]);
+    for (let n = 0; n < 300; n += 1) reader.record(call(`t${String(n)}`));
+    expect(reader.record(said('<voice>Still works.</voice>', 'z')).lines).toHaveLength(1);
+  });
+});
+
+describe('a record that is too long', () => {
+  test('text within the limit is whole; over it is cut at the end of a sentence, never past the limit', () => {
+    expect(capRecordText('Short.')).toBe('Short.');
+    const sentence = 'This is one sentence of words. ';
+    const long = sentence.repeat(Math.ceil((RECORD_TEXT_MAX_BYTES * 2) / sentence.length));
+    const cut = capRecordText(long);
+    expect(new TextEncoder().encode(cut).byteLength).toBeLessThanOrEqual(RECORD_TEXT_MAX_BYTES);
+    expect(cut.endsWith('sentence of words.')).toBe(true);
+    expect(capRecordText(5 as unknown as string)).toBe('');
+  });
+
+  test('without any sentence end it is cut at the byte limit, and a character cut in half is dropped', () => {
+    const words = 'word '.repeat(5_000);
+    expect(new TextEncoder().encode(capRecordText(words)).byteLength).toBeLessThanOrEqual(RECORD_TEXT_MAX_BYTES);
+    const wide = 'é'.repeat(RECORD_TEXT_MAX_BYTES);
+    const cut = capRecordText(wide);
+    expect(cut).not.toContain('�');
+    expect(new TextEncoder().encode(cut).byteLength).toBeLessThanOrEqual(RECORD_TEXT_MAX_BYTES);
+    // Long in characters but within the limit in bytes? Not possible for one-byte characters: 3 bytes cover any unit.
+    expect(capRecordText('a'.repeat(RECORD_TEXT_MAX_BYTES))).toBe('a'.repeat(RECORD_TEXT_MAX_BYTES));
+  });
+
+  test('a cut that leaves a voice line open says nothing of that line; the lines before it are still said', () => {
+    const reader = createTailReader(closed);
+    reader.record(user());
+    const text = `<voice>Kept.</voice> ${'filler words. '.repeat(1_400)}<voice>Never closed`;
+    expect(reader.record(said(text)).lines.map(line => line.text)).toEqual(['Kept.']);
+  });
+});
