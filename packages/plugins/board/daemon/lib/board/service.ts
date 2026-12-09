@@ -28,7 +28,6 @@ import {
   type TaskId,
   type TaskResponse,
   CardSchema,
-  type TaskView,
   categoryOf,
   formatTaskRef,
   type Lane,
@@ -65,7 +64,7 @@ import {
   withEvent,
 } from './task-actions.ts';
 import { queueBehindClashes } from './clash-queue.ts';
-import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope, sweepViews } from './derive.ts';
+import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope } from './derive.ts';
 import { mergeGateOf } from './merge-gate.ts';
 import { BoardError, BoardUnavailableError } from './errors.ts';
 import { gateEntry, nothingToTryReason, stageGateLanes, tryItVerdict } from './gate-policy.ts';
@@ -97,7 +96,7 @@ import type {
   FerretParents,
 } from './ports.ts';
 import { applyPrUpdate, type PrUpdate, type PrUpdateOutcome } from './pr-cache.ts';
-import { compareViews, countsOf, inScope, isOpenOnBoard, pageOf, passesFilters } from './query.ts';
+import { countsOf, inScope, pageOf, passesFilters } from './query.ts';
 import { returnTask, returnLead } from './return-to-lead.ts';
 import { doneLane, doneMove, doneNote } from './signal-done.ts';
 import { helperCloseReason } from './sub-task-close.ts';
@@ -116,6 +115,7 @@ import {
   writeStamp,
 } from './working-index.ts';
 import { BoardOutbox } from './board-outbox.ts';
+import { BoardReads, type Snapshot } from './board-reads.ts';
 import { holderOnly, subFerretDoing, subFerretMay } from './sub-ferret-rules.ts';
 
 /** Runs work one at a time per key; work under different keys runs together (the kernel's keyed serial). */
@@ -284,9 +284,11 @@ const requireValidTask = (task: Task): Task => {
 
 export class BoardService {
   private readonly outbox: BoardOutbox;
+  private readonly reads: BoardReads;
 
   constructor(private readonly ports: BoardServiceDependencies) {
     this.outbox = new BoardOutbox(ports, projects => this.laneSetsOf(projects));
+    this.reads = new BoardReads(ports, projects => this.laneSetsOf(projects));
   }
 
   async drainEffects(): Promise<number> {
@@ -365,29 +367,17 @@ export class BoardService {
       quarantined: [...snapshot.quarantined],
     };
   }
-
-  /**
-   * Every readable task, as stored, with the lanes of each board they are on: what the daemon's own
-   * automation reasons over. Nothing is derived, so it costs one store read and one lane read per board.
-   */
-  async snapshot(scope: BoardScope = 'all'): Promise<{ readonly cards: readonly Task[]; readonly laneSets: LaneSets }> {
-    const { cards: tasks } = await this.ports.store.read(scope);
-    return { cards: tasks, laneSets: await this.laneSetsOf(tasks.map(task => task.projectId)) };
+  /** The reads the daemon's own automation makes (stored cards with their boards' lanes, the sweep's views): see {@link BoardReads}. */
+  async snapshot(scope: BoardScope = 'all'): Promise<Snapshot> {
+    return await this.reads.snapshot(scope);
   }
 
-  /**
-   * The tasks whose ids are named (those that exist), with the lanes of their boards: one indexed read per task, never a
-   * scan. What a caller that wants ONE task asks, instead of the whole board.
-   */
-  async snapshotOf(ids: readonly TaskId[]): Promise<{ readonly cards: readonly Task[]; readonly laneSets: LaneSets }> {
-    const cards = await this.ports.store.many(ids);
-    return { cards, laneSets: await this.laneSetsOf(cards.map(task => task.projectId)) };
+  async snapshotOf(ids: readonly TaskId[]): Promise<Snapshot> {
+    return await this.reads.snapshotOf(ids);
   }
 
-  /** A task with its ancestors, its live descendants and the tasks it depends on or that depend on it, and their lanes. */
-  async snapshotAround(id: TaskId): Promise<{ readonly cards: readonly Task[]; readonly laneSets: LaneSets }> {
-    const cards = await this.ports.store.neighbourhood(id);
-    return { cards, laneSets: await this.laneSetsOf(cards.map(task => task.projectId)) };
+  async snapshotAround(id: TaskId): Promise<Snapshot> {
+    return await this.reads.snapshotAround(id);
   }
 
   /** The lanes of these boards (those that have any): no task is read. */
@@ -395,32 +385,12 @@ export class BoardService {
     return await this.laneSetsOf(projects);
   }
 
-  /**
-   * The views a sweep reads (the open tasks, or one ferret's), with every board's lanes: see {@link sweepViews}. The
-   * stored `cards` the views were derived from come with them, so a caller that needs both reads the board once.
-   */
-  async sweepBoard(
-    signal?: AbortSignal,
-    scope: SweepScope = 'open',
-  ): Promise<{ readonly views: readonly TaskView[]; readonly laneSets: LaneSets; readonly cards: readonly Task[] }> {
-    const { cards } = scope === 'open' ? await openWorking(this.ports.store) : await this.ports.store.read();
-    const laneSets = await this.laneSetsOf(cards.map(task => task.projectId));
-    const index = new BoardIndex(cards, this.ports.machineId() ?? '');
-    return { views: await sweepViews(cards, index, laneSets, scope, this.ports, signal), laneSets, cards };
+  async sweepBoard(signal?: AbortSignal, scope: SweepScope = 'open') {
+    return await this.reads.sweepBoard(signal, scope);
   }
 
-  /**
-   * Every open task that is orphaned, in board order, with every board's lanes: `sweepBoard`'s one read narrowed to
-   * what the Warden reports, so the whole set is judged against one store read and one derivation of activity.
-   */
-  async orphanedCards(): Promise<{ readonly views: readonly TaskView[]; readonly laneSets: LaneSets }> {
-    const { views, laneSets } = await this.sweepBoard();
-    const orphaned = views
-      .filter(
-        view => view.activity === 'orphaned' && isOpenOnBoard(taskCategory(view, laneSets), view.dropped !== null),
-      )
-      .sort(compareViews);
-    return { views: orphaned, laneSets };
+  async orphanedCards() {
+    return await this.reads.orphanedCards();
   }
 
   /**
