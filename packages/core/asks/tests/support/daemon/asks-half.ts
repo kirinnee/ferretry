@@ -169,7 +169,8 @@ export async function asksHalf(
     events,
     jobs,
     start: async () => {
-      for (const job of jobs) await job.run(new AbortController().signal);
+      // The v2 jobs (`asks-*`) need the kernel's worker thread, which this v1-engine harness does not have: their own rig runs them.
+      for (const job of jobs.filter(each => !each.id.startsWith('asks-'))) await job.run(new AbortController().signal);
     },
     restart: async () => {
       for (const stop of stops) await stop();

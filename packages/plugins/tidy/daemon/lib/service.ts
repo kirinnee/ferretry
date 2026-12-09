@@ -68,13 +68,19 @@ export class TidyService {
 
   /**
    * Closes one ask for the ferret, as the ferret: only an open ask that is from it and that it raised itself, so a plan
-   * read a moment ago cannot reach another ferret's ask. The close is the v2 `close` (reason `withdrawn`), which is a
-   * no-op on a closed ask; the request id is the ask's own so a retry is a replay.
+   * read a moment ago cannot reach another ferret's ask. The close is the v2 `close` (reason `withdrawn`) under the ask's own request id,
+   * so a retry that reaches the engine is a replay; an ask already withdrawn (by this close, or by the ferret itself, which the
+   * engine does not tell apart and which is the same outcome) answers ok without a second close.
    */
   async close(ferret: FerretId, id: AskId, note: string | undefined, by: string): Promise<TidyCloseResult> {
     try {
       const ask = await this.ports.asks.show(id);
-      if (ask === undefined || ask.from !== ferret || ask.raisedBy !== 'agent' || ask.state !== 'open')
+      const own = ask !== undefined && ask.from === ferret && ask.raisedBy === 'agent';
+      // A retry of a close whose answer was lost finds the ask already withdrawn by the ferret's own reason: that is the
+      // close this request made, so it answers ok (nothing is done twice). Any other end (the owner's dismissal, an
+      // expiry) was not ours and stays refused.
+      if (own && ask.state === 'dismissed' && ask.closeReason === 'withdrawn') return { ok: true };
+      if (!own || ask.state !== 'open')
         return { ok: false, reason: 'not-closeable', message: `${askRefText(id)} is not an open ask of ${ferret}` };
       await this.ports.asks.close(
         id,

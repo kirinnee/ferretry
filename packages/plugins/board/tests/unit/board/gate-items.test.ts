@@ -3,7 +3,9 @@ import type { Task, TaskActionRequest, TaskId } from '../../../contract/index.ts
 import should from 'should';
 import {
   type BoardCaller,
+  BoardError,
   BoardService,
+  BoardUnavailableError,
   type TaskObligations,
   type GateAnswer,
   type GateAskDraft,
@@ -80,6 +82,14 @@ class Obligations implements TaskObligations {
       });
       return true;
     });
+  }
+
+  /** Asked again after the owner's answer could not be applied: a fresh ask for an answered entry, none while one waits. */
+  readonly askedAgain: GateAskDraft[] = [];
+  async askAgain(draft: GateAskDraft): Promise<boolean> {
+    if (this.state.get(draft.entry) === 'open') return false;
+    this.askedAgain.push(draft);
+    return true;
   }
 
   async withdraw(entry: string): Promise<void> {
@@ -162,6 +172,8 @@ const fixture = (
     readonly toldFails?: boolean;
     readonly carryFails?: boolean;
     readonly actFails?: (request: TaskActionRequest) => boolean;
+    /** What a failing `act` throws (the board's own verdict, a lost race, or a failure of the store); a plain error when omitted. */
+    readonly actError?: Error;
     readonly yieldToLoop?: () => Promise<void>;
   } = {},
 ) => {
@@ -200,7 +212,7 @@ const fixture = (
     cards: async () =>
       (await Promise.all([...store.cards.keys()].map(read))).flatMap(each => (each === undefined ? [] : [each])),
     act: async (id, request, caller, expect) => {
-      if (options.actFails?.(request) === true) throw new Error('the board refused');
+      if (options.actFails?.(request) === true) throw options.actError ?? new Error('the board refused');
       await service.act(id, request, caller, expect);
     },
     closeNothingToTry: async (id, expect, reason) => await service.closeWhereNothingToTry(id, expect, reason),
@@ -491,6 +503,22 @@ describe('answering a card ask', () => {
     should(w.stored().clarifications.at(-1)?.text).equal('after lunch');
   });
 
+  it('should keep the owner’s Not yet words once when the same ask is answered again after a restart lost the applied ids', async () => {
+    const w = fixture([external({ laneId: 'todo' })]);
+    await w.service.act('F1', { action: 'move', to: 'plan', reason: 'plan first' }, OWNER);
+    const [open] = await w.obligations.open('F1');
+
+    await w.answer(open?.entry ?? '', { answerId: 'ans-first', choice: 'Not yet', text: 'after lunch' });
+    const replay = await w.answer(open?.entry ?? '', {
+      answerId: 'ans-second',
+      choice: 'Not yet',
+      text: 'after lunch',
+    });
+
+    should(replay).eql({ handled: true, applied: true });
+    should(w.stored().clarifications.filter(note => note.text === 'after lunch')).have.length(1);
+  });
+
   it('should refuse files with anything but a Not good, and where this daemon carries none', async () => {
     const { world: w, entry } = await atTest();
     const att = { from: 'grandchild', ids: [`att_${'a'.repeat(64)}`] };
@@ -774,9 +802,29 @@ describe('an answer the board or the ferret does not take', () => {
 
     const outcome = await w.answer(open?.entry ?? '', { choice: 'Done' });
 
-    should(outcome).match({ handled: true, refused: { code: 'not-moved' } });
+    should(outcome).match({ handled: true, refused: { code: 'not-moved', retry: true } });
     should(JSON.stringify(outcome)).containEql('the board refused');
     should(w.stored().laneId).equal('tested');
+  });
+
+  it('should refuse for good (no retry) when the board itself gives its verdict, and retry a lost race', async () => {
+    for (const [error, retry] of [
+      [new BoardError('invalid', 'already in that lane'), false],
+      [new BoardError('forbidden', 'not yours to move'), false],
+      [new BoardError('reason-required', 'say why'), false],
+      [new BoardError('not-found', 'no such task'), false],
+      [new BoardError('version-conflict', 'read it again'), true],
+      [new BoardUnavailableError('the store is damaged'), true],
+    ] as const) {
+      const w = fixture([external()], { actFails: request => request.action === 'move', actError: error });
+      await w.service.trigger('F1', 'release.running');
+      const [open] = await w.obligations.open('F1');
+
+      const outcome = await w.answer(open?.entry ?? '', { choice: 'Done' });
+
+      should(outcome).match({ handled: true, refused: { code: 'not-moved' } });
+      should('retry' in (outcome as { refused: object }).refused).equal(retry);
+    }
   });
 
   it('should warn that the ferret was not told of a Done, and still apply it', async () => {
@@ -850,7 +898,7 @@ describe('the files a Not good brings', () => {
 
     const outcome = await w.answer(open?.entry ?? '', { choice: 'Not good', text: 'clipped', attachments: att });
 
-    should(outcome).match({ handled: true, refused: { code: 'not-moved' } });
+    should(outcome).match({ handled: true, refused: { code: 'not-moved', retry: true } });
     should(JSON.stringify(outcome)).containEql('a file could not be carried');
     should(w.stored().laneId).equal('tested');
   });
@@ -864,5 +912,27 @@ describe('the files a Not good brings', () => {
 
     should(outcome).eql({ handled: true, applied: true });
     should(w.stored().laneId).not.equal('tested');
+  });
+});
+
+describe('asking the owner again when the board gave up applying their answer', () => {
+  it('should raise a fresh ask for the gate the card is still at', async () => {
+    const { world: w, entry } = await atTest();
+    w.obligations.markAnswered(entry);
+
+    const asked = await w.gates.askAgain(entry);
+
+    should(asked).be.true();
+    should(w.obligations.askedAgain.map(draft => draft.entry)).eql([entry]);
+  });
+
+  it('should ask nothing for a card that has moved on, a card that is gone, or an entry that is no gate’s', async () => {
+    const { world: w, entry } = await atTest();
+    await w.service.act('F1', { action: 'move', to: 'closed', reason: 'closed' }, OWNER);
+
+    should(await w.gates.askAgain(entry)).be.false();
+    should(await w.gates.askAgain('gate:F99:tested:1')).be.false();
+    should(await w.gates.askAgain('lanes:p:1')).be.false();
+    should(w.obligations.askedAgain).eql([]);
   });
 });

@@ -7,6 +7,7 @@ import type { Instant } from '@ferretry/std';
 import { sha256Hex } from '../snapshot/sha256.ts';
 import {
   actorOf,
+  type AskVerb,
   type AnswerId,
   type AnswerInput,
   type AnswersScope,
@@ -56,7 +57,6 @@ import {
   answersPage,
   askRefText,
   FIND_SINCE_WINDOW,
-  TRANSPORT_PLUGINS,
   WARDEN_RAISER,
   type AskLineage,
   type AskTarget,
@@ -133,14 +133,14 @@ export class StubAsksV2 implements AsksApiV2 {
     return { ferret: ask.full.from, ownerOnly: ask.raiser === WARDEN_RAISER };
   }
 
-  #by(meta: { readonly by?: string | undefined }): string {
-    return actorOf(this.#caller, meta.by);
+  #by(meta: { readonly by?: string | undefined }, verb: AskVerb): string {
+    return actorOf(this.#caller, meta.by, verb);
   }
 
   async raise(input: RaiseInput, meta: RaiseMeta): Promise<AskRef> {
     const parsed = RaiseInputSchema.parse(input);
     const { requestId, raiseKey, mode } = RaiseMetaSchema.parse(meta);
-    const by = this.#by(meta);
+    const by = this.#by(meta, 'raise');
     checkRaiseAuthority(parsed, by);
     if (mode === 'standing' && parsed.kind !== 'notice' && parsed.kind !== 'task')
       throw new AskRefusedError('a standing ask is a notice or a task', 'invalid');
@@ -150,12 +150,18 @@ export class StubAsksV2 implements AsksApiV2 {
       requestId,
       digestOf('raise', [parsed, raiseKey ?? null, mode ?? null]),
       async () => {
-        const known = raiseKey === undefined ? undefined : store.raiseKeys.get(raiseKey);
+        const known = raiseKey === undefined ? undefined : store.raiseKeys.get(`${by}\u0000${raiseKey}`);
         if (known !== undefined) {
           const held = store.asks.get(known) as StubAsk;
           // Plain: the key names that ask for life, closed or not. Standing: open → replace in place; closed → a new ask.
           if (mode !== 'standing') return known;
           if (held.full.state === 'open') return this.#replace(held, parsed, known);
+        }
+        if (parsed.from !== undefined) {
+          const held = [...store.asks.values()].filter(
+            ask => ask.full.from === parsed.from && ask.full.state === 'open',
+          ).length;
+          if (held >= 20) throw new AskRefusedError('that ferret already has the most open asks it may (20)', 'full');
         }
         store.seq += 1;
         store.version += 1;
@@ -184,7 +190,7 @@ export class StubAsksV2 implements AsksApiV2 {
             ...(raiseKey === undefined ? {} : { raiseKey }),
           },
         });
-        if (raiseKey !== undefined) store.raiseKeys.set(raiseKey, id);
+        if (raiseKey !== undefined) store.raiseKeys.set(`${by}\u0000${raiseKey}`, id);
         return id;
       },
     );
@@ -221,7 +227,7 @@ export class StubAsksV2 implements AsksApiV2 {
     patch: (ask: StubAsk, by: string) => Promise<Partial<AskFull> | undefined>,
   ): Promise<void> {
     const { requestId } = RequestMetaSchema.parse(meta);
-    const by = this.#by(meta);
+    const by = this.#by(meta, verb.startsWith('owner-') ? 'ownerAction' : (verb as AskVerb));
     const store = this.#store;
     await store.receipts.once(by, requestId, digestOf(verb, [ref, payload]), async () => {
       const ask = store.asks.get(ref);
@@ -319,9 +325,7 @@ export class StubAsksV2 implements AsksApiV2 {
   async ownerAction(action: OwnerAction, meta: RequestMeta): Promise<AskFull> {
     const parsed = OwnerActionSchema.parse(action);
     const store = this.#store;
-    const by = this.#by(meta);
-    if (!TRANSPORT_PLUGINS.has(this.#caller))
-      throw new AskForbiddenError(`owner actions are a transport's: "${this.#caller}" may not`);
+    const by = this.#by(meta, 'ownerAction');
     await this.#change(
       parsed.ask,
       `owner-${parsed.action}`,
@@ -389,7 +393,7 @@ export class StubAsksV2 implements AsksApiV2 {
 
   async find(query: AskFindQuery): Promise<Page<AskRow>> {
     const store = this.#store;
-    const key = query.key === undefined ? undefined : store.raiseKeys.get(query.key);
+    const key = query.key === undefined ? undefined : store.raiseKeys.get(`${this.#caller}\u0000${query.key}`);
     return findRows(
       [...store.asks.values()]
         .filter(({ full }) => query.key === undefined || full.id === key)
@@ -462,6 +466,8 @@ export interface AsksV2Fixture {
   readonly lineage: { readonly lead: string; readonly sub: string; readonly stranger: string };
   /** The wake-ups published so far. */
   published(): readonly StubAnswered[];
+  /** Closes the store and opens it again over the same file (a daemon restart). A memory-only fixture leaves this out and the durability cases are skipped. */
+  restart?(): Promise<void>;
 }
 
 const THE_OWNER = { by: 'host' } as const;
@@ -1110,6 +1116,98 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
       }
       await expect(api.child(ref, 'tabs', { cursor: 'not-a-cursor' })).rejects.toBeInstanceOf(AskQueryError);
       await expect(api.child('A9999' as AskRef, 'tabs')).rejects.toBeInstanceOf(AskNotFoundError);
+    });
+
+    // ─── A1: authority per verb, keys per caller, the cap, durability ───────────────────────────────────────────────
+
+    test('a transport is believed only for the verbs it carries: Tidy closes, and only closes', async () => {
+      const { fixture, api, input } = await make();
+      const tidy = fixture.view('tidy');
+      const ref = await api.raise(input(1, { kind: 'permission' }), { requestId: 'r1' });
+      await expect(tidy.answer(ref, { effect: 'approve' }, { requestId: 't1', by: 'host' })).rejects.toBeInstanceOf(
+        AskForbiddenError,
+      );
+      await expect(
+        tidy.snooze(ref, { until: '2030-01-01T00:00:00.000Z' as never }, { requestId: 't2', by: 'host' }),
+      ).rejects.toBeInstanceOf(AskForbiddenError);
+      await expect(
+        tidy.ownerAction({ action: 'dismiss', ask: ref }, { requestId: 't3', by: 'host' }),
+      ).rejects.toBeInstanceOf(AskForbiddenError);
+      expect((await api.show(ref))?.state).toBe('open');
+      // On close its `by` is believed: the verified calling ferret (here: the owner's own clear).
+      await tidy.close(ref, { reason: 'dismissed' }, { requestId: 't4', by: 'host' });
+      expect((await api.show(ref))?.state).toBe('dismissed');
+    });
+
+    test('an owner action is the owner’s: a transport passing a non-owner is refused, a plugin passing the owner is not believed', async () => {
+      const { api, agenda, input, machineInput } = await make();
+      const ref = await api.raise(machineInput(1, { from: undefined, about: { kind: 'machine' } }), {
+        requestId: 'r1',
+      });
+      await expect(
+        agenda.ownerAction({ action: 'dismiss', ask: ref }, { requestId: 'o1', by: 'some-ferret' }),
+      ).rejects.toBeInstanceOf(AskForbiddenError);
+      await expect(agenda.ownerAction({ action: 'dismiss', ask: ref }, { requestId: 'o2' })).rejects.toBeInstanceOf(
+        AskForbiddenError,
+      );
+      void input;
+      expect((await api.show(ref))?.state).toBe('open');
+    });
+
+    test('a raise key is the CALLER’s: two callers with one key make two asks', async () => {
+      const { api, other, input } = await make();
+      const mine = await api.raise(input(1), { requestId: 'r1', raiseKey: 'shared:key' });
+      const theirs = await other.raise(input(2), { requestId: 'r2', raiseKey: 'shared:key' });
+      expect(theirs).not.toBe(mine);
+      expect((await api.find({ key: 'shared:key' })).rows.map(row => row.id)).toEqual([mine]);
+      expect((await other.find({ key: 'shared:key' })).rows.map(row => row.id)).toEqual([theirs]);
+    });
+
+    test('a ferret holds at most 20 open asks; a closed one frees a slot', async () => {
+      const { fixture, input, ferret } = await make();
+      const own = fixture.view(ferret);
+      const refs: AskRef[] = [];
+      for (let n = 1; n <= 20; n += 1)
+        refs.push(await own.raise(input(n, { raisedBy: 'agent', from: ferret }), { requestId: `c${n}` }));
+      await expect(
+        own.raise(input(21, { raisedBy: 'agent', from: ferret }), { requestId: 'c21' }),
+      ).rejects.toBeInstanceOf(AskRefusedError);
+      expect((await own.find({ limit: 200 })).rows).toHaveLength(20);
+      await own.close(refs[0] as AskRef, { reason: 'withdrawn' }, { requestId: 'c-close' });
+      await own.raise(input(22, { raisedBy: 'agent', from: ferret }), { requestId: 'c22' });
+    });
+
+    test('who answered and the raise key are stored WITH the answer: a restart changes neither', async () => {
+      const { fixture } = await make();
+      if (fixture.restart === undefined) return;
+      const input = fixture.input ?? sampleRaise;
+      const { lead, sub } = fixture.lineage;
+      const api = () => fixture.view('plugin-a');
+      const keyed = await api().raise(input(1, { kind: 'permission', from: sub }), {
+        requestId: 'r1',
+        raiseKey: 'gate:F9:1',
+      });
+      const plain = await api().raise(input(2, { kind: 'permission' }), { requestId: 'r2' });
+      await fixture.view(lead).answer(keyed, { effect: 'approve' }, { requestId: 'a1' });
+      await fixture.view('agenda').answer(plain, { effect: 'dismiss' }, { requestId: 'a2', by: 'device:phone' });
+      await fixture.restart();
+      const shown = await api().show(keyed);
+      expect(shown?.answeredBy).toBe(lead);
+      expect(isOwner(shown?.answeredBy as string)).toBe(false);
+      expect(shown?.raiseKey).toBe('gate:F9:1');
+      const feed = (await api().answers({})).rows;
+      expect(feed.map(row => [row.ask, row.by, row.answer.effect, row.raiseKey])).toEqual([
+        [keyed, lead, 'approve', 'gate:F9:1'],
+        [plain, 'device:phone', 'dismiss', undefined],
+      ]);
+      expect((await api().find({ key: 'gate:F9:1', state: ['open', 'answered'] })).rows.map(row => row.id)).toEqual([
+        keyed,
+      ]);
+      // The same answer retried after the restart is the same answer, not a second one.
+      await fixture.view(lead).answer(keyed, { effect: 'approve' }, { requestId: 'a1' });
+      expect((await api().answers({})).rows).toHaveLength(2);
+      // A dismissal is never an answer: nobody is recorded as having answered it.
+      expect((await api().show(plain))?.answeredBy).toBeUndefined();
     });
   });
 }

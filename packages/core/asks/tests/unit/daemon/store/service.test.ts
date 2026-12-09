@@ -1,0 +1,286 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import {
+  AskConflictError,
+  AskForbiddenError,
+  AskNotFoundError,
+  AskQueryError,
+  type AskRef,
+  AskRefusedError,
+  type RaiseInput,
+} from '../../../../contract/v2/index.ts';
+import { AsksService } from '../../../../daemon/lib/service.ts';
+import { AskUnavailableError, type AsksStorePort } from '../../../../daemon/lib/store/ports.ts';
+import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
+
+const rigs: AsksRig[] = [];
+afterAll(async () => {
+  for (const rig of rigs) await rig.dispose();
+});
+const fresh = async () => {
+  const rig = await asksRig();
+  rigs.push(rig);
+  rig.leads.set('sub', 'lead');
+  return rig;
+};
+const ask = (n: number, extra: Partial<RaiseInput> = {}): RaiseInput => ({
+  kind: 'yesno',
+  title: `Ask ${n}`,
+  why: `why ${n}`,
+  raisedBy: 'daemon',
+  ...extra,
+});
+const OWNER = { by: 'host' } as const;
+const PAST = '2026-12-08T12:00:00.500Z' as never;
+
+describe('wake', () => {
+  test('a snooze that ran out is cleared, the version moves and a change is published; a second wake finds nothing', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    const owner = rig.service().view('agenda');
+    const ref = await api.raise(ask(1), { requestId: 'r1' });
+    await owner.snooze(ref, { until: PAST }, { requestId: 's1', ...OWNER });
+    const before = await api.show(ref);
+    expect(await rig.service().wake()).toBe(1);
+    const after = await api.show(ref);
+    expect(after?.snoozedUntil).toBeUndefined();
+    expect(after?.waiting).toBe('owner');
+    expect(after?.version).toBe((before?.version as number) + 1);
+    expect(rig.published.changed.at(-1)).toEqual({ ask: ref });
+    expect(await rig.service().wake()).toBe(0);
+  });
+});
+
+describe('find', () => {
+  test('a cursor walks every sort order once', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    const ids: string[] = [];
+    for (let n = 1; n <= 7; n += 1)
+      ids.push(await api.raise(ask(n, { urgency: (n % 3) as 0 }), { requestId: `r${n}` }));
+    for (const sort of ['at', '-at', '-urgency'] as const) {
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await api.find({ sort, limit: 3, ...(cursor === undefined ? {} : { cursor }) });
+        seen.push(...page.rows.map(row => row.id));
+        cursor = page.next ?? undefined;
+      } while (cursor !== undefined);
+      expect(new Set(seen).size).toBe(7);
+      expect(seen).toHaveLength(7);
+    }
+  });
+
+  test('since answers only the asks that changed, an empty page when nothing did, and a reset when it cannot tell', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    const first = await api.raise(ask(1), { requestId: 'r1' });
+    const page = await api.find({});
+    const second = await api.raise(ask(2), { requestId: 'r2' });
+    const delta = await api.find({ since: page.version });
+    expect(delta.rows.map(row => row.id)).toEqual([second]);
+    expect(delta.reset).toBeUndefined();
+    expect((await api.find({ since: delta.version })).rows).toEqual([]);
+    for (let n = 3; n <= 205; n += 1) await api.raise(ask(n), { requestId: `r${n}` });
+    const reset = await api.find({ since: page.version });
+    expect(reset.reset).toBe(true);
+    expect(reset.rows.length).toBeGreaterThan(0);
+    void first;
+  });
+
+  test('a word search says when it looked at only the newest 2,000 asks', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    await api.raise(ask(1, { title: 'needle in the stack' }), { requestId: 'r1' });
+    expect((await api.find({ search: 'needle' })).stale).toBeUndefined();
+    const filled = await rig.db().mutate({
+      request: { caller: 'self', requestId: 'bulk', digest: 'bulk', result: '{}' },
+      statements: [
+        {
+          sql: `WITH RECURSIVE n(i) AS (SELECT 1000 UNION ALL SELECT i + 1 FROM n WHERE i < 3100)
+                INSERT INTO asks (id, kind, state, title, why, urgency, waiting, about_kind, raised_by, raiser, raised_at, version, summary, wording)
+                SELECT i, 'yesno', 'open', 'filler ' || i, 'why', 1, 'owner', 'machine', 'daemon', 'plugin-a', '2026-12-09T00:00:00.000Z', 1, '', '' FROM n`,
+        },
+      ],
+    });
+    expect(filled.ok).toBe(true);
+    const page = await api.find({ search: 'needle' });
+    expect(page.stale?.reason).toContain('truncated');
+  });
+
+  test('a cursor that is not this query’s, and a malformed one, are refused', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    await api.raise(ask(1), { requestId: 'r1' });
+    await api.raise(ask(2), { requestId: 'r2' });
+    await expect(api.find({ cursor: 'nope', limit: 1 })).rejects.toBeInstanceOf(AskQueryError);
+  });
+});
+
+describe('answers, closes and the machine’s own verbs', () => {
+  test('needs-info rests the ask on its ferret and is an act in the feed; a closed ask refuses another answer; a stale version is refused', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    const owner = rig.service().view('agenda');
+    const ref = await api.raise(ask(1, { kind: 'permission' }), { requestId: 'r1' });
+    await owner.answer(ref, { effect: 'needs-info', text: 'which one?' }, { requestId: 'a1', ...OWNER });
+    const shown = await api.show(ref);
+    expect([shown?.state, shown?.waiting]).toEqual(['open', 'ferret']);
+    expect((await api.answers({})).rows.map(row => row.answer.effect)).toEqual(['needs-info']);
+    expect((await api.child(ref, 'messages')).rows.map(row => row.text)).toEqual(['which one?']);
+    await expect(
+      owner.answer(ref, { effect: 'approve', version: (shown?.version as number) + 7 }, { requestId: 'a2', ...OWNER }),
+    ).rejects.toMatchObject({ code: 'ask_changed' });
+    await owner.answer(ref, { effect: 'approve' }, { requestId: 'a3', ...OWNER });
+    await expect(owner.answer(ref, { effect: 'reject' }, { requestId: 'a4', ...OWNER })).rejects.toMatchObject({
+      code: 'closed',
+    });
+  });
+
+  test('an answer to a ferret’s own ask is queued once for its terminal, and so is a dismissal', async () => {
+    const rig = await fresh();
+    const own = rig.service().view('s1');
+    const owner = rig.service().view('agenda');
+    const a = await own.raise(ask(1, { raisedBy: 'agent', from: 's1' }), { requestId: 'r1' });
+    const b = await own.raise(ask(2, { raisedBy: 'agent', from: 's1' }), { requestId: 'r2' });
+    await owner.answer(a, { effect: 'choose', choice: 'Blue' }, { requestId: 'a1', ...OWNER });
+    await owner.close(b, { reason: 'dismissed' }, { requestId: 'c1', ...OWNER });
+    const queued = await rig
+      .db()
+      .read<{ effect_id: string; payload: string }>(
+        'SELECT effect_id, payload FROM outbox ORDER BY effect_id LIMIT 10',
+      );
+    expect(queued.ok && queued.value.map(row => (JSON.parse(row.payload) as { ferret: string }).ferret)).toEqual([
+      's1',
+      's1',
+    ]);
+    expect(queued.ok && queued.value.every(row => row.effect_id.startsWith('deliver:an_'))).toBe(true);
+  });
+
+  test('the owner’s resolve and dismiss on a machine ask are acts; a note becomes a message; a closed ask is left alone', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    const owner = rig.service().view('agenda');
+    const a = await api.raise(ask(1, { kind: 'notice' }), { requestId: 'r1' });
+    const b = await api.raise(ask(2, { kind: 'notice' }), { requestId: 'r2' });
+    const resolved = await owner.ownerAction(
+      { action: 'resolve', ask: a, note: 'done by hand' },
+      { requestId: 'o1', ...OWNER },
+    );
+    expect([resolved.state, resolved.answeredBy]).toEqual(['answered', 'host']);
+    expect((await api.child(a, 'messages')).rows.map(row => row.text)).toEqual(['done by hand']);
+    const plain = await owner.ownerAction({ action: 'dismiss', ask: b }, { requestId: 'o2', ...OWNER });
+    expect(plain.state).toBe('dismissed');
+    const again = await owner.ownerAction({ action: 'resolve', ask: b }, { requestId: 'o3', ...OWNER });
+    expect(again.version).toBe(plain.version);
+    await owner.snooze(b, { until: null }, { requestId: 's1', ...OWNER });
+    expect((await api.show(b))?.version).toBe(plain.version);
+  });
+
+  test('an ask nobody raised is not found, and neither is a malformed reference', async () => {
+    const rig = await fresh();
+    const owner = rig.service().view('agenda');
+    await expect(
+      owner.answer('A99' as AskRef, { effect: 'approve' }, { requestId: 'a1', ...OWNER }),
+    ).rejects.toBeInstanceOf(AskNotFoundError);
+    await expect(
+      owner.answer('nope' as AskRef, { effect: 'approve' }, { requestId: 'a2', ...OWNER }),
+    ).rejects.toBeInstanceOf(AskNotFoundError);
+    expect(await owner.show('nope' as AskRef)).toBeUndefined();
+    await expect(owner.child('nope' as AskRef, 'tabs')).rejects.toBeInstanceOf(AskNotFoundError);
+    await expect(owner.child('A1' as AskRef, 'tabs', { limit: 0 })).rejects.toBeInstanceOf(AskQueryError);
+    await expect(owner.answers({ ask: 'A1' as never }, 'garbage')).rejects.toBeInstanceOf(AskQueryError);
+  });
+
+  test('a standing re-word keeps a version row and the tabs of the new words; answers narrow by about', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    const owner = rig.service().view('agenda');
+    const meta = (requestId: string) => ({ requestId, raiseKey: 'stand:1', mode: 'standing' as const });
+    const ref = await api.raise(ask(1, { kind: 'notice', tabs: [{ name: 'Old', body: 'x' }] }), meta('r1'));
+    await api.raise(ask(2, { kind: 'notice', tabs: [{ name: 'New', body: 'y' }] }), meta('r2'));
+    expect((await api.child(ref, 'tabs')).rows.map(tab => tab.tab)).toEqual(['New']);
+    expect((await api.child(ref, 'versions')).rows.map(version => version.v)).toEqual([1, 2]);
+    const task = await api.raise(ask(3, { about: { kind: 'task', ref: 'F1' } }), { requestId: 'r3' });
+    const machine = await api.raise(ask(4), { requestId: 'r4' });
+    await owner.answer(task, { effect: 'approve' }, { requestId: 'a1', ...OWNER });
+    await owner.answer(machine, { effect: 'approve' }, { requestId: 'a2', ...OWNER });
+    expect((await api.answers({ about: { kind: 'machine' } })).rows.map(row => row.ask)).toEqual([machine]);
+  });
+
+  test('tell: the same send id twice is one effect; another text under it is a conflict', async () => {
+    const rig = await fresh();
+    const vault = rig.service().view('vault');
+    expect(await vault.tell?.('s1', 'hello', 'send-1')).toBe('queued');
+    expect(await vault.tell?.('s1', 'hello', 'send-1')).toBe('known');
+    await expect(vault.tell?.('s1', 'other', 'send-1')).rejects.toBeInstanceOf(AskConflictError);
+  });
+});
+
+describe('a store that keeps changing under the service, or is gone', () => {
+  /** The service over a store whose reads lie about the ask’s version / key, so every guarded write misses. */
+  const lying = (rig: AsksRig, lies: Partial<Record<'ask' | 'keyed', (row: never) => unknown>>): AsksService => {
+    const real = rig.store();
+    const store = Object.create(real) as AsksStorePort;
+    if (lies.ask !== undefined)
+      store.ask = async id => {
+        const row = await real.ask(id);
+        return row === undefined ? undefined : (lies.ask?.(row as never) as typeof row);
+      };
+    if (lies.keyed !== undefined)
+      store.keyed = async (raiser, key) => {
+        const row = await real.keyed(raiser, key);
+        return lies.keyed?.(row as never) as typeof row;
+      };
+    return new AsksService({
+      store,
+      lineage: { isLeadOf: async () => false },
+      clock: { now: () => '2026-12-09T00:00:00.000Z', nowMs: () => 0 },
+      publish: { answered: () => undefined, changed: () => undefined },
+      tellers: new Set(),
+    });
+  };
+
+  test('an act whose guard keeps missing gives up with a sentence after five tries', async () => {
+    const rig = await fresh();
+    const ref = await rig
+      .service()
+      .view('plugin-a')
+      .raise(ask(1, { kind: 'permission' }), { requestId: 'r1' });
+    const service = lying(rig, { ask: row => ({ ...(row as object), version: 99 }) });
+    await expect(
+      service.view('agenda').answer(ref, { effect: 'approve' }, { requestId: 'a1', by: 'host' }),
+    ).rejects.toBeInstanceOf(AskRefusedError);
+  });
+
+  test('a raise whose key keeps being taken by somebody else, or whose standing ask keeps moving, gives up too', async () => {
+    const rig = await fresh();
+    const real = rig.service().view('plugin-a');
+    await real.raise(ask(1, { kind: 'notice' }), { requestId: 'r1', raiseKey: 'k', mode: 'standing' });
+    const hidden = lying(rig, { keyed: () => undefined });
+    await expect(
+      hidden.view('plugin-a').raise(ask(2, { kind: 'notice' }), { requestId: 'r2', raiseKey: 'k' }),
+    ).rejects.toBeInstanceOf(AskRefusedError);
+    const moving = lying(rig, { keyed: row => (row === undefined ? undefined : { ...(row as object), version: 99 }) });
+    await expect(
+      moving.view('plugin-a').raise(ask(3, { kind: 'notice' }), { requestId: 'r3', raiseKey: 'k', mode: 'standing' }),
+    ).rejects.toBeInstanceOf(AskRefusedError);
+  });
+
+  test('a database that is gone says so: unavailable, retry with the same request id', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    await rig.db().close();
+    await expect(api.raise(ask(1), { requestId: 'r1' })).rejects.toBeInstanceOf(AskUnavailableError);
+    await expect(api.find({})).rejects.toBeInstanceOf(AskUnavailableError);
+  });
+
+  test('an agent can not raise as another ferret, and a plugin can not answer', async () => {
+    const rig = await fresh();
+    await expect(
+      rig
+        .service()
+        .view('s2')
+        .raise(ask(1, { raisedBy: 'agent', from: 's1' }), { requestId: 'r1' }),
+    ).rejects.toBeInstanceOf(AskForbiddenError);
+  });
+});

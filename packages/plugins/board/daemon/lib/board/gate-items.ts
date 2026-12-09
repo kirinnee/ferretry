@@ -38,6 +38,7 @@ import {
   parseGateReference,
 } from '../../../contract/index.ts';
 import { type BoardCaller, effectiveAssignee } from './authority.ts';
+import { BoardError } from './errors.ts';
 import {
   type GateAskDraft,
   taskAskDraft,
@@ -71,6 +72,11 @@ export interface OpenTaskAskEntry {
 export interface TaskObligations {
   /** Raises the ask; `true` when it is new, `false` when that entry was already raised (open or answered). */
   raise(draft: GateAskDraft): Promise<boolean>;
+  /**
+   * Asks the owner once more about an answered entry whose answer the board gave up applying (a fresh ask under a new
+   * raise key); `false` when one is waiting already. A gate never answered is raised as usual.
+   */
+  askAgain(draft: GateAskDraft): Promise<boolean>;
   /** Withdraws the open ask of `entry`; nothing when it is not open. */
   withdraw(entry: string, reason: 'withdrawn' | 'superseded'): Promise<void>;
   /** Every open `task` ask, or the open ones of one task. A read that fails THROWS: "not asking" would let a second ask through. */
@@ -152,6 +158,11 @@ export type GateAnswerOutcome =
 export interface GateRefusal {
   readonly code: 'forbidden' | 'invalid' | 'moved-on' | 'not-moved';
   readonly message: string;
+  /**
+   * Set only on a refusal that may clear by itself (the disk or the store failed, a write raced): the answer is tried
+   * again, within a bound. Every other refusal is final: asking again would refuse the same way.
+   */
+  readonly retry?: true;
 }
 
 /** One answer to a task ask, as the adapter read it from Asks (`asks.answered` -> `answers`). */
@@ -291,6 +302,23 @@ export class GateItems implements TaskWriteObserver {
       }
     }
     return raised;
+  }
+
+  /**
+   * The board gave up applying the owner's answer to `entry`: if the task is still at that gate, the owner is asked again
+   * (a new ask under a new raise key), so their choice is not lost silently. `false` when there is nothing to ask.
+   */
+  async askAgain(entry: string): Promise<boolean> {
+    const reference = parseGateReference(entry);
+    if (reference === undefined) return false;
+    return await serially(this.passes, reference.cardId, async () => {
+      const boardTask = await this.ports.board.card(reference.cardId);
+      const gate = boardTask === undefined ? undefined : gateOf(boardTask, this.ports.lanes);
+      if (boardTask === undefined || gate === undefined || gateReference(gate) !== entry) return false;
+      const { task } = boardTask;
+      const ferret = (await this.askersOf(task))[0] ?? task.owner;
+      return await this.ports.obligations.askAgain(taskAskDraft(gate, task, ferret, this.ports.product));
+    });
   }
 
   /**
@@ -593,17 +621,18 @@ export class GateItems implements TaskWriteObserver {
       return {
         code: 'not-moved',
         message: `${formatTaskRef(task)} was not moved: a file could not be carried to its ferret: ${errorText(error)}`,
+        retry: true,
       };
     }
   }
 
   /** "Not yet" with words: kept on the task as the owner's, and told to its ferret. The task stays where it is. */
   private async notYet(task: Task, words: string, answer: GateAnswer): Promise<void> {
-    const refusal = await this.act(
-      task.id,
-      { action: 'clarify', text: words, source: `owner (ask ${ASK_REFERENCE_SIGIL}${answer.ask.id})` },
-      answer,
-    );
+    const source = `owner (ask ${ASK_REFERENCE_SIGIL}${answer.ask.id})`;
+    // An ask is answered once, so these words from this ask are on the task already when the answer is replayed (a process
+    // that died after the write and before the feed's cursor): they are kept once.
+    const kept = task.clarifications.some(note => note.source === source && note.text === words);
+    const refusal = kept ? undefined : await this.act(task.id, { action: 'clarify', text: words, source }, answer);
     if (refusal !== undefined)
       this.ports.diagnostics.warn(`the owner's words on ${formatTaskRef(task)} were not kept: ${refusal.message}`);
     await this.ports.words
@@ -628,7 +657,13 @@ export class GateItems implements TaskWriteObserver {
       await this.ports.board.act(id, request, answer.caller, expect);
       return undefined;
     } catch (error) {
-      return { code: 'not-moved', message: `${formatTaskRef({ id })} was not moved: ${errorText(error)}` };
+      // Only a failure of the store can clear by itself (or a lost race); the board's own verdict is final.
+      const transient = !(error instanceof BoardError) || error.code === 'version-conflict';
+      return {
+        code: 'not-moved',
+        message: `${formatTaskRef({ id })} was not moved: ${errorText(error)}`,
+        ...(transient ? { retry: true as const } : {}),
+      };
     }
   }
 }
