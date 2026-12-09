@@ -14,6 +14,7 @@ import { harnessFallbackDirectories } from '@ferretry/core-ferrets/contract';
 import type { HarnessConfig } from '../../contract/index.ts';
 import {
   factsSource,
+  autoPermissionModeRefusal,
   hostFacts,
   locationSource,
   npmLatest,
@@ -550,5 +551,47 @@ describe('npmLatest', () => {
     };
 
     expect(await npmLatest(closed, 'ua').latest()).toEqual({ kind: 'failed', reason: 'could not reach npm' });
+  });
+});
+
+describe('autoPermissionModeRefusal', () => {
+  const AUTO_HELP = [
+    '  --permission-mode <mode>   Permission mode',
+    '    (choices: "default", "auto", "bypassPermissions")',
+    '  --other                    something else',
+  ].join('\n');
+
+  it('accepts a binary whose --help lists Auto, reading it in the probe environment', async () => {
+    const seen = join(folder, 'seen.txt');
+    const claude = await standIn('claude', `echo "$1|$HOME" > "$SEEN"\ncat <<'HELP'\n${AUTO_HELP}\nHELP`);
+
+    const refusal = await autoPermissionModeRefusal(bunSpawn({ SEEN: seen }), claude);
+
+    expect(refusal).toBeUndefined();
+    expect((await readFile(seen, 'utf8')).trim()).toBe('--help|/nonexistent/fy-harness-probe');
+  });
+
+  it('refuses, with the remedy, a binary whose permission modes leave Auto out', async () => {
+    const claude = await standIn(
+      'claude',
+      `cat <<'HELP'\n  --permission-mode <mode>\n    (choices: "default", "auto-edits")\nHELP`,
+    );
+
+    const refusal = await autoPermissionModeRefusal(bunSpawn({}), claude);
+
+    expect(refusal).toContain('does not accept Auto mode (--permission-mode auto)');
+    expect(refusal).toContain('Skip all permission checks');
+  });
+
+  it('cannot say when --help fails or does not report its permission modes', async () => {
+    const broken = await standIn('broken', 'echo boom >&2; exit 3');
+    const silent = await standIn('silent', 'echo "Usage: claude [options]"');
+
+    await expect(autoPermissionModeRefusal(bunSpawn({}), broken)).rejects.toThrow(
+      'Claude Code Auto mode support could not be checked',
+    );
+    await expect(autoPermissionModeRefusal(bunSpawn({}), silent)).rejects.toThrow(
+      'Claude Code did not report its permission modes',
+    );
   });
 });

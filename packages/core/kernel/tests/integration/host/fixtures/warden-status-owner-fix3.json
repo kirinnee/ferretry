@@ -12,7 +12,7 @@
       },
       "autoMove": {
         "enabled": true,
-        "when": ["rate_limited", "budget_exceeded"],
+        "when": ["rate_limited", "budget_exceeded", "login_ended"],
         "targets": [],
         "forceStopBackground": false,
         "waitMinutes": 10,
@@ -179,7 +179,7 @@
       },
       "autoMove": {
         "enabled": true,
-        "when": ["rate_limited", "budget_exceeded"],
+        "when": ["rate_limited", "budget_exceeded", "login_ended"],
         "targets": [],
         "forceStopBackground": false,
         "waitMinutes": 10,

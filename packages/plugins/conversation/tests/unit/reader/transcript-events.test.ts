@@ -28,7 +28,10 @@ const masking = (damaged = false): TranscriptReadRedactor => ({
   },
   batch: async work => {
     if (damaged) throw new Error('the vault could not be opened');
-    return work({ text: mask, data: value => JSON.parse(mask(JSON.stringify(value))) as unknown });
+    return work({
+      text: async value => mask(value),
+      data: async value => JSON.parse(mask(JSON.stringify(value))) as unknown,
+    });
   },
 });
 

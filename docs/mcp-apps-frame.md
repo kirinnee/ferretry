@@ -182,5 +182,20 @@ A wrapper that guards `localStorage` in `try`/`catch` is enough for most real ap
   seen, so a grant could live into the restarted run — **a declared gap**: it is only inside this page's memory (grants are never
   stored), and the host's own `ferretActive` clear is a second layer. Putting `launchedAt` on the ferret summary (a Ferrets
   follow-up) would close it.
-- `AppRef.serverDigest` is optional on the shared schema and **nothing fills it yet** (the agent's MCP host does, later).
-  Until then "Allow this tool until the ferret stops" is **not offered** and every call asks.
+- **`AppRef.serverDigest` is filled, so "Allow this tool until the ferret stops" is offered** for apps the Ferretry harness shows
+  (it stays optional on the shared schema: an app from an agent that does not write one still asks every call). The agent's MCP host
+  (`agent/mcp/lib/server-digest.ts`) computes it when it connects a server and puts it on every app that server serves:
+  the SHA-256 (64 lowercase hex) of canonical JSON, in a fixed key order, of `{name, transport, command, args}` for a stdio server
+  or `{name, transport, url}` for an HTTP one. It reaches the chat through the app's record (the transcript marker) and
+  `GET /v1/ferrets/:ferretId/apps/:sha256` returns it beside the HTML (`serverDigest`, only when this ferret's own record of that
+  app has one).
+  - **What changes it:** the server's name, its command or arguments, its transport, or the scheme, host, port or path of its
+    address. A server re-pointed at another command or address is a different server, so an old grant no longer matches.
+  - **What it deliberately leaves out:** env values and names, header values and names, and the sign-in, query and fragment of a
+    URL. Those carry credentials, so a key the person rotates does not end their grant and no secret is recoverable from the digest.
+    **The cost, declared:** a server whose only change is a different credential, or a different query string on the same
+    path, keeps its grant; a change in what the server _does_ with the same config (an upgraded package behind the same command)
+    is not seen either. The run id still ends every grant when the ferret stops.
+  - **Arguments are hashed:** a stdio server's `args` ARE part of the digest's input, so a secret passed as an argument is hashed
+    with them (never shown, and it cannot be read back from the digest, but a rotated argument secret does change it). Put secrets in
+    env, which the digest leaves out.
