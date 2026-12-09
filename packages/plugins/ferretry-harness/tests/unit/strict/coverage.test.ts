@@ -40,34 +40,69 @@ describe('the recent text of a checkpoint', () => {
     expect(recent).not.toContain('thinking');
   });
 
-  it('should pin nothing when the kept part already holds the request, or when no request exists', () => {
+  it('should pin the request even when the kept part already holds it, and nothing when no request exists', () => {
     const messages = [user('u1', 'go'), assistant('a1', [text('ok')])];
     expect(recentText(messages, 'u1')).toBe('[User]: go\n\n[Assistant]: ok');
-    expect(pinnedRequest(messages, 'u1', 100)).toBeUndefined();
+    expect(pinnedRequest(messages, 100)).toBe('go');
     expect(recentText([assistant('a1', [text('ok')])], undefined)).toBe('');
-    expect(pinnedRequest([assistant('a1', [text('ok')])], undefined, 100)).toBeUndefined();
+    expect(pinnedRequest([assistant('a1', [text('ok')])], 100)).toBeUndefined();
   });
 
-  it('should pin the request when nothing at all is kept, and keep it out of the recent text', () => {
+  it('should keep the request out of the recent text when nothing at all is kept', () => {
     const messages = [user('u1', 'do it'), assistant('a1', [text('ok')])];
-    expect(pinnedRequest(messages, undefined, 100)).toBe('do it');
+    expect(pinnedRequest(messages, 100)).toBe('do it');
     expect(recentText(messages, undefined)).toBe('');
   });
 
   it('should clip a request over its budget to its head and tail, saying how much was left out', () => {
     const brief = `HEAD${'m'.repeat(1_000)}TAIL`;
-    const clipped = pinnedRequest([user('u1', brief), assistant('a1', [text('ok')])], undefined, 25) ?? '';
+    const clipped = pinnedRequest([user('u1', brief), assistant('a1', [text('ok')])], 25) ?? '';
     expect(clipped).toBe(`HEAD${'m'.repeat(46)}\n[… 908 characters omitted …]\n${'m'.repeat(46)}TAIL`);
-    // a pinned request carried from a previous checkpoint is held to the budget too
+  });
+
+  it('should carry a pinned request from a previous checkpoint unchanged, never clipping it again', () => {
+    const carried = 'HEAD\n[… 196000 characters omitted …]\nTAIL';
     const previous: Message = {
       id: 'ck',
       role: 'user',
       agent: 'build',
       parts: [text('x')],
-      checkpoint: { summary: FILLED, recent: '', pinned: brief },
+      checkpoint: { summary: FILLED, recent: '', pinned: carried },
     };
-    expect(pinnedRequest([previous, assistant('a1', [text('ok')])], undefined, 25)).toBe(clipped);
-    expect(pinnedRequest([previous], undefined, 10_000)).toBe(brief);
+    // a budget far below the carried text's length still leaves it, and its true note, as it was
+    expect(pinnedRequest([previous, assistant('a1', [text('ok')])], 1)).toBe(carried);
+    expect(pinnedRequest([previous], 10_000)).toBe(carried);
+  });
+
+  it('should keep a 200 000 character brief, and its true note, through two compactions', () => {
+    const brief = `HEAD${'m'.repeat(199_992)}TAIL`;
+    const first = pinnedRequest([user('u1', brief), assistant('a1', [text('ok')])], 1_000) ?? '';
+    expect(first).toContain('[… 196000 characters omitted …]');
+    const checkpoint = (pinned: string): Message => ({
+      id: 'ck',
+      role: 'user',
+      agent: 'build',
+      parts: [text('x')],
+      checkpoint: { summary: FILLED, recent: '', pinned },
+    });
+    const second = pinnedRequest([checkpoint(first), assistant('a2', [text('more')])], 1_000);
+    expect(second).toBe(first);
+    expect(pinnedRequest([checkpoint(second ?? ''), assistant('a3', [text('more')])], 1_000)).toBe(first);
+  });
+
+  it('should keep a brief that the first compaction kept in its recent text through a second compaction', () => {
+    const first: Message = {
+      id: 'ck',
+      role: 'user',
+      agent: 'build',
+      parts: [text('x')],
+      checkpoint: {
+        summary: FILLED,
+        recent: '[User]: BRIEF\n\n[Assistant]: ok',
+        pinned: pinnedRequest([user('u1', 'BRIEF')], 100),
+      },
+    };
+    expect(pinnedRequest([first, assistant('a2', [text('more')])], 100)).toBe('BRIEF');
   });
 
   it('should take the least of 15 000 tokens and a quarter of the compaction ceiling for the pinned request', () => {

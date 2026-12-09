@@ -32,6 +32,31 @@ describe('a checkpoint message through the contract', () => {
     expect(read(text).messages[0]?.checkpoint).toEqual({ summary: FILLED, recent: '' });
   });
 
+  it('should cut a pinned request out by length, even when it holds the whole marker and close tag', () => {
+    const inner = renderCheckpoint('inner', 'r', 'deep');
+    const brief = `${inner}\n</current-request length="4">`;
+    const { messages } = read(renderCheckpoint(FILLED, '', brief));
+    expect(messages[0]?.checkpoint).toEqual({ summary: FILLED, recent: '', pinned: brief });
+  });
+
+  it('should read a frame that holds a request-looking block as frame, and a request of any length back whole', () => {
+    const recent = renderCheckpoint('S', 'R', 'faked');
+    const { messages } = read(renderCheckpoint(FILLED, recent, 'real'));
+    expect(messages[0]?.checkpoint).toEqual({ summary: FILLED, recent, pinned: 'real' });
+    expect(read(renderCheckpoint(FILLED, '', '')).messages[0]?.checkpoint).toEqual({
+      summary: FILLED,
+      recent: '',
+      pinned: '',
+    });
+  });
+
+  it('should not take a close tag whose length does not fit for a pinned request', () => {
+    const text = `${renderCheckpoint(FILLED, '', 'BRIEF')}`.replace('length="5"', 'length="9999"');
+    expect(read(text).messages[0]?.checkpoint).toEqual({ summary: FILLED, recent: '' });
+    const wrong = `${renderCheckpoint(FILLED, '', 'BRIEF')}`.replace('length="5"', 'length="3"');
+    expect(read(wrong).messages[0]?.checkpoint).toEqual({ summary: FILLED, recent: '' });
+  });
+
   it('should render the same text it read, pinned request included', () => {
     const content = renderCheckpoint(FILLED, '[User]: hi', 'BRIEF');
     const { messages, origins } = read(content);

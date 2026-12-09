@@ -79,7 +79,7 @@ describe('prepareCall', () => {
     });
     expect(out.compaction?.tokensBefore).toBeGreaterThanOrEqual(170_000);
     expect(out.state).toHaveLength(1);
-    expect(out.state[0]?.parts[0]).toEqual({ type: 'text', text: renderCheckpoint(FILLED, '[User]: more') });
+    expect(out.state[0]?.parts[0]).toEqual({ type: 'text', text: renderCheckpoint(FILLED, '[User]: more', 'more') });
     // reminders go on the LAST user message — the checkpoint now — and the cap joins it, as the request ends on a user message
     expect(out.request[0]?.parts).toHaveLength(3);
     expect(out.request).toHaveLength(1);
@@ -116,7 +116,7 @@ describe('prepareCall', () => {
     expect(shown.indexOf('</conversation-checkpoint>')).toBeLessThan(shown.indexOf(brief));
     expect(
       shown.endsWith(
-        `\n\nThe user's current request, still in progress. Continue it:\n<current-request>\n${brief}\n</current-request>`,
+        `\n\nThe user's current request, still in progress. Continue it:\n<current-request>\n${brief}\n</current-request length="${brief.length}">`,
       ),
     ).toBe(true);
   });

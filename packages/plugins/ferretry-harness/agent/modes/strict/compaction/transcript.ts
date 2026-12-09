@@ -168,26 +168,19 @@ export const pinnedBudget = (ceiling: number): number =>
 
 /**
  * The user's request the conversation is working on, verbatim and clipped (head and tail) to `maxTokens`: the latest
- * real (non-checkpoint, non-reminder) user message, or, when there is none after a previous checkpoint, the request
- * that checkpoint pinned. `undefined` when it is inside the part kept verbatim anyway (from `keepId` on) or there is no
- * request at all. A request larger than the budget would otherwise make every later step compact again.
+ * real (non-checkpoint, non-reminder) user message; or, when there is none after a previous checkpoint, the request
+ * that checkpoint pinned, CARRIED UNCHANGED. A pin is clipped once, when it is made: its note says how much was left
+ * out of the original, and cutting the clipped text again would replace that note with a false one. `undefined` when
+ * there is no request at all. A request larger than the budget would otherwise make every later step compact again.
+ *
+ * The request is pinned even when the part kept verbatim holds it too: the kept text is only recent text, and the next
+ * compaction summarises it, so the pin is all that keeps the request itself.
  */
-export const pinnedRequest = (
-  messages: readonly Message[],
-  keepId: string | undefined,
-  maxTokens: number,
-): string | undefined => {
-  const limit = maxTokens * CHARS_PER_TOKEN;
-  const latest = messages.findLastIndex(
+export const pinnedRequest = (messages: readonly Message[], maxTokens: number): string | undefined => {
+  const latest = messages.findLast(
     message => message.role === 'user' && message.checkpoint === undefined && userText(message) !== '',
   );
-  const keptFrom = keepId === undefined ? messages.length : messages.findIndex(message => message.id === keepId);
-  if (latest >= 0) {
-    const message = messages[latest];
-    return message === undefined || (keptFrom >= 0 && latest >= keptFrom) ? undefined : clip(userText(message), limit);
-  }
-  const pinned = messages[0]?.checkpoint?.pinned;
-  return pinned === undefined ? undefined : clip(pinned, limit);
+  return latest === undefined ? messages[0]?.checkpoint?.pinned : clip(userText(latest), maxTokens * CHARS_PER_TOKEN);
 };
 
 /**

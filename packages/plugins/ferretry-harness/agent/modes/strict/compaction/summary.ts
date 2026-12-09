@@ -88,9 +88,30 @@ const CHECKPOINT_CLOSE = '</conversation-checkpoint>';
 /** The line that introduces the pinned request, after the historical frame. */
 const PINNED_LEAD = "The user's current request, still in progress. Continue it:";
 const PINNED_OPEN = '<current-request>\n';
-export const PINNED_CLOSE = '\n</current-request>';
 /** What stands between the frame's end and the pinned request's text. */
-export const PINNED_MARKER = `${CHECKPOINT_CLOSE}\n\n${PINNED_LEAD}\n${PINNED_OPEN}`;
+const PINNED_MARKER = `${CHECKPOINT_CLOSE}\n\n${PINNED_LEAD}\n${PINNED_OPEN}`;
+/** The close tag states the request's length, so it can be cut out again whatever text it holds. */
+const pinnedClose = (length: number): string => `\n</current-request length="${length}">`;
+const PINNED_CLOSE_AT_END = /\n<\/current-request length="(\d+)">$/u;
+
+/**
+ * The frame (up to and including its close tag) and the pinned request of a rendered checkpoint (the inverse of `renderCheckpoint`'s last part), or
+ * undefined when the text carries none. The request is cut out from the END by the length its close tag states, and
+ * is accepted only when the marker stands right before it, so no text inside the request or the frame can fake a
+ * boundary.
+ */
+export const splitPinned = (text: string): { readonly frame: string; readonly pinned: string } | undefined => {
+  const close = PINNED_CLOSE_AT_END.exec(text);
+  if (close === null) return undefined;
+  const length = Number(close[1]);
+  const end = close.index;
+  const start = end - length;
+  if (start < PINNED_MARKER.length || !text.slice(0, start).endsWith(PINNED_MARKER)) return undefined;
+  return {
+    frame: text.slice(0, start - PINNED_MARKER.length + CHECKPOINT_CLOSE.length),
+    pinned: text.slice(start, end),
+  };
+};
 
 /**
  * The one user message that stands in for everything a compaction replaced (upstream `to-llm-message.ts:349`). The
@@ -105,5 +126,5 @@ export const renderCheckpoint = (summary: string, recent: string, pinned?: strin
     `<summary>\n${summary}\n</summary>`,
     ...(recent ? ['', `<recent-context>\n${recent}\n</recent-context>`] : []),
     CHECKPOINT_CLOSE,
-    ...(pinned === undefined ? [] : ['', PINNED_LEAD, `${PINNED_OPEN}${pinned}${PINNED_CLOSE}`]),
+    ...(pinned === undefined ? [] : ['', PINNED_LEAD, `${PINNED_OPEN}${pinned}${pinnedClose(pinned.length)}`]),
   ].join('\n');

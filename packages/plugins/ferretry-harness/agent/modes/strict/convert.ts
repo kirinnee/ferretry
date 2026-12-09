@@ -1,5 +1,5 @@
 import type { ModelMessage, UserPart, Usage } from '../../../contract/index.ts';
-import { PINNED_CLOSE, PINNED_MARKER, renderCheckpoint } from './compaction/summary.ts';
+import { renderCheckpoint, splitPinned } from './compaction/summary.ts';
 import type { Message, Part, Tokens } from './model.ts';
 import { CLEARED_OUTPUT } from './prune.ts';
 
@@ -23,19 +23,21 @@ export const tokensOfContext = (contextTokens: number): Tokens => ({
 });
 
 const CHECKPOINT_OPEN = '<conversation-checkpoint>';
+const FRAME =
+  /<summary>\n([\s\S]*?)\n<\/summary>(?:\n\n<recent-context>\n([\s\S]*)\n<\/recent-context>)?\n<\/conversation-checkpoint>/u;
 
 /** The summary, recent text and pinned request a checkpoint message carries (the inverse of `renderCheckpoint`), or undefined. */
 const parseCheckpoint = (text: string): { summary: string; recent: string; pinned?: string } | undefined => {
   if (!text.startsWith(CHECKPOINT_OPEN)) return undefined;
-  // The pinned request ends the text and may hold any text itself, so the frame is read only up to where it starts.
-  const at = text.indexOf(PINNED_MARKER);
-  const pinned =
-    at >= 0 && text.endsWith(PINNED_CLOSE) ? text.slice(at + PINNED_MARKER.length, -PINNED_CLOSE.length) : undefined;
-  const frame = pinned === undefined ? text : text.slice(0, at);
-  const summary = /<summary>\n([\s\S]*?)\n<\/summary>/u.exec(frame)?.[1];
+  // The pinned request ends the text and may hold any text itself (so may the frame): it is cut out by length.
+  const split = splitPinned(text);
+  const pinned = split?.pinned;
+  const frame = split === undefined ? text : split.frame;
+  // The recent text runs to the frame's last close tag: it may hold tags of its own (a kept message that quotes one).
+  const found = FRAME.exec(frame);
+  const summary = found?.[1];
   if (summary === undefined) return undefined;
-  const recent = /<recent-context>\n([\s\S]*?)\n<\/recent-context>/u.exec(frame)?.[1] ?? '';
-  return { summary, recent, ...(pinned === undefined ? {} : { pinned }) };
+  return { summary, recent: found?.[2] ?? '', ...(pinned === undefined ? {} : { pinned }) };
 };
 
 const userText = (parts: readonly UserPart[]): Part[] =>

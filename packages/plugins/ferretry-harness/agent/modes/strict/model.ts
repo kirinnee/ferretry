@@ -47,9 +47,9 @@ export interface Message {
   readonly parts: readonly Part[];
   readonly tokens?: Tokens;
   /**
-   * On the user message a compaction left behind: the summary and the recent text kept beside it, and, when the kept
-   * part starts after the user's latest request, that request (clipped to a budget) — shown to the model OUTSIDE the
-   * historical frame, as the work still in progress.
+   * On the user message a compaction left behind: the summary and the recent text kept beside it, and the user's
+   * latest request (clipped once, to a budget, and carried unchanged by later checkpoints) — shown to the model
+   * OUTSIDE the historical frame, as the work still in progress.
    */
   readonly checkpoint?: { readonly summary: string; readonly recent: string; readonly pinned?: string };
   /** Set when the provider failed or the turn was aborted; such a message is never trusted as a measurement. */

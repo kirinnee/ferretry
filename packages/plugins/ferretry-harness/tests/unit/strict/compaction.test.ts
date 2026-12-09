@@ -121,7 +121,7 @@ describe('the summary prompt', () => {
     const shown = renderCheckpoint('S', 'R', 'BRIEF');
     expect(
       shown.endsWith(
-        "</conversation-checkpoint>\n\nThe user's current request, still in progress. Continue it:\n<current-request>\nBRIEF\n</current-request>",
+        '</conversation-checkpoint>\n\nThe user\'s current request, still in progress. Continue it:\n<current-request>\nBRIEF\n</current-request length="5">',
       ),
     ).toBe(true);
     expect(shown.indexOf('BRIEF')).toBeGreaterThan(shown.indexOf('</conversation-checkpoint>'));
@@ -232,7 +232,7 @@ describe('a completed compaction', () => {
     expect(out.messages[0]).toMatchObject({ id: 'ck', role: 'user', agent: 'build', checkpoint: { summary: FILLED } });
     expect(out.messages[0]?.parts[0]).toEqual({
       type: 'text',
-      text: renderCheckpoint(FILLED, out.messages[0]?.checkpoint?.recent ?? ''),
+      text: renderCheckpoint(FILLED, out.messages[0]?.checkpoint?.recent ?? '', 'continue'),
     });
     expect(out.tokensBefore).toBe(180_000);
     expect(out.tokensAfter).toBeLessThan(out.tokensBefore);

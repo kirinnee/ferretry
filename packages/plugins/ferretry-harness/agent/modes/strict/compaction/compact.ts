@@ -187,7 +187,7 @@ export const compact = async (input: CompactInput): Promise<CompactOutcome> => {
       }
 
       const recent = recentText(messages, split.keepId);
-      const pinned = pinnedRequest(messages, split.keepId, pinnedBudget(cap));
+      const pinned = pinnedRequest(messages, pinnedBudget(cap));
       const checkpoint: Message = {
         id: input.newId(),
         role: 'user',
