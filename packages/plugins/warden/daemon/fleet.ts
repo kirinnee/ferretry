@@ -1,4 +1,5 @@
-import { type AskSummary, type AsksApi, SourceKeySchema } from '@ferretry/core-asks/contract';
+import type { AskRow, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { findAll, QUESTION_TYPES } from './ask-reads.ts';
 import {
   type FerretEndCause,
   type FerretId,
@@ -183,7 +184,7 @@ export function wardenFleetSession(
 export async function readFleet(
   ferrets: FerretsApi,
   conversation: ConversationApi,
-  asks: AsksApi,
+  asks: AsksApiV2,
   turns: TurnOrdinals,
   directoryOf: (ferret: string) => string,
 ): Promise<readonly WardenFleetSession[]> {
@@ -205,27 +206,25 @@ export async function readFleet(
   );
 }
 
-/** Asks' own source for a ferret's `fy ask`. */
-const FERRET_SOURCE = SourceKeySchema.parse('ferret');
-
-/** A ferret's own ask that wants an answer: not a notice, not a card. */
-const isQuestion = (ask: AskSummary): boolean => ask.kind !== 'notice' && ask.kind !== 'task';
+/** A ferret's own ask that wants an answer: raised by a ferret, and not a notice or a task. */
+const isQuestion = (ask: AskRow): boolean => ask.raisedBy === 'agent';
 
 /**
  * Whether one ferret has a question of its own open (today's `pendingQuestion`). An Asks that cannot be read throws:
  * the caller is a refusal check, and an unknown answer must not read as "no question".
  */
-export async function hasOpenQuestion(asks: AsksApi, ferret: FerretId): Promise<boolean> {
-  return (await asks.open({ source: FERRET_SOURCE, ferret, state: 'open' })).some(isQuestion);
+export async function hasOpenQuestion(asks: AsksApiV2, ferret: FerretId): Promise<boolean> {
+  const open = await findAll(asks, { in: `ferret:${ferret}`, state: ['open'], type: [...QUESTION_TYPES] });
+  return open.some(ask => isQuestion(ask) && ask.from === ferret);
 }
 
 /** The oldest open question each ferret has raised itself (a ferret's own ask that wants an answer, not a notice). */
-async function openQuestions(asks: AsksApi): Promise<ReadonlyMap<string, string>> {
+async function openQuestions(asks: AsksApiV2): Promise<ReadonlyMap<string, string>> {
   const since = new Map<string, string>();
   try {
-    for (const ask of await asks.open({ source: FERRET_SOURCE, state: 'open' }))
-      if (ask.ferret !== undefined && isQuestion(ask) && (since.get(ask.ferret) ?? '\uffff') > ask.raisedAt)
-        since.set(ask.ferret, ask.raisedAt);
+    for (const ask of await findAll(asks, { in: 'machine', state: ['open'], type: [...QUESTION_TYPES] }))
+      if (ask.from !== undefined && isQuestion(ask) && (since.get(ask.from) ?? '￿') > ask.at)
+        since.set(ask.from, ask.at);
   } catch {
     // Asks unreadable: no ferret is thought to be waiting, which is the quiet reading.
   }

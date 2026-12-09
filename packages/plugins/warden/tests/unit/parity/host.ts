@@ -1,4 +1,4 @@
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { wardenAsks } from '../../support/asks.ts';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import type { Log } from '@ferretry/kernel/contract';
 import { config as hostConfig, state as hostState } from '@ferretry/kernel/host';
@@ -59,7 +59,7 @@ const over = (real: RealWardenConfig): DaemonImplementation<Manifest> =>
 /** The real daemon half over the contract fakes of what it needs, on the kernel's test host. */
 export async function wardenHost(options: { readonly config?: unknown; readonly realConfig?: RealWardenConfig } = {}) {
   const ferrets = new FakeFerrets();
-  const asks = new FakeAsks();
+  const { asks, store } = wardenAsks();
   const conversation = fakeConversation();
   // Runtimes answers the machine's auto-resume switch (on until a test says otherwise): the auto-revive asks it.
   const runtimes = fakeRuntimes();
@@ -71,5 +71,5 @@ export async function wardenHost(options: { readonly config?: unknown; readonly 
     clock,
   });
   if (options.config !== undefined) host.setConfig('warden.yaml', options.config);
-  return { host, ferrets, asks, conversation, clock, runtimes };
+  return { host, ferrets, asks, store, conversation, clock, runtimes };
 }

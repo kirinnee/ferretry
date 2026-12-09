@@ -1,7 +1,7 @@
 import { afterEach, describe, it } from 'bun:test';
 import { homedir } from 'node:os';
 import should from 'should';
-import { FakeAsks, entryId, sourceKey } from '@ferretry/core-asks/contract/testing';
+import { askQuestion, wardenAsks } from '../support/asks.ts';
 import { FakeFerrets, ferretId, T0 } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { createWardenSubsystem } from '../../daemon/subsystem.ts';
@@ -21,7 +21,7 @@ const investigating = {
 function world() {
   const fake = fakeKernel({ config: wardenConfig(investigating), start: '2026-11-07T12:00:00.000Z' });
   const ferrets = new FakeFerrets();
-  const asks = new FakeAsks();
+  const { asks, store } = wardenAsks();
   const subsystem = createWardenSubsystem({
     kernel: fake.kernel,
     ferrets,
@@ -30,22 +30,13 @@ function world() {
     usage: () => undefined,
     board: () => undefined,
   });
-  return { ...fake, ferrets, asks, subsystem };
+  return { ...fake, ferrets, asks, store, subsystem };
 }
 
 /** A helper that asked a question nobody answered: a flag the Warden investigates. */
 async function flagged(w: ReturnType<typeof world>): Promise<void> {
   w.ferrets.add({ id: ferretId('f1'), parent: ferretId('lead'), mode: 'auto', state: 'idle', stateAt: T0 });
-  await w.asks.raise({
-    source: sourceKey('ferret'),
-    entry: entryId('f1-q'),
-    ref: {},
-    kind: 'yesno',
-    subject: 'Ship it?',
-    why: 'it needs a decision',
-    raisedBy: { kind: 'ferret', ferret: 'f1' },
-    ferret: 'f1',
-  });
+  await askQuestion(w.store, 'f1');
   await w.clock.advance(3 * HOUR);
 }
 

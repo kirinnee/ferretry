@@ -1,4 +1,4 @@
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { fakeAsks } from '../../support/asks.ts';
 import type { FerretState, FerretSummary } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { type FakeBrowsers, fakeBrowsers } from '@ferretry/plugin-browsers/contract/testing';
@@ -77,7 +77,7 @@ export function livenessHost(options: LivenessHostOptions = {}) {
     kernel: fake.kernel,
     ferrets,
     conversation,
-    asks: new FakeAsks(),
+    asks: fakeAsks(),
     usage: () => undefined,
     board: () => undefined,
     terminals: () => (options.terminalsOff === true ? undefined : terminals),
