@@ -1,27 +1,34 @@
 import {
+  type AskRow,
   askBuzzPath,
-  type BuzzableAsk,
   type BuzzWords,
   buzzBody,
   buzzTitle,
   clipAtWord,
   oneLine,
-} from '@ferretry/core-asks/contract';
+} from '@ferretry/core-asks/contract/v2';
 import { agendaStopBuzzTag } from '../../contract/index.ts';
+import { isCardAsk } from './card-ask.ts';
 
 /** The longest ferret name a stop's title carries whole; the count after it must survive a lock screen. */
 const STOPPED_NAME_LENGTH = 24;
 
-export type { BuzzableAsk, BuzzWords };
+export type { BuzzWords };
+
+/** The urgency from which an ask counts as blocking the ferret now (v2 has no `blocking` flag; 2 is "soon", 3 "now"). */
+const BLOCKING_URGENCY = 2;
 
 /** The ledger key of a stop's buzz, named by the instant the idle period began: one per stop. */
 export const stopBuzzKey = (ferret: string, stoppedAt: string): string => `stop:${ferret}:${stoppedAt}`;
 
-/** The asks the owner is the next to move on: open, not a notice and not a card's ask (that made its own buzz). */
-export const waitingOnOwner = (asks: readonly BuzzableAsk[]): readonly BuzzableAsk[] =>
+/** The asks the owner is the next to move on: open, waiting on the owner, not a notice and not a task's ask (that made its own buzz). */
+export const waitingOnOwner = (asks: readonly AskRow[]): readonly AskRow[] =>
   asks
-    .filter(ask => ask.state === 'open' && ask.kind !== 'notice' && ask.source !== 'card')
-    .sort((a, b) => Number(b.blocking === true) - Number(a.blocking === true) || a.raisedAt.localeCompare(b.raisedAt));
+    .filter(ask => ask.state === 'open' && ask.waiting === 'owner' && ask.type !== 'notice' && !isCardAsk(ask))
+    .sort(
+      (a, b) =>
+        Number(b.urgency >= BLOCKING_URGENCY) - Number(a.urgency >= BLOCKING_URGENCY) || a.at.localeCompare(b.at),
+    );
 
 /**
  * What the ONE buzz a stop makes says: "<ferret> is stopped · 3 need you". The count is in the title, never clipped away
@@ -32,7 +39,7 @@ export const waitingOnOwner = (asks: readonly BuzzableAsk[]): readonly BuzzableA
 export function stopBuzzWords(
   ferret: string,
   name: string,
-  waiting: readonly [BuzzableAsk, ...BuzzableAsk[]],
+  waiting: readonly [AskRow, ...AskRow[]],
   stoppedAt: string,
 ): BuzzWords {
   const [first] = waiting;
@@ -41,7 +48,7 @@ export function stopBuzzWords(
   return {
     tag: agendaStopBuzzTag(ferret),
     title: `${shown} is stopped · ${count === 1 ? '1 needs you' : `${count} need you`}`,
-    body: buzzBody(first.subject),
+    body: buzzBody(first.title),
     url: askBuzzPath(ferret, first.id),
     eventKey: stopBuzzKey(ferret, stoppedAt),
   };

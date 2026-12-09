@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { LaunchParts, type FerretId, type LaunchPartSource } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
@@ -25,7 +25,7 @@ async function boot(ferrets: FakeFerrets) {
       return half;
     },
   } as unknown as typeof agenda;
-  const host = await testHost({ plugins: [capturing], fakes: { asks: new FakeAsks(), ferrets } });
+  const host = await testHost({ plugins: [capturing], fakes: { asks: new StubAsksV2Store().view('agenda'), ferrets } });
   const contribute = taken.hooks?.['launch.parts'] as () => readonly {
     readonly id: string;
     readonly item: LaunchPartSource;

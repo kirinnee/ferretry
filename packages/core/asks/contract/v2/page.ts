@@ -52,6 +52,7 @@ export function fitRow(row: AskRow): AskRow {
 
 const inScope = (row: AskRow, scope: string | undefined): boolean => {
   if (scope === undefined || scope === 'machine') return true;
+  if (scope === 'machine-own') return row.about.kind === 'machine' && row.from === undefined;
   if (scope === 'me') return row.state === 'open' && row.waiting === 'owner';
   // (`waiting: 'snoozed'` is not the owner's turn, so a snoozed ask is never "me".)
   const [kind, ref] = [scope.slice(0, scope.indexOf(':')), scope.slice(scope.indexOf(':') + 1)];
