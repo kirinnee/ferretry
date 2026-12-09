@@ -198,15 +198,13 @@ describe('releasePathForRequest', () => {
 
 describe('isDeferredReleaseFile', () => {
   it('defers only the speech runtime binary the build emits under assets/', () => {
-    should(isDeferredReleaseFile('assets/ort-wasm-simd-threaded-BjodUpCp.wasm')).be.true();
-    should(isDeferredReleaseFile('assets/ort-wasm-simd-threaded.wasm')).be.true();
     // The sherpa-onnx binary every sherpa model shares (`lib/stt/sherpa-models.ts`).
     should(isDeferredReleaseFile('assets/asr-BAU4GBSr.wasm')).be.true();
     for (const path of [
       'ort-wasm-simd-threaded.wasm',
       'assets/ort-wasm-simd-threaded-x.mjs',
+      'assets/ort-wasm-simd-threaded-BjodUpCp.wasm',
       'assets/parakeet-worker-abc.js',
-      'assets/whisper-worker-abc.js',
       'assets/app-1.js',
       'index.html',
       'assets/nested/ort-wasm-simd-threaded.wasm',
@@ -216,14 +214,8 @@ describe('isDeferredReleaseFile', () => {
       should(isDeferredReleaseFile(path)).be.false();
   });
 
-  it('defers Vosk’s runtime binary too, and nothing else of Vosk’s', () => {
-    should(isDeferredReleaseFile('assets/vosk-Bit5K3ZQ.wasm')).be.true();
-    for (const path of [
-      'assets/vosk-worker-DonRcPBX.js',
-      'assets/vosk-.wasm',
-      'vosk-Bit5K3ZQ.wasm',
-      'assets/vosk-a.b.wasm',
-    ])
+  it('no longer defers a binary of the engines this build removed', () => {
+    for (const path of ['assets/vosk-Bit5K3ZQ.wasm', 'assets/ort-wasm-simd-threaded.wasm'])
       should(isDeferredReleaseFile(path)).be.false();
   });
 });

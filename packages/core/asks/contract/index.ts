@@ -9,7 +9,6 @@ import {
 } from '@ferretry/kernel/contract';
 import { type Brand, InstantSchema, KEBAB_NAME } from '@ferretry/std';
 import { z } from 'zod';
-import { RequestCallSchema } from './request-id.ts';
 import { AgendaFormFieldSchema, type AgendaSnapshot } from './snapshot/agenda.ts';
 
 /**
@@ -38,7 +37,6 @@ export * from './snapshot/ask-reference.ts';
 export * from './snapshot/board-refs.ts';
 export * from './snapshot/plain-label.ts';
 export * from './snapshot/sha256.ts';
-export * from './request-id.ts';
 
 /** Complete boards, including parked items, owner answers, card asks and conversation. */
 export {
@@ -105,14 +103,11 @@ export const AskOwnerActionSchema = z.discriminatedUnion('action', [
     action: z.literal('dismiss'),
     ref: AskRefSchema,
     note: z.string().max(64_000).optional(),
-    /** The id the caller's request carried: with it, the verb is applied once however often it is sent. */
-    request: RequestCallSchema.optional(),
   }),
   z.strictObject({
     action: z.literal('resolve'),
     ref: AskRefSchema,
     note: z.string().max(64_000).optional(),
-    request: RequestCallSchema.optional(),
   }),
   z.strictObject({ action: z.literal('snooze'), ref: AskRefSchema, until: InstantSchema }),
   z.strictObject({ action: z.literal('unsnooze'), ref: AskRefSchema }),
@@ -580,3 +575,4 @@ export type AskOnScreen = z.infer<typeof AskOnScreenSchema>;
 // ─── when a ferret's last words ask the owner for something ───────────────────────────────────────────────────────
 /** The pure detector the turn-end check reads a reply with (Agenda's nudge): Asks owns the rule, a consumer reads it here. */
 export * from './owner-asks.ts';
+export * from './once-call.ts';

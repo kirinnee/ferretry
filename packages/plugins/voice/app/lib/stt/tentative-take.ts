@@ -16,10 +16,8 @@
  * produced for the same audio; `finish()` uses them only when the audio since the snapshot is quiet,
  * and decodes the whole take afresh otherwise.
  *
- * Offered by the whole-take engines (Parakeet 0.6B, Parakeet 110M and the other sherpa batch models,
- * Whisper). Not offered where it buys nothing or cannot be exact: Vosk streams while you speak (its
- * finish is already ~0.1 s), Browser voice has no model of ours, and Parakeet with near-live words on
- * re-reads a window of its own.
+ * Offered by the whole-take engine (Parakeet 110M). Not offered where it buys nothing or cannot be exact: Google live
+ * words stream while you speak (their finish is already quick), and Browser voice has no model of ours.
  */
 
 /** One early finish. */
@@ -33,7 +31,7 @@ export interface TentativeTake {
   discard(): void;
 }
 
-/** The RMS under which the audio after a snapshot counts as quiet (`near-live.ts` clamps its floor to 0.004–0.015). */
+/** The RMS under which the audio after a snapshot counts as quiet. */
 export const QUIET_TAIL_RMS = 0.01;
 /** A tail this short (20 ms, one frame) adds nothing a pause could not. */
 export const IGNORED_TAIL_SAMPLES = 320;

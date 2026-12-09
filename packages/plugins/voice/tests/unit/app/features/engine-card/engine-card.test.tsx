@@ -15,7 +15,7 @@ import {
   installViewOf,
 } from '../../../../../app/features/engine-card/engine-card-grid.tsx';
 import { engineBars } from '../../../../../app/features/engine-card/engine-numbers.ts';
-import { PARAKEET_CATALOG_MODEL, onDeviceModel } from '../../../../../app/lib/stt/model-catalog.ts';
+import { onDeviceModel } from '../../../../../app/lib/stt/model-catalog.ts';
 import {
   ModelInstallError,
   type ModelInstaller,
@@ -46,9 +46,10 @@ class Store implements ModelInstaller {
   }
 }
 
-const ZIPFORMER = must(onDeviceModel('sherpa-zipformer-en'), 'zipformer');
+const PARAKEET_110M = must(onDeviceModel('parakeet-tdt-110m'), 'the Parakeet 110M model');
+const GOOGLE_MODEL = must(onDeviceModel('google-audio-transcriber'), 'the Google live words model');
 
-const voiceFor = (store: Store, model = ZIPFORMER) =>
+const voiceFor = (store: Store, model = PARAKEET_110M) =>
   new OnDeviceVoice({
     model,
     support: { available: true },
@@ -65,10 +66,10 @@ const settle = async (): Promise<void> => {
 };
 
 const cardProps = (overrides: Partial<EngineCardProps> = {}): EngineCardProps => ({
-  id: 'sherpa-zipformer-en',
-  name: 'Sherpa Zipformer',
+  id: 'parakeet-tdt-110m',
+  name: 'Parakeet 110M',
   line: 'Fastest. Words appear as you speak.',
-  bars: engineBars(ZIPFORMER),
+  bars: engineBars(PARAKEET_110M),
   chips: ['Live words', 'On device'],
   details: ['A long paragraph about the engine.', 'Measured on a slow CPU.'],
   selected: false,
@@ -95,13 +96,13 @@ describe('<EngineCard>', () => {
   it('is one radio carrying the engine name, with the bars and line as its description', async () => {
     const view = await mount(<EngineCard {...cardProps()} />);
     const radio = must(view.container.querySelector<HTMLInputElement>('input[type="radio"]'), 'the radio');
-    expect(radio.getAttribute('aria-label')).toBe('Sherpa Zipformer');
+    expect(radio.getAttribute('aria-label')).toBe('Parakeet 110M');
     const describedBy = must(radio.getAttribute('aria-describedby'), 'a description');
     const description = must(document.getElementById(describedBy), 'the description').textContent ?? '';
     expect(description).toContain('Fastest. Words appear as you speak.');
-    expect(description).toContain('Speed 0.4 s. Accuracy 52%. Size 86 MB.');
+    expect(description).toContain('Speed 1.7 s. Accuracy 82%. Size 150 MB.');
     expect(view.container.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe(
-      'Speed 0.4 s, Accuracy 52%, Size 86 MB',
+      'Speed 1.7 s, Accuracy 82%, Size 150 MB',
     );
     await view.unmount();
   });
@@ -111,16 +112,13 @@ describe('<EngineCard>', () => {
     const view = await mount(<EngineCard {...cardProps({ onChoose: id => chosen.push(id) })} />);
     expect(view.container.querySelector('label')).toBeNull();
     await interact(() => must(view.container.querySelector<HTMLInputElement>('input'), 'radio').click());
-    expect(chosen).toEqual(['sherpa-zipformer-en']);
+    expect(chosen).toEqual(['parakeet-tdt-110m']);
     await view.unmount();
   });
 
   it('opens the long text in place from the "i", closes it with Escape, and hands the focus back', async () => {
     const view = await mount(<EngineCard {...cardProps()} />);
-    const info = must(
-      view.container.querySelector<HTMLButtonElement>('button[aria-label="About Sherpa Zipformer"]'),
-      'i',
-    );
+    const info = must(view.container.querySelector<HTMLButtonElement>('button[aria-label="About Parakeet 110M"]'), 'i');
     expect(info.getAttribute('aria-expanded')).toBe('false');
     expect(view.container.textContent).not.toContain('A long paragraph about the engine.');
     await interact(() => info.click());
@@ -156,7 +154,7 @@ describe('<EngineCard>', () => {
     );
     const install = must(view.container.querySelector<HTMLButtonElement>('button[data-state="idle"]'), 'install');
     expect(install.textContent).toContain('Install (86 MB)');
-    expect(install.getAttribute('aria-label')).toBe('Install Sherpa Zipformer (86 MB)');
+    expect(install.getAttribute('aria-label')).toBe('Install Parakeet 110M (86 MB)');
     await interact(() => install.click());
     expect(installs).toBe(1);
     expect(chosen).toEqual([]);
@@ -222,13 +220,13 @@ describe('<EngineCardGrid>', () => {
   it('lists the catalog, the browser voice and Off as one radio group with a single name', async () => {
     const view = await mount(<EngineCardGrid {...gridProps()} />);
     const radios = [...view.container.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
-    expect(radios).toHaveLength(9 + 2);
+    expect(radios).toHaveLength(2 + 2);
     expect(new Set(radios.map(radio => radio.name)).size).toBe(1);
     expect(radios.some(radio => radio.checked)).toBe(false);
     expect(radios.every(radio => radio.tabIndex <= 0)).toBe(true);
     expect(view.container.querySelector('[role="radiogroup"]')).not.toBeNull();
     expect(card(view.container, 'off').textContent).toContain('Off');
-    expect(card(view.container, 'parakeet').textContent).toContain('Parakeet 0.6B');
+    expect(card(view.container, 'google-audio-transcriber').textContent).toContain('Google live words');
     await view.unmount();
   });
 
@@ -238,13 +236,12 @@ describe('<EngineCardGrid>', () => {
     expect(browser.querySelector('[data-option-bars]')).toBeNull();
     expect(browser.querySelector('[data-option-bar]')).toBeNull();
     expect(browser.querySelector('.fy-engine-none')?.textContent).toBe('Not measured. Nothing to download.');
-    for (const id of ['parakeet', 'sherpa-zipformer-en'])
-      expect(card(view.container, id).querySelectorAll('[data-option-bar]')).toHaveLength(3);
+    expect(card(view.container, 'parakeet-tdt-110m').querySelectorAll('[data-option-bar]')).toHaveLength(3);
     await view.unmount();
   });
 
   it('tells the stylesheet how many cards it holds, so four sit two by two', async () => {
-    const four = await mount(<EngineCardGrid {...gridProps({ models: [ZIPFORMER, PARAKEET_CATALOG_MODEL] })} />);
+    const four = await mount(<EngineCardGrid {...gridProps({ models: [PARAKEET_110M, GOOGLE_MODEL] })} />);
     expect(must(four.container.querySelector('.fy-engine-grid'), 'grid').getAttribute('data-count')).toBe('4');
     await four.unmount();
     expect(CSS).toMatch(/\.fy-engine-grid\[data-count='4'\]/);
@@ -253,11 +250,11 @@ describe('<EngineCardGrid>', () => {
   it('marks the engine a device dictates with by default, per device class', async () => {
     const phone = await mount(<EngineCardGrid {...gridProps({ deviceClass: 'phone' })} />);
     expect(card(phone.container, 'parakeet-tdt-110m').textContent).toContain('Default');
-    expect(card(phone.container, 'parakeet').textContent).not.toContain('Default');
+    expect(card(phone.container, 'google-audio-transcriber').textContent).not.toContain('Default');
     await phone.unmount();
     const computer = await mount(<EngineCardGrid {...gridProps({ deviceClass: 'computer' })} />);
     expect(card(computer.container, 'parakeet-tdt-110m').textContent).toContain('Default');
-    expect(card(computer.container, 'parakeet').textContent).not.toContain('Default');
+    expect(card(computer.container, 'google-audio-transcriber').textContent).not.toContain('Default');
     await computer.unmount();
   });
 
@@ -267,7 +264,7 @@ describe('<EngineCardGrid>', () => {
     await interact(() => must(card(view.container, 'off').querySelector<HTMLInputElement>('input'), 'radio').click());
     expect(chosen).toEqual(['off']);
     expect(card(view.container, 'off').dataset.pop).toBe('true');
-    expect(card(view.container, 'parakeet').dataset.pop).toBe('false');
+    expect(card(view.container, 'google-audio-transcriber').dataset.pop).toBe('false');
     await view.render(<EngineCardGrid {...gridProps({ onChoose: choice => chosen.push(choice), value: 'off' })} />);
     expect(card(view.container, 'off').dataset.selected).toBe('true');
     await view.unmount();
@@ -298,12 +295,10 @@ describe('<EngineCardGrid>', () => {
   });
 
   it('lists only the engines it is given, and leaves out the browser voice and Off when asked', async () => {
-    const view = await mount(
-      <EngineCardGrid {...gridProps({ models: [PARAKEET_CATALOG_MODEL], browser: false, off: false })} />,
-    );
+    const view = await mount(<EngineCardGrid {...gridProps({ models: [GOOGLE_MODEL], browser: false, off: false })} />);
     expect(
       [...view.container.querySelectorAll('.fy-engine-card')].map(node => (node as HTMLElement).dataset.engine),
-    ).toEqual(['parakeet']);
+    ).toEqual(['google-audio-transcriber']);
     await view.unmount();
   });
 
@@ -320,18 +315,22 @@ describe('<EngineCardGrid>', () => {
     const busy: (string | null)[] = [];
     const view = await mount(
       <EngineCardGrid
-        {...gridProps({ models: [ZIPFORMER], voices: new OnDeviceVoices([voice]), onBusy: label => busy.push(label) })}
+        {...gridProps({
+          models: [PARAKEET_110M],
+          voices: new OnDeviceVoices([voice]),
+          onBusy: label => busy.push(label),
+        })}
       />,
     );
     await settle();
-    const zip = card(view.container, 'sherpa-zipformer-en');
+    const zip = card(view.container, 'parakeet-tdt-110m');
     expect(zip.textContent).toContain('Install (86 MB)');
     await interact(() => must(zip.querySelector<HTMLButtonElement>('button[data-state="idle"]'), 'install').click());
     await interact(() =>
       store.pending?.options.onProgress?.({ label: 'Encoder', downloadedBytes: 43_000_000, totalBytes: 86_000_000 }),
     );
     expect(zip.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('50');
-    expect(busy.at(-1)).toBe('Downloading Sherpa Zipformer…');
+    expect(busy.at(-1)).toBe('Downloading Parakeet 110M…');
     expect(zip.dataset.selected).toBe('false');
     store.state = { state: 'installed', version: 'v1', bytes: 86_000_000, installedAt: '2026-10-22T00:00:00.000Z' };
     await interact(async () => {
@@ -348,15 +347,13 @@ describe('<EngineCardGrid>', () => {
     const store = new Store();
     const voice = voiceFor(store);
     const view = await mount(
-      <EngineCardGrid
-        {...gridProps({ models: [ZIPFORMER, PARAKEET_CATALOG_MODEL], voices: new OnDeviceVoices([voice]) })}
-      />,
+      <EngineCardGrid {...gridProps({ models: [PARAKEET_110M, GOOGLE_MODEL], voices: new OnDeviceVoices([voice]) })} />,
     );
     await settle();
-    expect(card(view.container, 'parakeet').textContent).toContain('Not available here');
+    expect(card(view.container, 'google-audio-transcriber').textContent).toContain('Not available here');
     await interact(() =>
       must(
-        card(view.container, 'sherpa-zipformer-en').querySelector<HTMLButtonElement>('button[data-state="idle"]'),
+        card(view.container, 'parakeet-tdt-110m').querySelector<HTMLButtonElement>('button[data-state="idle"]'),
         'install',
       ).click(),
     );
@@ -365,7 +362,7 @@ describe('<EngineCardGrid>', () => {
       await Promise.resolve();
     });
     await settle();
-    expect(card(view.container, 'sherpa-zipformer-en').querySelector('[role="alert"]')?.textContent).toBe(
+    expect(card(view.container, 'parakeet-tdt-110m').querySelector('[role="alert"]')?.textContent).toBe(
       'The encoder stopped downloading.',
     );
     await view.unmount();
@@ -374,8 +371,8 @@ describe('<EngineCardGrid>', () => {
 
 describe('the engine card words', () => {
   it('names the chips from what the catalog says about live words', () => {
-    expect(chipsOf(ZIPFORMER)).toEqual(['Live words', 'On device']);
-    expect(chipsOf(PARAKEET_CATALOG_MODEL)).toEqual(['Near-live', 'On device']);
+    expect(chipsOf(PARAKEET_110M)).toEqual(['On device']);
+    expect(chipsOf(GOOGLE_MODEL)).toEqual(['Live words', 'On device']);
   });
 
   it('reads an install snapshot into the slot a card draws', () => {
