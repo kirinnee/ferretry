@@ -175,6 +175,8 @@ Both belong to the Ferretry harness ([ferretry-harness.md](ferretry-harness.md))
 An MCP server can answer a tool with a small web page (an "MCP App"). **That page is code written by whoever runs the MCP
 server**, and it is drawn inside your chat.
 
+- **Off until you turn it on.** Settings › MCP › "Show MCP apps in chat" is OFF by default; off, the chat shows the tool's text
+  and one line saying an app was available. Turning it on from another device is held for the owner at the machine.
 - **Where it runs.** In a frame with no origin of its own (`sandbox="allow-scripts"` only), under a policy that denies every
   ordinary request, form, popup, download and permission. It holds no credential, session id or daemon address, and the page
   re-checks its bytes against their hash. An app that asks for network access is shown as text, never run. A declaration the

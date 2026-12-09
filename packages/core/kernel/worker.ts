@@ -44,6 +44,18 @@ export interface WorkerSqliteGrant {
 /** The key the kernel puts its grants under in the worker's `workerData`. */
 export const WORKER_STATE_KEY = 'ferretryState';
 
+/**
+ * The key `fyd --check` sets (to `true`, and nothing else in `workerData`) when it starts a worker only to probe that the
+ * program loads. A probed worker answers `{ probe: true }` and opens, reads and holds nothing. It is an EXPLICIT marker,
+ * so a real start whose `workerData` was lost is never mistaken for a probe: that one still fails loudly.
+ */
+export const WORKER_PROBE_KEY = 'ferretryProbe';
+
+/** Whether this thread was started by `fyd --check` as a load probe (see {@link WORKER_PROBE_KEY}). */
+export function isProbeStart(data: unknown = workerData): boolean {
+  return (data as Record<string, unknown> | null | undefined)?.[WORKER_PROBE_KEY] === true;
+}
+
 export interface WorkerStatePort {
   /** Opens a granted sqlite file; one the half did not grant (or granted under another shape) throws. */
   sqlite(def: StateFileDef, name?: string): SqliteHandle;

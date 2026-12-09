@@ -146,7 +146,7 @@ describe('terminals #23 tmux release never starts a server (U1)', () => {
     expect(calls.map(call => call.includes('-V') || call.includes('display-message'))).toEqual([true, true]);
   });
 
-  test('#23 tmux release never starts a server: the selftest with no server is a failed line and a read-only question', async () => {
+  test('#23 tmux release never starts a server: the selftest with no server is an info line (a fresh machine is healthy) and a read-only question', async () => {
     const { spawn, calls } = tmuxSpawn({ program: 'tmux 3.8' });
 
     const result = await tmuxReleaseSelftest
@@ -159,8 +159,7 @@ describe('terminals #23 tmux release never starts a server (U1)', () => {
       })
       .catch((error: unknown) => error);
 
-    expect(result).toBeInstanceOf(Error);
-    expect((result as Error).message).toContain('no tmux server is running');
+    expect(result).toBe('installed 3.8; no server on the daemon socket yet — the first terminal starts one');
     expect(calls.flat().some(word => SERVER_STARTERS.includes(word))).toBe(false);
     const sockets = calls.filter(call => call.includes('-S')).map(call => call[call.indexOf('-S') + 1]);
     expect(sockets).toEqual(['/h/state/terminals/tmux.sock']);
