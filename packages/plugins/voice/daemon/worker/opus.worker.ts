@@ -2,7 +2,8 @@
  * THE OPUS PROGRAM of the voice host (V-2): one worker thread per voice stream, on the host's REAL-TIME lane, so a sound is never
  * decoded or encoded on the daemon's thread. It holds that stream's libopus encoder and decoder (opusscript's WebAssembly,
  * constant bitrate, no DTX) and answers three requests: open (the class's bitrate), decode (uplink packets to samples) and encode
- * (reply samples to 40 ms packets). It has no network, reads one embedded file (the .wasm) and never says what a sound held.
+ * (reply samples to 40 ms packets). It has no network, reads one embedded file (the .wasm, through Bun.file: node:fs cannot open
+ * the binary's own files) and never says what a sound held.
  */
 import opusFactory from 'opusscript/build/opusscript_native_wasm.js';
 import wasmPath from 'opusscript/build/opusscript_native_wasm.wasm' with { type: 'file' };
@@ -13,12 +14,13 @@ import {
   type OpusNative,
   UNIT_SAMPLES,
 } from '../../contract/index.ts';
+import { opusSelftest } from '../lib/host/opus-selftest.ts';
 import type { OpusReply, OpusRequest } from '../lib/host/opus-protocol.ts';
-import { readPinned } from './pinned.ts';
+import { readEmbeddedPinned } from './pinned.ts';
 
 declare const self: {
   onmessage: ((event: { readonly data: OpusRequest }) => void) | null;
-  postMessage(reply: OpusReply | { readonly probe: true; readonly ok: true }, transfer?: ArrayBuffer[]): void;
+  postMessage(reply: OpusReply | { readonly probe: true; readonly ok: boolean }, transfer?: ArrayBuffer[]): void;
 };
 
 let codec: OpusFrameCodec | undefined;
@@ -33,7 +35,7 @@ const WASM_PIN = {
 
 async function load(): Promise<OpusNative> {
   native ??= (opusFactory as (options: { wasmBinary: Uint8Array }) => OpusNative)({
-    wasmBinary: await readPinned({ path: wasmPath, ...WASM_PIN }),
+    wasmBinary: await readEmbeddedPinned({ path: wasmPath, ...WASM_PIN }),
   });
   return native;
 }
@@ -89,10 +91,16 @@ async function answer(request: OpusRequest): Promise<{ reply: OpusReply; transfe
 
 self.onmessage = event => {
   const request = event.data;
-  // `fyd --check` starts this thread with nothing granted and asks `{ probe: true }`: answering it proves the program and the
-  // embedded WebAssembly's loader loaded in this binary, without opening a codec.
+  // `fyd --check` starts this thread with nothing granted and asks `{ probe: true }`: it answers only after reading the embedded
+  // .wasm (size and SHA-256 checked) and turning one tone frame into a packet and back, so a binary built without the WebAssembly
+  // fails the check on every install, not at someone's first voice stream. It opens no stream codec.
   if ((request as { probe?: unknown }).probe === true) {
-    self.postMessage({ probe: true, ok: true });
+    void load()
+      .then(opusSelftest)
+      .then(
+        () => self.postMessage({ probe: true, ok: true }),
+        () => self.postMessage({ probe: true, ok: false }),
+      );
     return;
   }
   // One at a time, in the order they came: a codec is stateful, and opening it takes a moment the next request must not overtake.

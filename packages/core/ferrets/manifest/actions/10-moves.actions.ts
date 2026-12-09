@@ -11,6 +11,8 @@ export default fragment({
     // (`plugins/conversation/manifest/actions/52-fork.actions.ts`).
     // R-0345
     route('POST /v1/ferrets/:ferretId/handover', {
+      naturallyIdempotent:
+        'the handler requires x-fy-request-id and keys the handover plan on (ferret, request id): a repeat follows the same handover',
       minimum: 'operator',
       caller: 'any',
       capability: FLEET_CONFIGURE,
@@ -26,6 +28,8 @@ export default fragment({
     }),
     // R-0346
     route('POST /v1/ferrets/:ferretId/handover/cancel', {
+      naturallyIdempotent:
+        'the cancel is keyed on its request id: a repeat drives the same handover receipt, never a second cancel',
       minimum: 'operator',
       caller: 'any',
       capability: FLEET_CONFIGURE,
@@ -40,6 +44,7 @@ export default fragment({
     }),
     // R-0341
     route('POST /v1/ferrets/:ferretId/conversion-preview', {
+      naturallyIdempotent: 'a read with a body: it previews a conversion and writes nothing',
       minimum: 'operator',
       caller: 'any',
       capability: FLEET_CONFIGURE,
@@ -51,6 +56,8 @@ export default fragment({
     }),
     // R-0355
     route('POST /v1/ferrets/:ferretId/move', {
+      naturallyIdempotent:
+        'the handler requires x-fy-request-id and its replay ledger answers a repeat with the first move: one request id, one move',
       minimum: 'operator',
       caller: 'any',
       capability: FLEET_CONFIGURE,
@@ -60,6 +67,8 @@ export default fragment({
     }),
     // R-0356
     route('POST /v1/ferrets/:ferretId/move/ask-to-stop-jobs', {
+      naturallyIdempotent:
+        'the queued message id derives from the jobs themselves, so a repeat answers with the message already queued',
       minimum: 'operator',
       caller: 'any',
       capability: FLEET_CONFIGURE,

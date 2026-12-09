@@ -161,6 +161,7 @@ export default definePlugin({
         },
       }),
       route('PUT /v1/config/file', {
+        naturallyIdempotent: 'it writes the file to the text given, so the same text again leaves the same file',
         minimum: 'operator',
         caller: 'person',
         ferretDoor: 'a ferret writes a config file with config_write, where the owner turned "Ferretry settings" on',
@@ -172,6 +173,7 @@ export default definePlugin({
       // Removing one declared file (kernel batch #11: the CLI's `rm` verbs over a config collection item). The same
       // descriptor as `PUT`: Gate admits it per file, and a removal that loosens is held for the owner.
       route('DELETE /v1/config/file', {
+        naturallyIdempotent: 'removing a file that is already removed leaves it removed',
         minimum: 'operator',
         caller: 'person',
         capability: FLEET_USE,
@@ -180,6 +182,8 @@ export default definePlugin({
         guard: { none: 'the answer names the path, the etag and what waits for the owner; never the text or a value' },
       }),
       route('POST /v1/config/confirm', {
+        naturallyIdempotent:
+          'it confirms the held edit named by path and etag; a repeat finds nothing held at that etag and changes nothing',
         minimum: 'operator',
         caller: 'person',
         capability: FLEET_USE,

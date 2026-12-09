@@ -20,6 +20,7 @@ import { type McpClient, readMachineMcpServers } from '../lib/client.ts';
 import { useRuntimeNames } from '../lib/runtime-names.ts';
 import { useMcpSignIns } from '../lib/use-sign-ins.ts';
 import { AddMcpDialog } from './add-mcp-dialog.tsx';
+import { McpAppsSwitch } from './mcp-apps-switch.tsx';
 import { type McpChip, MCP_SEARCH_LABEL, mcpChips, sortedMcpServers, visibleMcpServers } from '../lib/mcp-model.ts';
 import './mcp.css';
 import { MACHINE_NAME } from './servers-panel.tsx';
@@ -75,6 +76,7 @@ export function McpSettings({ client, now = Date.now, origin }: McpSettingsProps
         An MCP server gives a ferret more tools. These are the servers any runtime on this machine sees; Check connects
         to one the way a ferret would and lists its tools.
       </p>
+      <McpAppsSwitch client={client} />
       {authority?.kind === 'refused' ? null : (
         <div>
           <button
