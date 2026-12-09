@@ -61,7 +61,7 @@ describe('StatePort: json files and the one-format rule', () => {
 
   test('a read fault is damaged (io)', async () => {
     const { port, fs } = memoryStore();
-    fs.readText = async () => {
+    fs.readTail = async () => {
       throw new Error('EIO: disk gone');
     };
     const read = await port.read(counterFile);

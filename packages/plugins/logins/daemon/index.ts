@@ -7,7 +7,7 @@
  * sign-in into its own store, and an environment login names its secrets as `${secret:NAME}` in a file.
  */
 import { implementDaemon, type Needer, neederMayReach, perNeeder } from '@ferretry/kernel/manifest';
-import { type Instant, milliseconds } from '@ferretry/std';
+import { err, type Instant, milliseconds } from '@ferretry/std';
 import { CredentialPlacementSchema, OutboundHttpRequestSchema } from '@ferretry/core-vault/contract';
 import manifest from '../manifest.ts';
 import {
@@ -45,8 +45,8 @@ import { CodexPassiveReading } from './lib/credentials/passive-codex.ts';
 import { HarnessLoginService } from './lib/harness-login/service.ts';
 import { loginKinds } from './lib/kinds.ts';
 import { registerHealth } from './lib/health/index.ts';
-import { registerNotices } from './lib/notices/index.ts';
-import { tokenLoginRoutes } from './lib/token-login/index.ts';
+import { loginNoticeReader, registerNotices } from './lib/notices/index.ts';
+import { tokenLoginRoutes } from './adapters/token-login/wire.ts';
 import { environmentTemplates } from './lib/profile-templates.ts';
 import { ModelCatalogService } from './lib/models/service.ts';
 import { PublishedModelCatalogService } from './lib/models/published.ts';
@@ -72,6 +72,7 @@ import { endpointFiles, loginFiles, modelFiles } from './lib/config.ts';
 import { sanitizeHarnessEnv } from './lib/shared/harness-env.ts';
 import { type HarnessKind, isKind, supportedKindOfKey } from './lib/shared/harness.ts';
 import { ambiguousLoginSentence, credentialHarnessKeys, loginOwner, SPENDER_TOOLS } from './lib/shared/halves.ts';
+import { ferretryLaunchRefusal, isFerretryKey, planProvider, plannable } from './lib/provider-plan/index.ts';
 
 /** How often the Codex passive reading looks for a rollout that moved: an unchanged one costs a stat. */
 const CODEX_PASSIVE_USAGE_INTERVAL_MS = 30_000;
@@ -375,6 +376,8 @@ export function buildLoginsDaemon() {
             loginOwner({ ...file, harness: fileKind }).kind === 'ambiguous'
           )
             return ambiguousLoginSentence(id);
+          // The built-in agent spends what a provider plan can be made from, or says in one sentence why not.
+          if (isFerretryKey(harness)) return ferretryLaunchRefusal(id, file);
           const toolOnly =
             file !== undefined &&
             fileKind !== undefined &&
@@ -392,6 +395,14 @@ export function buildLoginsDaemon() {
           return file.store === 'environment'
             ? undefined
             : 'OpenCode refuses subscription sign-ins, including Anthropic Claude subscriptions; choose an API key or endpoint login';
+        },
+        // Names only (the wire and the variables that hold the key and the address), read from the login's own file.
+        providerPlan: async id => {
+          const file = files().get(id);
+          const login = file === undefined ? undefined : plannable(file);
+          return login === undefined
+            ? err(`there is no login named ${id} the built-in agent can spend`)
+            : planProvider(id, login);
         },
         list: () => credentials.list(),
         // Read live from each login's own file, kept nowhere: Runtimes asks on every read of its model.
@@ -533,7 +544,14 @@ export function buildLoginsDaemon() {
 
       // Registration seams: each is a module the later logins PRs fill; today they register nothing.
       registerHealth(context);
-      registerNotices(context);
+      registerNotices(
+        context,
+        loginNoticeReader({
+          list: () => credentials.list(),
+          tokenIssuedAt: id => files().get(id)?.tokenIssuedAt,
+          ferrets: () => uses.ferrets.current(),
+        }),
+      );
 
       return {
         routes: {

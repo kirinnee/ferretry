@@ -30,6 +30,13 @@ import {
   variableOwner,
 } from './shared/halves.ts';
 import { KEY_TOOLS, keyToolEnv, keyToolOf } from './shared/key-tools.ts';
+import {
+  ANTHROPIC_SUBSCRIPTION_SENTENCE,
+  ferretryHarnessKeys,
+  FERRETRY_KEYS,
+  isFerretryKey,
+  OPENAI_SUBSCRIPTION_SENTENCE,
+} from './provider-plan/index.ts';
 import { looksLikeRawSecret } from '../../contract/secret-shape.ts';
 
 type KindKey = (typeof LOGIN_KINDS)[number];
@@ -65,11 +72,20 @@ export interface LoginKindDeps {
   launchStore(id: string): Promise<LaunchStore>;
 }
 
+/**
+ * The variable a token login's `${secret:NAME}` reference is handed to the launch under. The Claude Code launch
+ * (`claude-code/daemon/lib/harness/launch.ts`) reads it from ITS OWN environment, opens a pipe, unsets it and execs claude
+ * with the pipe as `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR`: the two files agree on this one name (each pins it in a test).
+ */
+export const CLAUDE_TOKEN_HANDOFF_ENV = 'CLAUDE_FY_TOKEN_HANDOFF';
+
 /** Presets whose login is an endpoint behind another company's gateway (a proxy), not the provider's own key. */
 const PROXY_PRESETS: ReadonlySet<string> = new Set(['litellm', 'custom-gateway', 'vercel-ai-gateway', 'openrouter']);
 
 /** Which kind a login file is. A sign-in is its harness's; an environment login is a key, a proxy or an endpoint. */
 export function kindOf(file: LoginFile): KindKey {
+  // A Claude 1-year token login is a Claude SUBSCRIPTION login that lives in the Vault, not a key or an endpoint.
+  if (file.token !== undefined && file.provider === 'anthropic') return 'anthropic';
   if (file.store !== 'environment')
     return byHarness(file.harness, { claude: () => 'anthropic', codex: () => 'openai' });
   if (file.preset !== undefined && PROXY_PRESETS.has(file.preset)) return 'proxy';
@@ -95,15 +111,31 @@ const HARNESSES: Readonly<Record<KindKey, readonly HarnessKey[]>> = {
     harnessKey('claude'),
     harnessKey('codex'),
     'opencode',
+    ...FERRETRY_KEYS,
     ...SPENDER_TOOLS,
     ...KEY_TOOLS.map(item => item.tool),
   ],
-  proxy: [harnessKey('claude'), harnessKey('codex'), 'opencode'],
-  endpoint: [harnessKey('claude'), harnessKey('codex'), 'opencode', ...KEY_TOOLS.map(item => item.tool)],
+  proxy: [harnessKey('claude'), harnessKey('codex'), 'opencode', ...FERRETRY_KEYS],
+  endpoint: [
+    harnessKey('claude'),
+    harnessKey('codex'),
+    'opencode',
+    ...FERRETRY_KEYS,
+    ...KEY_TOOLS.map(item => item.tool),
+  ],
 };
 
 /** The registered tools beyond Claude Code and Codex that spend an API-key login. */
-const OTHER_TOOLS: readonly string[] = ['opencode', ...SPENDER_TOOLS, ...KEY_TOOLS.map(item => item.tool)];
+const OTHER_TOOLS: readonly string[] = [
+  'opencode',
+  ...FERRETRY_KEYS,
+  ...SPENDER_TOOLS,
+  ...KEY_TOOLS.map(item => item.tool),
+];
+
+/** Whether the login can be spent by `harness`: a tool its own halves name, or the built-in agent when the login can be planned. */
+const spendableBy = (file: Parameters<typeof credentialHarnessKeys>[0], harness: string): boolean =>
+  [...credentialHarnessKeys(file), ...ferretryHarnessKeys(file)].includes(harness);
 
 const POLL_MS = 250;
 const POLLS = 20;
@@ -173,8 +205,11 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
       case 'codex':
         return ok({});
       default:
-        return err(unsupportedHarnessSentence(harness));
+        return err(isFerretryKey(harness) ? ANTHROPIC_SUBSCRIPTION_SENTENCE : unsupportedHarnessSentence(harness));
     }
+    // A token login's token is a Vault secret the launch moves into a pipe: the reference leaves here, never the value.
+    const token = deps.files().get(login)?.token;
+    if (token !== undefined) return ok({ [CLAUDE_TOKEN_HANDOFF_ENV]: token });
     const view = await viewOf(login, 'anthropic');
     const store = await deps.launchStore(login);
     if (store.kind === 'host') return ok(store.variables);
@@ -266,11 +301,14 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
         throw new Error(unsupportedHarnessSentence(harness));
       if (kind !== undefined && loginOwner({ ...file, harness: kind }).kind === 'ambiguous')
         throw new Error(ambiguousLoginSentence(login));
+      // The built-in agent spends API keys, proxies and endpoints only: a harness's own sign-in is that harness's.
+      if (isFerretryKey(harness) && key === 'anthropic') throw new Error(ANTHROPIC_SUBSCRIPTION_SENTENCE);
+      if (isFerretryKey(harness) && key === 'openai') throw new Error(OPENAI_SUBSCRIPTION_SENTENCE);
       if (harness === 'opencode' && key === 'anthropic')
         throw new Error('OpenCode refuses an Anthropic subscription; choose an API key or endpoint login');
       if (harness === 'opencode' && file.store !== 'environment')
         throw new Error('OpenCode accepts API-key and endpoint logins only');
-      if (kind === undefined || !credentialHarnessKeys({ ...file, harness: kind }).includes(harness))
+      if (kind === undefined || !spendableBy({ ...file, harness: kind }, harness))
         throw new Error(`Login ${login} cannot be spent by ${harness}`);
       // A tool of a shared provider key (dsh) is handed that one variable and nothing else of the login.
       // (The check above proved the login carries it, so the variable is there.)

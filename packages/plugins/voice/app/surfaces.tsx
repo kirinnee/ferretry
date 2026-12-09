@@ -12,6 +12,7 @@ import type {
 } from '@ferretry/plugin-conversation/contract';
 import { AutoReadChip } from './components/auto-read-chip.tsx';
 import { VoiceModeButton } from './components/voice-mode-button.tsx';
+import { registerEarcons } from './features/settings/earcon-row.tsx';
 import { type PhoneSlotProps, VoiceModeSlot } from './components/voice-mode-panel.tsx';
 import { PhoneSession } from './components/voice-mode-phone.tsx';
 import { DictationControl } from './components/dictation-control.tsx';
@@ -58,6 +59,7 @@ export interface VoiceSurfaceOptions {
 export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions = {}) {
   /** Which ferrets this page is in voice mode with: the button starts it, the panel in front of the composer runs it. */
   const voiceMode = createVoiceModeStore();
+  registerEarcons(voiceMode);
   let held: VoiceStore | undefined;
   let loading: Promise<VoiceStore> | undefined;
   const build = (speechAssets: SpeechAssets | null | undefined): VoiceStore => {

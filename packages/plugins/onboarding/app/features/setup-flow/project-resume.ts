@@ -1,5 +1,5 @@
 /**
- * PROJECT SETUP SURVIVES A RELAUNCH (C59 O8-13). The setup flow's last page ("Add your projects") is a device page: a person
+ * PROJECT SETUP SURVIVES A RELAUNCH (C59 O8-13). The setup flow's last page ("Your first ferret") is a device page: a person
  * who leaves it without answering (closes the tab, loses the connection) must land back on it when the app is opened again,
  * until they press Next (the device ledger holds it) or Skip for now (the device's later list holds it).
  *
@@ -14,16 +14,16 @@ import { type LedgerStorage, readLedger, recordClientStep } from '../../lib/inde
 import { readLater } from './client-later.ts';
 
 /** The page that is the flow's last: `<plugin>.<step>`. */
-export const PROJECT_SETUP_STEP = 'projects.folders';
+export const PROJECT_SETUP_STEP = 'projects.first-ferret';
 
 /**
- * The folders the person picked on the project page but never saved are kept in this browser's storage, one draft per machine
- * (projects' `folders-step.tsx` owns the key and the format). Skip for now and the end of the run end the draft: it is removed
+ * The start the person pressed on the first-ferret page is kept in this browser's storage, one attempt per machine (its request id, so a repeat starts no second ferret)
+ * (projects' `first-ferret-model.ts` owns the key and the format). Skip for now and the end of the run end the draft: it is removed
  * here, without reading it, so a later run on this machine starts with no leftover paths.
  */
 export const forgetProjectDraft = (storage: LedgerStorage | undefined, daemon: string): void => {
   try {
-    storage?.removeItem?.(`fy.projects.setup-folders.${daemon}`);
+    storage?.removeItem?.(`fy.projects.first-ferret.${daemon}`);
   } catch {
     // Storage that refuses leaves the draft where it is.
   }

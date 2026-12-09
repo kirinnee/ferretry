@@ -54,7 +54,7 @@ export function areaOf(pkg: WorkspacePackage, file: string): Area {
     if (rel.startsWith('testing/')) return 'kernel-testing';
     if (rel.startsWith('host/') || rel.startsWith('src/')) return 'kernel-host';
     if (rel === 'plugin.ts') return 'kernel-plugin';
-    if (rel === 'worker.ts') return 'kernel-worker';
+    if (rel === 'worker.ts' || rel.startsWith('worker-db/')) return 'kernel-worker';
     // The Kernel's own app half (Settings › Files, Doctor, Host checks): browser code like any other app half.
     if (rel.startsWith('app/')) return 'app';
     return 'other';
@@ -96,6 +96,8 @@ function areaOfSubpath(pkg: WorkspacePackage, subpath: string): Area {
       plugin: 'kernel-plugin',
       // A worker thread's opener for the sqlite files its half granted: daemon-side code only.
       worker: 'kernel-worker',
+      // One sqlite per plugin on a worker thread: daemon-side code only, like the opener above.
+      'worker-db': 'kernel-worker',
       app: 'app',
     };
     return kernelAreas[subpath] ?? 'other';

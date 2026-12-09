@@ -1,14 +1,13 @@
 // Realworld: loads the real 650 MB Parakeet v3 model; its speed and memory depend on the machine, not the code.
 import type { SpeechThread } from '../../daemon/lib/engine/ports.ts';
 import { nativeHost } from './disk-files.ts';
+import { putHeld, verifyHeld } from '../support/daemon/engine-files.ts';
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { bunWorkers } from '../../../../core/kernel/host/adapters/process.ts';
-import { ENGINE_FILES } from '../../daemon/lib/engine/catalog.ts';
+import { ENGINE_FILES, type EngineFile } from '../../daemon/lib/engine/catalog.ts';
 import { SpeechEngine } from '../../daemon/lib/engine/engine.ts';
 import type { EnginePathsPort, HttpPort } from '../../daemon/lib/engine/ports.ts';
-import { startSpeechThread } from '../../daemon/adapters/worker-speech-thread.ts';
 
 /**
  * The red/green proof of the machine speech worker, through the engine's own entry (install → load → decode):
@@ -39,9 +38,11 @@ class MemoryFiles implements EnginePathsPort {
   async size(file: { role: string }) {
     return this.held.get(file.role)?.byteLength;
   }
-  async read(file: { role: string }) {
-    const bytes = this.held.get(file.role);
-    return bytes === undefined ? undefined : bytes.slice();
+  async verify(wanted: readonly EngineFile[]) {
+    return verifyHeld(this.held, wanted);
+  }
+  async put(file: EngineFile, chunks: AsyncIterable<Uint8Array>) {
+    await putHeld(this.held, file, chunks);
   }
   async write(file: { role: string }, bytes: Uint8Array) {
     this.held.set(file.role, bytes);
@@ -75,10 +76,7 @@ describe.skipIf(FILES === undefined)('the machine speech engine, with the real m
       clock: { after: () => () => undefined },
       machine: () => 'this box',
       start: kind =>
-        kind === 'native'
-          ? (nativeHost('speech') as SpeechThread)
-          : startSpeechThread(bunWorkers(), { after: () => () => undefined }),
-      availableMemory: () => undefined,
+        kind === 'native' ? (nativeHost('speech') as SpeechThread) : (nativeHost('speech') as SpeechThread),
       log: {
         info: (message, fields) => console.log(message, fields ?? ''),
         warn: (message, fields) => console.log(message, fields ?? ''),

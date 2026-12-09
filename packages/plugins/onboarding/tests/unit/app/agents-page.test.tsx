@@ -485,3 +485,102 @@ describe("the list is the registry's, not the page's", () => {
     expect(attempts).toBe(2);
   });
 });
+
+describe('the built-in Ferretry row', () => {
+  const FERRETRY: readonly Harness[] = [
+    { key: 'ferretry-free', label: 'Ferretry (free)', install: { found: true, version: '5.0.0' } },
+    { key: 'ferretry-strict', label: 'Ferretry (strict)', install: { found: true, version: '5.0.0' } },
+  ];
+  const NONE_FOUND: readonly Harness[] = [
+    {
+      key: 'claude-code',
+      label: 'Claude Code',
+      install: { found: false, reason: 'Claude Code is not on this computer' },
+    },
+    CODEX_MISSING,
+    ...FERRETRY,
+  ];
+
+  it('shows ONE row "Ferretry (built in)" with "Nothing to install" for both keys', async () => {
+    await mountPage({ list: async () => [...INSTALLED, ...FERRETRY] });
+    expect(rows().filter(name => name?.startsWith('ferretry'))).toEqual(['ferretry']);
+    expect(rowText('ferretry')).toContain('Ferretry (built in)');
+    expect(rowText('ferretry').toLowerCase()).toContain('nothing to install');
+  });
+
+  it('is ticked when neither Claude Code nor Codex is found, and walks both Ferretry keys', async () => {
+    const { memory } = await mountPage({ list: async () => NONE_FOUND });
+    expect(box('ferretry').checked).toBe(true);
+    expect(memory).toMatchObject({ agentsOn: 'ferretry-free,ferretry-strict', agentsOff: 'claude-code,codex' });
+  });
+
+  it('is not ticked when one of them is found', async () => {
+    const { memory } = await mountPage({ list: async () => [...INSTALLED, ...FERRETRY] });
+    expect(box('ferretry').checked).toBe(false);
+    expect(box('claude-code').checked).toBe(true);
+    expect(memory).toMatchObject({ agentsOn: 'claude-code' });
+  });
+
+  it('installs nothing when it is ticked and Next is pressed', async () => {
+    const installs: (readonly InstallTarget[])[] = [];
+    await mountPage({
+      list: async () => NONE_FOUND,
+      install: async targets => void installs.push(targets),
+    });
+    expect(box('ferretry').checked).toBe(true);
+    await held.save?.();
+    expect(installs).toEqual([]);
+    expect(pageText()).not.toContain('Installing…');
+  });
+
+  it('unticking it, with nothing else ticked, holds Next like any empty pick', async () => {
+    await mountPage({ list: async () => NONE_FOUND });
+    await interact(() => box('ferretry').click());
+    expect(box('ferretry').checked).toBe(false);
+    await expect(held.save?.()).rejects.toThrow();
+  });
+
+  describe('while the harness has not been built (found: false)', () => {
+    const STUB: readonly Harness[] = [
+      {
+        key: 'ferretry-free',
+        label: 'Ferretry (free)',
+        install: { found: false, reason: 'The Ferretry harness is not built yet.' },
+      },
+      {
+        key: 'ferretry-strict',
+        label: 'Ferretry (strict)',
+        install: { found: false, reason: 'The Ferretry harness is not built yet.' },
+      },
+    ];
+    const FRESH: readonly Harness[] = [
+      {
+        key: 'claude-code',
+        label: 'Claude Code',
+        install: { found: false, reason: 'Claude Code is not on this computer' },
+      },
+      CODEX_MISSING,
+      ...STUB,
+    ];
+
+    it('shows no built-in row and ticks nothing on a fresh machine', async () => {
+      const { memory } = await mountPage({ list: async () => FRESH });
+      expect(rows().filter(name => name?.startsWith('ferretry'))).toEqual([]);
+      expect(pageText()).not.toContain('Ferretry (built in)');
+      expect(box('claude-code').checked).toBe(false);
+      expect(memory).not.toMatchObject({ agentsOn: expect.stringContaining('ferretry') });
+    });
+
+    it('holds Next exactly as before: nothing ticked, with the words that say to tick one', async () => {
+      await mountPage({ list: async () => FRESH });
+      expect(pageText()).toContain('Tick one below and we install it');
+      await expect(held.save?.()).rejects.toThrow();
+    });
+
+    it('does not offer the row beside an installed tool either', async () => {
+      await mountPage({ list: async () => [...INSTALLED, ...STUB] });
+      expect(rows().filter(name => name?.startsWith('ferretry'))).toEqual([]);
+      expect(box('claude-code').checked).toBe(true);
+    });
+  });
+});

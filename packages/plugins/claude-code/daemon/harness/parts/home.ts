@@ -67,7 +67,7 @@ async function claudeJsonText(
 export async function prepareHomeFrom(
   core: ClaudeCore,
   spec: LaunchSpec,
-  inputs: LaunchSettingsInputs & { readonly channels?: boolean },
+  inputs: LaunchSettingsInputs & { readonly channels?: boolean; readonly tokenLogin?: boolean },
   version?: string | undefined,
 ): Promise<HomePlan> {
   const home = await ensureHome(core, spec);
@@ -89,6 +89,7 @@ export async function prepareHomeFrom(
     effort: spec.effort,
     fast: spec.options?.fast,
     channels: channelsOn(inputs.channels, spec.parts),
+    tokenLogin: inputs.tokenLogin,
     fyCommand: core.deps.fyCommand ?? 'fy',
   });
   const files: FencedPath[] = [];

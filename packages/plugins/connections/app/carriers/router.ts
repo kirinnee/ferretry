@@ -669,9 +669,11 @@ export class CarrierRouter {
   }
 
   /**
-   * The walk, plus one more chance for a direct address on a link nobody has measured: with no relay to fall back on, a
-   * direct leg that missed its 4 s is dialled once more with the full {@link DIRECT_ACCEPT_CAP_MS}, because the 4 s was a
-   * guess and nothing else can carry the session. A relay that follows is never kept waiting for it.
+   * The walk, plus one more chance for a direct address whose deadline was a guess: with no relay to fall back on, a
+   * direct leg that missed a deadline shorter than {@link DIRECT_ACCEPT_CAP_MS} is dialled once more with the full cap,
+   * because nothing else can carry the session. A remembered round trip is a guess too: it may have been measured over
+   * another link (a clean LAN, then a 2 s mobile one), where it gives the 4 s floor to a handshake that needs 5-9 s. A
+   * leg already given the cap is not dialled again, and a relay that follows is never kept waiting for it.
    */
   async *#steps(
     daemon: PairedDaemon,
@@ -679,7 +681,7 @@ export class CarrierRouter {
     entry: CarrierEntry,
     failures: readonly LegFailure[],
   ): AsyncGenerator<WalkStep> {
-    const unmeasured = this.deps.machineRtt !== undefined && this.deps.machineRtt.last(daemon.daemon) === undefined;
+    const remembers = this.deps.machineRtt !== undefined;
     const direct: WalkLeg[] = [];
     let relayed = false;
     for await (const step of this.#candidates(daemon, plan, entry)) {
@@ -688,13 +690,13 @@ export class CarrierRouter {
       if (step.leg.method.kind === 'relay') relayed = true;
       else if (step.leg.method.kind === 'direct') direct.push(step.leg);
     }
-    if (!unmeasured || relayed) return;
+    if (!remembers || relayed) return;
     // Only a leg that ran out its own deadline was a guess: a refusal (4429, 4403) is the daemon's answer, and asking
     // again with a fresh budget would multiply the dials the refusal already bounded.
     const timedOut = (leg: WalkLeg): boolean =>
       failures.some(failure => failure.acceptanceDeadline === true && sameCarrier(failure.method, leg.method));
     // `retryOf`: the busy budget the first dial spent is the same one this dial draws on.
-    for (const leg of direct.filter(timedOut))
+    for (const leg of direct.filter(leg => leg.deadlineMs < DIRECT_ACCEPT_CAP_MS && timedOut(leg)))
       yield { kind: 'leg', leg: { ...leg, deadlineMs: DIRECT_ACCEPT_CAP_MS, retryOf: leg } };
   }
 
@@ -923,6 +925,13 @@ export class CarrierRouter {
         this.deps.machineRtt?.record(daemonId, ms);
       },
       knownRtt: () => this.deps.machineRtt?.last(daemonId),
+      // A handshake slower than the remembered round trip says that number came from another link (a clean LAN, then a
+      // 2 s mobile one): the next session's direct deadline and keepalive start from it instead of the 4 s floor. A
+      // quicker one says nothing a pong will not say better, so only a pong lowers it.
+      handshake: (_method: ConnectionMethod, ms: number) => {
+        const known = this.deps.machineRtt?.last(daemonId);
+        if (known === undefined || ms > known) this.deps.machineRtt?.record(daemonId, ms);
+      },
     };
   }
 

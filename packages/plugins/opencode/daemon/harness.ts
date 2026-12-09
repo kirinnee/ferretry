@@ -3,6 +3,7 @@ import {
   installedPinnedProgram,
   installPinnedProgram,
   LaunchRefusal,
+  whichHarness,
   type Harness,
   type HarnessInstallSource,
   type LaunchSpec,
@@ -67,9 +68,9 @@ export function opencodeHarness(
     const pinned = await installedPinnedProgram(kernel, OPENCODE_PROGRAM);
     const managed = pinned === undefined ? undefined : await versionOf(pinned);
     if (managed?.version === OPENCODE_VERSION) return { ...managed, source: 'pinned' };
-    const found = await kernel.spawn.run('which', ['opencode'], { sealed: true, timeout: seconds(5) });
-    if (found.exitCode !== 0 || !found.stdout.trim().startsWith('/')) return undefined;
-    const onPath = await versionOf(found.stdout.trim());
+    const found = await whichHarness(kernel, 'opencode');
+    if (found === undefined || !found.startsWith('/')) return undefined;
+    const onPath = await versionOf(found);
     return onPath === undefined ? undefined : { ...onPath, source: 'path' };
   };
   let discovered: Awaited<ReturnType<typeof probe>>;
