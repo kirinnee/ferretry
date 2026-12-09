@@ -1,0 +1,115 @@
+import { describe, expect, test } from 'bun:test';
+import { AskAnsweredV2, AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
+import { CardMoved } from '../../../contract/index.ts';
+import { as, boot, makeTask } from './harness.ts';
+
+/**
+ * C1: the board on AsksApi v2. An owner's answer reaches the board twice by design — once through the `apply` it
+ * registered (before Asks marks the ask answered) and once through the `AskAnsweredV2` wake-up and the `answers` feed — and
+ * the answer id makes the second a no-op: the task moves ONCE, however often the answer is delivered.
+ */
+
+const atTryIt = async (world: Awaited<ReturnType<typeof boot>>) => {
+  const made = await makeTask(world.host, { howToTest: 'Open the badge and look at its colour.' });
+  for (const to of ['doing', 'to-test'])
+    await world.host.request('POST', `/v1/board/tasks/${made.id}`, {
+      body: { action: 'move', to, reason: 'for the test' },
+      headers: as('owner'),
+    });
+  await world.host.settle();
+  const [ask] = world.openAsks();
+  if (ask === undefined) throw new Error('no ask was raised');
+  return { made, ask };
+};
+
+const laneOf = async (world: Awaited<ReturnType<typeof boot>>, id: string): Promise<string> =>
+  (await world.host.request('GET', `/v1/board/tasks/${id}`, { headers: as('owner') })).json<{
+    task: { laneId: string };
+  }>().task.laneId;
+
+const movesOf = (world: Awaited<ReturnType<typeof boot>>, task: string): number =>
+  world.host.published.filter(note => note.event === CardMoved.name && (note.payload as { task: string }).task === task)
+    .length;
+
+describe('the board on Asks v2 applies an owner answer once', () => {
+  test('a gate is an ask ABOUT its task, keyed by the gate entry, raised for the card’s ferret', async () => {
+    const world = await boot();
+    const { made, ask } = await atTryIt(world);
+
+    expect(ask.about).toEqual({ kind: 'task', ref: made.id });
+    expect(ask.raiseKey).toMatch(new RegExp(`^gate:${made.id}:to-test:[1-9][0-9]*$`, 'u'));
+    expect(ask.raisedBy).toBe('daemon');
+    expect(ask.from).toBe('f1');
+    expect(ask.type).toBe('choice');
+  });
+
+  test('RED: the same answer delivered by apply AND by the wake-up with its answers feed moves the task once', async () => {
+    const world = await boot();
+    const { made, ask } = await atTryIt(world);
+    const before = movesOf(world, made.id);
+
+    await world.ownerAnswer(ask.id, 'Not good', 'the badge is clipped');
+    await world.host.settle();
+    const [answer] = world.asks.answers;
+    expect(answer?.answerId).toBeDefined();
+    const movedBy = movesOf(world, made.id) - before;
+    const lane = await laneOf(world, made.id);
+    expect(movedBy).toBe(1);
+    expect(lane).not.toBe('to-test');
+
+    // Asks says it again, twice (a replayed wake-up): the answers feed hands the board the SAME answer id.
+    for (let delivery = 0; delivery < 2; delivery += 1) {
+      world.host.emit(AskAnsweredV2, { ask: ask.id, answerId: answer!.answerId, raiser: 'board' });
+      await world.host.settle();
+    }
+
+    expect(movesOf(world, made.id) - before).toBe(1);
+    expect(await laneOf(world, made.id)).toBe(lane);
+  });
+
+  test('a lane proposal’s answer is applied once by its id, and an answer that is no gate of ours changes no task', async () => {
+    const world = await boot();
+    const { made } = await atTryIt(world);
+    const before = movesOf(world, made.id);
+    const apply = world.asks.sources.get('board')?.apply;
+    const proposal = (answerId: string) => ({
+      answerId: answerId as never,
+      ask: 'A77' as never,
+      by: 'host',
+      answer: { effect: 'choose' as const, choice: 'Accept' },
+      at: '2026-12-09T00:00:00.000Z' as never,
+      raiseKey: 'lanes:6f2c2f1e-0000-4000-8000-000000000000:1',
+    });
+
+    expect(await apply?.(proposal('an_000000000000000000000001'))).toBe('applied');
+    expect(await apply?.(proposal('an_000000000000000000000001'))).toBe('applied');
+
+    expect(movesOf(world, made.id)).toBe(before);
+  });
+
+  test('an answer to an ask another plugin raised is not the board’s to apply', async () => {
+    const world = await boot();
+    const { made } = await atTryIt(world);
+    const before = movesOf(world, made.id);
+
+    world.host.emit(AskAnsweredV2, {
+      ask: 'A999' as never,
+      answerId: 'an_000000000000000000000001' as never,
+      raiser: 'warden',
+    });
+    await world.host.settle();
+
+    expect(movesOf(world, made.id)).toBe(before);
+  });
+
+  test('a change in Asks wakes the board, which reads the asks of its tasks again', async () => {
+    const world = await boot();
+    const { made } = await atTryIt(world);
+
+    world.host.emit(AsksChangedV2, {});
+    await world.host.settle();
+
+    const read = await world.host.request('GET', `/v1/board/tasks/${made.id}`, { headers: as('owner') });
+    expect(read.status).toBe(200);
+  });
+});

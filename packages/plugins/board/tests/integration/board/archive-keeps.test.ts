@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import {
   ArchiveKeeps,
   type ArchiveTaskStanding,
@@ -252,7 +252,10 @@ describe('AK-B Board takes session.archive-keeps through Ferrets’ contract onl
         return half;
       },
     } as typeof daemon;
-    const host = await testHost({ plugins: [capturing], fakes: { asks: new FakeAsks(), ferrets } });
+    const host = await testHost({
+      plugins: [capturing],
+      fakes: { asks: new StubAsksV2Store().view('board'), ferrets },
+    });
     try {
       const contribute = taken.hooks?.['session.archive-keeps'] as () => readonly {
         readonly id: string;

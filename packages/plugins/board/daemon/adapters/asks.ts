@@ -1,356 +1,237 @@
-import type { AskAnswer, AskDraft, AskId, AsksApi, AskSummary } from '@ferretry/core-asks/contract';
-import type { FerretId } from '@ferretry/kernel/contract';
-import type { EntryId, SourceKey } from '@ferretry/core-asks/contract';
+import { createHash } from 'node:crypto';
+import {
+  type ApplyingAnswer,
+  AnswerInputSchema,
+  type AskFull,
+  type AskId,
+  AskIdSchema,
+  type AskRow,
+  type AskState,
+  type AsksApiV2,
+  isOwner,
+} from '@ferretry/core-asks/contract/v2';
 import { type TaskId, parseGateReference } from '../../contract/index.ts';
 import type {
   AnsweredAsk,
   AskThread,
   BoardOptIn,
   BoardThreads,
-  TaskObligations,
-  TaskAskReader,
   GateAnswer,
+  GateAskDraft,
   OpenTaskAsk,
   OpenTaskAskEntry,
+  TaskAskReader,
+  TaskObligations,
 } from '../lib/board/index.ts';
 
-/** The Asks source this plugin registers: a task's gate entry is an obligation `{ source: 'card', ref, entry }`. */
-export const TASK_SOURCE = 'card' as SourceKey;
+/** The ask states that are over for good (a withdrawn gate is `dismissed`; an old one is `archived`). */
+const CLOSED: readonly AskState[] = ['dismissed', 'archived'];
+const EVERY_STATE: readonly AskState[] = ['open', 'answered', ...CLOSED];
 
-const taskOf = (entry: string): TaskId | undefined => parseGateReference(entry)?.cardId as TaskId | undefined;
+/** The walk over a gate's generations is bounded: each one needs a withdraw, so a few hundred is a loop, not a board. */
+const MAX_GENERATIONS = 256;
 
-/** What one ferret's ledger holds of the `task` source: its open gate asks and the gate entries answered on it. */
-interface TaskAsksOf {
-  readonly open: readonly OpenTaskAskEntry[];
-  readonly answered: ReadonlySet<string>;
-}
+/** A gate asked again after it was withdrawn is `key:r2`, `key:r3`…: a plain raise key names ONE ask for life. */
+const GENERATION = /:r[1-9][0-9]*$/u;
+const keyOf = (entry: string, generation: number): string =>
+  generation === 1 ? entry : `${entry}:r${String(generation)}`;
+/** The gate entry (`gate:<card>:<lane>:<n>`) a raise key names, whatever generation it is. */
+export const entryOfKey = (key: string): string => key.replace(GENERATION, '');
 
-interface LedgerSlice {
-  readonly open: readonly OpenTaskAskEntry[];
-  readonly answered: readonly string[];
-}
+/** A request id that is the same for the same act: a retry is a replay, never a second ask. Fixed width, within the id alphabet. */
+const requestIdOf = (verb: string, ...parts: readonly string[]): string =>
+  `board.${verb}.${createHash('sha256').update(parts.join('\u0000')).digest('hex').slice(0, 40)}`;
 
-/**
- * The `task` source's asks in Asks, kept per ferret ledger so one task's look costs that task's own asks, never a walk
- * of every agenda (8,400 tasks over 400 agendas: ~400 ms per task write, all of it those two walks).
- *
- * The first look reads every ledger once. After that a look reads nothing unless a ledger is DIRTY: marked by
- * {@link changed} (Asks said that ledger changed: `asks.changed`, `asks.answered`) or by this adapter's own raise and
- * withdraw, and then ONLY that ledger is read again. A mark that arrives while a ledger is being read keeps it dirty, so
- * a read that began before a change is never kept as the answer after it. A read that fails throws, and the ledger stays
- * dirty: "not asking" would let a second ask through.
- */
-export class TaskAskIndex {
-  private readonly slices = new Map<string, LedgerSlice>();
-  private readonly byTask = new Map<TaskId, Map<string, LedgerSlice>>();
-  private readonly dirty = new Set<string>();
-  /** Bumped by each mark of a ledger, so a read that began before the mark is dropped. */
-  private readonly marks = new Map<string, number>();
-  private readonly reading = new Map<string, { readonly mark: number; readonly done: Promise<void> }>();
-  /** Bumped by each full read, so a ledger read that began before it is dropped. */
-  private epoch = 0;
-  private built: Promise<void> | undefined;
+/** Every row of a Find, page by page. */
+export const allRows = async (
+  asks: Pick<AsksApiV2, 'find'>,
+  query: Parameters<AsksApiV2['find']>[0],
+): Promise<AskRow[]> => {
+  const rows: AskRow[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await asks.find({ ...query, limit: 200, ...(cursor === undefined ? {} : { cursor }) });
+    rows.push(...page.rows);
+    cursor = page.next ?? undefined;
+  } while (cursor !== undefined);
+  return rows;
+};
 
-  constructor(private readonly asks: Pick<AsksApi, 'open' | 'answers'>) {}
+const raisedByOf = (row: Pick<AskRow, 'raisedBy'>): 'ferret' | 'daemon' | 'owner' =>
+  row.raisedBy === 'agent' ? 'ferret' : row.raisedBy === 'human' ? 'owner' : 'daemon';
 
-  /** Asks changed this ledger: it is read again at the next look. */
-  changed(ferret: string): void {
-    this.dirty.add(ferret);
-    this.marks.set(ferret, (this.marks.get(ferret) ?? 0) + 1);
-  }
-
-  /** The open gate asks and answered gate entries of one task, as Asks holds them now. */
-  async of(task: TaskId): Promise<TaskAsksOf> {
-    await this.current();
-    return this.view(task);
-  }
-
-  /**
-   * Every task's asks. `fresh` first reads EVERY ledger again (the sweep's own look: it also puts right what an event
-   * never said); without it only the dirty ledgers are read.
-   */
-  async all(fresh: boolean): Promise<ReadonlyMap<TaskId, TaskAsksOf>> {
-    if (fresh) await this.rebuild();
-    else await this.current();
-    return new Map([...this.byTask.keys()].map(task => [task, this.view(task)] as const));
-  }
-
-  private view(task: TaskId): TaskAsksOf {
-    const open: OpenTaskAskEntry[] = [];
-    const answered = new Set<string>();
-    for (const slice of this.byTask.get(task)?.values() ?? []) {
-      open.push(...slice.open);
-      for (const entry of slice.answered) answered.add(entry);
-    }
-    return { open, answered };
-  }
-
-  /** The ledgers are current: built once, then only the dirty ones read again. */
-  private async current(): Promise<void> {
-    this.built ??= this.build().catch((error: unknown) => {
-      this.built = undefined;
-      throw error;
-    });
-    await this.built;
-    while (this.dirty.size > 0) await Promise.all([...this.dirty].map(async ferret => await this.refresh(ferret)));
-  }
-
-  private async rebuild(): Promise<void> {
-    await this.built?.catch(() => undefined);
-    this.built = undefined;
-    await this.current();
-  }
-
-  private async build(): Promise<void> {
-    this.epoch += 1;
-    this.dirty.clear();
-    const marked = new Map(this.marks);
-    const [open, answers] = await Promise.all([
-      this.asks.open({ source: TASK_SOURCE, state: 'open' }),
-      this.asks.answers({ source: TASK_SOURCE }),
-    ]);
-    const grouped = new Map<string, { open: OpenTaskAskEntry[]; answered: string[] }>();
-    const of = (ferret: string) => {
-      const found = grouped.get(ferret) ?? { open: [], answered: [] };
-      grouped.set(ferret, found);
-      return found;
-    };
-    for (const ask of open) {
-      const cardId = taskOf(ask.entry);
-      if (cardId !== undefined)
-        of(ask.ferret ?? '').open.push({ entry: ask.entry, ask: ask.id, ferret: ask.ferret ?? '', cardId });
-    }
-    for (const answer of answers) if (taskOf(answer.entry) !== undefined) of(answer.ferret).answered.push(answer.entry);
-    for (const ferret of [...this.slices.keys()]) this.put(ferret, { open: [], answered: [] });
-    for (const [ferret, slice] of grouped) this.put(ferret, slice);
-    // A ledger marked while this read ran may have changed after it was read: it stays dirty.
-    for (const [ferret, mark] of this.marks) if (mark !== (marked.get(ferret) ?? 0)) this.dirty.add(ferret);
-  }
-
-  private async refresh(ferret: string): Promise<void> {
-    const mark = this.marks.get(ferret) ?? 0;
-    const running = this.reading.get(ferret);
-    if (running?.mark === mark) return await running.done;
-    const epoch = this.epoch;
-    const done = (async () => {
-      const [open, answers] = await Promise.all([
-        this.asks.open({ source: TASK_SOURCE, state: 'open', ferret: ferret as FerretId }),
-        this.asks.answers({ source: TASK_SOURCE, ferret: ferret as FerretId }),
-      ]);
-      if (epoch !== this.epoch || (this.marks.get(ferret) ?? 0) !== mark) return;
-      this.put(ferret, {
-        open: open.flatMap(ask => {
-          const cardId = taskOf(ask.entry);
-          return cardId === undefined || ask.ferret !== ferret
-            ? []
-            : [{ entry: ask.entry, ask: ask.id, ferret, cardId }];
-        }),
-        answered: answers
-          .filter(answer => answer.ferret === ferret && taskOf(answer.entry) !== undefined)
-          .map(answer => answer.entry),
-      });
-      this.dirty.delete(ferret);
-    })();
-    this.reading.set(ferret, { mark, done });
-    try {
-      await done;
-    } finally {
-      if (this.reading.get(ferret)?.done === done) this.reading.delete(ferret);
-    }
-  }
-
-  /** Replaces one ledger's slice, and the per-task view of it. */
-  private put(ferret: string, slice: LedgerSlice): void {
-    for (const entry of this.slices.get(ferret)?.open ?? []) this.drop(entry.cardId, ferret);
-    for (const entry of this.slices.get(ferret)?.answered ?? []) this.drop(taskOf(entry), ferret);
-    if (slice.open.length === 0 && slice.answered.length === 0) {
-      this.slices.delete(ferret);
-      return;
-    }
-    this.slices.set(ferret, slice);
-    const tasks = new Map<TaskId, { open: OpenTaskAskEntry[]; answered: string[] }>();
-    const of = (task: TaskId) => {
-      const found = tasks.get(task) ?? { open: [], answered: [] };
-      tasks.set(task, found);
-      return found;
-    };
-    for (const entry of slice.open) of(entry.cardId).open.push(entry);
-    for (const entry of slice.answered) {
-      const task = taskOf(entry);
-      if (task !== undefined) of(task).answered.push(entry);
-    }
-    for (const [task, part] of tasks) {
-      const held = this.byTask.get(task) ?? new Map<string, LedgerSlice>();
-      held.set(ferret, part);
-      this.byTask.set(task, held);
-    }
-  }
-
-  private drop(task: TaskId | undefined, ferret: string): void {
-    if (task === undefined) return;
-    const held = this.byTask.get(task);
-    held?.delete(ferret);
-    if (held?.size === 0) this.byTask.delete(task);
-  }
-}
+const askIdOf = (id: string): AskId | undefined => {
+  const parsed = AskIdSchema.safeParse(id);
+  return parsed.success ? parsed.data : undefined;
+};
 
 /**
- * The `task` source's obligations in Asks (#1552: the agenda asks, the task shows). `raise` is idempotent by
- * `(source, entry)`; `open` THROWS when Asks cannot be read, because "not asking" would let a second ask through.
+ * The gate asks of the board in Asks (#1552: the agenda asks, the task shows). A gate is ONE ask per entry into the lane:
+ * its raise key is the entry (`gate:<card>:<lane>:<n>`), so raising it again is the same ask. It is ABOUT its task, so a
+ * look at one task is one indexed Find (`in: task:F12`), never a walk of every agenda; `open` THROWS when Asks cannot be
+ * read, because "not asking" would let a second ask through.
  *
- * With an `index` (the daemon's: it is told every Asks change) a look at one task reads only the ledgers that changed;
- * without one every look reads every agenda.
+ * A gate withdrawn and then due again (a blocked try-it task, unblocked) is asked once more under the next generation of
+ * its key, so a plain key (one ask for life) never leaves the owner unasked.
  */
 export class AsksTaskObligations implements TaskObligations {
-  constructor(
-    private readonly asks: Pick<AsksApi, 'raise' | 'open' | 'close' | 'answers'>,
-    private readonly index?: TaskAskIndex,
-  ) {}
+  /** An ask's raise key, which never changes: `show` is paid once per ask. */
+  private readonly keys = new Map<string, string | undefined>();
 
-  async raise(draft: AskDraft, options?: { readonly checked: true }): Promise<boolean> {
-    // Each look below opens every agenda; a caller that has just read both skips them (Asks' raise is idempotent by entry).
-    if (options?.checked !== true) {
-      const entry = draft.entry as EntryId;
-      const task = taskOf(entry);
-      if (this.index !== undefined && task !== undefined) {
-        const own = await this.index.of(task);
-        if (own.open.some(ask => ask.entry === entry) || own.answered.has(entry)) return false;
-      } else {
-        const known = await this.asks.open({ source: TASK_SOURCE, entry });
-        if (known.some(ask => ask.state !== 'closed')) return false;
-        if ((await this.asks.answers({ source: TASK_SOURCE, entry })).length > 0) return false;
-      }
+  constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'find' | 'show' | 'close'>) {}
+
+  /** Where an entry stands: asked (open or answered), or free to ask under `generation`. */
+  private async stand(
+    entry: string,
+  ): Promise<
+    | { readonly state: 'open' | 'answered'; readonly row: AskRow }
+    | { readonly state: 'none'; readonly generation: number }
+  > {
+    for (let generation = 1; generation <= MAX_GENERATIONS; generation += 1) {
+      const found = await this.asks.find({ key: keyOf(entry, generation), state: [...EVERY_STATE], limit: 1 });
+      const row = found.rows[0];
+      if (row === undefined) return { state: 'none', generation };
+      if (row.state === 'open' || row.state === 'answered') return { state: row.state, row };
     }
-    const raised = await this.asks.raise(draft);
-    this.index?.changed(raised.ferret);
+    throw new Error(`the gate ${entry} was asked and withdrawn ${String(MAX_GENERATIONS)} times`);
+  }
+
+  private async keyOfAsk(id: AskId): Promise<string | undefined> {
+    if (this.keys.has(id)) return this.keys.get(id);
+    const key = (await this.asks.show(id))?.raiseKey;
+    this.keys.set(id, key);
+    return key;
+  }
+
+  /** The gate asks in `state` (of one task, or every task): the daemon's own asks about a task whose key is a gate entry. */
+  private async gates(
+    state: readonly AskState[],
+    task?: TaskId,
+  ): Promise<readonly { readonly row: AskRow; readonly entry: string; readonly cardId: TaskId }[]> {
+    const rows = await allRows(this.asks, { in: task === undefined ? 'machine' : `task:${task}`, state: [...state] });
+    const found = await Promise.all(
+      rows
+        .filter(row => row.raisedBy === 'daemon' && row.about.kind === 'task')
+        .map(async row => {
+          const key = await this.keyOfAsk(row.id);
+          const reference = key === undefined ? undefined : parseGateReference(entryOfKey(key));
+          return reference === undefined || (task !== undefined && reference.cardId !== task)
+            ? []
+            : [{ row, entry: entryOfKey(key as string), cardId: reference.cardId as TaskId }];
+        }),
+    );
+    return found.flat();
+  }
+
+  async raise(draft: GateAskDraft): Promise<boolean> {
+    const stand = await this.stand(draft.entry);
+    if (stand.state !== 'none') return false;
+    const key = keyOf(draft.entry, stand.generation);
+    await this.asks.raise(draft.input, {
+      requestId: requestIdOf('raise', key, JSON.stringify(draft.input)),
+      raiseKey: key,
+    });
     return true;
   }
 
   async withdraw(entry: string, reason: 'withdrawn' | 'superseded'): Promise<void> {
-    const task = taskOf(entry);
-    const open =
-      this.index !== undefined && task !== undefined
-        ? (await this.index.of(task)).open.filter(ask => ask.entry === entry)
-        : (await this.asks.open({ source: TASK_SOURCE, entry: entry as EntryId, state: 'open' })).map(ask => ({
-            ask: ask.id,
-            ferret: ask.ferret ?? '',
-          }));
-    for (const { ferret, ask } of open) {
-      await this.asks.close({ ferret, id: ask as AskId }, reason, entry as EntryId);
-      this.index?.changed(ferret);
-    }
+    const stand = await this.stand(entry);
+    if (stand.state !== 'open') return;
+    await this.asks.close(stand.row.id, { reason }, { requestId: requestIdOf('close', stand.row.id, reason) });
   }
 
   async open(task?: TaskId): Promise<readonly OpenTaskAskEntry[]> {
-    if (this.index !== undefined)
-      return task === undefined
-        ? [...(await this.index.all(false)).values()].flatMap(own => own.open)
-        : (await this.index.of(task)).open;
-    const open = await this.asks.open({ source: TASK_SOURCE, state: 'open' });
-    return open.flatMap(ask => {
-      const taskId = taskOf(ask.entry);
-      if (taskId === undefined || (task !== undefined && taskId !== task)) return [];
-      return [{ entry: ask.entry, ask: ask.id, ferret: ask.ferret ?? '', cardId: taskId }];
-    });
+    return (await this.gates(['open'], task)).map(({ row, entry, cardId }) => ({
+      entry,
+      ask: row.id,
+      ferret: row.from ?? '',
+      cardId,
+    }));
   }
 
   async answered(task: TaskId): Promise<ReadonlySet<string>> {
-    if (this.index !== undefined) return (await this.index.of(task)).answered;
-    return (await this.answeredAll()).get(task) ?? new Set();
+    return new Set((await this.gates(['answered'], task)).map(({ entry }) => entry));
   }
 
-  /** With an index this is the one look that reads every ledger again; the `answeredAll` that follows it uses that read. */
   async openAll(): Promise<ReadonlyMap<TaskId, readonly OpenTaskAskEntry[]>> {
-    if (this.index !== undefined) {
-      const byTask = new Map<TaskId, readonly OpenTaskAskEntry[]>();
-      for (const [task, own] of await this.index.all(true)) if (own.open.length > 0) byTask.set(task, own.open);
-      return byTask;
-    }
     const byTask = new Map<TaskId, OpenTaskAskEntry[]>();
     for (const entry of await this.open()) byTask.set(entry.cardId, [...(byTask.get(entry.cardId) ?? []), entry]);
     return byTask;
   }
 
   async answeredAll(): Promise<ReadonlyMap<TaskId, ReadonlySet<string>>> {
-    if (this.index !== undefined) {
-      const byTask = new Map<TaskId, ReadonlySet<string>>();
-      for (const [task, own] of await this.index.all(false)) if (own.answered.size > 0) byTask.set(task, own.answered);
-      return byTask;
-    }
     const byTask = new Map<TaskId, Set<string>>();
-    for (const answer of await this.asks.answers({ source: TASK_SOURCE })) {
-      const taskId = taskOf(answer.entry);
-      if (taskId === undefined) continue;
-      byTask.set(taskId, (byTask.get(taskId) ?? new Set<string>()).add(answer.entry));
-    }
+    for (const { entry, cardId } of await this.gates(['answered']))
+      byTask.set(cardId, (byTask.get(cardId) ?? new Set<string>()).add(entry));
     return byTask;
   }
 }
 
 /**
- * What a task carries in Asks: every open gate ask of the `task` source, with the card its entry names, in ONE read
- * (`AsksApi.open`); and every open ask a ferret raised about a task, read from the boards' agenda items that name it
- * (`AsksApi.snapshots`, the link `fy agenda ls` shows as `&F9`).
+ * What a task carries in Asks: every open gate ask (one read, through the obligations), and every open ask a ferret
+ * raised ABOUT a task (`fy agenda add --task F9`): rows of kind other than a notice, raised by an agent, naming the task.
+ * (GAP: an ask names one task; v1's `relatedTasks` extras after a merge are not read.)
  */
 export class AsksTaskAskReader implements TaskAskReader {
-  constructor(private readonly asks: Pick<AsksApi, 'open' | 'snapshots'>) {}
+  constructor(
+    private readonly obligations: Pick<TaskObligations, 'open'>,
+    private readonly asks: Pick<AsksApiV2, 'find'>,
+  ) {}
 
   async mentioned(): Promise<readonly OpenTaskAsk[]> {
-    const boards = await this.asks.snapshots();
-    return boards.flatMap(board =>
-      board.items.flatMap(item => {
-        if (item.raisedBy !== 'agent' || item.notice === true) return [];
-        const named = [
-          ...(item.task === undefined || item.task === null ? [] : [item.task]),
-          ...(item.relatedTasks ?? []),
-        ];
-        return [...new Set(named.map(task => task.id))].map(taskId => ({
-          ferret: board.sessionId,
-          id: item.id,
-          cardId: taskId as TaskId,
-        }));
-      }),
+    const rows = await allRows(this.asks, { in: 'machine', state: ['open'] });
+    return rows.flatMap(row =>
+      row.raisedBy !== 'agent' || row.type === 'notice' || row.about.kind !== 'task'
+        ? []
+        : [{ ferret: row.from ?? '', id: row.id, cardId: row.about.ref as TaskId }],
     );
   }
 
   async open(): Promise<readonly OpenTaskAsk[]> {
-    const open = await this.asks.open({ source: TASK_SOURCE, state: 'open' });
-    return open.flatMap(ask => {
-      const taskId = taskOf(ask.entry);
-      if (taskId === undefined || ask.ferret === undefined) return [];
-      return [{ ferret: ask.ferret, id: ask.id, cardId: taskId, notice: ask.kind === 'notice' }];
-    });
+    return (await this.obligations.open()).map(entry => ({
+      ferret: entry.ferret,
+      id: entry.ask,
+      cardId: entry.cardId,
+    }));
   }
 }
 
 /** The labels a kind of ask offers when it does not list them: a yes/no asks exactly Yes and No. */
-const labelsOf = (ask: AskSummary): readonly string[] => (ask.kind === 'yesno' ? ['Yes', 'No'] : []);
+const labelsOf = (ask: Pick<AskFull, 'type' | 'options'>): readonly string[] =>
+  ask.type === 'yesno' ? ['Yes', 'No'] : (ask.options ?? []).map(option => option.label);
 
 /**
- * What the opt-in rule reads of an answered ask: who raised it, what it asked, and how it was answered. The summary
- * does not carry a choice's own labels (GAP), so only a yes/no reads as one.
+ * What the opt-in rule reads of an answered ask: who raised it, what it asked, and how it was answered. A v2 ask is
+ * answered by the owner OR by a lead over its sub-ferret; `answeredBy` says which, and only the owner's answer is the
+ * owner's: a lead's Yes to a sub-ferret's "Track this on the board?" does not opt the board in.
  */
-const answeredAsk = (ask: AskSummary, answer: AskAnswer | undefined): AnsweredAsk => ({
-  raisedBy: ask.raisedBy.kind,
-  ...(ask.raisedBy.kind === 'ferret' ? { raisedByFerret: ask.raisedBy.ferret } : {}),
-  subject: ask.subject,
-  options: labelsOf(ask),
-  ...(answer === undefined
-    ? {}
-    : { answer: { by: 'owner' as const, ...(answer.choice === undefined ? {} : { choice: answer.choice }) } }),
-});
+const answeredAsk = (ask: AskFull): AnsweredAsk => {
+  const answer = AnswerInputSchema.safeParse(ask.answer);
+  return {
+    raisedBy: raisedByOf(ask),
+    ...(ask.raisedBy === 'agent' && ask.from !== undefined ? { raisedByFerret: ask.from } : {}),
+    subject: ask.title,
+    options: labelsOf(ask),
+    ...(!answer.success
+      ? {}
+      : {
+          answer: {
+            by: ask.answeredBy !== undefined && isOwner(ask.answeredBy) ? ('owner' as const) : ('other' as const),
+            ...(answer.data.choice === undefined ? {} : { choice: answer.data.choice }),
+          },
+        }),
+  };
+};
 
 export class AsksOptIn {
-  constructor(private readonly asks: Pick<AsksApi, 'get' | 'answers'>) {}
+  constructor(private readonly asks: Pick<AsksApiV2, 'show'>) {}
 
-  async answered(ferret: string, id: string): Promise<AnsweredAsk | undefined> {
-    const ask = await this.asks.get({ ferret, id: id as AskId });
+  /** The answered ask `id` (machine-wide, `A12`); `ferret` is not needed to find it, the caller's own check reads `raisedByFerret`. */
+  async answered(_ferret: string, id: string): Promise<AnsweredAsk | undefined> {
+    const ref = askIdOf(id);
+    const ask = ref === undefined ? undefined : await this.asks.show(ref);
     if (ask === undefined || ask.state === 'open') return undefined;
-    const answers = await this.asks.answers({ source: ask.source, entry: ask.entry });
-    return answeredAsk(
-      ask,
-      answers.find(answer => answer.ask === ask.id),
-    );
+    return answeredAsk(ask);
   }
 
   /** Composes the switch/name half (from the lanes) with the answered-ask half (from Asks). */
@@ -368,16 +249,17 @@ export class AsksOptIn {
  * thread reads as open and unlinked and the link is refused in words (GAP: an Asks link would close it).
  */
 export class AsksThreads implements BoardThreads {
-  constructor(private readonly asks: Pick<AsksApi, 'get'>) {}
+  constructor(private readonly asks: Pick<AsksApiV2, 'show'>) {}
 
-  async open(ferret: string, id: string): Promise<AskThread | undefined> {
-    const ask = await this.asks.get({ ferret, id: id as AskId });
+  async open(_ferret: string, id: string): Promise<AskThread | undefined> {
+    const ref = askIdOf(id);
+    const ask = ref === undefined ? undefined : await this.asks.show(ref);
     if (ask === undefined || ask.state !== 'open') return undefined;
     return {
-      raisedBy: ask.raisedBy.kind,
-      ...(ask.raisedBy.kind === 'ferret' ? { raisedByFerret: ask.raisedBy.ferret } : {}),
-      gate: ask.source === TASK_SOURCE,
-      notice: ask.kind === 'notice',
+      raisedBy: raisedByOf(ask),
+      ...(ask.raisedBy === 'agent' && ask.from !== undefined ? { raisedByFerret: ask.from } : {}),
+      gate: ask.raisedBy === 'daemon' && ask.about.kind === 'task',
+      notice: ask.type === 'notice',
       card: null,
     };
   }
@@ -391,20 +273,24 @@ export class AsksThreads implements BoardThreads {
 }
 
 /**
- * Shapes one answer Asks recorded for the gate (`GateItems.answer`). Answering is owner-only in Asks (a device or the
- * host), so `human` is always true; the host's own answer is recorded as the admin token, as it always was. `undefined`
- * when its ask can no longer be read.
+ * Shapes one answer Asks is applying (or read back) for the gate (`GateItems.answer`). Answering is the owner's, or a
+ * lead's over its sub-ferret's ask (the board refuses the lead's: only a human moves a task), so `human` is whether the
+ * answerer is the owner; the host's own answer is recorded as the admin token, as it always was. `undefined` when its ask
+ * can no longer be read.
  */
-export const gateAnswerOf = async (asks: Pick<AsksApi, 'get'>, answer: AskAnswer): Promise<GateAnswer | undefined> => {
-  const ask = await asks.get({ ferret: answer.ferret, id: answer.ask });
+export const gateAnswerOf = async (
+  asks: Pick<AsksApiV2, 'show'>,
+  answer: ApplyingAnswer,
+): Promise<GateAnswer | undefined> => {
+  const ask = await asks.show(answer.ask);
   if (ask === undefined) return undefined;
   return {
-    answerId: answer.id,
-    ask: { ferret: answer.ferret, id: answer.ask },
-    entry: answer.entry,
-    ...(answer.choice === undefined ? {} : { choice: answer.choice }),
-    ...(answer.text === undefined ? {} : { text: answer.text }),
-    human: answer.by.kind === 'host' || answer.by.kind === 'device',
-    caller: answer.by.kind === 'host' ? { kind: 'owner', via: 'admin-token' } : { kind: 'owner' },
+    answerId: answer.answerId,
+    ask: { ferret: ask.from ?? '', id: answer.ask },
+    entry: entryOfKey(answer.raiseKey ?? ask.raiseKey ?? ''),
+    ...(answer.answer.choice === undefined ? {} : { choice: answer.answer.choice }),
+    ...(answer.answer.text === undefined ? {} : { text: answer.answer.text }),
+    human: isOwner(answer.by),
+    caller: answer.by === 'host' ? { kind: 'owner', via: 'admin-token' } : { kind: 'owner' },
   };
 };

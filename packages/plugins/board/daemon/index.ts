@@ -6,7 +6,6 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import {
   type BoardApi,
   type BoardRefusal,
-  CardAskRefSchema,
   type Task,
   type TaskActionRequest,
   BoardProjectIdSchema,
@@ -20,8 +19,8 @@ import type { BoardConfig } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { boardArchiveKeeps } from './adapters/archive-keeps.ts';
 import { boardCompactionParts } from './lib/compaction.ts';
-import { TASK_SOURCE } from './adapters/asks.ts';
 import { BoardReferenceCatalog } from './adapters/reference-catalog.ts';
+import { entryOfKey } from './adapters/asks.ts';
 import { boardAgendaContext } from './adapters/agenda-context.ts';
 import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS } from './lib/board/index.ts';
@@ -86,6 +85,9 @@ export default implementDaemon(manifest, {
       defs,
     });
     const { service } = world;
+    // An owner's answer to an ask the board raised (a gate, a lane proposal) reaches the board BEFORE Asks marks it answered
+    // (#1552: the task moves first); a refusal leaves the ask open.
+    ctx.needs.asks.registerSource({ apply: world.applyAnswer });
 
     const acting = {
       board: (query: Parameters<typeof service.board>[0]) => service.board(query),
@@ -182,7 +184,6 @@ export default implementDaemon(manifest, {
       },
       provides: { board: api },
       hooks: {
-        'ask.sources:card': { schema: CardAskRefSchema, title: '{card}', form: false, apply: world.applyAnswer },
         'start.decide': () => ALLOW,
         'agenda.context:board': boardAgendaContext({
           focusOf: async ferret => await world.focus.focusOf(ferret),
@@ -211,26 +212,20 @@ export default implementDaemon(manifest, {
         },
       },
       subscribers: {
-        // Any ask raised, closed or changed: the tasks' asks are read once more, then kept until the next one.
-        'asks.changed': payload => world.asksChanged(payload.ferret),
-        'asks.answered': async wake => {
-          // A task answer was applied by the source's own `apply` before Asks recorded it; now that it is recorded (and
-          // Asks' turn is over), the task's asks follow the task.
-          if (wake.source === TASK_SOURCE) {
-            // Asks says `asks.answered` before `asks.changed`: the answered ledger is read again before the task follows it.
-            world.asksChanged(wake.ferret);
-            return await world.gates.recorded(wake.entry);
-          }
-          const answers = await ctx.needs.asks.answers({ source: wake.source, entry: wake.entry });
-          const answer = answers.find(each => each.id === wake.answerId);
+        // Anything about the machine's asks changed: the tasks' asks are read once more, then kept until the next change.
+        'asks.v2.changed': () => world.asksChanged(),
+        'asks.v2.answered': async wake => {
+          if (wake.raiser !== manifest.id) return;
+          // The answer was applied by the board's own `apply` before Asks recorded it. It is read back here and run through
+          // the SAME function, so an answer that arrives twice (apply, then this wake-up) changes the board once, by its
+          // answer id; one `apply` never saw (the ask was answered while the board was off) is applied now.
+          const page = await ctx.needs.asks.answers({ ask: wake.ask });
+          const answer = page.rows.find(each => each.answerId === wake.answerId);
           if (answer === undefined) return;
-          // A lane proposal's Accept (a daemon ask whose entry names the project and version).
-          await world.proposalAcceptance.answered({
-            source: answer.source,
-            entry: answer.entry,
-            effect: answer.effect,
-            choice: answer.choice,
-          });
+          await world.applyAnswer(answer);
+          // Now that it is recorded (and Asks' turn is over), the task's asks follow the task.
+          world.asksChanged();
+          await world.gates.recorded(entryOfKey(answer.raiseKey ?? ''));
         },
       },
     };

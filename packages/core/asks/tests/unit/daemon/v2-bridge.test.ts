@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { AskForbiddenError } from '../../../contract/v2/index.ts';
+import { AskForbiddenError, AsksChangedV2 } from '../../../contract/v2/index.ts';
 import { AskNotFoundError, askRefText } from '../../../contract/v2/index.ts';
 import { asksV2Conformance, sampleRaise, type StubAnswered } from '../../../contract/testing/v2.ts';
 import { AskEvents } from '../../../daemon/adapters/ask-events.ts';
@@ -34,13 +34,21 @@ interface Published {
 /** An engine (agenda service + port) over `ledgers`, and a bridge of it: a "daemon run". Make a second over the same ledgers to restart. */
 const boot = (ledgers: PerSessionLedgers = new PerSessionLedgers()) => {
   const events: Published[] = [];
+  const changes: { ask?: string }[] = [];
   let announce: ((note: V2Announcement) => void) | undefined;
+  let changed: ((change: { ferret: string; item: string }) => void) | undefined;
   const agenda = new AgendaService(
     ledgers,
     { now: () => NOW },
     { has: async sessionId => BOARDS.includes(sessionId) },
     { raised: async () => undefined },
-    new AgendaChangeFanout([new AskEvents({ publish: () => undefined } as never, note => announce?.(note))]),
+    new AgendaChangeFanout([
+      new AskEvents(
+        { publish: () => undefined } as never,
+        note => announce?.(note),
+        change => changed?.(change),
+      ),
+    ]),
   );
   const told = new Set<string>();
   const asks = asksPort(
@@ -59,11 +67,13 @@ const boot = (ledgers: PerSessionLedgers = new PerSessionLedgers()) => {
     lineage: { isLeadOf: async (lead, ferret) => lead === 'lead-1' && ferret === 'ferret-own' },
     tellers: new Set(['vault', 'accounts']),
     publish: payload => events.push({ name: 'asks.v2.answered', payload } as never),
+    publishChanged: payload => changes.push(payload),
     now: () => NOW,
     nowMs: () => 1_790_000_000_000,
   });
   announce = bridge.announce;
-  return { ledgers, agenda, asks, bridge, events };
+  changed = bridge.changed;
+  return { ledgers, agenda, asks, bridge, events, changes };
 };
 
 asksV2Conformance("v2 bridge over today's engine", () => {
@@ -214,4 +224,11 @@ test('a lead over a sub-ferret: the Warden’s own port raise stays the owner’
   ).rejects.toBeInstanceOf(AskForbiddenError);
   await expect(lead.answer(plugin, { effect: 'approve' }, { requestId: 'a2' })).resolves.toBeUndefined();
   expect((await lead.show(plugin))?.state).toBe('answered');
+});
+
+test("a change in today's engine is republished as AsksChangedV2, naming the machine id of the ask", async () => {
+  const { bridge, changes } = boot();
+  const raised = await bridge('bridge-test').raise(input(1), { requestId: 'r-changed' });
+  expect(changes).toContainEqual({ ask: raised });
+  expect(AsksChangedV2.name).toBe('asks.v2.changed');
 });

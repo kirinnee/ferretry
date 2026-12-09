@@ -112,6 +112,8 @@ export interface V2BridgeDeps {
   readonly tellers: ReadonlySet<string>;
   /** Publishes the wake-up for an owner answer (`AskAnsweredV2`). */
   publish?(payload: { readonly ask: AskId; readonly answerId: AnswerId; readonly raiser: string }): void;
+  /** Publishes `AsksChangedV2`. TRAIN-ONLY: A1 publishes it from asks.sqlite. */
+  publishChanged?(payload: { readonly ask?: AskId }): void;
   now(): string;
   /** The daemon's clock in milliseconds (`kernel.clock.nowMs`): the boot an id belongs to, and the age of a remembered receipt. */
   nowMs(): number;
@@ -130,6 +132,8 @@ export interface V2Bridge {
   (caller: string): AsksApiV2;
   /** Wakes the answered ask's raiser (the machine id is the bridge's). A no-op for an ask nobody raised through v2. */
   announce(announcement: V2Announcement): void;
+  /** Republishes today's `asks.changed` as `AsksChangedV2`, naming the ask (the machine id is the bridge's). */
+  changed(change: { readonly ferret: string; readonly item: string }): void;
 }
 
 interface Side {
@@ -373,6 +377,12 @@ export function v2Bridge(deps: V2BridgeDeps): V2Bridge {
     ownerOnly: isWardenShaped(entry.item) && (entry.raiser === undefined || entry.raiser === WARDEN_RAISER),
   });
 
+  /** Who gave the answer an answered ask carries: the one the bridge saw, else the host (as `answers` says for an engine-side one). */
+  const answeredBy = (entry: Entry): string => {
+    const last = answersOn(entry.board, entry.item).at(-1);
+    return (last === undefined ? undefined : answerers.get(last.id)) ?? 'host';
+  };
+
   const full = (entry: Entry): AskFull => {
     const { item, row, id } = entry;
     const closed = 'resolvedAt' in item;
@@ -386,6 +396,7 @@ export function v2Bridge(deps: V2BridgeDeps): V2Bridge {
       ...(!closed && item.parked?.reason === 'snoozed' ? { snoozedUntil: item.parked.until } : {}),
       ...(closed ? { closedAt: item.resolvedAt } : {}),
       ...(extra?.raiseKey === undefined ? {} : { raiseKey: extra.raiseKey }),
+      ...(row.state === 'answered' ? { answeredBy: answeredBy(entry) } : {}),
       version: (item.askVersion ?? 1) + (bumps.get(id) ?? 0),
     };
   };
@@ -638,5 +649,8 @@ export function v2Bridge(deps: V2BridgeDeps): V2Bridge {
     deps.publish({ ask: idFor(note.ferret, note.item), answerId: note.answerId as AnswerId, raiser });
   };
 
-  return Object.assign(view, { announce });
+  const changed = (change: { readonly ferret: string; readonly item: string }): void =>
+    deps.publishChanged?.({ ask: idFor(change.ferret, change.item) });
+
+  return Object.assign(view, { announce, changed });
 }

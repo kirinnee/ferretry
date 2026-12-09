@@ -11,7 +11,7 @@
  *   read time from ferret liveness, Asks and other cards, and is never stored.
  * - **History is append-only and gap-free**, and a move back or a reopen always says why.
  */
-import { askReference } from '@ferretry/core-asks/contract';
+import { askReference } from '@ferretry/core-asks/contract/v2';
 import { z } from 'zod';
 import {
   DependencyUntilSchema,

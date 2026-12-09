@@ -1,4 +1,4 @@
-import { askReference, stripAskReferenceSigil } from '@ferretry/core-asks/contract';
+import { askReference, stripAskReferenceSigil } from '@ferretry/core-asks/contract/v2';
 import type { z } from 'zod';
 import {
   type BoardActivityFilter,

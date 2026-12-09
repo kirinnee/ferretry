@@ -64,28 +64,26 @@ describe('an answer to a `card` entry that is not a gate’s', () => {
   it('should be refused, so Asks keeps the ask open, never reported applied with no card moved', async () => {
     const { boot } = await import('../../integration/daemon/harness.ts');
     const world_ = await boot();
-    const raised = await world_.asks.raise({
-      source: 'card',
-      ref: { card: 'F1' },
-      entry: 'not-a-gate',
-      kind: 'yesno',
-      subject: 'Something else',
-      why: 'for the test',
-      raisedBy: { kind: 'daemon' },
-      ferret: 'f1',
-    } as never);
+    const raised = await world_.asks.view('board').raise(
+      {
+        kind: 'yesno',
+        title: 'Something else',
+        why: 'for the test',
+        about: { kind: 'task', ref: 'F1' },
+        from: 'f1',
+        raisedBy: 'daemon',
+      },
+      { requestId: 'not-a-gate', raiseKey: 'not-a-gate' },
+    );
 
-    const outcome = await world_.apply({
-      id: 'an_000000000000000000000077',
-      ferret: raised.ferret,
-      ask: raised.id,
-      source: 'card',
-      entry: 'not-a-gate',
-      effect: 'choose',
-      choice: 'Yes',
-      by: { kind: 'host' },
-      at: '2026-11-07T09:00:00.000Z',
-    } as never);
+    const outcome = await world_.asks.sources.get('board')?.apply?.({
+      answerId: 'an_000000000000000000000077' as never,
+      ask: raised,
+      by: 'host',
+      answer: { effect: 'choose', choice: 'Yes' },
+      at: '2026-11-07T09:00:00.000Z' as never,
+      raiseKey: 'not-a-gate',
+    });
 
     should(outcome).match({ refused: /not a task’s gate/u });
   });

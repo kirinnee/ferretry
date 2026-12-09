@@ -12,7 +12,7 @@ import {
   AsksPort,
   AskVersionsFiles,
 } from './contract/index.ts';
-import { AskAnsweredV2, AsksPortV2 } from './contract/v2/index.ts';
+import { AskAnsweredV2, AsksChangedV2, AsksPortV2 } from './contract/v2/index.ts';
 import generated, { ui } from './manifest/generated/actions.ts';
 
 /**
@@ -107,7 +107,7 @@ export default definePlugin({
     config: [AsksConfigFile as ConfigDef<any>],
     // One ledger per ferret (above, lead decision 2026-11-07), and the contract's version archives.
     state: [...ASKS_STATE, AskVersionsFiles],
-    publishes: [AskAnswered, AsksChanged, AskAnsweredV2],
+    publishes: [AskAnswered, AsksChanged, AskAnsweredV2, AsksChangedV2],
   },
   hooks: {
     offers: [{ hook: AskSources }, { hook: AskDeliveries }, { hook: AskOwnerChats }, { hook: AgendaContext }],

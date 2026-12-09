@@ -1,13 +1,6 @@
 import { describe, it } from 'bun:test';
-import type {
-  AskDraft,
-  AskFilter,
-  AskId,
-  AskRef,
-  AskSummary,
-  AsksApi,
-  CloseReason,
-} from '@ferretry/core-asks/contract';
+import type { RaiseInput, RaiseMeta } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { SpawnOptions, SpawnPort, SpawnResult, StateFileDef } from '@ferretry/kernel/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
@@ -198,45 +191,21 @@ describe('UsedProjects', () => {
 
 // ─── asks ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-class FakeAsks implements Pick<AsksApi, 'raise' | 'open' | 'close'> {
-  readonly raised: AskDraft[] = [];
-  readonly closed: Array<readonly [string, CloseReason]> = [];
-  private readonly open_: AskSummary[] = [];
-
-  async raise(draft: AskDraft): Promise<AskRef> {
-    const existing = this.open_.find(ask => ask.source === draft.source && ask.entry === draft.entry);
-    if (existing !== undefined) return { ferret: draft.ferret ?? '', id: existing.id };
-    this.raised.push(draft);
-    const id = `A${String(this.open_.length + 1)}` as AskId;
-    this.open_.push({
-      id,
-      source: draft.source,
-      entry: draft.entry,
-      kind: draft.kind,
-      subject: draft.subject,
-      raisedBy: draft.raisedBy,
-      ...(draft.ferret === undefined ? {} : { ferret: draft.ferret }),
-      state: 'open',
-      raisedAt: '2026-11-01T12:00:00.000Z' as never,
-    } as unknown as AskSummary);
-    return { ferret: draft.ferret ?? '', id };
-  }
-
-  async open(filter: AskFilter): Promise<readonly AskSummary[]> {
-    return this.open_.filter(
-      ask =>
-        ask.state === 'open' &&
-        ask.source === filter.source &&
-        (filter.entry === undefined || ask.entry === filter.entry),
-    );
-  }
-
-  async close(ref: AskRef, reason: CloseReason): Promise<void> {
-    this.closed.push([ref.id, reason]);
-    const at = this.open_.findIndex(ask => ask.id === ref.id);
-    if (at !== -1) this.open_[at] = { ...(this.open_[at] as AskSummary), state: 'closed' };
-  }
-}
+/** The board's view of a stub Asks that remembers what it was asked to raise. */
+const recordingAsks = () => {
+  const store = new StubAsksV2Store();
+  const view = store.view('board');
+  const raised: { readonly input: RaiseInput; readonly meta: RaiseMeta }[] = [];
+  const asks = {
+    raise: async (input: RaiseInput, meta: RaiseMeta) => {
+      raised.push({ input, meta });
+      return await view.raise(input, meta);
+    },
+    find: view.find.bind(view),
+    close: view.close.bind(view),
+  };
+  return { store, asks, raised };
+};
 
 const FILE = manifest.data.state.find(file => file.name === 'boards') as StateFileDef<string, BoardFile>;
 const OWNER = { kind: 'owner' } as const;
@@ -244,7 +213,7 @@ const OWNER = { kind: 'owner' } as const;
 const board = () => {
   const folder = new MemoryStateFolder();
   const files = new BoardFiles(folder.port([FILE]), FILE);
-  const asks = new FakeAsks();
+  const { store, asks, raised } = recordingAsks();
   const moves: Array<Readonly<Record<string, string>>> = [];
   const service = new LaneSetService(
     new LaneSetFiles(files),
@@ -257,12 +226,12 @@ const board = () => {
       },
     },
   );
-  return { folder, files, asks, service, moves, switches: new BoardSwitchFiles(files) };
+  return { folder, files, asks, store, raised, service, moves, switches: new BoardSwitchFiles(files) };
 };
 
 describe('lane proposals through Asks, over the stored board file', () => {
   it('should raise one choice ask for the proposing ferret, keyed by project and version', async () => {
-    const { asks, service } = board();
+    const { raised, service } = board();
 
     const change = await service.apply(
       FERRETRY_ID,
@@ -271,18 +240,18 @@ describe('lane proposals through Asks, over the stored board file', () => {
     );
 
     should(change.ok && change.value.ask).equal('raised');
-    should(asks.raised).have.length(1);
-    const [draft] = asks.raised;
-    should(draft?.source).equal(LANE_PROPOSAL_SOURCE);
-    should(draft?.entry).equal(laneProposalReference(FERRETRY_ID, 1));
-    should(draft?.kind).equal('choice');
-    should(draft?.ferret).equal('koen');
-    should(draft?.raisedBy).eql({ kind: 'daemon' });
-    should(draft?.options?.map(option => option.label)).eql(['Edit', 'Accept']);
+    should(raised).have.length(1);
+    const [{ input, meta }] = raised as [(typeof raised)[number]];
+    should(meta.raiseKey).equal(laneProposalReference(FERRETRY_ID, 1));
+    should(input.kind).equal('choice');
+    should(input.from).equal('koen');
+    should(input.about).eql({ kind: 'ferret', ref: 'koen' });
+    should(input.raisedBy).equal('daemon');
+    should(input.options?.map(option => option.label)).eql(['Edit', 'Accept']);
   });
 
   it('should raise the same proposal once however often it is asked', async () => {
-    const { asks } = board();
+    const { asks, store } = board();
     const raise = new AsksLaneProposals(asks);
     const task = {
       subject: 's',
@@ -299,11 +268,11 @@ describe('lane proposals through Asks, over the stored board file', () => {
     await raise.raise('koen', laneProposalReference(FERRETRY_ID, 1), task);
     await raise.raise('koen', laneProposalReference(FERRETRY_ID, 1), task);
 
-    should(asks.raised).have.length(1);
+    should(store.asks.size).equal(1);
   });
 
   it('should carry the recommendation as the ask’s context', async () => {
-    const { asks } = board();
+    const { asks, raised } = board();
 
     await new AsksLaneProposals(asks).raise('koen', laneProposalReference(FERRETRY_ID, 2), {
       subject: 's',
@@ -318,11 +287,11 @@ describe('lane proposals through Asks, over the stored board file', () => {
       howToResolve: 'h',
     });
 
-    should(asks.raised[0]?.context).equal('Recommended: Edit. read it first');
+    should(raised[0]?.input.context).equal('Recommended: Edit. read it first');
   });
 
   it('should confirm the lanes when the owner’s Accept comes back, and not before', async () => {
-    const { service, asks, files } = board();
+    const { service, raised, files } = board();
     await service.apply(
       FERRETRY_ID,
       { action: 'propose', template: 'quick', renames: {} },
@@ -334,14 +303,14 @@ describe('lane proposals through Asks, over the stored board file', () => {
 
     await acceptance.answered({
       source: LANE_PROPOSAL_SOURCE,
-      entry: asks.raised[0]?.entry ?? '',
+      entry: raised[0]?.meta.raiseKey ?? '',
       effect: 'choose',
       choice: 'Edit',
     });
     should((await lanes.read(FERRETRY_ID))?.confirmedBy).equal(null);
     await acceptance.answered({
       source: LANE_PROPOSAL_SOURCE,
-      entry: asks.raised[0]?.entry ?? '',
+      entry: raised[0]?.meta.raiseKey ?? '',
       effect: 'choose',
       choice: 'Accept',
     });
@@ -350,7 +319,7 @@ describe('lane proposals through Asks, over the stored board file', () => {
     should(
       acceptedProposal({
         source: LANE_PROPOSAL_SOURCE,
-        entry: asks.raised[0]?.entry ?? '',
+        entry: raised[0]?.meta.raiseKey ?? '',
         effect: 'choose',
         choice: 'Accept',
       }),
@@ -361,7 +330,7 @@ describe('lane proposals through Asks, over the stored board file', () => {
   });
 
   it('should close the ask of a proposal the owner replaced by editing the lanes', async () => {
-    const { service, asks } = board();
+    const { service, store } = board();
     await service.apply(
       FERRETRY_ID,
       { action: 'propose', template: 'quick', renames: {} },
@@ -395,7 +364,7 @@ describe('lane proposals through Asks, over the stored board file', () => {
       OWNER,
     );
 
-    should(asks.closed.map(([, reason]) => reason)).containEql('withdrawn');
+    should([...store.asks.values()].map(held => held.full.state)).containEql('dismissed');
     should(LANE_ASK_WITHDRAWN.dropped).containEql('proposal is gone');
   });
 
