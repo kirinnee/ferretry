@@ -22,6 +22,7 @@ import { archiveRegistryValue, parseArchiveRegistryValue } from '../../lib/stora
 import {
   createSessionEvent,
   encodeSessionEvent,
+  JournalScanner,
   journalFingerprint,
   parseSessionEvent,
 } from '../../lib/storage/journal.ts';
@@ -38,7 +39,7 @@ import type {
   ReplayPage,
   SessionEvent,
 } from '../../lib/storage-types.ts';
-import { JournalEnds, journalLinesAt, readJournalScan } from './journal-read.ts';
+import { JournalEnds, journalLinesAt, journalPages, readJournalScan } from './journal-read.ts';
 import { KeyedSerialExecutor } from './keyed-serial-executor.ts';
 import { ListedSessionIndex } from './listed-session-index.ts';
 import {
@@ -72,9 +73,9 @@ export type { ArchiveVerdict, DocumentFreshness, SessionDirectorySurvey } from '
  *
  * WHAT WENT WITH THE FILESYSTEM. The session-version marker and every path that upgraded or refused an older
  * layout; the home lock (the kernel owns `state/ferrets/`); permission repair (the kernel sets each declared file's
- * mode); the document identity cache and its watches (the state port proves every read); journal byte offsets and
- * file fingerprints (the state port reads a JSONL file line by line — positions are now counted in lines, see
- * `lib/storage/journal.ts`).
+ * mode); the document identity cache and its watches (the state port proves every read); journal file fingerprints
+ * (a row's journal size is its count of records read, see `lib/storage/journal.ts`; an event pointer's offset is its
+ * line's byte in the journal, read back through the state port's range read).
  *
  * WHAT STAYED. The session lanes: a document write, its index sync and its state publication are one turn of the
  * session's lane, `holdSessions` holds several lanes at once, and the index sweeps hold all of them. The state
@@ -119,6 +120,8 @@ export class DaemonStorage {
     private readonly log: Log,
     private readonly index: SessionIndex = new ListedSessionIndex(new StateSqliteIndex(state.sqlite(FerretIndexFile))),
     private readonly serial: YieldingSerialExecutor = new KeyedSerialExecutor(),
+    /** Hands the event loop back between the pages of a journal read. */
+    private readonly yieldToLoop: () => Promise<void> = () => new Promise<void>(resolve => setImmediate(resolve)),
   ) {
     this.journalEnds = new JournalEnds(state);
   }
@@ -264,7 +267,6 @@ export class DaemonStorage {
         scan: {
           pointers: [],
           problems: [],
-          scannedTo: journal.size,
           lastSequence: current.lastSequence,
           lineAtOffset: current.journalLine,
         },
@@ -538,22 +540,21 @@ export class DaemonStorage {
     return { session, problems: plan.problems.filter(problem => problem.file !== source.journal?.file) };
   }
 
-  /** The pointers past what the index has seen, added to the ones it has. */
+  /** The pointers past what the index has seen (after `fromSequence`, from line `fromLine` on), added to the ones it has. */
   private applyTailScan(
     source: SessionSource,
-    fromOffset: number,
+    fromSequence: number,
+    fromLine: number,
   ): { readonly session?: IndexedSession; readonly problems: readonly JournalProblem[] } {
     const plan = planIndexRebuild([source]);
     const session = plan.sessions[0] as IndexedSession;
     this.index.appendEvents(
       session,
-      plan.events.filter(pointer => pointer.byteOffset >= fromOffset),
+      plan.events.filter(pointer => pointer.sequence > fromSequence),
     );
     return {
       session,
-      problems: plan.problems.filter(
-        problem => problem.file !== source.journal?.file || problem.byteOffset >= fromOffset,
-      ),
+      problems: plan.problems.filter(problem => problem.file !== source.journal?.file || problem.line >= fromLine),
     };
   }
 
@@ -598,7 +599,7 @@ export class DaemonStorage {
             action.kind === 'refresh-metadata'
               ? this.applyMetadataRefresh(source)
               : action.kind === 'scan-tail'
-                ? this.applyTailScan(source, action.fromOffset)
+                ? this.applyTailScan(source, action.fromSequence, action.fromLine)
                 : this.applySource(source);
           problems.push(...result.problems);
           if (result.session) {
@@ -653,7 +654,94 @@ export class DaemonStorage {
     return this.applySource(inspection.source).session;
   }
 
+  /**
+   * The session's journal brought level with its index row a page at a time, and the row after it. `undefined`: this
+   * session has no journal worth a paged read (none, or no valid line), and the caller reads it whole.
+   *
+   * A journal still the file its row was last made level with (the row's recorded version) is not read at all. Else the
+   * row's last event pointer is proved by one read of exactly its bytes, and only what lies past it is read: a page
+   * of at most {@link JOURNAL_PAGE_BYTES}, its pointers written to the index as that page's own transaction (a row and
+   * its pointers always agree, so a crash between pages leaves a shorter journal's worth, never a wrong one), then
+   * the loop is handed back. A row whose last pointer does not prove is read again from the journal's first byte.
+   */
+  private async syncJournalPaged(id: SessionId): Promise<{ readonly session: IndexedSession | undefined } | undefined> {
+    const version = await this.state.version(FerretHistoryFiles, id).catch(() => undefined);
+    if (version === undefined || version.size === 0) return undefined;
+    const current = this.index.findSession(id);
+    const etag = version.settled === true ? version.etag : undefined;
+    if (current?.journal != null && etag !== undefined && current.journalVersion === etag) return { session: current };
+    let from = 0;
+    let lines = 0;
+    let line = 1;
+    let sequence = 0;
+    let resumed = false;
+    const last =
+      current?.journal != null && current.lastSequence > 0
+        ? this.index.eventPointers(id, current.lastSequence - 1, 1)[0]
+        : undefined;
+    if (current?.journal != null && last !== undefined && last.sequence === current.lastSequence) {
+      const held = (await journalLinesAt(this.state, id, [last])).get(last.byteOffset);
+      const event = held === undefined ? undefined : parseSessionEvent(held, id);
+      if (event?.sequence === last.sequence && event.time === last.time && event.type === last.type) {
+        from = last.byteOffset + last.byteLength + 1;
+        lines = current.journal.size;
+        line = current.journalLine;
+        sequence = current.lastSequence;
+        resumed = true;
+      }
+    }
+    const [config, state] = await Promise.all([
+      this.readDocumentSource(FerretConfigFile, id),
+      this.readDocumentSource(FerretStateFile, id),
+    ]);
+    const file = fileOf(FerretHistoryFiles, id);
+    let committed = resumed;
+    let stable = true;
+    try {
+      for await (const page of journalPages(this.state, id, from)) {
+        stable &&= page.version.etag === version.etag;
+        const scanner = new JournalScanner({ file, sessionId: id, from, firstLine: line, previousSequence: sequence });
+        for (const entry of page.lines)
+          scanner.push({ value: entry.value, offset: entry.offset, length: entry.length });
+        const scan = scanner.scan();
+        lines += scanner.count;
+        line = scan.lineAtOffset;
+        sequence = scan.lastSequence;
+        from = page.next;
+        const fingerprint = journalFingerprint(lines);
+        if (fingerprint === null) continue;
+        const planned = planIndexRebuild([
+          {
+            id,
+            config,
+            state,
+            journal: {
+              file,
+              scan,
+              fingerprint,
+              ...(page.end && stable && etag !== undefined ? { version: etag } : {}),
+            },
+          },
+        ]);
+        const session = planned.sessions[0] as IndexedSession;
+        if (committed) this.index.appendEvents(session, planned.events);
+        else this.index.replaceSession(session, planned.events);
+        committed = true;
+        if (!page.end) await this.yieldToLoop();
+      }
+    } catch (error) {
+      // A read that fails part way leaves what it indexed (every page is whole), as a damaged journal always did.
+      this.log.warn('a journal could not be read to its end', {
+        session: id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    return committed ? { session: this.index.findSession(id) } : undefined;
+  }
+
   private async synchronizedSession(id: SessionId): Promise<IndexedSession | undefined> {
+    const paged = await this.syncJournalPaged(id);
+    if (paged !== undefined) return paged.session;
     const inspection = this.inspectSource(id, await this.readSource(id));
     if (inspection.kind === 'repair' && inspection.source === null) this.index.removeSession(id);
     return this.applySessionInspection(inspection);
@@ -944,8 +1032,8 @@ export class DaemonStorage {
       if (inspection?.kind === 'repair' && inspection.source === null) this.index.removeSession(id);
       const current = inspection === undefined ? row : this.applySessionInspection(inspection);
       const position = quick ? (kept?.lines ?? 0) : (read?.journal.count ?? 0);
-      await this.state.append(FerretHistoryFiles, entry, id);
-      await this.journalEnds.wrote(id, { before, entry, lines: position + 1, lastSequence: event.sequence });
+      const placed = await this.state.append(FerretHistoryFiles, entry, id);
+      await this.journalEnds.wrote(id, { before, placed, lines: position + 1, lastSequence: event.sequence });
       // No journal version is recorded here: another writer can append to this journal (another queue) between our
       // append and a version read, and the row would then vouch for N lines while the file holds N+1. The next full
       // read of the journal records its version safely.
@@ -964,8 +1052,8 @@ export class DaemonStorage {
         sequence: event.sequence,
         time: event.time,
         type: event.type,
-        byteOffset: position,
-        byteLength: 1,
+        byteOffset: placed.offset,
+        byteLength: placed.length,
       };
       try {
         this.index.appendEvent(session, pointer);
@@ -1033,12 +1121,7 @@ export class DaemonStorage {
     pointers: readonly EventPointer[],
   ): Promise<readonly SessionEvent[] | undefined> {
     if (pointers.length === 0) return [];
-    const journal = await journalLinesAt(
-      this.state,
-      id,
-      new Set(pointers.map(pointer => pointer.byteOffset)),
-      this.index.findSession(id)?.journal?.size,
-    );
+    const journal = await journalLinesAt(this.state, id, pointers, this.index.findSession(id)?.journalVersion);
     const events: SessionEvent[] = [];
     for (const pointer of pointers) {
       if (!journal.has(pointer.byteOffset)) return undefined;

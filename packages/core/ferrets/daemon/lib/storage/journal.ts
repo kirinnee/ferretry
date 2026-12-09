@@ -2,11 +2,10 @@
  * A session's event journal: the contract's `FerretHistoryFiles` (`<session>/history.jsonl`), one event per line.
  *
  * Today's `lib/journal.ts`, moved onto the state port. The event shape, its schema and its sequence rule are
- * unchanged; what changed is how a journal is READ. The state port hands back a JSONL file line by line, already
- * parsed, and has no byte offset, so every position this module reports — a pointer's `byteOffset`, a scan's
- * `scannedTo`, a fingerprint's `size` — is counted in LINES: the zero-based index of an event's line, and the number
- * of lines read. `byteLength` is always 1 (one line). The index, the rebuild plan and the reconciliation plan keep
- * their shapes, and "the journal grew" still means "it has more lines than the index has seen".
+ * unchanged; what changed is how a journal is READ. The state port hands back a window of a JSONL file as whole
+ * lines, each with where it sits, so a pointer's `byteOffset` / `byteLength` are real bytes (the line's first byte and
+ * its length without the newline) and a read of one event is those bytes and no others. What stays a LINE count is
+ * the fingerprint's `size` and the row's `journalLine`: the number of records read, which the archive registry keeps.
  */
 import { canonicalJsonValue, type JsonValue } from '@ferretry/std';
 import { FerretHistoryEventSchema } from '../../../contract/state.ts';
@@ -40,13 +39,15 @@ function assertJournalRecordSize(encoded: string, maxBytes: number = MAX_JOURNAL
 const SessionEventSchema = FerretHistoryEventSchema;
 
 /** One line of a journal as the state port gave it: the parsed entry, or why that line could not be read. */
-export type JournalLine = { readonly value: unknown } | { readonly damaged: string };
+export type JournalLine =
+  | { readonly value: unknown; readonly offset: number; readonly length: number }
+  | { readonly damaged: string };
 
 export interface JournalScanOptions {
   readonly file: string;
   readonly sessionId: SessionId;
-  /** How many lines precede `lines` in the journal: the position of its first line. */
-  readonly baseOffset?: number;
+  /** The journal byte the first line pushed begins at (0 for a journal read from its start). */
+  readonly from?: number;
   readonly firstLine?: number;
   readonly previousSequence?: number;
 }
@@ -55,8 +56,6 @@ export interface JournalScan {
   readonly events: readonly SessionEvent[];
   readonly pointers: readonly EventPointer[];
   readonly problems: readonly JournalProblem[];
-  /** Lines read, counting the `baseOffset` before them. */
-  readonly scannedTo: number;
   readonly lastSequence: number;
   /** The 1-based line number after the last line read. Persisted so tail reconciliation can resume by line. */
   readonly lineAtOffset: number;
@@ -111,7 +110,8 @@ export class JournalScanner {
   readonly #events: SessionEvent[] = [];
   readonly #pointers: EventPointer[] = [];
   readonly #problems: JournalProblem[] = [];
-  readonly #baseOffset: number;
+  /** The byte just past the last line read (a damaged read has none: it is where the next line would begin). */
+  #end: number;
   #count = 0;
   #line: number;
   #lastSequence: number;
@@ -119,7 +119,7 @@ export class JournalScanner {
   constructor(options: JournalScanOptions, keepEvents = false) {
     this.#options = options;
     this.#keepEvents = keepEvents;
-    this.#baseOffset = options.baseOffset ?? 0;
+    this.#end = options.from ?? 0;
     this.#line = options.firstLine ?? 1;
     this.#lastSequence = options.previousSequence ?? 0;
   }
@@ -131,7 +131,8 @@ export class JournalScanner {
 
   push(entry: JournalLine): void {
     const options = this.#options;
-    const byteOffset = this.#baseOffset + this.#count;
+    const byteOffset = 'damaged' in entry ? this.#end : entry.offset;
+    if (!('damaged' in entry)) this.#end = entry.offset + entry.length + 1;
     this.#count += 1;
     const at = this.#line;
     this.#line += 1;
@@ -160,7 +161,7 @@ export class JournalScanner {
       time: event.time,
       type: event.type,
       byteOffset,
-      byteLength: 1,
+      byteLength: entry.length,
     });
     this.#lastSequence = event.sequence;
   }
@@ -170,7 +171,6 @@ export class JournalScanner {
       events: this.#events,
       pointers: this.#pointers,
       problems: this.#problems,
-      scannedTo: this.#baseOffset + this.#count,
       lastSequence: this.#lastSequence,
       lineAtOffset: this.#line,
     };

@@ -3,7 +3,7 @@ import { state as hostState } from '@ferretry/kernel/host';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import should from 'should';
 import { FerretIndexFile } from '../../../contract/index.ts';
-import { journalLinesAt } from '../../../daemon/adapters/storage/journal-read.ts';
+import { JOURNAL_PAGE_BYTES, journalLinesAt } from '../../../daemon/adapters/storage/journal-read.ts';
 import { ListedSessionIndex } from '../../../daemon/adapters/storage/listed-session-index.ts';
 import { DaemonStorage } from '../../../daemon/adapters/storage/session-storage.ts';
 import { StateSqliteIndex } from '../../../daemon/adapters/storage/sqlite-index.ts';
@@ -30,6 +30,11 @@ function countingFs() {
       const tail = await inner.readTail(path, maxBytes);
       counter.bytes += tail?.bytes.byteLength ?? 0;
       return tail;
+    },
+    readRange: async (path, offset, length) => {
+      const read = await inner.readRange(path, offset, length);
+      counter.bytes += read?.bytes.byteLength ?? 0;
+      return read;
     },
     streamBytes: async (path, chunkBytes, onChunk, maxLineBytes) =>
       await inner.streamBytes(
@@ -179,31 +184,139 @@ describe('session journal — append and read by position', () => {
     should(await sequencesOf(fs)).deepEqual(Array.from({ length: 503 }, (_, at) => at + 1));
   });
 
-  it('should read the lines near the end of a 100k-line journal reading at most 64 KiB', async () => {
-    // Arrange
-    const { state, counter, first } = await grown(LINES);
-    const total = first.findSession(id)?.journal?.size;
+  it('should read the first line of a 100k-line journal reading at most 64 KiB', async () => {
+    // Arrange — the pointer a line holds is its first byte and its length, whatever the journal's size.
+    const { state, counter } = await grown(LINES);
     counter.bytes = 0;
 
     // Act
-    const found = await journalLinesAt(state, id, new Set([LINES - 3, LINES - 1]), total);
+    const found = await journalLinesAt(state, id, [{ byteOffset: 0, byteLength: Buffer.byteLength(line(1)) }]);
 
     // Assert
-    should(total).equal(LINES);
     should(counter.bytes).be.belowOrEqual(64 * KIB);
-    should([...found.keys()].sort((a, b) => a - b)).deepEqual([LINES - 3, LINES - 1]);
-    should((found.get(LINES - 1) as { sequence: number }).sequence).equal(LINES);
+    should((found.get(0) as { sequence: number }).sequence).equal(1);
   });
 
-  it('should still find a position far from the end', async () => {
+  it('should read a line in the middle of a 100k-line journal by its own bytes', async () => {
     // Arrange
-    const { state } = await grown(3_000);
+    const { state, counter } = await grown(LINES);
+    const at = 40_000;
+    const offset = Buffer.byteLength(Array.from({ length: at }, (_, n) => line(n + 1)).join('\n')) + 1;
+    counter.bytes = 0;
 
     // Act
-    const found = await journalLinesAt(state, id, new Set([0, 10]), 3_000);
+    const found = await journalLinesAt(state, id, [
+      { byteOffset: offset, byteLength: Buffer.byteLength(line(at + 1)) },
+    ]);
 
     // Assert
-    should((found.get(10) as { sequence: number }).sequence).equal(11);
-    should((found.get(0) as { sequence: number }).sequence).equal(1);
+    should(counter.bytes).be.belowOrEqual(64 * KIB);
+    should((found.get(offset) as { sequence: number }).sequence).equal(at + 1);
+  });
+
+  it('should answer the first events of a 100k-line journal reading at most 64 KiB', async () => {
+    // Arrange
+    const { storage, counter } = await grown(LINES);
+    counter.bytes = 0;
+
+    // Act
+    const page = await storage.replay(id, 0, 3);
+
+    // Assert
+    should(counter.bytes).be.belowOrEqual(64 * KIB);
+    should(page.events.map(event => event.sequence)).deepEqual([1, 2, 3]);
+    should(page.hasMore).be.true();
+  });
+
+  it('should read the journal again from its first byte when the last pointer no longer proves', async () => {
+    // Arrange — the first line goes, so every offset the index holds moved: it is not believed.
+    const { storage, fs } = await grown(100);
+    const text = (await fs.readText(journalPath)) ?? '';
+    fs.seed(journalPath, text.slice(text.indexOf('\n') + 1));
+
+    // Act
+    const page = await storage.replay(id, 0, 3);
+
+    // Assert
+    should(page.events.map(event => event.sequence)).deepEqual([2, 3, 4]);
+  });
+});
+
+describe('session journal — replay by pages', () => {
+  /** A storage over a journal of `count` lines that no index has seen, the state port spied, the loop yielding a counted turn. */
+  async function replayWorld(count: number) {
+    const { fs, state } = await world();
+    const lines = Array.from({ length: count }, (_, at) => line(at + 1));
+    fs.seed(journalPath, `${lines.join('\n')}\n`);
+    const spy = { ranges: 0, maxBytes: 0, maxLines: 0, whole: 0 };
+    const spied: typeof state = {
+      ...state,
+      range: async (file, options) => {
+        const range = await state.range(file, options);
+        spy.ranges += 1;
+        spy.maxBytes = Math.max(spy.maxBytes, options.length);
+        spy.maxLines = Math.max(spy.maxLines, range?.lines.length ?? 0);
+        return range;
+      },
+      lines: (file, name) => {
+        spy.whole += 1;
+        return state.lines(file, name);
+      },
+      records: async (file, name) => {
+        spy.whole += 1;
+        return await state.records(file, name);
+      },
+      tail: async (file, options) => {
+        spy.whole += 1;
+        return await state.tail(file, options);
+      },
+    };
+    const slices: number[] = [];
+    let sliceStart = performance.now();
+    const yieldToLoop = async () => {
+      slices.push(performance.now() - sliceStart);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      sliceStart = performance.now();
+    };
+    const index = new ListedSessionIndex(
+      new StateSqliteIndex(new MemoryStateFolder().port(SESSION_STORE_FILES).sqlite(FerretIndexFile)),
+    );
+    const storage = new DaemonStorage(spied, { now: () => T0 }, new RecordingLog(), index, undefined, yieldToLoop);
+    await storage.loadArchive();
+    return { storage, spy, slices, count, begin: () => (sliceStart = performance.now()) };
+  }
+
+  it('should replay a 100k-line journal a page at a time: no read over a page, no whole-journal read, the loop handed back between pages', async () => {
+    // Arrange
+    const { storage, spy, slices, begin } = await replayWorld(LINES);
+
+    // Act
+    begin();
+    const page = await storage.replay(id, 0, 1_000);
+
+    // Assert — the index was made from the journal in pages of at most 64 KiB, none read whole.
+    should(page.events).have.length(1_000);
+    should(spy.whole).equal(0);
+    should(spy.maxBytes).be.belowOrEqual(JOURNAL_PAGE_BYTES);
+    const pages = Math.floor((Buffer.byteLength(line(LINES)) * LINES) / JOURNAL_PAGE_BYTES);
+    should(spy.maxLines).be.belowOrEqual(Math.ceil(JOURNAL_PAGE_BYTES / (Buffer.byteLength(line(1)) + 1)));
+    should(slices.length).be.aboveOrEqual(pages - 2);
+    // The longest stretch of work between two hand-backs (M: measured on this build; the bound is generous for a loaded box).
+    should(Math.max(...slices)).be.below(100);
+    should(storage.findSession(id)?.lastSequence).equal(LINES);
+  });
+
+  it('should leave a second replay of the same journal reading no journal page at all', async () => {
+    // Arrange
+    const { storage, spy } = await replayWorld(5_000);
+    await storage.replay(id, 0, 10);
+    const before = spy.ranges;
+
+    // Act
+    const page = await storage.replay(id, 4_000, 10);
+
+    // Assert — only the row's last pointer is proved and the ten asked lines are read.
+    should(page.events.map(event => event.sequence)).deepEqual(Array.from({ length: 10 }, (_, at) => 4_001 + at));
+    should(spy.ranges - before).be.belowOrEqual(4);
   });
 });
