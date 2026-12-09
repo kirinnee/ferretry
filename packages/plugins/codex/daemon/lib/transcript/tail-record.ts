@@ -1,9 +1,38 @@
-import type { HarnessTailRecord } from '@ferretry/core-ferrets/contract';
+import { type HarnessTailRecord, LOGIN_ENDED_CODE } from '@ferretry/core-ferrets/contract';
 import type { Instant } from '@ferretry/std';
 import type { TranscriptEvent } from './types.ts';
 
 /** The most of a usage-limit sentence a tail record carries. */
 const NOTICE_MAX = 200;
+
+/**
+ * The sentences that open a Codex turn-failure message when its login is dead. Anchored at the START of the first line, so
+ * an error that merely quotes one mid-text is nothing. Wording: the first four are Codex 0.170.0's own refresh-failure
+ * strings (MEASURED in its binary, not yet seen in a rollout on this box); the 401 forms are what a dead or missing
+ * credential wrote in real rollouts (MEASURED: `unexpected status 401 Unauthorized: Missing bearer or basic authentication`).
+ * The JSON form is the shape Codex wrote for a 400 body (MEASURED) with a 401 status (GUESSED).
+ */
+const LOGIN_ENDED_OPENINGS: readonly RegExp[] = [
+  /^your access token could not be refreshed\b/iu,
+  /^your authentication session could not be refreshed automatically\b/iu,
+  /^codex account has no refresh token; sign in again/iu,
+  /^unexpected status 401\b/iu,
+  /^\{"type":"error","status":401\b/iu,
+];
+
+/** Codex's own `CodexErrorInfo` variant for a refused credential (read in its binary). */
+const UNAUTHORIZED_CODE = 'unauthorized';
+
+/**
+ * Whether a turn failure says the login ended. Only an `error` event reaches here (a failed turn's own record), never a
+ * message, a reasoning step or a tool's output, so an agent quoting the sentence is never read. A quota failure is never
+ * a dead login. Pure; `firstLine` is the masked first line of the failure's message.
+ */
+export function loginEndedError(code: string | undefined, firstLine: string): boolean {
+  if (code === 'usage_limit_exceeded') return false;
+  if (code?.toLowerCase() === UNAUTHORIZED_CODE) return true;
+  return LOGIN_ENDED_OPENINGS.some(opening => opening.test(firstLine));
+}
 
 /**
  * The records of a window cut from the end of a file, with the turn marked as at work when the window cannot say where
@@ -29,7 +58,7 @@ function decidesTurn(record: HarnessTailRecord): boolean {
 
 /**
  * One parsed rollout event as the record the turn watch and the live readout read (`HarnessTailRecord`): kinds, roles,
- * instants and counts. NO text leaves this function except the first line of a usage-limit error (a `notice`), which
+ * instants and counts. NO text leaves this function except the first line of a turn failure (a `notice`), which
  * `mask` has seen WHOLE before the line is taken and cut: a vault value that crosses the cut would otherwise survive as a
  * prefix. Events that say nothing about a turn (settings, attachments) are dropped.
  */
@@ -71,11 +100,13 @@ export function tailRecordOf(event: TranscriptEvent, mask: (text: string) => str
         ...(event.tokensAfter === undefined ? {} : { tokensAfter: event.tokensAfter }),
       };
     case 'error': {
-      const notice = mask(event.error.message).split('\n')[0]?.trim().slice(0, NOTICE_MAX);
+      const firstLine = mask(event.error.message).split('\n')[0]?.trim() ?? '';
+      const notice = firstLine.slice(0, NOTICE_MAX);
+      const code = loginEndedError(event.error.code, firstLine) ? LOGIN_ENDED_CODE : event.error.code;
       return {
         kind: 'error',
         ...at,
-        ...(event.error.code === undefined ? {} : { code: event.error.code }),
+        ...(code === undefined ? {} : { code }),
         ...(notice === undefined || notice === '' ? {} : { notice }),
       };
     }

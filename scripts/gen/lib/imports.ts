@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, relative, resolve, sep } from 'node:path';
 import type { parseSync as ParseSync } from 'oxc-parser';
+import { type FileCache, fileCacheFor } from './file-cache.ts';
 import type { Workspace, WorkspacePackage } from './workspace.ts';
 
 /**
@@ -186,22 +187,44 @@ function withTypeMarkersRemoved(source: string): string {
     .replace(/([{,]\s*)type\s+(?=[A-Za-z_$][\w$]*\s*(?:as\s+[\w$]+\s*)?[,}])/g, '$1');
 }
 
+/**
+ * The per-file cache of this workspace's import records (file-cache.ts: keyed by the file's bytes, so a stale answer is
+ * unreachable; a pass-through in CI and without a `node_modules`). One per root, written when the process exits.
+ */
+const caches = new Map<string, FileCache>();
+function cacheOf(ws: Workspace): FileCache {
+  let cache = caches.get(ws.root);
+  if (cache === undefined) {
+    cache = fileCacheFor(ws.root);
+    caches.set(ws.root, cache);
+    const own = cache;
+    process.once('exit', () => own.flush());
+  }
+  return cache;
+}
+
 /** Every import edge of one file, from Bun's scanner. Throws with the file name on a parse error. */
 export function scannedImportsOf(ws: Workspace, file: string): ImportEdge[] {
   const fromPkg = ws.ownerOf(file);
   if (fromPkg === undefined) return [];
   const loader = file.endsWith('.tsx') ? 'tsx' : 'ts';
-  let transpiler = transpilers.get(loader);
-  if (transpiler === undefined) {
-    transpiler = new Bun.Transpiler({ loader });
-    transpilers.set(loader, transpiler);
-  }
-  let found: ReturnType<Bun.Transpiler['scanImports']>;
-  try {
-    found = transpiler.scanImports(withTypeMarkersRemoved(readFileSync(file, 'utf8')));
-  } catch (error) {
-    throw new Error(`${file}: ${error instanceof Error ? error.message : String(error)}`);
-  }
+  // What the scanner finds is a function of the file's bytes alone (cacheable); where each specifier lands depends on
+  // other files, so it is resolved fresh below, every run.
+  const scan = (): { path: string; kind: string }[] => {
+    let transpiler = transpilers.get(loader);
+    if (transpiler === undefined) {
+      transpiler = new Bun.Transpiler({ loader });
+      transpilers.set(loader, transpiler);
+    }
+    try {
+      return transpiler
+        .scanImports(withTypeMarkersRemoved(readFileSync(file, 'utf8')))
+        .map(entry => ({ path: entry.path, kind: entry.kind }));
+    } catch (error) {
+      throw new Error(`${file}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  const found = cacheOf(ws).get('scan-imports', file, loader, scan);
   const fromArea = areaOf(fromPkg, file);
   return found.map(entry => ({
     from: file,
@@ -240,24 +263,39 @@ export function importsAndOpaqueOf(
 ): { readonly edges: ImportEdge[]; readonly opaque: OpaqueImport[] } {
   const fromPkg = ws.ownerOf(file);
   if (fromPkg === undefined) return { edges: [], opaque: [] };
+  // The module record of a file is a function of its bytes alone (cacheable); resolving each specifier to a package
+  // and area depends on other files, so it is done fresh below, every run.
+  const record = cacheOf(ws).get('module-record', file, '', () => moduleRecordOf(file));
+  const fromArea = areaOf(fromPkg, file);
+  const edges: ImportEdge[] = record.imports.map(entry => ({
+    from: file,
+    fromPkg,
+    fromArea,
+    specifier: entry.specifier,
+    line: entry.line,
+    typeOnly: entry.typeOnly,
+    kind: entry.kind,
+    ...resolveSpecifier(ws, file, entry.specifier),
+  }));
+  const opaque: OpaqueImport[] = record.opaque.map(entry => ({ from: file, line: entry.line, text: entry.text }));
+  return { edges, opaque };
+}
+
+/** What oxc's module record says one file imports, before any specifier is resolved: JSON-safe, so it can be cached. */
+interface ModuleRecord {
+  readonly imports: readonly { specifier: string; line: number; typeOnly: boolean; kind: ImportEdge['kind'] }[];
+  readonly opaque: readonly { line: number; text: string }[];
+}
+
+function moduleRecordOf(file: string): ModuleRecord {
   const source = readFileSync(file, 'utf8');
   const parsed = parser()(file, source, { sourceType: 'module' });
   if (parsed.errors.length > 0) {
     throw new Error(`${file}: ${parsed.errors.map(error => error.message).join('; ')}`);
   }
-  const fromArea = areaOf(fromPkg, file);
-  const edges: ImportEdge[] = [];
+  const imports: { specifier: string; line: number; typeOnly: boolean; kind: ImportEdge['kind'] }[] = [];
   const push = (specifier: string, offset: number, typeOnly: boolean, kind: ImportEdge['kind']): void => {
-    edges.push({
-      from: file,
-      fromPkg,
-      fromArea,
-      specifier,
-      line: lineAt(source, offset),
-      typeOnly,
-      kind,
-      ...resolveSpecifier(ws, file, specifier),
-    });
+    imports.push({ specifier, line: lineAt(source, offset), typeOnly, kind });
   };
   for (const record of parsed.module.staticImports) {
     const typeOnly = record.entries.length > 0 && record.entries.every(entry => entry.isType);
@@ -270,12 +308,12 @@ export function importsAndOpaqueOf(
       break;
     }
   }
-  const opaque: OpaqueImport[] = [];
+  const opaque: { line: number; text: string }[] = [];
   for (const record of parsed.module.dynamicImports) {
     const raw = source.slice(record.moduleRequest.start, record.moduleRequest.end).trim();
     const literal = /^(['"`])([^'"`$]*)\1$/.exec(raw);
     if (literal !== null) push(literal[2] as string, record.moduleRequest.start, false, 'dynamic');
-    else opaque.push({ from: file, line: lineAt(source, record.moduleRequest.start), text: raw.replace(/\s+/g, ' ') });
+    else opaque.push({ line: lineAt(source, record.moduleRequest.start), text: raw.replace(/\s+/g, ' ') });
   }
-  return { edges, opaque };
+  return { imports, opaque };
 }
