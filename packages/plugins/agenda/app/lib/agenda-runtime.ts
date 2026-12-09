@@ -6,7 +6,7 @@
  * undo window survives a navigation between them.
  */
 
-import { AsksChanged } from '@ferretry/core-asks/contract';
+import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { daemonOfClient } from '../shell.ts';
@@ -52,8 +52,8 @@ export const createAgendaRuntime = (
   const connection = id === undefined ? THIS_MACHINE : daemonConnection({ daemonId: id });
   const ferrets = new AgendaFerretStore(client, connection, agenda.rollup);
   const transport = [
-    client.subscribe?.(AsksChanged, payload => {
-      agenda.noteEvent(connection, payload);
+    client.subscribe?.(AsksChangedV2, () => {
+      agenda.noteChanged(connection);
       ferrets.askChanged();
     }),
     client.subscribe?.(FerretsChanged, () => ferrets.ferretChanged()),

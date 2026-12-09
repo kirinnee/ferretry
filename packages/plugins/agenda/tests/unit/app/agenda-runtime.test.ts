@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { AsksChanged } from '@ferretry/core-asks/contract';
+import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { createAgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
 import { daemonSessionScope } from '../../../app/shell.ts';
@@ -35,9 +35,9 @@ describe('createAgendaRuntime', () => {
   it('re-reads when Asks or Ferrets say something changed', async () => {
     const { client, handlers, urls } = build();
     const runtime = createAgendaRuntime(client);
-    expect([...handlers.keys()]).toEqual([AsksChanged, FerretsChanged]);
+    expect([...handlers.keys()]).toEqual([AsksChangedV2, FerretsChanged]);
 
-    handlers.get(AsksChanged)?.({ ferret: 'machine-agenda' });
+    handlers.get(AsksChangedV2)?.({});
     handlers.get(FerretsChanged)?.({});
     await settle();
     expect(urls.some(url => url.endsWith('/v1/machine/agenda'))).toBe(true);
@@ -59,7 +59,7 @@ describe('createAgendaRuntime', () => {
       }) as never,
     };
     const runtime = createAgendaRuntime(client);
-    expect(released).toEqual([AsksChanged, FerretsChanged]);
+    expect(released).toEqual([AsksChangedV2, FerretsChanged]);
     runtime.dispose();
     expect(released).toEqual([]);
     runtime.dispose();

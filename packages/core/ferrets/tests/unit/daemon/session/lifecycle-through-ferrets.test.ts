@@ -33,6 +33,7 @@ import type { SessionConversationLeases } from '../../../../daemon/lib/session/p
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
 import { SessionFiles } from '../../../../daemon/modules/session-files.ts';
 import { memoryStorage, sessionEnvelope } from '../../../support/daemon/storage.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /**
  * A lifecycle start of a ferret the registry holds opens its pane through Ferrets' own launch (one launch path), types
@@ -144,7 +145,7 @@ async function wired(
     folder: path => ok(fenced(path)),
     changed: () => {},
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
     session: files.port,
     serial: files.serial,
     cutOffMark: files.cutOffMark,

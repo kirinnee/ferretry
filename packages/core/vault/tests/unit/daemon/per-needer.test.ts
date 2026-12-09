@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import {
   type ChildEnvironment,
@@ -155,7 +155,7 @@ async function world(
   const gate = new FakeGate();
   const host = await testHost({
     plugins: [instrumented, ...plugins],
-    fakes: { asks: new FakeAsks(), gate },
+    fakes: { asks: new StubAsksV2(), gate },
     fetch: url => {
       reached.push(url.host);
       return Response.json({ ok: true });

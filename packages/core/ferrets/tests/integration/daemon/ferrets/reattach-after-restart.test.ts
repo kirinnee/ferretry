@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
@@ -89,7 +89,7 @@ const boot = async (provider: ReturnType<typeof lateProvider>): Promise<TestHost
     everyDirectory: true,
     plugins: [ferrets, harnessPlugin(new FakeHarness()), provider.plugin],
     gate: new StandInAdmission(() => ownerStanding()),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
   });
 
 const start = async (h: TestHost, folder: string) =>
@@ -197,7 +197,7 @@ const heldPass = async () => {
     everyDirectory: true,
     plugins: [ferrets, harnessPlugin(Object.assign(new FakeHarness(), { screenReader: READER })), provider.plugin],
     gate: new StandInAdmission(() => ownerStanding()),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
   });
   const a = (await start(first, '/work/a')).json<{ id: string }>().id;
   const b = (await start(first, '/work/b')).json<{ id: string }>().id;
@@ -265,7 +265,7 @@ describe('a tmux server restart hands the same pane ids out again', () => {
       everyDirectory: true,
       plugins: [ferrets, harnessPlugin(Object.assign(new FakeHarness(), { screenReader: READER })), live],
       gate: new StandInAdmission(() => ownerStanding()),
-      fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+      fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
     });
     const a = (await start(first, '/work/a')).json<{ id: string }>().id;
     const b = (await start(first, '/work/b')).json<{ id: string }>().id;

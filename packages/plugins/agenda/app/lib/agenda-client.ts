@@ -28,6 +28,7 @@ import {
   requestIdHeaders,
 } from './agenda-call.ts';
 import { isUnkeptReplay } from '@ferretry/core-asks/contract';
+import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract/v2';
 import {
   AgendaOutbox,
   type AgendaOutboxBackend,
@@ -474,16 +475,16 @@ export class DaemonAgendaClient {
     return entry.read;
   }
 
-  /** An ask of one ferret changed (Asks' `asks.changed`), the machine's own ledger included: re-read that board. */
-  noteEvent(daemon: DaemonConnection, event: { readonly ferret: string }): void {
-    const scope = { daemonId: daemon.daemonId, sessionId: event.ferret };
-    if (isMachineAgendaId(event.ferret)) {
-      void this.#machineRead(daemon, scope)
-        .invalidate()
-        .catch(() => undefined);
-    } else if (this.store.status(scope) === 'ready' && this.#mayRefresh(scope)) {
-      void this.revalidate(daemon, scope).catch(() => undefined);
-    }
+  /**
+   * Some ask of the machine changed (Asks' `asks.v2.changed`, which names no ferret: ids are machine-wide). The machine's own
+   * ledger is read again, and so is every board this device holds for the machine, conditionally: a board nobody touched
+   * costs a bodyless `304`, only a moved one a body.
+   */
+  noteChanged(daemon: DaemonConnection): void {
+    void this.#machineRead(daemon, { daemonId: daemon.daemonId, sessionId: MACHINE_AGENDA_ID })
+      .invalidate()
+      .catch(() => undefined);
+    this.reconnected(daemon);
   }
 
   /**

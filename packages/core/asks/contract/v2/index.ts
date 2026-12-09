@@ -61,3 +61,6 @@ export { FERRET_NOTICE_SENTENCES } from '../ferret-notice.ts';
 
 // Where a push about an ask opens (the one definition lives in the snapshot file A1 keeps); Accounts' phone-approval push names it.
 export { agendaNotificationPath } from '../snapshot/agenda.ts';
+
+// What Ferrets' `agenda.context` taker names (the hook's own file stays in the contract folder A1 keeps).
+export type { AgendaContextSession, AgendaFerretsContext } from '../context.ts';

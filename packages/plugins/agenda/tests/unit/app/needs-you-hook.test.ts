@@ -4,7 +4,7 @@
  * item and a notice wait on nobody).
  */
 import { describe, expect, it } from 'bun:test';
-import { AsksChanged } from '@ferretry/core-asks/contract';
+import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { isFerretsNeedsYou } from '@ferretry/core-ferrets/contract';
 import { ChatLineMode } from '../../../app/lib/chat-line-mode.ts';
 import { createNeedsYou } from '../../../app/lib/needs-you-hook.ts';
@@ -113,7 +113,7 @@ describe('the ferrets.needs-you provider', () => {
     expect(daemon.listeners.size).toBe(1);
     b();
     expect(daemon.listeners.size).toBe(0);
-    expect(AsksChanged.name).toBeTruthy();
+    expect(AsksChangedV2.name).toBeTruthy();
   });
 
   it("counts only the items on the OWNER's turn for the side toggle: an item with the ferret is not an ask on the owner", async () => {

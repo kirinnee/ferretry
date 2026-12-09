@@ -1,10 +1,9 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import asksDaemon from '@ferretry/core-asks/daemon';
-import { AgendaContext, type AsksApi, type EntryId, type SourceKey } from '@ferretry/core-asks/contract';
-import type { AgendaFerretsContext } from '@ferretry/core-asks/contract';
+import { AgendaContext, type AgendaFerretsContext, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
@@ -211,7 +210,7 @@ interface World {
   readonly host: TestHost;
   readonly clock: RealClock;
   readonly fsCalls: CallCounter;
-  readonly asks: AsksApi;
+  readonly asks: AsksApiV2;
   readonly spawns: Spawns;
   readonly openId: string;
   readonly closedId: string;
@@ -457,7 +456,7 @@ async function bootIn(parent: string): Promise<World> {
   const spawns: Spawns = { gh: 0, git: 0 };
   const clock = new RealClock();
   const watchTicks: Tick[] = [];
-  let captured: AsksApi | undefined;
+  let captured: AsksApiV2 | undefined;
   // A tick of a job is measured from its own edges: the sweep's run, and the GitHub watch between two of its long sleeps.
   const meter = () => {
     const wall = performance.now();
@@ -487,7 +486,7 @@ async function bootIn(parent: string): Promise<World> {
     const kernel = ctx.kernel as Record<string, unknown> & {
       jobs: { add: (job: { id: string; run: (s: AbortSignal) => Promise<void> }) => void };
     };
-    captured = (ctx.needs as { asks: AsksApi }).asks;
+    captured = (ctx.needs as { asks: AsksApiV2 }).asks;
     ctx.kernel = {
       ...kernel,
       identity: { daemonId: MACHINE_ID, daemonName: 'bench' },
@@ -552,27 +551,22 @@ async function bootIn(parent: string): Promise<World> {
   const api = captured;
   if (api === undefined) throw new Error('Board was not handed the Asks port');
   let ledgerBytes = 0;
+  // One lead's agenda at the closed-history cap, as Asks v2 holds it (machine-wide ids; the v1 per-ferret ledger files are gone,
+  // so there is no ledger to copy for the other ferrets: A1 reshapes the roll-up scenarios).
   if (LEDGERS > 0) {
     for (let n = 0; n < CLOSED_PER_LEDGER + OPEN_PER_LEDGER; n += 1) {
-      const ref = await api.raise({
-        source: 'ferret' as SourceKey,
-        ref: {},
-        entry: `bench-${String(n)}` as EntryId,
-        kind: 'yesno',
-        subject: `Synthetic question ${String(n)}: ship the scale fix?`,
-        why: `The synthetic work waits on this answer. ${'More words the ferret wrote. '.repeat(8)}`,
-        raisedBy: { kind: 'ferret', ferret: lead },
-        ferret: lead,
-      } as never);
-      if (n < CLOSED_PER_LEDGER) await api.close(ref, 'answered');
-    }
-    const ledger = join(home, 'state', 'asks', 'ferrets', lead, 'agenda.json');
-    const text = await readFile(ledger, 'utf8');
-    ledgerBytes = text.length;
-    for (let n = 1; n < LEDGERS; n += 1) {
-      const other = ferretIdOf(n);
-      await mkdir(join(home, 'state', 'asks', 'ferrets', other), { recursive: true });
-      await writeFile(join(home, 'state', 'asks', 'ferrets', other, 'agenda.json'), text.replaceAll(lead, other));
+      const ref = await api.raise(
+        {
+          kind: 'yesno',
+          title: `Synthetic question ${String(n)}: ship the scale fix?`,
+          why: `The synthetic work waits on this answer. ${'More words the ferret wrote. '.repeat(8)}`,
+          about: { kind: 'ferret', ref: lead },
+          raisedBy: 'daemon',
+        },
+        { requestId: `bench-${String(n)}`, raiseKey: `bench.${String(n)}` },
+      );
+      if (n < CLOSED_PER_LEDGER)
+        await api.close(ref, { reason: 'withdrawn' }, { requestId: `bench-close-${String(n)}` });
     }
   }
   void cp;
@@ -725,11 +719,11 @@ describe(`Board, the GitHub watch and the agenda on a ${String(TASKS)}-task synt
 
   test('3. the agenda: the roll-up (every ferret’s board) and one lead’s board', async () => {
     const w = world as World;
-    const rollup = await repeated(w, 'asks.snapshots() (the Inbox roll-up)', 20, async () => {
-      const boards = await w.asks.snapshots();
-      if (LEDGERS > 0) expect(boards.length).toBeGreaterThanOrEqual(LEDGERS);
+    const rollup = await repeated(w, 'asks.find({in: machine}) (the Inbox roll-up)', 20, async () => {
+      const page = await w.asks.find({ in: 'machine', state: ['open'], limit: 200 });
+      if (LEDGERS > 0) expect(page.rows.length).toBeGreaterThan(0);
     });
-    rows.push({ scenario: `agenda roll-up: every ferret’s board (${n0(LEDGERS)} ledgers) ×20`, measured: rollup });
+    rows.push({ scenario: 'agenda roll-up: the machine’s open asks, one page ×20', measured: rollup });
     const one = await repeated(w, 'GET /v1/ferrets/:ferretId/agenda', 20, async () => {
       await ok(w.host.request('GET', `/v1/ferrets/${w.lead}/agenda`));
     });
@@ -737,10 +731,10 @@ describe(`Board, the GitHub watch and the agenda on a ${String(TASKS)}-task synt
       scenario: `GET one lead’s agenda (${String(CLOSED_PER_LEDGER)} closed + ${String(OPEN_PER_LEDGER)} open) ×20`,
       measured: one,
     });
-    const answers = await repeated(w, 'asks.answers({source: task})', 20, async () => {
-      await w.asks.answers({ source: 'task' as SourceKey });
+    const answers = await repeated(w, 'asks.answers({})', 20, async () => {
+      await w.asks.answers({});
     });
-    rows.push({ scenario: 'asks.answers(task) — what every gate sweep reads ×20', measured: answers });
+    rows.push({ scenario: 'asks.answers — what every gate sweep reads ×20', measured: answers });
   }, 1_800_000);
 
   test('4. a task move (open → active lane and back)', async () => {
@@ -758,17 +752,17 @@ describe(`Board, the GitHub watch and the agenda on a ${String(TASKS)}-task synt
     // which is what a move or a gate writes). Each is timed alone, with the SQLite version archives it opened.
     const before = w.fsCalls.snapshot().get('asks.sqlite.ensureDirectory') ?? 0;
     const changes = await repeated(w, 'asks.raise + asks.close on a full agenda', CHANGES, async index => {
-      const ref = await w.asks.raise({
-        source: 'ferret' as SourceKey,
-        ref: {},
-        entry: `bench-change-${String(index)}` as EntryId,
-        kind: 'yesno',
-        subject: `Synthetic change ${String(index)}`,
-        why: 'The bench changes a full agenda.',
-        raisedBy: { kind: 'ferret', ferret: w.lead },
-        ferret: w.lead,
-      } as never);
-      await w.asks.close(ref, 'answered');
+      const ref = await w.asks.raise(
+        {
+          kind: 'yesno',
+          title: `Synthetic change ${String(index)}`,
+          why: 'The bench changes a full agenda.',
+          about: { kind: 'ferret', ref: w.lead },
+          raisedBy: 'daemon',
+        },
+        { requestId: `bench-change-${String(index)}`, raiseKey: `bench.change.${String(index)}` },
+      );
+      await w.asks.close(ref, { reason: 'withdrawn' }, { requestId: `bench-change-close-${String(index)}` });
     });
     const opened = (w.fsCalls.snapshot().get('asks.sqlite.ensureDirectory') ?? 0) - before;
     rows.push({

@@ -29,6 +29,7 @@ import { FerretsService } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
 import { createSessionEvent, encodeSessionEvent } from '../../../../daemon/lib/storage/journal.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 const NOW = '2026-11-08T10:00:00.000Z';
 const FERRET = parseSessionId('mw7bp88g-50e00159');
@@ -491,7 +492,7 @@ describe('unbuilt adapters: provenance', () => {
       folder: path => ok(fenced(path)),
       changed: () => {},
       vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-      asks: { open: async () => [] },
+      asks: NO_ASKS,
       session: subject.port,
     });
     return { resumed: await service.resume(child.id, undefined, { origin: PERSON_ORIGIN }), storage };
