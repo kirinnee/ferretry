@@ -39,6 +39,7 @@ const setup = () => {
   for (const path of [join(repo, 'scripts/ci'), join(repo, 'config'), bin, parts]) mkdirSync(path, { recursive: true });
   copyFileSync(SCRIPT, join(repo, 'scripts/ci/nightly-int-verdict.sh'));
   copyFileSync(GROUP_FILES, join(repo, 'scripts/ci/group-files.sh'));
+  copyFileSync(join(import.meta.dir, 'test-group-owners.ts'), join(repo, 'scripts/ci/test-group-owners.ts'));
   for (const file of [
     'a/tests/integration/x',
     'a/tests/integration/y',

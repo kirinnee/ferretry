@@ -7,7 +7,7 @@
  * document, or a `hooks` block), and a settings item's launch `flags` when it has any. No file text is read or kept. A secret in a settings value is a `${secret:NAME}`
  * reference exactly as the file holds it (the item schema refuses a raw secret).
  */
-import type { ProfileComponentSource } from '@ferretry/plugin-runtimes/contract';
+import type { ProfileComponentSource, RuntimesHarnessKit } from '@ferretry/plugin-runtimes/contract';
 import type { HooksItem, SettingsItem } from '../../contract/index.ts';
 import { claudeRuntimesKit } from './runtimes-kit/index.ts';
 
@@ -16,10 +16,11 @@ const byName = (left: string, right: string): number => left.localeCompare(right
 export function claudeSettingsSource(
   items: () => ReadonlyMap<string, SettingsItem>,
   watch?: ProfileComponentSource['watch'],
+  kit: RuntimesHarnessKit = claudeRuntimesKit,
 ): ProfileComponentSource {
   return {
     ...(watch === undefined ? {} : { watch }),
-    kit: claudeRuntimesKit,
+    kit,
     list: async () => [...items().keys()].toSorted(byName),
     read: async name => {
       const item = items().get(name);

@@ -75,6 +75,30 @@ export interface ConversationDeviceOutbox {
   readonly entries: (ferret: string) => readonly DeviceOutboxEntry[];
 }
 
+/**
+ * `conversation.enqueue-send`: put one message to a ferret in THIS device's durable outbox, so it is sent exactly once even if
+ * the page reloads or the machine cannot be reached right now. Voice mode's phone fallback is the first caller (Voice, V-5): the
+ * words it heard on this phone must not be lost or doubled.
+ *
+ * What an implementation MUST do (agreed with the Conversation lane; the Voice side relies on both):
+ *   1. REUSE the existing outbox writer of `composer/instant-send.ts` (PR 2777). There is one writer and one outbox: this hook
+ *      is a second door to it, never a second outbox path, so a message queued here is retried, shown ("Saved on this device")
+ *      and cleared exactly as a typed one is.
+ *   2. The caller's `sendId` is the dedup key END TO END: the outbox stores it, every retry and every reload sends it again
+ *      unchanged, and the machine's send ledger drops a repeat. Queueing the same `sendId` twice is one message.
+ *      A send without `fleet.use` is refused exactly as a typed send is (`{ refused }`, nothing queued).
+ *
+ * V-0 declares the hook and provides a stub that refuses with "not built"; V-5 replaces the stub.
+ */
+export const CONVERSATION_ENQUEUE_SEND_HOOK = 'conversation.enqueue-send' as const;
+
+/** What queueing a message answers: it is in the outbox (`queued`), or the reason it was not (`refused`, a plain sentence). */
+export type EnqueueSendResult = { readonly queued: true } | { readonly refused: string };
+
+export interface ConversationEnqueueSend {
+  readonly enqueueSend: (ferretId: string, text: string, sendId: string) => Promise<EnqueueSendResult>;
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
 /**
@@ -141,4 +165,6 @@ export const CONVERSATION_PROVIDED_APP_HOOKS = {
     isRecord(value) && typeof value.add === 'function',
   [CONVERSATION_DEVICE_OUTBOX_HOOK]: (value: unknown): value is ConversationDeviceOutbox =>
     isRecord(value) && typeof value.subscribe === 'function' && typeof value.entries === 'function',
+  [CONVERSATION_ENQUEUE_SEND_HOOK]: (value: unknown): value is ConversationEnqueueSend =>
+    isRecord(value) && typeof value.enqueueSend === 'function',
 } as const;

@@ -1,7 +1,7 @@
 /**
  * WHICH EXECUTION PATH A SPEECH MODEL RUNS ON, chosen per device — a PURE, TOTAL function.
  *
- * Three paths exist in principle; docs/voice.md › Speed has the measured facts behind this file:
+ * Three paths exist in principle; docs/voice/dictation.md › Speed has the measured facts behind this file:
  *
  *   - `webgpu`       the GPU, through ONNX Runtime Web's WebGPU provider. Needs no isolation.
  *   - `wasm-threads` WebAssembly with several threads. Needs `SharedArrayBuffer`, which a page has only
@@ -43,7 +43,7 @@ export const SPEED_PATH_LABEL: Readonly<Record<SpeedPath, string>> = {
 
 /**
  * What the speed means for the person, in one plain sentence. The only number is the one that was
- * measured (docs/voice.md › Measured): several cores finished 2.5–2.8× sooner than one on a desktop; a
+ * measured (docs/voice/dictation.md › Measured): several cores finished 2.5–2.8× sooner than one on a desktop; a
  * phone and a graphics chip were not measured, so those say no number.
  */
 export const SPEED_CONSEQUENCE_TEXT: Readonly<Record<SpeedPath, string>> = {

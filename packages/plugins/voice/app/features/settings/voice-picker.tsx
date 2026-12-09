@@ -1,6 +1,6 @@
 /**
  * WHICH VOICE READS THE REPLY — a button that shows the voice in use and opens a list of rows
- * (Settings › Voice › Read replies aloud; `docs/voice.md` › Auto-read replies).
+ * (Settings › Voice › Read replies aloud; `docs/voice/reply-voice.md` › Auto-read replies).
  *
  * It is not a native `<select>` because a closed select shows ONE line and cuts what does not fit, and the
  * words that matter most here are the voice's name and WHO GETS THE TEXT ("Google US English" / "Sends text to

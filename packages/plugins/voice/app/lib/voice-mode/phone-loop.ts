@@ -4,7 +4,7 @@
  *
  * WHY THE PHONE DECIDES THE PAUSE. On the machine, the machine hears the pause and sends. On the phone nothing else is
  * listening, so the phone watches its own microphone level: it has heard speech, then stays quiet for
- * {@link PAUSE_MS}, and that ends the take. The length is the machine's own (`docs/voice.md` › The voice stream), so
+ * {@link PAUSE_MS}, and that ends the take. The length is the machine's own (`docs/voice/stream.md` › The voice stream), so
  * the same person gets the same rhythm on either engine.
  */
 

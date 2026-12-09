@@ -5,6 +5,7 @@ import { harnessOfSubject, keysOfSubject } from './features/add-login-panel.tsx'
 import { harnessSignIn } from './features/harness-sign-in-embed.tsx';
 import { actSinkOf } from './features/step-act.ts';
 import { addRuntimeLoginPanel, addRuntimeSignInPanel } from './features/add-runtime-slots.tsx';
+import { tokenLoginPanels } from './views/token-login.tsx';
 import { AddLoginPanel, LocalModelsSurface, LoginSignInPanel, QuotaReadout, SignInsTab } from './views.tsx';
 
 /**
@@ -17,6 +18,7 @@ export default implementApp(manifest, {
   build: ({ client }) => ({
     settings: { logins: () => createElement(SignInsTab, { client }) },
     panels: {
+      ...tokenLoginPanels(client),
       'sign-ins': () => createElement(SignInsTab, { client }),
       // The subject `harness:codex` / `harness:claude` locks the panel to that tool: Codex's own page never offers Claude Code.
       // A first-run page may pass `onAct`: the idle sign-in press is then the page's footer primary (`StepHost.act`).

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { definePort, type KernelPorts } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost, fixedClock } from '@ferretry/kernel/testing';
@@ -61,19 +61,26 @@ const harnessOwner = implementDaemon(
   },
 );
 
-async function fixture(options: { binary?: string | null; refusal?: string } = {}) {
+/** `binary: null` searches: the program is on PATH, or ONLY in `~/.local/bin` (`local`, never on the daemon PATH), or `nowhere`. */
+const LOCAL_KIRO = '/home/owner/.local/bin/kiro-cli';
+
+async function fixture(options: { binary?: string | null; refusal?: string; local?: boolean; nowhere?: boolean } = {}) {
   const calls: { program: string; args: readonly string[]; env: unknown }[] = [];
   const host = await testHost({
     plugins: [harnessOwner, daemon],
     clock: fixedClock('2026-12-02T08:00:00Z'),
     uses: { logins: { launchRefusal: async () => options.refusal } },
+    ...(options.binary === null && options.local !== true && options.nowhere !== true
+      ? { executables: [FAKE_KIRO], searchPath: dirname(FAKE_KIRO) }
+      : {}),
+    ...(options.local === true ? { executables: [LOCAL_KIRO] } : {}),
     config: { 'harness-kiro.yaml': options.binary === null ? {} : { binary: options.binary ?? FAKE_KIRO } },
     spawn(program, args, spawnOptions) {
       calls.push({ program, args, env: spawnOptions?.env });
-      if (program === 'which')
-        return options.binary === null
-          ? { exitCode: 0, signal: null, stdout: `${FAKE_KIRO}\n`, stderr: '' }
-          : { exitCode: 1, signal: null, stdout: '', stderr: '' };
+      // The machine facts the install-folder search reads, fixed so the test does not depend on this machine.
+      if (program === 'uname') return { exitCode: 0, signal: null, stdout: 'Linux\n', stderr: '' };
+      if (program === 'printenv') return { exitCode: 1, signal: null, stdout: '', stderr: '' };
+      if (program === LOCAL_KIRO) return { exitCode: 0, signal: null, stdout: 'kiro-cli 3.8.1\n', stderr: '' };
       const ran = spawnSync(program, [...args], { encoding: 'utf8' });
       // The real spawn port throws when the program does not exist; so does this stand-in.
       if (ran.error !== undefined) throw ran.error;
@@ -188,6 +195,18 @@ describe('Kiro on the harness kit', () => {
     const f = await fixture({ binary: null });
     expect(await f.harness.discover()).toEqual({ found: true, binary: FAKE_KIRO, version: '3.8.1' });
     expect(f.harness.runtime?.binary).toBe('kiro-cli');
+    await f.host.stop();
+  });
+  test('a copy a person put in ~/.local/bin is found though the daemon PATH never lists it', async () => {
+    const f = await fixture({ binary: null, local: true });
+    expect(await f.harness.discover()).toEqual({ found: true, binary: LOCAL_KIRO, version: '3.8.1' });
+    expect(f.calls.map(call => call.program)).not.toContain('which');
+    await f.host.stop();
+  });
+  test('found nowhere is "not installed", never a throw', async () => {
+    const f = await fixture({ binary: null, nowhere: true });
+    expect(await f.harness.discover()).toMatchObject({ found: false });
+    expect(f.calls.map(call => call.program)).not.toContain('which');
     await f.host.stop();
   });
   test('a ferret id that is not plain, an unsupported MCP server and a sign-in file are refused', async () => {

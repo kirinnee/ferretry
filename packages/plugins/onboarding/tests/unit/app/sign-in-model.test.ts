@@ -7,6 +7,9 @@ import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import type { LoginView } from '@ferretry/plugin-logins/contract';
 import type { HarnessView } from '../../../contract/index.ts';
 import {
+  type SignInRow,
+  blocksNext,
+  commandWords,
   holdWords,
   needsLogin,
   nothingToAsk,
@@ -142,5 +145,51 @@ describe('whether the page has anything to ask', () => {
     const rows = rowsOf(TOOLS, { agentsOn: 'claude-code,codex' }, list());
     expect(holdWords(rows)).toBe('Sign in to Claude Code and Codex, or press Later.');
     expect(holdWords(rowsOf(TOOLS, { agentsOn: 'codex' }, list()))).toBe('Sign in to Codex, or press Later.');
+  });
+});
+
+const AGY: HarnessView = {
+  key: 'antigravity',
+  label: 'Antigravity',
+  signIn: 'machine',
+  install: { found: true, version: '1.5.26' },
+};
+
+describe('a tool that signs in through its own CLI on this machine', () => {
+  it('gets a row when it is ticked and installed, and not when it is missing', () => {
+    expect(tickedKeys({ agentsOn: 'antigravity,codex' }, [AGY, CODEX])).toEqual(['antigravity', 'codex']);
+    const missing: HarnessView = { ...AGY, install: { found: false, reason: 'no' } };
+    expect(tickedKeys({ agentsOn: 'antigravity' }, [missing])).toEqual([]);
+    expect(tickedKeys({}, [AGY])).toEqual(['antigravity']);
+  });
+
+  it('its row says Ferretry stores nothing and offers Sign in, never an API key', () => {
+    const row = rowOf(AGY, list());
+    expect(row.state).toEqual({
+      kind: 'machine',
+      words: 'Antigravity signs in with its own CLI on this machine. Ferretry stores nothing.',
+    });
+    expect(offersSignIn(row)).toBe(true);
+    expect(offersKey(row)).toBe(false);
+    expect(needsLogin(row)).toBe(true);
+  });
+
+  it('is shown on the page, but never holds Next (Ferretry cannot read the keyring) and is never named in the hold sentence', () => {
+    const rows = rowsOf([AGY, CODEX], { agentsOn: 'antigravity,codex' }, list());
+    expect(nothingToAsk(rowsOf([AGY], { agentsOn: 'antigravity' }, list()))).toBe(false);
+    expect(blocksNext(rows[0] as SignInRow)).toBe(false);
+    expect(blocksNext(rows[1] as SignInRow)).toBe(true);
+    expect(holdWords(rows)).toBe('Sign in to Codex, or press Later.');
+    expect(rows.some(blocksNext)).toBe(true);
+    expect(rowsOf([AGY], { agentsOn: 'antigravity' }, list()).some(blocksNext)).toBe(false);
+  });
+
+  it('puts the command in single quotes only when it has to', () => {
+    expect(commandWords('agy')).toBe('agy');
+    expect(commandWords('/home/me/.ferretry/state/antigravity/downloads/agy/1.5.26/antigravity')).toBe(
+      '/home/me/.ferretry/state/antigravity/downloads/agy/1.5.26/antigravity',
+    );
+    expect(commandWords("/Users/me/It's here/agy")).toBe("'/Users/me/It'\\''s here/agy'");
+    expect(commandWords('/Users/Jo Bloggs/agy')).toBe("'/Users/Jo Bloggs/agy'");
   });
 });

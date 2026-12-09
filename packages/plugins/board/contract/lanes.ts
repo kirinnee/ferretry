@@ -857,7 +857,7 @@ const plan: Lane = {
 };
 /**
  * Being worked on, PR open or not: review and CI are the ferret's to finish, not the owner's to act on, so
- * they fold in here instead of being a lane of their own. An open PR on a shipped task pulls it back here.
+ * they fold in here instead of being a lane of their own. A PR fact never pulls a shipped task back here (&F6753).
  */
 const inProgress: Lane = {
   id: 'implement',

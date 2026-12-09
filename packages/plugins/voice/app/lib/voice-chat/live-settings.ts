@@ -73,6 +73,11 @@ export interface LiveVoiceSettings {
    * OFF by default (voice mode runs on the machine), and independent of the others.
    */
   readonly voiceModeOnPhone: boolean;
+  /**
+   * Voice mode's two small sounds: a tick when the machine starts working on what you said, and one when the first spoken line
+   * starts. ON by default, and per device.
+   */
+  readonly voiceModeSounds: boolean;
 }
 
 export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = Object.freeze({
@@ -84,6 +89,7 @@ export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = Object.freeze({
   maxSeconds: DEFAULT_READING_SECONDS,
   whatToRead: 'last',
   voiceModeOnPhone: false,
+  voiceModeSounds: true,
 });
 
 const fieldsSchema = z.object({
@@ -105,6 +111,7 @@ const fieldsSchema = z.object({
     .catch(DEFAULT_LIVE_VOICE_SETTINGS.maxSeconds),
   whatToRead: z.enum(['last', 'every']).catch(DEFAULT_LIVE_VOICE_SETTINGS.whatToRead),
   voiceModeOnPhone: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.voiceModeOnPhone),
+  voiceModeSounds: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.voiceModeSounds),
 });
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
