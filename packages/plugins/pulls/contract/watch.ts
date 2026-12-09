@@ -157,7 +157,7 @@ export const WATCH_STATE = defineState({
   store: 'json',
   format: 1,
   schema: WatchSnapshotSchema,
-  // measured cap product 3-7 MB; bounded shape follows in CORE-1e
+  // 8 MiB: a snapshot at the largest size GitHub allows (50 repos x 100 PRs) is 6.4 MB (M, tests/unit/watch-size.test.ts); a real watch is ~0.25 MB
   maxBytes: 8 * 1024 * 1024,
 });
 
