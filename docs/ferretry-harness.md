@@ -18,6 +18,13 @@ Both spend API-key, proxy and endpoint logins through the Vault (use, never read
 (`SUBSCRIPTION_REFUSAL`: "Claude Pro and Max sign-ins only work in Claude Code (Anthropic's terms); pick an API key or another
 login."). Nothing is installed: once offered, discovery finds it as `builtin` (`HarnessInstallSource`). **It is not offered yet**: `FERRETRY_HARNESS_OFFERED` (`packages/plugins/ferretry-harness/contract/offered.ts`, one constant, `false`) makes `discover()` and `runtime.detect()` answer "not found" with a sentence, so no setup lists it; the launch path is unchanged and is tested by calling it directly. Flipping the constant to `true` is the whole switch.
 
+Logins lists the two keys on a login only when it can be planned (`LoginsApi.providerPlan`). A login with no API-key variable, a
+cloud credential, another tool's key, or a Codex provider that adds query parameters is not offered, and a launch on it is
+refused in one sentence.
+
+**Declared residual:** a Claude Pro/Max OAuth token pasted into an environment login's `ANTHROPIC_AUTH_TOKEN` cannot be told
+apart from an API key, so the built-in agent will try to spend it. A login that holds only `CLAUDE_CODE_OAUTH_TOKEN` IS refused.
+
 ## Two halves
 
 - **Agent half** (`agent/`): runs inside `fy acp`. Placeholders until their pull requests land: `agent/main.ts` (`runAcpAgent`),

@@ -224,7 +224,9 @@ test('the real Logins port lets dsh start on a DeepSeek login, refuses it on oth
     expect(await api.launchRefusal('nobody', 'dsh')).toBe('Login nobody cannot be spent by dsh');
     expect(await kind.env('ds', 'dsh')).toEqual({ DEEPSEEK_API_KEY: REFERENCE });
     const listed = (await api.list()).logins.find(login => login.id === 'ds');
-    expect(listed?.harnesses).toEqual(expect.arrayContaining(['claude-code', 'codex', 'opencode', 'dsh']));
+    expect(listed?.harnesses).toEqual(
+      expect.arrayContaining(['claude-code', 'codex', 'opencode', 'ferretry-free', 'ferretry-strict', 'dsh']),
+    );
   } finally {
     await host.stop();
   }
