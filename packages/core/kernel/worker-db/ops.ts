@@ -3,31 +3,63 @@
  * at a time, and a unit test runs them with no thread at all. Each is ONE indexed statement or ONE bounded transaction;
  * none holds state, and none reads a clock (the caller's `now` arrives with the call).
  */
+import { createHash } from 'node:crypto';
 import type { SqliteHandle } from '../contract/index.ts';
+import { StoreDamagedError } from '../host/state/errors.ts';
 import { STANDARD_SCHEMA } from './schema.ts';
 import {
   type ChangesAnswer,
+  type ClaimAnswer,
   DB_LIMITS,
   type LeasedEffect,
   type Mutation,
   type MutationAnswer,
   OpFailure,
+  type ReleaseAnswer,
+  type StatementAnswer,
   type SweepAnswer,
 } from './protocol.ts';
 
 const tablesIn = (db: SqliteHandle): number =>
   db.query<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'")[0]?.n ?? 0;
 
-/** The standard tables and the plugin's own are built only in a file that holds no table at all. */
-export function installSchema(db: SqliteHandle, plugin: readonly string[]): void {
-  if (tablesIn(db) > 0) return;
-  db.transaction(() => {
-    if (tablesIn(db) > 0) return;
-    for (const statement of [...STANDARD_SCHEMA, ...plugin]) db.run(statement);
-  });
+/** A hash of the whole schema (standard + plugin): a file built from another one is not this store's file. */
+export const schemaHash = (plugin: readonly string[]): string =>
+  createHash('sha256')
+    .update([...STANDARD_SCHEMA, ...plugin].join('\n;\n'), 'utf8')
+    .digest('hex');
+
+function storedSchemaHash(db: SqliteHandle): string | undefined {
+  try {
+    const value = db.query<{ value: unknown }>("SELECT value FROM meta WHERE key = 'schema_hash' LIMIT 1")[0]?.value;
+    return typeof value === 'string' ? value : undefined;
+  } catch {
+    return undefined; // no `meta` table: not a file this store built
+  }
+}
+
+/**
+ * The standard tables and the plugin's own are built only in a file that holds no table at all, with the schema's hash.
+ * A file that holds tables must carry the same hash: any other is `damaged` (never wiped, never migrated).
+ */
+export function installSchema(db: SqliteHandle, plugin: readonly string[], file = 'worker-db'): void {
+  const expected = schemaHash(plugin);
+  if (tablesIn(db) === 0)
+    db.transaction(() => {
+      if (tablesIn(db) > 0) return;
+      for (const statement of [...STANDARD_SCHEMA, ...plugin]) db.run(statement);
+      db.run("INSERT INTO meta (key, value) VALUES ('schema_hash', ?)", [expected]);
+    });
+  if (storedSchemaHash(db) !== expected)
+    throw new StoreDamagedError({
+      file,
+      reason: 'schema',
+      sentence: `${file} was not built from this schema (its stored schema hash differs); it is left untouched`,
+    });
 }
 
 const LIMITED = /\blimit\s+(\d+|\?)/iu;
+const bytesOf = (text: string): number => Buffer.byteLength(text, 'utf8');
 
 /** One read: a point read (≤ 1 MiB of JSON) or a page (≤ 256 KiB, and the statement must say LIMIT). */
 export function readRows(
@@ -40,7 +72,7 @@ export function readRows(
     throw new OpFailure({ kind: 'failed', message: 'a page read must carry a LIMIT' });
   const rows = db.query<unknown>(sql, params);
   const cap = shape === 'point' ? DB_LIMITS.pointCapBytes : DB_LIMITS.pageCapBytes;
-  const bytes = Buffer.byteLength(JSON.stringify(rows));
+  const bytes = bytesOf(JSON.stringify(rows));
   if (bytes > cap) throw new OpFailure({ kind: 'too-large', bytes, cap });
   return rows;
 }
@@ -48,33 +80,61 @@ export function readRows(
 const changesVersion = (db: SqliteHandle): number =>
   db.query<{ seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'changes'")[0]?.seq ?? 0;
 
+const deadCount = (db: SqliteHandle): number =>
+  db.query<{ n: number }>("SELECT count(*) AS n FROM outbox WHERE state = 'dead'")[0]?.n ?? 0;
+
+/** A stored result or payload over the write cap is refused before anything runs. */
+function checkWrite(text: string): void {
+  const bytes = bytesOf(text);
+  if (bytes > DB_LIMITS.writeCapBytes) throw new OpFailure({ kind: 'too-large', bytes, cap: DB_LIMITS.writeCapBytes });
+}
+
 /**
- * One transaction: the request's replay check, the caller's statements, the stored result, the change marks and the
- * outbox effects. All of it commits or none of it does (a crash included: SQLite's journal decides, not this code).
+ * One transaction: the request's replay check, the caller's statements (guarded ones included), the change marks, the
+ * request row (with the version it answers) and the outbox effects. All of it commits or none of it does (a crash
+ * included: SQLite's journal decides, not this code). A guarded statement that missed, or a `RETURNING` set over its
+ * cap, throws inside the transaction: nothing is stored, the request row included, so a retry runs again.
  */
 export function mutate(db: SqliteHandle, now: number, mutation: Mutation): MutationAnswer {
+  const { request } = mutation;
+  // The type says required; a caller that is not typed gets a sentence, not a write with no id.
+  if ((request as unknown) === undefined)
+    throw new OpFailure({
+      kind: 'failed',
+      message: 'a mutation names its request (use SELF_CALLER for an internal one)',
+    });
+  checkWrite(request.result);
+  for (const effect of mutation.outbox ?? []) checkWrite(effect.payload);
   return db.transaction(() => {
-    const { request } = mutation;
-    if (request !== undefined) {
-      const seen = db.query<{ digest: string; result: string }>(
-        'SELECT digest, result FROM requests WHERE caller = ? AND request_id = ? LIMIT 1',
-        [request.caller, request.requestId],
-      )[0];
-      if (seen !== undefined) {
-        if (seen.digest !== request.digest)
-          throw new OpFailure({ kind: 'conflict', caller: request.caller, requestId: request.requestId });
-        return { replayed: true, result: seen.result, version: changesVersion(db) };
-      }
+    const seen = db.query<{ digest: string; result: string; version: number }>(
+      'SELECT digest, result, version FROM requests WHERE caller = ? AND request_id = ? LIMIT 1',
+      [request.caller, request.requestId],
+    )[0];
+    if (seen !== undefined) {
+      if (seen.digest !== request.digest)
+        throw new OpFailure({ kind: 'conflict', caller: request.caller, requestId: request.requestId });
+      return { replayed: true, result: seen.result, version: seen.version, statements: [] };
     }
-    for (const statement of mutation.statements) db.run(statement.sql, statement.params ?? []);
-    if (request !== undefined)
-      db.run('INSERT INTO requests (caller, request_id, digest, result, at) VALUES (?, ?, ?, ?, ?)', [
-        request.caller,
-        request.requestId,
-        request.digest,
-        request.result,
-        now,
-      ]);
+    const answers: StatementAnswer[] = [];
+    let returned = 0;
+    mutation.statements.forEach((statement, index) => {
+      let answer: StatementAnswer;
+      if (statement.returning === true) {
+        const rows = db.query<unknown>(statement.sql, statement.params ?? []);
+        returned += bytesOf(JSON.stringify(rows));
+        if (returned > DB_LIMITS.returningCapBytes)
+          throw new OpFailure({ kind: 'too-large', bytes: returned, cap: DB_LIMITS.returningCapBytes });
+        answer = { changes: rows.length, rows };
+      } else answer = { changes: db.run(statement.sql, statement.params ?? []).changes };
+      if (statement.expectChanges !== undefined && answer.changes !== statement.expectChanges)
+        throw new OpFailure({
+          kind: 'stale',
+          statement: index,
+          expected: statement.expectChanges,
+          changes: answer.changes,
+        });
+      answers.push(answer);
+    });
     for (const mark of mutation.changes ?? [])
       db.run('INSERT INTO changes (entity, id, tombstone, at) VALUES (?, ?, ?, ?)', [
         mark.entity,
@@ -82,47 +142,104 @@ export function mutate(db: SqliteHandle, now: number, mutation: Mutation): Mutat
         mark.tombstone ? 1 : 0,
         now,
       ]);
+    const version = changesVersion(db);
+    db.run('INSERT INTO requests (caller, request_id, digest, result, version, at) VALUES (?, ?, ?, ?, ?, ?)', [
+      request.caller,
+      request.requestId,
+      request.digest,
+      request.result,
+      version,
+      now,
+    ]);
     for (const effect of mutation.outbox ?? [])
       db.run('INSERT OR IGNORE INTO outbox (effect_id, kind, payload) VALUES (?, ?, ?)', [
         effect.effectId,
         effect.kind,
         effect.payload,
       ]);
-    return request === undefined
-      ? { replayed: false, version: changesVersion(db) }
-      : { replayed: false, result: request.result, version: changesVersion(db) };
+    return { replayed: false, result: request.result, version, statements: answers };
   });
 }
 
-/** Leases up to `limit` effects that are not leased: the same effect is not handed out again until its lease ends. */
-export function claimOutbox(db: SqliteHandle, now: number, limit: number, leaseMs: number): readonly LeasedEffect[] {
+/**
+ * Leases the effects that are due (`pending`, `lease_until <= now`), as many as fit the answer cap (at least one: a
+ * stored payload is ≤ the write cap, which is below the answer cap). An effect whose tries are used up becomes `dead`
+ * here instead of being handed out again. Each claim is a new `attempts`, which is the lease token.
+ */
+export function claimOutbox(
+  db: SqliteHandle,
+  now: number,
+  limit: number,
+  leaseMs: number,
+  maxAttempts: number = DB_LIMITS.maxAttempts,
+): ClaimAnswer {
   return db.transaction(() => {
     const due = db.query<{ effect_id: string; kind: string; payload: string; attempts: number }>(
-      'SELECT effect_id, kind, payload, attempts FROM outbox WHERE lease_until <= ? ORDER BY lease_until, effect_id LIMIT ?',
+      "SELECT effect_id, kind, payload, attempts FROM outbox WHERE state = 'pending' AND lease_until <= ? ORDER BY lease_until, effect_id LIMIT ?",
       [now, Math.max(1, Math.min(limit, DB_LIMITS.sweepChunk))],
     );
     const leaseUntil = now + leaseMs;
-    return due.map(row => {
-      db.run('UPDATE outbox SET lease_until = ?, attempts = attempts + 1 WHERE effect_id = ?', [
-        leaseUntil,
-        row.effect_id,
-      ]);
-      return {
+    const effects: LeasedEffect[] = [];
+    let bytes = 0;
+    for (const row of due) {
+      if (row.attempts >= maxAttempts) {
+        db.run("UPDATE outbox SET state = 'dead' WHERE effect_id = ?", [row.effect_id]);
+        continue;
+      }
+      const effect: LeasedEffect = {
         effectId: row.effect_id,
         kind: row.kind,
         payload: row.payload,
         attempts: row.attempts + 1,
         leaseUntil,
       };
-    });
+      const size = bytesOf(JSON.stringify(effect));
+      // Leave room for the answer's own wrapper; the first effect always goes (it is ≤ the write cap).
+      if (effects.length > 0 && bytes + size > DB_LIMITS.answerCapBytes - 1024) break;
+      bytes += size;
+      db.run('UPDATE outbox SET lease_until = ?, attempts = ? WHERE effect_id = ?', [
+        leaseUntil,
+        effect.attempts,
+        row.effect_id,
+      ]);
+      effects.push(effect);
+    }
+    return { effects, dead: deadCount(db) };
   });
 }
 
-/** The effect was applied downstream: forget it. */
-export function completeOutbox(db: SqliteHandle, effectId: string): void {
-  db.run('DELETE FROM outbox WHERE effect_id = ?', [effectId]);
+/** The holder of this lease token applied the effect downstream: forget it. A holder that lost the lease gets `lease-lost`. */
+export function completeOutbox(db: SqliteHandle, effectId: string, leaseToken: number): void {
+  const { changes } = db.run("DELETE FROM outbox WHERE effect_id = ? AND attempts = ? AND state = 'pending'", [
+    effectId,
+    leaseToken,
+  ]);
+  if (changes === 0) throw new OpFailure({ kind: 'lease-lost', effectId });
 }
 
+/**
+ * The delivery failed: the effect may be claimed again at `retryAt` (the caller's backoff), or, when this was its last
+ * try, it becomes `dead`. A stale lease token is `lease-lost`.
+ */
+export function releaseOutbox(
+  db: SqliteHandle,
+  effectId: string,
+  leaseToken: number,
+  retryAt: number,
+  maxAttempts: number = DB_LIMITS.maxAttempts,
+): ReleaseAnswer {
+  return db.transaction(() => {
+    const row = db.query<{ attempts: number }>(
+      "SELECT attempts FROM outbox WHERE effect_id = ? AND attempts = ? AND state = 'pending' LIMIT 1",
+      [effectId, leaseToken],
+    )[0];
+    if (row === undefined) throw new OpFailure({ kind: 'lease-lost', effectId });
+    const dead = row.attempts >= maxAttempts;
+    if (dead) db.run("UPDATE outbox SET state = 'dead' WHERE effect_id = ?", [effectId]);
+    else db.run('UPDATE outbox SET lease_until = ? WHERE effect_id = ?', [retryAt, effectId]);
+    return { dead, deadTotal: deadCount(db) };
+  });
+}
 const floorOf = (db: SqliteHandle): number =>
   db.query<{ value: number }>("SELECT value FROM meta WHERE key = 'changes_floor' LIMIT 1")[0]?.value ?? 0;
 

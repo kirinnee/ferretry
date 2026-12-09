@@ -16,6 +16,18 @@ export const DB_LIMITS = {
   pointCapBytes: 1024 * 1024,
   /** A page read's answer, in JSON bytes. */
   pageCapBytes: 256 * 1024,
+  /** The most JSON bytes ANY answer carries back to the main thread (reads have their own, lower caps). */
+  answerCapBytes: 1024 * 1024,
+  /** A stored request `result` and an outbox `payload`, in bytes: refused (`too-large`) at write. */
+  writeCapBytes: 256 * 1024,
+  /** The `RETURNING` rows one mutation may carry back, in JSON bytes: over it the mutation rolls back, `too-large`. */
+  returningCapBytes: 256 * 1024,
+  /** Tries an outbox effect gets before it is moved to `dead` and no longer claimed. */
+  maxAttempts: 10,
+  /** The oldest unanswered call this many deadlines old restarts the worker (it answers in order, so it is stuck). */
+  watchdogDeadlines: 5,
+  /** The restart backoff: the first restart is at once, then 250 ms doubling up to this. */
+  restartBackoffMaxMs: 30_000,
   /** Calls posted and not yet answered, per database; the next one answers `busy` at once. */
   queueMax: 64,
   /** Rows one sweep transaction removes. */
@@ -24,12 +36,19 @@ export const DB_LIMITS = {
   retentionMs: 7 * 24 * 60 * 60 * 1000,
 } as const;
 
+/** The caller name of a write the store makes for itself (no outside caller): its request id is deterministic. */
+export const SELF_CALLER = 'self';
+
 export type DbFailure =
   | { readonly kind: 'timeout' }
   | { readonly kind: 'too-large'; readonly bytes: number; readonly cap: number }
   | { readonly kind: 'busy' }
   /** The same caller and request id arrived with another digest: answer 409. */
   | { readonly kind: 'conflict'; readonly caller: string; readonly requestId: string }
+  /** A guarded statement (`expectChanges`) changed another number of rows: the whole mutation rolled back. */
+  | { readonly kind: 'stale'; readonly statement: number; readonly expected: number; readonly changes: number }
+  /** The effect is no longer this holder's (its lease ran out and another claim took it, or it is gone). */
+  | { readonly kind: 'lease-lost'; readonly effectId: string }
   /** The file is in another format or unreadable: the kernel's damage path, never a silent wipe. */
   | { readonly kind: 'damaged'; readonly damage: StateDamage }
   | { readonly kind: 'failed'; readonly message: string };
@@ -39,15 +58,22 @@ export type DbResult<T> = Result<T, DbFailure>;
 export interface Statement {
   readonly sql: string;
   readonly params?: readonly unknown[];
+  /**
+   * A guarded write: the statement must change exactly this many rows (an `UPDATE … WHERE rev = ?` that lost a race
+   * changes 0). Any other count answers `stale` and the whole mutation rolls back, request row included.
+   */
+  readonly expectChanges?: number;
+  /** The statement carries `RETURNING`: its rows come back in the answer (bounded by `returningCapBytes`). */
+  readonly returning?: boolean;
 }
 
 export interface RequestStamp {
   /** Who is asking: a request id is only meaningful per caller. */
   readonly caller: string;
   readonly requestId: string;
-  /** A digest of the payload; the same id with another digest is a conflict. */
+  /** A digest of the payload (`requestDigest`); the same id with another digest is a conflict. */
   readonly digest: string;
-  /** What a replay of this request answers (JSON text). */
+  /** What a replay of this request answers (JSON text, ≤ `writeCapBytes`). */
   readonly result: string;
 }
 
@@ -61,31 +87,54 @@ export interface OutboxEffect {
   /** The downstream idempotency key. */
   readonly effectId: string;
   readonly kind: string;
+  /** JSON text, ≤ `writeCapBytes`. */
   readonly payload: string;
 }
 
 export interface Mutation {
-  readonly request?: RequestStamp;
+  /** Every write names its request; a write the store makes for itself uses `SELF_CALLER` and a deterministic id. */
+  readonly request: RequestStamp;
   readonly statements: readonly Statement[];
   readonly changes?: readonly ChangeMark[];
   readonly outbox?: readonly OutboxEffect[];
 }
 
+export interface StatementAnswer {
+  /** Rows the statement changed (for a `returning` statement: the rows it returned). */
+  readonly changes: number;
+  readonly rows?: readonly unknown[];
+}
+
 export interface MutationAnswer {
   /** True when an earlier call with the same caller, id and digest had already run: nothing was written now. */
   readonly replayed: boolean;
-  /** The stored result of that request (absent for a mutation with no request stamp). */
-  readonly result?: string;
-  /** The newest `changes` version after this call. */
+  /** The stored result of that request. */
+  readonly result: string;
+  /** The `changes` version this request's answer carried the first time (a replay returns the same one). */
   readonly version: number;
+  /** One entry per statement, in order; empty on a replay (nothing ran). */
+  readonly statements: readonly StatementAnswer[];
 }
 
 export interface LeasedEffect {
   readonly effectId: string;
   readonly kind: string;
   readonly payload: string;
+  /** Tries so far, this one included: also the lease token `complete` and `release` must hand back. */
   readonly attempts: number;
   readonly leaseUntil: number;
+}
+
+export interface ClaimAnswer {
+  readonly effects: readonly LeasedEffect[];
+  /** Effects that ran out of tries: never claimed again. */
+  readonly dead: number;
+}
+
+export interface ReleaseAnswer {
+  /** The effect was moved to `dead` by this release (its tries are used up). */
+  readonly dead: boolean;
+  readonly deadTotal: number;
 }
 
 export interface ChangeRow {
@@ -112,18 +161,45 @@ export interface SweepAnswer {
 export type DbRequest =
   | { readonly op: 'read'; readonly sql: string; readonly params: readonly unknown[]; readonly shape: 'point' | 'page' }
   | { readonly op: 'mutate'; readonly mutation: Mutation }
-  | { readonly op: 'claim'; readonly limit: number; readonly leaseMs: number }
-  | { readonly op: 'complete'; readonly effectId: string }
+  | { readonly op: 'claim'; readonly limit: number; readonly leaseMs: number; readonly maxAttempts: number }
+  | { readonly op: 'complete'; readonly effectId: string; readonly leaseToken: number }
+  | {
+      readonly op: 'release';
+      readonly effectId: string;
+      readonly leaseToken: number;
+      readonly retryAt: number;
+      readonly maxAttempts: number;
+    }
   | { readonly op: 'changes'; readonly since: number; readonly limit: number }
   | { readonly op: 'sweep' };
 
-/** Every request carries `at`, the caller's clock: the worker keeps no clock of its own. */
-export type WireRequest = { readonly id: number; readonly at: number } & DbRequest;
+/**
+ * Every request carries `at` (the caller's clock: the worker keeps none of its own, and it is what rows are stamped
+ * with) and `startedAt` + `deadlineMs`: shared-clock time (`sharedClockMs`) when the call began and how
+ * long it had. A request the worker dequeues after `startedAt + deadlineMs` was already answered `timeout` on the main
+ * side, so the worker does not run it.
+ */
+export type WireRequest = {
+  readonly id: number;
+  readonly at: number;
+  readonly startedAt: number;
+  readonly deadlineMs: number;
+} & DbRequest;
 
 export type WireReply =
   | { readonly kind: 'ready'; readonly failure?: DbFailure }
   | { readonly kind: 'answer'; readonly id: number; readonly ok: true; readonly value: unknown }
   | { readonly kind: 'answer'; readonly id: number; readonly ok: false; readonly failure: DbFailure };
+
+/** What the supervisor knows about the worker: a small read for the daemon's doctor and for tests. */
+export interface WorkerHealth {
+  readonly state: 'up' | 'restarting' | 'down' | 'closed';
+  /** Times the worker was terminated and reopened (a thread exit or a stuck call). */
+  readonly restarts: number;
+  readonly lastError?: string;
+  /** Outbox effects out of tries, as of the last claim or release. */
+  readonly deadEffects: number;
+}
 
 /** Thrown inside an operation to answer a typed failure from within a transaction (it rolls back). */
 export class OpFailure extends Error {
@@ -132,3 +208,10 @@ export class OpFailure extends Error {
     this.name = 'OpFailure';
   }
 }
+
+/**
+ * Wall-clock milliseconds read the same way on the main thread and in the worker (`timeOrigin` is each thread's own start
+ * on the wall clock), so a deadline set on one side can be checked on the other. It is a transport detail, not a
+ * clock for rows: rows are stamped with the caller's injected clock (`at`).
+ */
+export const sharedClockMs = (): number => performance.timeOrigin + performance.now();

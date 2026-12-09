@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { tmpdir } from 'node:os';
-import { StoreDamagedError } from '../../../worker-db/index.ts';
+import { SELF_CALLER, StoreDamagedError, openWorkerDb, requestDigest } from '../../../worker-db/index.ts';
 import { type Rig, rig } from './fixtures/worker-db-rig.ts';
 
 const rigs: Rig[] = [];
@@ -18,6 +18,14 @@ afterEach(async () => {
   for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
 });
 
+let ownCount = 0;
+/** A write the store makes for itself: a deterministic request id. */
+const own = () => ({
+  caller: SELF_CALLER,
+  requestId: `own-${++ownCount}`,
+  digest: requestDigest(ownCount),
+  result: 'null',
+});
 const insert = (id: number) => ({ sql: 'INSERT INTO cards (id, title) VALUES (?, ?)', params: [id, `t${id}`] });
 const p99 = (values: number[]): number => [...values].sort((a, b) => a - b)[Math.floor(values.length * 0.99)] ?? 0;
 const quantile = (values: number[], q: number): number =>
@@ -56,7 +64,11 @@ describe('worker-db on a real worker thread: never blocks the main thread', () =
         while (db.inflight() < 64 && next < 10_000) {
           const id = next++;
           void db
-            .mutate({ statements: [insert(id)], changes: [{ entity: 'card', id: `${id}`, tombstone: false }] })
+            .mutate({
+              request: own(),
+              statements: [insert(id)],
+              changes: [{ entity: 'card', id: `${id}`, tombstone: false }],
+            })
             .then(answer => {
               if (!answer.ok) return reject(new Error(`write ${id}: ${answer.error.kind}`));
               if (++finished === 10_000) resolve();
@@ -88,7 +100,7 @@ describe('worker-db on a real worker thread: never blocks the main thread', () =
     const r = await start();
     const db = await r.open();
     const probe = lagProbe();
-    const answers = Array.from({ length: 10_000 }, (_, id) => db.mutate({ statements: [insert(id)] }));
+    const answers = Array.from({ length: 10_000 }, (_, id) => db.mutate({ request: own(), statements: [insert(id)] }));
     expect(db.inflight()).toBe(64);
     const settled = await Promise.all(answers);
     const lags = probe.stop();
@@ -105,7 +117,7 @@ describe('worker-db on a real worker thread: never blocks the main thread', () =
 
   test('the 65th call in flight is busy at once; an expired call keeps its place until the worker answers', async () => {
     const r = await start();
-    const db = await r.open();
+    const db = await r.open({ watchdogDeadlines: 10_000 });
     const slow = db.read<{ c: number }>(
       'WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000000) SELECT count(*) AS c FROM n',
       [],
@@ -145,19 +157,29 @@ describe('worker-db on a real worker thread: exactly once and the standard table
   test('an effect is leased, completed once and survives a reopen of the file', async () => {
     const r = await start();
     const first = await r.open();
-    await first.mutate({ statements: [insert(1)], outbox: [{ effectId: 'e1', kind: 'tell', payload: '{}' }] });
-    expect(await first.claim(5, 60_000)).toMatchObject({ ok: true, value: [{ effectId: 'e1', attempts: 1 }] });
+    await first.mutate({
+      request: own(),
+      statements: [insert(1)],
+      outbox: [{ effectId: 'e1', kind: 'tell', payload: '{}' }],
+    });
+    expect(await first.claim(5, 60_000)).toMatchObject({
+      ok: true,
+      value: { effects: [{ effectId: 'e1', attempts: 1 }] },
+    });
     await first.close();
     const second = await r.open();
-    expect(await second.claim(5, 60_000)).toEqual({ ok: true, value: [] });
-    expect(await second.complete('e1')).toEqual({ ok: true, value: null });
+    expect(await second.claim(5, 60_000)).toEqual({ ok: true, value: { effects: [], dead: 0 } });
+    expect(await second.complete('e1', 1)).toEqual({ ok: true, value: null });
     expect(await second.read('SELECT count(*) AS n FROM outbox')).toEqual({ ok: true, value: [{ n: 0 }] });
   });
 
   test('a result over the page cap is too-large, typed, and the worker keeps answering', async () => {
     const r = await start();
     const db = await r.open();
-    await db.mutate({ statements: [{ sql: 'INSERT INTO cards VALUES (1, ?)', params: ['x'.repeat(300_000)] }] });
+    await db.mutate({
+      request: own(),
+      statements: [{ sql: 'INSERT INTO cards VALUES (1, ?)', params: ['x'.repeat(300_000)] }],
+    });
     expect(await db.page('SELECT * FROM cards LIMIT 5')).toMatchObject({
       ok: false,
       error: { kind: 'too-large', cap: 256 * 1024 },
@@ -229,4 +251,122 @@ describe('worker-db: kill -9 in the middle of a transaction', () => {
     expect(rows.ok && [0, ROWS].includes(rows.value[0]?.n ?? -1)).toBe(true);
     expect(await db.read('PRAGMA integrity_check')).toEqual({ ok: true, value: [{ integrity_check: 'ok' }] });
   }, 120_000);
+});
+
+/** Polls until `ready()` or `ms` pass: a restart is observed through `health()`, never slept on. */
+async function until(ready: () => boolean, ms = 8_000): Promise<void> {
+  const stop = performance.now() + ms;
+  while (!ready()) {
+    if (performance.now() > stop) throw new Error('timed out waiting');
+    await Bun.sleep(5);
+  }
+}
+
+describe('worker-db supervision: a dead or stuck worker is reopened', () => {
+  test('the worker thread is killed: the next call succeeds on a fresh worker and nothing committed is lost', async () => {
+    const r = await start();
+    const db = await r.open();
+    expect((await db.mutate({ request: own(), statements: [insert(1)] })).ok).toBe(true);
+    await r.handles[0]?.terminate();
+    await until(() => db.health().restarts === 1);
+    expect(r.handles).toHaveLength(2);
+    expect(db.health()).toMatchObject({ state: 'up', restarts: 1 });
+    expect(db.health().lastError).toContain('the database worker ended');
+    expect(await db.read('SELECT id FROM cards')).toEqual({ ok: true, value: [{ id: 1 }] });
+    expect((await db.mutate({ request: own(), statements: [insert(2)] })).ok).toBe(true);
+  });
+
+  test('a call that never returns: held calls answer timeout, the worker is replaced, the queue is free again', async () => {
+    const r = await start();
+    const db = await r.open({ deadlineMs: 40 });
+    const forever = 'WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) AS c FROM n';
+    const stuck = db.read(forever);
+    const behind = db.read('SELECT 1 AS one');
+    expect(await stuck).toEqual({ ok: false, error: { kind: 'timeout' } });
+    expect(await behind).toEqual({ ok: false, error: { kind: 'timeout' } });
+    expect(db.inflight()).toBe(2); // both still held: the worker has not answered
+    await until(() => db.health().restarts === 1);
+    expect(db.inflight()).toBe(0);
+    expect(db.health().lastError).toContain('gave no answer');
+    expect(await db.read('SELECT 1 AS one', [], { deadlineMs: 4_000 })).toEqual({ ok: true, value: [{ one: 1 }] });
+    expect((await db.mutate({ request: own(), statements: [insert(7)] }, { deadlineMs: 4_000 })).ok).toBe(true);
+  }, 30_000);
+
+  test('a call made while the worker is being reopened waits for it and succeeds', async () => {
+    const r = await start();
+    const db = await r.open();
+    await r.handles[0]?.terminate();
+    await until(() => db.health().state === 'restarting' || db.health().restarts === 1);
+    expect(await db.read('SELECT 1 AS one', [], { deadlineMs: 4_000 })).toEqual({ ok: true, value: [{ one: 1 }] });
+  });
+
+  test('a sqlite-cache def is refused before any worker starts', async () => {
+    const { defineState } = await import('../../../contract/index.ts');
+    const cache = defineState({ name: 'wdbc', path: 'wdbc.sqlite', store: 'sqlite-cache', format: 1 });
+    let started = 0;
+    const refused = await openWorkerDb({
+      workers: {
+        start: () => {
+          started += 1;
+          throw new Error('must not start');
+        },
+      },
+      url: new URL('./fixtures/worker-db.worker.ts', import.meta.url),
+      def: cache,
+      clock: (await import('../../../host/adapters/clock.ts')).systemClock(),
+    }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(String(refused)).toContain('sqlite');
+    expect(started).toBe(0);
+  });
+});
+
+describe('worker-db on a real worker thread: guarded writes, versions and the outbox end to end', () => {
+  test('a stale write answers stale and a retry with the same request id runs; a replay returns the first version', async () => {
+    const r = await start();
+    const db = await r.open();
+    await db.mutate({ request: own(), statements: [insert(1)] });
+    const request = { caller: 'phone', requestId: 'g', digest: requestDigest({ id: 1 }), result: '{}' };
+    const guarded = (title: string, expectChanges: number) => ({
+      request,
+      statements: [
+        { sql: 'UPDATE cards SET title = ? WHERE id = 1 AND title = ?', params: [title, 'nope'], expectChanges },
+      ],
+    });
+    expect(await db.mutate(guarded('x', 1))).toEqual({
+      ok: false,
+      error: { kind: 'stale', statement: 0, expected: 1, changes: 0 },
+    });
+    expect(await db.read('SELECT count(*) AS n FROM requests WHERE caller = ?', ['phone'])).toEqual({
+      ok: true,
+      value: [{ n: 0 }],
+    });
+    const good = await db.mutate({
+      request,
+      statements: [{ sql: 'UPDATE cards SET title = ? WHERE id = 1', params: ['x'], expectChanges: 1 }],
+      changes: [{ entity: 'card', id: '1', tombstone: false }],
+    });
+    expect(good).toMatchObject({ ok: true, value: { replayed: false, version: 1 } });
+    await db.mutate({ request: own(), statements: [], changes: [{ entity: 'card', id: '2', tombstone: false }] });
+    expect(await db.mutate({ request, statements: [] })).toMatchObject({
+      ok: true,
+      value: { replayed: true, version: 1 },
+    });
+  });
+
+  test('an effect failed three times is dead, counted in health and never claimed again', async () => {
+    const r = await start();
+    const db = await r.open({ maxAttempts: 3 });
+    await db.mutate({ request: own(), statements: [], outbox: [{ effectId: 'e1', kind: 'k', payload: '{}' }] });
+    for (let tries = 1; tries <= 3; tries++) {
+      const claimed = await db.claim(5, 60_000);
+      expect(claimed).toMatchObject({ ok: true, value: { effects: [{ effectId: 'e1', attempts: tries }] } });
+      expect(await db.release('e1', tries, Date.now())).toMatchObject({ ok: true, value: { dead: tries === 3 } });
+      expect(await db.complete('e1', tries - 1)).toEqual({ ok: false, error: { kind: 'lease-lost', effectId: 'e1' } });
+    }
+    expect(await db.claim(5, 60_000)).toEqual({ ok: true, value: { effects: [], dead: 1 } });
+    expect(db.health().deadEffects).toBe(1);
+  });
 });
