@@ -5,6 +5,7 @@ import type { TempDirs } from './adapters/temp-dir.ts';
 import type { SelftestConfigReader } from './check-config.ts';
 import { effectivePermissions, NO_ITEMS, restrictSpawn, spawnPermitted } from './permissions.ts';
 import { pluginStateFolder } from './roots.ts';
+import { WORKER_PROBE_KEY } from '../worker.ts';
 
 /**
  * WHAT `fyd --check` ASKS OF THE PLUGINS (DECISIONS-2 #22): their pure preflight lines, their bounded selftests and the
@@ -342,15 +343,17 @@ interface WorkerReport {
 }
 
 /**
- * Starts the worker program with NO state grant and no `workerData` (so it can open nothing of the home), sends it
- * `{ probe: true }`, and ends it: ready when it answers `probe: true` (and no `ok: false`) inside the timeout.
+ * Starts the worker program with NO state grant (so it can open nothing of the home) and only the probe marker in its
+ * `workerData`, sends it `{ probe: true }`, and ends it: ready when it answers `probe: true` (and no `ok: false`) inside
+ * the timeout. The marker tells a worker that opens state at load (`serveWorkerDb`) to answer the probe instead.
  */
 async function probeWorker(name: string, url: URL, deps: PluginCheckDeps): Promise<WorkerReport> {
   const timeoutMs = deps.workerTimeoutMs ?? WORKER_PROBE_TIMEOUT_MS;
   let handle: ReturnType<WorkersPort['start']>;
   try {
-    // No state grant, no workerData and an EMPTY environment: the probe thread sees nothing of the daemon's.
-    handle = deps.workers.start(url, { name: `${name}-probe`, env: {} });
+    // No state grant, only the probe marker and an EMPTY environment: the probe thread sees nothing of the daemon's.
+    const options = { name: `${name}-probe`, env: {}, workerData: { [WORKER_PROBE_KEY]: true } };
+    handle = deps.workers.start(url, options);
   } catch (error) {
     return { name, ready: false, reason: `it could not be created: ${firstLine(error)}` };
   }

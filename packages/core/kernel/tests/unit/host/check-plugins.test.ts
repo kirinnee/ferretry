@@ -340,8 +340,8 @@ describe('workers: the kernel starts and stops each embedded worker', () => {
     );
     expect(out).toEqual(['workers      housekeeping, pdf-decrypt ready']);
     expect(started.map(entry => entry.options)).toEqual([
-      { name: 'housekeeping-probe', env: {} },
-      { name: 'pdf-decrypt-probe', env: {} },
+      { name: 'housekeeping-probe', env: {}, workerData: { ferretryProbe: true } },
+      { name: 'pdf-decrypt-probe', env: {}, workerData: { ferretryProbe: true } },
     ]);
     expect(terminated).toEqual(['file:///h.ts', 'file:///p.ts']);
   });
@@ -846,7 +846,7 @@ describe('m1-m6: hardening', () => {
     expect(out).toEqual(['z            a evil x  ok  end']);
   });
 
-  test('R689 the worker probe is started with an empty environment and no grant', async () => {
+  test('R689 the worker probe is started with an empty environment, no grant and only the probe marker', async () => {
     let seen: unknown;
     const port: WorkersPort = {
       start: (_url, options): WorkerHandle => {
@@ -855,7 +855,7 @@ describe('m1-m6: hardening', () => {
       },
     };
     await lines(deps([implementation('w', { workers: { a: new URL('file:///a.ts') } })], { workers: port }));
-    expect(seen).toEqual({ name: 'a-probe', env: {} });
+    expect(seen).toEqual({ name: 'a-probe', env: {}, workerData: { ferretryProbe: true } });
     expect(Object.keys(seen as object)).not.toContain('state');
   });
 });

@@ -13,11 +13,11 @@ ensureDom();
 import { McpAppGrants } from '../../../../app/render/mcp-app-bridge.ts';
 import { McpAppHost, verifiedHtml } from '../../../../app/render/mcp-app-host.tsx';
 import type { McpAppPorts } from '../../../../app/render/mcp-app-ports.ts';
-import { type McpAppRef, networkDomainsWanted } from '../../../../app/render/mcp-app-wire.ts';
+import { type AppRef, networkDomainsWanted } from '../../../../app/render/mcp-app-wire.ts';
 
 const HTML = '<!doctype html><p>chart</p>';
 const sha = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
-const REF: McpAppRef = {
+const REF: AppRef = {
   bytes: HTML.length,
   resourceUri: 'ui://c/v',
   server: 'chart',
