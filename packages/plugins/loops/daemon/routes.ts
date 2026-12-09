@@ -28,10 +28,12 @@ import { loopCaller } from './lib/caller.ts';
 import type { LoopsService } from './lib/service.ts';
 import type { LoopSettings } from './lib/settings.ts';
 import { LoopsStoreError } from './lib/store.ts';
+import type { ManualTrigger } from './runner/manual.ts';
 
 const REQUEST_ID_HEADER = 'x-fy-request-id';
 
 export interface LoopRouteDeps {
+  readonly manual: Pick<ManualTrigger, 'run'>;
   readonly service: LoopsService;
   readonly settings: LoopSettings;
   readonly brake: Brake;
@@ -135,6 +137,10 @@ export function loopRoutes(deps: LoopRouteDeps) {
     'POST /v1/loops/:loopId/pause': async (call: CallContext) => {
       const caller = loopCaller(call);
       return await answer(async () => await service.pause(caller, requestId(call), param(call, 'loopId')));
+    },
+    'POST /v1/loops/:loopId/run': async (call: CallContext) => {
+      loopCaller(call);
+      return await answer(async () => await deps.manual.run(param(call, 'loopId'), requestId(call)));
     },
     'POST /v1/loops/:loopId/resume': async (call: CallContext) => {
       const caller = loopCaller(call);

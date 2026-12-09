@@ -1,4 +1,5 @@
-import { type FerretId } from '@ferretry/core-ferrets/contract';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
+import { seconds } from '@ferretry/std';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { openWorkerDb, type WorkerDb } from '@ferretry/kernel/worker-db';
@@ -13,20 +14,28 @@ import { LoopsService } from './lib/service.ts';
 import { LoopSettings } from './lib/settings.ts';
 import { LoopsStore } from './lib/store.ts';
 import { loopRoutes } from './routes.ts';
+import { realPorts } from './runner/adapters.ts';
+import { ManualTrigger } from './runner/manual.ts';
+import { Deadlines } from './runner/deadlines.ts';
+import { Definitions } from './runner/definitions.ts';
+import { RunnerRepo } from './runner/repo.ts';
+import { Runner } from './runner/runner.ts';
+import { eventLoopsOf, SourcePoller } from './runner/sources.ts';
+import { Starter } from './runner/starter.ts';
 
 /** The loops database's worker program: `fyd --check` starts it, and a compiled binary embeds it beside the entry. */
 const LOOPS_DB_WORKER_URL = new URL('./worker/loops-db.worker.ts', import.meta.url);
 
 /**
- * Loops (daemon half, L1): the definition side. It holds the `loops.sqlite` rows on a worker thread (the main thread posts and
- * decodes; it keeps nothing that grows), keeps each loop's row in step with its file (`Reconciler`) and answers the `fy loop`
- * verbs. There is no runner here: nothing starts a ferret yet (L2). The start gate the runner will ask (`halt` row first, then
- * the two files' standing) is already built and tested.
+ * Loops (daemon half): the definition side (L1) and the runner (L2). It holds the `loops.sqlite` rows on a worker thread (the main
+ * thread posts and decodes; it keeps nothing that grows), keeps each loop's row in step with its file (`Reconciler`), answers the
+ * `fy loop` verbs, and runs the loops: the pure rules in `runner/next.ts`, applied by `runner/runner.ts`, started by a job after
+ * the daemon serves (never in `build()`), woken by one timer and a 30-second safety net.
  */
 export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) =>
   implementDaemon(manifest, {
     workers: { 'loops-db': LOOPS_DB_WORKER_URL },
-    build: ({ needs, kernel }) => {
+    build: ({ needs, uses, kernel }) => {
       const opening = openDb(kernel);
       // A damaged file is told once, here; every call after it answers `damaged` through the lazy handle.
       opening.catch((error: unknown) => kernel.log.error('loops.sqlite could not be opened', { error: String(error) }));
@@ -68,9 +77,60 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         );
       });
 
+      // ── the runner (L2) ─────────────────────────────────────────────────────────────────────────────────────────────
+      const repo = new RunnerRepo(lazyDb(opening), nowMs);
+      const ports = realPorts({
+        ferrets: needs.ferrets,
+        runtimes: needs.runtimes,
+        usage: () => uses.usage.current(),
+        projects: () => uses.projects.current(),
+        clock: kernel.clock,
+        log: kernel.log,
+        zone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+        // No source has a `since=` feed on this base yet: a loop that names events waits for the one that ships it.
+        sources: [],
+        bin: 'fy',
+      });
+      const usage = { up: true };
+      const definitions = new Definitions(repo, kernel.config);
+      const starter = new Starter({ repo, ports, definition: loopId => definitions.of(loopId) });
+      const runner = new Runner({
+        repo,
+        ports,
+        definitions,
+        usage,
+        starter,
+        deadlines: new Deadlines(repo, ports, usage),
+        gate: project => reconciler.startGate(project),
+      });
+      const poller = new SourcePoller(repo, ports, eventLoopsOf(repo, definitions));
+      // After the daemon serves: a restart drives every run a crash left `starting` and asks the rules once.
+      kernel.jobs.add({
+        id: 'loops-runner-boot',
+        schedule: { onceAfterStart: true },
+        run: async () => {
+          await opening;
+          await runner.boot();
+        },
+      });
+      kernel.jobs.add({
+        id: 'loops-runner',
+        schedule: { every: seconds(30) },
+        after: ['loops-runner-boot'],
+        run: async () => {
+          await poller.poll();
+          await runner.tick();
+        },
+      });
+      // A file that moves a limit or a trigger is heard at once, not at the next beat.
+      for (const def of [LOOPS_CONFIG, LOOP_PROJECTS_CONFIG, LOOP_CEILING_CONFIG])
+        kernel.config.watch(def, () => kernel.jobs.kick('loops-runner'));
+
+      const manual = new ManualTrigger(repo, definitions, () => kernel.jobs.kick('loops-runner'));
       const api = createLoopsApi(service, store, nowMs);
       return {
         routes: loopRoutes({
+          manual,
           service,
           settings,
           brake,

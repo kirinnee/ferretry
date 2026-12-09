@@ -20,7 +20,10 @@ function rig(answer: unknown = WRITE) {
   const out: string[] = [];
   const err: string[] = [];
   const client = {
-    call: async (route: string, init: Sent['init'] = {}) => (sent.push({ route, init }), answer),
+    call: async (route: string, init: Sent['init'] = {}) => {
+      sent.push({ route, init });
+      return answer;
+    },
   } as unknown as PluginClient;
   const io: TerminalIo = { out: text => out.push(text), err: text => err.push(text), isTty: false };
   const verbs = buildLoopVerbs(client, io);
@@ -123,5 +126,25 @@ describe('fy loop: what it says', () => {
     const r = rig(HELD);
     await r.run('loop pause', ['L1'], { json: true });
     expect(JSON.parse(r.out.join(''))).toEqual(HELD);
+  });
+});
+
+describe('fy loop run', () => {
+  test('asks for one run of the loop and prints the run it queued, as text or as the payload', async () => {
+    const r = rig({ id: 'L1', runId: 'L1:r4' });
+    expect(await r.run('loop run', ['~L1'])).toBe(0);
+    expect(r.sent[0]?.route).toBe('POST /v1/loops/:loopId/run');
+    expect(r.sent[0]?.init.params).toEqual({ loopId: '~L1' });
+    expect(r.sent[0]?.init.headers?.['x-fy-request-id']).toMatch(/^[0-9a-f-]{36}$/u);
+    expect(r.out).toEqual(['L1: queued L1:r4\n']);
+    expect(await r.run('loop run', ['L1'], { json: true })).toBe(0);
+    expect(r.out[1]).toBe('{"id":"L1","runId":"L1:r4"}');
+  });
+
+  test('without a loop it is a usage error and sends nothing', async () => {
+    const r = rig();
+    expect(await r.run('loop run', [])).toBe(2);
+    expect(await r.run('loop run', [''])).toBe(2);
+    expect(r.sent).toEqual([]);
   });
 });

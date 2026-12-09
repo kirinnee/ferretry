@@ -2,6 +2,7 @@ import type { PluginClient, TerminalIo, VerbHandler, VerbInvocation } from '@fer
 import { z } from 'zod';
 import {
   LoopHaltAnswerSchema,
+  LoopRunNowAnswerSchema,
   LoopRowSchema,
   LoopSettingsAnswerSchema,
   LoopWriteAnswerSchema,
@@ -22,6 +23,7 @@ type LoopVerb =
   | 'loop edit'
   | 'loop tighten'
   | 'loop pause'
+  | 'loop run'
   | 'loop resume'
   | 'loop stop'
   | 'loop settings'
@@ -174,6 +176,15 @@ export function buildLoopVerbs(client: PluginClient, io: TerminalIo): Record<Loo
           } as LoopTightenRequest);
     }),
     'loop pause': write('POST /v1/loops/:loopId/pause', 'paused', () => ({})),
+    'loop run': async invocation => {
+      const id = idOf(invocation);
+      if (id === undefined || id === '') return usage('name the loop to run, e.g. ~L12');
+      const answer = LoopRunNowAnswerSchema.parse(
+        await client.call('POST /v1/loops/:loopId/run', { params: { loopId: id }, headers: headers() }),
+      );
+      io.out(asJson(invocation) ? JSON.stringify(answer) : `${answer.id}: queued ${answer.runId}\n`);
+      return OK;
+    },
     'loop resume': write('POST /v1/loops/:loopId/resume', 'resumed', () => ({})),
     'loop stop': write('POST /v1/loops/:loopId/stop', 'stopped', () => ({})),
     'loop settings': async invocation => {

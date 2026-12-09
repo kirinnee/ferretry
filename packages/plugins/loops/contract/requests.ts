@@ -5,7 +5,7 @@
  */
 import { BoardProjectIdSchema } from '@ferretry/plugin-board/contract';
 import { z } from 'zod';
-import { LoopIdSchema } from './ids.ts';
+import { LoopIdSchema, RunIdSchema } from './ids.ts';
 import { LoopBudgetSchema, LoopFileSchema, LoopReportSchema, LoopStopSchema, LoopTriggerSchema } from './loop-file.ts';
 import { LoopTemplateIdSchema } from './templates.ts';
 
@@ -105,3 +105,7 @@ export const LoopHaltAnswerSchema = z.strictObject({
   halted: z.strictObject({ at: z.number().int(), by: z.string() }).nullable(),
 });
 export type LoopHaltAnswer = z.infer<typeof LoopHaltAnswerSchema>;
+
+/** What "Run now" answers once the runner accepts it: the run it queued. */
+export const LoopRunNowAnswerSchema = z.strictObject({ id: LoopIdSchema, runId: RunIdSchema });
+export type LoopRunNowAnswer = z.infer<typeof LoopRunNowAnswerSchema>;

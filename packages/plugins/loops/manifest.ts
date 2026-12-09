@@ -1,5 +1,8 @@
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
+import { ProjectsPort } from '@ferretry/plugin-projects/contract';
+import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
+import { UsagePort } from '@ferretry/plugin-usage/contract';
 import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
 import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG, LOOPS_CONFIG, LOOPS_STORE, LoopsPort } from './contract/index.ts';
 
@@ -27,7 +30,10 @@ export default definePlugin({
   core: false,
   kinds: ['command'],
 
-  needs: { ferrets: FerretsPort },
+  needs: { ferrets: FerretsPort, runtimes: RuntimesPort },
+  // Usage prices a run and reads a login's quota; Projects says where a project lives. Absent, a price is "not known" (counted at the
+  // run budget) and a project has no folder, so its runs are refused with that sentence.
+  uses: { usage: UsagePort, projects: ProjectsPort },
   provides: { loops: LoopsPort },
 
   actions: {
@@ -108,6 +114,16 @@ export default definePlugin({
         audit: configured,
         guard: TEXT,
         naturallyIdempotent: STORED,
+      }),
+      // Run now: the owner's alone. One queued run of a loop that is on, keyed by the request id (a retry is the same run).
+      route('POST /v1/loops/:loopId/run', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: configure,
+        noStore: true,
+        audit: configured,
+        guard: TEXT,
+        naturallyIdempotent: 'the run is keyed by the request id: the same id is the same run',
       }),
       // The owner's alone: a ferret never resumes a loop, writes the limits that bind every loop of a project, or pulls the brake.
       route('POST /v1/loops/:loopId/resume', {
@@ -206,6 +222,11 @@ export default definePlugin({
       }),
       verb('loop pause', {
         summary: 'pause a loop you made (or a run pauses its own loop)',
+        args: [{ name: 'id', help: 'the loop' }],
+        options: [{ flag: '--json', help: 'print the protocol payload' }],
+      }),
+      verb('loop run', {
+        summary: "run a loop now (the owner's): one queued run, started as soon as the limits allow",
         args: [{ name: 'id', help: 'the loop' }],
         options: [{ flag: '--json', help: 'print the protocol payload' }],
       }),

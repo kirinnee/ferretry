@@ -1,6 +1,7 @@
+import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { deviceStanding, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
-import { testHost } from '@ferretry/kernel/testing';
+import { type DrivenClock, testHost } from '@ferretry/kernel/testing';
 import type { LoopRow } from '../../contract/index.ts';
 import { loopsDaemon } from '../../daemon/index.ts';
 import { memoryDb } from './memory-db.ts';
@@ -30,8 +31,15 @@ const judge = (input: {
     ? ('apply' as const)
     : ('hold' as const);
 
-export async function world(config: Record<string, unknown> = { loops: { rounds: ROUNDS } }) {
-  const ferrets = new FakeFerrets();
+export async function world(
+  config: Record<string, unknown> = { loops: { rounds: ROUNDS } },
+  extra: {
+    readonly clock?: DrivenClock;
+    readonly ferrets?: FakeFerrets;
+    readonly uses?: Record<string, unknown>;
+  } = {},
+) {
+  const ferrets = extra.ferrets ?? new FakeFerrets();
   ferrets.add({ id: ferretId('fy-lead') });
   ferrets.add({ id: ferretId('fy-helper'), parent: ferretId('fy-lead') });
   ferrets.add({ id: ferretId('fy-other') });
@@ -41,7 +49,14 @@ export async function world(config: Record<string, unknown> = { loops: { rounds:
   db.exec("INSERT INTO loops (slug, project, state, creator) VALUES ('by-hand', 'unfiled', 'off', 'owner')");
   let who = ownerStanding();
   const gate = Object.assign(new StandInAdmission(() => who), { judgeConfigWrite: judge });
-  const host = await testHost({ plugins: [loopsDaemon(async () => db)], gate, fakes: { ferrets }, config });
+  const host = await testHost({
+    plugins: [loopsDaemon(async () => db)],
+    gate,
+    fakes: { ferrets, runtimes: fakeRuntimes() },
+    config,
+    ...(extra.uses === undefined ? {} : { uses: extra.uses }),
+    ...(extra.clock === undefined ? {} : { clock: extra.clock }),
+  });
   const as = (standing: typeof who) => {
     who = standing;
   };

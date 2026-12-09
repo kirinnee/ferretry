@@ -1,3 +1,4 @@
+import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
 import { describe, expect, test } from 'bun:test';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { StandInAdmission } from '@ferretry/core-gate/contract/testing';
@@ -303,7 +304,7 @@ describe('a loop file moves its row', () => {
     const again = await testHost({
       plugins: [loopsDaemon(async () => paused.db)],
       gate: new StandInAdmission(() => ownerStanding()),
-      fakes: { ferrets: new FakeFerrets() },
+      fakes: { ferrets: new FakeFerrets(), runtimes: fakeRuntimes() },
       config: { loops: { rounds: ROUNDS } },
     });
     expect(paused.db.rows<{ state: string }>("SELECT state FROM loops WHERE slug = 'rounds'")[0]?.state).toBe('paused');
