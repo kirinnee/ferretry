@@ -3,8 +3,8 @@
  * `?theme=<family>-<mode>&talk=hearing|working|refused|notinstalled|speaking|lost|unreachable|slow`. `slow`: the link is in high
  * performance mode (what Connections publishes), so pressing starts on the phone with its banner and no stream opens. `lost`: the machine drops the stream
  * mid-chat and the panel carries on with the phone's own engine; `unreachable`: the machine cannot be reached on press. The
- * phone's engine is a scripted recognition (it "hears" one sentence, then a pause) and its send route is a fake that records
- * the messages in `window.__fake.sent`. The stand-in composer is a text box holding the draft
+ * phone's engine is a scripted recognition (it "hears" one sentence, then a pause) and its send is a stand-in for
+ * Conversation's outbox (`enqueueSend`) that records the messages in `window.__fake.sent`. The stand-in composer is a text box holding the draft
  * "half a thought" and a Send button, so the page can prove the composer is hidden while voice mode is on and that the SAME
  * box (draft intact) is back after End. A fake microphone sends silent units (loud ones once `window.__loud` is set: the person
  * talking); nothing here records audio. `speaking`: `window.__read()` hands a reply to the page's read-aloud controller and the
@@ -25,6 +25,7 @@ import { publishLinkMode } from '@ferretry/plugin-connections/contract';
 import { VoiceModeButton } from '../../../../app/components/voice-mode-button.tsx';
 import { VoiceModeSlot } from '../../../../app/components/voice-mode-panel.tsx';
 import { PhoneSession } from '../../../../app/components/voice-mode-phone.tsx';
+import type { EnqueueSend } from '../../../../app/lib/voice-mode/phone-send.ts';
 import { DEFAULT_STT_SETTINGS } from '../../../../app/lib/stt/stt-settings.ts';
 import type { CaptureMonitor, MicMeterPort } from '../../../../app/lib/stt/level-monitor.ts';
 import { daemonConnection } from '../../../../app/shell-voice.ts';
@@ -118,15 +119,17 @@ setInterval(() => {
   }, 700);
 }, 50);
 
+/** The phone's turns go to Conversation's outbox, not a route of the voice plugin's own: this one keeps what it was handed. */
+const enqueueSend: EnqueueSend = async (_ferretId, text) => {
+  fake.sent.push(text);
+  return { queued: true };
+};
+
 const client = {
   call: async (route: string, init?: { body?: { message?: string; ferretId?: string; session?: string } }) => {
     if (route === 'POST /v1/voice/entry') {
       fake.entries.push({ ferretId: init?.body?.ferretId ?? '', session: init?.body?.session ?? '' });
       return { sent: true };
-    }
-    if (route === 'POST /v1/ferrets/:ferretId/send') {
-      fake.sent.push(init?.body?.message ?? '');
-      return { ferret: 'ferret-1', disposition: 'delivered' };
     }
     fake.reads += 1;
     if (talk === 'unreachable') throw new Error('offline');
@@ -276,6 +279,7 @@ function Scene() {
                 client={client as never}
                 daemon={daemonConnection({ daemonId: 'd', baseUrl: 'http://127.0.0.1:1', deviceId: 'x' })}
                 dictation={{ recognition, meter }}
+                enqueueSend={enqueueSend}
                 settings={{ ...DEFAULT_STT_SETTINGS, engine: 'browser', enhancement: false }}
               />
             )}
