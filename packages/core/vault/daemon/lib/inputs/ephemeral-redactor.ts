@@ -13,11 +13,11 @@ export class EphemeralAwareRedactor implements TextRedactor {
   ) {}
 
   async redact(text: string): Promise<string> {
-    return await this.batch(scrub => scrub.text(text));
+    return await this.scoped(async scrub => await scrub.textAsync(text));
   }
 
   async redactData(value: unknown): Promise<unknown> {
-    return await this.batch(scrub => scrub.data(value));
+    return await this.scoped(async scrub => await scrub.dataAsync(value));
   }
 
   async batch<T>(work: (scrub: Scrub) => T): Promise<T> {

@@ -1,0 +1,12 @@
+# The Bun dependency hash: the ONE owner of it (docs/standards/nix/index.md). One line per lockfile state,
+#   <installDigest> <outputHash>
+# looked up by nix/ferretry.nix under the digest of the install inputs as they are now, so a line for any
+# other digest is never read. Append-only: never edit a line by hand. When the inputs change and no line has
+# their digest, `scripts/validate/bun-deps-hash.sh --refresh` builds the dependencies, takes the `got:` hash
+# and appends the line (and keeps the newest 50). `.gitattributes` marks this file merge=union, so two
+# branches that each add a line merge without a conflict; the line for the merged lockfile is then added
+# by the same command, which is expected after a lockfile merge.
+8694efa3c11fb5990f5aebc64a9304e502c3dfd059e8537e7abe446739d8510a sha256-IZsDevHTe5b8ScAiqORJT7jGa9+3a+0M9dHEqhKyOHI=
+ec876cc8e0bbc55afbc09fe29e3da12f2e7c79dff43824eb2da0944cbe8993d6 sha256-PFvNW2QbofID+G/RNrGGqHU4b22JcRNGMMd3ORubuLA=
+45f9fa8c2c16b3e4734979c2b08d6b2c4e7570ba7d56f146e0f95dae7e4c3595 sha256-MvSf6OZbzxUnwUVay+u+geGCqD0FEa+ibGpre6o4Whs=
+bd2de39ee5bc3839d3f562437be154d78834bb1e7a9e4fe9d7c0ca332b34b397 sha256-fFyWJDiNnOCOPYfIYvQP37s1xiWSHx2/UMsC7jlRhAI=

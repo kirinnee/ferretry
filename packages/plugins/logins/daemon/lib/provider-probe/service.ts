@@ -2,6 +2,7 @@ import type { Credential } from '../shared/credential.ts';
 import type { ProviderPreset } from '../presets/schema.ts';
 import type { LoginId, LoginTestCode, LoginTestResult } from '../../../contract/index.ts';
 import type { AuthorizedOutcome } from '@ferretry/core-vault/contract';
+import { activeDisable } from '../shared/disabled.ts';
 import { planDerivedModelList } from './derived-list.ts';
 import { planProviderProbe, type ProviderProbePlan } from './plan.ts';
 import type { ProviderProbeClock, ProviderProbePort } from './ports.ts';
@@ -91,6 +92,8 @@ export interface ProviderProbeSubject {
   readonly id: string;
   readonly credential: Credential;
   readonly preset: ProviderPreset | undefined;
+  /** The login's sign-in has ended (the health level): a list read must not put its key on a request. */
+  readonly ended?: boolean;
 }
 
 export class ProviderProbeService {
@@ -144,9 +147,17 @@ export class ProviderProbeService {
    * for the list service to read the ids from. `undefined` for every login that has no such read (a sign-in, a preset
    * with no key, a Test that is a quota read or an inference, a refusal), and for any answer that is not a 2xx body: the
    * caller keeps the list it had. Nothing is spent, and the body goes no further than the caller.
+   *
+   * A login that is switched off (a `disabled` block in effect) or ended is not asked at all: its key stays on this
+   * machine, and the answer is `undefined` ('unavailable'), so the list it had stands.
    */
   async listModels(subject: ProviderProbeSubject): Promise<{ readonly payload: unknown } | 'failed' | undefined> {
     if (subject.credential.store !== 'environment') return undefined;
+    if (
+      subject.ended === true ||
+      activeDisable(subject.credential.disabled, Date.parse(this.parts.clock.now())) !== undefined
+    )
+      return undefined;
     // A login made from no preset asks its own address (a keys-only add); one made from a preset asks as the preset says.
     const plan =
       subject.preset === undefined

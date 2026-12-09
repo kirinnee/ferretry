@@ -150,7 +150,9 @@ export class EphemeralValues {
       holdsEncodedValue: (bytes, minimumValueLength, wideOnly, additional) =>
         scrub.holdsEncodedValue(bytes, minimumValueLength, wideOnly, entries(additional)),
       text: (text, cut = false, additional) => scrub.text(text, cut, entries(additional)),
+      textAsync: (text, cut = false, additional) => scrub.textAsync(text, cut, entries(additional)),
       data: (value, additional) => scrub.data(value, entries(additional)),
+      dataAsync: (value, additional) => scrub.dataAsync(value, entries(additional)),
       cover: (text, additional, minimumValueLength) => scrub.cover(text, entries(additional), minimumValueLength),
       coverAsync: (text, additional, minimumValueLength) =>
         scrub.coverAsync(text, entries(additional), minimumValueLength),

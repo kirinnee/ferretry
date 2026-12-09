@@ -107,8 +107,13 @@ export interface Scrub {
     wideOnly?: boolean,
     additional?: readonly MaskValue[],
   ): Promise<boolean>;
+  /** Synchronous: it cannot hand the event loop back, so a caller whose text may be large (a transcript, a tool output) uses {@link textAsync}. */
   text(text: string, cut?: boolean, additional?: readonly MaskValue[]): string;
+  /** {@link text} for a text of any size: sliced by work, the event loop handed back between slices. Await it inside the read. */
+  textAsync(text: string, cut?: boolean, additional?: readonly MaskValue[]): Promise<string>;
   data(value: unknown, additional?: readonly MaskValue[]): unknown;
+  /** {@link data} for a value of any size: every string through {@link textAsync}'s cover, and the loop handed a turn wherever the walk has held it for a slice. */
+  dataAsync(value: unknown, additional?: readonly MaskValue[]): Promise<unknown>;
   /** WHERE `text` holds a known value: merged ranges of UTF-16 offsets, never the value. For masking by position. Synchronous: it cannot hand the event loop back, so a caller with a large text uses {@link coverAsync}. */
   cover(text: string, additional?: readonly MaskValue[], minimumValueLength?: number): readonly TextRange[];
   /** {@link cover} for a text of any size: sliced by work, the event loop handed back between slices. Await it inside the read. */
@@ -170,11 +175,11 @@ export class SecretRedactor implements TextRedactor {
   }
 
   async redact(text: string): Promise<string> {
-    return await this.batch(scrub => scrub.text(text));
+    return await this.scoped(async scrub => await scrub.textAsync(text));
   }
 
   async redactData(value: unknown): Promise<unknown> {
-    return await this.batch(scrub => scrub.data(value));
+    return await this.scoped(async scrub => await scrub.dataAsync(value));
   }
 
   async batch<T>(work: (scrub: Scrub) => T): Promise<T> {
@@ -227,6 +232,27 @@ export function scrubValues(opened: () => OpenedMasks): Scrub {
       );
     return value;
   };
+  /** {@link data} walking the same shapes, every string masked by the sliced cover, and a turn handed back wherever the walk has held the thread for a slice. */
+  const dataAsync = async (value: unknown, found: Masks, pace: Pace): Promise<unknown> => {
+    if (typeof value === 'string') {
+      const masked = await redactOutputAsync(value, found, false);
+      await pace();
+      return masked;
+    }
+    if (Array.isArray(value)) {
+      const items: unknown[] = [];
+      for (const item of value) items.push(await dataAsync(item, found, pace));
+      return items;
+    }
+    if (value !== null && typeof value === 'object') {
+      const entries: [string, unknown][] = [];
+      for (const [key, item] of Object.entries(value))
+        entries.push([await redactOutputAsync(key, found, false), await dataAsync(item, found, pace)]);
+      await pace();
+      return Object.fromEntries(entries);
+    }
+    return value;
+  };
   return {
     holdsEncodedValue: async (bytes, minimumValueLength, wideOnly, additional) => {
       const found = masks(additional);
@@ -239,19 +265,20 @@ export function scrubValues(opened: () => OpenedMasks): Scrub {
       );
     },
     text: (text, cut = false, additional) => redactOutput(text, masks(additional), cut),
+    textAsync: async (text, cut = false, additional) => await redactOutputAsync(text, masks(additional), cut),
     data: (value, additional) => data(value, masks(additional)),
+    dataAsync: async (value, additional) => await dataAsync(value, masks(additional), pacer()),
     cover: (text, additional, minimumValueLength) =>
       mergeRanges(
         matches(text, masks(additional), false, minimumValueLength).map(({ start, end }) => ({ start, end })),
       ),
-    coverAsync: async (text, additional, minimumValueLength) => {
-      const found = masks(additional);
-      const vault: KeyedMatch[] = [];
-      for (const matcher of found.matchers) vault.push(...(await matcher.matchesAsync(text, minimumValueLength)));
-      return mergeRanges(
-        collect(text, found, false, minimumValueLength, vault).map(({ start, end }) => ({ start, end })),
-      );
-    },
+    coverAsync: async (text, additional, minimumValueLength) =>
+      mergeRanges(
+        (await matchesAsync(text, masks(additional), false, minimumValueLength)).map(({ start, end }) => ({
+          start,
+          end,
+        })),
+      ),
     fingerprint: additional => {
       const found = masks(additional);
       return fingerprintOfValues(
@@ -323,6 +350,29 @@ function matches(text: string, masks: Masks, cut: boolean, minimumValueLength = 
   );
 }
 
+/** {@link matches}, with the vault's matchers asked through their sliced scan: the event loop is handed back wherever a budget of work has passed. */
+async function matchesAsync(text: string, masks: Masks, cut: boolean, minimumValueLength = 0): Promise<Match[]> {
+  const vault: KeyedMatch[] = [];
+  // A loop, not `push(...found)`: a text full of a short value has more matches than a call may take as arguments.
+  for (const matcher of masks.matchers)
+    for (const match of await matcher.matchesAsync(text, minimumValueLength)) vault.push(match);
+  return collect(text, masks, cut, minimumValueLength, vault);
+}
+
+/** Milliseconds the walk of a large value holds the thread before it hands the event loop a turn (a macrotask: `Bun.sleep(0)`, never `setImmediate`). */
+const SLICE_MS = 8;
+
+/** `await pace()` hands the event loop a turn once the caller has held the thread for {@link SLICE_MS}. */
+type Pace = () => Promise<void>;
+function pacer(): Pace {
+  let turn = performance.now();
+  return async () => {
+    if (performance.now() - turn < SLICE_MS) return;
+    await Bun.sleep(0);
+    turn = performance.now();
+  };
+}
+
 /** Every match of one text, given what the vault's matchers found in it (sync or sliced: the caller chose). */
 function collect(
   text: string,
@@ -365,7 +415,16 @@ function collect(
 
 /** Today's whole-value and cut-prefix rules, with their ranges collected before replacing any bytes. */
 function redactOutput(text: string, masks: Masks, cut: boolean): string {
-  const found = matches(text, masks, cut);
+  return replaced(text, matches(text, masks, cut));
+}
+
+/** {@link redactOutput} with the matching sliced by work: for a text of any size. */
+async function redactOutputAsync(text: string, masks: Masks, cut: boolean): Promise<string> {
+  return replaced(text, await matchesAsync(text, masks, cut));
+}
+
+/** The text with every run of `found` (sorted by start) replaced by its marker. */
+function replaced(text: string, found: readonly Match[]): string {
   let output = '';
   let at = 0;
   for (let index = 0; index < found.length; ) {
