@@ -47,7 +47,9 @@ describe('the app with a harness Logins has no behaviour for', () => {
     expect(keysOfSubject('keys:claude')).toBe('claude-code');
     expect(keysOfSubject('keys:codex')).toBe('codex');
     expect(keysOfSubject('harness:codex')).toBeUndefined();
-    expect(keysOfSubject('keys:gemni')).toBeUndefined();
+    // Any other well-shaped word is a registered tool's own key: unknown to the daemon, the panel then offers it nothing.
+    expect(keysOfSubject('keys:gemni')).toBe('gemni');
+    expect(keysOfSubject('keys:Gemni')).toBeUndefined();
     expect(keysOfSubject(undefined)).toBeUndefined();
   });
 
