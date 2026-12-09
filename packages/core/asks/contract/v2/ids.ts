@@ -56,3 +56,9 @@ export const RaiseMetaSchema = RequestMetaSchema.extend({
   message: 'a standing raise names its raiseKey',
 });
 export type RaiseMeta = z.infer<typeof RaiseMetaSchema>;
+
+/**
+ * The id the MACHINE AGENDA goes by: the daemon's own ledger for notices that belong to no ferret. No ferret can hold it:
+ * sessions are minted by the daemon from `<base36 ms>-<hex>`. Declared here so v2 owns it; the v4 snapshot re-exports it.
+ */
+export const MACHINE_AGENDA_ID = 'machine-agenda';

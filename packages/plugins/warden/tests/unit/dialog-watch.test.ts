@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { fakeAsks } from '../support/asks.ts';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
 import { agendaDialogNotices, ferretDialogs } from '../../daemon/dialogs.ts';
@@ -413,7 +413,7 @@ describe('reading the ferrets that are parked on a dialog', () => {
 describe('the dialog notice over the Warden agenda', () => {
   it('should raise one plain notice on the ferret’s own board, leave a standing one alone, and close it with its episode', async () => {
     // Arrange
-    const asks = new FakeAsks();
+    const asks = fakeAsks();
     const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
     const port = agendaDialogNotices(agenda);
     const notice = dialogNotice(watched('f1'));
