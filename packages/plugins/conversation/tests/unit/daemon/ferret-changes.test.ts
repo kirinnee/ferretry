@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import type { FerretChangedPayload } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { HookInvoker } from '@ferretry/kernel/manifest';
@@ -105,7 +105,7 @@ async function conversation() {
   } as typeof daemon;
   const host = await testHost({
     plugins: [implementation],
-    fakes: { mailbox: new FakeMailbox(), ferrets, asks: new FakeAsks() },
+    fakes: { mailbox: new FakeMailbox(), ferrets, asks: new StubAsksV2() },
     clock: fixedClock('2026-11-07T09:00:00Z'),
   });
   const changed = (payload: FerretChangedPayload) => built.half?.hooks['ferret.changed'](payload);

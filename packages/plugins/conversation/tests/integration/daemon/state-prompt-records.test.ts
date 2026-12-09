@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { AskRef } from '@ferretry/core-asks/contract';
+import type { AskId } from '@ferretry/core-asks/contract/v2';
 import { CONVERSATION_STATE, PROMPT_WAIT_STATE } from '../../../contract/index.ts';
 import { PromptAsks, type PromptRoster } from '../../../daemon/prompts/adapters/prompt-asks.ts';
 import { StatePromptRecords } from '../../../daemon/prompts/adapters/state-prompt-records.ts';
@@ -35,12 +35,11 @@ describe('the state-backed prompt records', () => {
   test('a restart in the middle of a wait finds the same card through the state files, and the same prompt later is the next occurrence', async () => {
     const state = memoryStatePort(CONVERSATION_STATE);
     const roster: PromptRoster[] = [{ id: 'f1', state: 'idle' }];
-    const raised = new Map<string, AskRef>();
+    const raised = new Map<string, AskId>();
     const port = {
-      raise: async (draft: { entry: unknown; ferret?: string }) =>
-        raised.get(String(draft.entry)) ??
-        (raised.set(String(draft.entry), { ferret: draft.ferret ?? '', id: `A${raised.size + 1}` } as AskRef),
-        raised.get(String(draft.entry))!),
+      raise: async (_input: unknown, meta: { raiseKey?: string }) =>
+        raised.get(String(meta.raiseKey)) ??
+        (raised.set(String(meta.raiseKey), `A${raised.size + 1}` as AskId), raised.get(String(meta.raiseKey))!),
       close: async () => undefined,
     };
     let read: { turnState: string; permissionRequest?: unknown } = {

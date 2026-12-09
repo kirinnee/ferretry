@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import mailboxDaemon from '@ferretry/core-mailbox/daemon';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import type { FerretId, FerretTurnDocument, FerretTurns } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fixedClock, owner, testHost } from '@ferretry/kernel/testing';
@@ -45,7 +45,7 @@ async function world(documents: readonly FerretTurnDocument[]) {
   ferrets.documents = documents;
   const host = await testHost({
     plugins: [mailboxDaemon, daemon, wardenStandIn],
-    fakes: { ferrets, asks: new FakeAsks() },
+    fakes: { ferrets, asks: new StubAsksV2() },
     clock: fixedClock('2026-11-08T09:00:00Z'),
   });
   const get = async (name: string, ferret = 'f1') =>

@@ -12,6 +12,16 @@ export * from './page.ts';
 export * from './receipts.ts';
 export * from './sources.ts';
 
+// Snapshot-folder constants plugins still need (A1 decides whether they survive). Re-exported, never copied.
+export {
+  AgendaFormFieldSchema,
+  agendaFormProblems,
+  type AgendaFormField,
+} from '../snapshot/agenda.ts';
+export { parseAgendaMessage } from '../snapshot/agenda-message.ts';
+export * from './delivery.ts';
+export * from './owner-chat.ts';
+
 /**
  * Non-API symbols a consumer still reads (the reference grammar, the agenda-context hook, the list snapshot). They live in
  * files A1 keeps; re-exported here so a v2 consumer imports nothing from the v1 barrel, which goes in A1. Never copy them.

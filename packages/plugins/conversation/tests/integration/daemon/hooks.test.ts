@@ -1,4 +1,5 @@
 import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import mailboxDaemon from '@ferretry/core-mailbox/daemon';
 import { describe, expect, test } from 'bun:test';
 import { fixedClock, owner, testHost } from '@ferretry/kernel/testing';
@@ -9,7 +10,7 @@ import { KeyedSerialExecutor } from '../../../daemon/seams/keyed-serial-executor
 import type { HarnessGate } from '@ferretry/core-mailbox/contract';
 import { buildConversationA } from '../../support/conversation-half.ts';
 import { TurnBoundaries } from '../../../daemon/turns/lib/index.ts';
-import { AskIdSchema } from '@ferretry/core-asks/contract';
+import { type AskFull, AskIdSchema } from '@ferretry/core-asks/contract/v2';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 
 /** Neither action of the harness seam is used here, so both are held back. */
@@ -54,7 +55,7 @@ describe('message.before-send', () => {
           list: async () => [],
           resolve: async () => ({ kind: 'unknown' as const }),
         },
-        asks: { get: async () => undefined },
+        asks: new StubAsksV2(),
       },
       clock: fixedClock('2026-11-06T09:00:00Z'),
     });
@@ -73,7 +74,7 @@ describe('message.before-send', () => {
           list: async () => [],
           resolve: async () => ({ kind: 'unknown' as const }),
         },
-        asks: { get: async () => undefined },
+        asks: new StubAsksV2(),
       },
       clock: fixedClock('2026-11-06T09:00:00Z'),
     });
@@ -94,7 +95,7 @@ describe('turn.ended', () => {
           list: async () => [],
           resolve: async () => ({ kind: 'unknown' as const }),
         },
-        asks: { get: async () => undefined },
+        asks: new StubAsksV2(),
       },
       clock: fixedClock('2026-11-06T09:00:00Z'),
     });
@@ -141,7 +142,10 @@ describe('an answered ask', () => {
     const kernel = { state, clock, events: { publish: async () => undefined }, ids: { mint: () => 'id' } } as never;
     return { state: state as never, kernel };
   }
-  const build = (kernel: never, asks: { get(id: string): Promise<unknown> }) =>
+  /** The ask as `show` reads it: only what the draft rules look at. */
+  const shown = (id: string, state: 'open' | 'answered' | 'dismissed', from: string | undefined = 'f1') =>
+    ({ id, state, ...(from === undefined ? {} : { from }) }) as unknown as AskFull;
+  const build = (kernel: never, asks: { show(id: string): Promise<AskFull | undefined> }) =>
     buildConversationA({
       kernel,
       mailbox: new FakeMailbox(),
@@ -150,7 +154,7 @@ describe('an answered ask', () => {
         list: async () => [],
         resolve: async () => ({ kind: 'unknown' as const }),
       } as never,
-      asks: asks as never,
+      asks: { ...asks, registerSource: () => undefined } as never,
       hooks: {
         observe: () => undefined,
         transform: async (_hook: unknown, value: unknown) => ({ ok: true, value }),
@@ -162,27 +166,27 @@ describe('an answered ask', () => {
     const { state, kernel } = world();
     const repository = new StateDraftRepository(state, new KeyedSerialExecutor());
     for (const slot of [undefined, 'A7', 'A8']) await repository.save(snapshot(slot) as never);
-    const half = build(kernel, { get: async (id: string) => ({ id, state: 'answered', ferret: 'f1' }) });
-    await half.onAskAnswered({ ferret: 'f1', askId: AskIdSchema.parse('A7') });
+    const half = build(kernel, { show: async (id: string) => shown(id, 'answered') });
+    await half.onAnswered({ ask: AskIdSchema.parse('A7') });
     expect(await repository.items('f1' as never)).toEqual(['A8']);
     expect(await repository.load('f1')).toBeDefined();
     half.stop();
   });
 
-  test('an answer on another ferret’s board leaves this ferret’s drafts alone', async () => {
+  test('an answer to another ferret’s ask leaves this ferret’s drafts alone', async () => {
     const { state, kernel } = world();
     const repository = new StateDraftRepository(state, new KeyedSerialExecutor());
     await repository.save(snapshot('A7') as never);
-    const half = build(kernel, { get: async () => undefined });
-    await half.onAskAnswered({ ferret: 'f2', askId: AskIdSchema.parse('A7') });
+    const half = build(kernel, { show: async (id: string) => shown(id, 'answered', 'f2') });
+    await half.onAnswered({ ask: AskIdSchema.parse('A7') });
     expect(await repository.items('f1' as never)).toEqual(['A7']);
     half.stop();
   });
 
   test('an open item has a reply box and a closed one has none', async () => {
     const { kernel } = world();
-    const open = build(kernel, { get: async (id: string) => ({ id, state: 'open', ferret: 'f1' }) });
-    const closed = build(kernel, { get: async (id: string) => ({ id, state: 'closed', ferret: 'f1' }) });
+    const open = build(kernel, { show: async (id: string) => shown(id, 'open') });
+    const closed = build(kernel, { show: async (id: string) => shown(id, 'dismissed') });
     expect((await open.api.draft('f1' as never, 'A7' as never)).rev).toBe(0);
     await closed.api.draft('f1' as never, 'A7' as never).then(
       () => expect.unreachable('a closed item has no draft'),

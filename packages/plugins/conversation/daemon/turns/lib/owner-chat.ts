@@ -3,7 +3,7 @@ import {
   type AskOwnerChatLookup,
   type AskOwnerChatMessage,
   parseAgendaMessage,
-} from '@ferretry/core-asks/contract';
+} from '@ferretry/core-asks/contract/v2';
 import type { SendRecord } from '../../seams/ledger-types.ts';
 import { tryParseSessionId, type SessionId } from '../../seams/ferret-id.ts';
 import type { QueuedMessage } from '@ferretry/core-mailbox/contract';

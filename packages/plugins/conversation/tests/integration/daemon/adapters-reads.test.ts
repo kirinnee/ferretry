@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FakeAsks, entryId, sourceKey } from '@ferretry/core-asks/contract/testing';
-import type { AskSummary } from '@ferretry/core-asks/contract';
+import type { AskId, AskRow, RaiseInput } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { historyFilesOver, type TranscriptEntry, type TranscriptReader } from '@ferretry/core-ferrets/contract';
 import type { Redaction } from '@ferretry/kernel/contract';
 import { diskRoot } from '@ferretry/kernel/testing';
@@ -199,131 +199,101 @@ describe('a ferret’s conversation read through its harness’s transcript read
 });
 
 describe('the asks as work for the search', () => {
-  test('every ask is work with its subject, its standing in the Inbox’s words, and open or closed', async () => {
-    const asks = new FakeAsks();
-    const draft = (entry: string) => ({
-      source: sourceKey('ferret'),
-      ref: {},
-      entry: entryId(entry),
-      kind: 'task' as const,
-      subject: `Do ${entry}`,
-      why: 'because',
-      raisedBy: { kind: 'ferret' as const, ferret: 'f1' },
-      ferret: 'f1',
-    });
-    const open = await asks.raise(draft('e1'));
-    const answered = await asks.raise(draft('e2'));
-    const closed = await asks.raise(draft('e3'));
-    asks.answerAs(answered, 'done');
-    await asks.close(closed, 'withdrawn');
+  const raise = (n: number, extra: Partial<RaiseInput> = {}): RaiseInput => ({
+    kind: 'task',
+    title: `Do e${n}`,
+    why: `because ${n}`,
+    raisedBy: 'agent',
+    from: 'f1',
+    ...extra,
+  });
+
+  test('every ask is work with its title, its standing in the Inbox’s words, and open or closed', async () => {
+    const store = new StubAsksV2Store();
+    const asks = store.view('f1');
+    const open = await asks.raise(raise(1), { requestId: 'r1' });
+    const answered = await asks.raise(raise(2), { requestId: 'r2' });
+    const closed = await asks.raise(raise(3), { requestId: 'r3' });
+    await store.view('agenda').answer(answered, { effect: 'done' }, { requestId: 'a2', by: 'host' });
+    await asks.close(closed, { reason: 'withdrawn' }, { requestId: 'c3' });
 
     const works = await asksSource(asks).list();
 
-    const standing = Object.fromEntries(works.map(work => [work.key, work.identity]));
-    expect(
-      Object.values(standing)
-        .map(identity => [identity.standing, identity.state])
-        .sort(),
-    ).toEqual([
+    expect(works.map(work => [work.identity.standing, work.identity.state]).sort()).toEqual([
       ['answered', 'closed'],
       ['closed', 'closed'],
       ['open', 'open'],
     ]);
-    expect(works.map(work => work.fields[1])).toContainEqual(['title', 'Do e1']);
-    expect(open.id).toBeDefined();
-  });
-
-  test('an answered ask is findable by what was answered, whichever form the answer took, and by nothing it did not carry', async () => {
-    const asks = new FakeAsks();
-    const draft = (entry: string) => ({
-      source: sourceKey('ferret'),
-      ref: {},
-      entry: entryId(entry),
-      kind: 'task' as const,
-      subject: `Do ${entry}`,
-      why: 'because',
-      raisedBy: { kind: 'ferret' as const, ferret: 'f1' },
-      ferret: 'f1',
-    });
-    const answers = [
-      { kind: 'multiple-choice', choice: 'Blue' },
-      { kind: 'open-question', answer: 'typed words' },
-      { kind: 'other', answer: 'something else' },
-      { kind: 'answer-review', verdict: 'clarify', clarification: 'say more' },
-      { kind: 'answer-review', verdict: 'good' },
-      { kind: 'permission', decision: 'approve' },
-    ] as const;
-    for (const [index] of answers.entries()) asks.answerAs(await asks.raise(draft(`e${index + 1}`)), 'done');
-    const source = asksSource({
-      open: async filter => await asks.open(filter),
-      snapshots: async () =>
-        (await asks.snapshots()).map(board => ({
-          ...board,
-          resolved: board.resolved.map((item, index) => ({ ...item, response: answers[index] })),
-        })),
-    });
-
-    const works = await source.list();
-
-    const resolution = (subject: string) =>
-      works
-        .find(work => work.fields.some(field => field[0] === 'title' && field[1] === subject))
-        ?.fields.find(field => field[0] === 'resolution')?.[1];
-    expect([1, 2, 3, 4].map(number => resolution(`Do e${number}`))).toEqual([
-      'Blue',
-      'typed words',
-      'something else',
-      'say more',
+    expect(works.map(work => work.fields)).toContainEqual([
+      ['id', open],
+      ['title', 'Do e1'],
+      ['summary', 'because 1'],
     ]);
-    expect(resolution('Do e5')).toBeUndefined();
-    expect(resolution('Do e6')).toBeUndefined();
   });
 
-  test('an ask is still findable by its subject when the boards cannot be read', async () => {
-    const asks = new FakeAsks();
-    await asks.raise({
-      source: sourceKey('ferret'),
-      ref: {},
-      entry: entryId('e1'),
-      kind: 'task' as const,
-      subject: 'Do e1',
-      why: 'because',
-      raisedBy: { kind: 'ferret' as const, ferret: 'f1' },
-      ferret: 'f1',
+  test('every page is read: more asks than one page holds are all work', async () => {
+    const store = new StubAsksV2Store();
+    const asks = store.view('f1');
+    for (let n = 1; n <= 230; n += 1) await asks.raise(raise(n), { requestId: `r${n}` });
+
+    const works = await asksSource(asks).list();
+
+    expect(works).toHaveLength(230);
+  });
+
+  test('an ask older than the listing reads is found by its reference with a point show, at any age', async () => {
+    const row = (id: string): AskRow => ({
+      id: id as AskId,
+      ref: `^${id}`,
+      type: 'task',
+      state: 'answered',
+      title: `Old ${id}`,
+      urgency: 1,
+      waiting: 'owner',
+      about: { kind: 'machine' },
+      raisedBy: 'daemon',
+      at: AT,
     });
+    const shown: string[] = [];
     const source = asksSource({
-      open: async filter => await asks.open(filter),
-      snapshots: async () => {
-        throw new Error('the agenda is not readable');
+      find: async () => ({ v: 1, entity: 'ask', rows: [], next: null, version: 0, indexedAt: AT }),
+      show: async ref => {
+        shown.push(ref);
+        return ref === 'A7' ? ({ ...row('A7'), why: 'w', howToResolve: 'h' } as never) : undefined;
       },
     });
 
-    const works = await source.list();
-
-    expect(works).toHaveLength(1);
-    expect(works[0]?.fields.map(field => field[0])).toEqual(['id', 'title']);
+    expect(await source.list()).toEqual([]);
+    expect((await source.lookup?.('^A7'))?.map(work => work.identity.title)).toEqual(['Old A7']);
+    expect(await source.lookup?.('A8')).toEqual([]);
+    expect(await source.lookup?.('deploy words')).toEqual([]);
+    expect(shown).toEqual(['A7', 'A8']);
   });
 
   test('an ask that did not change is the same object, one that did a new one, a gone one is dropped and an unowned one is the owner’s', async () => {
-    const summary = (id: string, over: Partial<AskSummary> = {}): AskSummary =>
-      ({
-        id,
-        source: sourceKey('ferret'),
-        entry: entryId(id),
-        kind: 'task',
-        subject: `Do ${id}`,
-        raisedBy: { kind: 'owner' },
-        state: 'open',
-        raisedAt: AT,
-        ...over,
-      }) as AskSummary;
-    let listed = [summary('A1'), summary('A2')];
-    const source = asksSource({ open: async filter => listed.filter(ask => ask.state === (filter.state ?? 'open')) });
+    const row = (id: string, over: Partial<AskRow> = {}): AskRow => ({
+      id: id as AskId,
+      ref: `^${id}`,
+      type: 'task',
+      state: 'open',
+      title: `Do ${id}`,
+      urgency: 1,
+      waiting: 'owner',
+      about: { kind: 'machine' },
+      raisedBy: 'daemon',
+      at: AT,
+      ...over,
+    });
+    let listed = [row('A1'), row('A2')];
+    const source = asksSource({
+      find: async () => ({ v: 1, entity: 'ask', rows: listed, next: null, version: 0, indexedAt: AT }),
+      show: async () => undefined,
+    });
 
     const first = await source.list();
-    listed = [summary('A1'), summary('A2', { subject: 'Changed' })];
+    listed = [row('A1'), row('A2', { title: 'Changed' })];
     const second = await source.list();
-    listed = [summary('A1')];
+    listed = [row('A1')];
     const third = await source.list();
 
     expect(source.id).toBe('asks');

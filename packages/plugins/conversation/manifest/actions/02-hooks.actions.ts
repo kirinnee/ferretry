@@ -2,17 +2,11 @@
  * The hooks Conversation takes and offers.
  *
  * One fragment, not one per feature: the takes of one feature are not contiguous in the built manifest (attachments take
- * `FerretStopping` before hypermedia's `LaunchParts` and `OpeningAttachments` after it, and the question source and
+ * `FerretStopping` before hypermedia's `LaunchParts` and `OpeningAttachments` after it, and the sitrep lines and
  * `QuestionOpen` bracket the list), so splitting them would move an entry. A new feature's hook is a line here until the
  * order is no longer pinned.
  */
-import {
-  AskDeliveries,
-  AskOwnerChats,
-  ASK_DELIVERY_KEY,
-  ASK_OWNER_CHAT_KEY,
-  AskSources,
-} from '@ferretry/core-asks/contract';
+import { AskDeliveries, AskOwnerChats, ASK_DELIVERY_KEY, ASK_OWNER_CHAT_KEY } from '@ferretry/core-asks/contract/v2';
 import {
   CONVERSATION_STAGE_KEY,
   ConversationStage,
@@ -29,8 +23,6 @@ import {
   MAILBOX_HOST_KEY,
   MailboxHosts,
   MessageBeforeSend,
-  PromptAskRefSchema,
-  QuestionSchema,
   ReferenceCatalog,
   SearchSources,
   TranscriptParsers,
@@ -41,8 +33,6 @@ import { fragment } from '../kit.ts';
 export default fragment({
   hooks: {
     takes: [
-      { hook: AskSources, key: 'question', schema: QuestionSchema },
-      { hook: AskSources, key: 'prompt', schema: PromptAskRefSchema },
       { hook: SitrepLines, priority: 50 },
       // A ferret that stops has its unlocked attachments zeroed; every change of state is a look for `turn.ended`.
       { hook: FerretChanged },

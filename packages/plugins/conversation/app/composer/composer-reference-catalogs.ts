@@ -11,7 +11,7 @@
  * receive the same arrays, read once per prefix per ferret; a navigation to another ferret aborts the reads in
  * flight and fences their late answers.
  */
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type ReferenceCatalogAnswer,
