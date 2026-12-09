@@ -1,13 +1,9 @@
 /** U5: a Codex rollout's events as the records the turn watch and the live readout read: kinds and counts, no text. */
 import { describe, expect, test } from 'bun:test';
+import { LOGIN_ENDED_CODE } from '@ferretry/core-ferrets/contract';
 import type { Instant } from '@ferretry/std';
 import { CodexTranscriptParser } from '../../daemon/lib/transcript/codex.ts';
-import {
-  LOGIN_ENDED_CODE,
-  loginEndedError,
-  markCutWindow,
-  tailRecordOf,
-} from '../../daemon/lib/transcript/tail-record.ts';
+import { loginEndedError, markCutWindow, tailRecordOf } from '../../daemon/lib/transcript/tail-record.ts';
 
 const AT = '2026-11-08T10:00:00.000Z';
 const parser = new CodexTranscriptParser();

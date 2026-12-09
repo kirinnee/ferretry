@@ -1,16 +1,9 @@
-import type { HarnessTailRecord } from '@ferretry/core-ferrets/contract';
+import { type HarnessTailRecord, LOGIN_ENDED_CODE } from '@ferretry/core-ferrets/contract';
 import type { Instant } from '@ferretry/std';
 import type { TranscriptEvent } from './types.ts';
 
 /** The most of a usage-limit sentence a tail record carries. */
 const NOTICE_MAX = 200;
-
-/**
- * The `code` a tail error record carries when Codex itself says the login is dead (its refresh failed, or the provider
- * answered 401). It is Ferretry's word, spelled like the `login-ended` dialog kind, and it REPLACES the harness's own
- * code (`other` on every real 401 seen). It is a HINT only: the consumer reads the login's own file to decide.
- */
-export const LOGIN_ENDED_CODE = 'login-ended';
 
 /**
  * The sentences that open a Codex turn-failure message when its login is dead. Anchored at the START of the first line, so
