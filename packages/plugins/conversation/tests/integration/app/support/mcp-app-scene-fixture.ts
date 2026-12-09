@@ -9,12 +9,15 @@ import { join, resolve } from 'node:path';
 const builder = resolve(import.meta.dir, 'build-mcp-app-scene.ts');
 const TIMEOUT_MS = 240_000;
 
-let pending: Promise<string> | null = null;
+const pending = new Map<string, Promise<string>>();
 
-const buildOnce = async (): Promise<string> => {
+const buildOnce = async (entry: string): Promise<string> => {
   const directory = await mkdtemp(join(tmpdir(), 'ferretry-mcp-app-'));
   try {
-    const child = Bun.spawn([process.execPath, builder, '--out', directory], { stderr: 'pipe', stdout: 'pipe' });
+    const child = Bun.spawn([process.execPath, builder, '--out', directory, '--entry', entry], {
+      stderr: 'pipe',
+      stdout: 'pipe',
+    });
     const finished = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
     finished.catch(() => undefined);
     let expiry: ReturnType<typeof setTimeout> | undefined;
@@ -46,13 +49,16 @@ const buildOnce = async (): Promise<string> => {
   }
 };
 
-/** The scene's JavaScript, built once per test process. */
-export const mcpAppSceneBytes = (): Promise<string> => {
-  if (pending !== null) return pending;
-  const started = buildOnce();
-  pending = started;
+/** A scene's JavaScript, built once per test process: `mcp-app-host-scene` (the host alone) or `mcp-app-mount-scene` (the chat's rows). */
+export const mcpAppSceneBytes = (
+  entry: 'mcp-app-host-scene' | 'mcp-app-mount-scene' = 'mcp-app-host-scene',
+): Promise<string> => {
+  const held = pending.get(entry);
+  if (held !== undefined) return held;
+  const started = buildOnce(entry);
+  pending.set(entry, started);
   started.catch(() => {
-    if (pending === started) pending = null;
+    if (pending.get(entry) === started) pending.delete(entry);
   });
   return started;
 };

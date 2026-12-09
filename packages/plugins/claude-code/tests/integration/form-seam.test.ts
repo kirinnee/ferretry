@@ -29,6 +29,11 @@ interface Script {
   readonly capture?: () => ReturnType<typeof ok> | ReturnType<typeof err>;
   /** What a key answers instead of pressing it. */
   readonly key?: () => ReturnType<typeof ok> | ReturnType<typeof err>;
+  /** A runner that holds its own requests: what it answers for the request it is asked about. */
+  readonly held?: (
+    requestId: string,
+    answer: { kind: string; number?: number },
+  ) => ReturnType<typeof ok> | ReturnType<typeof err>;
 }
 
 async function world(script: Script = {}) {
@@ -59,6 +64,9 @@ async function world(script: Script = {}) {
           },
           paste: async () => ok(undefined),
         },
+        ...(script.held === undefined
+          ? {}
+          : { answerRequest: async (requestId: string, choice: never) => script.held?.(requestId, choice) }),
       }) as never,
   });
   const clock = fixedClock('2026-11-07T09:00:00Z');
@@ -77,7 +85,7 @@ async function world(script: Script = {}) {
     }
     return await done;
   };
-  return { host, keys, answer };
+  return { host, keys, answer, id };
 }
 
 const refusing = (failure: HarnessRefusal | HarnessDeliveryFailure) => () => err(failure);
@@ -156,5 +164,57 @@ describe('answering a permission prompt through Ferrets’ form seam', () => {
       error: 'the key may not have reached the terminal',
     });
     await host.stop();
+  });
+
+  describe('a runner that holds its own requests', () => {
+    test('answers the request it holds with the number picked, and no key is pressed', async () => {
+      const asked: unknown[] = [];
+      const { host, keys, answer, id } = await world({
+        held: (requestId, choice) => {
+          asked.push([requestId, choice]);
+          return ok('answered');
+        },
+      });
+
+      const response = await answer({ kind: 'choice', number: 2 });
+
+      expect(response.status).toBe(200);
+      expect(response.json()).toMatchObject({ cleared: true, requestId: id });
+      expect(asked).toEqual([[id, { kind: 'choice', number: 2 }]]);
+      expect(keys).toEqual([]);
+      await host.stop();
+    });
+
+    test('is asked to deny when the owner denies, and says so when the request is already gone or has no such choice', async () => {
+      for (const [outcome, status, code] of [
+        ['gone', 409, 'permission_prompt_gone'],
+        ['invalid_choice', 400, 'invalid_permission_choice'],
+      ] as const) {
+        const asked: unknown[] = [];
+        const { host, keys, answer } = await world({
+          held: (_requestId, choice) => {
+            asked.push(choice);
+            return ok(outcome);
+          },
+        });
+
+        const response = await answer({ kind: 'deny' });
+
+        expect([response.status, response.json<{ code: string }>().code]).toEqual([status, code]);
+        expect(asked).toEqual([{ kind: 'deny' }]);
+        expect(keys).toEqual([]);
+        await host.stop();
+      }
+    });
+
+    test('hands the answer to the pane when the runner refuses to take it', async () => {
+      const { host, keys, answer } = await world({ held: () => err({ refused: 'no_pane' }) });
+
+      const response = await answer({ kind: 'choice', number: 2 });
+
+      expect(response.status).toBe(200);
+      expect(keys).toEqual(['Down', 'Enter']);
+      await host.stop();
+    });
   });
 });
