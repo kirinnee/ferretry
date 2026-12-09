@@ -562,3 +562,15 @@ route	POST /v1/mcp/servers/preview	added	new in C58 (mcp): what adding one serve
 route	POST /v1/mcp/servers	added	new in C58 (mcp): adds one server for every ferret (an item marked everywhere, no profile written); person only, fleet configure, audited as fleet.configured:mcp-add-machine with the name only
 route	GET /v1/ferrets/:ferretId/apps/:sha256	added	new in 5.0: the Ferretry harness serves the stored HTML of an MCP App a ferret's tool produced, hash re-checked on read (docs/ferretry-harness.md)
 route	POST /v1/ferrets/:ferretId/apps/:sha256/call	added	new in 5.0: relays an MCP App's tools/call or resources/read the person approved to its own MCP server, audited by name only (docs/ferretry-harness.md)
+route	GET /v1/loops	added	new in 5.0 (L1, loops): a page of loops with the brake state; reads only
+route	GET /v1/loops/:loopId	added	new in 5.0 (L1, loops): one loop with its file in effect; reads only
+route	GET /v1/loops/:loopId/runs	added	new in 5.0 (L1, loops): a loop's runs, newest first, keyset paged; reads only
+route	GET /v1/loop-settings/:scope	added	new in 5.0 (L1, loops): a project's (or the machine's) loop limits in effect and their defaults; reads only
+route	POST /v1/loops	added	new in 5.0 (L1, loops): makes a loop; an agent's is held once for the owner (a creation always loosens); fleet configure, audited fleet.configured
+route	POST /v1/loops/:loopId/edit	added	new in 5.0 (L1, loops): changes a loop its caller or lead made; whatever loosens is held (default-deny); fleet configure
+route	POST /v1/loops/:loopId/tighten	added	new in 5.0 (L1, loops): lowers a loop's numbers only (a value not strictly lower is refused); fleet configure
+route	POST /v1/loops/:loopId/pause	added	new in 5.0 (L1, loops): pauses a loop its caller or lead made, or its own run's loop; fleet configure
+route	POST /v1/loops/:loopId/stop	added	new in 5.0 (L1, loops): writes enabled:false and the row off; same authority as pause; fleet configure
+route	POST /v1/loops/:loopId/resume	added	new in 5.0 (L1, loops): owner only (person): resumes a paused, halted or finished loop; fleet configure
+route	PATCH /v1/loop-settings/:scope	added	new in 5.0 (L1, loops): owner only (person): project or machine loop limits; a raise is held by the config writer; fleet configure
+route	POST /v1/loop-halt	added	new in 5.0 (L1, loops): owner only (person): the brake, one row read before any config; fleet configure
