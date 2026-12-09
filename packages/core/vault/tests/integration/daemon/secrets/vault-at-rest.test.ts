@@ -372,3 +372,23 @@ describe('opening entries whose key file has gone', () => {
     );
   });
 });
+
+describe('the masking matcher over the real document store', () => {
+  it('should keep one matcher while nothing is written, and see a secret the moment it is written', async () => {
+    // Arrange
+    const { directory, vault: secrets } = await vault('matcher-versions');
+    await directory.put('FIRST', TOKEN);
+    const before = await secrets.matcher();
+
+    // Act
+    const unchanged = await secrets.matcher();
+    await directory.put('SECOND', `${TOKEN}-second`);
+    const after = await secrets.matcher();
+
+    // Assert — a write bumps the store's version, so the cached matcher is rebuilt and now holds the new value.
+    should(unchanged).equal(before);
+    should(after).not.equal(before);
+    should(before.matches(`${TOKEN}-second`).map(match => match.name)).not.containEql('SECOND');
+    should(after.matches(`${TOKEN}-second`).map(match => match.name)).containEql('SECOND');
+  });
+});
