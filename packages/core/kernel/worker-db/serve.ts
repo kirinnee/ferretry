@@ -1,0 +1,45 @@
+/**
+ * The worker's end. A plugin's own worker module (its own file stem: embedded programs are keyed by stem) is one line:
+ *
+ *   serveWorkerDb({ def: MyStore, schema: [ 'CREATE TABLE …' ] });
+ *
+ * It opens the granted file with the kernel's own opener (`workerState`, so the format check, WAL, mode and the damage
+ * path are the kernel's, never copied), builds the standard and the plugin's tables in an empty file (with a hash of
+ * the schema, which a later open must match), then answers one message at a time. A file in another format or built
+ * from another schema is reported, once, as `damaged`; nothing here wipes or migrates it.
+ */
+import type { SqliteHandle, StateFileDef } from '../contract/index.ts';
+import { workerState } from '../worker.ts';
+import { answerRequest, failureOf } from './answer.ts';
+import { installSchema } from './ops.ts';
+import { type WireReply, type WireRequest, sharedClockMs } from './protocol.ts';
+
+export interface ServeOptions {
+  readonly def: StateFileDef;
+  /** The grant's member name, for a collection file. */
+  readonly name?: string;
+  /** The plugin's own tables and indexes: built once, in an empty file, never altered. */
+  readonly schema?: readonly string[];
+}
+
+declare const self: {
+  onmessage: ((event: MessageEvent<WireRequest>) => void) | null;
+  postMessage(message: WireReply): void;
+};
+
+/** Opens the file and starts answering. Posts `ready` first; a damaged file posts `ready` with the failure and stays silent. */
+export function serveWorkerDb(options: ServeOptions): void {
+  let db: SqliteHandle;
+  try {
+    db = workerState().sqlite(options.def, options.name);
+    // WAL + NORMAL: a commit is atomic and the file never corrupts; only a power cut may lose the newest commits, and a
+    // lost commit loses its request row and its outbox row together, so a retry replays cleanly.
+    db.run('PRAGMA synchronous = NORMAL');
+    installSchema(db, options.schema ?? [], options.def.path);
+  } catch (error) {
+    self.postMessage({ kind: 'ready', failure: failureOf(error) });
+    return;
+  }
+  self.onmessage = event => self.postMessage(answerRequest(db, event.data, sharedClockMs()));
+  self.postMessage({ kind: 'ready' });
+}

@@ -28,6 +28,9 @@ describe('a stopped ferret says why it ended', () => {
     expect(renderFerret(sessionView({ state: 'stopped', cause: { kind: 'terminal_gone' } })).at(-1)).toBe(
       '  ended: its terminal ended and how it ended was not recorded',
     );
+    expect(renderFerret(sessionView({ state: 'stopped', cause: { kind: 'login_ended' } })).at(-1)).toBe(
+      '  ended: its login ended, so the agent could not go on',
+    );
   });
 
   test("status: a turn a daemon restart cut off says so, in the runner's own sentence", () => {
@@ -71,6 +74,7 @@ describe('a stopped ferret says why it ended', () => {
       [{ kind: 'agent_crashed', exitCode: 3 }, 'stopped (exit 3)'],
       [{ kind: 'clean_exit' }, 'stopped (exited)'],
       [{ kind: 'tmux_crashed' }, 'stopped (terminal crashed)'],
+      [{ kind: 'login_ended' }, 'stopped (login ended)'],
       [{ kind: 'terminal_gone' }, 'stopped (terminal gone)'],
       [{ kind: 'stopped' }, 'stopped'],
     ] as const;

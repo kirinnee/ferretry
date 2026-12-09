@@ -166,6 +166,12 @@ export interface StartRequest {
    * never written into the ferret's `details.json`.
    */
   readonly detach?: boolean;
+  /**
+   * The start's idempotency key, additive and types only: F0 implements it and makes it required for an in-process start (today
+   * only the HTTP route keeps one, `x-fy-request-id`). It is NOT part of the request's digest. A loop run's id is its request id,
+   * so a restart that replays the start re-attaches to the one ferret instead of spawning a second.
+   */
+  readonly requestId?: string;
   /** How to start it beyond who and where ({@link StartOptionsSchema}). */
   readonly options?: StartOptions;
 }
@@ -263,6 +269,16 @@ export interface LifecycleApi {
    * agent's start never binds a folder inside the daemon's state home.
    */
   start(request: StartRequest, origin: LaunchOrigin): Promise<Result<FerretId, StartFailure>>;
+  /**
+   * Additive, types only (F0 implements it and makes `reserve` required): reserves the id a start with this `requestId` WILL have,
+   * durably and idempotently, BEFORE anything is spawned. The same `requestId` and `digest` (of the request) answer the same id;
+   * the same `requestId` with another digest is refused `digest-mismatch`. A caller that crashes between `reserve` and `start` replays both and
+   * re-attaches to the one ferret.
+   */
+  reserve?(
+    requestId: string,
+    digest: string,
+  ): Promise<Result<FerretId, { readonly code: 'digest-mismatch' } | StartFailure>>;
   /** Stops a ferret; `reason` is recorded in its history (today's default: "stopped by client"). */
   stop(ferret: FerretId, how: 'polite' | 'now', reason?: string): Promise<void>;
   /**

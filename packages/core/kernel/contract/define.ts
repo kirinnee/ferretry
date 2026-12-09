@@ -225,6 +225,11 @@ export interface StateFileDef<Name extends string = string, Shape = unknown> {
   readonly required?: true;
   /** File mode; secrets are `0o600`. */
   readonly mode?: number;
+  /**
+   * `json` only (CORE-1b): the most bytes one document may hold; a write over it is refused with a sentence. Absent, the
+   * host's default (4 MiB) applies once CORE-1b enforces it. A read+parse over 20 ms is logged as a slice.
+   */
+  readonly maxBytes?: number;
 }
 
 export function defineState<const Name extends string, Shape = unknown>(spec: {
@@ -236,6 +241,7 @@ export function defineState<const Name extends string, Shape = unknown>(spec: {
   readonly onDamaged?: DamagedPolicy;
   readonly required?: true;
   readonly mode?: number;
+  readonly maxBytes?: number;
 }): StateFileDef<Name, Shape> {
   if (!Number.isInteger(spec.format) || spec.format < 1) throw new TypeError(`state ${spec.name}: format starts at 1`);
   return Object.freeze({ kind: 'state', ...spec, onDamaged: spec.onDamaged ?? 'subsystem' });

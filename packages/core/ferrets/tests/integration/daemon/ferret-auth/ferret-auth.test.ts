@@ -119,7 +119,8 @@ async function boot(
     [join(home, 'config/harness-codex.yaml')]: `binary: ${join(stubs.dir, 'codex')}\n`,
   };
   for (const [path, text] of Object.entries(written)) {
-    await mkdir(join(path, '..'), { recursive: true });
+    // 0700 whatever the umask: the daemon refuses a home chain that is group-writable (a 002 umask made 0775).
+    await mkdir(join(path, '..'), { recursive: true, mode: 0o700 });
     await writeFile(path, text, { mode: 0o600 });
   }
   const stderr: string[] = [];

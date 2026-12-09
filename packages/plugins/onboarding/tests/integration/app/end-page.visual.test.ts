@@ -22,6 +22,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { PAST_CONVERSATIONS_LINE } from '@ferretry/plugin-runtimes/contract';
 
 type Browser = Awaited<ReturnType<typeof sharedChromium>>;
 
@@ -169,9 +170,17 @@ describe('the last page', () => {
           const skipped = await tab.locator('[data-end-state="later"]').first().innerText();
           expect(skipped).toContain('Finish later');
           expect(skipped).toContain('Set up');
-          const page = await tab.locator('[data-flow-end]').innerText();
-          expect(page, 'no "(some pages skipped)"').not.toMatch(/some pages skipped/iu);
-          expect(page.length, 'the page says little (300 characters)').toBeLessThanOrEqual(300);
+          const wholePage = await tab.locator('[data-flow-end]').innerText();
+          expect(wholePage, 'no "(some pages skipped)"').not.toMatch(/some pages skipped/iu);
+          // The one info line about past conversations (O6c) is the product's own fixed sentence, asserted whole here and held
+          // outside the 300 characters, which the page's own summary and actions have held since the page was laid out (289 without it).
+          const conversations = await tab.locator('[data-flow-end-conversations]').innerText();
+          expect(conversations, 'the past-conversations line').toBe(PAST_CONVERSATIONS_LINE);
+          const page = wholePage.replace(conversations, '');
+          expect(
+            page.length,
+            'the page says little (300 characters, the past-conversations line apart)',
+          ).toBeLessThanOrEqual(300);
           const later = await all('[data-onboarding-later-link]');
           expect(later.length, 'a link for every segment not set up in full').toBe(5);
           for (const link of later) expect(link.h, 'a quiet link is still a 44px target').toBeGreaterThanOrEqual(43.5);

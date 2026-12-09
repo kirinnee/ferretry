@@ -20,11 +20,11 @@ import { emptyCell } from './results.ts';
 import { TALK_FERRET, wordsOf } from './talk.ts';
 import type { World } from './world.ts';
 
-type Mutable = ReturnType<typeof emptyCell>;
-type Out = Record<string, Mutable>;
-const cell = (table: Out, key: string, kind: Mutable['kind']): Mutable => (table[key] ??= emptyCell(kind));
+export type Mutable = ReturnType<typeof emptyCell>;
+export type Out = Record<string, Mutable>;
+export const cell = (table: Out, key: string, kind: Mutable['kind']): Mutable => (table[key] ??= emptyCell(kind));
 
-const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+export const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 interface ChatOptions {
   readonly runs: number;
@@ -32,7 +32,7 @@ interface ChatOptions {
   readonly log: (line: string) => void;
 }
 
-interface Chat {
+export interface Chat {
   readonly world: World;
   readonly context: BrowserContext;
   readonly options: ChatOptions;
@@ -51,26 +51,29 @@ const TAIL_PROOF_MS = 15_000;
  * same shaped links), derived from the link and never picked by hand. Setup, not a row: the rows start once the page is up (its own
  * time is the `chatOpen` cells).
  */
-const openCapMs = (world: World): number => Math.max(CHAT_FLOOR_MS, loadCapMs(world.siteShaper.profile()));
+export const openCapMs = (world: World): number => Math.max(CHAT_FLOOR_MS, loadCapMs(world.siteShaper.profile()));
 
 /** How long a send may take to settle and a line to show: the same cap as the open, derived from the link (a send that settles later than the page could open is not a measurement). */
 const chatCapMs = (world: World): number => openCapMs(world);
 
-const chatUrl = (world: World): string =>
+export const chatUrl = (world: World): string =>
   `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/ferrets/${TALK_FERRET}/chat`;
 
-const talkOf = (world: World): NonNullable<World['talk']> => {
+export const talkOf = (world: World): NonNullable<World['talk']> => {
   if (world.talk === undefined) throw new Error('the talking ferret is not running in this world');
   return world.talk;
 };
 
-const shortId = (): string => Math.random().toString(36).slice(2, 8);
+export const shortId = (): string => Math.random().toString(36).slice(2, 8);
 
 /**
  * Brings the conversation to a known shape: the last `TAIL_EVENTS` events are filler of one size, ending in a marker the page
  * must show to count as loaded. Returns the marker and what the daemon serves as that tail (the bytes the phone reads).
  */
-const padTail = async (world: World, tag: string): Promise<{ readonly marker: string; readonly tailBytes: number }> => {
+export const padTail = async (
+  world: World,
+  tag: string,
+): Promise<{ readonly marker: string; readonly tailBytes: number }> => {
   const { transcript } = talkOf(world);
   const marker = `READY-${tag}-${shortId()}`;
   const filler = Array.from({ length: TAIL_EVENTS }, (_, index) =>
@@ -95,7 +98,7 @@ interface Opened {
  * A fresh chat page, loaded when the marker is on screen. `typeReady`: also proves the composer lives, as a person does by
  * typing: a letter makes Send light up, then the box is emptied again (a page still reading its session has Send off).
  */
-const openChat = async (
+export const openChat = async (
   world: World,
   context: BrowserContext,
   marker: string,
@@ -165,7 +168,7 @@ const openChat = async (
 };
 
 /** Pushes the same failure into every named cell. */
-const failAll = (out: Out, keys: readonly (readonly [string, Mutable['kind']])[], reason: string): void => {
+export const failAll = (out: Out, keys: readonly (readonly [string, Mutable['kind']])[], reason: string): void => {
   for (const [key, kind] of keys) cell(out, key, kind).failures.push(reason);
 };
 
@@ -425,12 +428,86 @@ export const chatSends = async (chat: Chat, out: Out): Promise<void> => {
   await blackoutSendRuns(chat, out);
 };
 
+const REOPEN_KEYS = [
+  ['reopenCold', 'ms'],
+  ['reopenPainted', 'ms'],
+  ['reopenBytes', 'bytes'],
+  ['reopenChatBytes', 'bytes'],
+  ['reopenRoutes', 'text'],
+] as const;
+
+/** The routes the chat itself reads (its tail, its ledger and its queue): what a reopened chat costs, apart from every other surface. */
+const CHAT_ROUTES: ReadonlySet<string> = new Set([
+  'GET /v1/ferrets/:ferretId/log-page',
+  'GET /v1/ferrets/:ferretId/sends',
+  'GET /v1/ferrets/:ferretId/queue',
+]);
+
+/**
+ * 7d (perf PR 5): the same chat opened a SECOND time on the same phone, the conversation unchanged. The first open reads it
+ * live; the page is closed; the second open is what a person sees on coming back. `reopenPainted` is page up → the tail
+ * (its marker) drawn, whatever drew it (a held copy or the live read), and `reopenBytes` / `reopenRoutes` are every
+ * answer byte the daemon handed the phone from that navigation until the link was quiet again.
+ */
+export const chatReopen = async (chat: Chat, out: Out): Promise<void> => {
+  const { world, options } = chat;
+  const profileName = world.siteShaper.profile().name;
+  for (let run = 1; run <= options.runs; run += 1) {
+    await prepareKeeper(world, chat.context, 'current');
+    const { marker, tailBytes } = await padTail(world, `reopen-${profileName}-${run}`);
+    cell(out, 'tailBytes', 'bytes').values.push(tailBytes);
+    const first = await openChat(world, chat.context, marker, openCapMs(world), false);
+    let second: Awaited<ReturnType<typeof openChat>> | undefined;
+    try {
+      if (!first.opened.ok) {
+        failAll(out, REOPEN_KEYS, first.opened.reason);
+        options.log(`chat reopen run ${run}: first open failed ${first.opened.reason}`);
+        continue;
+      }
+      cell(out, 'reopenCold', 'ms').values.push(first.ms);
+      // The reads of the first open settle (and are held) before the page goes.
+      await quiet(world, 3000, openCapMs(world));
+      await first.page.close().catch(() => undefined);
+      world.resetCounters();
+      second = await openChat(world, chat.context, marker, openCapMs(world), false);
+      if (!second.opened.ok) {
+        failAll(out, REOPEN_KEYS.slice(1), second.opened.reason);
+        options.log(`chat reopen run ${run}: second open failed ${second.opened.reason}`);
+        continue;
+      }
+      cell(out, 'reopenPainted', 'ms').values.push(second.ms);
+      await quiet(world, 3000, openCapMs(world));
+      const link = world.counters().daemon;
+      cell(out, 'reopenBytes', 'bytes').values.push(link.downWritten);
+      const routes = routeBytes(world.routeEntries());
+      cell(out, 'reopenChatBytes', 'bytes').values.push(
+        routes.filter(row => CHAT_ROUTES.has(row.route)).reduce((sum, row) => sum + row.bytes, 0),
+      );
+      cell(out, 'reopenRoutes', 'text').values.push(describeRoutes(routes, 8));
+      options.log(
+        `chat reopen run ${run}: cold ${Math.round(first.ms)} ms, reopened ${Math.round(second.ms)} ms, ${link.downWritten} B down`,
+      );
+    } catch (error) {
+      failAll(
+        out,
+        REOPEN_KEYS,
+        `run stopped: ${String(error instanceof Error ? error.message : error)
+          .split('\n')[0]
+          ?.slice(0, 120)}`,
+      );
+    } finally {
+      await first.page.close().catch(() => undefined);
+      await second?.page.close().catch(() => undefined);
+    }
+  }
+};
+
 /**
  * Waits until the link is QUIET: fewer than `QUIET_BYTES` moved to the phone in the last `windowMs`. The app polls every few
  * seconds, so a link that moves nothing at all never comes; a read still in flight moves more than that every window.
  */
 const QUIET_BYTES = 8 * 1024;
-const quiet = async (world: World, windowMs: number, capMs: number): Promise<void> => {
+export const quiet = async (world: World, windowMs: number, capMs: number): Promise<void> => {
   const deadline = performance.now() + capMs;
   const samples: { at: number; down: number }[] = [];
   while (performance.now() < deadline) {

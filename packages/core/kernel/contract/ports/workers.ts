@@ -1,3 +1,4 @@
+import type { Duration } from '@ferretry/std';
 import type { StateFileDef } from '../define.ts';
 import type { FerretId } from '../ids.ts';
 import type { Cancel } from './clock.ts';
@@ -69,6 +70,19 @@ export interface WorkerStartOptions {
    * it sees only these variables, `{}` being none. `fyd --check` starts its probes with `{}`.
    */
   readonly env?: Readonly<Record<string, string>>;
+  /** Pool, time and size limits (CORE-2w); absent, the host defaults apply once the PR that enforces them lands. */
+  readonly limits?: WorkerLimits;
+}
+
+/**
+ * What a worker program is held to. `poolSize`: the most threads of this program running at once (default 1; a task waits
+ * its turn). `taskTimeout`: a task running longer is terminated and the thread replaced. `maxResultBytes`: a result
+ * larger than this is refused (the plan's default is 8 MiB).
+ */
+export interface WorkerLimits {
+  readonly poolSize?: number;
+  readonly taskTimeout?: Duration;
+  readonly maxResultBytes?: number;
 }
 
 export interface WorkersPort {

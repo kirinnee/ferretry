@@ -63,6 +63,7 @@
       },
       "dependencies": {
         "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-ferretry-harness": "workspace:*",
         "@ferretry/plugin-runtimes": "workspace:*",
         "@ferretry/plugin-updates": "workspace:*",
         "@ferretry/std": "workspace:*",
@@ -237,6 +238,7 @@
       "dependencies": {
         "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-terminals": "workspace:*",
         "@ferretry/std": "workspace:*",
         "zod": "4.4.3",
       },
@@ -369,6 +371,23 @@
         "@types/react-test-renderer": "^19.0.0",
         "playwright-core": "1.62.1",
         "react-test-renderer": "^19.0.0",
+      },
+    },
+    "packages/plugins/chatgpt-signin": {
+      "name": "@ferretry/plugin-chatgpt-signin",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/core-gate": "workspace:*",
+        "@ferretry/core-vault": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-logins": "workspace:*",
+        "@ferretry/plugin-runtimes": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "zod": "4.4.3",
+      },
+      "devDependencies": {
+        "@ferretry/plugin-ferretry-harness": "workspace:*",
       },
     },
     "packages/plugins/claude-code": {
@@ -644,6 +663,17 @@
         "react-test-renderer": "^19.0.0",
       },
     },
+    "packages/plugins/loops": {
+      "name": "@ferretry/plugin-loops",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-board": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "zod": "4.4.3",
+      },
+    },
     "packages/plugins/mcp": {
       "name": "@ferretry/plugin-mcp",
       "version": "5.0.0",
@@ -680,6 +710,7 @@
         "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-ferretry-harness": "workspace:*",
         "@ferretry/plugin-logins": "workspace:*",
         "@ferretry/plugin-runtimes": "workspace:*",
         "@ferretry/std": "workspace:*",
@@ -1147,6 +1178,8 @@
 
     "@ferretry/plugin-catalogs": ["@ferretry/plugin-catalogs@workspace:packages/plugins/catalogs"],
 
+    "@ferretry/plugin-chatgpt-signin": ["@ferretry/plugin-chatgpt-signin@workspace:packages/plugins/chatgpt-signin"],
+
     "@ferretry/plugin-claude-code": ["@ferretry/plugin-claude-code@workspace:packages/plugins/claude-code"],
 
     "@ferretry/plugin-codex": ["@ferretry/plugin-codex@workspace:packages/plugins/codex"],
@@ -1174,6 +1207,8 @@
     "@ferretry/plugin-lessons": ["@ferretry/plugin-lessons@workspace:packages/plugins/lessons"],
 
     "@ferretry/plugin-logins": ["@ferretry/plugin-logins@workspace:packages/plugins/logins"],
+
+    "@ferretry/plugin-loops": ["@ferretry/plugin-loops@workspace:packages/plugins/loops"],
 
     "@ferretry/plugin-mcp": ["@ferretry/plugin-mcp@workspace:packages/plugins/mcp"],
 

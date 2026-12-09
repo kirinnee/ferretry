@@ -55,6 +55,20 @@ export function createMemoryHostFs(clock: () => number = () => 0): MemoryHostFs 
       const from = Math.max(0, entry.bytes.byteLength - maxBytes);
       return { bytes: entry.bytes.slice(from), from };
     },
+    async readRange(path, offset, length) {
+      const entry = files.get(path);
+      if (entry === undefined) return undefined;
+      return {
+        bytes: entry.bytes.slice(offset, offset + length),
+        info: {
+          size: entry.bytes.byteLength,
+          modifiedAtMs: entry.modifiedAtMs,
+          inode: entry.inode,
+          regularFile: true,
+          directory: false,
+        },
+      };
+    },
     async streamBytes(path, chunkBytes, onChunk) {
       const entry = files.get(path);
       if (entry === undefined) return false;
@@ -108,6 +122,7 @@ export function createMemoryHostFs(clock: () => number = () => 0): MemoryHostFs 
         else current = current.slice(0, start);
       }
       put(path, `${current}${prefix}${line}\n`, existing === undefined ? mode : existing.mode & mode);
+      return { offset: encoder.encode(current).byteLength + prefix.length, length: encoder.encode(line).byteLength };
     },
     async ensureDirectory(path, mode) {
       if (!directories.has(path)) directories.set(path, mode);

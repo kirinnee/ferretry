@@ -33,12 +33,18 @@ function disturbedPort(folder: MemoryStateFolder, disturbance: Disturbance): Sta
       if (name !== undefined && disturbance.unreadable.has(name)) throw new Error(`cannot read ${name}`);
       return await real.read(file, name);
     },
-    lines: (file, name) =>
-      (async function* () {
-        reads += 1;
-        for await (const value of real.lines(file, name))
-          yield disturbance.restless ? ({ ...(value as object), type: `restless-${String(reads)}` } as never) : value;
-      })(),
+    range: async (file, options) => {
+      reads += 1;
+      const read = await real.range(file, options);
+      if (read === undefined || !disturbance.restless) return read;
+      return {
+        ...read,
+        lines: read.lines.map(line => ({
+          ...line,
+          value: { ...(line.value as object), type: `restless-${String(reads)}` } as never,
+        })),
+      };
+    },
   };
 }
 

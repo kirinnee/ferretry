@@ -18,8 +18,8 @@ describe('logins contract', () => {
     expect((await loginsConformance(() => fakeLogins([sampleLogin('work')]))).ok).toBe(true);
   });
 
-  test('the manifest declares sixteen routes (thirteen reads and sign-ins, three reviewed change routes) under /v1/logins or /v1/models and the five login keys', () => {
-    expect(manifest.actions.routes).toHaveLength(16);
+  test('the manifest declares eighteen routes (thirteen reads and sign-ins, three reviewed change routes, the two token-login routes) under /v1/logins or /v1/models and the five login keys', () => {
+    expect(manifest.actions.routes).toHaveLength(18);
     expect(
       manifest.actions.routes.every(
         declared => declared.path.startsWith('/v1/logins') || declared.path.startsWith('/v1/models'),
@@ -28,6 +28,17 @@ describe('logins contract', () => {
     expect(manifest.hooks.takes.map(take => `${take.hook.name}:${take.key}`)).toEqual(
       LOGIN_KINDS.map(kind => `logins:${kind}`),
     );
+  });
+
+  test('both token-login routes are person acts on fleet/configure, never stored, and audited', () => {
+    for (const key of ['POST /v1/logins/:loginId/token/start', 'POST /v1/logins/:loginId/token/code']) {
+      const declared = route(key);
+      expect(declared?.caller).toBe('person');
+      expect(String(declared?.capability?.capability)).toBe('fleet');
+      expect(declared?.capability?.axis).toBe('configure');
+      expect(declared?.noStore).toBe(true);
+      expect(declared?.audit).not.toHaveProperty('skip');
+    }
   });
 
   test('every sign-in route is a person act on fleet/configure, never stored', () => {

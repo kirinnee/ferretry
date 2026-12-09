@@ -53,10 +53,13 @@ import {
 import { createBargeInDetector } from '../lib/voice-mode/barge-in.ts';
 import { createLiveLines } from '../lib/voice-mode/live-lines.ts';
 import { createMachineSpeaker } from '../lib/voice-mode/machine-speaker.ts';
+import './kept-words.tsx'; // fills the `belowStatus` slot (V-5)
 import { SlotOutlet, voiceModeSlots } from '../lib/voice-mode/slots.tsx';
 import { shareStream } from '../lib/voice-mode/shared-stream.ts';
 import {
   HANDOFF_WAIT_MS,
+  RESTART_SENTENCE,
+  lostATurn,
   lostBanner,
   shouldFallBack,
   slowLinkBanner,
@@ -64,6 +67,7 @@ import {
   slowLinkUnconfirmedBanner,
   slowLinkWaitingNote,
   turnInFlight,
+  withRestartNote,
 } from '../lib/voice-mode/phone-loop.ts';
 import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
 import { Button, type VoicePluginClient } from '../shell-voice.ts';
@@ -301,6 +305,8 @@ function VoiceModeSession({
     if (leaveForPhone) return undefined;
     let disposed = false;
     let turnNumber = 0;
+    /** Whether the machine had a turn open and unanswered at its last snapshot: what a restart takes with it. */
+    let turnOpen = false;
     const detector = createBargeInDetector();
     // The reading and the live lines say through one stream view, so a stop both make together is one hush.
     const stream = shareStream(() => handle.current ?? undefined);
@@ -352,7 +358,8 @@ function VoiceModeSession({
         onSnapshot: (snapshot: StreamSnapshot) => {
           if (disposed) return;
           setState(snapshot.state);
-          setInFlight(turnInFlight(snapshot));
+          turnOpen = turnInFlight(snapshot);
+          setInFlight(turnOpen);
           setScanned(snapshot.scanned);
           setLastTurn(snapshot.last);
           if (snapshot.turn !== turnNumber) {
@@ -369,12 +376,14 @@ function VoiceModeSession({
           handle.current = null;
           // A machine that could not keep going hands the loop to this phone's own engine, and says so; a person's End or a
           // refused permission is not a failure to route round.
+          // A turn that was open when the stream dropped is gone (the machine's memory held it): the phone says so.
+          const lost = lostATurn(ended, turnOpen);
           if (canFallBack && shouldFallBack(ended))
-            store.fallBack(ferretId, lostBanner(machine, ended.code, ended.sentence));
+            store.fallBack(ferretId, withRestartNote(lostBanner(machine, ended.code, ended.sentence), lost));
           else if (ended.sentence !== undefined) store.end(ferretId, ended.sentence);
           else if (ended.code !== 1000 && ended.code !== undefined)
-            store.end(ferretId, refusalSentence(ended.code, machine));
-          else store.end(ferretId);
+            store.end(ferretId, withRestartNote(refusalSentence(ended.code, machine), lost));
+          else store.end(ferretId, lost ? RESTART_SENTENCE : undefined);
         },
         onMicFailed: () => {
           if (!disposed)
@@ -437,7 +446,8 @@ function VoiceModeSession({
           ? 'Working… you can keep talking.'
           : STATE_SENTENCE[shown](machine);
 
-  const slotProps = { ferretId, machine, state: shown, stream };
+  // The pocket view's word follows the panel's own `data-state`: working is shown as working, not as the listening under it.
+  const slotProps = { ferretId, machine, state: working ? ('working' as const) : shown, stream, end };
 
   return (
     <section

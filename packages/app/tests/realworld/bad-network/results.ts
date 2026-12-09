@@ -177,11 +177,81 @@ export const METRICS: readonly (readonly [key: string, label: string])[] = [
   ['turnLast', '7a A 20-record turn: last record written → shown'],
   ['turnDown', '7b A 20-record turn: bytes daemon → phone, first write until the last record is shown'],
   ['turnUp', '7b A 20-record turn: bytes phone → daemon'],
+  ['reopenCold', '7d A chat opened the first time (the tail read live): page up → the tail drawn'],
+  ['reopenPainted', '7d The same chat opened again on the same phone, nothing changed: page up → the tail drawn'],
+  ['reopenBytes', '7d … bytes daemon → phone from that second open until the link was quiet'],
+  ['reopenChatBytes', '7d … of those, the chat’s own reads (its tail, ledger and queue)'],
+  ['reopenRoutes', '7d … answer bytes by route for that second open (what it asked for)'],
   ['resumeShown', '7c A 30 s blackout mid-turn with 10 records written meanwhile: signal back → all 10 shown'],
   ['resumeBytes', '7c … bytes daemon → phone from the signal back until all 10 are shown'],
   ['resumeMissed', '7c … bytes of the 10 records written in the blackout'],
   ['resumeRatio', '7c … bytes sent against bytes missed'],
   ['resumeRoutes', '7c … answer bytes by route from the signal back until all 10 are shown (who spent the bytes)'],
+
+  [
+    'warmPaintN1',
+    'W Warm return, 1 new message written while the page was closed: navigation → the held chat (last line of the first open) is drawn',
+  ],
+  ['warmFromN1', 'W … was that drawn from the held copy (before the daemon answered the chat tail read)?'],
+  ['warmFirstN1', 'W … navigation → the FIRST new message is drawn'],
+  ['warmLastN1', 'W … navigation → the LAST new message is drawn'],
+  [
+    'warmOfferedN1',
+    'W … bytes daemon → phone OFFERED to the link, from the navigation until the last new message is drawn',
+  ],
+  ['warmDeliveredN1', "W … the same, DELIVERED (written to the phone's side)"],
+  ['warmSiteDeliveredN1', "W … bytes site → phone DELIVERED over the same stretch (the app's own files)"],
+  [
+    'warmRoutesN1',
+    "W … answer bytes by route (the daemon's request meter: what it handed the sessions) until the last new message is drawn",
+  ],
+  ['warmQuietOfferedN1', 'W … bytes daemon → phone OFFERED until the link was quiet again (cap 120 s)'],
+  ['warmQuietDeliveredN1', 'W … the same, DELIVERED'],
+  ['warmQuietRoutesN1', 'W … answer bytes by route until the link was quiet again'],
+  [
+    'warmSocketsN1',
+    'W … the page’s sockets to the daemon when the last new message showed (or the cap ended): dialled, heard from, frame bytes',
+  ],
+  [
+    'warmOrderN1',
+    'W … every route the open asked, once, in the order the daemon first answered it, with seconds from the navigation (the daemon’s clock, not the phone’s)',
+  ],
+  [
+    'warmTailN1',
+    'W … navigation → the daemon answered the chat’s tail read (the daemon’s clock, not the phone’s; a failure means it never had)',
+  ],
+  [
+    'warmPaintN5',
+    'W Warm return, 5 new messages written while the page was closed: navigation → the held chat (last line of the first open) is drawn',
+  ],
+  ['warmFromN5', 'W … was that drawn from the held copy (before the daemon answered the chat tail read)?'],
+  ['warmFirstN5', 'W … navigation → the FIRST new message is drawn'],
+  ['warmLastN5', 'W … navigation → the LAST new message is drawn'],
+  [
+    'warmOfferedN5',
+    'W … bytes daemon → phone OFFERED to the link, from the navigation until the last new message is drawn',
+  ],
+  ['warmDeliveredN5', "W … the same, DELIVERED (written to the phone's side)"],
+  ['warmSiteDeliveredN5', "W … bytes site → phone DELIVERED over the same stretch (the app's own files)"],
+  [
+    'warmRoutesN5',
+    "W … answer bytes by route (the daemon's request meter: what it handed the sessions) until the last new message is drawn",
+  ],
+  ['warmQuietOfferedN5', 'W … bytes daemon → phone OFFERED until the link was quiet again (cap 120 s)'],
+  ['warmQuietDeliveredN5', 'W … the same, DELIVERED'],
+  ['warmQuietRoutesN5', 'W … answer bytes by route until the link was quiet again'],
+  [
+    'warmSocketsN5',
+    'W … the page’s sockets to the daemon when the last new message showed (or the cap ended): dialled, heard from, frame bytes',
+  ],
+  [
+    'warmOrderN5',
+    'W … every route the open asked, once, in the order the daemon first answered it, with seconds from the navigation (the daemon’s clock, not the phone’s)',
+  ],
+  [
+    'warmTailN5',
+    'W … navigation → the daemon answered the chat’s tail read (the daemon’s clock, not the phone’s; a failure means it never had)',
+  ],
 ];
 
 /** One profile's table: BEFORE, and AFTER when a second results file is given. */

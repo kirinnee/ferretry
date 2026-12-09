@@ -1,6 +1,7 @@
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { FerretState } from '../ids.ts';
 import type { OpenRecordedHarness } from '../records.ts';
+import type { RuntimeChannel } from '../tail/channel.ts';
 
 /** One ferret as a runtime removal or rename sees it (see {@link FerretsApi.runtimeRecords}). */
 export interface FerretRuntimeRecord {
@@ -14,6 +15,8 @@ export interface FerretRuntimeRecord {
   /** The wrapper it launched (`command[0]`), when the session config has one. */
   readonly executable?: string;
   readonly state: FerretState;
+  /** How this runtime's ferrets are talked to (CORE-43 reads it); left out is `default`. */
+  readonly channel?: RuntimeChannel;
 }
 
 /** A runtime rename as a ferret's records see it: the two names and the two wrapper paths. */

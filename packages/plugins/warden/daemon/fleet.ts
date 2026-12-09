@@ -110,6 +110,9 @@ export function reviveEventsOf(ferret: FerretSummary | undefined): readonly Revi
       return [{ type: 'session.completed', time, data: {} }];
     case 'start_failed':
       return [{ type: 'session.failed', time, data: {} }];
+    case 'login_ended':
+      // Nothing to revive: the agent died of its sign-in, and the login's restore is what resumes it (never the journal).
+      return [];
   }
 }
 

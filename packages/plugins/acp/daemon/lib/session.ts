@@ -1,6 +1,13 @@
 import { createHash } from 'node:crypto';
 import type { RunnerLook, RunnerPaneObservation } from '@ferretry/core-ferrets/contract';
-import { type AcpRecord, MAX_TOOL_PAYLOAD, RESTART_CUT_OFF, type SessionUpdate } from '../../contract/index.ts';
+import {
+  type AcpRecord,
+  type AppRef,
+  MAX_TOOL_PAYLOAD,
+  RESTART_CUT_OFF,
+  type SessionUpdate,
+} from '../../contract/index.ts';
+import type { CompactionMeta } from './meta.ts';
 import type { HeldRequest } from './permission.ts';
 import { counted } from './count.ts';
 
@@ -17,14 +24,25 @@ export interface SessionView {
   /** A moving number: every event that changes what a look would see bumps it. */
   readonly generation: number;
   /** Message or thought chunks not yet committed: one record per message, written when the message ends. */
-  readonly merging: { readonly kind: 'assistant' | 'thought'; readonly text: string } | undefined;
+  readonly merging:
+    | { readonly kind: 'assistant' | 'thought'; readonly text: string; readonly seq: number | undefined }
+    | undefined;
 }
 
 export const FRESH_VIEW: SessionView = { phase: 'idle', tool: undefined, generation: 0, merging: undefined };
 
 export type SessionEvent =
   | { readonly t: 'prompt-sent'; readonly text: string; readonly at: string }
-  | { readonly t: 'update'; readonly update: SessionUpdate; readonly at: string }
+  | {
+      readonly t: 'update';
+      readonly update: SessionUpdate;
+      readonly at: string;
+      /** The update's position in the agent's session (`_meta["ferretry.dev"].seq`), stamped on every record it commits. */
+      readonly seq?: number;
+      /** An MCP App the tool call produced: one more record, beside the tool's own. */
+      readonly app?: AppRef;
+    }
+  | { readonly t: 'compaction'; readonly at: string; readonly seq?: number; readonly compaction: CompactionMeta }
   | {
       readonly t: 'prompt-ended';
       readonly at: string;
@@ -44,16 +62,23 @@ export function payload(value: unknown): string | undefined {
   return text.length <= MAX_TOOL_PAYLOAD ? text : `${text.slice(0, MAX_TOOL_PAYLOAD)}…[truncated]`;
 }
 
+/** The `seq` member of a record, absent when the agent numbered nothing (so such a record is byte-for-byte what it always was). */
+const stamp = (seq: number | undefined): { seq?: number } => (seq === undefined ? {} : { seq });
+
 const flush = (view: SessionView, at: string): readonly AcpRecord[] =>
   view.merging === undefined || view.merging.text === ''
     ? []
-    : [{ v: 1, at, kind: view.merging.kind, text: view.merging.text }];
+    : [{ v: 1, at, kind: view.merging.kind, text: view.merging.text, ...stamp(view.merging.seq) }];
 
 const bump = (view: SessionView, change: Partial<SessionView>): SessionView => ({
   ...view,
   ...change,
   generation: view.generation + 1,
 });
+
+/** The record of an MCP App a tool call named: the same `seq` as the tool record beside it (one update, one position). */
+const appRecords = (event: Extract<SessionEvent, { t: 'update' }>, id: string): readonly AcpRecord[] =>
+  event.app === undefined ? [] : [{ v: 1, at: event.at, kind: 'app', ...stamp(event.seq), id, app: event.app }];
 
 export function reduce(view: SessionView, event: SessionEvent): { view: SessionView; records: readonly AcpRecord[] } {
   const settled = flush(view, event.at);
@@ -75,7 +100,8 @@ export function reduce(view: SessionView, event: SessionEvent): { view: SessionV
         const same = view.merging?.kind === kind;
         return {
           view: bump(same ? view : closed, {
-            merging: { kind, text: (same ? view.merging?.text : '') + update.content.text },
+            // A merged message is as far along as its LAST chunk: a resume re-sends nothing the record already holds.
+            merging: { kind, text: (same ? view.merging?.text : '') + update.content.text, seq: event.seq },
           }),
           records: same ? [] : settled,
         };
@@ -89,12 +115,14 @@ export function reduce(view: SessionView, event: SessionEvent): { view: SessionV
               v: 1,
               at: event.at,
               kind: 'tool',
+              ...stamp(event.seq),
               id: update.toolCallId,
               ...(update.title === undefined ? {} : { title: update.title }),
               ...(update.kind === undefined ? {} : { tool: update.kind }),
               ...(update.status === undefined ? {} : { status: update.status }),
               ...(payload(update.rawInput) === undefined ? {} : { input: payload(update.rawInput) as string }),
             },
+            ...appRecords(event, update.toolCallId),
           ],
         };
       if (update.sessionUpdate === 'tool_call_update')
@@ -106,10 +134,12 @@ export function reduce(view: SessionView, event: SessionEvent): { view: SessionV
               v: 1,
               at: event.at,
               kind: 'tool-update',
+              ...stamp(event.seq),
               id: update.toolCallId,
               ...(update.status === undefined ? {} : { status: update.status }),
               ...(payload(update.rawOutput) === undefined ? {} : { output: payload(update.rawOutput) as string }),
             },
+            ...appRecords(event, update.toolCallId),
           ],
         };
       // usage_update
@@ -117,10 +147,37 @@ export function reduce(view: SessionView, event: SessionEvent): { view: SessionV
         view: closed,
         records: [
           ...settled,
-          { v: 1, at: event.at, kind: 'usage', used: counted(update.used), size: counted(update.size) },
+          {
+            v: 1,
+            at: event.at,
+            kind: 'usage',
+            ...stamp(event.seq),
+            used: counted(update.used),
+            size: counted(update.size),
+          },
         ],
       };
     }
+    case 'compaction':
+      return {
+        view: bump(closed, {}),
+        records: [
+          ...settled,
+          {
+            v: 1,
+            at: event.at,
+            kind: 'compaction',
+            ...stamp(event.seq),
+            trigger: event.compaction.trigger,
+            ...(event.compaction.tokensBefore === undefined
+              ? {}
+              : { tokensBefore: counted(event.compaction.tokensBefore) }),
+            ...(event.compaction.tokensAfter === undefined
+              ? {}
+              : { tokensAfter: counted(event.compaction.tokensAfter) }),
+          },
+        ],
+      };
     case 'prompt-ended':
       return {
         view: bump(closed, { phase: closed.phase === 'exited' ? 'exited' : 'idle', tool: undefined }),

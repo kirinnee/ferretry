@@ -2,14 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { ENGINE_HOSTS, VoiceEngineViewSchema } from '../../../contract/index.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
-import { LOAD_HEADROOM_BYTES, SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
+import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
 import type { EnginePathsPort, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { LOAD_ROLES, type SpeechCall } from '../../../daemon/lib/engine/protocol.ts';
 import {
   GOOGLE_CHOICES,
   GOOGLE_LIB_ROLE,
   GOOGLE_MODEL_ROLE,
-  GOOGLE_SMALL_MEMORY_BYTES,
   GOOGLE_SMALL_MODEL,
   GOOGLE_SMALL_MODEL_ROLE,
   GOOGLE_TARGETS,
@@ -26,6 +25,7 @@ import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { zip } from '../../support/daemon/zip.ts';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { voiceStreamAccept } from '../../../daemon/lib/stream/accept.ts';
+import { putHeld, verifyHeld } from '../../support/daemon/engine-files.ts';
 
 /**
  * Google's engine inside the machine speech engine, against fakes: tiny files, a scripted child. What is proved is the DECISIONS
@@ -100,6 +100,12 @@ class Files implements EnginePathsPort {
   }
   async write(file: { role: string }, bytes: Uint8Array) {
     this.held.set(file.role, bytes);
+  }
+  async verify(wanted: readonly EngineFile[]) {
+    return verifyHeld(this.held, wanted, role => this.reads.push(role));
+  }
+  async put(file: EngineFile, chunks: AsyncIterable<Uint8Array>) {
+    await putHeld(this.held, file, chunks);
   }
   async remove(file: { role: string }) {
     this.held.delete(file.role);
@@ -201,14 +207,12 @@ function rig(
     spawnFails?: boolean;
     /** This machine has a native build too (its addon is a small pinned file). */
     native?: boolean;
-    /** The free memory the machine reports (nothing said by default). */
-    memory?: number;
     /** The built-in engine's worker cannot load: it throws this. */
     wasmLoadFails?: string;
     /** A download whose address contains this answers 404. */
     notFound?: string;
-    /** This build has the small Google model (what loading it needs free is its measured number unless said). */
-    small?: boolean | { readonly memoryBytes: number };
+    /** This build has the small Google model. */
+    small?: boolean;
     /** The person's pick, read at each use: a test moves it. */
     pick?: { current: GoogleChoice | undefined };
     /** A download whose address contains this answers these bytes instead (the right size or not). */
@@ -229,14 +233,7 @@ function rig(
           target: { key: 'test-x64', library: LIBRARY },
           model: MODEL,
           platform: 'test-x64',
-          ...(options.small === undefined || options.small === false
-            ? {}
-            : {
-                small: {
-                  model: SMALL,
-                  memoryBytes: options.small === true ? GOOGLE_SMALL_MEMORY_BYTES : options.small.memoryBytes,
-                },
-              }),
+          ...(options.small === undefined || options.small === false ? {} : { small: { model: SMALL } }),
           ...options.google,
         };
   const engine = new SpeechEngine({
@@ -270,7 +267,6 @@ function rig(
             return host;
           },
         }),
-    availableMemory: () => options.memory,
     ...(options.pick === undefined ? {} : { choice: () => options.pick?.current }),
     log: { info: m => void logged.push(m), warn: m => void logged.push(m) },
     catalog: SPEECH,
@@ -784,32 +780,6 @@ describe('V-U2-r3 RED→GREEN: the engine that works stays ready, with the Googl
     expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
   });
 
-  test('a wrong-size Google model with free memory between the two plans is rejected first, and WebAssembly loads rather than no_memory', async () => {
-    const files = new Files();
-    await install(rig({ files, google: 'none' }).engine);
-    expect((await install(rig({ files }).engine)).runtime?.kind).toBe('google');
-    // This build pins a larger model than the one saved: the saved file is the wrong size, and Google's plan asks for more memory.
-    const larger = { ...MODEL, bytes: MODEL.bytes + 4_000_000_000 };
-    const builtInNeed = LOAD_HEADROOM_BYTES + SPEECH.reduce((sum, file) => sum + file.bytes, 0);
-    const memory = builtInNeed; // enough for the built-in engine, not for Google's plan
-    const { engine, speechCalls } = rig({ files, memory, google: { model: larger } });
-    expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
-    expect(speechCalls.some(call => call.kind === 'load')).toBe(true);
-    const view = await engine.view();
-    expect(view.runtime).toMatchObject({ kind: 'wasm' });
-    expect(view.runtime?.sentence).toContain('its saved files were not the pinned ones, so they were deleted');
-    expect(files.has(GOOGLE_MODEL_ROLE)).toBe(false);
-  });
-
-  test('the built-in engine is still asked for its memory once Google has been given up: too little is no_memory', async () => {
-    const files = new Files();
-    await install(rig({ files, google: 'none' }).engine);
-    expect((await install(rig({ files }).engine)).runtime?.kind).toBe('google');
-    files.held.set(GOOGLE_MODEL_ROLE, body('cut short'));
-    const { engine } = rig({ files, memory: 1 });
-    await expect(engine.transcribe(new Float32Array(16_000))).rejects.toMatchObject({ code: 'no_memory' });
-  });
-
   test('three chats opened together through the engine never hold Google at once, and never hear each other', async () => {
     const heard = new Map<number, string>();
     let current = 0;
@@ -869,11 +839,6 @@ describe('V-U2-r4 RED→GREEN: the advertised native upgrade fetches native, not
     expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('built in words');
   });
 });
-
-// A Google model larger than the built-in plan, so that the memory that carries WebAssembly is not enough for Google.
-const BIG_MODEL = pin(GOOGLE_MODEL_ROLE, `the google model, larger than the built-in plan ${'x'.repeat(400)}`);
-bodies.set(BIG_MODEL.url, body(BIG_MODEL.text));
-const NEED_MEMORY = LOAD_HEADROOM_BYTES + SPEECH.reduce((sum, file) => sum + file.bytes, 0);
 
 /** The real voice admission handler, over the real engine: whether a new voice session is let in. */
 async function admits(engine: SpeechEngine): Promise<boolean> {
@@ -948,11 +913,6 @@ describe('V-U2-r6 RED→GREEN: an Install that fails while an installed engine s
       shown: 'bad model',
     },
     {
-      step: 'Google: not enough memory (proof)',
-      options: { memory: NEED_MEMORY, google: { model: BIG_MODEL } },
-      shown: 'memory',
-    },
-    {
       step: 'native: the addon will not load (probe)',
       options: { google: 'none', native: true },
       shown: 'not used here',
@@ -991,10 +951,7 @@ describe('V-U2-r6 RED→GREEN: an Install that fails while an installed engine s
 });
 
 describe('V-U2-r7 RED→GREEN: saved files are not a working engine, so a failed first Install keeps its real failure on every retry', () => {
-  test.each([
-    { code: 'no_memory', options: { memory: 1 } },
-    { code: 'load_failed', options: { wasmLoadFails: 'worker would not start' } },
-  ] as const)(
+  test.each([{ code: 'load_failed', options: { wasmLoadFails: 'worker would not start' } }] as const)(
     'a first WebAssembly Install that fails  stays failed with it and voice stays refused, on each retry',
     async ({ code, options }) => {
       const files = new Files(); // an empty model store: no Google, no native, nothing installed yet
@@ -1087,13 +1044,6 @@ describe('V-U2-r8 RED→GREEN: an Install ends ready only on an engine that load
         o.script = { loadFails: 'bad model' };
       },
     },
-    {
-      step: 'Google: not enough memory (proof)',
-      build: { google: { model: BIG_MODEL } },
-      apply: o => {
-        o.memory = NEED_MEMORY;
-      },
-    },
   ];
   const NATIVE_FAULTS: readonly Fault[] = [
     { step: 'native: the addon will not load (probe)', apply: () => undefined },
@@ -1118,12 +1068,6 @@ describe('V-U2-r8 RED→GREEN: an Install ends ready only on an engine that load
   ];
   const WASM_FAULTS: readonly { readonly step: string; readonly apply: (options: Opts) => void }[] = [
     { step: 'WebAssembly works', apply: () => undefined },
-    {
-      step: 'WebAssembly: no_memory',
-      apply: o => {
-        o.memory = 1;
-      },
-    },
     {
       step: 'WebAssembly: load_failed',
       apply: o => {
@@ -1176,12 +1120,6 @@ describe('V-U2-r8 RED→GREEN: an Install ends ready only on an engine that load
 
   test.each([
     {
-      code: 'no_memory',
-      set: (o: Opts) => {
-        o.memory = 1;
-      },
-    },
-    {
       code: 'load_failed',
       set: (o: Opts) => {
         o.wasmLoadFails = WORKER_FAILS;
@@ -1221,7 +1159,6 @@ describe('V-U2-r8 RED→GREEN: an Install ends ready only on an engine that load
 });
 
 describe('U3 Google, small: a second pinned model on the same engine, picked by the person and nobody else', () => {
-  const MIB = 1024 * 1024;
   const SMALL_PATH = `/state/voice/models/test/${GOOGLE_SMALL_MODEL_ROLE}`;
   const LARGE_PATH = `/state/voice/models/test/${GOOGLE_MODEL_ROLE}`;
   const loadsOf = (calls: readonly GoogleCall[]) => calls.flatMap(call => (call.kind === 'load' ? [call.model] : []));
@@ -1247,9 +1184,6 @@ describe('U3 Google, small: a second pinned model on the same engine, picked by 
     // GitHub's release download and the host it hands the file to are declared; nothing else was added for it.
     expect(ENGINE_HOSTS).toContain('github.com');
     expect(ENGINE_HOSTS).toContain('release-assets.githubusercontent.com');
-    // What loading it needs free is the measured resident memory (405 to 440 MiB), not the larger model's files-plus-headroom.
-    expect(GOOGLE_SMALL_MEMORY_BYTES).toBe(440 * MIB);
-    expect(GOOGLE_SMALL_MEMORY_BYTES).toBeLessThan(LOAD_HEADROOM_BYTES);
     expect(GOOGLE_CHOICES['google-small'].description).toContain('116 MB');
     expect(GOOGLE_CHOICES['google-small'].description).toContain('measured on this box');
     expect(GOOGLE_CHOICES.google.description).toContain('measured on this box');
@@ -1367,21 +1301,6 @@ describe('U3 Google, small: a second pinned model on the same engine, picked by 
     );
     expect(await opens(engine)).toBe(false);
     expect(loadsOf(googleCalls)).toEqual([]);
-  });
-
-  test('the small model asks for its measured memory (440 MiB), not the larger model’s files plus headroom', async () => {
-    const files = new Files();
-    const pick: { current: GoogleChoice | undefined } = { current: 'google-small' };
-    const small = rig({ files, small: true, pick, memory: 450 * MIB });
-    expect((await install(small.engine)).state).toBe('ready');
-    expect(await opens(small.engine)).toBe(true);
-    const tight = rig({ files, small: true, pick, memory: 400 * MIB });
-    expect(await opens(tight.engine)).toBe(false);
-    // The same free memory is far short for the larger model.
-    pick.current = undefined;
-    await install(rig({ files, small: true, pick }).engine);
-    const large = rig({ files, small: true, pick, memory: 450 * MIB });
-    expect(await opens(large.engine)).toBe(false);
   });
 
   test('switching small to large and back keeps readiness honest: admission accepts if and only if a turn opens', async () => {
@@ -1546,35 +1465,6 @@ describe('U3 Google, small: a second pinned model on the same engine, picked by 
       pick.current = 'google';
       expect(VoiceEngineViewSchema.parse(await engine.view()).state).toBe('ready');
       expect(await expectAdmissionIffTurnOpens(engine, 'the Install finished on large')).toBe(true);
-    });
-  });
-
-  describe('U3-r1 RED→GREEN: ready means a turn opens, on the model and the memory that will serve', () => {
-    test('both models installed, 450 MiB free: small serves; switching to large is NOT ready and admission refuses; switching back is ready again', async () => {
-      const files = new Files();
-      const pick: { current: GoogleChoice | undefined } = { current: undefined };
-      await both(files, pick);
-      const { engine } = rig({ files, small: true, pick, memory: 450 * MIB });
-      expect(await expectAdmissionIffTurnOpens(engine, 'small, 450 MiB')).toBe(true);
-      expect(await turn(engine)).toBe('hello there');
-      pick.current = 'google';
-      const view = VoiceEngineViewSchema.parse(await engine.view());
-      expect(view).toMatchObject({ state: 'failed', failure: { code: 'no_memory' } });
-      expect(view.runtime).toBeUndefined();
-      expect(await expectAdmissionIffTurnOpens(engine, 'large, 450 MiB')).toBe(false);
-      pick.current = 'google-small';
-      expect(await expectAdmissionIffTurnOpens(engine, 'small again')).toBe(true);
-    });
-
-    test('with memory for the larger model, the same switch is ready and a turn opens', async () => {
-      const files = new Files();
-      const pick: { current: GoogleChoice | undefined } = { current: undefined };
-      await both(files, pick);
-      const { engine } = rig({ files, small: true, pick, memory: 8 * 1024 * MIB });
-      expect(await expectAdmissionIffTurnOpens(engine, 'small, plenty')).toBe(true);
-      pick.current = 'google';
-      expect(VoiceEngineViewSchema.parse(await engine.view()).state).toBe('ready');
-      expect(await expectAdmissionIffTurnOpens(engine, 'large, plenty')).toBe(true);
     });
   });
 
