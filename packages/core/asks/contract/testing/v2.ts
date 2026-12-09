@@ -7,6 +7,7 @@ import type { Instant } from '@ferretry/std';
 import { sha256Hex } from '../snapshot/sha256.ts';
 import {
   actorOf,
+  type AskVerb,
   type AnswerId,
   type AnswerInput,
   type AnswersScope,
@@ -56,13 +57,31 @@ import {
   answersPage,
   askRefText,
   FIND_SINCE_WINDOW,
-  TRANSPORT_PLUGINS,
   WARDEN_RAISER,
   type AskLineage,
   type AskTarget,
 } from '../v2/index.ts';
 
 const NOW = '2026-12-08T12:00:00.000Z';
+
+/**
+ * What a call that should fail threw (`undefined` when it finished): `expect(await failure(call)).toBeInstanceOf(X)`. Use this,
+ * never `expect(call).rejects`: Bun 1.4.4 holds a worker reply back until its 2 s deadline when the first round trip happens
+ * inside `.rejects`, so a test against the real store stalls and times out.
+ */
+export const failure = async (call: Promise<unknown> | undefined): Promise<unknown> =>
+  await Promise.resolve(call).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+
+/** The same as {@link failure}, as a function that throws it (or does not), for `expect(await thrower(call)).toThrow(/x/)`. */
+export const thrower = async (call: Promise<unknown> | undefined): Promise<() => void> => {
+  const error = await failure(call);
+  return () => {
+    if (error !== undefined) throw error;
+  };
+};
 
 /** What a wake-up said (the stub keeps the ones it would have published). */
 export interface StubAnswered {
@@ -85,6 +104,8 @@ export class StubAsksV2Store {
   readonly asks = new Map<string, StubAsk>();
   readonly raiseKeys = new Map<string, AskId>();
   readonly receipts = new InMemoryReceipts<unknown>();
+  /** The tail of each ask's queue of acts: one act at a time per ask, as the real store does. */
+  readonly flights = new Map<string, Promise<unknown>>();
   readonly answers: AskAnswerV2[] = [];
   readonly answered: StubAnswered[] = [];
   readonly sources = new Map<string, AskSourceV2>();
@@ -133,15 +154,15 @@ export class StubAsksV2 implements AsksApiV2 {
     return { ferret: ask.full.from, ownerOnly: ask.raiser === WARDEN_RAISER };
   }
 
-  #by(meta: { readonly by?: string | undefined }): string {
-    return actorOf(this.#caller, meta.by);
+  #by(meta: { readonly by?: string | undefined }, verb: AskVerb): string {
+    return actorOf(this.#caller, meta.by, verb);
   }
 
   async raise(input: RaiseInput, meta: RaiseMeta): Promise<AskRef> {
     const parsed = RaiseInputSchema.parse(input);
     const { requestId, raiseKey, mode } = RaiseMetaSchema.parse(meta);
-    const by = this.#by(meta);
-    checkRaiseAuthority(parsed, by);
+    const by = this.#by(meta, 'raise');
+    checkRaiseAuthority(parsed, by, this.#caller);
     if (mode === 'standing' && parsed.kind !== 'notice' && parsed.kind !== 'task')
       throw new AskRefusedError('a standing ask is a notice or a task', 'invalid');
     const store = this.#store;
@@ -150,12 +171,18 @@ export class StubAsksV2 implements AsksApiV2 {
       requestId,
       digestOf('raise', [parsed, raiseKey ?? null, mode ?? null]),
       async () => {
-        const known = raiseKey === undefined ? undefined : store.raiseKeys.get(raiseKey);
+        const known = raiseKey === undefined ? undefined : store.raiseKeys.get(`${by}\u0000${raiseKey}`);
         if (known !== undefined) {
           const held = store.asks.get(known) as StubAsk;
           // Plain: the key names that ask for life, closed or not. Standing: open → replace in place; closed → a new ask.
           if (mode !== 'standing') return known;
           if (held.full.state === 'open') return this.#replace(held, parsed, known);
+        }
+        if (parsed.from !== undefined) {
+          const held = [...store.asks.values()].filter(
+            ask => ask.full.from === parsed.from && ask.full.state === 'open',
+          ).length;
+          if (held >= 20) throw new AskRefusedError('that ferret already has the most open asks it may (20)', 'full');
         }
         store.seq += 1;
         store.version += 1;
@@ -175,6 +202,7 @@ export class StubAsksV2 implements AsksApiV2 {
             about: parsed.about,
             ...(parsed.from === undefined ? {} : { from: parsed.from }),
             raisedBy: parsed.raisedBy,
+            raiser: by,
             at: store.at(),
             summary: parsed.why.slice(0, 160),
             why: parsed.why,
@@ -184,7 +212,7 @@ export class StubAsksV2 implements AsksApiV2 {
             ...(raiseKey === undefined ? {} : { raiseKey }),
           },
         });
-        if (raiseKey !== undefined) store.raiseKeys.set(raiseKey, id);
+        if (raiseKey !== undefined) store.raiseKeys.set(`${by}\u0000${raiseKey}`, id);
         return id;
       },
     );
@@ -221,17 +249,31 @@ export class StubAsksV2 implements AsksApiV2 {
     patch: (ask: StubAsk, by: string) => Promise<Partial<AskFull> | undefined>,
   ): Promise<void> {
     const { requestId } = RequestMetaSchema.parse(meta);
-    const by = this.#by(meta);
+    const by = this.#by(meta, verb.startsWith('owner-') ? 'ownerAction' : (verb as AskVerb));
     const store = this.#store;
     await store.receipts.once(by, requestId, digestOf(verb, [ref, payload]), async () => {
-      const ask = store.asks.get(ref);
-      if (ask === undefined) throw new AskNotFoundError(ref);
-      await authorize(by, ask);
-      const changed = await patch(ask, by);
-      if (changed === undefined) return undefined;
-      store.version += 1;
-      store.asks.set(ref, { ...ask, full: { ...ask.full, ...changed, version: ask.full.version + 1 } });
-      return undefined;
+      const run = async (): Promise<undefined> => {
+        const ask = store.asks.get(ref);
+        if (ask === undefined) throw new AskNotFoundError(ref);
+        await authorize(by, ask);
+        const changed = await patch(ask, by);
+        if (changed === undefined) return undefined;
+        store.version += 1;
+        store.asks.set(ref, { ...ask, full: { ...ask.full, ...changed, version: ask.full.version + 1 } });
+        return undefined;
+      };
+      const queued = store.flights.get(ref) ?? Promise.resolve();
+      const turn = queued.then(run, run);
+      const tail = turn.then(
+        () => undefined,
+        () => undefined,
+      );
+      store.flights.set(ref, tail);
+      try {
+        return await turn;
+      } finally {
+        if (store.flights.get(ref) === tail) store.flights.delete(ref);
+      }
     });
   }
 
@@ -319,9 +361,7 @@ export class StubAsksV2 implements AsksApiV2 {
   async ownerAction(action: OwnerAction, meta: RequestMeta): Promise<AskFull> {
     const parsed = OwnerActionSchema.parse(action);
     const store = this.#store;
-    const by = this.#by(meta);
-    if (!TRANSPORT_PLUGINS.has(this.#caller))
-      throw new AskForbiddenError(`owner actions are a transport's: "${this.#caller}" may not`);
+    const by = this.#by(meta, 'ownerAction');
     await this.#change(
       parsed.ask,
       `owner-${parsed.action}`,
@@ -389,13 +429,27 @@ export class StubAsksV2 implements AsksApiV2 {
 
   async find(query: AskFindQuery): Promise<Page<AskRow>> {
     const store = this.#store;
-    const key = query.key === undefined ? undefined : store.raiseKeys.get(query.key);
+    const key = query.key === undefined ? undefined : store.raiseKeys.get(`${this.#caller}\u0000${query.key}`);
     return findRows(
       [...store.asks.values()]
         .filter(({ full }) => query.key === undefined || full.id === key)
         .map(({ full }) => {
-          const { id, ref, type, state, title, urgency, waiting, about, from, raisedBy, at, summary, snoozedUntil } =
-            full;
+          const {
+            id,
+            ref,
+            type,
+            state,
+            title,
+            urgency,
+            waiting,
+            about,
+            from,
+            raisedBy,
+            raiser,
+            at,
+            summary,
+            snoozedUntil,
+          } = full;
           return fitRow({
             id,
             ref,
@@ -408,6 +462,7 @@ export class StubAsksV2 implements AsksApiV2 {
             about,
             ...(from === undefined ? {} : { from }),
             raisedBy,
+            ...(raiser === undefined ? {} : { raiser }),
             at,
             ...(summary === undefined ? {} : { summary }),
           });
@@ -462,6 +517,8 @@ export interface AsksV2Fixture {
   readonly lineage: { readonly lead: string; readonly sub: string; readonly stranger: string };
   /** The wake-ups published so far. */
   published(): readonly StubAnswered[];
+  /** Closes the store and opens it again over the same file (a daemon restart). A memory-only fixture leaves this out and the durability cases are skipped. */
+  restart?(): Promise<void>;
 }
 
 const THE_OWNER = { by: 'host' } as const;
@@ -520,7 +577,7 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
     test('the same requestId with another payload is a conflict, and nothing is raised', async () => {
       const { api, input } = await make();
       await api.raise(input(1), { requestId: 'r1' });
-      await expect(api.raise(input(2), { requestId: 'r1' })).rejects.toBeInstanceOf(AskConflictError);
+      expect(await failure(api.raise(input(2), { requestId: 'r1' }))).toBeInstanceOf(AskConflictError);
       expect((await api.find({})).rows).toHaveLength(1);
     });
 
@@ -551,9 +608,9 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
 
     test('a bad input is refused by the schema before anything is written', async () => {
       const { api, input } = await make();
-      await expect(api.raise({ ...input(1), kind: 'choice' }, { requestId: 'r1' })).rejects.toThrow();
-      await expect(api.raise({ ...input(1), urgency: 9 }, { requestId: 'r2' })).rejects.toThrow();
-      await expect(api.raise(input(1), { requestId: 'has space' })).rejects.toThrow();
+      expect(await thrower(api.raise({ ...input(1), kind: 'choice' }, { requestId: 'r1' }))).toThrow();
+      expect(await thrower(api.raise({ ...input(1), urgency: 9 }, { requestId: 'r2' }))).toThrow();
+      expect(await thrower(api.raise(input(1), { requestId: 'has space' }))).toThrow();
       expect((await api.find({})).rows).toHaveLength(0);
     });
 
@@ -572,11 +629,13 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
       expect(second.rows.map(tab => tab.tab)).toEqual(['Decisions']);
       expect(second.next).toBeNull();
       const seven = Array.from({ length: 7 }, (_, n) => ({ name: `Tab ${n}`, body: 'b' }));
-      await expect(api.raise(input(2, { tabs: seven }), { requestId: 'r2' })).rejects.toThrow();
-      await expect(
-        api.raise(input(3, { tabs: [tabs[0] as never, tabs[0] as never] }), { requestId: 'r3' }),
-      ).rejects.toThrow();
-      await expect(api.raise(input(4, { tabs: [{ name: 'a\nb', body: 'x' }] }), { requestId: 'r4' })).rejects.toThrow();
+      expect(await thrower(api.raise(input(2, { tabs: seven }), { requestId: 'r2' }))).toThrow();
+      expect(
+        await thrower(api.raise(input(3, { tabs: [tabs[0] as never, tabs[0] as never] }), { requestId: 'r3' })),
+      ).toThrow();
+      expect(
+        await thrower(api.raise(input(4, { tabs: [{ name: 'a\nb', body: 'x' }] }), { requestId: 'r4' })),
+      ).toThrow();
     });
 
     // ─── standing and the raise key ────────────────────────────────────────────────────────────────────────────
@@ -629,8 +688,8 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
 
     test('standing is for a notice or a task, and needs its raiseKey', async () => {
       const { api, input } = await make();
-      await expect(api.raise(input(1), { requestId: 'r1', raiseKey: 'k1', mode: 'standing' })).rejects.toThrow();
-      await expect(api.raise(noticeOf(input, 1), { requestId: 'r2', mode: 'standing' })).rejects.toThrow();
+      expect(await thrower(api.raise(input(1), { requestId: 'r1', raiseKey: 'k1', mode: 'standing' }))).toThrow();
+      expect(await thrower(api.raise(noticeOf(input, 1), { requestId: 'r2', mode: 'standing' }))).toThrow();
     });
 
     test('find({ key }) returns the ask a raise key made, and nothing for a key nobody used', async () => {
@@ -660,7 +719,7 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
         () => api.snooze(ref, { until: '2030-01-01T00:00:00.000Z' as never }, { requestId: 's1', by: 'device:x' }),
         () => api.answer(ref, { effect: 'approve' }, { requestId: 'a2' }),
       ];
-      for (const act of acts) await expect(act()).rejects.toBeInstanceOf(AskForbiddenError);
+      for (const act of acts) expect(await failure(act())).toBeInstanceOf(AskForbiddenError);
       expect((await api.show(ref))?.state).toBe('open');
       await agenda.answer(ref, { effect: 'approve' }, { requestId: 'a3', ...THE_OWNER });
       expect((await api.show(ref))?.state).toBe('answered');
@@ -670,10 +729,10 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
       const { api, other, agenda, input } = await make();
       for (const reason of ['withdrawn', 'superseded', 'source-gone', 'expired', 'dismissed'] as const) {
         const ref = await api.raise(input(1, { title: `T ${reason}` }), { requestId: `r-${reason}` });
-        await expect(other.close(ref, { reason }, { requestId: `x-${reason}` })).rejects.toBeInstanceOf(
+        expect(await failure(other.close(ref, { reason }, { requestId: `x-${reason}` }))).toBeInstanceOf(
           AskForbiddenError,
         );
-        await expect(other.close(ref, { reason }, { requestId: `y-${reason}`, by: 'host' })).rejects.toBeInstanceOf(
+        expect(await failure(other.close(ref, { reason }, { requestId: `y-${reason}`, by: 'host' }))).toBeInstanceOf(
           AskForbiddenError,
         );
         expect((await api.show(ref))?.state).toBe('open');
@@ -713,16 +772,16 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
         [lead, elsewhere],
       ] as const) {
         const view = fixture.view(who);
-        await expect(view.answer(ref, { effect: 'approve' }, { requestId: `x-a-${who}` })).rejects.toBeInstanceOf(
+        expect(await failure(view.answer(ref, { effect: 'approve' }, { requestId: `x-a-${who}` }))).toBeInstanceOf(
           AskForbiddenError,
         );
-        await expect(
-          view.snooze(ref, { until: '2030-01-01T00:00:00.000Z' as never }, { requestId: `x-s-${who}` }),
-        ).rejects.toBeInstanceOf(AskForbiddenError);
-        await expect(view.answer(ref, { effect: 'dismiss' }, { requestId: `x-d-${who}` })).rejects.toBeInstanceOf(
+        expect(
+          await failure(view.snooze(ref, { until: '2030-01-01T00:00:00.000Z' as never }, { requestId: `x-s-${who}` })),
+        ).toBeInstanceOf(AskForbiddenError);
+        expect(await failure(view.answer(ref, { effect: 'dismiss' }, { requestId: `x-d-${who}` }))).toBeInstanceOf(
           AskForbiddenError,
         );
-        await expect(view.close(ref, { reason: 'dismissed' }, { requestId: `x-c-${who}` })).rejects.toBeInstanceOf(
+        expect(await failure(view.close(ref, { reason: 'dismissed' }, { requestId: `x-c-${who}` }))).toBeInstanceOf(
           AskForbiddenError,
         );
         expect((await api.show(ref))?.state).toBe('open');
@@ -734,13 +793,13 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
       const warden = fixture.view('warden');
       const ref = await warden.raise(input(1, { kind: 'permission', from: lineage.sub }), { requestId: 'r1' });
       const lead = fixture.view(lineage.lead);
-      await expect(lead.answer(ref, { effect: 'approve' }, { requestId: 'a1' })).rejects.toBeInstanceOf(
+      expect(await failure(lead.answer(ref, { effect: 'approve' }, { requestId: 'a1' }))).toBeInstanceOf(
         AskForbiddenError,
       );
-      await expect(
-        lead.snooze(ref, { until: '2030-01-01T00:00:00.000Z' as never }, { requestId: 's1' }),
-      ).rejects.toBeInstanceOf(AskForbiddenError);
-      await expect(lead.answer(ref, { effect: 'dismiss' }, { requestId: 'd1' })).rejects.toBeInstanceOf(
+      expect(
+        await failure(lead.snooze(ref, { until: '2030-01-01T00:00:00.000Z' as never }, { requestId: 's1' })),
+      ).toBeInstanceOf(AskForbiddenError);
+      expect(await failure(lead.answer(ref, { effect: 'dismiss' }, { requestId: 'd1' }))).toBeInstanceOf(
         AskForbiddenError,
       );
       expect((await warden.show(ref))?.state).toBe('open');
@@ -752,13 +811,77 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
       const { fixture, input, ferret } = await make();
       const own = fixture.view(ferret);
       const asAgent = (from: string) => input(1, { raisedBy: 'agent', from });
-      await expect(own.raise(asAgent('someone-else'), { requestId: 'r1' })).rejects.toBeInstanceOf(AskForbiddenError);
-      await expect(fixture.view('plugin-a').raise(asAgent(ferret), { requestId: 'r2' })).rejects.toBeInstanceOf(
+      expect(await failure(own.raise(asAgent('someone-else'), { requestId: 'r1' }))).toBeInstanceOf(AskForbiddenError);
+      expect(await failure(fixture.view('plugin-a').raise(asAgent(ferret), { requestId: 'r2' }))).toBeInstanceOf(
         AskForbiddenError,
       );
       const ref = await own.raise(asAgent(ferret), { requestId: 'r3' });
       expect((await own.show(ref))?.raisedBy).toBe('agent');
       expect((await own.find({})).rows).toHaveLength(1);
+    });
+
+    test('a ferret a transport carries may raise only as itself, never as the owner or in another ferret’s name', async () => {
+      const { fixture, input, ferret } = await make();
+      const agenda = fixture.view('agenda');
+      const victim = 'victim-ferret';
+      const asHuman = input(1, { raisedBy: 'human', from: victim });
+      expect(await failure(agenda.raise(asHuman, { requestId: 'sp-1', by: ferret }))).toBeInstanceOf(AskForbiddenError);
+      expect(
+        await failure(agenda.raise(input(2, { raisedBy: 'daemon', from: victim }), { requestId: 'sp-2', by: ferret })),
+      ).toBeInstanceOf(AskForbiddenError);
+      expect(
+        await failure(agenda.raise(input(3, { raisedBy: 'agent', from: victim }), { requestId: 'sp-3', by: ferret })),
+      ).toBeInstanceOf(AskForbiddenError);
+      expect((await fixture.view(victim).find({})).rows).toHaveLength(0);
+      // Itself is fine; so is the owner's own raise through the same transport.
+      const own = await agenda.raise(input(4, { raisedBy: 'agent', from: ferret }), { requestId: 'sp-4', by: ferret });
+      expect((await agenda.show(own))?.raisedBy).toBe('agent');
+      const owners = await agenda.raise(asHuman, { requestId: 'sp-5', ...THE_OWNER });
+      expect((await agenda.show(owners))?.raisedBy).toBe('human');
+    });
+
+    test('an ask says who raised it: the caller’s id, or the ferret a transport carried', async () => {
+      const { fixture, api, input, ferret } = await make();
+      const plain = await api.raise(input(1), { requestId: 'rs-1' });
+      expect((await api.show(plain))?.raiser).toBe('plugin-a');
+      expect((await api.find({})).rows.find(row => row.id === plain)?.raiser).toBe('plugin-a');
+      const own = await fixture
+        .view(ferret)
+        .raise(input(2, { raisedBy: 'agent', from: ferret }), { requestId: 'rs-2' });
+      expect((await fixture.view(ferret).show(own))?.raiser).toBe(ferret);
+      const carried = await fixture
+        .view('agenda')
+        .raise(input(3, { raisedBy: 'agent', from: ferret }), { requestId: 'rs-3', by: ferret });
+      expect((await api.show(carried))?.raiser).toBe(ferret);
+    });
+
+    // ─── one act at a time per ask ─────────────────────────────────────────────────────────────────────────────
+
+    test('two answers in flight at once: the raiser’s apply runs one at a time, only for the winner, and matches the feed', async () => {
+      const { fixture, api, agenda, input, lineage } = await make();
+      const applied: string[] = [];
+      let running = 0;
+      let overlapped = false;
+      api.registerSource({
+        apply: async answer => {
+          running += 1;
+          overlapped ||= running > 1;
+          await Bun.sleep(40);
+          applied.push(`${answer.by}:${answer.answer.effect}`);
+          running -= 1;
+          return 'applied';
+        },
+      });
+      const ref = await api.raise(input(1, { kind: 'permission', from: lineage.sub }), { requestId: 'sf-1' });
+      const lead = fixture.view(lineage.lead);
+      const owner = failure(agenda.answer(ref, { effect: 'reject' }, { requestId: 'sf-o', ...THE_OWNER }));
+      await Bun.sleep(5);
+      const loser = failure(lead.answer(ref, { effect: 'approve' }, { requestId: 'sf-l' }));
+      expect(await owner).toBeUndefined();
+      expect(await loser).toBeInstanceOf(AskRefusedError);
+      expect(overlapped).toBe(false);
+      expect(applied).toEqual(['host:reject']);
+      expect((await api.answers({})).rows.map(row => `${row.by}:${row.answer.effect}`)).toEqual(['host:reject']);
     });
 
     // ─── answer, snooze: exactly once ──────────────────────────────────────────────────────────────────────────
@@ -779,7 +902,7 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
       const { api, agenda, input } = await make();
       const ref = await api.raise(input(1, { kind: 'permission' }), { requestId: 'r1' });
       await agenda.answer(ref, { effect: 'approve' }, { requestId: 'a1', ...THE_OWNER });
-      await expect(agenda.answer(ref, { effect: 'reject' }, { requestId: 'a1', ...THE_OWNER })).rejects.toBeInstanceOf(
+      expect(await failure(agenda.answer(ref, { effect: 'reject' }, { requestId: 'a1', ...THE_OWNER }))).toBeInstanceOf(
         AskConflictError,
       );
       expect((await api.answers({})).rows).toHaveLength(1);
@@ -914,7 +1037,7 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
       });
       const ref = await api.raise(input(1, { kind: 'permission' }), { requestId: 'r1' });
       refuse = 'the card cannot move right now';
-      await expect(agenda.answer(ref, { effect: 'approve' }, { requestId: 'a1', ...THE_OWNER })).rejects.toThrow(
+      expect(await thrower(agenda.answer(ref, { effect: 'approve' }, { requestId: 'a1', ...THE_OWNER }))).toThrow(
         /the card cannot move right now/u,
       );
       expect((await api.show(ref))?.state).toBe('open');
@@ -948,12 +1071,12 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
         requestId: 'r1',
       });
       const onFerret = await api.raise(input(2, { about: { kind: 'ferret', ref: 's1' } }), { requestId: 'r2' });
-      await expect(
-        api.ownerAction({ action: 'dismiss', ask: onMachine }, { requestId: 'o1', ...THE_OWNER }),
-      ).rejects.toBeInstanceOf(AskForbiddenError);
-      await expect(
-        agenda.ownerAction({ action: 'dismiss', ask: onFerret }, { requestId: 'o2', ...THE_OWNER }),
-      ).rejects.toBeInstanceOf(AskForbiddenError);
+      expect(
+        await failure(api.ownerAction({ action: 'dismiss', ask: onMachine }, { requestId: 'o1', ...THE_OWNER })),
+      ).toBeInstanceOf(AskForbiddenError);
+      expect(
+        await failure(agenda.ownerAction({ action: 'dismiss', ask: onFerret }, { requestId: 'o2', ...THE_OWNER })),
+      ).toBeInstanceOf(AskForbiddenError);
       const until = '2030-01-01T00:00:00.000Z' as never;
       const snoozed = await agenda.ownerAction(
         { action: 'snooze', ask: onMachine, until },
@@ -1004,18 +1127,18 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
       for (let n = 1; n <= 4; n += 1) await api.raise(input(n), { requestId: `r${n}` });
       const page = await api.find({ limit: 2 });
       expect(page.next).not.toBeNull();
-      await expect(api.find({ limit: 2, type: ['yesno'], cursor: page.next as string })).rejects.toBeInstanceOf(
+      expect(await failure(api.find({ limit: 2, type: ['yesno'], cursor: page.next as string }))).toBeInstanceOf(
         AskQueryError,
       );
-      await expect(api.find({ limit: 3, cursor: page.next as string })).rejects.toBeInstanceOf(AskQueryError);
+      expect(await failure(api.find({ limit: 3, cursor: page.next as string }))).toBeInstanceOf(AskQueryError);
     });
 
     test('an unknown type, state or sort is a 400 that lists the valid values', async () => {
       const { api } = await make();
-      await expect(api.find({ type: ['nope' as never] })).rejects.toThrow(/types: .*yesno/u);
-      await expect(api.find({ state: ['nope' as never] })).rejects.toThrow(/states: open/u);
-      await expect(api.find({ sort: 'nope' as never })).rejects.toThrow(/sorts: /u);
-      await expect(api.find({ limit: 201 })).rejects.toBeInstanceOf(AskQueryError);
+      expect(await thrower(api.find({ type: ['nope' as never] }))).toThrow(/types: .*yesno/u);
+      expect(await thrower(api.find({ state: ['nope' as never] }))).toThrow(/states: open/u);
+      expect(await thrower(api.find({ sort: 'nope' as never }))).toThrow(/sorts: /u);
+      expect(await failure(api.find({ limit: 201 }))).toBeInstanceOf(AskQueryError);
     });
 
     test('a row is a summary of at most 512 bytes, with its ^A reference', async () => {
@@ -1108,8 +1231,102 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
         expect(page.v).toBe(1);
         expect(page.next).toBeNull();
       }
-      await expect(api.child(ref, 'tabs', { cursor: 'not-a-cursor' })).rejects.toBeInstanceOf(AskQueryError);
-      await expect(api.child('A9999' as AskRef, 'tabs')).rejects.toBeInstanceOf(AskNotFoundError);
+      expect(await failure(api.child(ref, 'tabs', { cursor: 'not-a-cursor' }))).toBeInstanceOf(AskQueryError);
+      expect(await failure(api.child('A9999' as AskRef, 'tabs'))).toBeInstanceOf(AskNotFoundError);
+    });
+
+    // ─── A1: authority per verb, keys per caller, the cap, durability ───────────────────────────────────────────────
+
+    test('a transport is believed only for the verbs it carries: Tidy closes, and only closes', async () => {
+      const { fixture, api, input } = await make();
+      const tidy = fixture.view('tidy');
+      const ref = await api.raise(input(1, { kind: 'permission' }), { requestId: 'r1' });
+      expect(await failure(tidy.answer(ref, { effect: 'approve' }, { requestId: 't1', by: 'host' }))).toBeInstanceOf(
+        AskForbiddenError,
+      );
+      expect(
+        await failure(
+          tidy.snooze(ref, { until: '2030-01-01T00:00:00.000Z' as never }, { requestId: 't2', by: 'host' }),
+        ),
+      ).toBeInstanceOf(AskForbiddenError);
+      expect(
+        await failure(tidy.ownerAction({ action: 'dismiss', ask: ref }, { requestId: 't3', by: 'host' })),
+      ).toBeInstanceOf(AskForbiddenError);
+      expect((await api.show(ref))?.state).toBe('open');
+      // On close its `by` is believed: the verified calling ferret (here: the owner's own clear).
+      await tidy.close(ref, { reason: 'dismissed' }, { requestId: 't4', by: 'host' });
+      expect((await api.show(ref))?.state).toBe('dismissed');
+    });
+
+    test('an owner action is the owner’s: a transport passing a non-owner is refused, a plugin passing the owner is not believed', async () => {
+      const { api, agenda, input, machineInput } = await make();
+      const ref = await api.raise(machineInput(1, { from: undefined, about: { kind: 'machine' } }), {
+        requestId: 'r1',
+      });
+      expect(
+        await failure(agenda.ownerAction({ action: 'dismiss', ask: ref }, { requestId: 'o1', by: 'some-ferret' })),
+      ).toBeInstanceOf(AskForbiddenError);
+      expect(await failure(agenda.ownerAction({ action: 'dismiss', ask: ref }, { requestId: 'o2' }))).toBeInstanceOf(
+        AskForbiddenError,
+      );
+      void input;
+      expect((await api.show(ref))?.state).toBe('open');
+    });
+
+    test('a raise key is the CALLER’s: two callers with one key make two asks', async () => {
+      const { api, other, input } = await make();
+      const mine = await api.raise(input(1), { requestId: 'r1', raiseKey: 'shared:key' });
+      const theirs = await other.raise(input(2), { requestId: 'r2', raiseKey: 'shared:key' });
+      expect(theirs).not.toBe(mine);
+      expect((await api.find({ key: 'shared:key' })).rows.map(row => row.id)).toEqual([mine]);
+      expect((await other.find({ key: 'shared:key' })).rows.map(row => row.id)).toEqual([theirs]);
+    });
+
+    test('a ferret holds at most 20 open asks; a closed one frees a slot', async () => {
+      const { fixture, input, ferret } = await make();
+      const own = fixture.view(ferret);
+      const refs: AskRef[] = [];
+      for (let n = 1; n <= 20; n += 1)
+        refs.push(await own.raise(input(n, { raisedBy: 'agent', from: ferret }), { requestId: `c${n}` }));
+      expect(
+        await failure(own.raise(input(21, { raisedBy: 'agent', from: ferret }), { requestId: 'c21' })),
+      ).toBeInstanceOf(AskRefusedError);
+      expect((await own.find({ limit: 200 })).rows).toHaveLength(20);
+      await own.close(refs[0] as AskRef, { reason: 'withdrawn' }, { requestId: 'c-close' });
+      await own.raise(input(22, { raisedBy: 'agent', from: ferret }), { requestId: 'c22' });
+    });
+
+    test('who answered and the raise key are stored WITH the answer: a restart changes neither', async () => {
+      const { fixture } = await make();
+      if (fixture.restart === undefined) return;
+      const input = fixture.input ?? sampleRaise;
+      const { lead, sub } = fixture.lineage;
+      const api = () => fixture.view('plugin-a');
+      const keyed = await api().raise(input(1, { kind: 'permission', from: sub }), {
+        requestId: 'r1',
+        raiseKey: 'gate:F9:1',
+      });
+      const plain = await api().raise(input(2, { kind: 'permission' }), { requestId: 'r2' });
+      await fixture.view(lead).answer(keyed, { effect: 'approve' }, { requestId: 'a1' });
+      await fixture.view('agenda').answer(plain, { effect: 'dismiss' }, { requestId: 'a2', by: 'device:phone' });
+      await fixture.restart();
+      const shown = await api().show(keyed);
+      expect(shown?.answeredBy).toBe(lead);
+      expect(isOwner(shown?.answeredBy as string)).toBe(false);
+      expect(shown?.raiseKey).toBe('gate:F9:1');
+      const feed = (await api().answers({})).rows;
+      expect(feed.map(row => [row.ask, row.by, row.answer.effect, row.raiseKey])).toEqual([
+        [keyed, lead, 'approve', 'gate:F9:1'],
+        [plain, 'device:phone', 'dismiss', undefined],
+      ]);
+      expect((await api().find({ key: 'gate:F9:1', state: ['open', 'answered'] })).rows.map(row => row.id)).toEqual([
+        keyed,
+      ]);
+      // The same answer retried after the restart is the same answer, not a second one.
+      await fixture.view(lead).answer(keyed, { effect: 'approve' }, { requestId: 'a1' });
+      expect((await api().answers({})).rows).toHaveLength(2);
+      // A dismissal is never an answer: nobody is recorded as having answered it.
+      expect((await api().show(plain))?.answeredBy).toBeUndefined();
     });
   });
 }

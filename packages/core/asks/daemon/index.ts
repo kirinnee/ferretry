@@ -17,6 +17,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
+import { openWorkerDb } from '@ferretry/kernel/worker-db';
 import { milliseconds } from '@ferretry/std';
 import {
   AgendaContext,
@@ -31,8 +32,11 @@ import manifest from '../manifest.ts';
 import { askDelivery } from './adapters/ask-delivery.ts';
 import { ferretLifecycle } from './adapters/ferret-lifecycle.ts';
 import { asksPort } from './adapters/asks-port.ts';
-import { type V2Announcement, v2Bridge } from './adapters/v2-bridge.ts';
-import { AskAnsweredV2, AsksChangedV2 } from '../contract/v2/index.ts';
+import { AskAnsweredV2, AsksChangedV2, AsksDbFile } from '../contract/v2/index.ts';
+import { OutboxDrainer } from './lib/drainer.ts';
+import { AsksService } from './lib/service.ts';
+import { AsksStore } from './adapters/store/asks-store.ts';
+import { lazyDb } from './adapters/store/lazy-db.ts';
 import { AskEvents } from './adapters/ask-events.ts';
 import { sourceAnswers } from './adapters/source-answers.ts';
 import { TASK_SOURCE, taskAskAnswers } from './adapters/task-ask-answers.ts';
@@ -53,6 +57,13 @@ import { AgendaWaker, WAKE_SWEEP_MS } from './lib/agenda/waker.ts';
 import { AgendaResurfacer, RESURFACE_SWEEP_MS } from './lib/agenda/resurfacer.ts';
 import { AgendaLedgerFiles } from './lib/state.ts';
 
+/** The asks database's worker program: `fyd --check` starts it, and a compiled binary embeds it beside the entry. */
+const ASKS_DB_WORKER_URL = new URL('./workers/asks.worker.ts', import.meta.url);
+/** How often the asks outbox (answers waiting to be typed into a ferret) is drained, snoozes are woken, and old request rows are swept. */
+const OUTBOX_DRAIN_MS = 5_000;
+const SNOOZE_WAKE_MS = 30_000;
+const DB_SWEEP_MS = 24 * 60 * 60 * 1_000;
+
 /** How often the outboxes that hold a change event are drained. */
 const CHANGES_SWEEP_MS = 5_000;
 
@@ -60,6 +71,7 @@ const CHANGES_SWEEP_MS = 5_000;
 const TELLING_PLUGINS: ReadonlySet<string> = new Set(['vault', 'accounts']);
 
 export default implementDaemon(manifest, {
+  workers: { 'asks-db': ASKS_DB_WORKER_URL },
   build({ kernel, hooks }) {
     const { clock, log, state } = kernel;
     const uniqueId = (): string => randomUUID().replaceAll('-', '');
@@ -76,8 +88,6 @@ export default implementDaemon(manifest, {
     // Lineage and task context are Ferrets' and Board's (`agenda.context`), read at each call; an answer that cannot be had
     // is the safe side of its question (see `agendaContext`). A notice with no owner home lands on the machine agenda
     // (bound there); a gate item or a follow-up never does.
-    let announceV2: ((note: V2Announcement) => void) | undefined;
-    let changedV2: ((change: { readonly ferret: string; readonly item: string }) => void) | undefined;
     const context = agendaContext(key => hooks.provider(AgendaContext, key), warn);
     const agenda = new AgendaService(
       repository,
@@ -86,12 +96,7 @@ export default implementDaemon(manifest, {
       { raised: async () => undefined },
       new AgendaChangeFanout([
         new AgendaReplyDelivery({ add: (sessionId, key, message) => replies.add(sessionId, key, message) }, 'fy'),
-        // TRAIN-ONLY: the v2 bridge wakes the raiser of an answered ask (bound below, once it exists).
-        new AskEvents(
-          kernel.events,
-          note => announceV2?.(note),
-          change => changedV2?.(change),
-        ),
+        new AskEvents(kernel.events),
       ]),
       context.focus,
       context.subFerrets,
@@ -189,19 +194,45 @@ export default implementDaemon(manifest, {
     const withTell = asksPort(agenda, boards, sources, tellFerret(replies));
     const { tell: _tell, ...withoutTell } = withTell;
 
-    // TRAIN-ONLY: AsksApi v2 served from today's engine until A1 (see v2-bridge.ts).
-    const v2 = v2Bridge({
-      asks: withTell,
-      agenda,
-      tellers: TELLING_PLUGINS,
+    // AsksApi v2 (A1a): the machine's one agenda in asks.sqlite, on a worker thread of its own. A damaged file is told once
+    // here and answered to every call as a typed failure; it is never read as empty.
+    const opening = openWorkerDb({ workers: kernel.workers, url: ASKS_DB_WORKER_URL, def: AsksDbFile, clock });
+    opening.catch((error: unknown) => kernel.log.error('asks.sqlite could not be opened', { error: String(error) }));
+    const store = new AsksStore(lazyDb(opening));
+    const v2 = new AsksService({
+      store,
       lineage: { isLeadOf: async (lead, ferret) => await isAncestorOf(context.subFerrets, lead, ferret) },
-      publish: payload => kernel.events.publish(AskAnsweredV2, payload),
-      publishChanged: payload => kernel.events.publish(AsksChangedV2, payload),
-      now,
-      nowMs: () => clock.nowMs(),
+      clock: { now, nowMs: () => clock.nowMs() },
+      publish: {
+        answered: payload => kernel.events.publish(AskAnsweredV2, payload),
+        changed: payload => kernel.events.publish(AsksChangedV2, payload),
+      },
+      tellers: TELLING_PLUGINS,
     });
-    announceV2 = v2.announce;
-    changedV2 = v2.changed;
+    const drainer = new OutboxDrainer({
+      store,
+      delivery: () => {
+        const found = hooks.provider(AskDeliveries, 'ferret');
+        return found === 'unavailable' ? undefined : found;
+      },
+      nowMs: () => clock.nowMs(),
+      warn,
+    });
+    kernel.jobs.add({
+      id: 'asks-drain',
+      schedule: { every: milliseconds(OUTBOX_DRAIN_MS) },
+      run: async signal => void (await drainer.drain(signal)),
+    });
+    kernel.jobs.add({
+      id: 'asks-wake',
+      schedule: { every: milliseconds(SNOOZE_WAKE_MS) },
+      run: async () => void (await v2.wake()),
+    });
+    kernel.jobs.add({
+      id: 'asks-sweep',
+      schedule: { every: milliseconds(DB_SWEEP_MS) },
+      run: async () => void (await store.db.sweep()),
+    });
 
     return {
       routes: {
@@ -220,7 +251,7 @@ export default implementDaemon(manifest, {
         // ferret something (Vault, when its request ends; Accounts, when the owner says "Not me" to a phone approval);
         // every other needer's view has no `tell`.
         asks: perNeeder(needer => (TELLING_PLUGINS.has(needer.id) ? withTell : withoutTell)),
-        asksV2: perNeeder(needer => v2(needer.id)),
+        asksV2: perNeeder(needer => v2.view(needer.id)),
       },
     };
   },

@@ -12,7 +12,7 @@ import {
   AsksPort,
   AskVersionsFiles,
 } from './contract/index.ts';
-import { AskAnsweredV2, AsksChangedV2, AsksPortV2 } from './contract/v2/index.ts';
+import { AskAnsweredV2, AsksChangedV2, AsksDbFile, AsksPortV2 } from './contract/v2/index.ts';
 import generated, { ui } from './manifest/generated/actions.ts';
 
 /**
@@ -102,11 +102,13 @@ export default definePlugin({
   ],
   needs: { gate: GatePort },
   provides: { asks: AsksPort, asksV2: AsksPortV2 },
+  workers: ['asks-db'],
   ui,
   data: {
+    // biome-ignore lint/suspicious/noExplicitAny: the config list is typed over any schema; this file's one setting is read back by its own type
     config: [AsksConfigFile as ConfigDef<any>],
     // One ledger per ferret (above, lead decision 2026-11-07), and the contract's version archives.
-    state: [...ASKS_STATE, AskVersionsFiles],
+    state: [...ASKS_STATE, AskVersionsFiles, AsksDbFile],
     publishes: [AskAnswered, AsksChanged, AskAnsweredV2, AsksChangedV2],
   },
   hooks: {
