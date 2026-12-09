@@ -115,7 +115,7 @@ describe('a Claude token login in the kinds', () => {
   });
 
   it('should pin the handoff name the Claude launch reads', () => {
-    should(CLAUDE_TOKEN_HANDOFF_ENV).equal('FY_CLAUDE_TOKEN');
+    should(CLAUDE_TOKEN_HANDOFF_ENV).equal('CLAUDE_FY_TOKEN_HANDOFF');
   });
 });
 

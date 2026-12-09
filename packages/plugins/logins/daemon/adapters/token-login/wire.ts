@@ -16,7 +16,7 @@ export function tokenLoginRoutes(context: LoginsDaemonContext) {
   const { needs, kernel } = context;
   const { clock, config, lifecycle, log } = kernel;
   const service = new TokenLoginService({
-    spawn: spawnSetupToken(kernel.spawn),
+    spawn: spawnSetupToken(kernel.spawn, kernel.roots.root('credentials')),
     putSecret: async (name, value) => {
       await needs.vault.put(name as SecretName, value);
     },

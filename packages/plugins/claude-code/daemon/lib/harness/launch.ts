@@ -100,6 +100,25 @@ export function settingsDocument(inputs: Pick<HomeInputs, 'settings' | 'hooks' |
   return document;
 }
 
+/**
+ * What a token launch's `--settings` overlay pins in `env` so no repo or agent-written `.claude/settings*.json` can swap the
+ * account or send the 1-year token elsewhere (security review 1, H2; MEASURED on Claude Code 2.1.327). Claude checks
+ * `ANTHROPIC_AUTH_TOKEN` BEFORE `CLAUDE_CODE_OAUTH_TOKEN` and the fd, and this build sends the OAuth token to whatever
+ * `ANTHROPIC_BASE_URL` says; `--settings` beats project AND local settings (measured), so pinning every variable that
+ * outranks or redirects the fd token closes it. The base URL is a VALUE, not '' (no empty-string edge).
+ * DECLARED RESIDUAL (G, not probed): `HTTPS_PROXY` plus a custom CA from repo settings could still intercept TLS.
+ */
+export const TOKEN_LAUNCH_SETTINGS_ENV: Readonly<Record<string, string>> = {
+  CLAUDE_CODE_OAUTH_TOKEN: '',
+  ANTHROPIC_AUTH_TOKEN: '',
+  ANTHROPIC_API_KEY: '',
+  ANTHROPIC_UNIX_SOCKET: '',
+  ANTHROPIC_BASE_URL: 'https://api.anthropic.com',
+  CLAUDE_CODE_USE_BEDROCK: '',
+  CLAUDE_CODE_USE_VERTEX: '',
+  CLAUDE_CODE_USE_FOUNDRY: '',
+};
+
 /** The text of every file a launch writes into the home. */
 export function homeText(inputs: HomeInputs): HomeText {
   // The compaction hooks carry what a plugin added to them for THIS launch (Board's task lines, while Board is on).
@@ -123,7 +142,7 @@ export function homeText(inputs: HomeInputs): HomeText {
   const compactAt = inputs.parts.flatMap(part => (part.kind === 'compact' ? [part.at] : [])).at(-1);
   const overlay = {
     ...fixed.overlay,
-    ...(inputs.tokenLogin === true ? { env: { CLAUDE_CODE_OAUTH_TOKEN: '' } } : {}),
+    ...(inputs.tokenLogin === true ? { env: { ...TOKEN_LAUNCH_SETTINGS_ENV } } : {}),
     ...(inputs.fast === undefined ? {} : { fastMode: inputs.fast }),
     ...(compactAt === undefined ? {} : { autoCompactWindow: compactAt }),
   };
@@ -209,50 +228,63 @@ export function launchCommand(inputs: CommandInputs): readonly string[] {
 }
 
 /**
- * The variable a Claude 1-year token login's `${secret:NAME}` reference is delivered under: Logins' launch environment sets
- * it (`logins/daemon/lib/kinds.ts`, the same literal, each pinned by a test), the Vault resolves it into THIS shell's
- * environment, and the script below takes it out again.
- */
-/**
  * On EVERY Claude launch: after an unrecovered 401 Claude exits within two minutes, instead of sitting signed out in a pane
  * (`CLAUDE_CODE_AUTH_FAIL_EXIT_MS`; read in 2.1.327, where it acts only in a session Claude treats as a remote child — so
  * what it does for a ferret is a guess, G). Outside the launch-settings fingerprint like {@link CLAUDE_PROMPT_ENV}.
  */
 export const CLAUDE_AUTH_FAIL_ENV = { CLAUDE_CODE_AUTH_FAIL_EXIT_MS: '120000' } as const;
 
-export const CLAUDE_TOKEN_HANDOFF_ENV = 'FY_CLAUDE_TOKEN';
+/**
+ * The variable a Claude 1-year token login's `${secret:NAME}` reference is delivered under: Logins' launch environment sets
+ * it (`logins/daemon/lib/kinds.ts`, the same literal, each pinned by a test), the Vault resolves it into THIS shell's
+ * environment, and the script below takes it out again. The name is one core ADMITS (security review 1, H1): core drops every
+ * `FY_`-prefixed login variable and `HOME` / `CLAUDE_CONFIG_DIR` / `CODEX_HOME`, so neither prefix nor those names may be used.
+ */
+export const CLAUDE_TOKEN_HANDOFF_ENV = 'CLAUDE_FY_TOKEN_HANDOFF';
 
 /**
  * THE TOKEN'S LAST HOP: environment → an anonymous pipe → Claude, and gone from the environment before Claude starts.
  *
  * Runs in the same child shell as the API-key seed (so the exec chain a first turn is typed into is unchanged), ahead of it.
- * With the variable unset it does nothing but `unset`. With it set:
+ * With the variable unset it does nothing but `unset`. With it set, IN THIS ORDER:
  *
  * 1. a here-document is opened as fd 3. A shell hands a short here-document to the child as an ANONYMOUS PIPE (dash, and
  *    bash 5.1 and later; measured with dash on this box), so no file with the token in it exists. It is a pipe and not a
  *    FIFO on purpose: Claude opens `/proc/self/fd/3` (read in 2.1.327), and opening a FIFO that way blocks until a writer
  *    appears, where an anonymous pipe does not (measured: the FIFO version hung);
- * 2. the variable is UNSET and Claude is told `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR=3`. Without `/proc` (macOS) the
- *    launch STOPS rather than start a pane that would sit signed out;
- * 3. `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` is set when `bwrap` exists (Claude refuses to start with it and no bubblewrap).
+ * 2. the variable is removed from the tmux SESSION environment (tmux copied it there and keeps it, even after the pane dies,
+ *    where every client of the ferret socket can read it with `show-environment`) and then UNSET from this shell. This runs
+ *    BEFORE any check that can stop the launch, and it FAILS CLOSED: inside tmux, if the clear does not succeed (no `tmux`
+ *    on this pane's PATH, or tmux refuses) the launch stops before Claude starts, rather than leave the token there. The
+ *    daemon clears it from its side too (right after the session is made), so this is the second of two clears;
+ * 3. Claude is told `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR=3`. Without `/proc` (macOS) the launch STOPS rather than start
+ *    a pane that would sit signed out;
+ * 4. `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` is set when `bwrap` exists (Claude refuses to start with it and no bubblewrap).
  *
- * The token appears in this shell's own environment only until the `unset` and was never in an argv. A shell trace is
- * switched off first, as in the seed. Nothing here is interpolated from outside: it is a constant.
+ * `unset` does NOT rewrite a process's original environment block: `/proc/<this shell's pid>/environ` (readable by the same
+ * user) keeps the token UNTIL THIS SHELL `exec`s Claude (security review 1, L1), which is milliseconds because a token launch
+ * runs no `jq`. Claude's own environment never holds it. The token was never in an argv. A shell trace is switched off
+ * first, as in the seed. Nothing here is interpolated from outside: it is a constant.
  */
 export const TOKEN_FD_SCRIPT = [
   'set +x',
   `if [ -n "\${${CLAUDE_TOKEN_HANDOFF_ENV}:-}" ]; then`,
+  '  exec 3<<FY_TOKEN_END',
+  `$${CLAUDE_TOKEN_HANDOFF_ENV}`,
+  'FY_TOKEN_END',
+  // $TMUX names the server this pane lives on; outside tmux there is no session environment to clear.
+  '  if [ -n "${TMUX:-}" ]; then',
+  `    if ! command -v tmux >/dev/null 2>&1 || ! tmux set-environment -u ${CLAUDE_TOKEN_HANDOFF_ENV} >/dev/null 2>&1; then`,
+  `      unset ${CLAUDE_TOKEN_HANDOFF_ENV}`,
+  '      echo "claude-code: the sign-in token could not be removed from the tmux session environment; this ferret was not started." >&2',
+  '      exit 1',
+  '    fi',
+  '  fi',
+  `  unset ${CLAUDE_TOKEN_HANDOFF_ENV}`,
   '  if [ ! -d /proc/self/fd ]; then',
   '    echo "claude-code: a Claude token login needs /proc (Linux); this ferret was not started." >&2',
   '    exit 1',
   '  fi',
-  '  exec 3<<FY_TOKEN_END',
-  `$${CLAUDE_TOKEN_HANDOFF_ENV}`,
-  'FY_TOKEN_END',
-  // tmux copied the variable into THIS pane's SESSION environment when the pane was made (measured: it stays there, and
-  // so would every later window of the session, until removed); $TMUX names the server this pane lives on.
-  `  if [ -n "\${TMUX:-}" ] && command -v tmux >/dev/null 2>&1; then tmux set-environment -u ${CLAUDE_TOKEN_HANDOFF_ENV} >/dev/null 2>&1; fi`,
-  `  unset ${CLAUDE_TOKEN_HANDOFF_ENV}`,
   '  CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR=3',
   '  export CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR',
   '  if command -v bwrap >/dev/null 2>&1; then',

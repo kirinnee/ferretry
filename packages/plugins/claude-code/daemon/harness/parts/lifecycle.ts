@@ -76,6 +76,8 @@ export const lifecyclePart = (
       command,
       cwd: spec.folder,
       env,
+      // The token's name leaves the tmux SESSION environment as soon as the pane exists (the pane's own shell clears it too).
+      ...(tokenLogin ? { sessionScrub: [CLAUDE_TOKEN_HANDOFF_ENV] } : {}),
       execChain: ['env', ...execChain],
       harness: 'claude-code',
     };

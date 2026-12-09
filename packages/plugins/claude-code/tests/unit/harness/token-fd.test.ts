@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -8,6 +8,7 @@ import {
   homeText,
   launchCommand,
   TOKEN_FD_SCRIPT,
+  TOKEN_LAUNCH_SETTINGS_ENV,
 } from '../../../daemon/lib/harness/launch.ts';
 
 /**
@@ -81,6 +82,73 @@ async function run(tokenLogin: boolean, withToken: boolean) {
   return JSON.parse(await readFile(record, 'utf8')) as Record<string, string>;
 }
 
+/**
+ * Inside a (fake) tmux pane: `TMUX` is set and the PATH holds only what the test puts there. `tmux` is a script that
+ * records its argv and exits as told, or is absent. Returns whether Claude ran and what the fake tmux was asked.
+ */
+async function runInPane(tmux: 'absent' | 'ok' | 'fails') {
+  const bin = join(fixture, `pane-bin-${tmux}`);
+  await mkdir(bin);
+  for (const name of ['cat', 'grep', 'env', 'sh'])
+    await symlink(Bun.which(name) ?? `/usr/bin/${name}`, join(bin, name));
+  const tmuxLog = join(fixture, 'tmux.log');
+  if (tmux !== 'absent') {
+    await writeFile(join(bin, 'tmux'), `#!/bin/sh\necho "$@" >> '${tmuxLog}'\nexit ${tmux === 'ok' ? 0 : 1}\n`);
+    await chmod(join(bin, 'tmux'), 0o755);
+  }
+  const [, ...args] = argvFor(true) as [string, ...string[]];
+  const child = Bun.spawn([Bun.which('env') ?? '/usr/bin/env', ...args], {
+    env: {
+      PATH: bin,
+      TMUX: '/tmp/fake-tmux,1,0',
+      TMPDIR: tmp,
+      FAKE_RECORD: record,
+      FAKE_EXPECT_FILE: join(fixture, 'expect.txt'),
+      [CLAUDE_TOKEN_HANDOFF_ENV]: FAKE_TOKEN,
+    },
+    stdin: 'ignore',
+    stdout: 'ignore',
+    stderr: 'pipe',
+  });
+  const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+  const ran = await readFile(record, 'utf8').then(
+    () => true,
+    () => false,
+  );
+  const asked = await readFile(tmuxLog, 'utf8').catch(() => '');
+  return { code, stderr, ran, asked };
+}
+
+describe('the tmux session clear fails closed (security review 1, M1)', () => {
+  test('no tmux on the pane PATH: the launch stops before Claude, and says why without the token', async () => {
+    const seen = await runInPane('absent');
+    expect(seen.ran).toBe(false);
+    expect(seen.code).not.toBe(0);
+    expect(seen.stderr).toContain('could not be removed from the tmux session environment');
+    expect(seen.stderr).not.toContain(FAKE_TOKEN);
+  });
+
+  test('tmux refuses the clear: the launch stops before Claude', async () => {
+    const seen = await runInPane('fails');
+    expect(seen.ran).toBe(false);
+    expect(seen.code).not.toBe(0);
+  });
+
+  test('tmux clears it: the variable is named to tmux (never the value), and Claude starts with the token on fd 3', async () => {
+    const seen = await runInPane('ok');
+    expect(seen.ran).toBe(true);
+    expect(seen.asked.trim()).toBe(`set-environment -u ${CLAUDE_TOKEN_HANDOFF_ENV}`);
+    expect(JSON.parse(await readFile(record, 'utf8')).viaFd).toBe('yes');
+  });
+
+  test('the clear and the unset come BEFORE the /proc check, so a launch that stops there has left nothing behind', () => {
+    const at = (needle: string) => TOKEN_FD_SCRIPT.indexOf(needle);
+    expect(at('set-environment -u')).toBeGreaterThan(-1);
+    expect(at('set-environment -u')).toBeLessThan(at('/proc/self/fd'));
+    expect(at(`unset ${CLAUDE_TOKEN_HANDOFF_ENV}`)).toBeLessThan(at('/proc/self/fd'));
+  });
+});
+
 describe('the token hand-off (a real shell, a fake claude)', () => {
   test('the token reaches Claude through fd 3 and through nothing else', async () => {
     const seen = await run(true, true);
@@ -129,8 +197,8 @@ describe('the token hand-off (a real shell, a fake claude)', () => {
   });
 
   test('the handoff name is the one Logins sets (pinned on both sides)', () => {
-    expect(CLAUDE_TOKEN_HANDOFF_ENV).toBe('FY_CLAUDE_TOKEN');
-    expect(TOKEN_FD_SCRIPT).toContain('FY_CLAUDE_TOKEN');
+    expect(CLAUDE_TOKEN_HANDOFF_ENV).toBe('CLAUDE_FY_TOKEN_HANDOFF');
+    expect(TOKEN_FD_SCRIPT).toContain('CLAUDE_FY_TOKEN_HANDOFF');
   });
 
   test('the script is a constant: no token, no placeholder to fill', () => {
@@ -147,8 +215,18 @@ describe('a repo cannot swap the account', () => {
     settings: new Map(),
     hooks: new Map(),
   };
-  test('a token launch blanks CLAUDE_CODE_OAUTH_TOKEN in the --settings overlay', () => {
-    expect(JSON.parse(homeText({ ...inputs, tokenLogin: true }).overlay).env).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: '' });
+  test('a token launch pins every variable that outranks or redirects the fd token in the --settings overlay', () => {
+    expect(JSON.parse(homeText({ ...inputs, tokenLogin: true }).overlay).env).toEqual({
+      CLAUDE_CODE_OAUTH_TOKEN: '',
+      ANTHROPIC_AUTH_TOKEN: '',
+      ANTHROPIC_API_KEY: '',
+      ANTHROPIC_UNIX_SOCKET: '',
+      ANTHROPIC_BASE_URL: 'https://api.anthropic.com',
+      CLAUDE_CODE_USE_BEDROCK: '',
+      CLAUDE_CODE_USE_VERTEX: '',
+      CLAUDE_CODE_USE_FOUNDRY: '',
+    });
+    expect(JSON.parse(homeText({ ...inputs, tokenLogin: true }).overlay).env).toEqual(TOKEN_LAUNCH_SETTINGS_ENV);
   });
   test('any other launch carries no env in the overlay', () => {
     expect(JSON.parse(homeText(inputs).overlay).env).toBeUndefined();

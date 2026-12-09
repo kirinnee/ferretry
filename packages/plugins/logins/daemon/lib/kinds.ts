@@ -70,7 +70,7 @@ export interface LoginKindDeps {
  * (`claude-code/daemon/lib/harness/launch.ts`) reads it from ITS OWN environment, opens a pipe, unsets it and execs claude
  * with the pipe as `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR`: the two files agree on this one name (each pins it in a test).
  */
-export const CLAUDE_TOKEN_HANDOFF_ENV = 'FY_CLAUDE_TOKEN';
+export const CLAUDE_TOKEN_HANDOFF_ENV = 'CLAUDE_FY_TOKEN_HANDOFF';
 
 /** Presets whose login is an endpoint behind another company's gateway (a proxy), not the provider's own key. */
 const PROXY_PRESETS: ReadonlySet<string> = new Set(['litellm', 'custom-gateway', 'vercel-ai-gateway', 'openrouter']);

@@ -81,7 +81,9 @@ describe.skipIf(tmux === null)('the token inside a real tmux pane', () => {
       { env: base },
     );
     await writeFile(join(fixture, 'run.sh'), `exec ${quoted} 2>${fixture}/err.txt\n`);
-    const script = `new-session -d -s t1 -- sh ${join(fixture, 'run.sh')}\n`;
+    // As the terminals runner does for `RunSpec.sessionScrub`: removed from the SESSION right after new-session, in the same script.
+    // The pane clears it too (fail closed): whichever comes first, the other must find nothing to do and still succeed.
+    const script = `new-session -d -s t1 -- sh ${join(fixture, 'run.sh')}\nset-environment -t =t1 -u ${CLAUDE_TOKEN_HANDOFF_ENV}\n`;
     const client = Bun.spawn(['tmux', '-u', '-S', socket, 'source-file', '-'], {
       env: { ...base, [CLAUDE_TOKEN_HANDOFF_ENV]: FAKE_TOKEN },
       stdin: new TextEncoder().encode(script),
