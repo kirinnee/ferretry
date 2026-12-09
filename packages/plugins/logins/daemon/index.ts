@@ -181,7 +181,12 @@ export function buildLoginsDaemon() {
             entry.credential.preset === undefined
               ? undefined
               : (await presetService.presets()).find(candidate => candidate.id === entry.credential.preset);
-          const answer = await providerProbe.listModels({ id, credential: entry.credential, preset });
+          const answer = await providerProbe.listModels({
+            id,
+            credential: entry.credential,
+            preset,
+            ended: healthRegistered?.health.peek(id)?.ended !== undefined,
+          });
           if (answer === undefined) return undefined;
           return answer === 'failed' ? { kind: 'none' } : { kind: 'listed', payload: answer.payload };
         },
