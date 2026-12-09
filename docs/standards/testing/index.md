@@ -756,7 +756,8 @@ by name against the host `PATH`. Three rules now hold, and each has a mechanism 
   on that thread. The watchdog prints the last line, the live processes and each thread with what it
   waits in (a `Worker` is a thread), then kills the tree and exits 124. A file that keeps printing but
   runs past `FY_TEST_FILE_SECONDS` (default 1800 s, from its `<path>.test.ts:` header) is ended the
-  same way and named (`FILE TIMEOUT`).
+  same way and named (`FILE TIMEOUT`); in an integration group the files that had not started then run
+  in a fresh process (`scripts/ci/test.sh`, `run_continuing`).
 - **The real-app scene server runs `--smol`.** Spawn it with `sceneServerCommand(scene)`
   (`packages/app/tests/support/browser/index.ts`); `serve-scene.ts` refuses to start without the flag.
   It cuts the server's peak from 3.4 GB to 1.9 GB, and six integration shards share one 16 GB runner.

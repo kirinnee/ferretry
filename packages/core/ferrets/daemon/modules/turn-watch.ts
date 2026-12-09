@@ -61,6 +61,8 @@ export interface TurnWatchDeps {
   readonly runner: (ferret: FerretId) => Runner | undefined;
   /** The ferret's registry state follows a recorded turn (`FerretsService.turnObserved`). */
   readonly turnObserved: (ferret: FerretId, turn: SessionTurnState) => Promise<void>;
+  /** A recorded `login-ended` dialog: asks Logins to read that ferret's login file soon (`FerretsService.hintLoginEnded`). A hint, never a status. */
+  readonly loginEndedHint?: (ferret: FerretId) => void;
   /**
    * A live ferret whose pane a look could not read and the runner PROVES gone is settled stopped, `terminal_gone`, on
    * exactly that handle, or exactly NO handle for a record that holds none (`FerretsService.settleGone`: a compare-and-set
@@ -204,6 +206,7 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
       const record = deps.record(id as unknown as FerretId);
       return record !== undefined && record.runner !== 'tmux';
     },
+    id => deps.loginEndedHint?.(id as unknown as FerretId),
   );
   // The ONE writer, then the registry: only a turn that was written moves the ferret, and never on the tick's time.
   const recording = {

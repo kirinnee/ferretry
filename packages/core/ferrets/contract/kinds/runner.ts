@@ -37,6 +37,12 @@ export interface RunSpec {
   readonly cwd: FencedPath;
   readonly env: ChildEnvironment;
   /**
+   * Env NAMES (a subset of `env.names`) a runner that keeps a session environment removes from it right after the pane is
+   * made: the pane has already copied them, and a secret handed over as environment (Claude's 1-year token) must not stay
+   * readable to every client of the runner's server. Absent: nothing is removed.
+   */
+  readonly sessionScrub?: readonly string[];
+  /**
    * The programs `command` execs through at the pane's one pid, in order, by the name the kernel reports for each,
    * ending in the harness itself (Claude: `env`, `sh`, `claude`). A runner may bind a first turn to the pane while it is
    * still on this chain and pin the harness once it runs; absent, a pane is bound to whatever it runs when first read.

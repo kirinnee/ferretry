@@ -6,7 +6,7 @@
  *   FY_BAD_NETWORK_PROFILES   comma list of `clean,A,B,R` (default clean,A,B; R is the relay-like control, 150 ms RTT, 20 Mbps, no loss)
  *   FY_BAD_NETWORK_RUNS       runs per measurement (default 5)
  *   FY_BAD_NETWORK_ONLY       comma list of open (1a + 1b), openCurrent (1a alone), offline, answerBefore, answerAfter, reconnect, voice,
- *                             chatSend (6a–6d), chatDark (the dark-tap send of 6c alone), chatReply (7a–7b), chatResume (7c), chatReopen (7d) (default all but openCurrent)
+ *                             chatSend (6a–6d), chatDark (the dark-tap send of 6c alone), chatReply (7a–7b), chatResume (7c), chatReopen (7d), warmReturn (the warm return: the chat reopened after new messages) (default all but openCurrent)
  *   FY_BAD_NETWORK_QUIET_MS   the quiet run that counts false 4408 drops (default 300000)
  *   FY_BAD_NETWORK_OUT        where `results.json` and `run.log` go (default a temp folder, printed)
  *   FY_BAD_NETWORK_DIST       a built app folder to sign and serve instead of building one
@@ -59,7 +59,7 @@ describe.skipIf(!enabled)('the bad-network rig', () => {
     try {
       // The talking ferret (a stand-in `claude` in the daemon's own tmux) is started only for the chat steps.
       const asked = env('ONLY', '').split(',').filter(Boolean);
-      const chat = asked.length === 0 || asked.some(name => name.startsWith('chat'));
+      const chat = asked.length === 0 || asked.some(name => name.startsWith('chat') || name === 'warmReturn');
       world = await startWorld({ seed: 20261203, talk: chat });
     } catch (error) {
       // Nothing was measured: a temp folder this run made (no `FY_BAD_NETWORK_OUT`) holds nothing worth keeping.
