@@ -18,8 +18,12 @@
  * - {@link FleetCredentialsService.observeAll} rides the EXISTING usage pass. It is the passive
  *   reading, then — only when that is older than the pass interval — the one free usage read. Never a
  *   refresh, never a harness launch.
- * - {@link FleetCredentialsService.check} is the ONLY thing that may refresh a Codex credential, and
- *   only because a person pressed Check now.
+ * - A Codex credential is refreshed through three doors, all under the one per-credential lock so two never spend its
+ *   single-use refresh token: a person's Check now ({@link FleetCredentialsService.check}); a Ferret start that finds it
+ *   due (`checkForLaunch`, attended); and the login health job (`logins.health`), which renews an IDLE login only —
+ *   `store: ferretry`, no live ferret on it, no launch lease held, `last_refresh` older than 6 days, at most two at a
+ *   time machine-wide — and starts it without waiting for it. Nothing else refreshes, and Ferretry never calls a provider's
+ *   token endpoint itself: the harness's own command does.
  * - A sign-in or a sign-out launches the harness, and only on an explicit request.
  *
  * ## One document
@@ -540,6 +544,13 @@ export interface FleetCredentialsServiceDeps {
    * ready logins). Absent, or throwing: each row keeps the runtimes the files name.
    */
   shownUsers?(logins: readonly LoginView[]): Promise<Readonly<Record<string, readonly string[]>>>;
+  /**
+   * What the login health job last found for a login, as the wire carries it: the sign-in counter and, while it holds,
+   * the ended level. A cache read (no store read, no await): absent or throwing, the row carries neither.
+   */
+  readonly health?: {
+    peek(id: string): Pick<LoginView, 'signInCounter' | 'ended'> | undefined;
+  };
 }
 
 /** The list's short keep: a clock, and how long a made list is answered again. */
@@ -635,6 +646,11 @@ export class FleetCredentialsService {
   /** Drops every kept list: what one would say may just have changed. */
   #forgetLists(): void {
     this.#lists.clear();
+  }
+
+  /** The same, for the login health job: a counter or ended level just changed, so no kept list may answer from before it. */
+  forgetKeptLists(): void {
+    this.#forgetLists();
   }
 
   #forgetList(view: string, made: KeptList): void {
@@ -877,6 +893,21 @@ export class FleetCredentialsService {
     return found;
   }
 
+  /** The sign-in counter and ended level the health job holds for a login (neither when it holds none). */
+  #healthFields(id: string): Pick<LoginView, 'signInCounter' | 'ended'> {
+    try {
+      const held = this.deps.health?.peek(id);
+      return held === undefined
+        ? {}
+        : {
+            ...(held.signInCounter === undefined ? {} : { signInCounter: held.signInCounter }),
+            ...(held.ended === undefined ? {} : { ended: held.ended }),
+          };
+    } catch {
+      return {};
+    }
+  }
+
   #row(
     entry: CredentialEntry,
     view: CredentialStatusView,
@@ -919,6 +950,10 @@ export class FleetCredentialsService {
       ...(credentialHarnesses(entry.credential).some(harness => this.deps.locate(harness) !== undefined)
         ? {}
         : { cliMissing: true as const }),
+      ...this.#healthFields(entry.id),
+      // The login file's own words, as written: absent stays absent (no default), so Warden and onboarding read what the person said.
+      ...(entry.credential.pool === undefined ? {} : { pool: entry.credential.pool }),
+      ...(entry.credential.provider === undefined ? {} : { provider: entry.credential.provider }),
       signIn: signInAct(this.deps.catalog.signInTarget(entry)),
       checkNow: checkAct(entry),
       signOut: signOutSentence(entry, email, this.deps.machineName()),
