@@ -38,6 +38,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { type AstNode, type Check, type Finding, parseFile, runMain, walk } from '../gen/lib/check.ts';
+import type { FileCache } from '../gen/lib/file-cache.ts';
 import { areaOf } from '../gen/lib/imports.ts';
 import { NOT_SEARCHED, NOT_SEARCHED_PATHS } from '../gen/lib/pending-files.ts';
 import { type Workspace, loadWorkspace, sourceFiles } from '../gen/lib/workspace.ts';
@@ -369,10 +370,40 @@ export function sitesOf(root: string, occurrences: readonly Occurrence[], words:
 }
 
 /** Reads every scanned file under `root`. `only` restricts the scan to one scope. */
-export function scanTree(root: string, words: Iterable<string>, allow: readonly AllowEntry[], only?: string): Scan {
+export function scanTree(
+  root: string,
+  words: Iterable<string>,
+  allow: readonly AllowEntry[],
+  only?: string,
+  cache?: FileCache,
+): Scan {
   const ws: Workspace = loadWorkspace(root);
   const packageRels = ws.packages.map(p => p.rel).sort((a, b) => b.length - a.length);
-  const counter = new Counter(words, allow);
+  const wordList = [...words];
+  const counter = new Counter(wordList, allow);
+  // What one file holds is a function of its bytes, its root-relative name and the words and allowlisted tokens counted
+  // in it. The allowlist tokens a file used are kept beside its hits, so the "token is in no scanned text" finding reads
+  // the same warm as cold.
+  const fingerprint = JSON.stringify([wordList, allow.map(entry => entry.token)]);
+  const scanned = (namespace: string, file: string, rel: string, scan: () => Occurrence[]): Occurrence[] => {
+    if (cache === undefined) return scan();
+    let computed = false;
+    const answer = cache.get(namespace, file, `${rel}\0${fingerprint}`, () => {
+      computed = true;
+      const before = new Map(counter.tokenUses);
+      const occurrences = scan();
+      const uses: [string, number][] = [];
+      for (const [token, n] of counter.tokenUses) {
+        const added = n - (before.get(token) ?? 0);
+        if (added > 0) uses.push([token, added]);
+      }
+      return { occurrences, uses };
+    });
+    // a miss counted its uses while computing; a hit counts the stored ones
+    if (!computed)
+      for (const [token, n] of answer.uses) counter.tokenUses.set(token, (counter.tokenUses.get(token) ?? 0) + n);
+    return answer.occurrences;
+  };
   const found = new Map<string, Occurrence[]>();
   const record = (scope: string, occurrences: readonly Occurrence[]): void => {
     if (occurrences.length === 0) return;
@@ -396,7 +427,11 @@ export function scanTree(root: string, words: Iterable<string>, allow: readonly 
     for (const rel of globFiles(root, top, '**/*.{ts,tsx,mts}')) if (isProductFile(rel)) ts.add(rel);
   for (const rel of [...ts].sort()) {
     const scope = wanted(rel);
-    if (scope !== undefined) record(scope, scanSource(join(root, rel), rel, counter));
+    if (scope !== undefined)
+      record(
+        scope,
+        scanned('vocabulary-source', join(root, rel), rel, () => scanSource(join(root, rel), rel, counter)),
+      );
   }
 
   const md = new Set<string>();
@@ -409,7 +444,11 @@ export function scanTree(root: string, words: Iterable<string>, allow: readonly 
   for (const rel of [...md].sort()) {
     if (isHistory(rel) || rel.split('/').some(s => s === 'tests' || s === 'fixtures')) continue;
     const scope = wanted(rel);
-    if (scope !== undefined) record(scope, scanMarkdown(join(root, rel), rel, counter));
+    if (scope !== undefined)
+      record(
+        scope,
+        scanned('vocabulary-markdown', join(root, rel), rel, () => scanMarkdown(join(root, rel), rel, counter)),
+      );
   }
 
   const scopes = new Map<string, ScopeCount>();
@@ -606,14 +645,19 @@ export interface Report {
   readonly table: string[];
 }
 
-export async function vocabularyReport(root: string, packageId?: string, base?: string): Promise<Report> {
+export async function vocabularyReport(
+  root: string,
+  packageId?: string,
+  base?: string,
+  cache?: FileCache,
+): Promise<Report> {
   const ws = loadWorkspace(root);
   const only = packageId === undefined ? undefined : ws.byId(packageId)?.rel;
   const findings: Finding[] = [];
   const allowText = existsSync(join(root, ALLOWLIST_FILE)) ? readFileSync(join(root, ALLOWLIST_FILE), 'utf8') : '';
   const allow = parseAllowlist(allowText);
   findings.push(...allow.findings);
-  const scan = scanTree(root, RATCHETED_WORDS.keys(), allow.entries, only);
+  const scan = scanTree(root, RATCHETED_WORDS.keys(), allow.entries, only, cache);
   if (only === undefined)
     for (const entry of allow.entries)
       if ((scan.tokenUses.get(entry.token) ?? 0) === 0)
@@ -647,7 +691,8 @@ export const check: Check = {
   name: 'vocabulary',
   summary: 'owner- and agent-facing text uses the new word; the old word only goes down',
   async run(ctx) {
-    const report = await vocabularyReport(ctx.root, ctx.packageId, ctx.base);
+    const report = await vocabularyReport(ctx.root, ctx.packageId, ctx.base, ctx.cache);
+    ctx.cache.flush();
     for (const line of report.table) console.log(`vocabulary ${line}`);
     return report.findings;
   },
