@@ -1,6 +1,6 @@
 import { definePlugin } from '@ferretry/kernel/manifest';
 import { AGENDA_CONFIG, AgendaPort, BUZZES, MODES, NUDGES, REST_NUDGES, SEEN } from './contract/index.ts';
-import { AsksPort } from '@ferretry/core-asks/contract';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { AccessPort } from './contract/others.ts';
 import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
@@ -40,7 +40,7 @@ export default definePlugin({
     { word: 'buzz', means: 'a push to your phone', insteadOf: ['ping'] },
   ],
 
-  needs: { asks: AsksPort, ferrets: FerretsPort },
+  needs: { asks: AsksPortV2, ferrets: FerretsPort },
   // Conversation (optional; lead ruling 2026-11-07): Off, nothing asks Agenda for the composer's `!` menu.
   // Connections (optional): the Inbox reads the device's link mode (`linkModePort`) to read the roll-up only on a slow link.
   uses: { access: AccessPort, conversation: ConversationPort, connections: ConnectionsPort },

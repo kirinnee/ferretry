@@ -1,6 +1,9 @@
-import { AskIdSchema, type AsksApi, type AskBoardSnapshot, type RequestCall } from '@ferretry/core-asks/contract';
-import type { FerretId } from '@ferretry/kernel/contract';
+import type { AsksApiV2, AskId, AskListSnapshot } from '@ferretry/core-asks/contract/v2';
+import { AskIdSchema } from '@ferretry/core-asks/contract/v2';
 import type { DaemonAgendaAction, DaemonAgendaAnswer } from '../../contract/index.ts';
+import { DAEMON_AGENDA_ID } from '../../contract/index.ts';
+import { readRows } from './find-pages.ts';
+import { wireItem, wireResolved } from './board-wire.ts';
 
 export class MachineAgendaError extends Error {
   override readonly name = 'MachineAgendaError';
@@ -12,36 +15,55 @@ export class MachineAgendaError extends Error {
   }
 }
 
-/** The owner reads the full machine board and applies its four verbs through Asks. */
+/** The most machine asks one read details (each is one `show`): the machine's own agenda is small. */
+const MAX_DETAILED = 100;
+
+/** The owner reads the machine's own asks (about the machine itself) and applies its four verbs through Asks. */
 export class MachineAgendaView {
   constructor(
-    private readonly asks: Pick<AsksApi, 'snapshots' | 'ownerAction'>,
-    private readonly board: FerretId,
+    private readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'ownerAction'>,
+    private readonly now: () => string,
   ) {}
 
-  async list(): Promise<AskBoardSnapshot> {
-    const snapshot = (await this.asks.snapshots({ ferret: this.board }))[0];
-    if (snapshot === undefined) throw new MachineAgendaError('not-found', 'agenda board not found');
-    return snapshot;
+  async list(): Promise<AskListSnapshot> {
+    const { rows } = await readRows(this.asks, { state: ['open', 'answered', 'dismissed'], in: 'machine' }, 2);
+    const own = rows.filter(row => row.about.kind === 'machine' && row.from === undefined).slice(0, MAX_DETAILED);
+    const fulls = await Promise.all(own.map(async row => [row, await this.asks.show(row.id)] as const));
+    const items = fulls.filter(([row]) => row.state === 'open').map(([row, full]) => wireItem(row, full));
+    const resolved = fulls.filter(([row]) => row.state !== 'open').map(([row, full]) => wireResolved(row, full));
+    return {
+      v: 1,
+      sessionId: DAEMON_AGENDA_ID,
+      items,
+      resolved,
+      count: items.length,
+      parseErrors: 0,
+      updatedAt: this.now(),
+    } as AskListSnapshot;
   }
 
-  async find(id: string): Promise<AskBoardSnapshot['items'][number]> {
-    const { items, resolved } = await this.list();
-    const found = [...items, ...resolved].find(item => item.id === id);
-    if (found === undefined) throw new MachineAgendaError('not-found', 'agenda item not found');
-    return found;
+  async find(id: string): Promise<AskListSnapshot['items'][number]> {
+    const parsed = AskIdSchema.safeParse(id);
+    const full = parsed.success ? await this.asks.show(parsed.data) : undefined;
+    if (full === undefined) throw new MachineAgendaError('not-found', 'agenda item not found');
+    return full.state === 'open' ? wireItem(full, full) : (wireResolved(full, full) as never);
   }
 
-  async act(action: DaemonAgendaAction, request?: RequestCall): Promise<DaemonAgendaAnswer> {
+  async act(
+    action: DaemonAgendaAction,
+    request: { readonly id: string; readonly by: string },
+  ): Promise<DaemonAgendaAnswer> {
     const id = AskIdSchema.safeParse(action.id);
     if (!id.success) throw new MachineAgendaError('invalid', 'that is not an ask id');
-    const { id: _id, ...verb } = action;
-    // The id rides only on the verbs that answer or close an ask; Asks applies such a verb once per id.
-    const once = request !== undefined && (verb.action === 'resolve' || verb.action === 'dismiss');
-    return await this.asks.ownerAction({
-      ...verb,
-      ref: { ferret: this.board, id: id.data },
-      ...(once ? { request } : {}),
-    });
+    const meta = { requestId: request.id as never, by: request.by };
+    const ask: AskId = id.data;
+    const verb =
+      action.action === 'snooze'
+        ? ({ action: 'snooze', ask, until: action.until } as const)
+        : action.action === 'unsnooze'
+          ? ({ action: 'unsnooze', ask } as const)
+          : ({ action: action.action, ask, ...(action.note === undefined ? {} : { note: action.note }) } as const);
+    await this.asks.ownerAction(verb, meta);
+    return await this.list();
   }
 }

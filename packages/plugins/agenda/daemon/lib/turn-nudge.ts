@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ASK_REFERENCE_SIGIL, ownerAsks, parseAgendaMessage } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL, ownerAsks, parseAgendaMessage } from '@ferretry/core-asks/contract/v2';
 import type { TranscriptEvent } from '@ferretry/plugin-conversation/contract';
 
 /**

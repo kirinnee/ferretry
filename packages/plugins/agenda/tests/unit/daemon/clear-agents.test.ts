@@ -1,58 +1,119 @@
 import { describe, expect, it } from 'bun:test';
-import type { AskId, AskRef, AsksApi, AskSummary } from '@ferretry/core-asks/contract';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import type { FerretId } from '@ferretry/kernel/contract';
 import { AgendaAgentClearer } from '../../../daemon/lib/clear-agents.ts';
+import { raiseAsk } from './support.ts';
 
-const ask = (id: string, source = 'agent-raised'): AskSummary => ({ id: id as AskId, source }) as unknown as AskSummary;
+const CLEARED = 'cleared by the owner (agenda clear --agents)';
 
-interface Board {
-  readonly asks?: readonly AskSummary[];
-  readonly unreadable?: true;
-}
-
-const build = (boards: Record<string, Board>, refuse: readonly string[] = []) => {
-  const closed: Array<{ ferret: string; id: string; reason: string }> = [];
-  const asks: Pick<AsksApi, 'open' | 'ownerDismiss'> = {
-    open: async filter => {
-      const board = boards[String(filter.ferret)];
-      if (board === undefined || board.unreadable === true) throw new Error('unreadable');
-      return board.asks ?? [];
+/** An ask the owner has about a TASK (a card's gate): the owner's, never a ferret's backlog. */
+const raiseTaskAsk = async (store: StubAsksV2Store, ferret: string, key: string) =>
+  await store.view(ferret).raise(
+    {
+      kind: 'task',
+      title: `Card ${key}`,
+      why: 'a card asks',
+      about: { kind: 'task', ref: 'F1' },
+      from: ferret,
+      raisedBy: 'agent',
     },
-    ownerDismiss: async (ref: AskRef, note?: string) => {
-      if (refuse.includes(String(ref.id))) throw new Error('refused');
-      closed.push({ ferret: String(ref.ferret), id: String(ref.id), reason: String(note) });
+    { requestId: `raise:${key}` as never, raiseKey: `test:${key}` },
+  );
+
+/** The ferrets that have a board, the ones the clearer may reach, and the asks whose dismissal is refused. */
+const build = (options: { readonly refuse?: readonly string[]; readonly unreadable?: readonly string[] } = {}) => {
+  const store = new StubAsksV2Store();
+  const agenda = store.view('agenda');
+  const refused = new Set(options.refuse ?? []);
+  const closed: Array<{
+    id: string;
+    reason: string;
+    note: string | undefined;
+    requestId: string;
+    by: string | undefined;
+  }> = [];
+  const unreadable = new Set(options.unreadable ?? []);
+  // The clearer reads and closes through Agenda's own view; a test may refuse one dismissal or one board read.
+  const asks: Pick<AsksApiV2, 'find' | 'close'> = {
+    find: async query => {
+      if (unreadable.has(String(query.in).replace('ferret:', ''))) throw new Error('unreadable');
+      return await agenda.find(query);
+    },
+    close: async (ref, input, meta) => {
+      if (refused.has(String(ref))) throw new Error('refused');
+      await agenda.close(ref, input, meta);
+      closed.push({
+        id: String(ref),
+        reason: input.reason,
+        note: input.note,
+        requestId: String(meta.requestId),
+        by: meta.by,
+      });
     },
   };
-  const agents = { agentFerrets: async () => Object.keys(boards) as FerretId[] };
-  return { clearer: new AgendaAgentClearer(agents, asks), closed };
+  const ferretsWithBoards: string[] = [];
+  const agents = { agentFerrets: async () => ferretsWithBoards as FerretId[] };
+  return {
+    store,
+    closed,
+    clearer: new AgendaAgentClearer(agents, asks),
+    // The clearer only needs find and close; `ownerAction` is for the machine's own agenda.
+    ferrets: ferretsWithBoards,
+  };
 };
 
 describe('AgendaAgentClearer', () => {
-  const boards: Record<string, Board> = {
-    a: { asks: [ask('A1'), ask('A2'), ask('C1', 'card')] },
-    b: { asks: [ask('B1')] },
-    quiet: { asks: [] },
-    broken: { unreadable: true },
-    cardsOnly: { asks: [ask('C2', 'card')] },
+  const seed = async (world: ReturnType<typeof build>) => {
+    world.ferrets.push('a', 'b', 'quiet', 'broken', 'cardsOnly');
+    await raiseAsk(world.store, 'a', 'a1');
+    await raiseAsk(world.store, 'a', 'a2');
+    await raiseTaskAsk(world.store, 'a', 'c1');
+    await raiseAsk(world.store, 'b', 'b1');
+    await raiseAsk(world.store, 'broken', 'x1');
+    await raiseTaskAsk(world.store, 'cardsOnly', 'c2');
   };
+  const openOn = async (world: ReturnType<typeof build>, ferret: string) =>
+    (await world.store.view('agenda').find({ in: `ferret:${ferret}`, state: ['open'] })).rows
+      .map(row => String(row.id))
+      .sort();
 
-  it('counts what a clear would dismiss without changing anything, never counting a card’s ask', async () => {
-    const { clearer, closed } = build(boards);
-    expect(await clearer.preview()).toEqual({ cleared: 3, ferrets: 2 });
-    expect(closed).toEqual([]);
+  it('counts what a clear would dismiss without changing anything, never counting a task’s ask', async () => {
+    const world = build({ unreadable: ['broken'] });
+    await seed(world);
+    expect(await world.clearer.preview()).toEqual({ cleared: 3, ferrets: 2 });
+    expect(await openOn(world, 'a')).toHaveLength(3);
   });
 
   it('dismisses every open ask of the agent ferrets as the owner, and counts what actually went', async () => {
-    const { clearer, closed } = build(boards, ['A2']);
-    expect(await clearer.clear()).toEqual({ cleared: 2, ferrets: 2 });
-    expect(closed).toEqual([
-      { ferret: 'a', id: 'A1', reason: 'cleared by the owner (agenda clear --agents)' },
-      { ferret: 'b', id: 'B1', reason: 'cleared by the owner (agenda clear --agents)' },
+    const world = build({ unreadable: ['broken'], refuse: ['A2'] });
+    await seed(world);
+    expect(await world.clearer.clear()).toEqual({ cleared: 2, ferrets: 2 });
+    // The refused ask and the task's ask stay open; the dismissed ones are closed, as the owner's own act.
+    expect(await openOn(world, 'a')).toEqual(['A2', 'A3']);
+    expect(await openOn(world, 'b')).toEqual([]);
+    const shown = await world.store.view('agenda').show('A1' as never);
+    expect(shown?.state).toBe('dismissed');
+  });
+
+  it('sends each dismissal as the owner, with the clear’s words and a request id made from the ask, so a retry replays', async () => {
+    const world = build({ unreadable: ['broken'] });
+    await seed(world);
+    await world.clearer.clear();
+    // A1, A2 (ferret a) and A4 (ferret b): the task's ask (A3) and the unreadable board's (A5) are never touched.
+    expect(world.closed.sort((left, right) => left.id.localeCompare(right.id))).toEqual([
+      { id: 'A1', reason: 'dismissed', note: CLEARED, requestId: 'agenda.clear:A1', by: 'host' },
+      { id: 'A2', reason: 'dismissed', note: CLEARED, requestId: 'agenda.clear:A2', by: 'host' },
+      { id: 'A4', reason: 'dismissed', note: CLEARED, requestId: 'agenda.clear:A4', by: 'host' },
     ]);
+    // Asked again: those asks are closed, so a second clear finds nothing to dismiss.
+    expect(await world.clearer.clear()).toEqual({ cleared: 0, ferrets: 0 });
   });
 
   it('counts no ferret whose every close was refused', async () => {
-    const { clearer } = build({ a: { asks: [ask('A1')] } }, ['A1']);
-    expect(await clearer.clear()).toEqual({ cleared: 0, ferrets: 0 });
+    const world = build({ refuse: ['A1'] });
+    world.ferrets.push('a');
+    await raiseAsk(world.store, 'a', 'a1');
+    expect(await world.clearer.clear()).toEqual({ cleared: 0, ferrets: 0 });
   });
 });

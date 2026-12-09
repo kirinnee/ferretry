@@ -1,13 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
-import {
-  type AgendaId,
-  askBuzzKey,
-  askBuzzKind,
-  askBuzzWords,
-  type AskSummary,
-  type BuzzableAsk,
-} from '@ferretry/core-asks/contract';
+import { type AskId as AgendaId, type AskRow } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import { askBuzzPath, type BuzzRecord } from '../../../contract/index.ts';
 import type { AccessBuzzApi } from '../../../contract/others.ts';
@@ -114,56 +107,63 @@ describe('BuzzService', () => {
   });
 });
 
+/** An open ask row waiting on the owner, the way `find` returns it. */
+const row = (id: string, over: Partial<AskRow> = {}): AskRow =>
+  ({
+    id,
+    ref: `^${id}`,
+    type: 'task',
+    state: 'open',
+    title: `Ask ${id}`,
+    urgency: 1,
+    waiting: 'owner',
+    about: { kind: 'ferret', ref: 'f1' },
+    from: 'f1',
+    raisedBy: 'agent',
+    at: '2026-11-07T10:00:00.000Z',
+    ...over,
+  }) as AskRow;
+
 describe('buzz policy', () => {
-  test('only a blocking notice or a card’s ask buzzes on its own; everything else waits for the stop', async () => {
-    const asks = new FakeAsks();
-    const plain = await raiseAsk(asks, 'f1', 'e1');
-    const notice = await raiseAsk(asks, 'f1', 'e2', { kind: 'notice' });
-    const card = await raiseAsk(asks, 'f1', 'e3', { source: 'card' });
-    const get = async (ref: typeof plain) => (await asks.get(ref)) as AskSummary;
-    expect(askBuzzKind(await get(plain))).toBeUndefined();
-    expect(askBuzzKind(await get(notice))).toBeUndefined();
-    expect(askBuzzKind({ ...(await get(notice)), blocking: true } as BuzzableAsk)).toBe('notice');
-    expect(askBuzzKind(await get(card))).toBe('card-ask');
+  test('the stop waits on tasks, not notices or a task’s own asks, urgent first, then oldest', async () => {
+    const store = new StubAsksV2Store();
+    await raiseAsk(store, 'f1', 'e1', { title: 'older' });
+    await raiseAsk(store, 'f1', 'e2', { kind: 'notice' });
+    const { rows: items } = await store.view('f1').find({ in: 'ferret:f1', state: ['open'] });
+    expect(waitingOnOwner(items).map(ask => ask.title)).toEqual(['older']);
+
+    const [older] = items.filter(ask => ask.title === 'older');
+    const cardAsk = { ...(older as AskRow), id: 'A8', about: { kind: 'task', ref: 'F12' } } as AskRow;
+    expect(waitingOnOwner([...items, cardAsk]).map(ask => ask.title)).toEqual(['older']);
+
+    const urgent = { ...(older as AskRow), id: 'A9' as AgendaId, urgency: 3 } as AskRow;
+    expect(waitingOnOwner([...items, urgent])[0]?.id as string).toBe('A9');
   });
 
-  test('the stop waits on tasks, not notices or cards, blocking first, then oldest', async () => {
-    const asks = new FakeAsks();
-    await raiseAsk(asks, 'f1', 'e1', { subject: 'older' });
-    await raiseAsk(asks, 'f1', 'e2', { kind: 'notice' });
-    await raiseAsk(asks, 'f1', 'e3', { source: 'card' });
-    const open = (await asks.open({ ferret: 'f1' as never })) as BuzzableAsk[];
-    expect(waitingOnOwner(open).map(ask => ask.subject)).toEqual(['older']);
-    const blocking = open.map(ask => (ask.subject === 'older' ? ask : { ...ask, blocking: true }));
-    const two = [
-      ...blocking.filter(ask => ask.kind === 'task'),
-      { ...open[0], id: 'A9', blocking: true } as BuzzableAsk,
+  test('an ask waiting on its ferret, a snoozed one or a closed one is not waiting on the owner', () => {
+    const asks = [
+      row('A1'),
+      row('A2', { waiting: 'ferret' }),
+      row('A3', { waiting: 'snoozed', snoozedUntil: '2026-11-08T10:00:00.000Z' }),
+      row('A4', { state: 'answered' }),
     ];
-    expect(waitingOnOwner(two)[0]?.id as unknown).toBe('A9' as never);
+    expect(waitingOnOwner(asks).map(ask => ask.id as string)).toEqual(['A1']);
   });
 
-  test('words an ask’s buzz by its subject and opens it', () => {
-    const words = askBuzzWords({ id: 'A3', subject: 'Badge colour is at Released', ferret: 'f1' } as BuzzableAsk);
-    expect(words).toEqual({
-      tag: 'agenda-f1:A3',
-      title: 'Badge colour is at Released',
-      body: 'Badge colour is at Released',
-      url: '/ferrets/f1/chat?ask=A3',
-    });
+  test('the same urgency is oldest first', () => {
+    const asks = [row('A1', { at: '2026-11-07T12:00:00.000Z' }), row('A2', { at: '2026-11-07T09:00:00.000Z' })];
+    expect(waitingOnOwner(asks).map(ask => ask.id as string)).toEqual(['A2', 'A1']);
   });
 
   test('a machine ask (no ferret, or the machine agenda) opens the Agenda page AT the ask, never /ferrets//chat', () => {
-    for (const ferret of [undefined, '', 'machine-agenda']) {
-      const words = askBuzzWords({ id: 'A3', subject: 'Renew the cert', ferret } as BuzzableAsk);
-      expect(words.url).toBe('/agenda?ask=A3');
-    }
     expect(askBuzzPath('', 'A12' as AgendaId)).toBe('/agenda?ask=A12');
+    expect(askBuzzPath('machine-agenda', 'A12' as AgendaId)).toBe('/agenda?ask=A12');
     expect(askBuzzPath('f1', 'A12' as AgendaId)).toBe('/ferrets/f1/chat?ask=A12');
   });
 
   test('words a stop with the count in the title and opens the first ask', () => {
-    const first = { id: 'A1', subject: 'Approve the plan' } as BuzzableAsk;
-    const second = { id: 'A2', subject: 'Pick a colour' } as BuzzableAsk;
+    const first = row('A1', { title: 'Approve the plan' });
+    const second = row('A2', { title: 'Pick a colour' });
     expect(stopBuzzWords('f1', 'build-bot', [first, second], '1700000000000')).toEqual({
       tag: 'agenda-f1',
       title: 'build-bot is stopped · 2 need you',
@@ -175,20 +175,18 @@ describe('buzz policy', () => {
   });
 
   test('S6 a stop names ONE event: later stops of the same ferret share its tag but not its key, a repeat shares both', () => {
-    const first = stopBuzzWords('f1', 'Review', [{ id: 'A1', subject: 'One' } as BuzzableAsk], '1');
-    const later = stopBuzzWords('f1', 'Review', [{ id: 'A2', subject: 'Two' } as BuzzableAsk], '2');
-    const again = stopBuzzWords('f1', 'Review', [{ id: 'A1', subject: 'One' } as BuzzableAsk], '1');
+    const first = stopBuzzWords('f1', 'Review', [row('A1', { title: 'One' })], '1');
+    const later = stopBuzzWords('f1', 'Review', [row('A2', { title: 'Two' })], '2');
+    const again = stopBuzzWords('f1', 'Review', [row('A1', { title: 'One' })], '1');
     expect(later.tag).toBe(first.tag);
     expect(later.eventKey).not.toBe(first.eventKey);
     expect(again.eventKey).toBe(first.eventKey);
-    // the key is the moment's, never the tag, and an ask's own buzz names none
+    // the key is the moment's, never the tag
     expect(first.eventKey).toBe(stopBuzzKey('f1', '1'));
     expect(first.eventKey).not.toBe(first.tag);
-    expect(askBuzzWords({ id: 'A3', subject: 'S', ferret: 'f1' } as BuzzableAsk).eventKey).toBeUndefined();
   });
 
-  test('keys an ask by ferret and id, and a stop by the instant it began', () => {
-    expect(askBuzzKey('f1', 'A3')).toBe('ask:f1:A3');
+  test('keys a stop by the instant it began', () => {
     expect(stopBuzzKey('f1', '2026-11-07T10:00:00.000Z')).toBe('stop:f1:2026-11-07T10:00:00.000Z');
   });
 });

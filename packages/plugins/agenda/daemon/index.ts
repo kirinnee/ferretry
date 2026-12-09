@@ -1,4 +1,4 @@
-import { ASK_REFERENCE_SIGIL, buzzBody, buzzTitle } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL, AskIdSchema, buzzBody, buzzTitle } from '@ferretry/core-asks/contract/v2';
 import type { ConfigFileDef, FerretId } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
@@ -9,7 +9,6 @@ import {
   AgendaModeChanged,
   type AgendaConfig,
   type BuzzKind,
-  DAEMON_AGENDA_ID,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { StateBuzzLedger } from './adapters/state-buzz-ledger.ts';
@@ -25,7 +24,8 @@ import { AgendaReferenceMenu } from './lib/reference-menu.ts';
 import { AGENDA_REST_NUDGE_ID_PREFIX, AgendaRestNudger, REST_NUDGE_SWEEP_MS } from './lib/rest-nudge.ts';
 import { AGENDA_NUDGE_ID_PREFIX, AgendaTurnNudge, NudgeSendFailure } from './lib/turn-nudge.ts';
 import { AgendaRollup } from './lib/rollup.ts';
-import { markSeen } from './lib/seen.ts';
+import { readRows } from './lib/find-pages.ts';
+import { markSeenOnce } from './lib/seen.ts';
 import { agendaRoutes } from './routes.ts';
 
 const REFERENCE_MENU_HOOK = `reference.catalog:${ASK_REFERENCE_SIGIL}` as const;
@@ -81,7 +81,7 @@ export default implementDaemon(manifest, {
       },
       asks,
     );
-    const machine = new MachineAgendaView(asks, DAEMON_AGENDA_ID as FerretId);
+    const machine = new MachineAgendaView(asks, () => String(clock.now()));
     const modes = new AgendaModeService({
       facts: async ferret => {
         const summary = await ferrets.get(ferret as FerretId);
@@ -103,7 +103,7 @@ export default implementDaemon(manifest, {
 
     /** A ferret went idle with asks waiting: ONE buzz for the stop, named by the instant it began. */
     const buzzStop = async (ferret: FerretId): Promise<void> => {
-      const waiting = waitingOnOwner(await asks.open({ ferret, state: 'open' }));
+      const waiting = waitingOnOwner((await readRows(asks, { in: `ferret:${ferret}`, state: ['open'] }, 1)).rows);
       const [first, ...rest] = waiting;
       if (first === undefined) return;
       const name = (await ferrets.get(ferret))?.name ?? ferret;
@@ -188,7 +188,7 @@ export default implementDaemon(manifest, {
         // Every ferret Ferrets still lists (stopped ones too: they can resume); a removed or archived one is not.
         roster: async () => (await ferrets.list()).map(ferret => ferret.id as string),
         enabled: () => config().agendaNudge,
-        boards: async () => await asks.snapshots(),
+        rows: async () => (await readRows(asks, { in: 'machine', state: ['open'] })).rows,
         // Nothing is counted while Conversation is off: a count spent on a nudge that cannot be typed would be lost.
         running: async ferret => {
           if (uses.conversation.current() === undefined) return false;
@@ -258,8 +258,14 @@ export default implementDaemon(manifest, {
       provides: { agenda: api },
       subscribers: {
         // The owner answered it, so they have seen it.
-        'asks.answered': async ({ ferret, askId }) => {
-          await markSeen(seen, ferret, askId, clock.now()).catch(error => warn(`seen mark failed: ${String(error)}`));
+        // Delivered at least once, applied once: an ask already marked seen is left as it is (the wake-up is never the truth).
+        'asks.v2.answered': async ({ ask }) => {
+          const id = AskIdSchema.safeParse(ask);
+          const shown = id.success ? await asks.show(id.data).catch(() => undefined) : undefined;
+          if (shown?.from === undefined) return;
+          await markSeenOnce(seen, shown.from, shown.id, clock.now()).catch(error =>
+            warn(`seen mark failed: ${String(error)}`),
+          );
         },
       },
       hooks: {

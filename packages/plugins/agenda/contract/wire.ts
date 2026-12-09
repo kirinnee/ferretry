@@ -5,7 +5,7 @@ import {
   AskItemSchema,
   AskListSnapshotSchema,
   MAX_AGENDA_SUBJECT_LENGTH,
-} from '@ferretry/core-asks/contract';
+} from '@ferretry/core-asks/contract/v2';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 
 /** The id the daemon agenda goes by: the daemon's own ledger for notices that belong to no ferret. */
@@ -133,7 +133,7 @@ export type AgendaConfig = z.infer<typeof AgendaConfigSchema>;
 
 // ─── seen: the owner opened an ask ───────────────────────────────────────────────────────────────────────────────
 /** The tag an ask's buzz goes out under, and where a tap on it opens: Asks' (core), because Access sends that buzz. */
-export { agendaAskBuzzTag, askBuzzPath } from '@ferretry/core-asks/contract';
+export { agendaAskBuzzTag, askBuzzPath } from '@ferretry/core-asks/contract/v2';
 /** The tag a stop's buzz goes out under: it is about the ferret, not one ask. */
 export const agendaStopBuzzTag = (ferret: string): string => `agenda-${ferret}`;
 
@@ -208,7 +208,7 @@ export const RestNudgesFileSchema = z.strictObject({
 export type RestNudgesFile = z.infer<typeof RestNudgesFileSchema>;
 
 /** The push text limits (a lock screen shows little): title and body are clipped at a word. Asks' (core), which sends the ask buzz. */
-export { AGENDA_PUSH_BODY_LENGTH, AGENDA_PUSH_TITLE_LENGTH } from '@ferretry/core-asks/contract';
+export { AGENDA_PUSH_BODY_LENGTH, AGENDA_PUSH_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 
 // ─── the open summary a ferret's row carries ──────────────────────────────────────────────────────────────────────
 /**
