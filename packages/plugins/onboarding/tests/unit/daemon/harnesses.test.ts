@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { FerretsApi, HarnessInstallFacts } from '@ferretry/core-ferrets/contract';
+import { SUBSCRIPTION_REFUSAL } from '@ferretry/plugin-ferretry-harness/contract';
 import { HarnessViewSchema, OnboardingViewSchema } from '../../../contract/index.ts';
 import { installedHarnesses } from '../../../daemon/lib/harnesses.ts';
 
@@ -14,6 +15,18 @@ const registry = (names: Readonly<Record<string, string | undefined>>, fails = f
   }) as unknown as Pick<FerretsApi, 'harnesses' | 'harnessFacts' | 'harnessInstall'>;
 
 describe('the harnesses installed on this machine', () => {
+  test("carry the built-in agent's own subscription sentence, and no other tool does", () => {
+    const views = installedHarnesses(
+      registry({ 'ferretry-free': 'Ferretry (free)', 'ferretry-strict': 'Ferretry (strict)', codex: 'Codex' }),
+    );
+    expect(views.map(view => view.subscriptionRefusal)).toEqual([
+      SUBSCRIPTION_REFUSAL,
+      SUBSCRIPTION_REFUSAL,
+      undefined,
+    ]);
+    for (const view of views) expect(HarnessViewSchema.safeParse(view).success).toBe(true);
+  });
+
   test("are the registry's keys, each with the name its own facts give, in registry order", () => {
     expect(
       installedHarnesses(registry({ codex: 'Codex', 'claude-code': 'Claude Code', 'fake-third': 'Fake Third' })),
