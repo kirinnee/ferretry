@@ -196,3 +196,6 @@ A wrapper that guards `localStorage` in `try`/`catch` is enough for most real ap
     **The cost, declared:** a server whose only change is a different credential, or a different query string on the same
     path, keeps its grant; a change in what the server _does_ with the same config (an upgraded package behind the same command)
     is not seen either. The run id still ends every grant when the ferret stops.
+  - **Arguments are hashed:** a stdio server's `args` ARE part of the digest's input, so a secret passed as an argument is hashed
+    with them (never shown, and it cannot be read back from the digest, but a rotated argument secret does change it). Put secrets in
+    env, which the digest leaves out.
