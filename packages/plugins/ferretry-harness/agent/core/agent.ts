@@ -6,6 +6,7 @@
 import { join } from 'node:path';
 import { z } from 'zod';
 import { summarizeWith } from './summarize.ts';
+import { handleAppCall } from './app-call.ts';
 import { Conversation } from './conversation.ts';
 import { JournalWriter, readJournal } from './journal.ts';
 import type { JournalEvent } from './events.ts';
@@ -22,15 +23,17 @@ import {
   type RpcPeer,
 } from './rpc.ts';
 import { SessionLog } from './session-log.ts';
-import type {
-  AgentMode,
-  InstructionFile,
-  ModeDeps,
-  ModeDriver,
-  ModelLimits,
-  ProviderAdapter,
-  SessionEnv,
-  ToolHost,
+import {
+  type AgentMode,
+  APP_CALL_METHOD,
+  type InstructionFile,
+  type McpHost,
+  type ModeDeps,
+  type ModeDriver,
+  type ModelLimits,
+  type ProviderAdapter,
+  type SessionEnv,
+  type ToolHost,
 } from '../../contract/index.ts';
 import { runTurn, type TurnLimits } from './turn.ts';
 
@@ -39,6 +42,8 @@ const ACP_PROTOCOL = 1;
 export interface ToolSession {
   /** The tools the model of this session may use, before its mode shapes them. */
   readonly host: ToolHost;
+  /** An MCP App's request to its own server (the MCP host's `callFromApp`); absent when the session has no MCP host. */
+  readonly callFromApp?: McpHost['callFromApp'];
   /** One line saying which MCP servers are reachable, when any. */
   readonly mcpNote?: string;
   dispose(): Promise<void>;
@@ -62,6 +67,9 @@ export interface AgentDeps {
   readonly defaultModel: string;
   /** What the catalog knows of a model; the provider the login speaks, and its token limits. */
   readonly modelInfo: (model: string) => { readonly providerId: string; readonly limit: ModelLimits };
+  /** What a tool's shell may see, and the NAMES of the variables whose values are masked: handed to every mode (`ModeDeps`). */
+  readonly shellEnv: Readonly<Record<string, string>>;
+  readonly secretVars: readonly string[];
   readonly compactAt?: number;
   /** The facts about a work folder. */
   readonly facts: (cwd: string) => Promise<WorkFacts>;
@@ -159,6 +167,8 @@ export class AcpAgent implements RpcHandlers {
         }
         return {};
       }
+      case APP_CALL_METHOD:
+        return await this.#appCall(params);
       default:
         throw new RpcError(METHOD_NOT_FOUND, 'method not found');
     }
@@ -357,10 +367,34 @@ export class AcpAgent implements RpcHandlers {
       ...(this.deps.compactAt === undefined ? {} : { compactAt: this.deps.compactAt }),
       readInstructions: () => this.deps.instructions(live.cwd),
       now: () => this.deps.now().getTime(),
+      shellEnv: this.deps.shellEnv,
+      secretVars: this.deps.secretVars,
     });
     // A mode shapes its tools once, before its first `prepareCall` (free mode builds its bash tool and shim from this).
     live.driver = { driver, env, tools: driver.tools(live.tools.host) };
     return live.driver;
+  }
+
+  /** An app's request: found by the hash in a session's own journal, asked under THAT session's permission mode, then made. */
+  async #appCall(params: unknown): Promise<unknown> {
+    return await handleAppCall(params, sha256 => {
+      for (const live of this.#sessions.values()) {
+        const call = live.tools.callFromApp;
+        if (call === undefined || live.log.conversation.appOf(sha256) === undefined) continue;
+        return {
+          signal: live.lifetime.signal,
+          appOf: hash => live.log.conversation.appOf(hash),
+          ask: (toolCall, signal) =>
+            this.peer.request(
+              'session/request_permission',
+              { sessionId: live.id, toolCall, options: PERMISSION_OPTIONS },
+              signal,
+            ),
+          call,
+        };
+      }
+      return undefined;
+    });
   }
 
   async #close(id: string): Promise<void> {

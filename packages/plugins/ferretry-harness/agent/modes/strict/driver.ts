@@ -175,6 +175,7 @@ export function strictMode(deps: ModeDeps): ModeDriver {
       const prepared = await session.prepareCall({
         messages: measured(history, input),
         step: input.step,
+        maxSteps: input.maxSteps,
         signal: input.signal,
       });
       state = prepared.state;
@@ -186,6 +187,7 @@ export function strictMode(deps: ModeDeps): ModeDriver {
       return {
         messages: handedOut,
         ...(changed ? { system } : {}),
+        ...(prepared.lastStep ? { toolChoice: 'none' as const } : {}),
         ...(prepared.compaction === undefined ? {} : { compaction: prepared.compaction }),
       };
     },

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
-import { readConfig } from '../../agent/main.ts';
+import { readConfig, renewHook } from '../../agent/main.ts';
 import { gitFacts, readInstructionFiles, workFacts } from '../../agent/core/work-facts.ts';
 
 const dirs: string[] = [];
@@ -77,5 +77,35 @@ describe('what the prompt says about a work folder', () => {
     const files = readInstructionFiles(home, cwd);
     should(files.map(file => file.scope)).eql(['user', 'project']);
     should(files[1]?.text.length).equal(40_000);
+  });
+});
+
+describe('the key-renewal hook', () => {
+  const chatgpt = { wire: 'openai-responses', keyVar: 'OPENAI_API_KEY', renew: 'chatgpt' } as const;
+
+  it('exists only for a plan that says its key is a ChatGPT sign-in’s, and only when the root composed one', async () => {
+    const renew = async () => 'fresh-key-12345';
+    should(renewHook({ ...chatgpt, renew: undefined }, renew, {}, [])).eql({});
+    should(renewHook(chatgpt, undefined, {}, [])).eql({});
+    should(Object.keys(renewHook(chatgpt, renew, {}, []))).eql(['renewKey']);
+  });
+
+  it('puts a renewed key where the next call and the mask will find it, and nothing else', async () => {
+    const provided: Record<string, string> = { OPENAI_API_KEY: 'old-key-12345' };
+    const keys = ['old-key-12345'];
+    const hook = renewHook(chatgpt, async () => 'fresh-key-12345', provided, keys);
+    should(await hook.renewKey?.()).equal('fresh-key-12345');
+    should(provided.OPENAI_API_KEY).equal('fresh-key-12345');
+    should(keys).eql(['old-key-12345', 'fresh-key-12345']);
+  });
+
+  it('says nothing new when the root has no key to give (the provider then shows its own 401)', async () => {
+    for (const answer of [undefined, '']) {
+      const provided: Record<string, string> = { OPENAI_API_KEY: 'old-key-12345' };
+      const keys = ['old-key-12345'];
+      should(await renewHook(chatgpt, async () => answer, provided, keys).renewKey?.()).equal(undefined);
+      should(provided.OPENAI_API_KEY).equal('old-key-12345');
+      should(keys).eql(['old-key-12345']);
+    }
   });
 });

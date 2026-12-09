@@ -63,6 +63,7 @@
       },
       "dependencies": {
         "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-chatgpt-signin": "workspace:*",
         "@ferretry/plugin-ferretry-harness": "workspace:*",
         "@ferretry/plugin-runtimes": "workspace:*",
         "@ferretry/plugin-updates": "workspace:*",

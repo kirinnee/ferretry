@@ -82,6 +82,8 @@ export interface McpHost {
    */
   callFromApp(input: {
     readonly sha256: string;
+    /** The server the daemon read from the runner's own record of the app; the host refuses a call unless it is the server that served the app. */
+    readonly server?: string;
     readonly request: AppCallRequest;
     readonly signal: AbortSignal;
   }): Promise<{ readonly ok: true; readonly result: AppResult } | { readonly ok: false; readonly message: string }>;

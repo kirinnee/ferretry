@@ -458,6 +458,13 @@ describe('the Anthropic Messages request', () => {
     expect(JSON.stringify(buildAnthropic(request(), opts()).body)).toContain('eager_input_streaming');
   });
 
+  test('the last step may not call a tool: tool_choice none, with the tools still declared', () => {
+    const b = buildAnthropic(request({ toolChoice: 'none' }), opts());
+    expect(b.body).toMatchObject({ tool_choice: { type: 'none' } });
+    expect(b.body).toHaveProperty('tools');
+    expect(buildAnthropic(request({ toolChoice: 'auto' }), opts()).body).not.toHaveProperty('tool_choice');
+  });
+
   test('parallel off, no tools, no system, an explicit output cap and extra fields that win', () => {
     const b = buildAnthropic(
       request({ parallelToolCalls: false, maxOutputTokens: 500, extra: { max_tokens: 7, top_k: 3 } }),
