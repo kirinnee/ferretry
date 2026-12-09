@@ -15,12 +15,12 @@ ensureDom();
 import { McpAppGrants } from '../../../../app/render/mcp-app-bridge.ts';
 import { McpAppHost } from '../../../../app/render/mcp-app-host.tsx';
 import type { McpAppPorts } from '../../../../app/render/mcp-app-ports.ts';
-import type { McpAppCallRequest, McpAppRef } from '../../../../app/render/mcp-app-wire.ts';
+import type { McpAppCallRequest, AppRef } from '../../../../app/render/mcp-app-wire.ts';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const HTML = '<!doctype html><p>chart</p>';
-const REF: McpAppRef = {
+const REF: AppRef = {
   bytes: HTML.length,
   resourceUri: 'ui://c/v',
   server: 'chart',
