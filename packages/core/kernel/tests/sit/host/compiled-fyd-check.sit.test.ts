@@ -14,7 +14,8 @@ import pkg from '../../../package.json' with { type: 'json' };
  * The binary is the one CI's Compile Binaries + SIT job just wrote to `dist/bin` (or beside `CLI_BIN`, as
  * `task test:sit` sets it). Under CI a missing binary FAILS; on a laptop without a compile it is skipped, out loud.
  */
-const ROOT = resolve(import.meta.dir, '../../../../..');
+/** The repository root: host → sit → tests → kernel → core → packages → root. */
+const ROOT = resolve(import.meta.dir, '../../../../../..');
 const DAEMON = Object.keys(pkg.bin)[0] ?? 'fyd';
 
 /** This host's release-target suffix, as scripts/release/compile.sh names it. */
