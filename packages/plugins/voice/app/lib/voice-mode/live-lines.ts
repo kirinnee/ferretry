@@ -30,25 +30,8 @@
  * Nothing here keeps or logs the words beyond the line waiting: a waiting line is held as its words (to name it when the
  * reader says it is progress), its id, the ids the stream gave it and a kind.
  */
-import type { LineKind, LineOutcome, ReplyState } from '../../../contract/index.ts';
+import { staleProgress, type LineKind, type LineOutcome, type ReplyState } from '../../../contract/index.ts';
 import type { ReplyPlayer, SpeechLineEvent, VoiceStreamHandle } from '../stream/voice-stream.ts';
-
-export interface WaitingLine {
-  readonly kind: LineKind;
-  /** The reader said the ferret went on working after this line, so it is not the end of the turn. */
-  readonly progress: boolean;
-  /** Whether any of its sound has been heard. */
-  readonly started: boolean;
-}
-
-/**
- * Which of the waiting lines a newer one outdates (by index into `waiting`, oldest first): lines KNOWN to be progress, that are
- * not the first of the turn, that nobody has started to hear, and that have another line behind them.
- */
-export const staleProgress = (waiting: readonly WaitingLine[]): readonly number[] =>
-  waiting.flatMap((line, index) =>
-    line.progress && line.kind !== 'first' && !line.started && index < waiting.length - 1 ? [index] : [],
-  );
 
 export interface LiveLine {
   /** The reader's identity of the line (its row and place in it): what `outdate` names. */
