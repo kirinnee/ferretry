@@ -1,4 +1,5 @@
 import { close as closeDescriptor } from 'node:fs';
+import { type Duration, milliseconds } from '@ferretry/std';
 import type { ChildEnvironment, ChildEnvironmentOpener } from '../../contract/bound.ts';
 import type {
   ChildHandle,
@@ -15,8 +16,22 @@ import type {
 } from '../../contract/ports.ts';
 import { detachedAsked, detachedHandle, plainEnvironment } from '../detached.ts';
 import { PLUGIN_CHILD_FLAG } from '../plugin-child.ts';
+import { programName } from '../../manifest/reach.ts';
 import { embeddedWorkerUrl } from './embedded-worker.ts';
 import { ABANDONED, readCapped } from './process-capture.ts';
+
+/** What a child gets when its caller names no deadline or byte cap (CORE-1); a long-lived `start` has neither. */
+export interface SpawnLimits {
+  readonly timeout: Duration;
+  readonly maxBytes: number;
+}
+export const DEFAULT_SPAWN_LIMITS: SpawnLimits = Object.freeze({
+  timeout: milliseconds(60_000),
+  maxBytes: 1024 * 1024,
+});
+
+/** How long a killed child's pipes are waited on: a grandchild may hold them open past the kill. */
+const PIPE_GRACE_MS = 1_000;
 
 /**
  * The unrestricted spawn adapter; the host wraps it per plugin (`restrictSpawn`). The child sees the base the host
@@ -243,6 +258,8 @@ export function bunSpawn(
   sealedBase: Readonly<Record<string, string>> = {},
   /** What `systemctl` / `systemd-run` children inherit ({@link managerEnvironment}). */
   managers: Readonly<Record<string, string>> = {},
+  /** The deadline and byte cap a caller that names none is given. */
+  defaults: SpawnLimits = DEFAULT_SPAWN_LIMITS,
 ): SpawnPort {
   // Fixed when the kernel builds the adapter. Loader/runtime options must not run code before --plugin-child dispatch.
   const daemonEnv: Record<string, string> = {};
@@ -269,6 +286,7 @@ export function bunSpawn(
     program: string,
     args: readonly string[],
     options?: SpawnOptions,
+    timeout: Duration | undefined = options?.timeout,
   ): { readonly handle: ChildHandle; readonly signalCode: () => string | null } => {
     const cwd = options?.cwd;
     // A pin is installed for exactly the one spawn statement, no await inside the bracket, and the child is given
@@ -286,7 +304,7 @@ export function bunSpawn(
           ? { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' }
           : { stdio: ['pipe', 'pipe', 'pipe', ...Array.from({ length: extra }, () => 'pipe' as const)] }),
         ...(options?.signal === undefined ? {} : { signal: options.signal }),
-        ...(options?.timeout === undefined ? {} : { timeout: options.timeout }),
+        ...(timeout === undefined ? {} : { timeout }),
         ...(options?.ownGroup === true ? { detached: true } : {}),
       });
     } finally {
@@ -339,7 +357,7 @@ export function bunSpawn(
       const maxStdout = checkedLimit(options?.maxStdoutBytes, DEFAULT_STDOUT_LIMIT, 'maxStdoutBytes');
       const maxStderr = checkedLimit(options?.maxStderrBytes, DEFAULT_STDERR_LIMIT, 'maxStderrBytes');
       // The timeout is ours (SIGKILL, then stop reading): a grandchild holding the pipe cannot hang the caller.
-      const { timeout, signal, ...rest } = options ?? {};
+      const { timeout = defaults.timeout, signal, ...rest } = options ?? {};
       signal?.throwIfAborted();
       const child = start(program, args, rest as SpawnBytesOptions);
       let timedOut = false;
@@ -350,13 +368,10 @@ export function bunSpawn(
       };
       signal?.addEventListener('abort', stop, { once: true });
       if (signal?.aborted === true) stop();
-      const timer =
-        timeout === undefined
-          ? undefined
-          : setTimeout(() => {
-              timedOut = true;
-              stop();
-            }, timeout);
+      const timer = setTimeout(() => {
+        timedOut = true;
+        stop();
+      }, timeout);
       try {
         const [exited, stdout, stderr] = await Promise.all([
           Promise.race([child.exited, abandoned.promise]),
@@ -388,18 +403,42 @@ export function bunSpawn(
     },
     run: async (program, args, options): Promise<SpawnResult> => {
       if (detachedAsked(options)) throw new Error('A detached child is started with start, never run.');
-      const { handle: child, signalCode } = spawnChild(program, args, options);
-      const [stdout, stderr, exited] = await Promise.all([
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-        child.exited,
-      ]);
-      // A child ended by a signal (a timeout, an abort, a kill) has NO exit code: Bun's `exited` says 128 + n, which a
-      // caller would read as the program's own verdict.
-      const signal = signalCode();
-      return signal === null
-        ? { exitCode: exited, signal: null, stdout, stderr }
-        : { exitCode: null, signal, stdout, stderr };
+      const timeout = options?.timeout ?? defaults.timeout;
+      const maxBytes = checkedLimit(options?.maxBytes, defaults.maxBytes, 'maxBytes');
+      const { handle: child, signalCode } = spawnChild(program, args, options, timeout);
+      // The child is killed at the cap (no blocked pipe), and a grandchild holding a pipe past a kill or the deadline
+      // cannot keep the caller: the reads are abandoned a moment after the deadline.
+      const abandoned = Promise.withResolvers<typeof ABANDONED>();
+      let capped = false;
+      const stop = (): void => {
+        capped = true;
+        child.kill('SIGKILL');
+        abandoned.resolve(ABANDONED);
+      };
+      const give = setTimeout(() => abandoned.resolve(ABANDONED), timeout + PIPE_GRACE_MS);
+      try {
+        const [stdout, stderr, exited] = await Promise.all([
+          readCapped(child.stdout, maxBytes, abandoned.promise, stop),
+          readCapped(child.stderr, maxBytes, abandoned.promise, stop),
+          Promise.race([child.exited, abandoned.promise]),
+        ]);
+        if (capped && (stdout.truncated || stderr.truncated) && options?.allowTruncated !== true)
+          throw new Error(
+            `${programName(program)} wrote output over ${String(maxBytes)} bytes, so it was stopped and its output is not used.`,
+          );
+        const decoder = new TextDecoder();
+        const out = decoder.decode(stdout.bytes);
+        const err = decoder.decode(stderr.bytes);
+        const cut = stdout.truncated || stderr.truncated ? ({ truncated: true } as const) : {};
+        // A child ended by a signal (a timeout, an abort, a kill) has NO exit code: Bun's `exited` says 128 + n,
+        // which a caller would read as the program's own verdict.
+        const signal = signalCode() ?? (exited === ABANDONED || capped ? 'SIGKILL' : null);
+        return signal === null
+          ? { exitCode: exited as number, signal: null, stdout: out, stderr: err, ...cut }
+          : { exitCode: null, signal, stdout: out, stderr: err, ...cut };
+      } finally {
+        clearTimeout(give);
+      }
     },
   };
 }

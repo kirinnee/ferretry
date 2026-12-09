@@ -244,7 +244,9 @@ describe('the fence (§7.7, §9.3)', () => {
     await writeFile(`${work}/big.txt`, 'x'.repeat(200 * 1024));
     const big = root.resolve('big.txt');
     if (!big.ok) throw new Error('resolve');
-    expect((await root.readBytes(big.value, 64 * 1024)).byteLength).toBe(64 * 1024);
+    // A cut is an error unless the caller allows it (CORE-1).
+    await expect(root.readBytes(big.value, 64 * 1024)).rejects.toMatchObject({ refusal: 'too_large' });
+    expect((await root.readBytes(big.value, 64 * 1024, { allowTruncated: true })).byteLength).toBe(64 * 1024);
     const missing = root.resolve('none.txt');
     if (!missing.ok) throw new Error('resolve');
     await expect(root.readText(missing.value)).rejects.toMatchObject({ code: 'ENOENT' });

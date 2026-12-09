@@ -294,7 +294,7 @@ export class SessionFiles {
           const named = root.resolve(`${attachmentId}/${filename}`);
           if (!named.ok) return undefined;
           // Open through the attachment scope's no-follow descriptor descent, including the leaf.
-          await root.readBytes(named.value, 1);
+          await root.readBytes(named.value, 1, { allowTruncated: true });
           return named.value;
         } catch {
           return undefined;
