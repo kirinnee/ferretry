@@ -88,11 +88,6 @@ export class SpendLedger {
     return new Map(records.map(record => [decisionKey(record.ferret, record.entry), record]));
   }
 
-  /** Where the answers feed was last read to, durably: only newer pages are read. */
-  async answersCursor(): Promise<string | undefined> {
-    return (await this.decisions()).get(CURSOR_KEY)?.cursor;
-  }
-
   async remember(decision: SpendDecision): Promise<void> {
     await this.state.append(SPEND_DECISIONS, decision);
   }

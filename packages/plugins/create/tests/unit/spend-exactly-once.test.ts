@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import { SPEND_DECISIONS } from '../../contract/index.ts';
-import { approvalFor, SpendLedger } from '../../daemon/lib/spend.ts';
+import { approvalFor, catchUpAnswers, SpendLedger } from '../../daemon/lib/spend.ts';
 
 const details = {
   tool: 'generate_image' as const,
@@ -160,4 +160,30 @@ test('a dismissal in the answers feed is not a spend answer: it neither approves
   expect((await w.records()).filter(record => record.decision === 'declined' && record.answerId !== undefined)).toEqual(
     [],
   );
+});
+
+test('catch-up: an owner answer that landed while Create was not looking is applied once, from the durable cursor', async () => {
+  const w = world();
+  await approvalFor(w.asks, details, w.ledger());
+  const [row] = (await w.asks.find({ state: ['open'] })).rows;
+  await w.agenda.answer(row!.id, { effect: 'approve' }, { requestId: 'c1', by: 'host' });
+  await catchUpAnswers(w.asks, w.ledger());
+  await catchUpAnswers(w.asks, w.ledger()); // a wake-up twice, or a restart: nothing changes
+  const records = await w.records();
+  expect(records.filter(record => record.decision === 'approved')).toHaveLength(1);
+  expect(records.filter(record => record.decision === 'cursor').length).toBeGreaterThan(0);
+  expect(await approvalFor(w.asks, details, w.ledger())).toEqual({ kind: 'approved' });
+});
+
+test('catch-up: an owner reject declines, and an answer to an ask this ledger never recorded is left for the next read', async () => {
+  const w = world();
+  await approvalFor(w.asks, details, w.ledger());
+  const [row] = (await w.asks.find({ state: ['open'] })).rows;
+  await w.agenda.answer(row!.id, { effect: 'reject' }, { requestId: 'c2', by: 'host' });
+  // a ledger that never recorded this ask (a fresh folder): nothing to apply, the cursor stays put
+  const stranger = new SpendLedger(new MemoryStateFolder().port([SPEND_DECISIONS]));
+  await catchUpAnswers(w.asks, stranger);
+  expect([...(await stranger.decisions()).values()]).toEqual([]);
+  await catchUpAnswers(w.asks, w.ledger());
+  expect((await w.records()).filter(record => record.decision === 'declined')).toHaveLength(1);
 });

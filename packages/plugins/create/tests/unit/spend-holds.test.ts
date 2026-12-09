@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { MemoryStateFolder, testHost } from '@ferretry/kernel/testing';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
+import { AskAnsweredV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { SPEND_DECISIONS, type SpendDecision } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
@@ -120,4 +121,21 @@ test('ending a ferret lifts an unverifiable legacy cancellation durably; sibling
     expect((await ledger.standing('sibling', request)).held).toBe(true);
     await restarted.stop();
   }
+});
+
+test('the answers catch-up runs as a job and on each asks.v2.answered wake-up, and an empty feed changes nothing', async () => {
+  const host = await testHost({
+    plugins: [daemon],
+    fakes: { asks: new StubAsksV2(), ferrets: {} },
+    fetch: async () => {
+      throw new Error('no provider calls');
+    },
+  });
+  expect(host.jobIds()).toContain('catch-up-answers');
+  await host.runJob('catch-up-answers');
+  host.emit(AskAnsweredV2, { ask: 'A1' as never, answerId: 'an_000000000000000000000001' as never, raiser: 'create' });
+  await host.settle();
+  const ledger = new SpendLedger(host.state('create').port(manifest.data.state));
+  expect([...(await ledger.decisions()).values()]).toEqual([]);
+  await host.stop();
 });
