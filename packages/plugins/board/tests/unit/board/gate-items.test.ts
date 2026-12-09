@@ -491,6 +491,22 @@ describe('answering a card ask', () => {
     should(w.stored().clarifications.at(-1)?.text).equal('after lunch');
   });
 
+  it('should keep the owner’s Not yet words once when the same ask is answered again after a restart lost the applied ids', async () => {
+    const w = fixture([external({ laneId: 'todo' })]);
+    await w.service.act('F1', { action: 'move', to: 'plan', reason: 'plan first' }, OWNER);
+    const [open] = await w.obligations.open('F1');
+
+    await w.answer(open?.entry ?? '', { answerId: 'ans-first', choice: 'Not yet', text: 'after lunch' });
+    const replay = await w.answer(open?.entry ?? '', {
+      answerId: 'ans-second',
+      choice: 'Not yet',
+      text: 'after lunch',
+    });
+
+    should(replay).eql({ handled: true, applied: true });
+    should(w.stored().clarifications.filter(note => note.text === 'after lunch')).have.length(1);
+  });
+
   it('should refuse files with anything but a Not good, and where this daemon carries none', async () => {
     const { world: w, entry } = await atTest();
     const att = { from: 'grandchild', ids: [`att_${'a'.repeat(64)}`] };

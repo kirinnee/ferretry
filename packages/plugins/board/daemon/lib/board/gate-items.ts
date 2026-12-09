@@ -599,11 +599,11 @@ export class GateItems implements TaskWriteObserver {
 
   /** "Not yet" with words: kept on the task as the owner's, and told to its ferret. The task stays where it is. */
   private async notYet(task: Task, words: string, answer: GateAnswer): Promise<void> {
-    const refusal = await this.act(
-      task.id,
-      { action: 'clarify', text: words, source: `owner (ask ${ASK_REFERENCE_SIGIL}${answer.ask.id})` },
-      answer,
-    );
+    const source = `owner (ask ${ASK_REFERENCE_SIGIL}${answer.ask.id})`;
+    // An ask is answered once, so these words from this ask are on the task already when the answer is replayed (a process
+    // that died after the write and before the feed's cursor): they are kept once.
+    const kept = task.clarifications.some(note => note.source === source && note.text === words);
+    const refusal = kept ? undefined : await this.act(task.id, { action: 'clarify', text: words, source }, answer);
     if (refusal !== undefined)
       this.ports.diagnostics.warn(`the owner's words on ${formatTaskRef(task)} were not kept: ${refusal.message}`);
     await this.ports.words

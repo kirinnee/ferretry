@@ -168,6 +168,83 @@ describe('the board on Asks v2 applies an owner answer once', () => {
     expect(movesOf(restarted, made.id)).toBe(moved);
   }, 60000);
 
+  test('C1b (a): the process dies after the answer was applied and before the cursor is written; the replay changes the task once', async () => {
+    const world = await boot();
+    const { made, ask } = await atTryIt(world);
+
+    // The board is off when the owner says Not good: the answer is committed with no apply.
+    world.asks.sources.delete('board');
+    await world.ownerAnswer(ask.id, 'Not good', 'the badge is clipped');
+    await world.host.settle();
+    expect(await laneOf(world, made.id)).toBe('to-test');
+
+    // The board comes back and applies it, but the process dies right after the task's write, before the cursor's.
+    const restarted = { ...world, host: await world.host.restart() };
+    const files = restarted.host.state('board').files;
+    const set = files.set.bind(files);
+    files.set = (key, value) => {
+      if (key.endsWith('answers.json')) throw new Error('the process died before the cursor was written');
+      return set(key, value);
+    };
+    await world.jobs
+      .get('board-gates')
+      ?.run(AbortSignal.timeout(5000))
+      .catch(() => undefined);
+    files.set = set;
+    const cursorOf = (on: typeof restarted): string | null =>
+      (JSON.parse(on.host.state('board').files.get('answers.json') ?? '{"cursor":null}') as { cursor: string | null })
+        .cursor;
+    expect(cursorOf(restarted)).toBeNull();
+    const lane = await laneOf(restarted, made.id);
+    expect(lane).not.toBe('to-test');
+
+    // The next boot reads the feed from the same cursor and runs the same answer again: the task stays where it went.
+    const again = { ...world, host: await restarted.host.restart() };
+    await world.jobs.get('board-gates')?.run(AbortSignal.timeout(5000));
+    await again.host.settle();
+    expect(cursorOf(again)).not.toBeNull();
+    expect(await laneOf(again, made.id)).toBe(lane);
+    expect(movesOf(again, made.id)).toBe(0);
+  }, 60000);
+
+  test('C1b (b): a board write that fails is retried from the same answer, and the task moves once when it succeeds', async () => {
+    const world = await boot();
+    const { made, ask } = await atTryIt(world);
+    world.asks.sources.delete('board');
+    await world.ownerAnswer(ask.id, 'Not good', 'the badge is clipped');
+    await world.host.settle();
+
+    const restarted = { ...world, host: await world.host.restart() };
+    const files = restarted.host.state('board').files;
+    const set = files.set.bind(files);
+    // The board cannot write the task now (anything but the cursor's own file).
+    files.set = (key, value) => {
+      if (!key.endsWith('answers.json')) throw new Error('the disk is full');
+      return set(key, value);
+    };
+    const failed = await world.jobs
+      .get('board-gates')
+      ?.run(AbortSignal.timeout(5000))
+      .then(
+        () => undefined,
+        (error: unknown) => String(error),
+      );
+    files.set = set;
+    expect(failed).toContain('was not applied');
+    expect(await laneOf(restarted, made.id)).toBe('to-test');
+    const file = (): { cursor: string | null; answered: Record<string, string[]> } =>
+      JSON.parse(restarted.host.state('board').files.get('answers.json') ?? '{"cursor":null,"answered":{}}');
+    expect(file().cursor).toBeNull();
+    expect(file().answered).toEqual({});
+
+    await world.jobs.get('board-gates')?.run(AbortSignal.timeout(5000));
+    await restarted.host.settle();
+    expect(await laneOf(restarted, made.id)).not.toBe('to-test');
+    expect(movesOf(restarted, made.id)).toBe(1);
+    expect(file().cursor).not.toBeNull();
+    expect(file().answered[made.id]).toHaveLength(1);
+  }, 60000);
+
   test('an owner dismissal of a gate is not an answer: it moves no task and does not count the gate as answered', async () => {
     const world = await boot();
     const { made, ask } = await atTryIt(world);
