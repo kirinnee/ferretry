@@ -51,7 +51,14 @@ const overrides = Object.fromEntries(paused.map(name => [name, { on: false }]));
 const PROJECT_STEPS: readonly FakeStep[] =
   params.get('projects') !== null
     ? [
-        { plugin: 'projects', id: 'folders', title: 'Add your projects', order: 90, side: 'client', group: 'Projects' },
+        {
+          plugin: 'projects',
+          id: 'first-ferret',
+          title: 'Your first ferret',
+          order: 90,
+          side: 'client',
+          group: 'Projects',
+        },
         { plugin: 'projects', id: 'github', title: 'Connect GitHub', order: 91, side: 'client', group: 'Projects' },
       ]
     : [];

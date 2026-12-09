@@ -7,7 +7,6 @@ import { GithubClient } from './adapters/github/client.ts';
 import { configDoorOf } from './features/watch/config-door.ts';
 import { watchFeature } from './features/watch/index.ts';
 import { branchPullsPort } from './features/branches/index.ts';
-import { newPostLedger } from './features/post/index.ts';
 import { PullsCache } from './lib/cache/store.ts';
 import { WatchStore } from './features/watch/store.ts';
 import { pullsRoutes } from './routes.ts';
@@ -72,7 +71,6 @@ export default implementDaemon(manifest, {
               const gate = uses.gate.current();
               return gate === undefined ? undefined : async draft => await gate.audit(draft);
             },
-            ledger: newPostLedger(() => kernel.clock.nowMs()),
             log: kernel.log,
           },
         },

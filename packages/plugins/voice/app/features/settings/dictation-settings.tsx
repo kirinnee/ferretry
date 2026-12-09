@@ -32,23 +32,15 @@
 
 import { type ReactNode, useMemo, useState } from 'react';
 import { useMachineIsOlder } from '../../shell-voice.ts';
-import { useOnDeviceVoices, useOptionalAppStore, useParakeetVoice } from '../../lib/voice-store.tsx';
+import { useOnDeviceVoices, useOptionalAppStore } from '../../lib/voice-store.tsx';
 import {
   type BrowserRecognitionProvider,
   type BrowserRecognitionSupport,
   browserRecognitionProvider,
 } from '../../lib/stt/browser-recognition.ts';
-import {
-  type DeviceClass,
-  type DeviceClassGlobalLike,
-  deviceClassOf,
-  effectiveEngine,
-} from '../../lib/stt/engine-defaults.ts';
+import { type DeviceClass, type DeviceClassGlobalLike, deviceClassOf } from '../../lib/stt/engine-defaults.ts';
 import { userContextVocabulary } from '../../lib/stt/enhancement.ts';
-import { onDeviceModel } from '../../lib/stt/model-catalog.ts';
 import type { OnDeviceVoices } from '../../lib/stt/on-device-voices.ts';
-import type { ParakeetVoice } from '../../lib/stt/parakeet-voice.ts';
-import type { SpeedPlanner } from '../../lib/stt/speed-planner.ts';
 import {
   AFTER_DICTATION_OPTIONS,
   DEFAULT_ENHANCEMENT_MODELS,
@@ -76,7 +68,6 @@ import {
 import { AutoReadSettings } from './auto-read-settings.tsx';
 import { DictationShortcutPicker } from './dictation-shortcut-picker.tsx';
 import { EngineSection, type TrialClock } from './engine-section.tsx';
-import { SpeedLine } from './speed-line.tsx';
 import './voice-settings.css';
 
 export const DICTATION_SAFETY_NOTE =
@@ -88,10 +79,6 @@ export const AFTER_DICTATION_EXPLANATION =
 
 export const DICTATION_DISABLED_EXPLANATION =
   'Off means off: the microphone cannot open for dictation. Your engine, dictionary and shortcut are kept, so turning dictation back on needs no reload.';
-
-/** Under Parakeet's "Live words (experimental)" switch: what it shows, what it costs, and when. */
-export const LIVE_WORDS_EXPLANATION =
-  'Off by default; the words are added in one pass after you press Stop. Experimental, and can be buggy. When on, Parakeet shows your words while you speak: it re-reads the last few seconds about once a second, greyed until two reads agree. It uses this device’s processor and battery only while the microphone is open. Stop still transcribes the rest in one final pass, and a device too slow to keep up pauses live words rather than lagging behind.';
 
 /**
  * Said plainly next to the enhancement toggle. The capitalised phrase is the
@@ -173,8 +160,6 @@ export interface DictationSettingsProps {
   readonly recognitionSupport?: BrowserRecognitionSupport;
   /** The browser engine, for its Try it. Injected by tests; production detects this page. */
   readonly recognitionProvider?: BrowserRecognitionProvider;
-  /** Parakeet on this device. Read from the app store when omitted. */
-  readonly voice?: ParakeetVoice | null;
   /** Every on-device model's voice. Read from the app store when omitted. */
   readonly voices?: OnDeviceVoices | null;
   /** The clock Try it runs on. Injected by tests; the page's otherwise. */
@@ -185,8 +170,6 @@ export interface DictationSettingsProps {
   readonly daemon?: DaemonConnection;
   /** True only when the connected machine is known to run an older Ferretry (the auto-read note). */
   readonly olderMachine?: boolean;
-  /** Test and harness seam: the speed planner, instead of the page's own. */
-  readonly speedPlanner?: SpeedPlanner;
 }
 
 /** A free-text field in a setting's body: its name is the row's, so a screen reader reads the same word the eye does. */
@@ -200,13 +183,11 @@ export function DictationSettings({
   persisted,
   recognitionSupport,
   recognitionProvider,
-  voice,
   voices,
   trialClock,
   deviceClass,
   daemon,
   olderMachine: olderMachineOverride,
-  speedPlanner,
 }: DictationSettingsProps) {
   const machineIsOlder = useMachineIsOlder(useOptionalAppStore(), undefined);
   const olderMachine = olderMachineOverride ?? machineIsOlder;
@@ -214,11 +195,8 @@ export function DictationSettings({
   const pageDeviceClass = useMemo(() => deviceClassOf(globalThis as DeviceClassGlobalLike), []);
   const provider = recognitionProvider ?? detectedProvider;
   const support = recognitionSupport ?? provider.support;
-  const contextVoice = useParakeetVoice();
-  // An explicit `voice` wins over the registry's Parakeet; with no registry the store's own is used.
   const contextVoices = useOnDeviceVoices();
   const allVoices = voices === undefined ? contextVoices : voices;
-  const parakeet = voice !== undefined ? voice : allVoices === null ? contextVoice : undefined;
   const device = deviceClass ?? pageDeviceClass;
   // Until it picks one, this device dictates with the machine's default (the same read the microphone makes).
   const machineEngine = useMachineVoiceEngine(settings.engine === null ? daemon : undefined);
@@ -267,20 +245,6 @@ export function DictationSettings({
         />
         {settings.enabled ? (
           <>
-            {onDeviceModel(settings.engine)?.nearLive === true && (
-              <SettingRow
-                name="Live words (experimental)"
-                hint="Show words while you speak"
-                explanation={LIVE_WORDS_EXPLANATION}
-                control={labelId => (
-                  <SettingSwitch
-                    checked={settings.liveWordsOptIn}
-                    labelledBy={labelId}
-                    onChange={liveWordsOptIn => update({ liveWordsOptIn })}
-                  />
-                )}
-              />
-            )}
             <SettingRow
               name="After dictating"
               hint="What happens when the text is ready"
@@ -316,20 +280,12 @@ export function DictationSettings({
             value={settings.engine}
             onChange={engine => update({ engine })}
             voices={allVoices}
-            {...(parakeet === undefined ? {} : { parakeet })}
             browserSupport={support}
             browserProvider={provider}
             {...(trialClock === undefined ? {} : { clock: trialClock })}
             deviceClass={device}
             machineDefault={machineEngine}
           />
-          {/* ---- which execution path the engine runs on, chosen by the device ---- */}
-          <div className="fy-vs-body -mt-6 mb-8">
-            <SpeedLine
-              engine={effectiveEngine(settings.engine, machineEngine, device)}
-              {...(speedPlanner === undefined ? {} : { planner: speedPlanner })}
-            />
-          </div>
 
           <SettingGroup label="Names and jargon">
             <SettingRow

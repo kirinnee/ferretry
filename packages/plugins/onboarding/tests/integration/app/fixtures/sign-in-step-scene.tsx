@@ -8,9 +8,16 @@
  *   &state=one        Claude is ready, Codex needs a sign-in (the row is open, with Sign in and Use an API key)
  *         ready       both needed one, then both are signed in a moment later (every row Ready)
  *         signing     as `one`; the test presses Sign in and the REAL Codex flow shows its link
+ *   &pool=personal|work   (with state=one) every login file already names that pool; without it no file names one
+ *         agy         only Antigravity is ticked (the tool whose own CLI signs in, `signIn: 'machine'`); the test presses Sign in
+ *         agy-codex   Codex needs a sign-in and Antigravity is beside it
+ *         builtin     only the built-in Ferretry agent is ticked and has no key login yet (Use an API key only, and the subscription sentence)
+ *         builtin-claude  as `builtin`, beside Claude Code which is Ready
+ *   &path=long        Antigravity's pinned command is a very long absolute path (proves the <code> wraps)
  *   &motion=reduced   the app's own Motion = Reduced
  */
 import { LivingBackground } from '@ferretry/app/ui';
+import { ACCEPTED_LOGINS, SUBSCRIPTION_REFUSAL } from '@ferretry/plugin-ferretry-harness/contract';
 import {
   noteClientDaemon,
   registeredPanel,
@@ -39,12 +46,53 @@ if (params.has('style')) {
 if (params.get('motion') === 'reduced') document.documentElement.dataset.motion = 'reduced';
 const mode = params.get('mode') === 'dark' || (params.get('theme') ?? '').endsWith('dark') ? 'dark' : 'light';
 const state = params.get('state') ?? 'one';
+const namedPool = params.get('pool');
 
 const found = (version: string) => ({ found: true as const, version });
+const AGY_STATE = state === 'agy' || state === 'agy-codex';
+const BUILTIN_STATE = state === 'builtin' || state === 'builtin-claude';
+const BUILTIN_KEYS = ['ferretry-free', 'ferretry-strict'];
 const HARNESSES = [
   { key: 'claude-code', label: 'Claude Code', accepts: ['anthropic', 'api-key'], install: found('2.1.0') },
   { key: 'codex', label: 'Codex', accepts: ['openai', 'api-key'], install: found('0.71.0') },
+  ...(BUILTIN_STATE
+    ? BUILTIN_KEYS.map(key => ({
+        key,
+        label: key === 'ferretry-free' ? 'Ferretry (free)' : 'Ferretry (strict)',
+        accepts: [...ACCEPTED_LOGINS],
+        subscriptionRefusal: SUBSCRIPTION_REFUSAL,
+        install: found('built in'),
+      }))
+    : []),
+  ...(AGY_STATE
+    ? [{ key: 'antigravity', label: 'Antigravity', signIn: 'machine' as const, install: found('1.5.26') }]
+    : []),
 ];
+/** The absolute command the machine resolves for Antigravity: the pinned download, or a very long one under a deep home. */
+const AGY_COMMAND =
+  params.get('path') === 'long'
+    ? '/home/a-very-long-user-name/.local/share/ferretry-studio/machines/studio-workstation-01/.ferretry/state/antigravity/downloads/agy/1.5.26/antigravity'
+    : '/home/me/.ferretry/state/antigravity/downloads/agy/1.5.26/antigravity';
+const MACHINE = {
+  name: 'studio-mac',
+  format: 'none',
+  setUp: true,
+  agentPermissions: 'auto',
+  defaultRuntime: null,
+  agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
+  browserMode: 'headless',
+  browserProxy: null,
+  browserPorts: 'random',
+  browserFirewallFailure: 'warn',
+  autoResume: true,
+  agendaMode: false,
+  publicUsageFeed: false,
+  lastAutoResume: null,
+  tools: [{ harness: 'antigravity', label: 'Antigravity', installed: true, command: AGY_COMMAND, signIn: 'machine' }],
+  runtimeCount: 1,
+  runningSessions: 0,
+  authority: { mayApply: true, applyRefusal: 'granted' },
+};
 
 const status = (word: 'ready' | 'needs_sign_in') => ({
   word,
@@ -65,7 +113,15 @@ const list = (...logins: ReturnType<typeof login>[]) => ({ format: 1, machine: '
 let current =
   state === 'ready'
     ? list(login('claude-code', 'needs_sign_in'), login('codex', 'needs_sign_in'))
-    : list(login('claude-code', 'ready'), login('codex', 'needs_sign_in'));
+    : state === 'agy'
+      ? list()
+      : state === 'agy-codex'
+        ? list(login('codex', 'needs_sign_in'))
+        : state === 'builtin'
+          ? list()
+          : state === 'builtin-claude'
+            ? list(login('claude-code', 'ready'))
+            : list(login('claude-code', 'ready'), login('codex', 'needs_sign_in'));
 
 const handlers = new Set<(event: unknown) => void>();
 if (state === 'ready')
@@ -86,10 +142,26 @@ const FLOW = {
   state: 'awaiting-callback',
   verificationUrl: 'https://auth.example.test/oauth/authorize?state=fake',
 };
+/** The login files the Personal / Work choice reads and writes: one text per login, as the kernel's config routes serve it. */
+const files = new Map<string, string>();
+const fileOf = (path: string): string => {
+  const id = path.replace(/^logins\//u, '').replace(/\.yaml$/u, '');
+  const harness = id.startsWith('codex') ? 'codex' : 'claude-code';
+  return files.get(path) ?? `harness: ${harness}\nstore: host\n${namedPool === null ? '' : `pool: ${namedPool}\n`}`;
+};
 const client = {
-  call: async (route: string) => {
+  call: async (route: string, options?: { query?: { path?: string }; body?: { path: string; text: string } }) => {
+    if (route === 'GET /v1/config/file') {
+      const path = options?.query?.path ?? '';
+      return { path, exists: true, text: fileOf(path), etag: `etag-${String(files.size)}` };
+    }
+    if (route === 'PUT /v1/config/file' && options?.body !== undefined) {
+      files.set(options.body.path, options.body.text);
+      return { path: options.body.path, etag: 'etag-written', outcome: 'applied' };
+    }
     if (route === 'GET /v1/onboarding') return { harnesses: HARNESSES };
     if (route === 'GET /v1/logins') return current;
+    if (route === 'GET /v1/runtimes/machine') return MACHINE;
     if (route === 'GET /v1/grants') return OPEN;
     if (route === 'GET /v1/logins/presets') return PROVIDER_PRESETS;
     if (route === 'POST /v1/logins/sign-in' || route === 'GET /v1/logins/sign-in/:flowId') return FLOW;
@@ -166,7 +238,19 @@ function Page(): ReactNode {
       progress={PROGRESS}
       direction="forward"
       canBack
-      segment={() => ({ agentsOn: 'claude-code,codex', agentsOff: '' })}
+      segment={() => ({
+        agentsOn:
+          state === 'agy'
+            ? 'antigravity'
+            : state === 'agy-codex'
+              ? 'codex,antigravity'
+              : state === 'builtin'
+                ? BUILTIN_KEYS.join(',')
+                : state === 'builtin-claude'
+                  ? `claude-code,${BUILTIN_KEYS.join(',')}`
+                  : 'claude-code,codex',
+        agentsOff: '',
+      })}
       remember={noop}
       onDone={noop}
       onSkip={noop}

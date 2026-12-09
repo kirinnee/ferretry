@@ -80,23 +80,11 @@ const press = async (container: HTMLElement, selector: string) => {
 };
 
 describe('the declared steps', () => {
-  test('the Codex segment is ten daemon steps, orders 40, 42 to 49 and 51, in the group "Codex"', () => {
+  test('the Codex segment is one daemon step, order 40, in the group "Codex"', () => {
     const steps: readonly { id: string; order: number; group?: string; side?: string }[] = manifest.onboarding ?? [];
-    expect(steps.map(step => step.order)).toEqual([40, 42, 43, 44, 45, 46, 47, 48, 49, 51]);
+    expect(steps.map(step => step.order)).toEqual([40]);
     expect(steps.every(step => step.group === 'Codex' && (step.side ?? 'daemon') === 'daemon')).toBe(true);
-    expect(steps.map(step => step.id)).toEqual([
-      'installed',
-      'import-choice',
-      'import-settings',
-      'import-model-set',
-      'import-instructions',
-      'import-skills',
-      'import-mcp',
-      'conversations',
-      'import-run',
-      'ready',
-    ]);
-    expect(steps.some(step => step.id === 'harness')).toBe(false);
+    expect(steps.map(step => step.id)).toEqual(['installed']);
   });
 });
 
@@ -218,33 +206,6 @@ describe('installed', () => {
   });
 });
 
-describe('import-choice', () => {
-  test('opens on Import everything and remembers it for the later pages', async () => {
-    const harness = stepHarness();
-    const { container } = await mount('import-choice', harness, () => ({}));
-    expect(harness.decision).toBe('shown');
-    expect(harness.segment.importMode).toBe('everything');
-    expect(container.querySelector<HTMLInputElement>('input[value="everything"]')?.checked).toBe(true);
-    expect(container.querySelectorAll('input[type="radio"]').length).toBe(3);
-    // The demo follows the pick (portaled into the frame in the flow; inline here, outside a frame).
-    expect(container.querySelector('[data-demo="import-everything"]')).not.toBeNull();
-  });
-
-  test('a choice is remembered, not saved (the shell records Next); a returning page opens on the earlier choice', async () => {
-    const harness = stepHarness();
-    const { container } = await mount('import-choice', harness, () => ({}));
-    await act(async () => {
-      container.querySelector<HTMLInputElement>('input[value="fresh"]')?.click();
-    });
-    expect(harness.segment.importMode).toBe('fresh');
-    expect(container.querySelector('[data-demo="import-fresh"]')).not.toBeNull();
-    expect(harness.count('done')).toBe(0);
-    const again = stepHarness({ segment: { importMode: 'choose' } });
-    const second = await mount('import-choice', again, () => ({}));
-    expect(second.container.querySelector<HTMLInputElement>('input[value="choose"]')?.checked).toBe(true);
-  });
-});
-
 describe('the panel', () => {
   test('every declared step has a page, so none is left to hang the flow', () => {
     const half = app.build?.({ manifest, client: { call: async () => ({}), subscribe: () => () => {} } } as never);
@@ -322,66 +283,6 @@ describe('installed: the press is bound to the plan on the screen', () => {
   });
 });
 
-describe('import steps after a reload', () => {
-  const IMPORT_STEPS = [
-    'import-settings',
-    'import-model-set',
-    'import-instructions',
-    'import-skills',
-    'import-mcp',
-    'import-run',
-  ];
-
-  test('a reload (the memory is empty) shows the kind page as its checklist: no chooser, nothing remembered, nothing answered', async () => {
-    const harness = stepHarness();
-    const { container } = await mount('import-settings', harness, () => ({}));
-    expect(container.querySelector('[data-codex-step="import-choice"]')).toBeNull();
-    expect(container.querySelector('[data-returned], [data-returned-continue]')).toBeNull();
-    expect(container.querySelectorAll('input[type="radio"]').length).toBe(0);
-    expect(harness.segment.importMode).toBeUndefined();
-    expect(container.querySelector('[data-codex-step="import-settings"]')).not.toBeNull();
-    // The page is shown and answered only by the footer's Next: nothing is done or skipped on its own.
-    expect(harness.decision).toBe('shown');
-    expect(harness.count('done')).toBe(0);
-    expect(harness.skippedWhy).toBeUndefined();
-    expect(harness.calls.some(call => call.kind === 'notNeeded')).toBe(false);
-  });
-
-  test('a fresh choice made in this run still passes the kind pages over, and a reload does not', async () => {
-    const fresh = stepHarness({ segment: { importMode: 'fresh' } });
-    await mount('import-skills', fresh, () => ({}));
-    expect(fresh.decision).toBe('passed-over');
-    const reloaded = stepHarness();
-    await mount('import-skills', reloaded, () => ({}));
-    expect(reloaded.decision).toBe('shown');
-  });
-
-  for (const id of IMPORT_STEPS) {
-    test(`${id} never draws a chooser and never skips or answers itself because the choice is missing`, async () => {
-      const harness = stepHarness();
-      const { container } = await mount(id, harness, () => ({}));
-      expect(container.querySelector('[data-codex-step="import-choice"]')).toBeNull();
-      expect(harness.calls.some(call => call.kind === 'notNeeded')).toBe(false);
-      expect(harness.count('done')).toBe(0);
-    });
-  }
-
-  test('with the choice remembered, an import step goes straight to its own body', async () => {
-    const harness = stepHarness({ segment: { importMode: 'everything' } });
-    const { container } = await mount('import-mcp', harness, () => ({}));
-    expect(container.querySelector('[data-codex-step="import-choice"]')).toBeNull();
-    expect(harness.count('skip')).toBe(0);
-    expect(harness.decision).toBe('passed-over');
-  });
-
-  test('conversations is asked in both modes, so it does not wait for the choice (it reads its answer back from the file)', async () => {
-    const harness = stepHarness();
-    const { container } = await mount('conversations', harness, () => ({}));
-    expect(container.querySelector('[data-codex-step="import-choice"]')).toBeNull();
-    expect(harness.decision).toBe('shown');
-  });
-});
-
 describe('no step is recorded as done without its page', () => {
   const ALL = (manifest.onboarding ?? []).map(step => step.id);
 
@@ -402,10 +303,10 @@ describe('no step is recorded as done without its page', () => {
     });
   }
 
-  test('with everything chosen and Codex missing, no import page skips itself (a skip outlives a change of mind), so the choice follows the person', async () => {
+  test('with Codex missing, the install page is the one shown', async () => {
     const shown: string[] = [];
     for (const id of ALL) {
-      const harness = stepHarness({ segment: { importMode: 'everything' } });
+      const harness = stepHarness();
       await mount(id, harness, route =>
         route === 'GET /v1/codex/update'
           ? ABSENT_VIEW
@@ -417,7 +318,6 @@ describe('no step is recorded as done without its page', () => {
       );
       if (harness.decision === 'shown') shown.push(id);
     }
-    // The five kind pages are passed over by the choice (notNeeded); the run page (Codex missing) is the one that skips.
-    expect(shown).toEqual(['installed', 'import-choice', 'conversations', 'ready']);
+    expect(shown).toEqual(['installed']);
   });
 });

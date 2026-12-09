@@ -1,12 +1,15 @@
 import { describe, it } from 'bun:test';
-import type { AskAnswer } from '@ferretry/core-asks/contract';
+import { type AnswerInput, type ApplyingAnswer, AskRefusedError } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import type { StateFileDef } from '@ferretry/kernel/contract';
 import should from 'should';
 import { AccountListSchema, type Place } from '../../../contract/routes/index.ts';
 import { StateIdentityLinksStore } from '../../../daemon/adapters/state-identity-links-store.ts';
 import { IdentityLinks } from '../../../daemon/lib/identity-links.ts';
 import { IdentityObserver } from '../../../daemon/lib/identity-observer.ts';
+import { signInApprovalRefOfKey } from '../../../contract/index.ts';
 import { IdentityRelink } from '../../../daemon/lib/identity-relink.ts';
+import { SignInApprovalAsks } from '../../../daemon/lib/sign-in-approval/asks.ts';
 
 /**
  * FORGET STICKS (G4 U8 follow-up): a forgotten account<->identity link stays forgotten until the owner links it again
@@ -56,8 +59,7 @@ class MemoryState {
 /** One "daemon run": everything but the state file is rebuilt, as a restart does. */
 const boot = (state: MemoryState, clock: { ms: number }, listing = WORLD) => {
   const raised: {
-    ref: unknown;
-    entry: string;
+    key: string;
     kind: string;
     subject: string;
     context: string;
@@ -73,7 +75,7 @@ const boot = (state: MemoryState, clock: { ms: number }, listing = WORLD) => {
     asks: {
       raise: async (_ferret, raise) => {
         raised.push(raise);
-        return { ok: true, id: 'a1', ferret: 'owner-ferret' };
+        return { ok: true, id: 'A1', ferret: 'owner-ferret' };
       },
     },
     board: async () => 'owner-ferret',
@@ -102,16 +104,14 @@ const boot = (state: MemoryState, clock: { ms: number }, listing = WORLD) => {
       at,
     });
   };
-  const answer = (entry: string, effect: AskAnswer['effect']): AskAnswer =>
+  const answer = (raiseKey: string, effect: AnswerInput['effect'], by = 'host'): ApplyingAnswer =>
     ({
-      id: 'an_000000000000000000000000',
-      ferret: 'owner-ferret',
-      ask: 'a1',
-      source: 'sign-in-approval',
-      entry,
-      effect,
-      by: { kind: 'host' },
+      answerId: 'an_000000000000000000000000',
+      ask: 'A1',
+      by,
+      answer: { effect },
       at: new Date(clock.ms).toISOString(),
+      raiseKey,
     }) as never;
   return { links, relink, raised, freshFill, answer };
 };
@@ -144,7 +144,7 @@ describe('a forgotten link stays forgotten', () => {
       asks: {
         raise: async (_ferret, ask) => {
           drafts.push(ask);
-          return { ok: true, id: 'a1', ferret: 'owner-ferret' };
+          return { ok: true, id: 'A1', ferret: 'owner-ferret' };
         },
       },
       board: async () => 'owner-ferret',
@@ -166,7 +166,7 @@ describe('a forgotten link stays forgotten', () => {
       asks: {
         raise: async (_ferret, ask) => {
           raised.push(ask.subject);
-          return { ok: true, id: 'a1', ferret: 'owner-ferret' };
+          return { ok: true, id: 'A1', ferret: 'owner-ferret' };
         },
       },
       board: async () => 'owner-ferret',
@@ -183,7 +183,7 @@ describe('a forgotten link stays forgotten', () => {
     should(raised[0]).containEql('a site');
     const run = boot(new MemoryState(), { ms: T0 });
     should(
-      await relink.apply(run.answer(`identity-relink:${SI(3)}:work:${new Date(T0).toISOString()}`, 'approve')),
+      await relink.apply(run.answer(`accounts.identity-relink:${SI(3)}:work:${new Date(T0).toISOString()}`, 'approve')),
     ).match({ refused: /could not be checked/u });
   });
 
@@ -197,7 +197,11 @@ describe('a forgotten link stays forgotten', () => {
     should(run.raised).have.length(1);
     should(run.raised[0]?.kind).equal('permission');
     should(run.raised[0]?.howToResolve).containEql('Settings > Accounts').and.containEql('Link again');
-    should(run.raised[0]?.ref).eql({ kind: 'identity-relink', signIn: SI(3), identity: 'work' });
+    should(signInApprovalRefOfKey(run.raised[0]?.key)).eql({
+      kind: 'identity-relink',
+      signIn: SI(3),
+      identity: 'work',
+    });
     // The words name the place and the identity, never the account.
     should(`${run.raised[0]?.subject} ${run.raised[0]?.context}`).containEql('plain.test').and.not.containEql('PLAIN');
   });
@@ -210,7 +214,7 @@ describe('a forgotten link stays forgotten', () => {
     await run.freshFill();
     await run.freshFill();
     should(await run.links.links()).eql([]);
-    should(new Set(run.raised.map(each => each.entry)).size).equal(1);
+    should(new Set(run.raised.map(each => each.key)).size).equal(1);
   });
 
   it('should leave it forgotten on an ask approval until Accounts explicitly links it again', async () => {
@@ -219,7 +223,7 @@ describe('a forgotten link stays forgotten', () => {
     await forgotten(state, clock);
     const run = boot(state, clock);
     await run.freshFill();
-    should(await run.relink.apply(run.answer(run.raised[0]?.entry as string, 'approve'))).equal('applied');
+    should(await run.relink.apply(run.answer(run.raised[0]?.key as string, 'approve'))).equal('applied');
     should(await run.links.links()).eql([]);
     should(await run.links.relink(SI(3) as never, 'work', new Date(T0).toISOString())).be.true();
     const restarted = boot(state, clock);
@@ -236,7 +240,7 @@ describe('a forgotten link stays forgotten', () => {
     await forgotten(state, clock);
     const run = boot(state, clock);
     await run.freshFill();
-    should(await run.relink.apply(run.answer(run.raised[0]?.entry as string, 'reject'))).equal('applied');
+    should(await run.relink.apply(run.answer(run.raised[0]?.key as string, 'reject'))).equal('applied');
     const restarted = boot(state, clock);
     should(await restarted.links.links()).eql([]);
     await restarted.freshFill();
@@ -249,12 +253,12 @@ describe('a forgotten link stays forgotten', () => {
     await forgotten(state, clock);
     const run = boot(state, clock);
     await run.freshFill();
-    const entry = run.raised[0]?.entry as string;
+    const key = run.raised[0]?.key as string;
     should(
-      await run.relink.apply(run.answer(entry.replace(/:[^:]+:[^:]+:[^:]+$/u, ':2020-01-01T00:00:00.000Z'), 'approve')),
+      await run.relink.apply(run.answer(key.replace(/:[^:]+:[^:]+:[^:]+$/u, ':2020-01-01T00:00:00.000Z'), 'approve')),
     ).match({ refused: /no longer current/u });
-    should(await run.relink.apply(run.answer('identity-relink:bad:work:time', 'approve'))).equal('applied');
-    should(await run.relink.apply(run.answer('something-else', 'approve'))).equal('applied');
+    should(await run.relink.apply(run.answer('accounts.identity-relink:bad:work:time', 'approve'))).equal('applied');
+    should(await run.relink.apply(run.answer('accounts.something-else', 'approve'))).equal('applied');
     should(await run.links.links()).eql([]);
   });
 
@@ -263,7 +267,7 @@ describe('a forgotten link stays forgotten', () => {
     const clock = { ms: T0 };
     await forgotten(state, clock);
     const lone = new IdentityRelink({
-      asks: { raise: async () => ({ ok: true, id: 'a', ferret: 'x' }) },
+      asks: { raise: async () => ({ ok: true, id: 'A1', ferret: 'x' }) },
       board: async () => undefined,
       links: { forgotten: async () => [] },
     });
@@ -273,5 +277,62 @@ describe('a forgotten link stays forgotten', () => {
     );
     should(await boot(state, clock).links.links()).eql([]);
     await lone.ask([], () => []);
+  });
+});
+
+/**
+ * C5's exactly-once test, through the real store: an answer to a relink ask runs Accounts' `apply` once, only the owner's
+ * counts (a lead's is refused and the ask stays open), and the same answer delivered again — as a replay, and as the
+ * answers feed would hand it back — changes nothing: a generic answer never writes an edge.
+ */
+describe('an answer to a relink ask is applied once, and only the owner counts', () => {
+  const setup = async () => {
+    const state = new MemoryState();
+    const clock = { ms: T0 };
+    await forgotten(state, clock);
+    const run = boot(state, clock);
+    const store = new StubAsksV2Store();
+    const relink = new IdentityRelink({
+      asks: new SignInApprovalAsks(store.view('accounts')),
+      board: async () => 'owner-ferret',
+      links: run.links,
+    });
+    store.view('accounts').registerSource({ apply: relink.apply });
+    store.leads.set('owner-ferret', 'lead-1');
+    await relink.ask(await run.links.forgotten(), () => ['plain.test']);
+    const [ask] = [...store.asks.keys()];
+    if (ask === undefined) throw new Error('no ask raised');
+    return { store, run, relink, ask: ask as never };
+  };
+
+  it('should refuse a lead’s approve and leave the ask open and the link forgotten', async () => {
+    const { store, run, ask } = await setup();
+    await should(store.view('lead-1').answer(ask, { effect: 'approve' }, { requestId: 'lead-1:r1' })).rejectedWith(
+      AskRefusedError,
+    );
+    should(store.asks.get(ask)?.full.state).equal('open');
+    should(store.answers).have.length(0);
+    should(await run.links.links()).eql([]);
+  });
+
+  it('should apply the owner’s approve once, however often the same answer is delivered', async () => {
+    const { store, run, relink, ask } = await setup();
+    const owner = store.view('agenda');
+    const meta = { requestId: 'agenda:r1', by: 'host' };
+
+    await owner.answer(ask, { effect: 'approve' }, meta);
+    await owner.answer(ask, { effect: 'approve' }, meta);
+
+    should(store.asks.get(ask)?.full.state).equal('answered');
+    should(store.answers).have.length(1);
+    // The feed hands the same answer back; applying it again is a no-op that writes no edge.
+    const feed = await store.view('accounts').answers({});
+    should(feed.rows).have.length(1);
+    const answer = feed.rows[0];
+    if (answer === undefined) throw new Error('the feed holds no answer');
+    should(await relink.apply(answer)).equal('applied');
+    should(await relink.apply(answer)).equal('applied');
+    should(await run.links.links()).eql([]);
+    should((await run.links.forgotten()).length).equal(1);
   });
 });

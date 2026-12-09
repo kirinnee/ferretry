@@ -1,4 +1,4 @@
-import { agendaNotificationPath, type AgendaId } from '@ferretry/core-asks/contract';
+import { agendaNotificationPath } from '@ferretry/core-asks/contract/v2';
 import type { UsesHandle } from '@ferretry/kernel/manifest';
 import type { AccessApi } from '@ferretry/plugin-access/contract';
 import { PHONE_APPROVAL_TITLE } from '../../../contract/routes/index.ts';
@@ -38,7 +38,7 @@ export class AccessPhoneApprovalPush implements PhoneApprovalPushPort {
         tag: phoneApprovalTag(approval.id),
         title: PHONE_APPROVAL_TITLE,
         body: clip(oneLine(approval.body), PUSH_BODY_LENGTH),
-        url: agendaNotificationPath(ferret, askId as AgendaId),
+        url: agendaNotificationPath(ferret, askId),
         urgency: 'high',
         ferret,
         ttlSeconds: approval.secondsLeft,

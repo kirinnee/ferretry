@@ -107,6 +107,113 @@ export const RESTORED_ACTS: readonly RestoredAct[] = [
   },
 ];
 
+/**
+ * The other named, bounded exception: a route 4.x served `noStore` that 5.0 lets the DEVICE hold sealed at rest
+ * (`keep: true`, `packages/app/src/client/held-routes.ts`), so it can no longer say `noStore`. A route is one entry, never a
+ * rule over a field: it names why a sealed copy at rest is acceptable, and is honoured only while the route's manifest entry
+ * still says `keep: true` AND `proof` (a live test in that file with that exact title) exists; `check` fails when either
+ * is gone, so an entry cannot outlive its reason. It excuses exactly the removal of `noStore`: any other difference on the
+ * route is still judged as a tightening.
+ */
+export interface KeptRoute {
+  readonly table: string;
+  /** The 5.0 route key. */
+  readonly key: string;
+  readonly reason: string;
+  readonly proof: { readonly file: string; readonly title: string };
+}
+
+export const KEPT_ROUTES: readonly KeptRoute[] = [
+  {
+    table: 'route',
+    key: 'GET /v1/ferrets',
+    reason:
+      'the ferret list is name, title, folder, state, notice, login, runtime, harness conversation (resume) id, transcript path, provenance, quota and waiting condition (no tokens); the app holds it sealed per machine (AES-GCM, non-extractable key), wipes it on unpair, refusal and a changed standing, and draws it before the daemon answers',
+    proof: {
+      file: 'packages/core/ferrets/tests/unit/list-compression.test.ts',
+      title: 'R-0134 the ferret list is held on the device: keep, no longer noStore, and no other ferret read is kept',
+    },
+  },
+  {
+    table: 'route',
+    key: 'GET /v1/agenda/open',
+    reason:
+      "the Inbox's held roll-up is held sealed as view=summary rows, which leave off the long prose; at rest is the title, the reason, the ask and its options, the questions, form field definitions, steps, links, the ask's history entries and your replies, answer receipts, and who raised it and when (an input ask arrives with the list's fixed sentences); an accepted risk, listed in docs/security.md \"The Inbox's held roll-up on this device\"",
+    proof: {
+      file: 'packages/plugins/agenda/tests/unit/daemon/agenda-open-summary.test.ts',
+      title: 'the roll-up is kept on the device and is no longer noStore, with its at-rest reason written beside it',
+    },
+  },
+  {
+    table: 'route',
+    key: 'GET /v1/ferrets/:ferretId/log-page',
+    reason:
+      'the transcript tail (the redacted transcript as the chat shows it, tool rows and the words of sent messages included; never a question, prompt, input request, attachment or image); the app holds it sealed per machine (AES-GCM, non-extractable key), wipes it on unpair, 4403, a changed standing and a grant refusal, and draws it before the daemon answers',
+    proof: {
+      file: 'packages/plugins/conversation/tests/unit/manifest.test.ts',
+      title: 'only the transcript tail is held on the device: no other Conversation read is keep:true (perf PR 5)',
+    },
+  },
+  {
+    table: 'route',
+    key: 'GET /v1/ferrets/:ferretId/sends',
+    reason:
+      'the send ledger (the words of messages sent to the ferret, redacted as the chat shows them); the app holds it sealed per machine (AES-GCM, non-extractable key), wipes it on unpair, 4403, a changed standing and a grant refusal, and draws it before the daemon answers',
+    proof: {
+      file: 'packages/core/mailbox/tests/unit/held-routes.test.ts',
+      title: 'the ledger and the queue are kept, not noStore, and built under the secrets guard',
+    },
+  },
+  {
+    table: 'route',
+    key: 'GET /v1/ferrets/:ferretId/queue',
+    reason:
+      'the queue (the words of messages waiting for the ferret, redacted as the chat shows them); the app holds it sealed per machine (AES-GCM, non-extractable key), wipes it on unpair, 4403, a changed standing and a grant refusal, and draws it before the daemon answers',
+    proof: {
+      file: 'packages/core/mailbox/tests/unit/held-routes.test.ts',
+      title: 'the ledger and the queue are kept, not noStore, and built under the secrets guard',
+    },
+  },
+];
+
+/** Whether `diff` is the removal of `noStore` that a `KEPT_ROUTES` entry names for this very route. */
+export function isKeptRoute(diff: FieldDiff, now: DescriptorRow, kept: readonly KeptRoute[] = KEPT_ROUTES): boolean {
+  return (
+    diff.field === 'noStore' &&
+    diff.before === 'true' &&
+    diff.after === '∅' &&
+    kept.some(entry => entry.table === now.table && entry.key === now.key)
+  );
+}
+
+/** Findings for an entry whose proof test is missing or dead, or whose route is no longer `keep: true`. `keeps` is the table + key of every kept route. */
+export function keptRouteFindings(
+  root: string,
+  keeps: ReadonlySet<string>,
+  kept: readonly KeptRoute[] = KEPT_ROUTES,
+): Finding[] {
+  const check = 'descriptor-parity';
+  const out: Finding[] = [];
+  for (const entry of kept) {
+    const where = `${entry.table} ${entry.key}`;
+    const file = join(root, entry.proof.file);
+    if (!(existsSync(file) && readFileSync(file, 'utf8').includes(`test('${entry.proof.title}'`)))
+      out.push({
+        check,
+        where,
+        message: `kept route names a proof that does not exist: ${entry.proof.file} "${entry.proof.title}"`,
+      });
+    if (!keeps.has(`${entry.table}\t${entry.key}`))
+      out.push({
+        check,
+        where,
+        message:
+          'is no longer `keep: true`; remove it from KEPT_ROUTES (a route that is not held may not drop noStore)',
+      });
+  }
+  return out;
+}
+
 /** Whether `diff` is an addition a `RESTORED_ACTS` entry names for this very route. */
 export function isRestoredAct(
   diff: FieldDiff,
@@ -190,6 +297,12 @@ export function movedPairs(
     const held = claims.get(`${now.table}	${now.key}`) ?? [];
     if (!held.includes(was.key)) claims.set(`${now.table}	${now.key}`, [...held, was.key]);
   };
+  // The 5.0 routes by table and shape, built once: a removed route looks its shape up instead of re-shaping every route.
+  const byShape = new Map<string, DescriptorRow[]>();
+  for (const r of next) {
+    const at = `${r.table}\0${shape(r.key)}`;
+    byShape.set(at, [...(byShape.get(at) ?? []), r]);
+  }
   for (const was of today) {
     const record = changes.get(`${was.table}	${was.key}`);
     if (was.table === 'tool' || record?.change !== 'removed') continue;
@@ -209,11 +322,8 @@ export function movedPairs(
       continue;
     }
     const wanted = shape(was.key);
-    const found = next.filter(
-      r =>
-        r.table === was.table &&
-        shape(r.key) === wanted &&
-        ['added', 'moved-changed'].includes(changes.get(`${r.table}	${r.key}`)?.change ?? ''),
+    const found = (byShape.get(`${was.table}\0${wanted}`) ?? []).filter(r =>
+      ['added', 'moved-changed'].includes(changes.get(`${r.table}	${r.key}`)?.change ?? ''),
     );
     if (found.length !== 1) continue;
     claim(was, found[0] as DescriptorRow);
@@ -308,11 +418,17 @@ export const check: Check = {
     const changes = existsSync(changesFile) ? readChanges(readFileSync(changesFile, 'utf8')) : new Map();
     const model = await ctx.model();
     const next = model.loaded.flatMap(s => rowsOf(s.manifest));
+    const keeps = new Set(
+      model.loaded.flatMap(s =>
+        (s.manifest.actions?.routes ?? []).filter(r => r.keep === true).map(r => `route\t${r.key}`),
+      ),
+    );
     const result = parity(today, next, changes);
     const findings = [
       ...result.findings,
       ...movedFindings(today, next, changes),
       ...restoredActFindings(ctx.root, next),
+      ...keptRouteFindings(ctx.root, keeps),
     ];
     if (result.unresolved > 0)
       console.error(`descriptor-parity: ${result.unresolved} unresolved field(s) in today's table were not compared`);

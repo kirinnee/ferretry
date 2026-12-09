@@ -468,6 +468,28 @@ describe('scan', () => {
     should(scan.importing).deepEqual({ available: true });
   });
 
+  it("should carry a pinned plan to the wire as pinned, so a surface says it is Ferretry's own copy", async () => {
+    const { service, state } = world();
+    state.plans = [
+      {
+        harness: 'codex',
+        installed: false,
+        plan: { harness: 'codex', kind: 'runnable', pinned: true, command: 'download Codex 1.2.3 (about 400 MB)' },
+      },
+    ];
+
+    const scan = SetupScanSchema.parse(await service.scan());
+
+    should(scan.tools).deepEqual([
+      {
+        harness: 'codex',
+        label: 'Codex',
+        installed: false,
+        install: { kind: 'runnable', command: 'download Codex 1.2.3 (about 400 MB)', pinned: true },
+      },
+    ]);
+  });
+
   it('should say whether the two tools hold the same instructions when both have some', async () => {
     // Arrange
     const same = world();

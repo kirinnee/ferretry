@@ -12,7 +12,7 @@ import type { HarnessRuntimeDescriptor } from './runtime-descriptor.ts';
 // ─── harness (§4.3) ───────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Whose copy a detected program is: the runtime's configured `binary`, the copy Ferretry itself installed and pinned, or one found on PATH. */
-export type HarnessInstallSource = 'configured' | 'pinned' | 'path';
+export type HarnessInstallSource = 'configured' | 'pinned' | 'path' | 'builtin';
 export type HarnessInstall = {
   readonly found: true;
   readonly binary: string;

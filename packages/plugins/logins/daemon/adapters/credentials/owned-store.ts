@@ -26,6 +26,7 @@ import { byHarness, isHarness } from '../../lib/shared/harness.ts';
 import type { FleetTokenRefreshPort } from '../../lib/credentials/token-refresh.ts';
 import { PassiveUsageRecordSchema, type PassiveUsageRecord } from '../../lib/credentials/usage.ts';
 import { classifyCredential, type CredentialMaterial } from '../../lib/shared/identity.ts';
+import { readClaudeAuthFacts } from '../../lib/credentials/credential-status.ts';
 import type { CredentialStoreCheck, CredentialStoreInspection } from '../../lib/shared/store-inspection.ts';
 import { activeUsageRead, factsOfMaterial, readStoreMaterial } from './material-read.ts';
 import type { AnthropicUsageProbe } from './anthropic-usage-probe.ts';
@@ -44,6 +45,13 @@ export type OwnedLoginRoot = Pick<
   RootHandle,
   'resolve' | 'readText' | 'writeText' | 'stat' | 'lstat' | 'ensurePrivateDirectory'
 >;
+
+/**
+ * The most a sign-in file may be before this store refuses to read it (64 KiB). A real Claude or Codex credential file is
+ * a few KiB (READ: tokens + a small account block); a file past this is not one, and reading it whole on the daemon's
+ * thread is the unbounded read the never-block rule forbids. Checked from the root's own stat BEFORE any read.
+ */
+export const MAX_SIGN_IN_FILE_BYTES = 64 * 1024;
 
 const describe = (info: Pick<RootLstat, 'kind' | 'size' | 'modified' | 'mode' | 'links'>): string =>
   `${info.kind}:${info.size}:${String(info.modified)}:${info.mode}:${info.links}`;
@@ -159,7 +167,14 @@ export class OwnedLoginStore {
     const location = `the file ${path}`;
     let material: CredentialMaterial;
     try {
-      material = await readStoreMaterial(this.root, path, resolution.harness);
+      const size = (await this.root.stat(path))?.size;
+      material =
+        size !== undefined && size > MAX_SIGN_IN_FILE_BYTES
+          ? {
+              outcome: 'unreadable',
+              reason: `the sign-in file is larger than ${String(MAX_SIGN_IN_FILE_BYTES / 1024)} KiB, so it was not read`,
+            }
+          : await readStoreMaterial(this.root, path, resolution.harness);
     } catch (error) {
       checked.push({ location, found: 'unreadable', why: fileFailure(error) });
       throw error;
@@ -178,6 +193,13 @@ export class OwnedLoginStore {
     } catch (error) {
       material = { outcome: 'unreadable', reason: fileFailure(error) };
     }
+    // A Claude file that says its login ENDED is not a login a ferret can start or be revived on, whatever tokens it still
+    // holds: the sign-in check (start/revive) reads this, so it refuses (`signedIn: false`).
+    if (isHarness(resolution, 'claude') && readClaudeAuthFacts(material).state === 'ended')
+      return {
+        reading: { state: 'unreadable', reason: 'the login has ended (the provider ended it); sign in again' },
+        checked,
+      };
     return { reading: classifyCredential(resolution.harness, material, this.now()), checked };
   }
 

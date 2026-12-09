@@ -201,6 +201,12 @@ export interface SendOutboxOptions {
 }
 
 export interface OutboxEnqueue {
+  /**
+   * The caller's own id for this message (Voice's phone fallback, `conversation.enqueue-send`): the entry is stored and sent under
+   * it, so a reload or a second call with the same id is the SAME entry, and the machine's send ledger drops a repeat. Without
+   * one the outbox mints its own, as a typed send always did.
+   */
+  readonly id?: string;
   readonly daemonId: string;
   readonly ferretId: string;
   readonly message: string;
@@ -389,10 +395,12 @@ export class SendOutbox {
 
   /** The entry in memory, in order, drawn at once. */
   #insert(input: OutboxEnqueue, phase: OutboxPhase): OutboxEntry {
+    const existing = input.id === undefined ? undefined : this.#entries.get(input.id);
+    if (existing !== undefined) return existing;
     this.#seq += 1;
     const entry: OutboxEntry = {
       format: RECORD_FORMAT,
-      id: this.#mintId(),
+      id: input.id ?? this.#mintId(),
       daemonId: input.daemonId,
       ferretId: input.ferretId,
       message: input.message,

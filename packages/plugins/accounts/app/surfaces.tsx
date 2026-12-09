@@ -1,6 +1,5 @@
 import type { PanelProps, RendererProps } from '@ferretry/kernel/manifest';
-import { AskOnScreenSchema } from '@ferretry/core-asks/contract';
-import { SignInApprovalRefSchema } from '../contract/wire.ts';
+import { SignInApprovalOnScreenSchema, signInApprovalRefOfKey } from '../contract/sign-in-approval-keys.ts';
 import { AccountsSurface } from './features/accounts/accounts-surface.tsx';
 import { AlwaysUseLine } from './features/accounts/always-use-line.tsx';
 import { IdentityAccounts } from './features/accounts/identity-accounts.tsx';
@@ -133,12 +132,11 @@ export function signInApprovalRenderer(client: AccountsClient) {
 
 /** The card for one ask, with the passkey asks of its machine (`undefined` where nothing can ask). */
 export function signInApprovalCard(client: AccountsClient, value: unknown, asks: AccountsPasskeys | undefined) {
-  const ask = AskOnScreenSchema.safeParse(value);
+  const ask = SignInApprovalOnScreenSchema.safeParse(value);
   if (!ask.success) return null;
-  const ref = SignInApprovalRefSchema.safeParse(ask.data.ref);
+  const card = signInApprovalRefOfKey(ask.data.raiseKey);
   const { ferret, subject, why, context } = ask.data;
-  if (ref.success) {
-    const card = ref.data;
+  if (card !== undefined) {
     if (card.kind === 'two-factor-seed')
       return (
         <TwoFactorSeedHost
@@ -173,10 +171,10 @@ export function signInApprovalCard(client: AccountsClient, value: unknown, asks:
       return <RecipeProposalHost client={client} signIn={card.signIn} proposal={card.proposal} />;
   }
   const where =
-    ref.success && ref.data.kind === 'identity-relink'
+    card?.kind === 'identity-relink'
       ? 'Open Settings > Accounts, choose the account, then Link again under Where this account lives. Approve here only acknowledges the ask; it never restores the link.'
-      : ref.success && ref.data.kind === 'rule-suspended'
-        ? ANSWER_ELSEWHERE[ref.data.kind]
+      : card?.kind === 'rule-suspended'
+        ? ANSWER_ELSEWHERE[card.kind]
         : PLAIN_FALLBACK;
   return (
     <section className="kt-panel p-panel" role="status" aria-label="Sign-in approval">

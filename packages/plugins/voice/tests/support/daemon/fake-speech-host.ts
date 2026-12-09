@@ -1,5 +1,5 @@
 /**
- * A FAKE NATIVE SPEECH HOST for the tests: the same frames (requests on stdin, answers on fd 3) as `daemon/worker/speech-host.ts`, with the
+ * A FAKE VOICE HOST for the tests: the same frames (requests on stdin, answers on fd 3) as `daemon/worker/voice-host.ts` (it answers `host.open` and `host.close` and ignores the channel of everything else), with the
  * behaviours a real native library can have, chosen by the text it is asked to speak (or, for a transcribe, by 7 samples) (a sealed child has no environment to
  * carry a script in): (`SEGV` and `ABORT`) kill this process with that signal in the middle of a call (what a fault inside
  * onnxruntime does), `OOMKILL` is killed outright (what the kernel's out-of-memory killer does), `HANG` never answers, `NOISE` prints a native library's kind of noise on stdout AND stderr between frames (whole lines, partial lines with no end, binary junk, more lines than any log should keep) and still answers, `BADFRAME` writes bytes that are not a frame on the frame descriptor, `EXIT` exits with a code, `LATER` holds its answer, `FLUSHEND` writes every held answer and its own and exits 0 at once, `TRUNCATE` writes all but the last byte of its answer and closes the frame descriptor (stdin stays open), `CLOSEPIPE` closes the frame descriptor between answers (stdin stays open), `PRIVATE` prints the text it was asked to speak on stderr, the way a native library puts it in a failure message. Anything
@@ -38,6 +38,11 @@ for await (const chunk of Bun.stdin.stream()) {
   for (const { message } of reader.push(chunk)) {
     const request = message as { id: number; kind: string; text?: string; samples?: Float32Array };
     switch (request.kind) {
+      case 'host.open':
+      case 'host.close':
+      case 'release':
+        say({ id: request.id, ok: true, kind: request.kind, pid: process.pid });
+        break;
       case 'probe':
         say({ id: request.id, ok: true, kind: 'probe', version: 'fake-1', pid: process.pid });
         break;

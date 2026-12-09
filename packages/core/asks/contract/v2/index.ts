@@ -43,3 +43,6 @@ export {
 
 // A fact the v1 barrel owned and that outlives it (A1 deletes the barrel): the ferret-facing Warden notice sentences.
 export { FERRET_NOTICE_SENTENCES } from '../ferret-notice.ts';
+
+// Where a push about an ask opens (the one definition lives in the snapshot file A1 keeps); Accounts' phone-approval push names it.
+export { agendaNotificationPath } from '../snapshot/agenda.ts';

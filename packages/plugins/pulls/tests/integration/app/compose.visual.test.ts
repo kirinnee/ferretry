@@ -151,7 +151,7 @@ describe('quote and comment', () => {
         await tab.locator('[data-compose] button[data-variant="primary"]').click();
         await tab.waitForSelector('[data-compose-posted]');
         await shot(tab, variant, '4-posted');
-        const posts = (await sent(tab)) as Array<{ route: string; body: { body: string; requestId: string } }>;
+        const posts = (await sent(tab)) as Array<{ route: string; body: { body: string } }>;
         expect(posts).toHaveLength(1);
         expect(posts[0]?.route).toBe('POST /v1/pulls/:project/:repo/:number/comment');
         expect(posts[0]?.body.body).toContain('Agreed, keeping it.');
@@ -214,13 +214,17 @@ describe('quote and comment', () => {
         await shot(tab, variant, '6-secret-warning');
         await tab.getByRole('button', { name: 'Post anyway' }).click();
         await tab.waitForSelector('[data-compose-posted]');
-        const posts = (await sent(tab)) as Array<{ route: string; body: Record<string, unknown> }>;
+        const posts = (await sent(tab)) as Array<{
+          route: string;
+          body: Record<string, unknown>;
+          headers: Record<string, string>;
+        }>;
         expect(posts.map(post => post.route)).toEqual([
           'POST /v1/pulls/:project/:repo/:number/line-comment',
           'POST /v1/pulls/:project/:repo/:number/line-comment',
         ]);
         expect(posts[1]?.body.postAnyway).toBe(true);
-        expect(posts[1]?.body.requestId).toBe(posts[0]?.body.requestId);
+        expect(posts[1]?.headers['x-fy-request-id']).toBe(posts[0]?.headers['x-fy-request-id']);
         expect(posts[1]?.body).toMatchObject({ commitId: 'b'.repeat(40), path: 'src/handoff.ts', side: 'right' });
         // A reply under the thread has its own box.
         await tab.locator('[data-reply-open="PRRT_demo1"]').click();

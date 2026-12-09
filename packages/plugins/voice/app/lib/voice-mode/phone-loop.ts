@@ -4,7 +4,7 @@
  *
  * WHY THE PHONE DECIDES THE PAUSE. On the machine, the machine hears the pause and sends. On the phone nothing else is
  * listening, so the phone watches its own microphone level: it has heard speech, then stays quiet for
- * {@link PAUSE_MS}, and that ends the take. The length is the machine's own (`docs/voice.md` › The voice stream), so
+ * {@link PAUSE_MS}, and that ends the take. The length is the machine's own (`docs/voice/stream.md` › The voice stream), so
  * the same person gets the same rhythm on either engine.
  */
 
@@ -53,6 +53,28 @@ export const slowLinkBanner = "Slow connection: using this phone's speech";
 /** The banner when the handoff ran out of time before the machine confirmed it had the person's last words. */
 export const slowLinkUnconfirmedBanner =
   "Slow connection: switched to this phone's speech; your last words may not have been sent";
+
+/** What the phone says when the stream closed with a turn open and no outcome: the machine may have kept it (offered back as "Not sent") or not. */
+export const RESTART_SENTENCE =
+  'The connection dropped — that turn may not have been sent. If it is offered back as "Not sent", tap Send; if not, say it again.';
+
+/**
+ * Whether a stream that ended LOST a turn: one was open (heard or being finished: `turnInFlight` of the last snapshot) and the
+ * close was not the person's End, a refusal, or a close the machine explained itself (a sentence of its own already says what
+ * happened) or one of the stream's own coded closes (a silent phone, a busy or overloaded machine: each has its sentence). That
+ * leaves the abrupt ones: a socket that dropped with no code, a going-away or a restart (1001, 1006, 1012).
+ */
+export function lostATurn(
+  ended: { readonly code: number | undefined; readonly sentence?: string | undefined },
+  inFlight: boolean,
+): boolean {
+  if (!inFlight || (ended.sentence !== undefined && ended.sentence !== '')) return false;
+  if (!shouldFallBack(ended)) return false;
+  return ended.code === undefined || ended.code < 4000;
+}
+
+/** `text` with the restart sentence after it when the stream lost a turn. */
+export const withRestartNote = (text: string, lost: boolean): string => (lost ? `${text} ${RESTART_SENTENCE}` : text);
 
 /** User-safe reasons for the machine's fixed failure codes; a code not listed here gives no reason (never the raw code). */
 const NOT_SENT_REASON: Readonly<Record<string, string>> = {
