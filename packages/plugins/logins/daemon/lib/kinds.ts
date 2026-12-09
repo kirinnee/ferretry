@@ -70,6 +70,14 @@ export interface LoginKindDeps {
    * one the empty selector (v4), read nowhere; nothing for any other.
    */
   launchStore(id: string): Promise<LaunchStore>;
+  /** The login health job's hint door: reads this login's file soon (single flight, 30 s floor). The hint decides nothing. */
+  hintEnded?(id: string): void;
+  /**
+   * A Codex start's claim on the login's sign-in file: waits (at most 40 s) for a health refresh already running on it, then
+   * marks the start in progress so no refresh begins until the returned release runs. Rejects (`LaunchWaitTimeout`) when the
+   * refresh is still running at the end of the wait: the start is refused. Absent: no refresh job exists.
+   */
+  holdLaunch?(id: string): Promise<() => void>;
 }
 
 /**
@@ -265,35 +273,50 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
             const unavailable = (sentence: string): LoginCredentialAnswer => ({ kind: 'unavailable', sentence });
             known(login, key);
             if (harness !== harnessKey('codex')) return unavailable(`the login ${login} is spent by Codex only`);
-            // The store and the file's state come first; the status word is the cached reading, renewed below only when due.
-            const problem = await deps.credentialProblem(login);
-            if (problem !== undefined) return unavailable(problem);
-            let view = await viewOf(login, key);
-            if (view.status.word === 'needs_sign_in')
-              return unavailable(`the login ${login} needs signing in: ${view.status.explanation}`);
-            // A launch is attended (a person started it), so a due token renews NOW, under the per-credential lock a
-            // Check now shares, instead of costing the first turn the OAuth round trip. A renewal that cannot run is
-            // never a reason to refuse: the harness renews its own file on first use, exactly as it would have.
-            if (view.status.word === 'refresh_due') {
-              try {
-                view = await deps.check(login);
-              } catch {
-                /* the last reading stands; nothing of the failure is quoted */
-              }
-              // The provider refused the renewal: an agent started now would sit at a browser approval mid-session.
-              if (view.status.word === 'needs_sign_in')
-                return unavailable(
-                  `the login ${login} needs approval in a browser before a ferret can start on it: ${view.status.explanation}`,
-                );
+            let releaseLaunch: () => void;
+            try {
+              releaseLaunch = (await deps.holdLaunch?.(login)) ?? (() => undefined);
+            } catch (error) {
+              return unavailable(
+                error instanceof Error
+                  ? error.message
+                  : `the login ${login} is being renewed, so the ferret was not started`,
+              );
             }
-            const credential = await deps.shareCredential(login);
-            if (credential === 'not_own') return unavailable(notPlainFileSentence(login));
-            if (credential === undefined)
-              return unavailable(`the sign-in file of the login ${login} could not be shared with Codex`);
-            return { kind: 'file', credential };
+            try {
+              // The store and the file's state come first; the status word is the cached reading, renewed below only when due.
+              const problem = await deps.credentialProblem(login);
+              if (problem !== undefined) return unavailable(problem);
+              let view = await viewOf(login, key);
+              if (view.status.word === 'needs_sign_in')
+                return unavailable(`the login ${login} needs signing in: ${view.status.explanation}`);
+              // A launch is attended (a person started it), so a due token renews NOW, under the per-credential lock a
+              // Check now shares, instead of costing the first turn the OAuth round trip. A renewal that cannot run is
+              // never a reason to refuse: the harness renews its own file on first use, exactly as it would have.
+              if (view.status.word === 'refresh_due') {
+                try {
+                  view = await deps.check(login);
+                } catch {
+                  /* the last reading stands; nothing of the failure is quoted */
+                }
+                // The provider refused the renewal: an agent started now would sit at a browser approval mid-session.
+                if (view.status.word === 'needs_sign_in')
+                  return unavailable(
+                    `the login ${login} needs approval in a browser before a ferret can start on it: ${view.status.explanation}`,
+                  );
+              }
+              const credential = await deps.shareCredential(login);
+              if (credential === 'not_own') return unavailable(notPlainFileSentence(login));
+              if (credential === undefined)
+                return unavailable(`the sign-in file of the login ${login} could not be shared with Codex`);
+              return { kind: 'file', credential };
+            } finally {
+              releaseLaunch();
+            }
           },
         }
       : {}),
+    hintEnded: (login: string): void => deps.hintEnded?.(login),
     async env(login, harness) {
       const file = known(login, key);
       const kind = supportedKindOfKey(file.harness);
