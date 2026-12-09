@@ -30,6 +30,11 @@ export async function recordTurnChange(
   at: string,
   /** Keep the date the last turn changed when the turn is cleared: a pane-less ferret's Agent process card still says it. A tmux ferret's date goes with its turn. */
   keepLastTurnDate = false,
+  /**
+   * Called (never awaited, never throwing out) once a change that carries the `login-ended` hint was written: the hint
+   * that Logins should read the session's login file soon. It sets no status; only that file read decides.
+   */
+  loginEndedHint?: (id: SessionId) => void,
 ): Promise<boolean> {
   let written = false;
   await storage.updateState(id, raw => {
@@ -67,6 +72,13 @@ export async function recordTurnChange(
     return next as typeof raw;
   });
   if (!written) return false;
+  if (change.loginEndedHint === true) {
+    try {
+      loginEndedHint?.(id);
+    } catch {
+      // A hint that cannot be passed on changes nothing: Logins' own health pass reads the file anyway.
+    }
+  }
   // Journaled, so the event stream wakes every open page at once rather than on its next poll.
   // A new dialog on the same 'needs-input' is its own event: 'turn.state' is a turn boundary, and
   // what reacts to one (the Warden, a notification) must not fire twice for the same boundary.
@@ -106,13 +118,15 @@ export class SessionObservationApplier {
     private readonly questions: QuestionStepPolicy,
     /** Whether a ferret keeps the date of its last turn when its turn is cleared (a pane-less one does; a tmux one never has). */
     private readonly keepsLastTurnDate: (id: SessionId) => boolean = () => false,
+    /** Passes a `login-ended` dialog on to Logins (`LoginKind.hintEnded` of the ferret's login); absent: no hint is passed. */
+    private readonly loginEndedHint?: (id: SessionId) => void,
   ) {}
 
   /** Applies one patch; answers whether the state document was written. */
   async apply(id: SessionId, patch: ObserverPatch, at: string): Promise<boolean> {
     return await this.serial.run(id, async () =>
       patch.kind === 'turn'
-        ? await recordTurnChange(this.storage, id, patch.change, at, this.keepsLastTurnDate(id))
+        ? await recordTurnChange(this.storage, id, patch.change, at, this.keepsLastTurnDate(id), this.loginEndedHint)
         : await this.question(id, patch),
     );
   }

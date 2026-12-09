@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "@ferretry/core-ferrets": "workspace:*",
+    "@ferretry/core-gate": "workspace:*",
     "@ferretry/kernel": "workspace:*",
     "@ferretry/plugin-acp": "workspace:*",
     "@ferretry/plugin-logins": "workspace:*",

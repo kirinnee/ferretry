@@ -23,6 +23,19 @@ describe('registeredTools', () => {
     ]);
   });
 
+  it('carries the login kinds a tool says it accepts, and none for one that has not said', () => {
+    const tools = registeredTools({
+      harnesses: () => ['ferretry-free', 'copilot'],
+      harnessFacts: key => facts(key),
+      harnessRuntime: () => undefined,
+      harnessInstall: key => (key === 'ferretry-free' ? { accepts: ['api-key', 'proxy', 'endpoint'] } : undefined),
+    });
+    expect(tools).toEqual([
+      { key: 'ferretry-free', label: 'ferretry-free', accepts: ['api-key', 'proxy', 'endpoint'] },
+      { key: 'copilot', label: 'copilot' },
+    ]);
+  });
+
   it('leaves out a tool whose facts the registry cannot give, and answers none when Ferrets is off or throws', () => {
     expect(
       registeredTools({ harnesses: () => ['mystery'], harnessFacts: () => undefined, harnessRuntime: () => undefined }),

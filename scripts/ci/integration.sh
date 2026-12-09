@@ -56,7 +56,24 @@ sample_memory >>coverage/ci/int/memory.log 2>/dev/null &
 sampler=$!
 # test.sh writes each group's own LCOV/config. Its swept.sh makes a unique /tmp/fyt.* root,
 # sealed HOME, Chrome profiles and tmux sockets; ports are OS-assigned (test-tiers contract).
+# THE LIVE PROGRESS. parallel.sh keeps each shard's output in coverage/ci/int/<shard>.log and prints those logs only once
+# the LAST shard ends, so a job cancelled at its cap printed nothing at all (run 48233824032, 2026-12-09). int-progress.ts
+# follows those logs and prints a line per test FILE as it ends (shard, seconds, pass/fail counts, path), every watchdog
+# line as it appears, and every 5 minutes the file each shard is in and for how long. A stale exit file from an earlier
+# local run would end its shard's follower at once, so the parts' files are cleared first.
+for group in "${groups[@]}"; do
+  rm -f "coverage/ci/int/${group}.log" "coverage/ci/int/${group}.tsv"
+done
+bun scripts/ci/int-progress.ts coverage/ci/int "${FY_INT_HEARTBEAT_SECONDS:-300}" "${groups[@]}" &
+progress=$!
 ./scripts/ci/parallel.sh coverage/ci/int 6 ./scripts/ci/test.sh int -- "${groups[@]}" || status=1
+# The follower ends on its own once every shard's exit file is read; it never holds the job past 30 s more.
+for _ in $(seq 1 30); do
+  kill -0 "${progress}" 2>/dev/null || break
+  sleep 1
+done
+kill "${progress}" 2>/dev/null || true
+wait "${progress}" 2>/dev/null || true
 kill "${sampler}" 2>/dev/null || true
 ./scripts/ci/coverage-ledger.sh int --groups coverage/int/groups || status=1
 # THE GUARANTEE PROOF (redesign §10.5), integration half: the rows with a test in tests/integration/ passed in the

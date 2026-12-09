@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { FerretsApi, HarnessInstallFacts } from '@ferretry/core-ferrets/contract';
+import { isStrongModel, STRONG_MODELS, SUBSCRIPTION_REFUSAL } from '@ferretry/plugin-ferretry-harness/contract';
 import { HarnessViewSchema, OnboardingViewSchema } from '../../../contract/index.ts';
 import { installedHarnesses } from '../../../daemon/lib/harnesses.ts';
 
@@ -14,6 +15,18 @@ const registry = (names: Readonly<Record<string, string | undefined>>, fails = f
   }) as unknown as Pick<FerretsApi, 'harnesses' | 'harnessFacts' | 'harnessInstall'>;
 
 describe('the harnesses installed on this machine', () => {
+  test("carry the built-in agent's own subscription sentence, and no other tool does", () => {
+    const views = installedHarnesses(
+      registry({ 'ferretry-free': 'Ferretry (free)', 'ferretry-strict': 'Ferretry (strict)', codex: 'Codex' }),
+    );
+    expect(views.map(view => view.subscriptionRefusal)).toEqual([
+      SUBSCRIPTION_REFUSAL,
+      SUBSCRIPTION_REFUSAL,
+      undefined,
+    ]);
+    for (const view of views) expect(HarnessViewSchema.safeParse(view).success).toBe(true);
+  });
+
   test("are the registry's keys, each with the name its own facts give, in registry order", () => {
     expect(
       installedHarnesses(registry({ codex: 'Codex', 'claude-code': 'Claude Code', 'fake-third': 'Fake Third' })),
@@ -114,5 +127,26 @@ describe('a tool that signs in through its own CLI', () => {
       true,
     );
     expect(HarnessViewSchema.safeParse({ key: 'x', label: 'X', signIn: 'other' }).success).toBe(false);
+  });
+});
+
+describe('the built-in agent on the harness list', () => {
+  const builtIns = () =>
+    installedHarnesses(
+      registry({ 'ferretry-free': 'Ferretry (free)', 'ferretry-strict': 'Ferretry (strict)', codex: 'Codex' }),
+    );
+
+  test('says which mode each key runs, and no other tool says one', () => {
+    expect(builtIns().map(view => view.builtin?.mode)).toEqual(['free', 'strict', undefined]);
+  });
+
+  test("carries the contract's own strong-model list as patterns the page can test, never a list of its own", () => {
+    const patterns = builtIns()[0]?.builtin?.strongModels ?? [];
+    expect(patterns.length).toBe(STRONG_MODELS.length);
+    const strong = (model: string) => patterns.some(pattern => new RegExp(pattern.source, pattern.flags).test(model));
+    for (const model of ['claude-opus-4-5', 'gpt-5.1', 'glm-5', 'deepseek-v4-pro', 'kimi-k3'])
+      expect([model, strong(model), isStrongModel(model)]).toEqual([model, true, true]);
+    for (const model of ['claude-haiku-4-5', 'gpt-4o', 'llama-3'])
+      expect([model, strong(model), isStrongModel(model)]).toEqual([model, false, false]);
   });
 });

@@ -561,6 +561,51 @@ describe('a preset that drives several CLIs', () => {
     await view.unmount();
   });
 
+  it('for a tool that spends the login by its variables (keys:ferretry-free): no choice, every half, every variable', async () => {
+    const calls: Call[] = [];
+    const added: string[] = [];
+    const client = scripted(
+      {
+        [LIST]: loginList(),
+        [GRANTS]: OPEN,
+        [HELD]: NONE_HELD,
+        [FILE]: { name: 'BOTH_KEY' },
+        [STAGE]: staged,
+        [APPLY]: { outcome: 'applied' },
+      },
+      calls,
+    );
+    const view = await mount(
+      <QuickKeyForm
+        client={client}
+        preset={BOTH}
+        variable={must(quickKeyVariable(BOTH), 'the key variable')}
+        lock="ferretry-free"
+        spenderTool
+        onAdded={id => added.push(id)}
+        onCancel={() => undefined}
+        onMore={() => undefined}
+      />,
+    );
+    expect(view.container.querySelector('[data-quick-key-harness]')).toBeNull();
+    await type(view, KEY);
+    await press(view.container.querySelector('[data-change-submit]'), 'Add');
+    await until(() => added.length > 0, 'the login to be added');
+    expect(calls.find(call => call.route === STAGE)?.body).toEqual({
+      kind: 'login.add',
+      id: 'claude-both-cli',
+      harness: 'claude-code',
+      store: 'environment',
+      preset: 'both-cli',
+      env: {
+        ANTHROPIC_BASE_URL: 'https://both.test/anthropic',
+        OPENAI_BASE_URL: 'https://both.test/v1',
+        BOTH_API_KEY: `\${secret:BOTH_KEY}`,
+      },
+    });
+    await view.unmount();
+  });
+
   it('offers no choice for a preset that drives one CLI, and sends no halves', async () => {
     const calls: Call[] = [];
     const view = await mountForm(routes(NONE_HELD, calls));

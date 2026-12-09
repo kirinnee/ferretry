@@ -36,16 +36,14 @@ afterEach(() => {
 function tearing(port: StatePort): StatePort {
   return {
     ...port,
-    lines: (file, name) =>
-      (async function* () {
-        const limit = name === undefined ? undefined : tornAfter.get(name);
-        let seen = 0;
-        for await (const record of port.lines(file, name)) {
-          if (limit !== undefined && seen++ >= limit) break;
-          yield record;
-        }
-        if (limit !== undefined) throw new Error('torn read');
-      })(),
+    range: async (file, options) => {
+      const limit = options.name === undefined ? undefined : tornAfter.get(options.name);
+      const read = await port.range(file, options);
+      if (limit === undefined || read === undefined) return read;
+      // The first page holds the records before the tear; the read after it fails.
+      if (options.offset > 0 || limit === 0) throw new Error('torn read');
+      return { ...read, lines: read.lines.slice(0, limit), next: read.lines[limit]?.offset ?? read.next, end: false };
+    },
   } as StatePort;
 }
 
@@ -159,11 +157,10 @@ describe('session storage — the journal and what listens to it', () => {
     const { storage, folder } = await openStorage({
       wrapState: port => ({
         ...port,
-        lines: (file, name) =>
-          (async function* () {
-            if (name === 'half-read') throw new Error('torn read');
-            yield* port.lines(file, name);
-          })(),
+        range: async (file, options) => {
+          if (options.name === 'half-read') throw new Error('torn read');
+          return await port.range(file, options);
+        },
       }),
     });
     const id = parseSessionId('half-read');

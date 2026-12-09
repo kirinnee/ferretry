@@ -8,10 +8,12 @@ import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/te
 import type { StepAct, StepHost } from '@ferretry/kernel/contract';
 import type { LoginView } from '@ferretry/plugin-logins/contract';
 import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
+import { ACCEPTED_LOGINS, SUBSCRIPTION_REFUSAL } from '@ferretry/plugin-ferretry-harness/contract';
 import type { ReactNode } from 'react';
 import type { HarnessView } from '../../../contract/index.ts';
 import { type FlowOf, SignInPage } from '../../../app/features/sign-in/sign-in-page.tsx';
 import type { PoolFiles } from '../../../app/features/sign-in/pool-files.ts';
+import type { BuiltinRuntimesAnswer } from '../../../app/features/sign-in/builtin-runtimes.ts';
 
 ensureDom();
 
@@ -71,6 +73,7 @@ interface Options {
   readonly tools?: readonly HarnessView[];
   readonly memory?: Record<string, unknown>;
   readonly logins?: () => ReturnType<typeof loginList>;
+  readonly makeRuntimes?: (loginId: string) => Promise<BuiltinRuntimesAnswer>;
 }
 
 const opened: { row: string; way: string }[] = [];
@@ -110,6 +113,7 @@ const mountPage = async (options: Options = {}) => {
       flowOf={flowOf}
       pools={files}
       {...(options.commandOf === undefined ? {} : { commandOf: options.commandOf })}
+      {...(options.makeRuntimes === undefined ? {} : { makeRuntimes: options.makeRuntimes })}
     />,
   );
   await settle();
@@ -439,5 +443,107 @@ describe('a tool that signs in through its own CLI on this machine', () => {
   it('beside a tool that does need a login, only that tool is named when Next is refused', async () => {
     const { held } = await mountPage({ tools: [AGY, CODEX], memory: { agentsOn: 'antigravity,codex' } });
     await expect(held.save?.()).rejects.toThrow('Sign in to Codex, or press Later.');
+  });
+});
+
+describe('the built-in Ferretry row', () => {
+  const FREE: HarnessView = {
+    key: 'ferretry-free',
+    label: 'Ferretry (free)',
+    accepts: [...ACCEPTED_LOGINS],
+    subscriptionRefusal: SUBSCRIPTION_REFUSAL,
+    install: { found: true, version: 'built in' },
+  };
+  const STRICT: HarnessView = { ...FREE, key: 'ferretry-strict', label: 'Ferretry (strict)' };
+  const memory = { agentsOn: 'ferretry-free,ferretry-strict' };
+
+  it('offers only an API key: no Sign in button, and the way it opens is the keys', async () => {
+    await mountPage({ tools: [FREE, STRICT], memory });
+    expect(row('ferretry')).toContain('Ferretry (built in)');
+    expect(view?.container.querySelector('[data-sign-in-way="sign-in"]')).toBeNull();
+    expect(view?.container.querySelector('[data-sign-in-way="key"]')).not.toBeNull();
+    await press('key');
+    expect(opened.at(-1)).toEqual({ row: 'ferretry', way: 'key' });
+  });
+
+  it("shows the harness contract's subscription sentence, word for word", async () => {
+    await mountPage({ tools: [FREE, STRICT], memory });
+    expect(view?.container.querySelector('[data-sign-in-refusal]')?.textContent).toBe(SUBSCRIPTION_REFUSAL);
+  });
+
+  it('keeps the Personal / Work choice for a key login that drives it', async () => {
+    const keyLogin = sampleLogin('ferretry-key', {
+      harness: 'codex',
+      harnesses: ['ferretry-free', 'ferretry-strict'] as never,
+      status: status('needs_sign_in'),
+    });
+    await mountPage({
+      tools: [FREE, STRICT],
+      memory,
+      logins: () => loginList(keyLogin),
+    });
+    expect(view?.container.querySelector('[data-sign-in-pools]')).not.toBeNull();
+  });
+
+  describe('Next makes its runtimes', () => {
+    const keyLogin = (word: 'ready' | 'needs_sign_in') =>
+      sampleLogin('ferretry-key', {
+        harness: 'codex',
+        harnesses: ['ferretry-free', 'ferretry-strict'] as never,
+        status: status(word),
+      });
+    /** The page opens with no key (so it is shown), then the person adds one: the row turns Ready and Next is the answer that makes the runtimes. */
+    const addKey = async (makeRuntimes: (loginId: string) => Promise<BuiltinRuntimesAnswer>) => {
+      const mounted = await mountPage({ tools: [FREE, STRICT], memory, makeRuntimes });
+      await expect(mounted.held.save?.()).rejects.toThrow('Sign in');
+      mounted.current.read = () => loginList(keyLogin('ready'));
+      await interact(async () => {
+        for (const notify of subscribers) notify();
+      });
+      await settle();
+      return mounted;
+    };
+
+    it('with a key login that works, Next makes the runtimes for THAT login', async () => {
+      const asked: string[] = [];
+      const { held } = await addKey(async loginId => {
+        asked.push(loginId);
+        return { kind: 'made', names: ['ferretry-strict'] };
+      });
+      expect(asked).toEqual([]);
+      await held.save?.();
+      expect(asked).toEqual(['ferretry-key']);
+    });
+
+    it("a refusal stops Next and says the daemon's own sentence", async () => {
+      const { held } = await addKey(async () => ({ kind: 'refused', sentence: 'This device may not change setup.' }));
+      await expect(held.save?.()).rejects.toThrow('This device may not change setup.');
+    });
+
+    it('with no key login (Later), nothing is held and nothing is made', async () => {
+      const asked: string[] = [];
+      const { held } = await mountPage({
+        tools: [FREE, STRICT],
+        memory,
+        makeRuntimes: async loginId => {
+          asked.push(loginId);
+          return { kind: 'later' };
+        },
+      });
+      expect(asked).toEqual([]);
+      // Next is refused (the page asks for a key); nothing was made, and Later is the shell's, which never reaches this page.
+      await expect(held.save?.()).rejects.toThrow();
+      expect(asked).toEqual([]);
+    });
+  });
+
+  it('draws nothing for a row that is not offered (the stub): the page is passed over', async () => {
+    const stub = { ...FREE, install: { found: false as const, reason: 'not built yet' } };
+    const { calls } = await mountPage({
+      tools: [stub, { ...stub, key: 'ferretry-strict' }],
+      memory,
+    });
+    expect(calls).toEqual(['notNeeded']);
+    expect(view?.container.textContent).toBe('');
   });
 });

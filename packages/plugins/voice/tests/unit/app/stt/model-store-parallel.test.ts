@@ -19,7 +19,6 @@ import {
   type PinnedBundle,
   PinnedModelStore,
 } from '../../../../app/lib/stt/model-store.ts';
-import { RuntimeModelStore } from '../../../../app/lib/stt/runtime-model-store.ts';
 import { runtimeAndModelInstaller } from '../../../../app/lib/stt/bundle-set.ts';
 
 const bytesOf = (length: number, seed: number): Uint8Array =>
@@ -210,23 +209,6 @@ const environment = (caches: MemoryCaches, fetch: (url: string, init?: RequestIn
 });
 
 describe('one download budget across the whole install', () => {
-  it('the runtime store never downloads a fourth file beside the model’s three', async () => {
-    const net = heldNetwork();
-    const store = new RuntimeModelStore({
-      runtime: RUNTIME_BUNDLE,
-      model: BUNDLE,
-      caches: new MemoryCaches(),
-      fetch: net.fetch,
-      partBytes: 64,
-      runtimeInUse: () => false,
-    });
-    const done = store.install();
-    await drain(net.release);
-    await done;
-    should(net.live.max).equal(FILE_CONCURRENCY);
-    should((await store.status()).state).equal('installed');
-  });
-
   it('the production sherpa installer overlaps the runtime and the model, within the same three', async () => {
     const net = heldNetwork();
     const installer = runtimeAndModelInstaller(

@@ -28,10 +28,10 @@ import { SECRET_REFERENCE_SOURCE, type SecretName } from '@ferretry/core-vault/c
 import type { CredentialPlacement, OutboundHttpRequest } from '@ferretry/core-vault/contract';
 
 /** How long a Test waits for the provider. */
-const PROVIDER_PROBE_TIMEOUT_MS = 10_000;
+export const PROVIDER_PROBE_TIMEOUT_MS = 10_000;
 
 /** A model list or a balance is a few kilobytes; a 2xx past this still proves the key. */
-const PROVIDER_PROBE_MAX_BYTES = 512 * 1_024;
+export const PROVIDER_PROBE_MAX_BYTES = 512 * 1_024;
 
 /** One Test, ready to send. */
 export type ProviderProbePlan =
@@ -58,7 +58,7 @@ export type ProviderProbeRefusal = { readonly code: 'not_testable' | 'refused'; 
 const PLACEHOLDER = /\{([A-Za-z_][A-Za-z0-9_]*)\}/gu;
 const DNS_LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/u;
 /** Exactly one secret reference and nothing around it. */
-const WHOLE_REFERENCE = new RegExp(`^${SECRET_REFERENCE_SOURCE}$`, 'u');
+export const WHOLE_REFERENCE = new RegExp(`^${SECRET_REFERENCE_SOURCE}$`, 'u');
 
 const refusal = (code: ProviderProbeRefusal['code'], reason: string): ProviderProbeRefusal => ({ code, reason });
 

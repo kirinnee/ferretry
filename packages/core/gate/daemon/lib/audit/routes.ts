@@ -237,6 +237,15 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     detail: { mode: 'composer' },
   },
   { method: 'POST', path: '/v1/secrets/use', event: 'secrets.used', responseNames: 'used' },
+  // An app's tool call the person approved in the consent sheet (ferretry-harness): the ferret is the subject and the TOOL's name
+  // (echoed in the answer) is the only other fact — never the arguments or the result.
+  {
+    method: 'POST',
+    path: '/v1/ferrets/:ferretId/apps/:sha256/call',
+    event: 'ferretry-harness.app-called',
+    subject: 'ferretId',
+    responseNames: 'tool',
+  },
   // A login Test spends that login's key once on the operator's account; the login is the subject.
   {
     method: 'POST',
@@ -253,6 +262,15 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     subject: 'ferretId',
     responseNames: 'variable',
     detail: { action: 'mcp-token' },
+  },
+  // A running ferret's renewed ChatGPT access token (docs/chatgpt-sign-in.md): the ferret and the variable's NAME, never the token.
+  {
+    method: 'POST',
+    path: '/v1/ferrets/:ferretId/chatgpt/token',
+    event: 'secrets.used',
+    subject: 'ferretId',
+    responseNames: 'variable',
+    detail: { action: 'chatgpt-token' },
   },
   {
     method: 'POST',

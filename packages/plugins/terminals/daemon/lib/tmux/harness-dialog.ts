@@ -380,3 +380,88 @@ export function paneBlockingDialog(pane: string): string | undefined {
   const dialog = parseHarnessDialog(pane);
   return dialog === undefined ? undefined : clip(`Harness dialog — ${dialog.title}`, 200);
 }
+
+/**
+ * The seven constants Claude Code 2.1.327 prints for an ended login, each matched WHOLE and case-insensitively (read
+ * (R) from the bundle `.claude-unwrapped` by their minified names; the first was also measured (M) on real dead-login
+ * panes). No optional tail and no bare form: a terse reply such as "Login expired." is prose, not this line.
+ * MIRRORS `plugins/claude-code/daemon/lib/pane/harness-dialog.ts` (that plugin cannot be imported from here).
+ */
+const LOGIN_ENDED_WORDINGS: ReadonlySet<string> = new Set(
+  [
+    'Login reached its time limit · Please run /login', // QQr (R, M)
+    'Login expired · Please run /login', // r$n (R)
+    'OAuth token revoked · Please run /login', // hUr (R)
+    'Not logged in · Please run /login', // M4n (R): a 401 whose source is claude.ai or a managed key
+    'Authentication required · Sign in again to continue', // zQr (R)
+    'Login expired · Run /login to sign in again, or re-authenticate your Anthropic profile', // iJr (R)
+    'Failed to authenticate: this login reached its time limit · Sign in again to continue', // tJr (R)
+  ].map(word => word.toLowerCase()),
+);
+const isLoginEndedMessage = (text: string): boolean => LOGIN_ENDED_WORDINGS.has(text.toLowerCase());
+
+/** How many status-bar lines Claude draws under the composer (3 measured; room for a wrapped one). */
+const STATUS_LINES = 6;
+
+/** How many lines the composer itself may span between its two rules (it grows with a long draft). */
+const COMPOSER_LINES = 12;
+
+/** How many lines a wrapped message may run to. */
+const MESSAGE_LINES = 3;
+
+/** A conversation item's own head: Claude's `●` (assistant), `❯` (a prompt echo) or `⎿` (a result). */
+const ITEM_HEAD = /^\s*[●❯⎿]/u;
+
+/**
+ * CLAUDE'S "THE LOGIN ENDED" LINE, read as the dialog kind `login-ended`. It is NOT a modal: Claude Code prints
+ * `● Login reached its time limit · Please run /login` into the conversation, keeps the composer live, and answers every
+ * message after it with the same line (read off four real dead-login ferret panes on this box, 2026-12-08).
+ *
+ * A HINT ONLY, and deliberately NOT part of {@link parseHarnessDialog}: that reader's result blocks a send
+ * (`paneBlockingDialog`, the composer acts, the runner's `blockingOf`), and a live composer under an ended login must
+ * keep accepting messages. Only the turn look (`./turn-look.ts`) reads this, so the session observer sees the hint
+ * and delivery is untouched. Logins decides a login has ended from the login's own file, never from this frame.
+ *
+ * Free text is unsafe, so the frame must match all of:
+ *
+ *   1. the message is the WHOLE of the newest conversation item (a `●` line holding nothing but the message, wrapped
+ *      continuation lines joined): a sentence that merely contains the words is never it;
+ *   2. nothing follows that item but blank lines, then the composer's two full-width rules, the composer's own lines
+ *      between them, and the status lines under them (at most {@link STATUS_LINES}).
+ *
+ * PURE AND TOTAL: a frame in, a dialog or `undefined` out.
+ */
+export function parseLoginEnded(pane: string): HarnessDialog | undefined {
+  const all = pane.replaceAll('\r\n', '\n').trimEnd().split('\n');
+  const lines = all.slice(Math.max(0, all.length - WINDOW_LINES));
+  // Under the composer: status lines only, then the lower rule, the composer, the upper rule.
+  const lower = lines.findLastIndex(line => RULE.test(line));
+  if (lower < 0 || lines.length - 1 - lower > STATUS_LINES) return undefined;
+  let upper = -1;
+  for (let index = lower - 1; upper < 0 && index >= Math.max(0, lower - COMPOSER_LINES - 1); index -= 1)
+    if (RULE.test(lines[index] as string)) upper = index;
+  if (upper < 0) return undefined;
+  // The newest item ends at the last non-blank line over the upper rule and starts at its `●` head.
+  let end = upper - 1;
+  while (end >= 0 && blank(lines[end])) end -= 1;
+  if (end < 0) return undefined;
+  let start = end;
+  while (start > 0 && end - start < MESSAGE_LINES && !ITEM_HEAD.test(lines[start] as string)) start -= 1;
+  if (!/^\s*●/u.test(lines[start] as string)) return undefined;
+  const text = lines
+    .slice(start, end + 1)
+    .map(line => line.trim())
+    .join(' ')
+    .replace(/^●\s*/u, '')
+    .replace(/\s+/gu, ' ');
+  if (!isLoginEndedMessage(text)) return undefined;
+  // No row to choose and no modal to close: Esc on the live composer does nothing, and the schema wants a way out.
+  const dialog = {
+    harness: 'claude' as const,
+    kind: 'login-ended' as const,
+    title: clip(text, LIMITS.title),
+    options: [],
+    escape: 'dismiss',
+  };
+  return { id: promptDigest(JSON.stringify(dialog)), ...dialog };
+}

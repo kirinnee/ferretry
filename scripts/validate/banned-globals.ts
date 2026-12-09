@@ -352,9 +352,15 @@ export const check: Check = {
     for (const pkg of ws.packages) {
       if (ctx.packageId !== undefined && pkg.id !== ctx.packageId) continue;
       for (const file of sourceFiles(pkg))
-        if (bannedScope(pkg, file))
-          findings.push(...bannedIn(file, relative(ws.root, file).split(sep).join('/'), areaOf(pkg, file) === 'app'));
+        if (bannedScope(pkg, file)) {
+          const where = relative(ws.root, file).split(sep).join('/');
+          const browser = areaOf(pkg, file) === 'app';
+          findings.push(
+            ...ctx.cache.get('banned-globals', file, `${where}\0${browser}`, () => bannedIn(file, where, browser)),
+          );
+        }
     }
+    ctx.cache.flush();
     return findings;
   },
 };

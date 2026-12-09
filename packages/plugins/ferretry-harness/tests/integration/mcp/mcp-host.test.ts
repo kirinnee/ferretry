@@ -1,10 +1,11 @@
 import { afterEach, describe, it } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
 import type { AcpMcpServerSpec, McpHost } from '../../../contract/index.ts';
+import { fsAppStore } from '../../../agent/mcp/adapters/app-store.ts';
 import { connectMcp, type McpOptions } from '../../../agent/mcp/index.ts';
 import { PAGE, SECRET } from '../../support/mcp/app-fixture-server.ts';
 import { startHttpFixture } from '../../support/mcp/http-fixture.ts';
@@ -277,6 +278,58 @@ describe('connectMcp over stdio against an MCP App server', () => {
     should(host.servers.find(server => server.name === 'legacy')?.problem).containEql('streamable HTTP');
     should(notes.length).equal(2);
     should(names(host)).containEql('apps__get-time');
+  });
+});
+
+describe('connectMcp edges', () => {
+  it('picks up a tool the server adds later (tools/list_changed)', async () => {
+    const { host } = await rig([stdio('apps')]);
+    should(names(host)).not.containEql('apps__added');
+    should((await host.tools.call('apps__add-tool', {}, NEVER)).ok).be.true();
+    for (let attempt = 0; attempt < 100 && !names(host).includes('apps__added'); attempt += 1)
+      await new Promise(resolve => setTimeout(resolve, 50));
+    should(names(host)).containEql('apps__added');
+  });
+
+  it('says what a server that died at start wrote to stderr, and refuses a non-http address', async () => {
+    const { host } = await rig([
+      {
+        name: 'dies',
+        command: process.execPath,
+        args: ['-e', 'console.error("boom-detail-line"); process.exit(1)'],
+        env: [],
+      },
+      { name: 'ftp', type: 'http', url: 'ftp://127.0.0.1/mcp', headers: [] },
+    ]);
+    should(host.servers.find(server => server.name === 'dies')?.problem).containEql('boom-detail-line');
+    should(host.servers.find(server => server.name === 'ftp')?.problem).containEql('http or https');
+  });
+
+  it('shows the same app twice and keeps one origin record', async () => {
+    const { host, home } = await rig([stdio('apps')]);
+    const first = await shownApp(host);
+    const second = await shownApp(host);
+    should(second).eql(first);
+    const record = JSON.parse(await readFile(join(home, 'apps', `${first?.sha256}.json`), 'utf8')) as {
+      origins: unknown[];
+    };
+    should(record.origins.length).equal(1);
+  });
+
+  it('cleans up its temporary file and reports the failure when an origin record cannot be written', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fyh-f-store-'));
+    open.push({ home: dir });
+    const store = fsAppStore(dir);
+    const { sha256 } = await store.put(new TextEncoder().encode('<html>x</html>'));
+    await mkdir(join(dir, 'apps', `${sha256}.json`));
+    let failed = false;
+    try {
+      await store.addOrigin(sha256, { server: 'a', tool: 't', resourceUri: 'ui://a/x' });
+    } catch {
+      failed = true;
+    }
+    should(failed).be.true();
+    should((await readdir(join(dir, 'apps'))).filter(name => name.endsWith('.tmp'))).eql([]);
   });
 });
 

@@ -1,5 +1,5 @@
 /**
- * A MODEL AND THE RUNTIME IT RUNS ON, INSTALLED AS ONE — what the person sees as "Install Moonshine"
+ * A MODEL AND THE RUNTIME IT RUNS ON, INSTALLED AS ONE — what the person sees as "Install Parakeet 110M"
  * when the runtime's binary is a separate bundle several models share (`model-catalog.ts`).
  *
  * Status is the conjunction: installed only when every part is. Install fetches the parts side by side,

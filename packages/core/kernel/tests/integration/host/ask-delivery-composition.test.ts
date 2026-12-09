@@ -118,7 +118,10 @@ describe('R-0333 M3: lineage, focus and home through the real Ferrets and Board'
     const child = await w.start({ folder: '/work/lead', parent: lead.id, prompt: 'Help the lead.' });
 
     w.as(child.id);
-    const refused = await w.h.request('POST', `/v1/ferrets/${child.id}/agenda`, { body: ASK });
+    const refused = await w.h.request('POST', `/v1/ferrets/${child.id}/agenda`, {
+      body: ASK,
+      headers: { 'x-fy-request-id': crypto.randomUUID() },
+    });
 
     expect(refused.status).toBe(403);
     expect(refused.body).toContain('You are a sub-ferret');
@@ -147,7 +150,10 @@ describe('R-0333 M3: lineage, focus and home through the real Ferrets and Board'
     w.as(lead.id);
     expect((await w.h.request('POST', `/v1/board/cards/${taskId}`, { body: { action: 'focus' } })).status).toBe(200);
 
-    const added = await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda`, { body: ASK });
+    const added = await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda`, {
+      body: ASK,
+      headers: { 'x-fy-request-id': crypto.randomUUID() },
+    });
 
     expect(added.status).toBe(200);
     expect(added.json<{ items: { task?: { id: string } }[] }>().items[0]?.task?.id).toBe(taskId);
@@ -176,6 +182,7 @@ describe('R-0333 M3: lineage, focus and home through the real Ferrets and Board'
 
     const second = await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda`, {
       body: { ...ASK, title: 'Another release decision', subject: 'Another release decision?', task: { id: taskId } },
+      headers: { 'x-fy-request-id': crypto.randomUUID() },
     });
 
     expect(second.status).toBe(400);
@@ -213,7 +220,14 @@ describe('R-0334 V-0032: an owner’s answer reaches the ferret through the real
     const w = await open();
     const lead = await w.start({ folder: '/work/lead', prompt: 'Lead the work.' });
     w.as(lead.id);
-    expect((await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda`, { body: ASK })).status).toBe(200);
+    expect(
+      (
+        await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda`, {
+          body: ASK,
+          headers: { 'x-fy-request-id': crypto.randomUUID() },
+        })
+      ).status,
+    ).toBe(200);
     w.as('owner');
 
     const answered = await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda`, {
@@ -271,7 +285,10 @@ describe('R-0334 V-0032: an owner’s answer reaches the ferret through the real
       (await w.h.request('GET', `/v1/ferrets/${lead.id}/agenda`)).json<{ delivery?: unknown }>().delivery,
     ).toBeUndefined();
     // The same send id again types nothing a second time.
-    await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda/replies`, { body: {} });
+    await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda/replies`, {
+      body: {},
+      headers: { 'x-fy-request-id': crypto.randomUUID() },
+    });
     await w.h.settle();
     expect(typed()).toHaveLength(1);
   });
@@ -282,7 +299,14 @@ describe('an owner’s answer with no request id, through the real halves', () =
     const w = await open();
     const lead = await w.start({ folder: '/work/lead', prompt: 'Lead the work.' });
     w.as(lead.id);
-    expect((await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda`, { body: ASK })).status).toBe(200);
+    expect(
+      (
+        await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda`, {
+          body: ASK,
+          headers: { 'x-fy-request-id': crypto.randomUUID() },
+        })
+      ).status,
+    ).toBe(200);
     w.as('owner');
 
     // Answered with the driven clock never moved: nothing on the refusal path waits on time.
@@ -292,7 +316,7 @@ describe('an owner’s answer with no request id, through the real halves', () =
 
     expect(refused.status).toBe(400);
     expect(refused.body).toContain('missing_request_id');
-    expect(refused.body).toContain('an answer must carry x-fy-request-id');
+    expect(refused.body).toContain('this request must carry x-fy-request-id');
     const board = (await w.h.request('GET', `/v1/ferrets/${lead.id}/agenda`)).json<{ items: { id: string }[] }>();
     expect(board.items.map(item => item.id)).toEqual(['A1']);
   });
@@ -320,7 +344,14 @@ describe('the owner closing an item whose ferret cannot take the closing message
   const closed = async (w: Awaited<ReturnType<typeof world>>) => {
     const lead = await w.start({ folder: '/work/lead', prompt: 'Lead the work.' });
     w.as(lead.id);
-    expect((await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda`, { body: ASK })).status).toBe(200);
+    expect(
+      (
+        await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda`, {
+          body: ASK,
+          headers: { 'x-fy-request-id': crypto.randomUUID() },
+        })
+      ).status,
+    ).toBe(200);
     w.as('owner');
     const done = await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda`, {
       body: { action: 'resolve', id: 'A1', note: 'tidied' },

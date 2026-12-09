@@ -148,5 +148,7 @@ export const endCauseWord = (cause: NonNullable<FerretSummary['cause']>): string
       return 'Never started';
     case 'clean_exit':
       return 'Exited cleanly';
+    case 'login_ended':
+      return 'Its login ended';
   }
 };

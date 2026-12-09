@@ -148,3 +148,32 @@ describe('the start doors', () => {
       });
   });
 });
+
+describe('ferretry harness apps', () => {
+  const APP_ROUTES = [
+    'GET /v1/ferrets/:ferretId/apps/:sha256',
+    'POST /v1/ferrets/:ferretId/apps/:sha256/call',
+  ] as const;
+
+  test('G-FYH-1 both app routes are fleet.use for a person: a locked device is refused, an unlocked one with the grant is served, a ferret is owner-only', async () => {
+    for (const key of APP_ROUTES) {
+      const route = await declaredRoute(key);
+      expect(route.capability).toEqual(cap('fleet', 'use'));
+      expect(route.caller).toBe('person');
+      expect(route.unlockExempt).toBeUndefined();
+
+      const w = world();
+      w.enrol('locked', FULL_DEVICE_GRANTS, false);
+      w.enrol('phone');
+      w.enrol('without', { ...FULL_DEVICE_GRANTS, fleet: { use: false, configure: false } });
+      expect(admit(w, route, { device: 'locked', method: route.method }).outcome).toBe('401 unlock_required');
+      expect(admit(w, route, { device: 'phone', method: route.method }).outcome).toBe('admitted');
+      expect(admit(w, route, { device: 'without', method: route.method }).outcome).toBe('403 grant_device_not_granted');
+      expect(admit(w, route, { ...ferretCall, method: route.method }).outcome).toBe('403 owner_only');
+      expect(admit(w, route, { bearer: WARDEN, arrival: carried(), method: route.method }).outcome).toBe(
+        '401 unauthorized',
+      );
+      expect(admit(w, route, { bearer: ADMIN, arrival: local(), method: route.method }).outcome).toBe('admitted');
+    }
+  });
+});

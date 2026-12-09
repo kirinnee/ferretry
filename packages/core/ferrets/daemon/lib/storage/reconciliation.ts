@@ -17,7 +17,6 @@ export type ReconciliationAction =
   | {
       readonly kind: 'scan-tail';
       readonly id: SessionId;
-      readonly fromOffset: number;
       readonly fromSequence: number;
       readonly fromLine: number;
     }
@@ -49,7 +48,6 @@ function decideSync(disk: DiskSessionObservation, indexed: IndexedSession): Reco
     return {
       kind: 'scan-tail',
       id: disk.id,
-      fromOffset: indexed.journal.size,
       fromSequence: indexed.lastSequence,
       fromLine: indexed.journalLine,
     };

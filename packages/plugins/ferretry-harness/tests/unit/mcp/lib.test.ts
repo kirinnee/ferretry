@@ -145,6 +145,31 @@ describe('renderResult', () => {
     should(renderResult({ content: [], structuredContent: { k: 1 } }, id, 1000).text).equal('{"k":1}');
     should(renderResult({ isError: true, content: [{ type: 'text', text: 'bad' }] }, id, 1000).isError).be.true();
   });
+  it('shows an embedded resource as its text or a marker, audio by size, and anything else as unsupported', () => {
+    const r = renderResult(
+      {
+        content: [
+          { type: 'resource', resource: { uri: 'file:///a', text: 'inline' } },
+          { type: 'resource', resource: { uri: 'file:///b', mimeType: 'image/png', blob: 'AAAA' } },
+          { type: 'resource' },
+          { type: 'audio', data: 'AAAA' },
+          { type: 'mystery' },
+          'not an object',
+        ],
+      },
+      id,
+      1000,
+    );
+    should(r.text.split('\n')).eql([
+      'inline',
+      '[resource file:///b: image/png, not shown]',
+      '[resource : unknown type, not shown]',
+      '[audio: unknown type, 3 bytes, not shown]',
+      '[unsupported content block]',
+      '[unsupported content block]',
+    ]);
+    should(renderResult(undefined, id, 10)).eql({ text: '', isError: false });
+  });
   it('masks before it cuts', () => {
     const mask = (text: string) => text.split('SECRETVALUE').join('[s]');
     const r = renderResult(
@@ -194,6 +219,10 @@ describe('toolResult and readResult', () => {
     const over = toolResult(textOf(MAX - overhead + 1), id, MAX);
     should(over.ok).be.false();
     should(!over.ok && over.error).containEql('more than 10 MB');
+  });
+  it('passes numbers, booleans and null through masking unchanged', () => {
+    const out = toolResult({ content: [], structuredContent: { n: 1, b: true, z: null } }, id, MAX);
+    should(out).eql({ ok: true, value: { content: [], structuredContent: { n: 1, b: true, z: null } } });
   });
   it('answers an empty shape for a result with no content', () => {
     should(toolResult(undefined, id, MAX)).eql({ ok: true, value: { content: [] } });

@@ -183,11 +183,10 @@ describe('what the tools send', () => {
     should(r.delegate.calls.some(entry => entry.call.method === 'POST')).be.false();
   });
 
-  it('puts a request id on every send, start, restart and answer (resolve) and on nothing else', async () => {
+  it('puts a request id on every send, start, restart and agenda write (resolve, snooze) and on nothing else', async () => {
     const r = await everyCall();
-    // An answer to an agenda item is applied once per request id, so a resolve carries one; a snooze needs none.
-    const answers = (call: { readonly path: string; readonly body?: unknown }): boolean =>
-      /\/agenda$/u.test(call.path) && (call.body as { action?: string } | undefined)?.action === 'resolve';
+    // Every write to an agenda board is applied once per request id (the route is idempotent): a resolve and a snooze both carry one.
+    const answers = (call: { readonly path: string; readonly body?: unknown }): boolean => /\/agenda$/u.test(call.path);
     const writes = r.delegate.calls.filter(
       ({ call }) =>
         call.method === 'POST' &&

@@ -78,6 +78,15 @@ export function createFixtureServer(
     content: [{ type: 'text' as const, text: `failed with ${SECRET}` }],
   }));
 
+  server.registerTool(
+    'add-tool',
+    { description: 'Registers another tool (the server then announces it).', inputSchema: {} },
+    () => {
+      server.registerTool('added', { description: 'Added later.', inputSchema: {} }, () => text('added-ran'));
+      return text('added');
+    },
+  );
+
   const big = appTool('big-app', 'An app over the size limit.', `ui://${name}/big.html`);
   server.registerTool(big.tool, { description: big.description, inputSchema: big.inputSchema, _meta: big._meta }, () =>
     text('big-result'),

@@ -51,8 +51,12 @@ class ScriptedDaemon {
   /** `down`: nothing arrives. `lose-reply`: the request arrives and is applied, the reply is lost. `up`: all is well. */
   mode: 'up' | 'down' | 'lose-reply' = 'up';
   /** A status to answer every POST with instead (a refusal or a failure). */
-  refuse: { readonly status: number; readonly error: string } | null = null;
+  refuse: { readonly status: number; readonly error: string; readonly code?: string } | null = null;
+  /** How many board reads (GET) reached the daemon: a "may have applied" answer is followed by one. */
+  reads = 0;
   applied = 0;
+  /** Answer a repeat of a known id as the daemon does for an answer too big to keep. */
+  unkept = false;
   readonly results = new Map<string, unknown>();
   /** The request id of every POST that reached the daemon, in order. */
   readonly arrived: string[] = [];
@@ -60,15 +64,29 @@ class ScriptedDaemon {
   readonly attempted: string[] = [];
 
   readonly fetcher: TestFetch = async (_url, init) => {
-    if (init.method !== 'POST') return json(board());
+    if (init.method !== 'POST') {
+      this.reads += 1;
+      return json(board());
+    }
     const id = new Headers(init.headers).get('x-fy-request-id') ?? '';
     this.attempted.push(id);
     if (this.mode === 'down') throw new TypeError('Failed to fetch');
     this.arrived.push(id);
-    if (this.refuse !== null) return json({ error: this.refuse.error }, this.refuse.status);
+    if (this.refuse !== null)
+      return json(
+        { error: this.refuse.error, ...(this.refuse.code === undefined ? {} : { code: this.refuse.code }) },
+        this.refuse.status,
+      );
     const known = this.results.get(id);
     if (known !== undefined) {
       if (this.mode === 'lose-reply') throw new TypeError('Failed to fetch');
+      if (this.unkept)
+        return json({
+          replayed: true,
+          answerKept: false,
+          reconcile: 'GET /v1/ferrets/:ferretId/agenda',
+          note: 'too big to keep',
+        });
       return json({ ...(known as object), replayed: true });
     }
     this.applied += 1;
@@ -954,5 +972,60 @@ describe('the answer outbox, round 4 (PR 2769 recheck): a recovery finds a row a
     await settle();
     expect(daemon.arrived).toEqual([]);
     expect((await backend.all()).map(row => row.id)).toEqual(['req-1']);
+  });
+});
+
+describe('409 in_flight and 409 outcome_unknown (CORE-6b r1 B3)', () => {
+  it('reads in_flight as a waiting failure and outcome_unknown as the daemon’s answer, not a signal problem', () => {
+    expect(isWaitingFailure({ status: 409, code: 'in_flight' })).toBe(true);
+    expect(isWaitingFailure({ status: 409, code: 'outcome_unknown' })).toBe(false);
+    expect(isWaitingFailure({ status: 409, code: 'ask_changed' })).toBe(false);
+  });
+
+  it('a 409 in_flight waits and resends under the SAME id; it is never a refusal and nobody is invited to answer again', async () => {
+    const daemon = new ScriptedDaemon();
+    daemon.refuse = { status: 409, error: 'still being applied', code: 'in_flight' };
+    const { client, timers } = clientOver(daemon);
+    const answering = client.dismiss(daemonA, scopeA, 'A1');
+    await settle();
+    expect(await state(answering)).toBe('pending');
+    expect(client.outbox.refusals()).toEqual([]);
+    expect(client.outbox.snapshot().map(entry => entry.phase)).toEqual(['queued']);
+    daemon.refuse = null;
+    timers.fire();
+    await answering;
+    expect(new Set(daemon.attempted)).toEqual(new Set(['req-1']));
+    expect(daemon.attempted.length).toBeGreaterThanOrEqual(2);
+    expect(daemon.applied).toBe(1);
+    expect(client.outbox.snapshot()).toEqual([]);
+  });
+
+  it('a 409 outcome_unknown settles as "may have applied": no refusal, no new id, the board is read again', async () => {
+    const daemon = new ScriptedDaemon();
+    daemon.refuse = { status: 409, error: 'the first attempt may have happened', code: 'outcome_unknown' };
+    const { client, timers } = clientOver(daemon);
+    const readsBefore = daemon.reads;
+    await client.dismiss(daemonA, scopeA, 'A1');
+    await settle();
+    expect(daemon.attempted).toEqual(['req-1']);
+    expect(client.outbox.snapshot()).toEqual([]);
+    expect(client.outbox.refusals()).toEqual([]);
+    expect(timers.pending.size).toBe(0);
+    expect(daemon.reads).toBeGreaterThan(readsBefore);
+  });
+
+  it('a 200 "applied, answer not kept" (X2) is a success: no parse failure, no refusal, no new id, the board is read again', async () => {
+    const daemon = new ScriptedDaemon();
+    daemon.unkept = true;
+    daemon.results.set('req-1', board());
+    const { client } = clientOver(daemon);
+    const readsBefore = daemon.reads;
+    await client.dismiss(daemonA, scopeA, 'A1');
+    await settle();
+    expect(daemon.attempted).toEqual(['req-1']);
+    expect(daemon.applied).toBe(0);
+    expect(client.outbox.snapshot()).toEqual([]);
+    expect(client.outbox.refusals()).toEqual([]);
+    expect(daemon.reads).toBeGreaterThan(readsBefore);
   });
 });

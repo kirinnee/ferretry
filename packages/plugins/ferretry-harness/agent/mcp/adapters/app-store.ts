@@ -35,15 +35,10 @@ async function writePrivate(directory: string, name: string, bytes: Uint8Array):
   try {
     await handle.writeFile(bytes);
     await handle.sync();
-  } catch (failure) {
-    await handle.close().catch(() => undefined);
-    await unlink(temporary).catch(() => undefined);
-    throw failure;
-  }
-  await handle.close();
-  try {
+    await handle.close();
     await rename(temporary, join(directory, name));
   } catch (failure) {
+    await handle.close().catch(() => undefined);
     await unlink(temporary).catch(() => undefined);
     throw failure;
   }

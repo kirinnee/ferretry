@@ -81,8 +81,8 @@ export const DEFAULT_WARDEN_REVIVE = {
   breakerMinutes: 30,
 } as const;
 /**
- * `login_ended` (the ferret's login expired, was revoked or rejected) is a trigger a config may name, and is in NO default
- * list: nothing acts on it until the Warden PR that reads it lands.
+ * `login_ended` (the ferret's login expired, was revoked or rejected) is a trigger a config may name, and it is in the
+ * default list (lead ruling on the logins lane, Q3: move a ferret when its login ENDED).
  */
 export const WARDEN_AUTO_MOVE_TRIGGERS = ['rate_limited', 'budget_exceeded', 'login_ended'] as const;
 export const WardenAutoMoveConfigSchema = z.strictObject({
@@ -101,7 +101,7 @@ export const WardenAutoMoveConfigSchema = z.strictObject({
  */
 export const DEFAULT_WARDEN_AUTO_MOVE = {
   enabled: true,
-  when: ['rate_limited', 'budget_exceeded'],
+  when: ['rate_limited', 'budget_exceeded', 'login_ended'],
   targets: [],
   forceStopBackground: false,
   waitMinutes: 10,
