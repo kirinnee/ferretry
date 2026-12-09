@@ -13,14 +13,10 @@ export const MAX_POST_BODY = MAX_TEXT;
 export const POST_CODES = {
   /** The body looks like a credential and the person has not said "post anyway". */
   secretShaped: 'pulls_secret_shaped',
-  /** A request id that was already used for a different post. */
-  requestReused: 'pulls_request_reused',
   /** The post could not be recorded in the audit log, so it was not sent. */
   notRecorded: 'pulls_not_recorded',
   /** The account this project posts as is not the one the person was shown. */
   accountChanged: 'pulls_account_changed',
-  /** Too many posts are held at once; a new one waits (a repeat of one already held is still answered). */
-  busy: 'pulls_post_busy',
 } as const;
 
 /** The sentence a secret-shaped body is stopped with (the app shows the daemon's word as it is). */

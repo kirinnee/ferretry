@@ -280,7 +280,7 @@ describe('the daemon agenda', () => {
     expect(dismissed.json<{ items: unknown[]; resolved: unknown[] }>()).toMatchObject({ items: [{}], resolved: [{}] });
     const snooze = await host.request('POST', '/v1/machine/agenda', {
       body: { action: 'snooze', id: 'A2', until: '2026-11-08T09:00:00.000Z' },
-      ...as(owner()),
+      ...ownerWithId('snooze-1'),
     });
     expect(snooze.status).toBe(400);
     expect(JSON.stringify(snooze.json())).toContain('a notice is read, not snoozed');
@@ -292,7 +292,7 @@ describe('the daemon agenda', () => {
         })
       ).status,
     ).toBe(400);
-    // An answer with no request id is refused before anything is read or applied.
+    // A write with no request id is refused by the kernel before the handler runs.
     expect(
       (
         await host.request('POST', '/v1/machine/agenda', { body: { action: 'dismiss', id: 'A2' }, ...as(owner()) })

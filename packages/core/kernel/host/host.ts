@@ -1,4 +1,4 @@
-import { relative } from 'node:path';
+import { join, relative } from 'node:path';
 import type {
   BinaryNames,
   BoundAddress,
@@ -164,6 +164,8 @@ import {
 import type { HostStatePort, PrivatePin } from './state/state-port.ts';
 import { type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
 import { openHome, probeHome } from './home.ts';
+import { ExactlyOnce } from './receipts/exactly-once.ts';
+import { ReceiptStore } from './receipts/store.ts';
 import { composePrivateFiles, privacyRefusals } from '../manifest/privacy.ts';
 import { ensureInternalRootBases, ensureWorktreesBase, ownFolderSpellings, rootsPortFor } from './roots.ts';
 import { NO_PROCESS_TABLE, type ProcessTable, processesPortFor } from './processes.ts';
@@ -1522,7 +1524,14 @@ async function bootLocked(
     },
     ...(adapters.compressor === undefined ? {} : { compressor: adapters.compressor }),
   };
-  const dispatcher = new Dispatcher(bindings, { routes, sockets, memberRoutes });
+  // The receipts of idempotent routes (CORE-6b): opened by the first call that needs one, closed with the host.
+  let receiptStore: ReceiptStore | undefined;
+  const receipts = new ExactlyOnce({
+    store: () => (receiptStore ??= new ReceiptStore({ path: join(home, 'state', 'kernel', 'receipts.sqlite') })),
+    nowMs: () => clock.nowMs(),
+    after: (ms, fn) => clock.after(milliseconds(ms), fn),
+  });
+  const dispatcher = new Dispatcher({ ...bindings, receipts }, { routes, sockets, memberRoutes });
 
   const callTool = async (plugin: string, name: string, input: unknown, request: ApiRequest): Promise<ToolResult> => {
     const entry = tools.get(`${plugin}/${name}`);
@@ -1759,6 +1768,8 @@ async function bootLocked(
         watched = undefined;
         trace.push('stop:jobs');
         await jobs.stop();
+        receiptStore?.close();
+        receiptStore = undefined;
         for (const manifest of [...order].reverse()) {
           const record = records.get(manifest.id) as PluginRecord;
           trace.push(`stop:${manifest.id}`);

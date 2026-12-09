@@ -77,7 +77,12 @@ export default implementCli(manifest, {
           } catch (error) {
             return fail(error instanceof Error ? error.message : String(error));
           }
-          await client.call('POST /v1/ferrets/:ferretId/agenda', { params: { ferretId: ferret }, body: request });
+          // One id per call: the daemon applies a request once per id.
+          await client.call('POST /v1/ferrets/:ferretId/agenda', {
+            params: { ferretId: ferret },
+            body: request,
+            headers: { 'x-fy-request-id': crypto.randomUUID() },
+          });
           io.out(`Sent. The owner sees it in this ferret's agenda${buzzes ? ' and their phone buzzes' : ''}.\n`);
           return 0;
         },

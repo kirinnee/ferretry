@@ -40,6 +40,7 @@ import {
 import type { RefusalNote } from './refusal-log.ts';
 import { orderRoutesBySpecificity, Router } from './router.ts';
 import { PublicRouter } from './public-router.ts';
+import { callerOf, type ExactlyOnce, RECEIPT_CODES } from './receipts/exactly-once.ts';
 import { timedRoute, type WorkFeed } from './work-feed.ts';
 
 /** How one plugin is serving right now. Read on every call, so a failure or damage after mount is honoured. */
@@ -92,6 +93,11 @@ export interface DispatchBindings {
   readonly failed?: (note: FailureNote) => void;
   /** Hears each served route, by template, with its wall time ({@link WorkFeed}); absent: nothing is measured. */
   readonly work?: WorkFeed;
+  /**
+   * The receipts of `idempotent` routes (CORE-6b). Absent, a call to such a route is refused `503` before its handler
+   * runs: a repeat could not be told from a second request.
+   */
+  readonly receipts?: ExactlyOnce;
 }
 
 /**
@@ -389,15 +395,16 @@ export class Dispatcher {
       );
     const call = { request, params: found.params, ...decision.standing } as CallContext;
     let executed = false;
+    const effect = (given: CallContext): Promise<ApiResponse> => {
+      executed = true;
+      return handle(given);
+    };
     const response = await runInCall({ actor: decision.actor, standing: decision.standing }, () =>
       run(
         this.bindings,
         'route',
         found.route,
-        () => {
-          executed = true;
-          return handle(call);
-        },
+        () => this.once(found.route, call, decision.standing, effect),
         found.route.owner,
         // Decided once, after the handler (and any 304 it chose), before the final check publishes it: only an
         // opted-in route's plain 200 JSON GET.
@@ -423,6 +430,38 @@ export class Dispatcher {
         response,
       });
     return response;
+  }
+
+  /**
+   * The handler of one admitted call, under the route's receipt when the route is `idempotent` (CORE-6b): a call that
+   * carries a request id runs at most once per (caller, route, id), and a repeat is answered from its receipt. `effect`
+   * is the ONLY thing that runs the handler, so a replay or a refusal never counts as an executed (audited) call.
+   */
+  private async once(
+    route: MountedRoute,
+    call: CallContext,
+    standing: object,
+    effect: (call: CallContext) => Promise<ApiResponse>,
+  ): Promise<ApiResponse> {
+    const idempotent = route.idempotent;
+    if (idempotent === undefined) return await effect(call);
+    const receipts = this.bindings.receipts;
+    if (receipts === undefined)
+      return errorResponse(
+        503,
+        'this daemon cannot keep a receipt right now, so it makes no change',
+        RECEIPT_CODES.unavailable,
+      );
+    return await receipts.run(
+      {
+        request: call.request,
+        route: `${route.method} ${route.path}`,
+        caller: callerOf(standing, call.request),
+        windowHours: idempotent.windowHours,
+        reconcile: idempotent.reconcile,
+      },
+      request => effect({ ...call, request }),
+    );
   }
 
   /** Tells Gate about one audited call after its handler settled (`Admission.recorded`); never changes the answer. */

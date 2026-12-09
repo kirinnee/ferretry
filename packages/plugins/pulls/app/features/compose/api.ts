@@ -64,7 +64,12 @@ export async function sendPost(
 ): Promise<PostAnswer> {
   const { kind, ...rest } = payload;
   return PostAnswerSchema.parse(
-    await client.call(ROUTES[kind], { params: paramsOf(address), body: { ...request, ...rest } }),
+    await client.call(ROUTES[kind], {
+      params: paramsOf(address),
+      body: { ...request, ...rest },
+      // The one id of this tap: the daemon posts once per id, however often the call is sent.
+      headers: { 'x-fy-request-id': request.requestId },
+    }),
   );
 }
 

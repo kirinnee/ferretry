@@ -585,10 +585,9 @@ describe('agenda routes', () => {
     // A thrown read is a bug in the adapter and surfaces as the dispatcher's internal error…
     should(listed.status).equal(500);
     should(jsonBody(listed)).have.property('code', 'internal_error');
-    // …and so does a person's answer: its request's receipt cannot be read, which is never read as "no receipt", so the
-    // answer is not attempted (the same status, and nothing applied on a guess).
+    // …and a person's answer is refused by the engine as the daemon's own fault (`corrupt`), nothing applied.
     should(acted.status).equal(500);
-    should(jsonBody(acted)).have.property('code', 'internal_error');
+    should(jsonBody(acted)).have.property('code', 'corrupt');
   });
 
   it('should keep the board out of the warden token’s reach', async () => {

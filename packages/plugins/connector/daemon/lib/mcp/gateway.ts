@@ -244,7 +244,10 @@ export class FleetGateway {
     const body = isMachineAgendaId(sessionId)
       ? { action: 'snooze', id, until }
       : AgendaActionRequestSchema.parse({ action: 'snooze', id, until });
-    await this.json({ method: 'POST', path: agendaPath(sessionId), body }, AgendaListSnapshotSchema);
+    await this.json(
+      { method: 'POST', path: agendaPath(sessionId), body, requestId: this.newRequestId() },
+      AgendaListSnapshotSchema,
+    );
   }
 
   private async json<T>(call: DelegateRequest, schema: z.ZodType<T>): Promise<T> {
