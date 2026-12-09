@@ -5,6 +5,7 @@ import { ENGINE_DIR, type EngineFile } from '../lib/engine/catalog.ts';
 import type { EnginePathsPort } from '../lib/engine/ports.ts';
 import { NOT_THE_PIN_SENTENCE } from '../lib/host/protocol.ts';
 import { VoiceEngineError } from '../../contract/index.ts';
+import { ChildStopped } from '../lib/native/stopped.ts';
 import type { FileProofs } from './file-proofs.ts';
 import type { BulkPort } from './voice-host-client.ts';
 
@@ -48,8 +49,11 @@ export class StateEngineFiles implements EnginePathsPort {
 
   async put(file: EngineFile, chunks: AsyncIterable<Uint8Array>): Promise<void> {
     try {
-      await this.bulk.put({ dir: this.root, name: this.name(file), bytes: file.bytes, sha256: file.sha256 }, chunks);
-      await this.proofs.proved(this.name(file), file.sha256);
+      const written = await this.bulk.put(
+        { dir: this.root, name: this.name(file), bytes: file.bytes, sha256: file.sha256 },
+        chunks,
+      );
+      await this.proofs.proved(this.name(file), file.sha256, written);
     } catch (error) {
       // A download that failed part way (the stream threw) is the caller's own error and passes through.
       if (error instanceof VoiceEngineError) throw error;
@@ -58,6 +62,13 @@ export class StateEngineFiles implements EnginePathsPort {
         throw new VoiceEngineError(
           'hash_mismatch',
           `${file.label} is not the file this version expects, so it was thrown away.`,
+        );
+      // The voice host ended while the file came in (it was stopped, ran out of memory or crashed): say that, not a disk fault.
+      if (error instanceof ChildStopped)
+        throw new VoiceEngineError(
+          'write_failed',
+          `${file.label} was not saved because the voice host stopped. Install again.`,
+          { cause: error },
         );
       throw new VoiceEngineError('write_failed', `${file.label} could not be saved on this machine.`, { cause: error });
     }

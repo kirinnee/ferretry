@@ -143,6 +143,20 @@ describe('download: only the pinned bytes are kept', () => {
     await expect(download(loop, file, () => undefined)).rejects.toBeInstanceOf(VoiceEngineError);
   });
 
+  test('a connection that drops part way through the body is download_failed, not a hash mismatch', async () => {
+    const dropping = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(GOOD.slice(0, 4));
+          controller.error(new Error('connection reset'));
+        },
+      }),
+    );
+    await expect(download({ request: async () => dropping }, file, () => undefined)).rejects.toMatchObject({
+      code: 'download_failed',
+    });
+  });
+
   test('redirects are followed by hand, hop by hop, relative ones resolved against the hop', async () => {
     const asked: string[] = [];
     const http: HttpPort = {
@@ -262,7 +276,7 @@ describe('installFiles', () => {
   });
 });
 
-const NO_BULK = { put: async () => undefined };
+const NO_BULK = { put: async () => ({ device: '1', inode: '1' }) };
 const NO_PROOFS = new FileProofs({
   bulk: { hash: async () => ({ matches: false }) },
   store: { read: async () => [], write: async () => undefined },

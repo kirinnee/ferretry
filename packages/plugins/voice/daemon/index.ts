@@ -9,7 +9,7 @@ import { JevProbe } from './lib/speedups/jev-probe.ts';
 import { SpeedupsService } from './lib/speedups/service.ts';
 import { type CleanupSettings, DEFAULT_CLEANUP_SETTINGS } from './lib/stt/enhancement.ts';
 import { SttEnhancementService } from './lib/stt/enhancer.ts';
-import { FileProofs } from './adapters/file-proofs.ts';
+import { FileProofs, identityOfEtag } from './adapters/file-proofs.ts';
 import { StateEngineFiles } from './adapters/state-engine-files.ts';
 import { StateVerifiedMemo } from './adapters/state-verified-memo.ts';
 import {
@@ -95,7 +95,7 @@ export default implementDaemon(manifest, {
       // The state port's etag (inode, size, mtime, device, ctime), only while it is settled: the identity a row is keyed by.
       identity: async name => {
         const version = await kernel.state.version(MODELS_STATE, name);
-        return version?.settled === true ? version.etag : undefined;
+        return version?.settled === true ? identityOfEtag(version.etag) : undefined;
       },
       nowMs: () => kernel.clock.nowMs(),
       sleep: async ms => await new Promise<void>(resolve => void kernel.clock.after(milliseconds(ms), resolve)),

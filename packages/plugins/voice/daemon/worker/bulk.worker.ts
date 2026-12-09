@@ -26,8 +26,7 @@ async function answer(request: BulkRequest): Promise<HostReply> {
       await puts.chunk(request.put, request.data);
       return { id: request.id, ok: true, kind: 'bulk.put.chunk' };
     case 'bulk.put.end':
-      await puts.end(request.put);
-      return { id: request.id, ok: true, kind: 'bulk.put.end' };
+      return { id: request.id, ok: true, kind: 'bulk.put.end', identity: await puts.end(request.put) };
     case 'bulk.put.abort':
       await puts.abort(request.put);
       return { id: request.id, ok: true, kind: 'bulk.put.abort' };

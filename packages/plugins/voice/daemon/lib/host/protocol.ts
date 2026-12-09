@@ -31,6 +31,15 @@ export interface BulkFile {
   readonly sha256: string;
 }
 
+/**
+ * WHICH FILE a handle was: its device and inode as the state port spells them in a file's etag (inode through `Number`, device in
+ * decimal). The bulk lane says it of the very handle it hashed or wrote, so the daemon can tell whether the name still holds it.
+ */
+export interface BulkIdentity {
+  readonly device: string;
+  readonly inode: string;
+}
+
 type HostRequest =
   | { readonly id: number; readonly kind: 'host.open'; readonly ch: number; readonly program: HostProgram }
   | { readonly id: number; readonly kind: 'host.close'; readonly ch: number }
@@ -48,12 +57,13 @@ export type HostCall = HostRequest extends infer R ? (R extends unknown ? Omit<R
 export type HostAnswer =
   | { readonly kind: 'host.open' }
   | { readonly kind: 'host.close' }
-  /** `matches`: the file is exactly the pin (size and SHA-256). */
-  | { readonly kind: 'bulk.hash'; readonly matches: boolean }
+  /** `matches`: the file is exactly the pin (size and SHA-256); `identity` (only then): which file was hashed. A link is never followed. */
+  | { readonly kind: 'bulk.hash'; readonly matches: boolean; readonly identity?: BulkIdentity }
   /** `put`: the number the chunks and the end name (the request's own id). */
   | { readonly kind: 'bulk.put.begin'; readonly put: number }
   | { readonly kind: 'bulk.put.chunk' }
-  | { readonly kind: 'bulk.put.end' }
+  /** `identity`: which file was written and renamed onto its name. */
+  | { readonly kind: 'bulk.put.end'; readonly identity: BulkIdentity }
   | { readonly kind: 'bulk.put.abort' };
 
 export type HostReply =

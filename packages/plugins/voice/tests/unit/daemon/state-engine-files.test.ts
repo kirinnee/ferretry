@@ -7,6 +7,7 @@ import { StateEngineFiles } from '../../../daemon/adapters/state-engine-files.ts
 import { StateVerifiedMemo } from '../../../daemon/adapters/state-verified-memo.ts';
 import { ENGINE_DIR, type EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import { NOT_THE_PIN_SENTENCE } from '../../../daemon/lib/host/protocol.ts';
+import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 
 const SHA = 'c'.repeat(64);
 const file: EngineFile = {
@@ -19,7 +20,7 @@ const file: EngineFile = {
 const noStore: MemoStorePort = { read: async () => [], write: async () => undefined };
 const state = (): StatePort => new MemoryStateFolder().port([MODELS_STATE, VERIFIED_STATE]);
 
-function files(put: (chunks: AsyncIterable<Uint8Array>) => Promise<void>) {
+function files(put: (chunks: AsyncIterable<Uint8Array>) => Promise<unknown>) {
   const asked: { dir: string; name: string; bytes: number; sha256: string }[] = [];
   const proofs = new FileProofs({
     bulk: { hash: async () => ({ matches: true }) },
@@ -37,6 +38,7 @@ function files(put: (chunks: AsyncIterable<Uint8Array>) => Promise<void>) {
         put: async (target, chunks) => {
           asked.push({ ...target });
           await put(chunks);
+          return { device: '1', inode: '2' };
         },
       },
       proofs,
@@ -69,6 +71,16 @@ describe('the engine files adapter saves a download through the bulk lane', () =
       throw down;
     });
     await expect(dropped.adapter.put(file, none)).rejects.toBe(down);
+  });
+
+  test('a voice host that stopped while the file came in says so (Install again), not a disk fault', async () => {
+    const stopped = files(async () => {
+      throw new ChildStopped('The voice host stopped: it was ended by the system.');
+    });
+    const failure = await stopped.adapter.put(file, none).catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: 'write_failed' });
+    expect((failure as Error).message).toMatch(/voice host stopped. Install again/u);
+    expect((failure as Error).message).not.toMatch(/on this machine/u);
   });
 });
 

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import type { RequestThread } from '../lib/engine/ports.ts';
 import {
   type BulkFile,
+  type BulkIdentity,
   BULK_CHUNK_BYTES,
   type HostCall,
   type HostProgram,
@@ -122,10 +123,10 @@ export interface VoiceHostParts {
 
 /** What the daemon asks of the bulk lane. */
 export interface BulkPort {
-  /** Whether the file is exactly its pin. */
-  hash(file: BulkFile): Promise<{ readonly matches: boolean }>;
-  /** Writes `chunks` as the file (verified against its pin, atomically). Rejects when it is not the pin. */
-  put(file: BulkFile, chunks: AsyncIterable<Uint8Array>): Promise<void>;
+  /** Whether the file is exactly its pin, and (when it is) which file was hashed: a link at the name is refused, never followed. */
+  hash(file: BulkFile): Promise<{ readonly matches: boolean; readonly identity?: BulkIdentity }>;
+  /** Writes `chunks` as the file (verified against its pin, atomically); says which file now holds the name. Rejects when it is not the pin. */
+  put(file: BulkFile, chunks: AsyncIterable<Uint8Array>): Promise<BulkIdentity>;
 }
 
 /** One host process: its pipes, its frames and the calls waiting on it. A new one is made for each start. */
@@ -354,6 +355,8 @@ export class VoiceHost {
   private nextChannel = 1;
   private misses = 0;
   private bulkBusy = 0;
+  /** Downloads open (begun, not yet ended or aborted): the host is busy for all of them, also while the network is slow. */
+  private putsOpen = 0;
   private cancelIdle: (() => void) | undefined;
 
   constructor(private readonly parts: VoiceHostParts) {}
@@ -417,32 +420,54 @@ export class VoiceHost {
   get bulk(): BulkPort {
     return {
       hash: async file => {
-        const reply = await this.bulkCall<{ matches: boolean }>({ kind: 'bulk.hash', ...file });
-        return { matches: reply.matches === true };
+        const reply = await this.bulkCall<{ matches: boolean; identity?: BulkIdentity }>({
+          kind: 'bulk.hash',
+          ...file,
+        });
+        return reply.matches === true && reply.identity !== undefined
+          ? { matches: true, identity: reply.identity }
+          : { matches: false };
       },
       put: async (file, chunks) => {
-        const begun = await this.bulkCall<{ put: number }>({ kind: 'bulk.put.begin', ...file });
-        const inFlight: Promise<unknown>[] = [];
+        // An open download keeps the host busy for ITS whole length: between two chunks the daemon may be waiting on the network
+        // with no call in flight, and the idle timer must not end the host (and the half-written file) then.
+        this.putsOpen += 1;
+        this.bulkBusy += 1;
+        this.cancelIdle?.();
+        this.cancelIdle = undefined;
         try {
-          for await (const chunk of chunks) {
-            for (let at = 0; at < chunk.byteLength; at += BULK_CHUNK_BYTES) {
-              const data = chunk.subarray(at, Math.min(chunk.byteLength, at + BULK_CHUNK_BYTES));
-              const sent = this.bulkCall({ kind: 'bulk.put.chunk', put: begun.put, data });
-              // An unanswered chunk that fails is seen at the next wait, never as an unhandled rejection.
-              sent.catch(() => undefined);
-              inFlight.push(sent);
-              if (inFlight.length >= PUT_WINDOW_CHUNKS) await inFlight.shift();
-            }
-          }
-          await Promise.all(inFlight);
-          await this.bulkCall({ kind: 'bulk.put.end', put: begun.put });
-        } catch (error) {
-          await Promise.allSettled(inFlight);
-          await this.bulkCall({ kind: 'bulk.put.abort', put: begun.put }).catch(() => undefined);
-          throw error;
+          return await this.putFile(file, chunks);
+        } finally {
+          this.putsOpen -= 1;
+          this.bulkBusy -= 1;
+          this.maybeIdle();
         }
       },
     };
+  }
+
+  private async putFile(file: BulkFile, chunks: AsyncIterable<Uint8Array>): Promise<BulkIdentity> {
+    const begun = await this.bulkCall<{ put: number }>({ kind: 'bulk.put.begin', ...file });
+    const inFlight: Promise<unknown>[] = [];
+    try {
+      for await (const chunk of chunks) {
+        for (let at = 0; at < chunk.byteLength; at += BULK_CHUNK_BYTES) {
+          const data = chunk.subarray(at, Math.min(chunk.byteLength, at + BULK_CHUNK_BYTES));
+          const sent = this.bulkCall({ kind: 'bulk.put.chunk', put: begun.put, data });
+          // An unanswered chunk that fails is seen at the next wait, never as an unhandled rejection.
+          sent.catch(() => undefined);
+          inFlight.push(sent);
+          if (inFlight.length >= PUT_WINDOW_CHUNKS) await inFlight.shift();
+        }
+      }
+      await Promise.all(inFlight);
+      const ended = await this.bulkCall<{ identity: BulkIdentity }>({ kind: 'bulk.put.end', put: begun.put });
+      return ended.identity;
+    } catch (error) {
+      await Promise.allSettled(inFlight);
+      await this.bulkCall({ kind: 'bulk.put.abort', put: begun.put }).catch(() => undefined);
+      throw error;
+    }
   }
 
   /** Ends the host (the daemon is stopping). */
@@ -489,7 +514,8 @@ export class VoiceHost {
     this.misses += 1;
     const state = this.channels.get(channel);
     const sentence = `it did not answer in ${Math.round(deadlineMs / 1000)} seconds`;
-    if (this.misses >= MAX_REAL_TIME_MISSES) {
+    // While a download is open the host is not restarted for a late real-time call: that would end the install too (the channel is).
+    if (this.misses >= MAX_REAL_TIME_MISSES && this.putsOpen === 0) {
       this.misses = 0;
       proc.fail(`${sentence}, three times in a row`);
       return;

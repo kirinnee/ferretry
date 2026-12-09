@@ -115,3 +115,31 @@ describe('the bulk lane of the real host', () => {
     expect(await readFile('/proc/self/status', 'utf8')).toContain('Name');
   }, 60_000);
 });
+
+describe('an open download keeps the host alive (M3)', () => {
+  test('the idle timer does not end the host while the daemon waits on the network between two chunks', async () => {
+    const clock = fixedClock();
+    const host = new VoiceHost({ spawn: spawns, clock, command: voiceHostCommand(), idleMs: 5_000 });
+    const size = MIB;
+    const { sha256, chunks } = stream(size);
+    let release: () => void = () => undefined;
+    const stalled = new Promise<void>(resolve => (release = resolve));
+    const slow = (async function* () {
+      let first = true;
+      for await (const chunk of chunks) {
+        yield chunk;
+        if (first) {
+          first = false;
+          await stalled; // the network stalls: no call is in flight to the host now
+        }
+      }
+    })();
+    const done = host.bulk.put({ dir: root, name: 'speech/model', bytes: size, sha256 }, slow);
+    await Bun.sleep(300);
+    await clock.advance(20_000); // four idle periods
+    release();
+    await done;
+    expect((await stat(join(root, 'speech/model'))).size).toBe(size);
+    await host.terminate();
+  }, 60_000);
+});

@@ -1,5 +1,24 @@
 import { type MemoDocument, type MemoRow, VerifiedMemo } from '../lib/native/memo.ts';
+import type { BulkIdentity } from '../lib/host/protocol.ts';
 import type { BulkPort } from './voice-host-client.ts';
+
+/**
+ * What the state port says a file IS right now: `key` is the whole settled identity a memo row is keyed by, `device` and `inode`
+ * are the parts the bulk lane can say of the handle it hashed. The state port looks at the NAME without following a link, so a
+ * link has its own inode here, which no hashed regular file can ever share.
+ */
+export interface FileIdentity extends BulkIdentity {
+  readonly key: string;
+}
+
+/** The identity inside a state-port etag (`inode:size:mtimeMs:device:ctimeNs`); `undefined` for an etag that has no device. */
+export function identityOfEtag(etag: string): FileIdentity | undefined {
+  const [inode, , , device] = etag.split(':');
+  return inode === undefined || device === undefined || device === '' ? undefined : { key: etag, inode, device };
+}
+
+const sameFile = (a: FileIdentity, b: BulkIdentity | undefined): boolean =>
+  b !== undefined && a.inode === b.inode && a.device === b.device;
 
 /** Where the memo is kept between runs. */
 export interface MemoStorePort {
@@ -17,7 +36,7 @@ export interface FileProofsParts {
    * fresh that a later write could share it is no identity at all, and the file is then simply hashed again. \`undefined\` too
    * for a file that is not there.
    */
-  readonly identity: (name: string) => Promise<string | undefined>;
+  readonly identity: (name: string) => Promise<FileIdentity | undefined>;
   readonly nowMs: () => number;
   /** Waits (a fresh file needs a moment before its identity can be trusted). */
   readonly sleep: (ms: number) => Promise<void>;
@@ -47,18 +66,27 @@ export class FileProofs {
   async verify(root: string, name: string, pin: { readonly bytes: number; readonly sha256: string }): Promise<boolean> {
     const memo = await this.load();
     const before = await this.parts.identity(name);
-    if (before !== undefined && memo.has(name, before, pin.sha256)) return true;
+    if (before !== undefined && memo.has(name, before.key, pin.sha256)) return true;
     const answer = await this.parts.bulk.hash({ dir: root, name, bytes: pin.bytes, sha256: pin.sha256 });
     if (!answer.matches) memo.forget(name);
-    // Remembered only when the identity was settled before the read and is the same after it: nothing touched the file meanwhile.
-    else if (before !== undefined && (await this.parts.identity(name)) === before)
-      memo.record(name, before, pin.sha256);
+    // Remembered only when the identity was settled before the read and is the same after it (nothing touched the name meanwhile)
+    // AND the file the lane hashed (its handle's device and inode, a link never followed) is that very file: a link, or a name
+    // swapped for another file, is hashed and answered but never vouched for.
+    else if (
+      before !== undefined &&
+      sameFile(before, answer.identity) &&
+      (await this.parts.identity(name))?.key === before.key
+    )
+      memo.record(name, before.key, pin.sha256);
     await this.save(memo);
     return answer.matches;
   }
 
-  /** A file the bulk lane just wrote and proved against its pin: remembered under the identity it has once that can be trusted. */
-  async proved(name: string, sha256: string): Promise<void> {
+  /**
+   * A file the bulk lane just wrote and proved against its pin: remembered under the identity it has once that can be trusted,
+   * and only if the name still holds the very file the lane wrote (`written`: the device and inode of its handle).
+   */
+  async proved(name: string, sha256: string, written: BulkIdentity): Promise<void> {
     const memo = await this.load();
     let identity = await this.parts.identity(name);
     if (identity === undefined) {
@@ -66,8 +94,8 @@ export class FileProofs {
       identity = await this.parts.identity(name);
     }
     // A file touched in the moment between the two looks is not vouched for: the next load hashes it.
-    if (identity === undefined) memo.forget(name);
-    else memo.record(name, identity, sha256);
+    if (identity === undefined || !sameFile(identity, written)) memo.forget(name);
+    else memo.record(name, identity.key, sha256);
     await this.save(memo);
   }
 

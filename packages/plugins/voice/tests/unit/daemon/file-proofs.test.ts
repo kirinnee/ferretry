@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FileProofs, type MemoStorePort, SETTLE_WAIT_MS } from '../../../daemon/adapters/file-proofs.ts';
+import {
+  type FileIdentity,
+  FileProofs,
+  type MemoStorePort,
+  SETTLE_WAIT_MS,
+} from '../../../daemon/adapters/file-proofs.ts';
 import { MAX_ROW_AGE_MS, type MemoDocument, type MemoRow } from '../../../daemon/lib/native/memo.ts';
 import { hashFile } from '../../../daemon/worker/bulk-ops.ts';
 import type { BulkFile } from '../../../daemon/lib/host/protocol.ts';
@@ -48,11 +53,16 @@ const store = () => {
  */
 const identityOf =
   (settledAfterMs = 0) =>
-  async (name: string): Promise<string | undefined> => {
+  async (name: string): Promise<FileIdentity | undefined> => {
     try {
-      const info = await stat(join(root, name), { bigint: true });
+      // lstat, as the state port does: it describes the NAME (a link is a link), never what the link points at.
+      const info = await lstat(join(root, name), { bigint: true });
       if (Date.now() - Number(info.ctimeNs / 1_000_000n) <= settledAfterMs) return undefined;
-      return `${info.ino}:${info.size}:${info.mtimeNs}:${info.dev}:${info.ctimeNs}`;
+      return {
+        key: `${info.ino}:${info.size}:${info.mtimeNs}:${info.dev}:${info.ctimeNs}`,
+        device: String(info.dev),
+        inode: String(Number(info.ino)),
+      };
     } catch {
       return undefined;
     }
@@ -68,6 +78,11 @@ const parts = (
   nowMs: over.nowMs ?? (() => Date.now()),
   sleep: async (ms: number) => void (await Bun.sleep(ms)),
 });
+/** The device and inode of the file at `name`, as the bulk lane would say of its handle. */
+const handleOf = async (name: string) => {
+  const info = await lstat(join(root, name), { bigint: true });
+  return { device: String(info.dev), inode: String(Number(info.ino)) };
+};
 /** A file written a moment ago is "settled" for these tests once its change time is a few ms old. */
 const settle = async (): Promise<void> => void (await Bun.sleep(30));
 
@@ -206,7 +221,7 @@ describe('proving a file against its pin, once', () => {
         await Bun.sleep(ms);
       },
     });
-    await proofs.proved(NAME, pin.sha256);
+    await proofs.proved(NAME, pin.sha256, await handleOf(NAME));
     expect(slept).toEqual([SETTLE_WAIT_MS]);
     expect(kept.kept.rows.map(row => row.name)).toEqual([NAME]);
     const lane = bulk();
@@ -214,7 +229,94 @@ describe('proving a file against its pin, once', () => {
     expect(lane.asked).toEqual([]);
     await proofs.forget(NAME);
     expect(kept.kept.rows).toEqual([]);
-    await new FileProofs(parts(bulk(), kept.port, { settledAfterMs: 60_000 })).proved(NAME, pin.sha256);
+    await new FileProofs(parts(bulk(), kept.port, { settledAfterMs: 60_000 })).proved(
+      NAME,
+      pin.sha256,
+      await handleOf(NAME),
+    );
     expect(kept.kept.rows).toEqual([]);
+  });
+
+  test('a written file is not remembered when the name no longer holds the file the lane wrote', async () => {
+    await writeFile(join(root, NAME), bytes);
+    const kept = store();
+    await new FileProofs(parts(bulk(), kept.port, { settledAfterMs: 15 })).proved(NAME, pin.sha256, {
+      device: '0',
+      inode: '1',
+    });
+    expect(kept.kept.rows).toEqual([]);
+  });
+
+  describe('a link at the name (the memo vouches for the file that was hashed, never for a link)', () => {
+    const hostile = new TextEncoder().encode('hostile bytes, same pin?');
+
+    test('a name that is a link is refused (never followed) and never remembered, even when its target is the pinned file', async () => {
+      await writeFile(join(root, 'speech/real'), bytes);
+      await symlink(join(root, 'speech/real'), join(root, NAME));
+      await settle();
+      const kept = store();
+      const lane = bulk();
+      const proofs = new FileProofs(parts(lane, kept.port));
+      expect(await proofs.verify(root, NAME, pin)).toBe(false);
+      expect(await proofs.verify(root, NAME, pin)).toBe(false);
+      expect(lane.asked).toEqual([NAME, NAME]);
+      expect(kept.kept.rows).toEqual([]);
+    });
+
+    test('a file proved, then swapped for a link to other bytes, is hashed again and refused: the old row never vouches for it', async () => {
+      await written();
+      const kept = store();
+      const proofs = new FileProofs(parts(bulk(), kept.port));
+      expect(await proofs.verify(root, NAME, pin)).toBe(true);
+      expect(kept.kept.rows).toHaveLength(1);
+      await writeFile(join(root, 'speech/hostile'), hostile);
+      await rm(join(root, NAME));
+      await symlink(join(root, 'speech/hostile'), join(root, NAME));
+      await settle();
+      const lane = bulk();
+      expect(await new FileProofs(parts(lane, kept.port)).verify(root, NAME, pin)).toBe(false);
+      expect(lane.asked).toEqual([NAME]);
+      expect(kept.kept.rows).toEqual([]);
+    });
+
+    test('a link whose TARGET is rewritten later is never trusted: it never had a row', async () => {
+      await writeFile(join(root, 'speech/real'), bytes);
+      await symlink(join(root, 'speech/real'), join(root, NAME));
+      await settle();
+      const kept = store();
+      const lane = bulk();
+      const proofs = new FileProofs(parts(lane, kept.port));
+      expect(await proofs.verify(root, NAME, pin)).toBe(false);
+      await writeFile(join(root, 'speech/real'), hostile);
+      await settle();
+      expect(await proofs.verify(root, NAME, pin)).toBe(false);
+      expect(lane.asked).toEqual([NAME, NAME]);
+    });
+
+    test('a name swapped for another file between the identity looks and the hash is hashed but not remembered (the handle is not the one looked at)', async () => {
+      await written();
+      const kept = store();
+      const moving = bulk();
+      const swapped = {
+        ...moving,
+        hash: async (file: BulkFile) => {
+          // The lane hashed another file (the answer says which); the name's identity looks unchanged to the daemon.
+          const answer = await moving.hash(file);
+          return { ...answer, identity: { device: '0', inode: '1' } };
+        },
+      };
+      expect(await new FileProofs(parts(swapped, kept.port)).verify(root, NAME, pin)).toBe(true);
+      expect(kept.kept.rows).toEqual([]);
+    });
+
+    test('a file replaced by an atomic rename of other bytes is hashed again (new inode)', async () => {
+      await written();
+      const kept = store();
+      await new FileProofs(parts(bulk(), kept.port)).verify(root, NAME, pin);
+      await writeFile(join(root, 'speech/next'), hostile);
+      await rename(join(root, 'speech/next'), join(root, NAME));
+      await settle();
+      expect(await new FileProofs(parts(bulk(), kept.port)).verify(root, NAME, pin)).toBe(false);
+    });
   });
 });
