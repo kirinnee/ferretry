@@ -2,7 +2,7 @@
  * The content-addressed per-file cache the commit hook uses (scripts/gen/lib/file-cache.ts). The property that matters:
  * a warm cache never lets a real violation through, so each test edits an input and sees the answer move.
  */
-import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,6 +21,12 @@ const roots: string[] = [];
 const made: Fixture[] = [];
 const savedCi = process.env.CI;
 const savedOff = process.env.FY_CHECK_CACHE;
+// The cache is off whenever CI is set (and CI sets it), so every test starts with both switches cleared and the
+// ones that test the switches set them themselves.
+beforeEach(() => {
+  delete process.env.CI;
+  delete process.env.FY_CHECK_CACHE;
+});
 afterEach(() => {
   if (savedCi === undefined) delete process.env.CI;
   else process.env.CI = savedCi;
