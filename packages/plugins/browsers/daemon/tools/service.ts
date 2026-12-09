@@ -1296,9 +1296,8 @@ export class BrowserTools {
     return answer.ok ? read : undefined;
   }
 
-  /** A page's reading with every vault secret masked, under one vault open — or refused, never served raw. */
+  /** A page's reading with every vault secret masked, under one vault open (an empty one has nothing to mask) — or refused, never served raw. */
   private async scrubbed(reading: PageReading): Promise<PageReading> {
-    // A reading carries only the parts a page returned, so an empty one has nothing to mask.
     if (Object.keys(reading).length === 0) return reading;
     const covered = await this.readingCovered(reading);
     try {
