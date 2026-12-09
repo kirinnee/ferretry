@@ -61,6 +61,7 @@
         "packages/plugins/agenda/",
         "packages/plugins/catalogs/",
         "packages/plugins/dsh/",
+        "packages/plugins/ferretry-harness/",
         "packages/plugins/layouts/",
         "packages/plugins/mcp/",
         "packages/plugins/pulls/",

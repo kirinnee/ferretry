@@ -1,6 +1,6 @@
 /**
  * The setup scan's command lookup: the daemon's `PATH` first (as for every command), and for `claude` and `codex` ONLY,
- * the folders their installers write to when `PATH` found nothing (`../../contract/harness-fallback.ts`, the one list the
+ * the folders their installers write to when `PATH` found nothing (`harnessFallbackDirectories` in `@ferretry/core-ferrets/contract`, the one list the
  * Claude Code and Codex onboarding lookups use too). A tool installed after the daemon's `PATH` was captured, into a
  * folder that `PATH` never listed, is then found without a restart, and removed, is gone at the next lookup.
  *
@@ -11,7 +11,7 @@
  * The kernel's own lookup searches the caller's `directories` first and `PATH` second; that is the same answer here
  * because `PATH` has just missed, so PATH keeps its precedence.
  */
-import { harnessFallbackDirectories } from '../../contract/index.ts';
+import { harnessFallbackDirectories } from '@ferretry/core-ferrets/contract';
 import { supportedKinds } from '../lib/harness-kind.ts';
 import type { HostPlatform } from './host-platform.ts';
 

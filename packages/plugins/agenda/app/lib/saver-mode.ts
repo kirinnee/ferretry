@@ -63,10 +63,12 @@ const withRolledItems = (board: AgendaListSnapshot, rolled: readonly AgendaItem[
 };
 
 /**
- * The board the Inbox derives a ferret's items from. Outside the mode it IS `held`. In the mode it is the roll-up's items
- * (a roll-up read to the end that does not list a ferret says it has no open items), and when this device also holds the
- * ferret's board, the board's records under the freshest actionable item of the two (`withRolledItems`): a held board
- * never hides a newer roll-up.
+ * The board the Inbox derives a ferret's items from. Outside the mode it is `held`, and until a ferret's board has landed
+ * its items from the roll-up: the roll-up is small and answers first, so the Inbox lists what waits on the owner as soon
+ * as it does, and the board (its resolved records, history and versions) replaces it when it lands. In the mode it is the
+ * roll-up's items (a roll-up read to the end that does not list a ferret says it has no open items), and when this
+ * device also holds the ferret's board, the board's records under the freshest actionable item of the two
+ * (`withRolledItems`): a held board never hides a newer roll-up.
  */
 export const boardWithRollup =
   (
@@ -76,8 +78,9 @@ export const boardWithRollup =
   ) =>
   (daemonId: DaemonId, sessionId: string): AgendaListSnapshot | undefined => {
     const board = held(daemonId, sessionId);
-    if (!saver || isMachineAgendaId(sessionId)) return board;
+    if (isMachineAgendaId(sessionId)) return board;
     const rolled = rollup.boards.get(daemonId)?.get(sessionId);
+    if (!saver) return board ?? (rolled === undefined ? undefined : boardOfRollup(sessionId, rolled));
     if (board !== undefined) return rolled === undefined ? board : withRolledItems(board, rolled);
     if (rolled !== undefined) return boardOfRollup(sessionId, rolled);
     return rollup.complete.has(daemonId) ? boardOfRollup(sessionId, []) : undefined;

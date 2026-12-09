@@ -16,7 +16,7 @@
 import { type Brand, InstantSchema, NonEmptyStringSchema, NonNegativeIntegerSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { ModelDiscoverySchema } from './model-discovery.ts';
-import { malformedSecretReference } from '@ferretry/core-vault/contract';
+import { malformedSecretReference, secretReference, secretReferencesIn } from '@ferretry/core-vault/contract';
 import { HarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { HarnessKeyOnWireSchema } from './harness-words.ts';
 import { nameLooksLikeKey, storedEnvironmentIssue } from './secret-shape.ts';
@@ -90,6 +90,22 @@ export type LoginStatusReason = z.infer<typeof LoginStatusReasonSchema>;
 /** Where a credential is kept (C3). */
 export const LoginStoreSchema = z.enum(['host', 'ferretry', 'environment']);
 export type LoginStore = z.infer<typeof LoginStoreSchema>;
+
+/**
+ * Which pool a login belongs to. A login with no pool is never an automatic move's target and is never moved by one
+ * (fail closed): the owner says `personal` or `work` before Ferretry may shift ferrets on or off it.
+ */
+export const LoginPoolSchema = z.enum(['personal', 'work']);
+export type LoginPool = z.infer<typeof LoginPoolSchema>;
+
+/** The provider a login really is, for a `store: environment` login whose harness does not say (a Claude 1-year token). */
+export const LoginProviderSchema = z.enum(['anthropic', 'openai']);
+export type LoginProvider = z.infer<typeof LoginProviderSchema>;
+
+/** Why a login ended. `time_limit` is the provider's own cap; `refresh_expired` an unrenewable refresh; `revoked` and `rejected` the provider's refusal. */
+export const LOGIN_ENDED_REASONS = ['time_limit', 'refresh_expired', 'revoked', 'rejected'] as const;
+export const LoginEndedReasonSchema = z.enum(LOGIN_ENDED_REASONS);
+export type LoginEndedReason = z.infer<typeof LoginEndedReasonSchema>;
 
 /** One credential's status: the word, the sentence that explains it, and how old the evidence is. */
 export const LoginStatusSchema = z.strictObject({
@@ -409,6 +425,14 @@ export const LoginBudgetSchema = z.strictObject({
 });
 export type LoginBudget = z.infer<typeof LoginBudgetSchema>;
 
+/** A login that ended: the sign-in counter it ended at, why, and since when. */
+export const LoginEndedSchema = z.strictObject({
+  signIn: NonNegativeIntegerSchema,
+  reason: LoginEndedReasonSchema,
+  since: InstantSchema,
+});
+export type LoginEnded = z.infer<typeof LoginEndedSchema>;
+
 /** One credential, as the Sign-ins tab shows it. */
 export const LoginViewSchema = z.strictObject({
   id: LoginIdSchema,
@@ -451,6 +475,18 @@ export const LoginViewSchema = z.strictObject({
   signOut: LoginSignOutSchema,
   /** `store: environment` only: its variables, its preset, what it still needs and its Test. */
   environment: LoginEnvironmentSchema.optional(),
+  /** The pool the login file names. Absent: never an automatic move's target and never moved by one (fail closed). */
+  pool: LoginPoolSchema.optional(),
+  /** The provider the login really is (a `store: environment` Claude token login says `anthropic`). */
+  provider: LoginProviderSchema.optional(),
+  /**
+   * The sign-in COUNTER: it goes up each time the login is signed in, or a read finds it alive after being dead. Every
+   * effect of a login ending is keyed by login id plus this number, so a replay does nothing twice. (Named apart from
+   * `signIn`, the act above.) Absent until a reader sets it.
+   */
+  signInCounter: NonNegativeIntegerSchema.optional(),
+  /** Set while the login is ended: which sign-in ended, why and since when. A level, re-stated on every read while it holds. */
+  ended: LoginEndedSchema.optional(),
 });
 export type LoginView = z.infer<typeof LoginViewSchema>;
 
@@ -1143,6 +1179,26 @@ export const HarnessLoginSubmissionSchema = z.discriminatedUnion('outcome', [
 ]);
 export type HarnessLoginSubmission = z.infer<typeof HarnessLoginSubmissionSchema>;
 
+// ── The Claude 1-year token login (request and answer shapes only; no route serves them yet) ──────────────────────────
+
+/** `POST /v1/logins/:loginId/token/start` answers where the person signs in; the token itself never leaves the daemon. */
+export const LoginTokenStartResponseSchema = z.strictObject({ url: HarnessLoginVerificationUrlSchema });
+export type LoginTokenStartResponse = z.infer<typeof LoginTokenStartResponseSchema>;
+
+/**
+ * `POST /v1/logins/:loginId/token/code`: the one code a person brings back. WRITE-ONLY AND SINGLE-USE, like
+ * {@link HarnessLoginCodeSubmitSchema}: kept nowhere, in no status, message or log line.
+ */
+export const LoginTokenCodeRequestSchema = z.strictObject({ code: z.string().min(1).max(4_096) });
+export type LoginTokenCodeRequest = z.infer<typeof LoginTokenCodeRequestSchema>;
+
+/** The answer to a code: `{ ok: true }`, or a refusal in a sentence (the token is never in either). */
+export const LoginTokenCodeResponseSchema = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true) }),
+  z.strictObject({ ok: z.literal(false), reason: NonEmptyStringSchema }),
+]);
+export type LoginTokenCodeResponse = z.infer<typeof LoginTokenCodeResponseSchema>;
+
 // ── Config files (§9.2): `logins/<id>.yaml`, `endpoints/<id>.yaml`, `models/<name>.yaml` ──────────────────────────
 //
 // COPIED from today's `packages/fleet/src/lib/account/{schema,budget,disabled,environment}.ts`,
@@ -1220,10 +1276,27 @@ export const LoginHalfSchema = z.strictObject({
 /** How a login is kept: the host's own sign-in, Ferretry's own copy of a harness login, or environment variables. */
 export const LoginStoreFileSchema = z.enum(['host', 'ferretry', 'environment']);
 
+/**
+ * A login's long-lived token, as a login file names it: exactly one `${secret:NAME}` reference and nothing else. The
+ * value is in the Vault; a raw token (or a reference mixed with text) is refused.
+ */
+export const LoginTokenReferenceSchema = z.string().refine(
+  value => {
+    const names = secretReferencesIn(value);
+    const [name] = names;
+    return names.length === 1 && name !== undefined && value === secretReference(name);
+  },
+  { message: 'a token is written as exactly one secret reference, like ${secret:CLAUDE_TOKEN_WORK}' },
+);
+
 /** `config/logins/<id>.yaml`. A secret travels as `${secret:NAME}`, never a value. */
 export const LoginFileSchema = z.strictObject({
   harness: HarnessKindSchema,
   store: LoginStoreFileSchema.default('ferretry'),
+  pool: LoginPoolSchema.optional(),
+  provider: LoginProviderSchema.optional(),
+  token: LoginTokenReferenceSchema.optional(),
+  tokenIssuedAt: InstantSchema.optional(),
   label: z.string().min(1).optional(),
   clonedFrom: z.string().min(1).optional(),
   clonedFromDaemon: z.string().min(1).optional(),

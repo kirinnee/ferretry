@@ -1,0 +1,364 @@
+# Voice: voice mode
+
+> Part of the voice docs: [index](../voice.md). Hands-free chat with one ferret: the panel, the phone fallback, barge-in, first-run setup, pause detection, and the agent gate. The machine's engine is [host.md](host.md); the stream is [stream.md](stream.md); what is spoken back is [reply-voice.md](reply-voice.md).
+
+### The voice mode panel
+
+Hands-free chat with the ferret whose page you are on. **Voice mode** is a button in the composer's tools
+(`composer.tools`, beside dictation); the panel stands where the composer was, through Conversation's
+**`conversation.composer`** slot (a replace slot, like `conversation.row-body`; the chat offers it only on a ferret's own page, never
+under an agenda item's reply box). Voice's own code is `app/components/voice-mode-panel.tsx`, `voice-mode-button.tsx` and
+`app/lib/voice-mode/voice-mode-store.ts`.
+
+- **Pressing it** first reads `GET /v1/voice/engine`. Speech not installed or still installing leaves the composer where it
+  is and says why in one sentence above it (with where to install: Settings › Voice › Voice mode). It never installs by
+  itself: that download is the person's press, with its size shown. A machine that cannot be reached starts voice mode on the
+  phone's own engine instead ([Phone fallback](#phone-fallback-the-phones-own-engine)).
+- **The composer is hidden, never dropped.** The panel renders the chat's composer in the same place with `display: none`,
+  so the draft, caret and attachments are the very ones that come back on **End**. Nothing is sent from the draft.
+- **One `chat` stream** (`purpose: 'chat'`, this ferret) opens as soon as voice mode is on, and every stream rule above holds:
+  the **machine** sends each utterance once, right after the pause (owner decision O1), as the person's own `(voice) `
+  message; a device that stops answering sends nothing; muted time is zero samples; the chat needs `voice.use` AND
+  `fleet.use`. The panel only shows what the machine reports: **Loading speech on <machine>…**, **Listening**, **Hearing
+  you…** with the live words (greyed while they may still change, firm when final), **Muted**, and **Working…** while the
+  ferret's turn runs. The ferret's turn is the chat's own live reading, handed to the slot, so an unread or cached turn is
+  never claimed as working.
+- **Replies are spoken, by the machine's voice when it has one.** Voice mode turns **Auto-read** on for that ferret whatever the
+  device's switch says (the switch itself is untouched); a `<voice>` reply is what it reads (unit 1). While the panel is on, the
+  page's read-aloud controller speaks through the machine's reply voice over the same stream (`createMachineSpeaker`,
+  attached with `ReadAloudController.attach`), and the stream is opened with `reply: 'machine'`. A machine with no reply voice
+  (`absent`), or one that fails on the first line before any sound, hands the same words to **the device's own voice** instead;
+  a line that fails after it was heard is never read again by another voice. A reply voice that is still **loading** takes the
+  line and speaks when it is ready (a Kokoro load is seconds; switching voices mid-conversation would be worse). The sound
+  output is made inside the tap on the Voice mode button and handed to the panel (iOS lets sound start only from a tap).
+  **The microphone stays open under the machine's voice** (echo cancellation is on in the capture) **and is muted under the
+  device's voice**: a speech-synthesis voice is not part of the page's audio graph, so nothing proves the browser removes it
+  from the microphone, and the machine would send the reply back as the person's own words. The panel says which is on.
+- **It ends, and says why.** **End voice mode** tells the machine, closes the stream, stops the microphone and gives the
+  composer back. A refused permission (the machine's own sentence, or one for its close code: 4401 voice, 4403 fleet), a
+  refused microphone, or a browser that cannot open a stream also give the composer back and leave one sentence above it until
+  dismissed. A machine that fails for any other reason does not end it: the loop moves to the phone. Leaving the
+  chat, or a question taking the composer's place, ends it; it never restarts by itself on return.
+- **Measured here (2026-11-24, real Chrome, real engine).** Chrome's fake microphone plays `clip-5s.wav` ("Please fix the
+  login redirect and run the tests again", with 1 s of silence before it) into the shipped `browserMic`; the panel's stream
+  runs over a WebSocket to the daemon's real `VoiceStream` and the real Parakeet + Silero (`tests/realworld/voice-mode.realworld.test.ts`,
+  `FY_VOICE_MODE_REAL=1`). The panel showed interim words while the clip played and firm words at the end; the machine sent
+  **one** message, `(voice) Please fix the login redirect, and run the tests again.`, id `<stream>:1`, and nothing more over
+  3 s of trailing silence and End. **From the last word to the send: 3.1–3.2 s** in four runs (the 1.5 s pause, then the
+  final decode, then the nonce echo). The ferret was a recorder, not a live one: a real ferret needs a harness login and spends a
+  turn, and the send is the same function the daemon hands the stream.
+  **A finding about the stream, not the panel:** on a busy box (load average 7–10) **6 of 12 runs lost the turn** with
+  `engine_behind` and the sentence "This machine is too busy to keep up": an interim decode that takes over 2 s trips the
+  stream's "more than 2 s of unseen audio" rule, so the panel says "The machine could not turn that into words. Try again." and
+  sends nothing (it never sends a lost turn). The panel is honest about it; whether the rule should wait for the decode is the
+  stream's to decide (unit 4's latency follow-up).
+- **Declared gaps.** A keyboard shortcut and a palette entry for it are not built.
+
+### Phone fallback: the phone's own engine
+
+**Built (voice mode unit 8).** Voice mode runs on the machine; the phone's own engine is only ever the fallback (owner
+decision 2026-11-23). The same panel, the same two buttons and the same hidden composer carry on, with a banner at the top
+of the panel (`data-voice-mode-banner`, `data-engine="phone"`) that says why for as long as it is there. There are three ways in, and
+nothing else starts it:
+
+1. **The machine cannot be reached when Voice mode is pressed** (`GET /v1/voice/engine` fails): "Your machine cannot be
+   reached, so voice mode runs on this phone's own speech."
+2. **The machine's stream ends for any reason but a refused permission or a person's End** (the route dies mid-chat, a close
+   with no code, `4408` it stopped hearing the phone, `4429` busy, `4450` too slow, `1011` speech failed, a protocol
+   error). The loop moves to the phone and the banner says why, in the machine's own sentence when it gave one. A refused
+   permission (`4401`, `4403`) is **not** routed round: the owner said this device may not, and the phone would be doing it
+   anyway.
+3. **The person chose "Keep audio on this phone"** (Settings › Voice › Voice mode; `voiceModeOnPhone` in this browser's
+   live-voice settings, off by default). The machine is then not asked at all, and the banner says that is why.
+
+What the phone's engine is: the dictation engine the person already chose (Settings › Voice: Parakeet on this device, the
+browser's voice, the others), driven by `useDictation` as a person would drive it, into an empty draft that is never shown
+(`afterDictation: 'insert'`; the transcription log and debug ring are not written: voice mode is not a dictation the person
+asked to keep). The phone watches its own microphone level for the pause (`lib/voice-mode/phone-loop.ts`: speech heard, then
+**1.5 s** of quiet, the machine's own pause, so the rhythm is the same), or, for an engine that lends no microphone tap (the
+browser's voice), the words standing still for as long. Then it stops the take and **sends it itself**, through the ordinary
+`POST /v1/ferrets/:ferretId/send`, as `(voice) <words>` with a send id of its own (`phone-<uuid>:<n>`) in both the body and
+`x-fy-request-id`: a send that fails is tried once more with the **same** id, so a lost answer never sends twice, and one that
+still fails says "Not sent: <the route's sentence>" and keeps listening. Sends go out one at a time, in the order spoken. The
+send needs `fleet.use`, as a typed send does. Replies are read by the device's voice (Voice mode turns Auto-read on), and the
+microphone is off while one is read (the take is stopped, then restarted a moment after: no reply can be heard and sent back as
+the person's words). Mute stops the take too.
+
+If the engine cannot listen at all (no dictation engine chosen yet, the microphone refused, the engine unavailable), voice mode
+**ends** with the engine's own sentence and the composer comes back: nothing else would ever send.
+
+**Declared gaps.** The fallback is one way: the phone does not go back to the machine by itself (End, then Voice mode again, asks
+the machine first). A machine that is wholly unreachable cannot take the phone's sends either: the panel says "Not sent" for each.
+The phone engine has no live words unless the chosen engine gives them (the browser's voice does; Parakeet does with
+"Live words"). Real-device proof (a phone's own Parakeet in a real chat) is the owner's: the harness below scripts the engine.
+
+**Measured here (2026-11-24, real Chrome).** `tests/integration/app/voice-mode-panel.visual.test.ts`: the machine's stream is
+dropped 600 ms into a chat (`1006`); the panel moves to the phone engine (banner "Lost Studio Mac, so voice mode carries on
+with this phone's own speech."), the machine's microphone is released, a scripted engine hears one sentence, the pause is found
+from the microphone level and `(voice) Please check the build` is sent once. A machine unreachable on press starts on the phone
+with no stream opened. At 390 and 1440 px, light and dark: no sideways scroll, 44 px controls.
+
+### Barge-in: talking over a reply
+
+While the **machine's** voice speaks, the microphone stays open and the page listens for the person: **300 ms of speech**
+(`BARGE_IN_MS`) stops the sound at once, hushes the machine, and the panel says **Stopped. Go ahead, I am listening.** The
+machine hears the same speech and sends it after the pause as usual, so the person just carries on.
+
+- **The detector** (`app/lib/voice-mode/barge-in.ts`) is pure: it is fed the microphone's 40 ms units exactly as they are sent
+  (zeros while muted, so a muted person never interrupts and nothing of the room is heard here). A unit is **speech** when its
+  RMS is at least **0.02** and at least **3× the room's level** (the quietest tenth of the last 3 s, which includes whatever
+  echo is left under the reply). A quiet stretch of under **120 ms** inside speech does not restart the count. It fires once,
+  at the unit that completes 300 ms (the eighth, 320 ms of audio), then starts over; it only fires while a reply is playing.
+- **The hush.** `VoiceStreamHandle.hush()` stops the player, sends a **`hush` text frame** (the same fixed 1,024 bytes as a
+  `speak` frame, `encodeHushFrame`; `decodeLineFrame` reads either) and ignores the sound of every line sent before it that
+  is still on the wire. The machine drops every line not yet spoken and every sound not yet sent, and throws away the line it
+  is making when it finishes (it cannot be interrupted mid-sentence). Nothing is reported back. A stream that did not ask for
+  the reply voice that sends one is a protocol error, like a `speak`.
+- **The drop.** `VoiceStreamHandle.drop(ids)` sends a **`drop` text frame** per line (`{t:'drop', id}`, the same fixed size) for a
+  line that was sent and nobody has heard: the machine takes it out of its queue, does not send any sound made for it and throws
+  it away if it is being made. A line whose first sound has gone down is left to finish (the person has heard its start), and the
+  browser ignores sound of a dropped line that still arrives.
+- **What the person heard (V2) and the note to the ferret (V3).** The device is the only one that knows how much of a reply reached
+  the person's ears, so when the PERSON stops it (they talked over it, or said stop) the hush frame carries **`cut`**:
+  `{id, samples}`, line `id` had played `samples` samples (16 kHz) of its sound and every line before it had played whole. The
+  player (`reply-player.ts`) works that out from the schedule it keeps (less the output latency the browser reports);
+  `VoiceStreamHandle.interrupt()` sends it, where nothing had played yet means `{id: 0, samples: 0}`, "nothing heard". A
+  reading that is only replaced by the next one, or that failed, sends the plain hush (no `cut`) and nobody is told anything.
+  Numbers only: no audio and no words go up. The machine (`daemon/lib/stream/said.ts`) holds the words of every line it was
+  asked to speak and the length of each piece it made, and walks them in order: every line before the cut whole, the cut line up
+  to its samples, the rest not at all. **Pieces are exact boundaries; inside a piece the word position is an estimate** (the share
+  of the piece's sound that played times its words, rounded down; the voice returns no word timings), so the note is right to
+  about **a word or two either way**, and `instructions/voice.md` says so to the ferret. A line that was dropped, or that the
+  machine could not speak (the device reads it itself), is not counted. The words live in the stream's memory only: never audio,
+  never a log line (the log carries counts), gone when the stream ends. Then the note is
+  `[heard up to: "<last 12 words heard>"; not heard: "<first 30 words not heard>"]` (`heard up to: nothing` when nothing was; a
+  `…` marks a cut-short quote; a reply heard to its end makes no note). It is **prefixed to the person's next `(voice)` message**
+  (`[heard …] (voice) <words>`, the message's own send id), or **sent on its own** when the person said nothing: a turn with no
+  words sends it at once, a stop with no speech after it sends it one pause later, under its own id `<streamId>:heard:<n>`
+  (one per cut-in). A refused send keeps the note for the next message; a second cut before the ferret was told adds what was not
+  heard and keeps the newer place. Declared gap: the phone's own voice (no machine stream) reports no position, so it tells the
+  ferret nothing; and a reply the person talked over softly enough that barge-in never fired is not noted either.
+- **Speaking while the ferret works (V4).** A `<voice>` line the ferret finishes mid-turn is handed to the machine's voice at
+  once, behind the piece that is playing, and never waits for the turn to end (`useLiveVoiceLines` reads the closed lines of
+  the rows; `createLiveLines` is the machine voice). Progress lines can arrive faster than they are spoken, so a waiting line is dropped only when it is **known to be progress**: the ferret used a
+  tool after it (a turn's result is never followed by one; the turn's state is no evidence, because the last line of a result is
+  read before the turn says it ended), nobody has heard any of it, and a newer line is waiting behind it. **When unsure, a line is
+  kept**: the first line of the turn, any line the ferret has not worked past (so every part of a result, even a result of several
+  lines, and a result that finishes just before the next turn begins) and a line already being heard are never dropped. History, a
+  cached copy of the rows and a hidden tab are never said. **The reading at the end of the turn says exactly what was not played**:
+  each line is followed through playback (its sound has finished AND the player has none left), a line that failed to be made,
+  that the person talked over or whose stream went away is read, a line dropped on purpose is never read, and a line still being
+  said is not said twice. A machine without its reply voice takes no live line, so that reading says the reply on the device's voice
+  as before. Declared gap: a line that fails to play only AFTER the reading of the turn's end was decided is not read.
+- **Measured here (2026-11-24).** On the recorded clip (`clip-5s.wav`) over a faint room hiss, the detector fires at the
+  ninth unit, **360 ms into the clip** (its first words are at the third unit: about 300 ms of speech). In the panel harness
+  (real panel, stream client, speaker, controller and detector; fake machine, microphone and sound) seven loud units change
+  nothing and the **eighth stops the sound in that very unit**, with the hush frame sent and the speech reaching the machine
+  untouched. The same speech at a tenth of the volume (a faint echo) does not fire.
+- **Declared gaps.** Echo is the risk: with the reply on speakers, whether the browser's echo cancellation leaves the
+  reply under the bar can only be proved on the owner's laptop and phone (a headless browser has no echo); the two numbers to
+  tune are 0.02 and 3×. The detector is energy, not words: a loud noise held for 300 ms stops a reply. The device's own voice
+  is not talked over (see above).
+
+### Setting voice mode up on first run (the Voice step)
+
+First-run onboarding's **Voice** step (a client step: it configures this browser) carries a **Voice mode** section under
+"Test your audio", so a fresh install walks the whole of it: **install** the machine's speech engine, **pick the reply
+voice** (Kokoro on the machine is the default; ElevenLabs shows only with the person's own key) and a **Talk to test that
+stops by itself after 10 seconds**. It is not a second implementation: it is Settings › Voice › Voice mode drawn inside the
+step (`features/onboarding/voice-mode-setup.tsx`, handed to the step as its `voiceMode` slot), so what Install calls is the
+engine's own public route (`POST /v1/voice/engine/install`), and a machine whose engine is fetched natively or falls back to
+WebAssembly needs nothing different here.
+
+It is **optional and skippable**. The section says so ("Finish later in Settings › Voice"); the step's Next never waits for
+it (the machine downloads on its own, and the step is not held busy), and the frame's **Later** leaves the whole step for
+Settings. It writes nothing to this device: each press is the machine's own install or setting, and what Next saves
+(this device's dictation engine) is exactly what it was without the section. Talk to test takes `limitMs` (10 s here, and
+none in Settings): at the limit it ends the stream, tells the machine, and says "Stopped after 10 s."
+
+Proof: `tests/integration/app/voice-mode-setup.visual.test.ts` over a fake machine (`fixtures/fake-machine.ts`) at 390 and
+1440 px, light and dark: install is one call and ends Ready, the reply voice installs and Hear it speaks, the device is
+written nothing and Next's commit is unchanged, the test stops itself in about 10 s, no sideways scroll, 44 px controls.
+
+### Sounds: "I heard you" and "it is speaking"
+
+Two short, quiet sounds make voice mode feel instant (V-4). Both are made in WebAudio on this device (no file), at most **once per turn** each, and never while Mute is on:
+
+- **Heard** (880 Hz, 120 ms, about -18 dBFS): the first snapshot whose state turns `working` for the turn. The machine sets that at the pause, before it decodes, so the tick arrives about one downlink unit after the pause rather than after the send (D).
+- **Speaking** (1175 Hz): the first sound of the first reply line of the turn.
+
+The sounds come from one audio context made inside the tap that starts voice mode (`unlockEarconContext`, called by the Voice button), because a browser, iOS above all, lets sound start only from a gesture. Settings › Voice › Voice mode › **Sounds** turns both off for this device (on by default; `voiceModeSounds` in the device's live-voice settings). The code is `app/lib/voice-mode/earcon.ts` (the sounds) and `app/features/settings/earcon-row.tsx` (the switch and the listener, registered into V-0's `banner` and settings-row slots). Not yet measured: last word to earcon on the V-8 rig (target: pause + 0.3 s on a clean link).
+
+## Pause detection (the end of a spoken turn)
+
+**Dropped by the owner (!A525).** v4 built a turn endpointer (_has this person finished their turn?_) and
+a scoring helper for it, but never mounted either on a screen. Both files, their tests and the noise harness are
+deleted. The shared loudness math in `lib/stt/energy.ts` stays, used by `near-live.ts`. Voice mode (built) does not use an
+endpointer of that kind: **the machine ends a turn after a fixed pause** (1.5 s by default; quick 1.0 s, thinker 2.5 s;
+`PAUSE_STYLES` in `contract/stream.ts`), found by the voice detector in the machine's engine ([the stream](stream.md)).
+The measurements below are of the deleted endpointer and are kept as history.
+
+### Archived measurements (the deleted endpointer)
+
+Kept as history only: the harness that produced these numbers (`turn-endpointer-noise.ts`) is deleted, and
+the rest of this section is not a description of anything built. Its audio was generated, so no
+recording of any person was ever involved.
+
+- **Speech** is synthetic: harmonic voices with vowel formants, syllable envelopes with shallow valleys,
+  fricative bursts, breaths between words, phrase pauses, and a last word that trails off in 30 % of
+  turns. Every word's true start and end is known. Talkers are 75 % normal (voiced RMS 0.05–0.12) and
+  25 % soft (0.025–0.05).
+- **Noise beds** are synthetic too: an empty room; a fan (low-passed noise, a 100/200/300 Hz hum and a slow
+  wobble); a café (distant babble and clinks); a TV (a competing voice and a steady chord).
+- **Fixtures** are three scripted pause habits: _steady_ (reads a prepared sentence), _coding_ (mostly
+  short, some thinking pauses) and _hesitant_ (long hesitations are common). The pause lengths are
+  **invented** to span those habits.
+- Each turn is 1.5 s of bed, the turn mixed into it, then 6 s of bed. The audio is cut into 20 ms
+  frames by the shipped `energy.ts` and fed to the real endpointer with all three presets.
+- **False send (noise)** — the turn ended although the person had really been quiet for **less than the
+  configured pause**. This is scored **strictly**: a real gap of 1,400 ms at Normal (1,500 ms) is a false
+  send, not a cut-off. It is the endpointer's own error and what the 2 % target is about. A word's onset
+  or tail can sit under the loudness threshold, so a **second, tolerant column** forgives a real gap within
+  **150 ms** of the setting (a "near miss"); both rates are published, and the strict one is the headline.
+  **Cut-off (by design)** — the person really paused at least as long as the setting, then spoke. Nothing
+  is wrong; it is the price of a setting, and it depends only on the invented pause habits.
+  **Late** — the turn ended more than 1 s after the last word plus the pause. **Missed** — it never ended
+  in the 6 s after the last word. The nobody-talking rate runs exactly 10 minutes of bed per row and is
+  divided by the audio actually fed.
+
+**Normal (1.5 s), 200 turns per row, seed 7, 0.03 ceiling, strict scoring:**
+
+| Bed (RMS)  | False sends, strict | False sends, ±150 ms forgiven | Cut-offs (by design, _coding_) | Late > 1 s | Missed | Ended vs. last word + 1.5 s, p50 / p95 | False starts per hour, nobody talking |
+| ---------- | ------------------: | ----------------------------: | -----------------------------: | ---------: | -----: | -------------------------------------: | ------------------------------------: |
+| room 0.002 |                0.0% |                          0.0% |                          22.5% |       0.0% |   0.0% |                            +5 / +17 ms |                                     0 |
+| fan 0.004  |                0.0% |                          0.0% |                          17.5% |       0.0% |   0.0% |                            −1 / +14 ms |                                     0 |
+| fan 0.008  |                1.5% |                          0.0% |                          23.5% |       0.0% |   0.5% |                           −13 / +13 ms |                                     0 |
+| fan 0.012  |                1.0% |                          0.5% |                          22.5% |       0.0% |   2.5% |                            −22 / +6 ms |                                     0 |
+| fan 0.02   |                1.0% |                          0.5% |                          23.5% |       0.5% |   0.5% |                           −20 / +10 ms |                                     0 |
+| café 0.008 |                0.0% |                          0.0% |                           0.5% |       3.0% |  95.0% |                       +2125 / +4136 ms |                                   222 |
+| café 0.015 |                0.0% |                          0.0% |                           0.0% |       8.5% |  87.0% |                       +1705 / +3597 ms |                                   258 |
+| café 0.025 |                0.0% |                          0.0% |                           0.0% |       0.0% | 100.0% |                                      – |                                    48 |
+| TV 0.01    |                0.0% |                          0.0% |                           0.0% |       0.0% | 100.0% |                                      – |                                    30 |
+| TV 0.02    |                0.0% |                          0.0% |                           0.0% |       0.0% | 100.0% |                                      – |                                    30 |
+
+**Is the < 2 % false-send target met at Normal? Yes for the room and fan beds, under strict scoring — with
+little margin.** Across the five room and fan rows the endpointer cut someone off early in **7 of 1,000**
+turns (0.7 %; the 95 % upper bound is about 1.4 %); the worst single row is 1.5 % (fan 0.008). The
+tolerant column (forgiving a real gap within 150 ms of the setting) gives **2 of 1,000** (0.2 %). An earlier
+version of this page reported only the tolerant figure, with the slack undocumented; the strict figure is
+the honest one. Of the 7, five were near misses (a real gap of 1,440–1,495 ms against a 1,500 ms
+setting), and two were soft talkers (RMS 0.036–0.038) under the two loudest fans, where a voice about as
+loud as the noise is not separable by loudness. The target is **not** met in café and TV babble (see
+below), though there it fails by waiting, not by cutting off.
+
+- Ending lands within about ±25 ms of the ideal in the room and fan rows, and at most 0.5 % of those turns
+  are late.
+- **Quick is not as safe**: strict false sends are 7.0 % at fan 0.012 and 5.5 % at fan 0.02 (2.8 % across
+  the five room and fan rows; about 60 % are near misses). Thinker is 0.6 % across the same rows (worst
+  row 1.5 %). The 2 % target is for Normal.
+- **The ceiling** (fans only, 150 turns per row, Normal, strict scoring). With near-live's 0.015 ceiling a
+  0.012 fan ended 30 % of turns more than a second late and a 0.02 fan never ended one (100 % missed). At
+  0.05 a 0.02 fan left 24 % of turns unfinished and strict false sends rose to 2.7 % (1.3 % at fan 0.008
+  and 0.012). At 0.03 the same fans were 1.0 % false sends with 0.5 % missed at fan 0.02, so 0.03 is the
+  best of the three.
+- **Café and TV babble is a known gap.** Babble is speech-shaped, so no loudness rule can tell it from
+  you: turns end late (3–8.5 % over a second) or never (87–100 %), and an unattended room starts 30–258
+  phantom "speech" an hour. It fails in the **safe direction**: it does not send early, it
+  waits, and the 120 s cap, **Send now** and the **End** button still work. A real fix needs a speech
+  detector rather than a loudness one (a small Silero VAD in the speech worker, plan §4.1) or a spoken
+  "send it" mode for noisy rooms. Neither is built.
+
+### Why 1.5 s is the default
+
+| Fixture (fan 0.008)           | Quick 0.9 s | Normal 1.5 s | Thinker 2.5 s |
+| ----------------------------- | ----------: | -----------: | ------------: |
+| _steady_ (prepared sentence)  |        9.0% |         0.0% |          0.0% |
+| _coding_ (thinking pauses)    |       54.0% |        23.5% |          5.5% |
+| _hesitant_ (long hesitations) |       79.0% |        51.5% |         26.0% |
+
+Cut-offs here are **properties of the three invented scripts, not measurements of people**; read them
+as the shape of the trade-off. Quick cuts off more than half of the _coding_ turns (54 %), which is why it is
+not the default. Thinker costs one extra second on **every** turn to bring the _coding_ cut-offs from 23.5 % to
+5.5 %, and Normal is the point where a prepared sentence is never cut (0 %). A cut-off is
+also recoverable: after the pause comes the 1.5 s send countdown (**Hold** / **Send now**), and
+speaking again during it cancels the send. Total time from your last word to "sent" is therefore the
+pause plus the countdown plus STT and clean-up, an estimated 3.4–5.5 s at the defaults.
+
+### Still to do
+
+- **Real-device proof.** Everything above is synthetic audio. A real fan, a real café, accents and real
+  microphones (browser noise suppression and auto-gain change the levels) need an on-device check with
+  the in-app timing numbers (pause → STT done, countdown held/used), which tune the defaults.
+- **Café/TV** — see above.
+- **No screen yet.** The Live bar, the countdown and the loop that uses these events come in later slices.
+
+## The agent gate: do ferrets speak `<voice>` lines?
+
+Voice mode only works if the agent answers in `<voice>` lines ([the tag](reply-voice.md#voice-lines-the-words-a-reply-marks-as-spoken) is the
+grammar; the words a lead ferret reads are `packages/plugins/voice/instructions/voice.md`). **Unit 9 measured it** on real ferrets,
+2026-11-24 (PST evening), against the design's pass mark A3: **at least 90 % of tool-needing voice turns per harness**.
+
+**Result.** Claude Code on `claude-sonnet-5-5`, 20 turns each run:
+
+| Wording                                                                                                   | (a) a line before the first tool | (b) a final line of 1-3 sentences | (c) nothing code-like in a line | All three                   |
+| --------------------------------------------------------------------------------------------------------- | -------------------------------- | --------------------------------- | ------------------------------- | --------------------------- |
+| The merged text (PR 2475): "Before any tool, …"                                                           | 16 / 20                          | 19 / 20                           | 20 / 20                         | **15 / 20 (75 %), fails**   |
+| The changed text (this change): "Your very first output must be …, before you call any tool, even a read" | 20 / 20                          | 20 / 20                           | 20 / 20                         | **20 / 20 (100 %), passes** |
+
+**Codex: not run.** Ferretry 5.0 cannot use a host Codex login yet (`store: host` answers "not in 5.0 yet", and a Ferretry-kept login
+refuses a linked or hard-linked sign-in file), so the only way in was to copy the owner's `codex-personal` sign-in file into the test
+home. That was refused on purpose (a copied sign-in can rotate its refresh token and sign the owner out). **A real gap:** the Codex
+half of A3 stays unmeasured until a Codex login can be added to a test daemon without copying a credential. Until then nothing here
+says Codex follows the teaching.
+
+**The five misses of the merged wording** (the exact lines are in the gate folder, `u9-gate/run1-current-wording/`, kept with the unit briefs and not in this repo):
+
+- **Turns 14, 17, 18 and 20** (dependencies, default port, run the build script, total stock): the ferret went straight to its tools and
+  said nothing first, so the first spoken line came after the work. In turn 14 the line it finally said started with the instruction's
+  own words ("Before any tool, one moment while I check …"), so the wording itself was being echoed.
+- **Turn 10** (what the docs notes say): the final line was **four** sentences ("… And ask Dana about the supplier contract.").
+- No turn put code, a path, a file name, an id, a list or a tag inside a line (c: 20 / 20 in both runs).
+
+**The change (one sentence in the instruction, no code):** "Before any tool, reply with `<voice>one short line</voice>`" became "Your very
+first output must be `<voice>one short line</voice>`, before you call any tool, even a read", and "`1-3 plain sentences`" gained
+", never more than three". Same size class (447 characters, under the 450 the unit test allows). One re-run, as the plan allows: 20 / 20.
+**The numbers are small (20 turns a run) and one model:** 20 / 20 says the wording works on Sonnet 5.5 on these tasks, not that it
+always will; the fall-back for a reply with no closed line is still Read aloud of the whole reply (see [the tag](reply-voice.md#voice-lines-the-words-a-reply-marks-as-spoken)).
+
+**How it was run.** A throwaway 5.0 daemon on port 7480 (its own `FY_HOME`, limits off, outside `ferretry_fleet.slice`), built from this
+branch so the ferret got the real `voice` instruction section; one fresh lead ferret per turn on `claude-atomi`, working in a tiny
+synthetic project (a CSV, a small TypeScript service, a log, notes, a two-commit git repo). Each ferret first answered a plain "reply
+ready" opener, then `fy send` typed `(voice) <words>` into it verbatim, exactly as the voice stream sends it
+(`daemon/lib/stream/session.ts`). The harness transcript was then read and each turn scored with the merged grammar, `splitVoice`
+(`conversation/contract/voice-tag.ts`):
+
+- **(a)** a **closed** line in a text block before the first tool call of the turn;
+- **(b)** the turn's last message, after the last tool, ends in a closed line of **1-3 sentences**;
+- **(c)** no line holds a backtick, angle bracket or brace, a path, a file name with an extension, a hex id or uuid, a snake or camel
+  case name, a call or flag, or a list marker.
+
+A turn passes only if all three hold. Two of the first twenty prompts (the last commit, today's date) were answered from the context the
+ferret was handed, with no tool, so they were not tool-needing; they were replaced by "how many bytes is the stock csv" and "which version of
+bun is installed here" and the first pass is kept apart in `u9-gate/pass0-excluded-first-pass/`. The scorer and the prompts are in
+`u9-gate/` (`score.ts`, `utterances.txt`); the raw spoken lines for every turn are `u9-gate/<run>/raw/NN-claude.voice.txt`. **Not covered:** a
+voice turn to a ferret deep in a long typed conversation, a second voice turn in the same ferret, a helper ferret (it never talks to the
+person and is not given the section), and any model other than Sonnet 5.5.
+
+## Not built yet
+
+Voice mode itself **is built**: the machine's speech engine ([host.md](host.md)), the audio stream to it ([stream.md](stream.md)),
+the panel, the phone fallback and barge-in (above), the machine's reply voices ([reply-voice.md](reply-voice.md)) and the
+first-run Voice step. What is still open:
+
+- **Codex and the voice teaching:** unmeasured. 5.0 cannot yet use a host Codex login in a test daemon, so the agent gate
+  ([above](#the-agent-gate-do-ferrets-speak-voice-lines)) ran on Claude only.
+- **Real-device numbers** (the owner's phone and iPad: battery, iOS background behaviour, the microphone with the screen
+  off) are not measured; the numbers in these docs are from a desktop browser and the machine.
+- **Declared for the next voice round** (design: the voice plan of 2026-12-08): one voice host process for every engine
+  (the WebAssembly fallbacks still run as threads inside the daemon, see [host.md](host.md)), Opus audio sized by link class
+  (the stream is PCM today, [stream.md](stream.md)), the machine speaking from the transcript itself, kept words when the
+  phone goes silent, and machine dictation for a device whose own engines do not fit.
+- ~~A machine-wide default chosen during onboarding~~ — done: New machine setup's Voice step renders
+  `VoiceEngineChoice` and saves the choice as `voice.yaml`'s `defaultEngine`; a device that has not picked an
+  engine dictates with it until it picks its own. Settings › Dictation still shows the device's own choice
+  (none) rather than the machine default it is using.

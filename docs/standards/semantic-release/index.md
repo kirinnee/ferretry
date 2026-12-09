@@ -49,6 +49,38 @@ out fresh, so the diff basis has to exist in the tagged commit. The `changelog-a
 enforces both halves — the asset in `.releaserc.yaml` and the `--release-notes` flag in
 `publish.sh`.
 
+## Pre-releases: `vX.Y.Z-rc.N` from `rebuild/5.0-after`
+
+A clean machine can install 5.0 before 5.0 reaches `main`, without moving anything a Ferretry 4 machine reads. The release is cut by
+**pushing a tag** `v5.0.0-rc.N` on a commit of `rebuild/5.0-after` (semantic-release is not involved: it only ever runs on `main`).
+The tag runs `cd.yaml` as any release does, with these differences, each proved by `scripts/validate/release-guards.sh`:
+
+| Where                  | What a `-rc.N` tag does differently                                                                                                                                                            |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cd.yaml` `main-only`  | the tag must be `vX.Y.Z-rc.N` (no other `-` spelling) and on `origin/rebuild/5.0-after`; every other tag must be on `main`                                                                     |
+| `.goreleaser.yaml`     | `release.prerelease: auto`: a GitHub **pre-release**, `make_latest: false`; the `ferretry` cask has `skip_upload: auto`                                                                        |
+| `cd.yaml` `goreleaser` | after publishing, `gh release view --json isPrerelease` must say true or the run is red                                                                                                        |
+| `cd.yaml` `fury`       | skipped: no deb/rpm reaches the apt/yum channel that `apt upgrade` reads                                                                                                                       |
+| `publish.sh`           | `bump.sh` stamps the tag's version (`5.0.0-rc.1`) into the binaries; the notes are `docs/release-notes/prerelease.md`; GoReleaser runs with `--skip=validate` because the stamp is uncommitted |
+
+**What keeps a Ferretry 4 machine from ever being offered it** (measured 2026-12-09, see the PR that added this section):
+v4's two update checks (the `fy daemon update` CLI and the daemon's own check) read GitHub's `releases/latest`, which never names a
+pre-release, and both drop a body flagged `prerelease: true` anyway; the v4 newest-tag reader (`parseGitHubNewestTag`,
+`protocol/src/lib/daemon-update.ts`) skips every tag containing `-`; the cask, the apt/yum channel and the nix pin are not touched;
+and a real GoReleaser run against a fake GitHub API sent `"prerelease": true`, `"make_latest": "false"` and no write under `Casks/`.
+A 5.0 pre-release never moves down either: its own check sees latest = 4.x and `isUpdateAvailable` and the updater refuse a lower
+version (`packages/plugins/updates/tests/unit/install.test.ts`, `service.test.ts`, `packages/cli/tests/unit/update/updater.test.ts`).
+
+Install on the clean machine (`TAG` is the pre-release's tag; the installer verifies `checksums.txt`):
+
+```bash
+curl -fsSL https://github.com/kirinnee/ferretry/releases/download/TAG/install.sh | VERSION=TAG bash
+```
+
+Cutting one is a person's act: `git tag v5.0.0-rc.1 <commit on rebuild/5.0-after> && git push origin v5.0.0-rc.1` (agents never push tags).
+The macOS smoke job still gates the release, and the owner's `MACOS_SMOKE=skip` switch never skips it for a pre-release (`compile`, `smoke-darwin` and `goreleaser` read the `-` in the tag, so an rc is never published with its darwin binary unproven). The `sign` job does not run for a pre-release either: code from an unprotected branch must never reach `DAEMON_RELEASE_SIGNING_KEY`. A pre-release
+does not self-update to the next one (its update check reads the stable line): run the install line again with the new tag.
+
 ## Release notes
 
 The note text is what a person reads: `Changelog.md`, the GitHub release body and the app's
@@ -129,7 +161,7 @@ config, which outranks repo, worktree and global files; an inherited `GIT_CONFIG
    tag.
 4. The tag fires `cd.yaml`, which first proves the darwin-arm64 binary on a macOS runner (required, re-queued
    up to 3 times if GitHub has no runner; see [CI/CD](../ci-cd/index.md#macos-runner-shortage); with the
-   owner's `MACOS_SMOKE=skip` switch both the smoke and the `compile` that feeds it are skipped), then runs
+   owner's `MACOS_SMOKE=skip` switch both the smoke and the `compile` that feeds it are skipped, except for a `-` pre-release tag, which always runs both), then runs
    `nix develop .#releaser -c ./scripts/release/publish.sh`. After it, `sign` and `fury` (Gemfury) run as
    separate jobs; neither blocks the other nor the GitHub release.
 5. `publish.sh` compiles the standalone binaries into `prebuilt/` (it survives GoReleaser's

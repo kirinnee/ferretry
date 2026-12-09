@@ -18,6 +18,7 @@ import { AudioLines } from 'lucide-react';
 import { useState } from 'react';
 import { readVoiceEngine } from '../features/settings/voice-engine-api.ts';
 import { createReplyPlayer } from '../lib/stream/reply-player.ts';
+import { unlockEarconContext } from '../lib/voice-mode/earcon.ts';
 import type { ReplyPlayer } from '../lib/stream/voice-stream.ts';
 import { keptOnPhoneBanner, slowLinkBanner, unreachableBanner } from '../lib/voice-mode/phone-loop.ts';
 import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
@@ -53,6 +54,7 @@ export function VoiceModeButton({
   const [checking, setChecking] = useState(false);
   const press = async (): Promise<void> => {
     if (state.active || checking) return;
+    unlockEarconContext(); // inside the tap: a browser lets sound start only from a gesture
     // Read now, not from a render: the mode may have turned on since the last one.
     if (keepOnPhone || linkModePort().linkMode() === 'saver') {
       store.start(ferretId, '', keepOnPhone ? keptOnPhoneBanner : slowLinkBanner);
