@@ -5,9 +5,10 @@
  * install route.
  *
  *   ?theme=<family>-<mode>   or   ?style=<id>&palette=<id>&mode=<light|dark>   (the three theme axes)
- *   &facts=checking|all|mixed|none   no install fact has arrived yet (every row "Checking…") | every tool installed | a mix: installed,
+ *   &facts=checking|all|mixed|none|stub   no install fact has arrived yet (every row "Checking…") | every tool installed | a mix: installed,
  *                               installable (one pinned), and one Ferretry cannot install (default mixed) | no other tool is on this
- *                               computer, so the built-in Ferretry row is the ticked one
+ *                               computer, so the built-in Ferretry row is the ticked one | the same, but the harness is not built yet
+ *                               (found: false): no built-in row at all and nothing ticked
  *                               (every state also lists the built-in "Ferretry (built in)" row)
  *   &motion=reduced             the app's own Motion = Reduced
  */
@@ -38,12 +39,12 @@ const facts = params.get('facts') ?? 'mixed';
 const found = (version: string) => ({ found: true as const, version });
 const missing = (reason: string) => ({ found: false as const, reason });
 const ANTIGRAVITY = 'Install it yourself: antigravity.google/download · needs a Google sign-in';
-/** Ferretry's own agent: always found (nothing to install), one row for both keys. */
+/** Ferretry's own agent, one row for both keys: found, except while the harness stub answers "not built yet" (`stub`). */
 const BUILTIN = ['ferretry-free', 'ferretry-strict'].map(key => ({
   key,
   label: key === 'ferretry-free' ? 'Ferretry (free)' : 'Ferretry (strict)',
   accepts: ['api-key', 'proxy', 'endpoint'],
-  install: found('5.0.0'),
+  install: facts === 'stub' ? missing('The Ferretry harness is not built yet.') : found('5.0.0'),
 }));
 const TOOLS =
   facts === 'checking'
@@ -54,7 +55,7 @@ const TOOLS =
         { key: 'copilot', label: 'GitHub Copilot', accepts: ['api-key'] },
         { key: 'antigravity', label: 'Antigravity', accepts: [] },
       ]
-    : facts === 'none'
+    : facts === 'none' || facts === 'stub'
       ? [
           {
             key: 'claude-code',

@@ -604,4 +604,45 @@ describe('the built-in Ferretry harness: one row for both keys', () => {
   test('a machine whose registry lists neither key has no built-in row', () => {
     expect(builtinRowOf(HARNESSES)).toBeUndefined();
   });
+
+  describe('while the harness has not been built (the stub answers found: false)', () => {
+    const STUB: readonly Harness[] = [
+      {
+        key: 'ferretry-free',
+        label: 'Ferretry (free)',
+        install: { found: false, reason: 'The Ferretry harness is not built yet.' },
+      },
+      {
+        key: 'ferretry-strict',
+        label: 'Ferretry (strict)',
+        install: { found: false, reason: 'The Ferretry harness is not built yet.' },
+      },
+    ];
+    const FRESH: readonly Harness[] = [
+      { key: 'claude-code', label: 'Claude Code', install: { found: false, reason: 'Claude Code is not installed' } },
+      { key: 'codex', label: 'Codex', install: { found: false, reason: 'Codex is not installed' } },
+      ...STUB,
+    ];
+
+    test('no built-in row is offered', () => {
+      expect(builtinRowOf(FRESH)).toBeUndefined();
+      expect(tickedRows(defaultPick(FRESH), FRESH)).toEqual([]);
+    });
+
+    test('it is never ticked: a fresh machine ticks nothing, so Next stays held as before', () => {
+      expect(defaultPick(FRESH).ticked).toEqual([]);
+      expect(defaultPick(STUB).ticked).toEqual([]);
+    });
+
+    test('a harness that has not answered yet is not offered either', () => {
+      const unknown: readonly Harness[] = [{ key: 'ferretry-free', label: 'Ferretry (free)' }, ...FRESH.slice(0, 2)];
+      expect(builtinRowOf(unknown)).toBeUndefined();
+      expect(defaultPick(unknown).ticked).toEqual([]);
+    });
+
+    test('only the key that reports found is offered', () => {
+      const half: readonly Harness[] = [FERRETRY[0] as Harness, STUB[1] as Harness];
+      expect(builtinRowOf(half)).toEqual({ id: BUILTIN_ROW, keys: ['ferretry-free'] });
+    });
+  });
 });

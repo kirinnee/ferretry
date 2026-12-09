@@ -60,6 +60,9 @@ export const isBuiltin = (harness: { readonly key: string }): boolean => BUILTIN
 /** Whether the daemon has answered, and said the tool is on this machine. */
 export const isInstalled = (harness: Harness): boolean => harness.install?.found === true;
 
+/** A built-in harness the machine can run: offered and ticked only when its own install fact says found (the stub says not built yet). */
+export const isOffered = (harness: Harness): boolean => isBuiltin(harness) && isInstalled(harness);
+
 /** Whether the daemon has not yet said (its own cached check is still running). */
 export const isChecking = (harness: Harness): boolean => harness.install === undefined;
 
@@ -121,7 +124,7 @@ export function defaultPick(installed: readonly Harness[]): Pick {
   const found = others.filter(isInstalled).map(harness => harness.key);
   // Ferretry is ticked only when no other tool is installed AND none is still being checked.
   const builtIn =
-    found.length === 0 && !others.some(isChecking) ? listed.filter(isBuiltin).map(harness => harness.key) : [];
+    found.length === 0 && !others.some(isChecking) ? listed.filter(isOffered).map(harness => harness.key) : [];
   return { ticked: [...found, ...builtIn], others: {} };
 }
 
@@ -130,7 +133,7 @@ export function builtinRowOf(
   installed: readonly Harness[],
 ): { readonly id: string; readonly keys: readonly string[] } | undefined {
   const keys = listedHarnesses(installed)
-    .filter(isBuiltin)
+    .filter(isOffered)
     .map(harness => harness.key);
   return keys.length === 0 ? undefined : { id: BUILTIN_ROW, keys };
 }

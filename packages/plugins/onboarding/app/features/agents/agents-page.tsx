@@ -23,6 +23,7 @@ import {
   isChecking,
   isEmptyPick,
   isInstalled,
+  isOffered,
   isRecommended,
   listedHarnesses,
   memoryOfPick,
@@ -114,7 +115,7 @@ function toolGroups(
   const listed = listedHarnesses(installed);
   const tools = listed.filter(harness => !isBuiltin(harness));
   // ONE row covers both built-in keys; its words are the first key's (both say the same thing).
-  const builtin = listed.find(isBuiltin);
+  const builtin = listed.find(isOffered);
   return [
     { id: 'here', label: 'On this computer', options: tools.filter(isInstalled).map(option) },
     { id: 'more', label: 'More tools', options: tools.filter(harness => !isInstalled(harness)).map(option) },

@@ -6,8 +6,9 @@
  *   - `checking`  no install fact has arrived: every row says "Checking…" and nothing is ticked;
  *   - `all`       every tool is installed: every row is ticked, in the one "On this computer" group;
  *   - `mixed`     installed tools ticked, installable ones (one pinned) unticked, one Ferretry cannot install (not pickable);
- *   - `none`      no other tool is installed: the ONE built-in "Ferretry (built in)" row ("Nothing to install") is the ticked one.
- * Every state also lists that built-in row (unticked whenever another tool is installed or still being checked).
+ *   - `none`      no other tool is installed: the ONE built-in "Ferretry (built in)" row ("Nothing to install") is the ticked one;
+ *   - `stub`      the same machine, but the Ferretry harness reports found: false (not built yet): NO built-in row, nothing ticked.
+ * Every state but `stub` also lists that built-in row (unticked whenever another tool is installed or still being checked).
  * Each look runs: the O1 frame geometry (block centred, actions 32px under the content, or stuck in view on a long page), no
  * sideways overflow, every row 44-88px tall, ONE pill per row, no "npm" on the page, text contrast >= 4.5:1 (a LOUD style's
  * contrast is a warning), the keyboard focus ring on every stop, and ONE primary. Then every palette on one style at 390 and 1440.
@@ -102,7 +103,7 @@ interface Row {
 const rows: Row[] = [];
 
 const WIDTHS = [390, 768, 1_440, 1_860] as const;
-const SCENES = ['checking', 'all', 'mixed', 'none'] as const;
+const SCENES = ['checking', 'all', 'mixed', 'none', 'stub'] as const;
 type SceneName = (typeof SCENES)[number];
 
 const isPhone = (width: number): boolean => width < 600;
@@ -210,11 +211,13 @@ const measureLook = async (
   if (primaries.count !== 1) fails.push(`${primaries.count} primaries (${primaries.labels.join(', ')})`);
 
   const page = await read(tab);
-  // The registry's tools plus ONE built-in row (it covers both Ferretry keys); `none` lists three tools.
-  const expectedRows = scene === 'none' ? 4 : 6;
+  // The registry's tools plus ONE built-in row (it covers both Ferretry keys); `none` lists three tools and `stub` only those three.
+  const expectedRows = scene === 'stub' ? 3 : scene === 'none' ? 4 : 6;
   if (page.rows.length !== expectedRows) fails.push(`${page.rows.length} rows, not ${expectedRows}`);
   const builtin = page.rows.find(row => row.id === 'ferretry');
-  if (
+  if (scene === 'stub') {
+    if (builtin !== undefined) fails.push('the built-in row is offered while the harness is not built');
+  } else if (
     builtin === undefined ||
     !builtin.text.includes('Ferretry (built in)') ||
     !/nothing to install/iu.test(builtin.text)
@@ -237,7 +240,12 @@ const measureLook = async (
   if (scene === 'all' && ticked.length !== 5) fails.push(`${ticked.length} ticked, not 5`);
   if (scene === 'all' && page.heads.join('|') !== 'On this computer|Built in')
     fails.push(`groups ${page.heads.join('|')}`);
-  if (scene === 'none') {
+  if (scene === 'stub') {
+    if (ticked.length > 0) fails.push(`ticked ${ticked.join(',')} while nothing can run`);
+    if (page.status !== 'Nothing selected') fails.push(`status line: ${page.status}`);
+    // One group left, so it draws no heading; the 'Built in' group is gone.
+    if (page.heads.includes('Built in')) fails.push(`groups ${page.heads.join('|')}`);
+  } else if (scene === 'none') {
     if (ticked.join(',') !== 'ferretry') fails.push(`ticked ${ticked.join(',')}`);
     if (page.status !== '1 selected') fails.push(`status line: ${page.status}`);
   } else if (ticked.includes('ferretry'))

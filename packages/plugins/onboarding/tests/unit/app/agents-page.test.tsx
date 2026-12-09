@@ -539,4 +539,48 @@ describe('the built-in Ferretry row', () => {
     expect(box('ferretry').checked).toBe(false);
     await expect(held.save?.()).rejects.toThrow();
   });
+
+  describe('while the harness has not been built (found: false)', () => {
+    const STUB: readonly Harness[] = [
+      {
+        key: 'ferretry-free',
+        label: 'Ferretry (free)',
+        install: { found: false, reason: 'The Ferretry harness is not built yet.' },
+      },
+      {
+        key: 'ferretry-strict',
+        label: 'Ferretry (strict)',
+        install: { found: false, reason: 'The Ferretry harness is not built yet.' },
+      },
+    ];
+    const FRESH: readonly Harness[] = [
+      {
+        key: 'claude-code',
+        label: 'Claude Code',
+        install: { found: false, reason: 'Claude Code is not on this computer' },
+      },
+      CODEX_MISSING,
+      ...STUB,
+    ];
+
+    it('shows no built-in row and ticks nothing on a fresh machine', async () => {
+      const { memory } = await mountPage({ list: async () => FRESH });
+      expect(rows().filter(name => name?.startsWith('ferretry'))).toEqual([]);
+      expect(pageText()).not.toContain('Ferretry (built in)');
+      expect(box('claude-code').checked).toBe(false);
+      expect(memory).not.toMatchObject({ agentsOn: expect.stringContaining('ferretry') });
+    });
+
+    it('holds Next exactly as before: nothing ticked, with the words that say to tick one', async () => {
+      await mountPage({ list: async () => FRESH });
+      expect(pageText()).toContain('Tick one below and we install it');
+      await expect(held.save?.()).rejects.toThrow();
+    });
+
+    it('does not offer the row beside an installed tool either', async () => {
+      await mountPage({ list: async () => [...INSTALLED, ...STUB] });
+      expect(rows().filter(name => name?.startsWith('ferretry'))).toEqual([]);
+      expect(box('claude-code').checked).toBe(true);
+    });
+  });
 });
