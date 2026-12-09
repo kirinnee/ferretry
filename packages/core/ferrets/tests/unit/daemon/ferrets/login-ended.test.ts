@@ -226,3 +226,16 @@ test('H2 the end cause is login_ended on a login that has ended, and a stop of t
   await f.service.stop(f.id, 'now', 'owner stop');
   expect(f.registry.get(f.id)?.cause).toEqual({ kind: 'stopped' });
 });
+
+test('a document that is not an object is never marked or restored, and Logins restores through the port', async () => {
+  for (const notDocument of [undefined, null, 'running', 7, ['status']]) {
+    expect(endedDocument(notDocument)).toBeUndefined();
+    expect(restoredDocument(notDocument)).toBeUndefined();
+  }
+  const f = additivesFixture({ login: 'claude-4' });
+  const logins = ferretsPort(f.service, 'logins');
+  await logins.markLoginEnded!('claude-4', 1, 'time_limit');
+  expect((await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN })).ok).toBe(false);
+  await logins.markLoginRestored!('claude-4', 2);
+  expect((await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN })).ok).toBe(true);
+});
