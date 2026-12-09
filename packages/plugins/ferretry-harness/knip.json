@@ -1,4 +1,4 @@
 {
-  "entry": ["tests/**/*.test.ts", "tests/fixtures/agent-core-entry.ts"],
+  "entry": ["tests/**/*.test.ts", "tests/fixtures/agent-core-entry.ts", "tests/fixtures/stub-acp-agent.ts"],
   "project": ["**/*.ts"]
 }
