@@ -186,6 +186,33 @@ function handle(message: {
       break;
     case '_ferretry/hang':
       break;
+    case '_ferretry/ask':
+    case '_ferretry/ask-after': {
+      // The way the harness's app call asks the person: a permission request whose tool call id carries the extension prefix. `ask` then
+      // never answers the request; `ask-after` answers it first and only then asks (an ask that arrives after its request ended).
+      const requestId = nextId++;
+      const answered = new Promise<unknown>(resolve => waiting.set(requestId, resolve));
+      const ask = (): void =>
+        send({
+          id: requestId,
+          method: 'session/request_permission',
+          params: {
+            sessionId: SESSION,
+            toolCall: { toolCallId: 'app_call_1', title: 'app notes: save', kind: 'other', rawInput: { tool: 'save' } },
+            options: [
+              { optionId: 'yo', name: 'Allow once', kind: 'allow_once' },
+              { optionId: 'no', name: 'Reject once', kind: 'reject_once' },
+            ],
+          },
+        });
+      if (method === '_ferretry/ask') ask();
+      else {
+        send({ id, result: {} });
+        setTimeout(ask, 50);
+      }
+      void answered.then(result => log({ extensionAskAnswer: result }));
+      break;
+    }
     default:
       send({ id, error: { code: -32601, message: 'method not found' } });
   }

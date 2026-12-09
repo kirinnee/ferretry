@@ -119,7 +119,7 @@ export function fakeBoard(): BoardApi {
           history: [
             ...task.history,
             {
-              seq: task.history.length + 1,
+              seq: (task.history.at(-1)?.seq ?? 0) + 1,
               type: 'moved',
               at: AT,
               actor,

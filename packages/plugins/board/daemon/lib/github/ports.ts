@@ -44,8 +44,10 @@ export interface ProjectFolders {
 
 /** The board, as the watcher reads and writes it: through `BoardService`, as the daemon. */
 export interface WatchedBoard {
-  snapshot(): Promise<{ readonly cards: readonly Task[]; readonly laneSets: LaneSets }>;
-  recordPullRequests(id: TaskId, update: PrUpdate): Promise<PrUpdateOutcome>;
+  /** `open` reads the open set from its index; the watcher and the Unfiled refile need nothing else. */
+  snapshot(scope?: 'open' | 'all'): Promise<{ readonly cards: readonly Task[]; readonly laneSets: LaneSets }>;
+  /** `seen`: the revision of the task the update was built from, which names the write (the same edge twice is one write). */
+  recordPullRequests(id: TaskId, update: PrUpdate, seen?: number): Promise<PrUpdateOutcome>;
   act(id: TaskId, request: TaskActionRequest, caller: BoardCaller): Promise<TaskResponse>;
 }
 

@@ -8,11 +8,18 @@
  * The route that sends an invocation here is `src/lib/entry/route.ts`.
  */
 import { writeSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute } from 'node:path';
+import root from '../../../package.json' with { type: 'json' };
 import pkg from '../package.json' with { type: 'json' };
+import { SessionCredentialGateway } from '../src/adapters/agent-tools/session-credential-gateway.ts';
+import { daemonAddressing, restartWaiting } from '../src/adapters/daemon/ferret-connection.ts';
 import { ConsoleIo } from '../src/adapters/terminal/console-io.ts';
-import { paneCredential } from '../src/lib/credential.ts';
+import { ownFerretId, paneCredential } from '../src/lib/credential.ts';
+import { renewKeyOf } from '../src/lib/entry/acp-renewal.ts';
 import { acpInvocation } from '../src/lib/entry/route.ts';
 import { EXIT, reportFailure, ShellError } from '../src/lib/errors.ts';
+import { resolveHome } from '../src/lib/home.ts';
 
 /** The runner's lines: standard input cut at each newline (a last line without one is still a line). */
 async function* linesOf(input: AsyncIterable<Uint8Array>): AsyncGenerator<string> {
@@ -40,6 +47,36 @@ function writeOut(line: string): void {
       if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') return;
     }
   }
+}
+
+/**
+ * The ferret's key renewal, composed once: it exists only for a ferret with its own `fys_` credential and id, sends to the daemon on this
+ * machine as that ferret and nothing else, and is called by the agent only after a provider's 401 on a ChatGPT sign-in's key.
+ */
+function renewalFor(
+  environment: NodeJS.ProcessEnv,
+  io: ConsoleIo,
+  binary: string,
+): (() => Promise<string | undefined>) | undefined {
+  const bearer = paneCredential(environment);
+  if (bearer === undefined) return undefined;
+  const declared = environment.HOME;
+  const home = resolveHome(
+    declared !== undefined && isAbsolute(declared) ? declared : homedir(),
+    environment.FY_HOME,
+    root.name,
+  );
+  const ferretId = ownFerretId(environment);
+  return renewKeyOf(
+    ferretId,
+    new SessionCredentialGateway({
+      baseUrl: daemonAddressing(environment, home).baseUrl,
+      bearer,
+      ...(ferretId === undefined ? {} : { ferretId }),
+      restart: restartWaiting(io, binary),
+      fetcher: (url, init) => fetch(url, init),
+    }),
+  );
 }
 
 /** Runs `fy acp`; `argv` is `process.argv`. Returns the exit code. */
@@ -77,7 +114,7 @@ export async function execute(argv: readonly string[]): Promise<number> {
         log: text => void process.stderr.write(`${text}\n`),
       },
       launch.env,
-      { credential: paneCredential(environment) },
+      { renewKey: renewalFor(environment, io, binary) },
     );
   } catch (error) {
     return reportFailure(error, io, binary);

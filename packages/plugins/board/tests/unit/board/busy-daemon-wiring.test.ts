@@ -23,7 +23,11 @@ const driven = async (host: { readonly clock: { advance(by: number): Promise<voi
   const result = job.finally(() => {
     settled = true;
   });
-  while (!settled) await host.clock.advance(0);
+  // The cards answer from a real worker thread: give the loop a real turn (not just microtasks) so its replies land.
+  while (!settled) {
+    await host.clock.advance(0);
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
   return await result;
 };
 const FERRETS = 20;
@@ -57,13 +61,10 @@ const counting = (
  * first `gated` of them sit in the default board's try-it gate lane instead, with what that gate needs to ask the owner.
  */
 const seed = async (
-  host: Awaited<ReturnType<typeof boot>>['host'],
+  store: Awaited<ReturnType<typeof boot>>['store'],
   ferrets: number,
   gated = 0,
 ): Promise<readonly Task[]> => {
-  const state = host.state('board').port(manifest.data.state);
-  const def = manifest.data.state.find(file => file.name === 'cards');
-  if (def === undefined) throw new Error('Board declares no cards file');
   const tasks = Array.from({ length: TASKS }, (_, i) => {
     const base = {
       id: `F${i + 1}`,
@@ -84,7 +85,7 @@ const seed = async (
           ],
         });
   });
-  for (const each of tasks) await state.write(def as never, each as never, each.id);
+  for (const each of tasks) await store.write(each.id, async () => ({ task: each, result: null }));
   return tasks;
 };
 
@@ -93,7 +94,7 @@ describe('the board gate list through the real wiring (G1)', () => {
     // Arrange: the daemon's own Board half over a counting Asks, with 3000 tasks on disk, 5 of them at a gate
     const { asks, calls } = counting();
     const world = await boot({ asks });
-    const tasks = await seed(world.host, FERRETS, 5);
+    const tasks = await seed(world.store, FERRETS, 5);
     const job = world.jobs.get('board-gates');
     if (job === undefined) throw new Error('Board registers no board-gates job');
     should(tasks).have.length(TASKS);
@@ -174,7 +175,7 @@ describe('the board sweep stops with the daemon (G2)', () => {
     // Arrange: 3000 tasks over 100 ferrets; the stop comes with the first (and only) Asks read
     const { stop, asks, calls } = stoppedAtFirstRead();
     const world = await boot({ asks });
-    await seed(world.host, 100);
+    await seed(world.store, 100);
     const job = world.jobs.get('board-sweep');
     if (job === undefined) throw new Error('Board registers no board-sweep job');
 
@@ -193,7 +194,7 @@ describe('the board sweep stops with the daemon (G2)', () => {
     // Arrange: the stop lands in the only Asks read; the sweep must end the tick before it plans or writes its memory
     const { stop, asks } = stoppedAtFirstRead();
     const world = await boot({ asks });
-    await seed(world.host, 10);
+    await seed(world.store, 10);
     const job = world.jobs.get('board-sweep');
     const memory = manifest.data.state.find(file => file.name === 'sweep');
     if (job === undefined || memory === undefined) throw new Error('Board registers no board-sweep job or sweep file');

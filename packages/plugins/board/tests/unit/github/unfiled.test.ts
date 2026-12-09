@@ -25,6 +25,7 @@ import {
   OTHER_PROJECT,
   PROJECT,
   templateLanes,
+  withHistory,
   world,
 } from '../board/support.ts';
 import { prUrl, REPO } from './support.ts';
@@ -222,22 +223,19 @@ describe('UnfiledRefiler: what it leaves alone', () => {
   it('should leave a card that is closed, dropped, filed already, or put on the Unfiled board on purpose', async () => {
     // Arrange
     const back = withPrs([merged(985)], { id: 'F4' });
-    const onPurpose: Task = {
-      ...back,
-      history: [
-        ...back.history,
-        {
-          seq: 2,
-          at: NOW,
-          actor: { kind: 'owner' },
-          type: 'refiled',
-          fromProject: PROJECT,
-          toProject: UNFILED_PROJECT_ID,
-          toLane: 'doing',
-          reason: 'not ferretry work',
-        },
-      ],
-    };
+    const onPurpose: Task = withHistory(back, [
+      ...back.history,
+      {
+        seq: 2,
+        at: NOW,
+        actor: { kind: 'owner' },
+        type: 'refiled',
+        fromProject: PROJECT,
+        toProject: UNFILED_PROJECT_ID,
+        toLane: 'doing',
+        reason: 'not ferretry work',
+      },
+    ]);
     const sessions = new Boards({ lead: PROJECT });
     const subject = rig({
       cards: [

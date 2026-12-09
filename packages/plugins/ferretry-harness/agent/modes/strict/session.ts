@@ -47,6 +47,8 @@ export interface PreparedCall {
   readonly state: readonly Message[];
   /** The messages to send for this call: `state` plus reminders and, on the last step, the max-steps prompt. */
   readonly request: readonly Message[];
+  /** True on the last step the turn may take: the model must answer in text, so the request carries `toolChoice: 'none'`. */
+  readonly lastStep: boolean;
   /** Set when this call compacted first. */
   readonly compaction?: CompactionRecord;
   /** Set when compaction was due but failed; the call still goes ahead with the uncompacted conversation. */
@@ -64,6 +66,8 @@ export interface StrictSession {
   prepareCall(input: {
     readonly messages: readonly Message[];
     readonly step: number;
+    /** The loop's own limit for this turn; used instead of `StrictConfig.maxSteps` when given. */
+    readonly maxSteps?: number;
     readonly signal: AbortSignal;
   }): Promise<PreparedCall>;
   /** After a turn ends: clears the oldest tool outputs beyond the protected window. */
@@ -125,7 +129,7 @@ export const createStrictSession = (config: StrictConfig): StrictSession => {
 
   return {
     system,
-    async prepareCall({ messages, step, signal }) {
+    async prepareCall({ messages, step, maxSteps, signal }) {
       const parts = await system();
       if (step <= lastStep) backedOff = false;
       lastStep = step;
@@ -141,11 +145,13 @@ export const createStrictSession = (config: StrictConfig): StrictSession => {
         backedOff = true;
       }
       const reminded = applyReminders({ messages: state, agent, planMode: config.planMode ?? { kind: 'classic' } });
-      const request = withMaxSteps(reminded, isLastStep(step, config.maxSteps), config.newId());
+      const final = isLastStep(step, maxSteps ?? config.maxSteps);
+      const request = withMaxSteps(reminded, final, config.newId());
       return {
         system: parts,
         state,
         request,
+        lastStep: final,
         ...(compaction === undefined ? {} : { compaction }),
         ...(compactionFailure === undefined ? {} : { compactionFailure }),
       };

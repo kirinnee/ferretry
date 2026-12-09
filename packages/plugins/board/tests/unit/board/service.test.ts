@@ -1487,7 +1487,7 @@ describe('refiling a card', () => {
     const leaf = boardTask({ id: 'F11', owner: 'lead', assignee: 'child', parent: { id: 'F10' } });
     const { ports, service } = serviceWith([parent, leaf]);
     const surface = new AlertSurface({
-      snapshot: async () => await service.snapshot(),
+      around: async id => await service.snapshotAround(id),
       note: async (id, text) => {
         await service.act(id, action({ action: 'note', text }), daemon);
       },
@@ -1969,6 +1969,8 @@ describe('what follows a write', () => {
     await service.act('F1', action({ action: 'note', text: 'hi' }), lead);
     await service.act('F1', action({ action: 'move', to: 'implement', reason: 'not good' }), owner);
     await service.act('F1', action({ action: 'move', to: 'closed' }), owner);
+    // The older reopen message is another write's: it is retried behind this act's own, in the background.
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
 
     // Assert
     should(stored(ports).laneId).equal('closed');
@@ -1976,9 +1978,11 @@ describe('what follows a write', () => {
       'could not focus lead on &F1: config is read-only',
       'could not publish board.changed for &F1: journal closed',
       'could not publish board.changed for &F1: journal closed',
-      'could not deliver the reopen of &F1: nobody to tell',
+      // The messages ride the outbox: a delivery that fails is reported and tried again by the next drain.
+      'could not deliver board-reopen-F1-3: nobody to tell',
       'could not publish board.changed for &F1: journal closed',
-      'could not tell the ferret &F1 is done: nobody to tell',
+      'could not deliver board-done-F1-4: nobody to tell',
+      'could not deliver board-reopen-F1-3: nobody to tell',
     ]);
   });
 
@@ -2541,7 +2545,7 @@ describe('creating a card for a thread (--thread)', () => {
   it('links nothing when the create fails, so no thread points at a card that was never made', async () => {
     linked.length = 0;
     const store = new MemoryBoardStore();
-    store.write = async () => {
+    store.create = async () => {
       throw new Error('the board is unwritable');
     };
     const { service } = serviceWith([], {

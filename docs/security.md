@@ -180,14 +180,17 @@ server**, and it is drawn inside your chat.
   re-checks its bytes against their hash. An app that asks for network access is shown as text, never run. A declaration the
   host cannot read exactly (or more than 64 domains) counts as asking for network.
 - **What it can ask.** Only to call a tool of **its own** MCP server, or read a `ui://` resource of it. Every call opens a
-  consent sheet showing the tool and its arguments ("Allow once" is never remembered). The daemon checks the app belongs to
+  consent sheet showing the tool and its arguments ("Allow once" is never remembered), and the agent asks the ferret's own
+  permission layer for it too. The daemon checks the app belongs to
   that ferret, the agent checks the call is for the server that served the app and for a tool the server offers apps, and the
   answer is masked like any other output.
 - **What it cannot do by itself.** Reach another server, another ferret's app, a file, a secret, or any route of the daemon.
 - **Residuals, said plainly.**
-  - The **consent sheet is a client-side control.** Any unlocked device that holds `fleet.use` (including one paired with
-    `fy pair --limited`) can post an app call directly. That goes around the ferret's permission mode and the Warden. Routing
-    app calls through the agent's own permission path is planned. See [grants.md](grants.md#declared-gaps).
+  - The **consent sheet is a convenience of the page, not the gate.** Every app `tools/call` is also a `session/request_permission`
+    from the agent, under that ferret's permission mode and recorded like any other tool's ask, so posting the route directly no longer skips
+    the ferret's permission layer. What is left: a ferret on `allow-once` (free mode's default) allows it without a person
+    looking, so on such a ferret any unlocked `fleet.use` device (including one paired with `fy pair --limited`) can still
+    run an app-visible tool of its connected servers. See [grants.md](grants.md#declared-gaps).
   - **A prompt-injected ferret can rewrite the agent's home** (it is writable by the model). That can make an app's calls
     refuse; it cannot send them to another server, add an app or change an app's HTML.
   - **A request that escapes the frame** (self-navigation, prerender, WebRTC) now has a third-party author. It can carry the
@@ -402,12 +405,12 @@ Said plainly, because "zero trust" sounds like more than it is:
 
 ## Known gaps
 
-| Gap                                                                                                       | Where it is declared                |
-| --------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| Code in the app has full access on every unlocked machine                                                 | [zero-trust](design/zero-trust.md)  |
-| An MCP App's call can skip the consent sheet (any `fleet.use` device)                                     | [grants](grants.md#declared-gaps)   |
-| A refusal before a route runs (no credential, switched-off grant, missing step-up) isn't in the audit log | [audit](audit.md)                   |
-| A real authenticator's passkey ceremony is tested only with software authenticators                       | [zero-trust](design/zero-trust.md)  |
-| A clone made with `fy` (no browser) records the source only by the name it gave itself                    | [cross-daemon](cross-daemon.md)     |
-| A machine chooses the words after its own name in its notifications                                       | [cross-daemon](cross-daemon.md)     |
-| Compressed answers are not padded to a size bucket, so a length can still differ by a byte                | [relay-protocol](relay-protocol.md) |
+| Gap                                                                                                              | Where it is declared                |
+| ---------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| Code in the app has full access on every unlocked machine                                                        | [zero-trust](design/zero-trust.md)  |
+| On a ferret set to `allow-once`, an unlocked `fleet.use` device can run an MCP App's tool with no person looking | [grants](grants.md#declared-gaps)   |
+| A refusal before a route runs (no credential, switched-off grant, missing step-up) isn't in the audit log        | [audit](audit.md)                   |
+| A real authenticator's passkey ceremony is tested only with software authenticators                              | [zero-trust](design/zero-trust.md)  |
+| A clone made with `fy` (no browser) records the source only by the name it gave itself                           | [cross-daemon](cross-daemon.md)     |
+| A machine chooses the words after its own name in its notifications                                              | [cross-daemon](cross-daemon.md)     |
+| Compressed answers are not padded to a size bucket, so a length can still differ by a byte                       | [relay-protocol](relay-protocol.md) |
