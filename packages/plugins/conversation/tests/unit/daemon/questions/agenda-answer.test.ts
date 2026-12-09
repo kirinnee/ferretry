@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Question } from '../../../../contract/index.ts';
 import type { Instant } from '@ferretry/std';
-import { agendaAnswers } from '../../../../daemon/questions/lib/agenda-answer.ts';
+import { agendaAnswers, carriesFormWords } from '../../../../daemon/questions/lib/agenda-answer.ts';
 
 const option = (label: string) => ({ label });
 /** A tabbed form: pick one, pick many, then a free-text question (no options). */
@@ -90,5 +90,14 @@ describe('an Agenda answer, as the answers the question form is driven with', ()
     });
     expect(agendaAnswers(FORM, { text: 'Fast and mail' })).toMatchObject({ ok: false });
     expect(agendaAnswers(FORM, { text: '2. a\n1. b' })).toMatchObject({ ok: false });
+  });
+});
+
+describe('which owner acts carry the owner’s words for a form', () => {
+  test('a clarification, a choice or a form’s values are typed; a dismissal, done, rejection and the like are not', () => {
+    for (const effect of ['clarify', 'choose']) expect(carriesFormWords({ effect })).toBe(true);
+    expect(carriesFormWords({ effect: 'done', values: { '1': 'No' } })).toBe(true);
+    for (const effect of ['dismiss', 'done', 'reject', 'needs-info', 'approve', 'good'])
+      expect(carriesFormWords({ effect })).toBe(false);
   });
 });
