@@ -49,7 +49,7 @@
 1 packages/core/ferrets/daemon/adapters/storage/journal-read.ts::whole-read  # today: file or journal read whole (a bounded tail or an index page replaces it)
 3 packages/core/ferrets/daemon/adapters/storage/session-storage.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 3 packages/core/ferrets/daemon/adapters/storage/sqlite-index.ts::sqlite  # today: query with no LIMIT (CORE-9 index pages replace the list ones)
-1 packages/core/ferrets/daemon/index.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+1 packages/core/ferrets/daemon/lib/registry/roster-load.ts::walk  # boot: the folder of ferret records is listed once, to read the live ones (CORE-21: archived records are never opened; the lineage index is read by keyset pages)
 2 packages/core/ferrets/daemon/lib/runtime/mounts/session-filesystem.ts::whole-read  # today: whole file read
 1 packages/core/ferrets/daemon/modules/fleet-events.ts::whole-read  # today: file or journal read whole (a bounded tail or an index page replaces it)
 1 packages/core/ferrets/manifest/actions/50-lifecycle.actions.ts::unmarked-write  # resume: a repeat with a message may deliver it again; its clients (app header, conversation panel) send no request id

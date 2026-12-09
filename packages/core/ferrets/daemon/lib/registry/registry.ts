@@ -8,19 +8,18 @@ import type {
 } from '../../../contract/index.ts';
 import type { FerretDetails } from '../../../contract/index.ts';
 import { sessionNameClaim } from '../names/session-names.ts';
+import { LineageIndex, lineageRowOf } from './lineage-index.ts';
 import type { NameClaim } from '../names/types.ts';
 
 /**
  * WHO EACH FERRET IS, in memory (§2.2): every `state/ferrets/<ferret>/ferret.json` the daemon holds, and the lineage
  * read from their `parent` links. Pure: the daemon half loads it from the state port and writes through it.
  *
- * Lineage has ONE owner, this registry: the agenda, the board, the file reads and the subtree all ask `mayTouch` /
- * `isAncestorOf` here (today's `lib/sub-ferret` directory over `config.parent`), so they cannot disagree about who
- * is whose helper. Nothing here is ever read from a request.
+ * Lineage has ONE owner, this registry's {@link LineageIndex} (CORE-21): the agenda, the board, the file reads and the
+ * subtree all ask `mayTouch` / `isAncestorOf` here, so they cannot disagree about who is whose helper. The index holds a
+ * row for EVERY ferret, so an archived ferret (whose full record left memory, see {@link FerretRegistry.evict}) still
+ * answers as a lead and as a child. Nothing here is ever read from a request.
  */
-
-/** Deepest lineage the ancestor walk follows; a longer chain is treated as not an ancestor (today's value). */
-const MAX_LINEAGE_DEPTH = 16;
 
 export interface FerretFilter {
   readonly state?: FerretState;
@@ -94,6 +93,8 @@ export function summaryOf(
 }
 
 export class FerretRegistry {
+  /** Every ferret ever started, one small row each: the authority for `mayTouch` / `isAncestorOf`. */
+  readonly lineage = new LineageIndex();
   private readonly records = new Map<FerretId, FerretRecord>();
   /** Each record's summary, kept beside it: the same object while the record has not moved (R501 reuse). */
   private readonly summaries = new Map<FerretId, FerretSummary>();
@@ -160,6 +161,7 @@ export class FerretRegistry {
 
   put(record: FerretRecord): void {
     this.records.set(record.id, record);
+    this.lineage.set(lineageRowOf(record, effectiveMode(record, this.details.get(record.id))));
     this.summaries.set(
       record.id,
       summaryOf(record, this.details.get(record.id), this.waits.get(record.id), this.finished.get(record.id)),
@@ -173,6 +175,7 @@ export class FerretRegistry {
     this.details.set(ferret, details);
     const record = this.records.get(ferret);
     if (record === undefined) return;
+    this.lineage.set(lineageRowOf(record, effectiveMode(record, details)));
     this.summaries.set(ferret, summaryOf(record, details, this.waits.get(ferret), this.finished.get(ferret)));
     this.moved += 1;
     this.changed({ ferret, state: record.state });
@@ -214,6 +217,7 @@ export class FerretRegistry {
     this.details.delete(ferret);
     this.waits.delete(ferret);
     this.finished.delete(ferret);
+    this.lineage.delete(ferret);
     if (had && record !== undefined) {
       this.moved += 1;
       this.changed({ ferret, state: record.state, gone: true });
@@ -221,53 +225,59 @@ export class FerretRegistry {
     return had;
   }
 
-  /** The ferret that started this one; `undefined` for a lead or an unknown ferret. */
-  leadOf(ferret: FerretId): FerretId | undefined {
-    return this.records.get(ferret)?.parent;
+  /**
+   * Takes an ARCHIVED ferret out of memory: its record, summary, details and wait are dropped, its lineage row stays
+   * (marked archived), so it still answers as a lead and as a child. Its full record is read from disk by id on demand
+   * and a write brings it back with {@link put}. Answers whether it was held.
+   */
+  evict(ferret: FerretId): boolean {
+    const record = this.records.get(ferret);
+    if (record === undefined) {
+      this.lineage.setArchived(ferret, true);
+      return false;
+    }
+    this.records.delete(ferret);
+    this.summaries.delete(ferret);
+    this.details.delete(ferret);
+    this.waits.delete(ferret);
+    this.finished.delete(ferret);
+    this.lineage.setArchived(ferret, true);
+    this.moved += 1;
+    this.changed({ ferret, state: record.state, gone: true });
+    return true;
   }
 
-  /** Direct helpers, in creation order. */
+  /** Whether the ferret exists at all, held in memory or archived. */
+  known(ferret: FerretId): boolean {
+    return this.lineage.has(ferret);
+  }
+
+  /** The ferret that started this one, archived or not; `undefined` for a lead or an unknown ferret. */
+  leadOf(ferret: FerretId): FerretId | undefined {
+    return this.lineage.leadOf(ferret);
+  }
+
+  /** Direct helpers held in memory, in creation order (an archived helper is not listed: it is read by id). */
   children(ferret: FerretId): readonly FerretId[] {
-    return this.list({ parent: ferret }).map(summary => summary.id);
+    return this.lineage.children(ferret).filter(child => this.records.has(child));
   }
 
   /**
-   * Whether `ancestor` started `ferret`, directly or through a chain of leads. Fails closed: an unknown ferret, a
-   * cycle, or a chain past {@link MAX_LINEAGE_DEPTH} is "no", because this widens authority.
+   * Whether `ancestor` started `ferret`, directly or through a chain of leads, from the lineage index. Fails closed: an
+   * unknown ferret, a cycle, or a chain past the depth limit is "no", because this widens authority.
    */
   isAncestorOf(ancestor: FerretId, ferret: FerretId): boolean {
-    const seen = new Set<FerretId>([ferret]);
-    let current = ferret;
-    for (let depth = 0; depth < MAX_LINEAGE_DEPTH; depth += 1) {
-      const lead = this.leadOf(current);
-      if (lead === undefined || seen.has(lead)) return false;
-      if (lead === ancestor) return true;
-      seen.add(lead);
-      current = lead;
-    }
-    return false;
+    return this.lineage.isAncestorOf(ancestor, ferret);
   }
 
   /** "A ferret touches only its own; a lead also its helpers'": itself, or a ferret of its own lineage. */
   mayTouch(caller: FerretId, target: FerretId): boolean {
-    return caller === target || this.isAncestorOf(caller, target);
+    return this.lineage.mayTouch(caller, target);
   }
 
-  /** Every descendant of `root` with its depth (1 = a direct helper), breadth first; a cycle is cut. */
+  /** Every descendant of `root` with its depth (1 = a direct helper), breadth first, archived ones included; a cycle is cut. */
   depths(root: FerretId): ReadonlyMap<FerretId, number> {
-    const depths = new Map<FerretId, number>([[root, 0]]);
-    const queue: FerretId[] = [root];
-    while (queue.length > 0) {
-      const current = queue.shift() as FerretId;
-      const depth = depths.get(current) ?? 0;
-      if (depth >= MAX_LINEAGE_DEPTH) continue;
-      for (const child of this.children(current)) {
-        if (depths.has(child)) continue;
-        depths.set(child, depth + 1);
-        queue.push(child);
-      }
-    }
-    return depths;
+    return this.lineage.depths(root);
   }
 
   /**

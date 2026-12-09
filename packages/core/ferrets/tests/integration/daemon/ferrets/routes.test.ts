@@ -127,7 +127,7 @@ describe('the fleet read', () => {
     const h = await host([record('lead')]);
     const first = await h.request('GET', '/v1/ferrets');
     const etag = first.headers.get('etag') as string;
-    h.clock.advance?.(60_000);
+    await h.clock.advance?.(60_000);
     const second = await h.request('GET', '/v1/ferrets', { headers: { 'if-none-match': etag } });
     expect(second.status).toBe(304);
     expect(second.body).toBe('');

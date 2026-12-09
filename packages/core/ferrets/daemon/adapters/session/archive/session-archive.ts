@@ -10,6 +10,8 @@ import {
   sessionKeeps,
   sessionsOnOpenTasks,
 } from '../../../lib/session/archive/index.ts';
+import type { LineageIndex } from '../../../lib/registry/lineage-index.ts';
+import type { LineageStore } from '../../../lib/registry/lineage-store.ts';
 import type { DaemonStorage } from '../../storage/session-storage.ts';
 import { StorageArchiveSessions } from './storage-archive-sessions.ts';
 
@@ -36,6 +38,8 @@ export interface SessionArchive {
   readonly subsystem: SessionArchiveSubsystem;
   /** Whether archiving is on. */
   readonly enabled: boolean;
+  /** Archives one ferret through the same verification and commit as a pass; whether it left. Absent while archiving is off. */
+  readonly archiveOne?: (id: string, signal?: AbortSignal) => Promise<boolean>;
 }
 
 /**
@@ -48,6 +52,10 @@ export function createSessionArchive(input: {
   /** What an archived session's view names as its directory (read only; nothing is created or touched there). */
   readonly directory: (id: SessionId) => string;
   readonly storage: DaemonStorage;
+  /** The lineage index (who is due, who has live helpers) and its durable half: the pass picks from it, never walks. */
+  readonly lineage: { readonly index: LineageIndex; readonly store: Pick<LineageStore, 'due'> };
+  /** Ferrets that left the live set: their records leave memory and the change is announced (`FerretChanged` `archived`). */
+  readonly archived: (ids: readonly string[]) => Promise<readonly string[]>;
   readonly clock: { nowMs(): number };
   readonly afterMs: number | undefined;
   readonly passLimit: number;
@@ -133,16 +141,20 @@ export function createSessionArchive(input: {
     for (const id of ids) if (sources.isLive?.(id) === true && !answers.has(id)) answers.set(id, 'still running');
     return answers;
   };
-  const reads = new StorageArchiveSessions(storage, input.clock, input.afterMs, input.yieldToLoop, kept);
+  const reads = new StorageArchiveSessions(storage, input.lineage, input.clock, input.afterMs, kept, input.archived);
   const service = new SessionArchiveService(
     {
       clock: input.clock,
-      sessions: async () => await reads.sessions(),
+      sessions: async (after, limit) => await reads.sessions(after, limit),
       kept,
       archive: async (ids, roster, signal) => await reads.archive(ids, roster, signal),
     },
     { afterMs: input.afterMs, passLimit: input.passLimit },
   );
   subsystem.run = async signal => await service.runPass(signal);
-  return { subsystem, enabled: true };
+  return {
+    subsystem,
+    enabled: true,
+    archiveOne: async (id, signal) => (await reads.archive([id], [], signal)) === 1,
+  };
 }

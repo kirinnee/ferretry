@@ -1,4 +1,5 @@
 import type { AgendaContextSession, AgendaFerretsContext } from '@ferretry/core-asks/contract';
+import type { FerretId, FerretSummary } from '../../contract/index.ts';
 import type { FerretRegistry } from '../lib/registry/registry.ts';
 
 /**
@@ -7,37 +8,52 @@ import type { FerretRegistry } from '../lib/registry/registry.ts';
  * not) and where a notice lands, so every answer is the registry's own and none is a guess: an unknown ferret has no
  * lead, is not there, and answers no document.
  *
+ * WHO STARTED WHOM comes from the registry's LINEAGE INDEX (`leadOf`, `known`), which holds a row for every ferret,
+ * archived or not: a live helper of an archived lead keeps the lead Asks sees, so the helper limits and reach decisions
+ * are the same before and after the lead left memory. An archived ferret's document is read by id (`archived`).
+ *
  * `ready` resolves once the held records are loaded; a read before then would see no ferret.
  */
-export function ferretsAgendaContext(registry: FerretRegistry, ready: () => Promise<void>): AgendaFerretsContext {
+export function ferretsAgendaContext(
+  registry: FerretRegistry,
+  ready: () => Promise<void>,
+  archived: (ferret: FerretId) => Promise<FerretSummary | undefined> = async () => undefined,
+): AgendaFerretsContext {
+  const sessionOf = (record: {
+    readonly id: FerretId;
+    readonly parent?: FerretId;
+    readonly provenance?: { readonly origin?: string };
+    readonly mode?: 'auto' | 'interactive';
+    readonly projectId?: string;
+    readonly stateAt: string;
+    readonly state: string;
+  }): AgendaContextSession => ({
+    id: record.id,
+    ...(record.parent === undefined ? {} : { parent: record.parent }),
+    ...(record.provenance === undefined ? {} : { origin: record.provenance.origin as never }),
+    mode: record.mode ?? 'auto',
+    ...(record.projectId === undefined ? {} : { projectId: record.projectId as never }),
+    updatedAt: record.stateAt,
+    live: record.state !== 'stopped',
+  });
   return {
     has: async ferret => {
       await ready();
-      return registry.get(ferret as never) !== undefined;
+      return registry.known(ferret as never);
     },
     leadOf: async ferret => {
       await ready();
-      return registry.get(ferret as never)?.parent;
+      return registry.leadOf(ferret as never);
     },
     // `fy send` addresses a ferret by its callsign, else by its id.
     addressOf: async ferret => {
       await ready();
-      return registry.get(ferret as never)?.name ?? ferret;
+      return registry.get(ferret as never)?.name ?? (await archived(ferret as never))?.name ?? ferret;
     },
     get: async ferret => {
       await ready();
-      const record = registry.get(ferret as never);
-      if (record === undefined) return undefined;
-      const session: AgendaContextSession = {
-        id: record.id,
-        ...(record.parent === undefined ? {} : { parent: record.parent }),
-        ...(record.provenance === undefined ? {} : { origin: record.provenance.origin }),
-        mode: record.mode ?? 'auto',
-        ...(record.projectId === undefined ? {} : { projectId: record.projectId }),
-        updatedAt: record.stateAt,
-        live: record.state !== 'stopped',
-      };
-      return session;
+      const record = registry.get(ferret as never) ?? (await archived(ferret as never));
+      return record === undefined ? undefined : sessionOf(record as never);
     },
     all: async () => {
       await ready();

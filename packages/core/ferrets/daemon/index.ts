@@ -10,6 +10,10 @@ import {
 import { type DaemonContext, type DaemonHalf, implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
 import { createStartGate } from './lib/ferrets/start-gate.ts';
 import { lazyReservations } from './lib/ferrets/reservations.ts';
+import { archivedAccess, revivingService } from './lib/registry/archived-access.ts';
+import { loadRoster } from './lib/registry/roster-load.ts';
+import { archivedSummaryReader, ferretReviver } from './lib/registry/ferret-disk.ts';
+import { durableLineage, lazyLineageStore } from './lib/registry/lineage-store.ts';
 import { forkPortFor } from './features/forks.feature.ts';
 import { worktreePortFor } from './features/worktrees.feature.ts';
 import { RelocationFence, relocationPortFor } from './features/relocation-source.feature.ts';
@@ -65,7 +69,7 @@ import { DEFAULT_CALLSIGN_POOL, NameAllocator, SystemCallsignIssuer } from './li
 import type { NameClaim } from './lib/names/types.ts';
 import { LedgerNameClaimStore, stateClaimLedger } from './adapters/names/name-claim-store.ts';
 import { StateCallsignCounters } from './adapters/names/state-callsign-counters.ts';
-import { ambiguousAgentAddressMessage, resolveAgentAddress } from '../contract/agent-address.ts';
+import { ambiguousAgentAddressMessage } from '../contract/agent-address.ts';
 import { FerretRegistry } from './lib/registry/registry.ts';
 import { heldLifecycleLauncher } from './adapters/session/lifecycle/ferret-session-lifecycle-launcher.ts';
 import { ConversationLeaseStateDisk } from './adapters/session/lifecycle/conversation-lease-disk.ts';
@@ -122,6 +126,8 @@ const FERRETS_READY_WAIT_MS = 4_000;
 
 /** The start reservations' database thread (`workers/reservations.worker.ts`; embedded in the binary by its declaration). */
 const RESERVATIONS_WORKER_URL = new URL('./workers/reservations.worker.ts', import.meta.url);
+/** The lineage index's database thread (`workers/lineage.worker.ts`; embedded in the binary by its declaration). */
+const LINEAGE_WORKER_URL = new URL('./workers/lineage.worker.ts', import.meta.url);
 
 function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest> {
   const { kernel, hooks, needs } = ctx;
@@ -159,31 +165,39 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   // ids out again when its server restarts, so a fresh launch can carry the very handle the record held on disk. Only a
   // launch changes the incarnation, so a ferret in here is never adopted again; its launch already bound its own pane.
   const launchedHere = new Set<FerretId>();
+  // The lineage index (CORE-21): one small row for EVERY ferret, archived or not; the registry's authority for who started
+  // whom. It is read first, by pages, and the boot then reads only the records of ferrets that are not archived.
+  const lineageStore = lazyLineageStore({ workers: kernel.workers, url: LINEAGE_WORKER_URL, clock: kernel.clock });
+  const lineageDurable = durableLineage(lineageStore, kernel.clock, log);
+  kernel.lifecycle.onStop(async () => {
+    await lineageDurable.flush();
+    await lineageStore.stop();
+  });
+  // Rows older than 7 days of the database's own request log go once a day, chunk by chunk, on the worker lane.
+  kernel.jobs.add({
+    id: 'lineage-sweep',
+    schedule: { every: milliseconds(24 * 60 * 60 * 1000) },
+    lane: 'worker',
+    run: async () => await lineageStore.sweep().catch(() => undefined),
+  });
+  // What the session store says is archived: set once the store exists (below), read only after the first await here.
+  let storeArchive: { readonly loaded: Promise<unknown>; isArchived(id: string): boolean; count(): number } | undefined;
   const loaded = (async () => {
-    for (const name of await kernel.state.list(FerretFiles)) {
-      const read = await kernel.state.read(FerretFiles, name);
-      if (read.ok && read.value !== undefined) {
-        registry.put(read.value);
-        if (read.value.handle !== undefined && read.value.state !== 'stopped')
-          persistedPanes.set(read.value.id, read.value.handle);
-      } else if (!read.ok) log.warn('a ferret record could not be read', { file: read.error.file });
-      if (!read.ok || read.value === undefined) {
-        missingRecord = true;
-        continue;
-      }
-      // Its start options and title, kept beside the record so a list or a read stays memory-only.
-      const details = await kernel.state.read(FerretDetailsFile, name);
-      if (details.ok && details.value !== undefined) registry.putDetails(read.value.id, details.value);
-      else if (!details.ok) {
-        missingRecord = true;
-        log.warn('a ferret details file could not be read', { file: details.error.file });
-      }
-      // Its declared wait, if it was parked when the daemon last ran.
-      const wait = await kernel.state.read(FerretWaitFiles, name);
-      if (wait.ok && wait.value?.waiting !== undefined) registry.putWaiting(read.value.id, wait.value.waiting);
-      if (wait.ok && wait.value?.finishedAt !== undefined) registry.putFinished(read.value.id, wait.value.finishedAt);
-      if (!wait.ok) log.warn('a ferret waiting file could not be read', { file: wait.error.file });
-    }
+    // The session store is built a few lines below, in this same turn: let it exist before asking it anything.
+    await Promise.resolve();
+    // Its archive registry is the other half of "archived": a ferret leaves memory only when both say so.
+    await storeArchive?.loaded.catch(() => undefined);
+    const roster = await loadRoster({
+      state: kernel.state,
+      registry,
+      store: lineageStore,
+      sessionArchived: id => storeArchive?.isArchived(id) === true,
+      sessionArchivedCount: () => storeArchive?.count() ?? 0,
+      attach: index => index.attach(lineageDurable.sink),
+      log,
+    });
+    if (roster.incomplete) missingRecord = true;
+    for (const [ferret, pane] of roster.panes) persistedPanes.set(ferret, pane);
     const held = await kernel.state.read(FerretTokensFile);
     // An unreadable/missing token document beside existing records cannot prove no owner cut-off was held.
     if (!held.ok || (held.value === undefined && registry.list().length > 0)) tokens.unavailable();
@@ -263,6 +277,29 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       error: error instanceof Error ? error.message : String(error),
     });
     throw error;
+  });
+  storeArchive = {
+    loaded: storeLoaded,
+    count: () => sessionStore.archivedCount(),
+    isArchived: id => {
+      const session = tryParseSessionId(id);
+      return session !== undefined && sessionStore.isArchived(session);
+    },
+  };
+  // A write (or a pin, a card, an agenda item) that brings an archived session back brings its record back into memory.
+  // The revival is announced once, AFTER the "no longer archived" row is committed to the lineage database.
+  const revive = ferretReviver(kernel.state, registry, async (ferret, state) => {
+    await lineageDurable.flush();
+    hooks.observe(FerretChanged, { ferret, state, change: 'revived' });
+  });
+  sessionStore.onRetained(async ids => {
+    for (const id of ids) await revive(id as unknown as FerretId);
+  });
+  const { resolve: addressOf, reviveForWrite } = archivedAccess({
+    registry,
+    archive: { addressed: reference => sessionStore.archivedAddressed(reference) },
+    retain: async ferret => await sessionStore.retainSession(ferret as unknown as SessionId),
+    revive,
   });
   /**
    * A ferret's history event, without the session index. The storage's own `appendHistory` owns the sequence: it runs in
@@ -529,6 +566,14 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     },
     ready,
     wholeRoster: () => hydrated && !missingRecord,
+    archived: archivedSummaryReader(kernel.state, registry),
+    archivedAddress: reference => {
+      const found = addressOf(reference);
+      if (found.kind === 'session') return { kind: 'ferret', id: found.id as FerretId };
+      if (found.kind === 'ambiguous')
+        return { kind: 'ambiguous', message: ambiguousAgentAddressMessage(found.name, found.candidates) };
+      return { kind: 'unknown' };
+    },
     launchSteps: launch,
     session: sessionFiles.port,
     claims,
@@ -741,7 +786,11 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     asks: needs.asks,
     leases: conversationLeases,
   } satisfies FerretsPorts & Required<Pick<FerretsPorts, 'serial' | 'cutOffMark'>>;
-  const service = relocations.guard(new FerretsService(registry, tokens, servicePorts));
+  // A write to an archived ferret brings it back first (`revivingService`); the relocation fence is checked inside it.
+  const service = revivingService(
+    relocations.guard(new FerretsService(registry, tokens, servicePorts)),
+    reviveForWrite,
+  );
   // The start reservations (a worker-db file) and the one gate every start with a request id goes through.
   const reservations = lazyReservations({ workers: kernel.workers, url: RESERVATIONS_WORKER_URL, clock: kernel.clock });
   kernel.lifecycle.onStop(reservations.stop);
@@ -802,10 +851,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
 
   /** The ferret an id or a name addresses; a name two ferrets hold on one footing addresses none. */
   const resolveFerret = (reference: string): FerretId | undefined => {
-    const resolution = resolveAgentAddress(
-      reference,
-      registry.list().map(ferret => ({ id: ferret.id, name: ferret.name, status: ferret.state })),
-    );
+    const resolution = addressOf(reference);
     return resolution.kind === 'session' ? (resolution.id as FerretId) : undefined;
   };
 
@@ -815,11 +861,11 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     const raw = decodeParameter(call.params.get('ferretId') ?? '');
     if (raw === undefined || raw === '')
       throw new ApiError(400, 'the ferret id in the path is not usable', 'invalid_session_id');
-    const resolution = resolveAgentAddress(
-      raw,
-      registry.list().map(ferret => ({ id: ferret.id, name: ferret.name, status: ferret.state })),
-    );
-    if (resolution.kind === 'session') return resolution.id as FerretId;
+    const resolution = addressOf(raw);
+    if (resolution.kind === 'session') {
+      await reviveForWrite(resolution.id as FerretId, call.request.method);
+      return resolution.id as FerretId;
+    }
     if (resolution.kind === 'ambiguous')
       throw new ApiError(409, ambiguousAgentAddressMessage(resolution.name, resolution.candidates), 'ambiguous_name');
     throw new ApiError(404, `no ferret ${raw}`, 'not-found');
@@ -977,6 +1023,14 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     ingestEvidenceOf,
     outdated: { sections: outdatedFor, marks: outdatedMarks },
     resolveFerret,
+    // Reads its own writes: what the index holds in memory is committed before the database is asked who is due.
+    lineageStore: {
+      due: async (cutoffMs, limit, after) => {
+        await lineageDurable.flush();
+        return await lineageStore.due(cutoffMs, limit, after);
+      },
+    },
+    lineageFlush: async () => await lineageDurable.flush(),
     pathFerret,
     mayAct,
     agentMayReach,
@@ -987,6 +1041,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     publishChanged,
     isArchived,
     reviveArchived,
+    archivedSummary: archivedSummaryReader(kernel.state, registry),
     late,
   };
   const served = registerFeatures(features, context);
@@ -1026,7 +1081,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     },
     hooks: {
       // Lineage for the agenda: who exists and who started whom (Asks refuses a helper's item on it).
-      'agenda.context:ferrets': ferretsAgendaContext(registry, ready),
+      'agenda.context:ferrets': ferretsAgendaContext(registry, ready, archivedSummaryReader(kernel.state, registry)),
       'bearers:ferret': {
         mutationReady: () => relocations.available,
         mutationRefusal: reference => relocations.refusal(reference),
@@ -1065,4 +1120,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
 }
 
 /** Ferrets' daemon half (§2.2). */
-export default implementDaemon(manifest, { workers: { reservations: RESERVATIONS_WORKER_URL }, build });
+export default implementDaemon(manifest, {
+  workers: { reservations: RESERVATIONS_WORKER_URL, lineage: LINEAGE_WORKER_URL },
+  build,
+});
