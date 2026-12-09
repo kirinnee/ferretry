@@ -50,6 +50,7 @@ import {
 } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { MASKED, SECRET, standIn } from '../support/masking-stand-in.ts';
 import { ensureInternalRootBases, rootsPortFor } from '../../../../core/kernel/host/roots.ts';
 import { nodeFs } from '../../../../core/kernel/host/adapters/node-fs.ts';
 
@@ -113,6 +114,8 @@ function build(
     nowMs?: () => number;
     /** Whether the host has `/proc` (a token launch is refused when it is not known to). */
     hasProc?: () => Promise<boolean>;
+    /** The redaction in place of the stand-in that masks the word SECRET. */
+    redaction?: unknown;
   } = {},
 ) {
   /** The roots the harness is built on; default: the kernel's own over the fixture home. */
@@ -163,14 +166,14 @@ function build(
       after: () => () => {},
       nowMs: options.nowMs ?? (() => (elapsed += 60_000)),
     } as never,
-    redaction: {
+    redaction: (options.redaction ?? {
       read: async (fn: (scope: unknown) => unknown) =>
         await fn({
           text: (s: string) => s.replaceAll('SECRET', '******'),
           lines: (l: unknown) => l,
           cells: (g: unknown) => g,
         }),
-    } as never,
+    }) as never,
     location: (options.location ?? {
       locate: async () =>
         options.located === false
@@ -1306,6 +1309,40 @@ describe('ClaudeHarness', () => {
     expect(JSON.stringify(entries)).not.toContain('SECRET');
     expect(entries.length).toBe(2);
   });
+
+  test('CORE-4c-3: the transcript through textAsync equals the sync text on a planted secret, and the 8 MiB window never asks the sync text for a large one (cap MAX_TRANSCRIPT_BYTES 8 MiB, transcript.ts)', async () => {
+    const records = (filler: string) =>
+      [
+        JSON.stringify({ type: 'user', uuid: 'u1', timestamp: T, message: { content: `my ${SECRET} here ${filler}` } }),
+        JSON.stringify({
+          type: 'assistant',
+          uuid: 'a1',
+          timestamp: T,
+          message: {
+            content: [{ type: 'text', text: `${SECRET} again` }],
+            usage: { input_tokens: 3, output_tokens: 1 },
+          },
+        }),
+      ].join('\n');
+    const gauges = { sync: { big: 0, sliced: 0 }, sliced: { big: 0, sliced: 0 } };
+    const small = build({ redaction: standIn(gauges.sync, false) });
+    const sliced = build({ redaction: standIn(gauges.sliced, true) });
+    for (const w of [small, sliced]) {
+      await w.harness.start(spec(), runner({}), { names: [] } as never);
+      await w.writeHome('projects/-work/conv-1.jsonl', records('plain words'));
+    }
+    const old = await small.harness.transcript.read(FERRET);
+    const entries = await sliced.harness.transcript.read(FERRET);
+    expect(entries).toEqual(old);
+    expect(JSON.stringify(entries)).not.toContain(SECRET);
+    expect(JSON.stringify(entries)).toContain(MASKED);
+    expect(gauges.sliced.sliced).toBeGreaterThan(0);
+
+    // The window's worst case: one 7 MiB text in a window that is cut at 8 MiB.
+    await sliced.writeHome('projects/-work/conv-1.jsonl', records('y'.repeat(7 * 1024 * 1024)));
+    await sliced.harness.transcript.read(FERRET);
+    expect(gauges.sliced.big).toBe(0);
+  }, 60_000);
 
   test('E4 a read after an entry id the transcript no longer holds returns nothing, never the whole conversation', async () => {
     const { harness, writeHome } = build();

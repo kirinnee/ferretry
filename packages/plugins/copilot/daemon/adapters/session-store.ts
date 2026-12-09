@@ -1,4 +1,4 @@
-import type { FencedPath, FerretId, KernelPorts } from '@ferretry/kernel/contract';
+import type { FencedPath, FerretId, KernelPorts, RedactionScope } from '@ferretry/kernel/contract';
 import type { BoundTranscriptReader, FoundConversation, TranscriptEntry } from '@ferretry/core-ferrets/contract';
 import { instantFromEpochMs, milliseconds, type Instant, type JsonValue } from '@ferretry/std';
 import { COPILOT_SESSION_ID, COPILOT_SESSIONS } from '../../contract/index.ts';
@@ -8,12 +8,21 @@ import { decodeEvents, eventEntries, eventSession, eventUsage } from '../lib/eve
 const MAX_EVENTS_BYTES = 64 * 1024 * 1024;
 const POLL_MS = 1000;
 
-const scrub = (value: JsonValue, mask: (text: string) => string): JsonValue => {
-  if (typeof value === 'string') return mask(value);
-  if (typeof value === 'object' && value !== null)
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrub(item, mask)]));
+const scrub = async (value: JsonValue, mask: (text: string) => Promise<string>): Promise<JsonValue> => {
+  if (typeof value === 'string') return await mask(value);
+  if (typeof value === 'object' && value !== null) {
+    const fields: Array<[string, JsonValue]> = [];
+    for (const [key, item] of Object.entries(value)) fields.push([key, await scrub(item, mask)]);
+    return Object.fromEntries(fields);
+  }
   return value;
 };
+
+/** The scope's sliced `textAsync` when it has one (the event loop gets a turn between slices), else its `text`. */
+const asyncMask =
+  (scope: RedactionScope) =>
+  async (text: string): Promise<string> =>
+    scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text);
 
 /** Reads the one session a ferret's launch named, from that ferret's own `session-state`, and nothing else. */
 export function sessionStore(kernel: Pick<KernelPorts, 'roots' | 'state' | 'clock' | 'redaction'>) {
@@ -33,11 +42,14 @@ export function sessionStore(kernel: Pick<KernelPorts, 'roots' | 'state' | 'cloc
     return decodeEvents(await home.readText(at.value, MAX_EVENTS_BYTES));
   };
   const mask = async (entry: TranscriptEntry): Promise<TranscriptEntry> =>
-    kernel.redaction.read(scope => ({
-      ...entry,
-      ...(entry.text === undefined ? {} : { text: scope.text(entry.text) }),
-      ...(entry.data === undefined ? {} : { data: scrub(entry.data, text => scope.text(text)) }),
-    }));
+    kernel.redaction.read(async scope => {
+      const text = asyncMask(scope);
+      return {
+        ...entry,
+        ...(entry.text === undefined ? {} : { text: await text(entry.text) }),
+        ...(entry.data === undefined ? {} : { data: await scrub(entry.data, text) }),
+      };
+    });
   const entriesOf = async (ferret: FerretId) =>
     Promise.all(eventEntries((await events(ferret)) ?? []).map(entry => mask(entry)));
   const reader = (ferret: FerretId): BoundTranscriptReader => ({
