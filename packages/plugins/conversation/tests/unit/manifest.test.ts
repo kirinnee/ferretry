@@ -45,10 +45,8 @@ describe('conversation manifest', () => {
       expect(route.guard).toEqual({ none: expect.stringContaining('positional edits need the raw text') });
     }
   });
-  test('takes the question and prompt sources, sitrep lines, ferret.changed, ferret.stopping, launch.parts, opening.attachments, ask.delivery, ask.owner-chat, reference.catalog for the : and @ menus and mailbox.host; offers message.before-send, turn.ended, search.sources, transcript.parsers and reference.catalog', () => {
+  test('takes sitrep lines, ferret.changed, ferret.stopping, launch.parts, opening.attachments, ask.delivery, ask.owner-chat, reference.catalog for the : and @ menus and mailbox.host; offers message.before-send, turn.ended, search.sources, transcript.parsers and reference.catalog', () => {
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
-      'ask.sources',
-      'ask.sources',
       'sitrep.lines',
       'ferret.changed',
       'ferret.stopping',
@@ -62,16 +60,14 @@ describe('conversation manifest', () => {
       'turn.question-open',
       'conversation.stage',
     ]);
-    expect(manifest.hooks.takes[13]?.key).toBe('conversation');
-    expect(manifest.hooks.takes[11]?.key).toBe('ferret');
-    expect(manifest.hooks.takes[12]?.key).toBe('question');
-    expect(manifest.hooks.takes[9]?.key).toBe(':');
-    expect(manifest.hooks.takes[10]?.key).toBe('@');
-    expect(manifest.hooks.takes[0]?.key).toBe('question');
-    expect(manifest.hooks.takes[1]?.key).toBe('prompt');
-    expect(manifest.hooks.takes[6]?.key).toBe('opening');
-    expect(manifest.hooks.takes[7]?.key).toBe('ferret');
-    expect(manifest.hooks.takes[8]?.key).toBe('conversation');
+    expect(manifest.hooks.takes[11]?.key).toBe('conversation');
+    expect(manifest.hooks.takes[9]?.key).toBe('ferret');
+    expect(manifest.hooks.takes[10]?.key).toBe('question');
+    expect(manifest.hooks.takes[7]?.key).toBe(':');
+    expect(manifest.hooks.takes[8]?.key).toBe('@');
+    expect(manifest.hooks.takes[4]?.key).toBe('opening');
+    expect(manifest.hooks.takes[5]?.key).toBe('ferret');
+    expect(manifest.hooks.takes[6]?.key).toBe('conversation');
     expect(manifest.hooks.offers.map(offer => offer.hook.name)).toEqual([
       'message.before-send',
       'turn.ended',

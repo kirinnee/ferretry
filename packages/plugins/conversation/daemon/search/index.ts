@@ -1,5 +1,5 @@
 import type { Redaction } from '@ferretry/kernel/contract';
-import type { AsksApi } from '@ferretry/core-asks/contract';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { asksSource } from './adapters/asks-source.ts';
 import { type RedactionGeneration, unchangingGeneration, workRedaction } from './adapters/redaction.ts';
 import type { WorkSource } from './lib/service.ts';
@@ -12,7 +12,7 @@ export * from './lib/index.ts';
 export const WORK_SEARCH_WARM_DELAY_MS = 5_000;
 
 export interface SearchNeeds {
-  readonly asks: Pick<AsksApi, 'open'> & Partial<Pick<AsksApi, 'snapshots'>>;
+  readonly asks: Pick<AsksApiV2, 'find'>;
   readonly redaction: Redaction;
   /**
    * Names the set of secret values the redaction knows (see {@link RedactionGeneration}): a change rebuilds the index,

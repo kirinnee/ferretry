@@ -1,18 +1,9 @@
 import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
 import { describe, expect, test } from 'bun:test';
-import {
-  type AskDraft,
-  AskDraftSchema,
-  AskRefusedError,
-  type AskRef,
-  type AskSummary,
-  type AsksApi,
-  type CloseReason,
-} from '@ferretry/core-asks/contract';
+import { type ApplyingAnswer, type AskId } from '@ferretry/core-asks/contract/v2';
 import type { Instant } from '@ferretry/std';
-import { CONVERSATION_STATE, QuestionSchema } from '../../../contract/index.ts';
-import { ownerStanding } from '@ferretry/core-gate/contract/testing';
-import { asksHalf } from '../../../../../core/asks/tests/support/daemon/asks-half.ts';
+import { CONVERSATION_STATE } from '../../../contract/index.ts';
+import { fakeAsks } from '../../support/asks-v2.ts';
 import { memoryStatePort } from '../../support/state.ts';
 import type { HarnessGate } from '@ferretry/core-mailbox/contract';
 import { buildConversationA } from '../../support/conversation-half.ts';
@@ -21,10 +12,10 @@ import type { TranscriptEvent } from '../../../daemon/seams/transcript-types.ts'
 
 /**
  * A stored question is an obligation on the Agenda, for either harness (review round 1, B05): a Codex
- * `request_user_input` becomes ONE Asks item (source `question`, keyed by ferret and tool-use id, the stored question as
- * its ref); that exact item is resolved when the question is answered, retired by its transcript or withdrawn; and a
- * restart neither duplicates it nor leaves a stale one. The Asks port here keeps the real port's contract: a raise is
- * idempotent by `(source, entry)` FOR LIFE, so a closed obligation is never raised again.
+ * `request_user_input` becomes ONE Asks v2 ask (raise key `question:<ferret>:<tool-use id>`); that exact ask is closed when
+ * the question is answered, retired by its transcript or withdrawn; and a restart neither duplicates it nor leaves a
+ * stale one. The Asks port here is v2's own stub store: a raise key names ONE ask FOR LIFE, so a closed obligation is
+ * never raised again.
  */
 
 const CLOSED: HarnessGate = { send: false, interrupt: false };
@@ -43,66 +34,6 @@ const callEvent = (id: string, text = 'Which mode?'): TranscriptEvent =>
   }) as unknown as TranscriptEvent;
 const resultEvent = (id: string): TranscriptEvent =>
   ({ kind: 'tool-result', timestamp: ASKED, result: { callId: id } }) as unknown as TranscriptEvent;
-
-interface Item {
-  readonly ref: AskRef;
-  readonly draft: AskDraft;
-  state: 'open' | 'closed';
-  reason?: CloseReason;
-}
-
-/** The Asks port's contract as far as this source uses it: idempotent raise, open by source/entry, close by ref. */
-function fakeAsks() {
-  const items: Item[] = [];
-  const fail = { raise: 0, close: 0, attempts: 0, refuse: undefined as { message: string; code?: string } | undefined };
-  const api: Pick<AsksApi, 'get' | 'raise' | 'open' | 'close'> = {
-    get: async () => undefined,
-    raise: async draft => {
-      fail.attempts += 1;
-      // The real port reads the draft first, and the board may read it and say no.
-      AskDraftSchema.parse(draft);
-      if (fail.refuse !== undefined) throw new AskRefusedError(fail.refuse.message, fail.refuse.code);
-      if (fail.raise > 0) {
-        fail.raise -= 1;
-        throw new Error('asks is unavailable');
-      }
-      const known = items.find(item => item.draft.source === draft.source && item.draft.entry === draft.entry);
-      if (known !== undefined) return known.ref;
-      const ref = { ferret: draft.ferret ?? '', id: `A${items.length + 1}` } as AskRef;
-      items.push({ ref, draft, state: 'open' });
-      return ref;
-    },
-    open: async filter =>
-      items
-        .filter(
-          item =>
-            item.state === (filter.state ?? 'open') &&
-            (filter.source === undefined || item.draft.source === filter.source) &&
-            (filter.entry === undefined || item.draft.entry === filter.entry),
-        )
-        .map(
-          item =>
-            ({
-              id: item.ref.id,
-              source: item.draft.source,
-              entry: item.draft.entry,
-              kind: item.draft.kind,
-              subject: item.draft.subject,
-              ferret: item.ref.ferret,
-              state: item.state,
-            }) as unknown as AskSummary,
-        ),
-    close: async (ref, reason) => {
-      if (fail.close > 0) {
-        fail.close -= 1;
-        throw new Error('asks is unavailable');
-      }
-      const item = items.find(each => each.ref.ferret === ref.ferret && each.ref.id === ref.id);
-      if (item !== undefined) Object.assign(item, { state: 'closed', reason });
-    },
-  };
-  return { api, items, fail, open: () => items.filter(item => item.state === 'open') };
-}
 
 /** The daemon as part a touches it: a real in-memory state, the question watch's timer captured to be run by hand. */
 function daemon(options: {
@@ -187,16 +118,15 @@ describe('a stored question reaches the Agenda as one Asks obligation', () => {
     await d.tick();
     expect(w.asks.open()).toHaveLength(1);
     const [item] = w.asks.open();
-    expect(item?.draft).toMatchObject({
-      source: 'question',
-      kind: 'form',
-      ferret: 'cody',
-      subject: 'Which mode?',
-      raisedBy: { kind: 'daemon' },
+    expect(item?.full).toMatchObject({
+      type: 'form',
+      from: 'cody',
+      title: 'Which mode?',
+      raisedBy: 'daemon',
+      about: { kind: 'ferret', ref: 'cody' },
+      raiseKey: 'question:cody:call_1',
     });
-    expect(item?.draft.entry).toBe('cody:call_1');
-    // The renderer's value: the stored question, the daemon's proof of its transcript left out.
-    expect(QuestionSchema.parse(item?.draft.ref)).toMatchObject({ toolUseId: 'call_1', text: 'Which mode?' });
+    expect(item?.entry).toBe('cody:call_1');
     expect(published(d)).toContain('conversation.question-asked');
   });
 
@@ -205,8 +135,7 @@ describe('a stored question reaches the Agenda as one Asks obligation', () => {
     const d = w.boot();
     w.events.current = [callEvent('call_1')];
     await d.tick();
-    const [item] = w.asks.open();
-    expect(item?.draft).toMatchObject({
+    expect(w.asks.inputOf('cody:call_1')).toMatchObject({
       kind: 'form',
       fields: [
         {
@@ -246,17 +175,17 @@ describe('a stored question reaches the Agenda as one Asks obligation', () => {
     expect(w.asks.open()).toHaveLength(0);
     expect(d.warned.filter(line => line.includes('when the agenda has room'))).toHaveLength(1);
     // The board changes but is still full: asked again, and no second line.
-    await d.half.onAsksChanged();
+    await d.half.onAnswered({ ask: 'A1' });
     expect(d.warned.filter(line => line.includes('when the agenda has room'))).toHaveLength(1);
-    // A slot frees: the next change raises the card, and nothing asks again after that.
+    // A slot frees: the next answer raises the card, and nothing asks again after that.
     w.asks.fail.refuse = undefined;
-    await d.half.onAsksChanged();
-    expect(w.asks.open().map(item => item.draft.entry)).toEqual(['cody:call_1']);
+    await d.half.onAnswered({ ask: 'A1' });
+    expect(w.asks.open().map(item => item.entry)).toEqual(['cody:call_1']);
     const raised = w.asks.fail.attempts;
-    await d.half.onAsksChanged();
+    await d.half.onAnswered({ ask: 'A1' });
     await d.tick();
     expect(w.asks.fail.attempts).toBe(raised);
-    expect(w.asks.items).toHaveLength(1);
+    expect(w.asks.items()).toHaveLength(1);
   });
 
   test('a question with no option to pick is an open question, still a card (a form has one reply box)', async () => {
@@ -278,8 +207,8 @@ describe('a stored question reaches the Agenda as one Asks obligation', () => {
       } as unknown as TranscriptEvent,
     ];
     await d.tick();
-    expect(w.asks.open().map(item => item.draft.kind)).toEqual(['reply']);
-    expect(w.asks.open()[0]?.draft).not.toHaveProperty('fields');
+    expect(w.asks.open().map(item => item.full.type)).toEqual(['reply']);
+    expect(w.asks.inputOf('cody:call_1')).not.toHaveProperty('fields');
   });
 
   test('its answer (the transcript carries the result) resolves that exact item as answered', async () => {
@@ -290,13 +219,13 @@ describe('a stored question reaches the Agenda as one Asks obligation', () => {
     w.events.current = [callEvent('call_1'), resultEvent('call_1')];
     await d.tick();
     expect(w.asks.open()).toHaveLength(0);
-    expect(w.asks.items.map(item => [item.draft.entry, item.state, item.reason])).toEqual([
+    expect(w.asks.items().map(item => [item.entry, item.state, item.reason])).toEqual([
       ['cody:call_1', 'closed', 'answered'],
     ]);
     expect(d.stored()).toBeUndefined();
     // Nothing raises it again.
     await d.tick();
-    expect(w.asks.items).toHaveLength(1);
+    expect(w.asks.items()).toHaveLength(1);
   });
 
   test('a newer question resolves the older item and raises its own', async () => {
@@ -306,7 +235,7 @@ describe('a stored question reaches the Agenda as one Asks obligation', () => {
     await d.tick();
     w.events.current = [callEvent('call_1'), resultEvent('call_1'), callEvent('call_2', 'Which colour?')];
     await d.tick();
-    expect(w.asks.items.map(item => [item.draft.entry, item.state])).toEqual([
+    expect(w.asks.items().map(item => [item.entry, item.state])).toEqual([
       ['cody:call_1', 'closed'],
       ['cody:call_2', 'open'],
     ]);
@@ -334,7 +263,7 @@ describe('a stored question reaches the Agenda as one Asks obligation', () => {
     w.events.current = [resultEvent('call_unrelated')];
     w.conversation.current = 'conv-b';
     await d.tick();
-    expect(w.asks.items.map(item => [item.draft.entry, item.state, item.reason])).toEqual([
+    expect(w.asks.items().map(item => [item.entry, item.state, item.reason])).toEqual([
       ['cody:call_1', 'closed', 'answered'],
     ]);
     expect(d.stored()).toBeUndefined();
@@ -347,7 +276,7 @@ describe('a stored question reaches the Agenda as one Asks obligation', () => {
     await d.tick();
     expect(w.asks.open()).toHaveLength(1);
     await d.half.withdrawQuestion('cody');
-    expect(w.asks.items.map(item => [item.state, item.reason])).toEqual([['closed', 'withdrawn']]);
+    expect(w.asks.items().map(item => [item.state, item.reason])).toEqual([['closed', 'withdrawn']]);
     expect(d.stored()).toBeUndefined();
   });
 
@@ -356,12 +285,12 @@ describe('a stored question reaches the Agenda as one Asks obligation', () => {
     const first = w.boot();
     w.events.current = [callEvent('call_1')];
     await first.tick();
-    expect(w.asks.items).toHaveLength(1);
+    expect(w.asks.items()).toHaveLength(1);
     // The daemon restarts over the same files and the same Asks.
     const second = w.boot();
     await second.tick();
     await second.tick();
-    expect(w.asks.items).toHaveLength(1);
+    expect(w.asks.items()).toHaveLength(1);
     expect(w.asks.open()).toHaveLength(1);
   });
 
@@ -378,7 +307,7 @@ describe('a stored question reaches the Agenda as one Asks obligation', () => {
     w.events.current = [callEvent('call_9')];
     const d = w.boot();
     await d.tick();
-    expect(w.asks.open().map(item => item.draft.entry)).toEqual(['cody:call_9']);
+    expect(w.asks.open().map(item => item.entry)).toEqual(['cody:call_9']);
   });
 
   test('a restart closes the card of a question that is no longer stored (a crash between the clear and the close)', async () => {
@@ -391,7 +320,7 @@ describe('a stored question reaches the Agenda as one Asks obligation', () => {
     const second = w.boot();
     await second.tick();
     expect(w.asks.open()).toHaveLength(0);
-    expect(w.asks.items.map(item => item.reason)).toEqual(['withdrawn']);
+    expect(w.asks.items().map(item => item.reason)).toEqual(['withdrawn']);
   });
 
   test('an Asks failure never fails the question: the card is owed and raised on a later tick', async () => {
@@ -405,7 +334,7 @@ describe('a stored question reaches the Agenda as one Asks obligation', () => {
     expect(w.asks.open()).toHaveLength(0);
     await d.tick();
     await d.tick();
-    expect(w.asks.open().map(item => item.draft.entry)).toEqual(['cody:call_1']);
+    expect(w.asks.open().map(item => item.entry)).toEqual(['cody:call_1']);
   });
 
   test('a close that failed is owed too: the card does not stay open forever', async () => {
@@ -423,7 +352,7 @@ describe('a stored question reaches the Agenda as one Asks obligation', () => {
 });
 
 /**
- * The owner's answer on the Agenda reaches the ferret (`ask.sources:question` `apply`): typed into the ferret's own
+ * The owner's answer on the Agenda reaches the ferret (the registered source's `apply`): typed into the ferret's own
  * question form through the real answer path, over a scripted pane. The card is the Agenda's to resolve afterwards.
  */
 const RULE = '─'.repeat(40);
@@ -489,19 +418,14 @@ const ferretsOf = (panes: Record<string, Pane | undefined>) => ({
   harness: async (id: string) => panes[id]?.harness,
 });
 
-const answerOn = (ferret: string, entry: string, values: Record<string, string>, text?: string) =>
-  ({
-    id: 'an_0123456789abcdef01234567',
-    ferret,
-    ask: 'A1',
-    source: 'question',
-    entry,
-    effect: 'clarify',
-    ...(text === undefined ? {} : { text }),
-    values,
-    by: { kind: 'host' },
-    at: ASKED,
-  }) as never;
+const answerOn = (entry: string, values: Record<string, string>, text?: string): ApplyingAnswer => ({
+  answerId: 'an_0123456789abcdef01234567' as ApplyingAnswer['answerId'],
+  ask: 'A1' as AskId,
+  by: 'host',
+  at: ASKED,
+  raiseKey: `question:${entry}`,
+  answer: { effect: 'clarify', ...(text === undefined ? {} : { text }), values },
+});
 
 describe("an answer on the Agenda is typed into the ferret's own question form", () => {
   test('the chosen option reaches the waiting form, and the card is left for the Agenda to resolve', async () => {
@@ -510,9 +434,9 @@ describe("an answer on the Agenda is typed into the ferret's own question form",
     const d = daemon({ ...w, ferrets: ferretsOf({ cody: pane }) });
     w.files.set('cody/question.json', FORM);
     await d.tick();
-    expect(w.asks.open().map(item => item.draft.entry)).toEqual(['cody:t1']);
+    expect(w.asks.open().map(item => item.entry)).toEqual(['cody:t1']);
 
-    const applied = await d.half.applyQuestionAnswer(answerOn('cody', 'cody:t1', { '1': 'No' }));
+    const applied = await d.half.applyQuestionAnswer(answerOn('cody:t1', { '1': 'No' }));
 
     expect(applied).toBe('applied');
     expect(pane.keys).toEqual(['Down', 'Enter']);
@@ -529,7 +453,7 @@ describe("an answer on the Agenda is typed into the ferret's own question form",
     w.files.set('cody/question.json', FORM);
     w.files.set('rex/question.json', FORM);
 
-    const applied = await d.half.applyQuestionAnswer(answerOn('rex', 'rex:t1', { '1': 'Other' }));
+    const applied = await d.half.applyQuestionAnswer(answerOn('rex:t1', { '1': 'Other' }));
 
     expect(applied).toBe('applied');
     expect(rex.keys).toEqual(['Down', 'Down', 'Enter']);
@@ -543,7 +467,7 @@ describe("an answer on the Agenda is typed into the ferret's own question form",
     const d = daemon({ ...w, ferrets: ferretsOf({ cody: undefined }) });
     w.files.set('cody/question.json', FORM);
 
-    const applied = await d.half.applyQuestionAnswer(answerOn('cody', 'cody:t1', { '1': 'No' }));
+    const applied = await d.half.applyQuestionAnswer(answerOn('cody:t1', { '1': 'No' }));
 
     expect(applied).toEqual({ refused: expect.stringContaining('the question stays open') });
     expect(d.stored()).toBeDefined();
@@ -555,7 +479,7 @@ describe("an answer on the Agenda is typed into the ferret's own question form",
     const d = daemon({ ...w, ferrets: ferretsOf({ cody: pane }) });
     w.files.set('cody/question.json', { ...FORM, toolUseId: 't2' });
 
-    const applied = await d.half.applyQuestionAnswer(answerOn('cody', 'cody:t1', { '1': 'No' }));
+    const applied = await d.half.applyQuestionAnswer(answerOn('cody:t1', { '1': 'No' }));
 
     expect(applied).toEqual({ refused: expect.stringContaining('not waiting any more') });
     expect(pane.keys).toEqual([]);
@@ -588,19 +512,18 @@ describe('a ferret parked on a permission prompt reaches the Agenda on the same 
     await d.tick();
     await d.tick();
     expect(w.asks.open()).toHaveLength(1);
-    expect(w.asks.open()[0]?.draft).toMatchObject({
-      source: 'prompt',
-      kind: 'task',
-      ferret: 'cody',
-      subject: 'cody needs a permission answer',
+    expect(w.asks.open()[0]?.full).toMatchObject({
+      type: 'task',
+      from: 'cody',
+      title: 'cody needs a permission answer',
       context: 'Permission: Bash ls. Proceed?',
-      blocking: true,
+      urgency: 2,
     });
 
     parkedOn.current = { turnState: 'working' };
     await d.tick();
     expect(w.asks.open()).toHaveLength(0);
-    expect(w.asks.items[0]).toMatchObject({ state: 'closed', reason: 'withdrawn' });
+    expect(w.asks.items()[0]).toMatchObject({ state: 'closed', reason: 'withdrawn' });
   });
 
   test('an Asks that cannot take the card is said once, not on every tick, and the watch goes on', async () => {
@@ -636,81 +559,118 @@ describe('a ferret parked on a permission prompt reaches the Agenda on the same 
 });
 
 /**
- * A question replaced WHILE the owner's Agenda answer is being typed into the old one (review MUST 2, D-03), over the REAL
- * Asks: the watch must not close the old card mid-answer (the Agenda resolves it on success), but when the pane then
- * rejects the old answer Asks leaves the card open, and nothing else would ever close it: both cards would stay.
+ * A question replaced WHILE the owner's Agenda answer is being typed into the old one (review MUST 2, D-03), over the
+ * store that runs `apply` before it marks an ask answered: the watch must not close the old card mid-answer (the store
+ * resolves it on success), but when the pane then rejects the old answer the store leaves the card open, and nothing else
+ * would ever close it: both cards would stay.
  */
-describe('a question replaced during an Agenda answer, over the real Asks', () => {
-  const BOARD = 'POST /v1/ferrets/:ferretId/agenda';
-
+describe('a question replaced during an Agenda answer, over the store that runs apply first', () => {
   async function boot(paneRejects: boolean) {
     const pane = new Pane();
     const w = world();
-    const mounted: { current?: ReturnType<typeof daemon> } = {};
-    const source = {
-      schema: QuestionSchema,
-      title: 'Question',
-      form: true,
-      apply: async (answer: never) =>
-        await (mounted.current as ReturnType<typeof daemon>).half.applyQuestionAnswer(answer),
-    };
-    const real = await asksHalf({ 'ask.sources:question': source });
+    const d = daemon({ ...w, ferrets: ferretsOf({ cody: pane }) });
     // The pane takes the first answer's arrow, then the replacement lands before Enter is typed.
     const typed = pane.harness.form.key;
     pane.harness.form.key = async (key: string) => {
       if (key !== 'Enter') return await typed(key);
       w.events.current = [callEvent('t2', 'Which colour?')];
-      await mounted.current?.tick();
+      await d.tick();
       return paneRejects
         ? { ok: false, value: undefined, error: { refused: 'not_ready', why: 'busy' } }
         : await typed(key);
     };
-    const d = daemon({
-      files: w.files,
-      asks: { api: real.asksFor('conversation') } as never,
-      events: w.events,
-      ferrets: ferretsOf({ cody: pane }),
-    });
-    mounted.current = d;
     w.files.set('cody/question.json', FORM);
     await d.tick();
-    return { w, d, real };
+    return { w, d };
   }
-  const entries = async (real: Awaited<ReturnType<typeof boot>>['real'], state: 'open' | 'closed') =>
-    (await real.asks.open({ state })).map(item => String(item.entry)).sort();
-  const answerOld = async (real: Awaited<ReturnType<typeof boot>>['real']) =>
-    await real.call(
-      BOARD,
-      { ferretId: 'cody' },
-      { action: 'resolve', id: 'A1', response: { kind: 'form', answers: [{ id: '1', picked: 'No' }] } },
-      ownerStanding('ui'),
+  const entries = (w: ReturnType<typeof world>, state: 'open' | 'closed') =>
+    w.asks
+      .items()
+      .filter(item => item.state === state)
+      .map(item => item.entry)
+      .sort();
+  const answerOld = async (w: ReturnType<typeof world>) =>
+    await w.asks.ownerAnswer(w.asks.items()[0]!.id, { effect: 'clarify', values: { '1': 'No' } }).then(
+      () => 'answered' as const,
+      (error: unknown) => (error as { code?: string }).code,
     );
 
   test('a rejected old answer leaves ONLY the replacement card open', async () => {
-    const { d, real } = await boot(true);
-    expect(await entries(real, 'open')).toEqual(['cody:t1']);
+    const { w, d } = await boot(true);
+    expect(entries(w, 'open')).toEqual(['cody:t1']);
 
-    const response = await answerOld(real);
+    const response = await answerOld(w);
     for (let i = 0; i < 4; i += 1) await d.tick();
-    await real.settle();
 
-    expect(response.status).toBe(409);
-    expect(await entries(real, 'open')).toEqual(['cody:t2']);
-    expect(await entries(real, 'closed')).toEqual(['cody:t1']);
-    await real.close();
+    expect(response).toBe('source_refused');
+    expect(entries(w, 'open')).toEqual(['cody:t2']);
+    expect(entries(w, 'closed')).toEqual(['cody:t1']);
   });
 
   test('an accepted old answer keeps its own receipt and opens the replacement', async () => {
-    const { d, real } = await boot(false);
+    const { w, d } = await boot(false);
 
-    const response = await answerOld(real);
+    const response = await answerOld(w);
     for (let i = 0; i < 4; i += 1) await d.tick();
-    await real.settle();
 
-    expect(response.status).toBe(200);
-    expect(await entries(real, 'open')).toEqual(['cody:t2']);
-    const [receipt] = await real.asks.answers({ source: 'question' as never, entry: 'cody:t1' as never });
-    expect(receipt).toMatchObject({ effect: 'clarify' });
-    await real.close();
+    expect(response).toBe('answered');
+    expect(entries(w, 'open')).toEqual(['cody:t2']);
+    const [receipt] = (await w.asks.store.view('conversation').answers({ raiseKey: 'question:cody:t1' })).rows;
+    expect(receipt).toMatchObject({ answer: { effect: 'clarify' } });
+  });
+});
+
+/**
+ * EXACTLY ONCE (C4 acceptance): the owner's one answer is applied once, by its `answerId`, however often it is
+ * delivered: the store's own `apply` and a later replay of the same answer (a retry, or the answers feed read again)
+ * change the ferret's form once, and the replay is told it was applied, not that the question stopped waiting.
+ */
+describe('one Agenda answer is applied once, however often it is delivered', () => {
+  test('the same answer applied twice types into the form once, and the replay is still "applied"', async () => {
+    const pane = new Pane();
+    const w = world();
+    const d = daemon({ ...w, ferrets: ferretsOf({ cody: pane }) });
+    w.files.set('cody/question.json', FORM);
+    await d.tick();
+    const answer = answerOn('cody:t1', { '1': 'No' });
+
+    expect(await d.half.applyQuestionAnswer(answer)).toBe('applied');
+    expect(await d.half.applyQuestionAnswer(answer)).toBe('applied');
+
+    expect(pane.keys).toEqual(['Down', 'Enter']);
+    expect(d.stored()).toBeUndefined();
+  });
+
+  test('another answer to the question that has since been answered is refused, not applied', async () => {
+    const pane = new Pane();
+    const w = world();
+    const d = daemon({ ...w, ferrets: ferretsOf({ cody: pane }) });
+    w.files.set('cody/question.json', FORM);
+    await d.tick();
+    await d.half.applyQuestionAnswer(answerOn('cody:t1', { '1': 'No' }));
+
+    const other = {
+      ...answerOn('cody:t1', { '1': 'Yes' }),
+      answerId: 'an_aaaaaaaaaaaaaaaaaaaaaaaa' as ApplyingAnswer['answerId'],
+    };
+    expect(await d.half.applyQuestionAnswer(other)).toEqual({
+      refused: expect.stringContaining('not waiting any more'),
+    });
+    expect(pane.keys).toEqual(['Down', 'Enter']);
+  });
+
+  test('through the store, the owner answering twice with one request id moves the form once and records one answer', async () => {
+    const pane = new Pane();
+    const w = world();
+    const d = daemon({ ...w, ferrets: ferretsOf({ cody: pane }) });
+    w.files.set('cody/question.json', FORM);
+    await d.tick();
+    const [card] = w.asks.open();
+
+    await w.asks.ownerAnswer(card!.id, { effect: 'clarify', values: { '1': 'No' } }, 'req-1');
+    await w.asks.ownerAnswer(card!.id, { effect: 'clarify', values: { '1': 'No' } }, 'req-1');
+
+    expect(pane.keys).toEqual(['Down', 'Enter']);
+    expect(w.asks.store.answers).toHaveLength(1);
   });
 });

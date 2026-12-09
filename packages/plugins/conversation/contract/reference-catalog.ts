@@ -1,6 +1,6 @@
 import { type CallStanding, type CapabilityDemand, defineHook } from '@ferretry/kernel/contract';
 import { z } from 'zod';
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 
 /**

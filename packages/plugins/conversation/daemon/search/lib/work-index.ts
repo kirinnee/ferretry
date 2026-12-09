@@ -17,7 +17,7 @@
  *    names one thing and finds it at any age, and a query that asks for `all`. What the window left out is
  *    counted, so a client can say so instead of looking like the work does not exist.
  */
-import { ASK_REFERENCE_SIGIL_CLASS } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL_CLASS } from '@ferretry/core-asks/contract/v2';
 import { type WorkHit, type WorkSearchQuery, WORK_SEARCH_CLOSED_WINDOW_DAYS } from '../../../contract/index.ts';
 import type { WorkDocument, WorkField } from './documents.ts';
 import { matchLine, meaningfulTokens, normalizePhrase, tokensOf } from './text.ts';

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
 import { fixedClock, owner, testHost } from '@ferretry/kernel/testing';
 import { HypermediaResultSchema, HypermediaStateSchema } from '@ferretry/core-mailbox/contract';
@@ -34,7 +35,7 @@ async function world() {
         list: async () => [],
         resolve: async () => ({ kind: 'unknown' as const }),
       },
-      asks: { get: async () => undefined },
+      asks: new StubAsksV2(),
     },
     clock: fixedClock('2026-11-06T09:00:00Z'),
   });

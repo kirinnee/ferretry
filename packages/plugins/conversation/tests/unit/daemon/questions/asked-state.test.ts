@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
 import { join } from 'node:path';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { StateFileDef, StatePort } from '@ferretry/kernel/contract';
 import { fixedClock, owner, testHost } from '@ferretry/kernel/testing';
@@ -44,7 +44,7 @@ async function conversation() {
   } as typeof daemon;
   const host = await testHost({
     plugins: [implementation],
-    fakes: { mailbox: new FakeMailbox(), ferrets, asks: new FakeAsks() },
+    fakes: { mailbox: new FakeMailbox(), ferrets, asks: new StubAsksV2() },
     clock: fixedClock('2026-10-30T04:40:00Z'),
   });
   const changed = (payload: Parameters<NonNullable<typeof built.half>['hooks']['ferret.changed']>[0]) =>

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import type { FerretFolderListing } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { cap, DEFAULT_GATE_CONFIG, DEFAULT_GATE_SECURITY, FULL_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
@@ -109,7 +109,7 @@ async function setup(
   } as typeof daemon;
   const host = await testHost({
     plugins: [conversation, fixtureHalf],
-    fakes: { mailbox: new FakeMailbox(), ferrets, asks: new FakeAsks() },
+    fakes: { mailbox: new FakeMailbox(), ferrets, asks: new StubAsksV2() },
     clock: fixedClock('2026-11-07T09:00:00Z'),
     secrets: [SECRET],
     gate,

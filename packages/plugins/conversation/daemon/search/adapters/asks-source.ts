@@ -1,117 +1,72 @@
-import type { AskBoardSnapshot, AskSummary, AsksApi } from '@ferretry/core-asks/contract';
+import type { AskRow, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { InstantSchema } from '@ferretry/std';
 import { instantMs, type RawWork, askKey } from '../lib/documents.ts';
 import type { WorkSource } from '../lib/service.ts';
 
+/** What work search needs of Asks: one page of summary rows at a time. */
+export type AsksSourcePort = Pick<AsksApiV2, 'find'>;
+
+/** The states work search lists: every ask the owner may still look for. */
+const STATES = ['open', 'answered', 'dismissed', 'archived'] as const;
+
+/** The most pages one listing reads (200 rows each): work search indexes recent asks, never the whole history. */
+const MAX_PAGES = 25;
+
 /** Where an ask stands, in the words the Inbox uses. */
-const standing = (ask: AskSummary): string =>
+const standing = (ask: AskRow): string =>
   ask.state === 'open' ? 'open' : ask.state === 'answered' ? 'answered' : 'closed';
 
-type OpenItem = AskBoardSnapshot['items'][number];
-type ResolvedItem = AskBoardSnapshot['resolved'][number];
-
-/** The fields of an item's text beyond its subject, as work search reads them (v4's agenda documents). */
-type Text = Pick<RawWork, 'fields'>['fields'];
-
-const joined = (parts: readonly (string | null | undefined)[]): string | undefined => {
-  const text = parts
-    .map(part => part?.trim() ?? '')
-    .filter(part => part.length > 0)
-    .join('\n');
-  return text.length === 0 ? undefined : text;
-};
-
-/** What the owner answered, as words: a choice, an answer, a clarification. */
-const responseText = (item: ResolvedItem): string | undefined => {
-  const response = item.response;
-  if (response === undefined) return undefined;
-  if (response.kind === 'multiple-choice') return response.choice;
-  if (response.kind === 'open-question' || response.kind === 'other') return response.answer;
-  if (response.kind === 'answer-review' && response.verdict === 'clarify') return response.clarification;
-  return undefined;
-};
-
-/**
- * The text of one agenda item: its title and ask, premise, context, the body, what was said along the way and how it
- * ended. Without it an ask is findable by its subject alone, and every other word on the card is lost to the search.
- */
-function textOf(item: OpenItem | ResolvedItem, resolved: ResolvedItem | undefined): Text {
-  const title = item.title ?? item.subject;
-  return [
-    ['title', title],
-    ['ask', item.title === undefined ? undefined : item.subject],
-    ['premise', item.premise],
-    ['context', item.context],
-    [
-      'body',
-      joined([
-        item.why,
-        item.howToResolve,
-        item.decided,
-        item.stillOpen,
-        item.impact,
-        item.recommendation?.decision,
-        item.recommendation?.why,
-        ...(item.questions ?? []).map(question => question.question),
-      ]),
-    ],
-    ['history', joined((item.history ?? []).map(entry => entry.note))],
-    ['resolution', resolved === undefined ? undefined : joined([resolved.resolutionNote, responseText(resolved)])],
-  ];
-}
-
-/** The board text of every item, by ferret and id: what an ask's own summary does not carry. */
-async function boardText(asks: Partial<Pick<AsksApi, 'snapshots'>>): Promise<ReadonlyMap<string, Text>> {
-  const found = new Map<string, Text>();
-  if (asks.snapshots === undefined) return found;
-  let boards: readonly AskBoardSnapshot[];
-  try {
-    boards = await asks.snapshots();
-  } catch {
-    // The summary alone still makes an ask findable by its subject; a board that cannot be read adds nothing.
-    return found;
-  }
-  for (const board of boards) {
-    for (const item of board.items) found.set(`${board.sessionId}/${item.id}`, textOf(item, undefined));
-    for (const item of board.resolved) found.set(`${board.sessionId}/${item.id}`, textOf(item, item));
-  }
-  return found;
-}
-
-/** An ask as work: its subject, and the rest of the item's text when its board could be read. */
-const asWork = (ask: AskSummary, text: Text | undefined): RawWork => ({
+/** An ask as work: its title and the one-line summary its row carries (the body is a point read, never a list's). */
+const asWork = (ask: AskRow): RawWork => ({
   key: askKey(ask.id),
   kind: 'ask',
-  updatedAtMs: instantMs(ask.raisedAt),
+  updatedAtMs: instantMs(ask.at),
   identity: {
     kind: 'ask',
     id: ask.id,
-    ferret: ask.ferret ?? 'owner',
-    title: ask.subject,
+    ferret: ask.from ?? 'owner',
+    title: ask.title,
     state: ask.state === 'open' ? 'open' : 'closed',
     standing: standing(ask),
-    updatedAt: ask.raisedAt,
+    updatedAt: InstantSchema.parse(ask.at),
   },
-  fields: [['id', ask.id], ...(text ?? [['title', ask.subject] as const])],
+  fields: [
+    ['id', ask.id],
+    ['title', ask.title],
+    ...(ask.summary === undefined ? [] : [['summary', ask.summary] as const]),
+  ],
 });
 
+/** Every page of asks, newest first, up to the bound. */
+async function listed(asks: AsksSourcePort): Promise<readonly AskRow[]> {
+  const rows: AskRow[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const read = await asks.find({
+      state: [...STATES],
+      limit: 200,
+      ...(cursor === undefined ? {} : { cursor }),
+    });
+    rows.push(...read.rows);
+    if (read.next === null) break;
+    cursor = read.next;
+  }
+  return rows;
+}
+
 /**
- * The asks as a work source, read through the Asks port. The port hands back a fresh summary each time, so a piece of
- * work is kept as the same object while its summary and text read the same: the service re-indexes by identity.
+ * The asks as a work source, read through the Asks port. The port hands back fresh rows each time, so a piece of work is
+ * kept as the same object while its row reads the same: the service re-indexes by identity.
  */
-export function asksSource(asks: Pick<AsksApi, 'open'> & Partial<Pick<AsksApi, 'snapshots'>>): WorkSource {
+export function asksSource(asks: AsksSourcePort): WorkSource {
   const kept = new Map<string, { readonly signature: string; readonly work: RawWork }>();
   return {
     id: 'asks',
     list: async () => {
-      const listed = (
-        await Promise.all((['open', 'answered', 'closed'] as const).map(state => asks.open({ state })))
-      ).flat();
-      const texts = await boardText(asks);
       const present = new Set<string>();
-      const works = listed.map(ask => {
-        const text = texts.get(`${ask.ferret ?? 'owner'}/${ask.id}`);
-        const work = asWork(ask, text);
-        const signature = JSON.stringify([ask, text]);
+      const works = (await listed(asks)).map(ask => {
+        const work = asWork(ask);
+        const signature = JSON.stringify(ask);
         const before = kept.get(work.key);
         present.add(work.key);
         if (before?.signature === signature) return before.work;

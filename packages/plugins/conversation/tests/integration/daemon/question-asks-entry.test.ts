@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { AskRefusedError, type AskDraft, type AskRef } from '@ferretry/core-asks/contract';
+import { AskRefusedError, type AskId, type RaiseInput, type RaiseMeta } from '@ferretry/core-asks/contract/v2';
 import type { Instant } from '@ferretry/std';
 import type { Question } from '../../../contract/index.ts';
 import { QuestionAsks, type QuestionAsksPort } from '../../../daemon/questions/adapters/question-asks.ts';
@@ -13,15 +13,20 @@ const question = (toolUseId: string): Question => ({
   askedAt: '2026-11-14T01:00:00.000Z' as Instant,
 });
 
+const none = { v: 1, entity: 'ask', rows: [], next: null, version: 0, indexedAt: '2026-12-09T00:00:00.000Z' } as const;
+/** The entry a raise was keyed by: its raise key is `question:<entry>`. */
+const entryOf = (meta: RaiseMeta): string => String(meta.raiseKey).replace(/^question:/u, '');
+
 /** The Asks port as far as a raise goes: what each raise was keyed by. */
 function raised() {
   const entries: string[] = [];
   const port: QuestionAsksPort = {
-    raise: async (draft: AskDraft) => {
-      entries.push(draft.entry);
-      return { ferret: draft.ferret ?? '', id: 'A1' } as AskRef;
+    raise: async (_input, meta) => {
+      entries.push(entryOf(meta));
+      return 'A1' as AskId;
     },
-    open: async () => [],
+    find: async () => none,
+    show: async () => undefined,
     close: async () => {},
   };
   return { entries, asks: new QuestionAsks(port) };
@@ -50,25 +55,26 @@ describe('the entry a question is kept under on the Agenda', () => {
 });
 
 /** An Asks port whose raise is steered by the test: each call takes the next step, and can be held until released. */
-function steered(steps: ((draft: AskDraft) => Promise<AskRef>)[]) {
+function steered(steps: ((input: RaiseInput, meta: RaiseMeta) => Promise<AskId>)[]) {
   const attempts: string[] = [];
   const closed: string[] = [];
   const port: QuestionAsksPort = {
-    raise: async (draft: AskDraft) => {
-      attempts.push(draft.entry);
+    raise: async (input, meta) => {
+      attempts.push(entryOf(meta));
       const step = steps.shift();
-      if (step === undefined) return { ferret: draft.ferret ?? '', id: 'A1' } as AskRef;
-      return step(draft);
+      if (step === undefined) return 'A1' as AskId;
+      return step(input, meta);
     },
-    open: async () => [],
-    close: async (_ref, _reason, entry) => {
-      closed.push(String(entry));
+    find: async () => none,
+    show: async () => undefined,
+    close: async ref => {
+      closed.push(String(ref));
     },
   };
   return { attempts, closed, port };
 }
 
-const refuseFull = async (): Promise<AskRef> => {
+const refuseFull = async (): Promise<AskId> => {
   throw new AskRefusedError('the board is full', 'full');
 };
 
@@ -110,9 +116,9 @@ describe('asking again what the board refused for now', () => {
     const { port, attempts, closed } = steered([
       refuseFull,
       refuseFull,
-      async draft => {
+      async () => {
         await held;
-        return { ferret: draft.ferret ?? '', id: 'A1' } as AskRef;
+        return 'A1' as AskId;
       },
     ]);
     const asks = new QuestionAsks(port);

@@ -1,4 +1,4 @@
-import { type AskAnswer } from '@ferretry/core-asks/contract';
+import { type ApplyingAnswer } from '@ferretry/core-asks/contract/v2';
 import { statusOf, type SessionView } from '@ferretry/core-mailbox/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { err, milliseconds, ok } from '@ferretry/std';
@@ -6,7 +6,6 @@ import {
   type Question,
   QuestionAnswered,
   QuestionAsked,
-  QuestionSchema,
   QUESTION_ANSWERED_STATE,
   QUESTION_STATE,
 } from '../../contract/index.ts';
@@ -14,6 +13,7 @@ import {
   buildQuestionAnswering,
   clearAskedQuestion,
   panePending,
+  entryOfKey,
   QuestionAsks,
   questionEntry,
   writeAskedQuestion,
@@ -103,6 +103,56 @@ export default {
       }
       await questionAsks.reconcile(stored);
     };
+    /**
+     * The owner's answer on the Agenda is typed into the ferret's own question form BEFORE the card counts as answered
+     * (the store runs this first). The card's raise key names the ferret and the tool-use id together: the question it
+     * was raised for, if it still waits. One answer is applied once, by its `answerId`.
+     */
+    const applyAnswer = async (answer: ApplyingAnswer): Promise<'applied' | { readonly refused: string }> => {
+      // A prompt's task is answered in the ferret's console: the store holds the owner's word and nothing is typed.
+      if (answer.raiseKey?.startsWith('prompt:') === true) return 'applied';
+      const entry = entryOfKey(answer.raiseKey);
+      const requestId = `agenda:${answer.answerId}`;
+      let found: { readonly ferret: string; readonly question: Question } | undefined;
+      if (entry !== undefined)
+        for (const { id } of await ferrets.list()) {
+          const read = await kernel.state.read(QUESTION_STATE, id);
+          if (read.ok && read.value !== undefined && questionEntry(id, read.value.toolUseId) === entry) {
+            found = { ferret: id, question: read.value };
+            break;
+          }
+        }
+      if (found === undefined) {
+        // The same answer again (a replay after it landed) finds its durable receipt: applied once, still applied.
+        if (entry !== undefined)
+          for (const { id } of await ferrets.list()) if (await answering.confirmed(id, requestId)) return 'applied';
+        return { refused: 'That question is not waiting any more, so nothing was sent to the ferret.' };
+      }
+      const mapped = agendaAnswers(found.question, { values: answer.answer.values, text: answer.answer.text });
+      if (!mapped.ok) return { refused: `${mapped.reason}. The question is still open.` };
+      const { toolUseId } = found.question;
+      const key = applyingKey(found.ferret, toolUseId);
+      applying.add(key);
+      try {
+        // One id per Agenda answer: a repeat of the same answer finds the drive already done, never a second one.
+        await answering.answer(found.ferret, {
+          toolUseId,
+          labels: [],
+          answers: mapped.answers,
+          requestId,
+        });
+        // The Agenda records this answer and resolves the card: nothing is owed.
+        deferred.delete(key);
+        return 'applied';
+      } catch (error) {
+        const why = error instanceof Error ? error.message : String(error);
+        closeIfReplaced(found.ferret, toolUseId);
+        return { refused: `The answer did not reach the ferret, so the question stays open: ${why}` };
+      } finally {
+        applying.delete(key);
+      }
+    };
+    asks.registerSource({ apply: applyAnswer });
     let questionAsksReconciled = false;
     /** Set by this feature's `stop`: the question watch looks no more once it has. */
     let stopped = false;
@@ -213,6 +263,8 @@ export default {
 
     f.late.questions = {
       look: ferret => void questionWatch.look(ferret).catch(() => undefined),
+      // An answer landed somewhere: a question card the board refused for now (it was full) is asked for again.
+      retryWaiting: async () => await questionAsks.retryWaiting(),
       // The ferret stopped or went away: the question it was asking is withdrawn, so `question.json` goes.
       withdraw: async ferret => {
         questionWatch.forget(ferret);
@@ -244,57 +296,9 @@ export default {
         },
       },
       hooks: () => ({
-        // The owner's answer on the Agenda is typed into the ferret's own question form BEFORE the card counts as answered.
-        'ask.sources:question': {
-          schema: QuestionSchema,
-          title: 'Question',
-          form: true,
-          // The card's entry names the ferret and the tool-use id together: the question it was raised for, if it still waits.
-          apply: async (answer: AskAnswer) => {
-            let found: { readonly ferret: string; readonly question: Question } | undefined;
-            for (const { id } of await ferrets.list()) {
-              const read = await kernel.state.read(QUESTION_STATE, id);
-              if (read.ok && read.value !== undefined && questionEntry(id, read.value.toolUseId) === answer.entry) {
-                found = { ferret: id, question: read.value };
-                break;
-              }
-            }
-            if (found === undefined)
-              return { refused: 'That question is not waiting any more, so nothing was sent to the ferret.' };
-            const mapped = agendaAnswers(found.question, { values: answer.values, text: answer.text });
-            if (!mapped.ok) return { refused: `${mapped.reason}. The question is still open.` };
-            const { toolUseId } = found.question;
-            const key = applyingKey(found.ferret, toolUseId);
-            applying.add(key);
-            try {
-              // One id per Agenda answer: a repeat of the same answer finds the drive already done, never a second one.
-              await answering.answer(found.ferret, {
-                toolUseId,
-                labels: [],
-                answers: mapped.answers,
-                requestId: `agenda:${answer.id}`,
-              });
-              // The Agenda records this answer and resolves the card: nothing is owed.
-              deferred.delete(key);
-              return 'applied';
-            } catch (error) {
-              const why = error instanceof Error ? error.message : String(error);
-              closeIfReplaced(found.ferret, toolUseId);
-              return { refused: `The answer did not reach the ferret, so the question stays open: ${why}` };
-            } finally {
-              applying.delete(key);
-            }
-          },
-        },
         // Ferrets' turn watch asks once per look whether a question is open: the stored `question.json` answers.
         'turn.question-open:question': { isOpen: async ferret => (await askedQuestion(ferret)) !== undefined },
       }),
-      subscribers: {
-        // The board changed: a question card it refused for now (it was full) is asked for again.
-        'asks.changed': async () => {
-          await questionAsks.retryWaiting();
-        },
-      },
       stop: () => {
         cancelQuestionWatch?.();
         stopped = true;
