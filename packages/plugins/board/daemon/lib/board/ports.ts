@@ -5,7 +5,7 @@
  * - Ferrets (`FerretsApi`): lineage (`FerretParents`), a ferret's liveness (`FerretLivenessSource`), the task a ferret
  *   is on (`FerretFocus`), the board a ferret works on (`LaneSetSource.projectOf`), telling a ferret (`ReopenNotifier`,
  *   `DoneNotifier`, `BoardNudgeSender`).
- * - Asks (`AsksApi`): the `task` source's obligations (`TaskObligations`, in `gate-items.ts`), the open asks that name a
+ * - Asks (`AsksApiV2`): the gates' asks (`TaskObligations`, in `gate-items.ts`), the open asks that name a
  *   task (`TaskAskLinkSource`), a yes/no the owner answered (`BoardOptIn.answered`), the threads a task may carry out
  *   (`BoardThreads`).
  * - Projects (`ProjectsApi`, optional `uses`): a project's name and folder; absent, only the Unfiled board exists.
@@ -244,7 +244,7 @@ export interface BoardClock {
 
 /**
  * An ask the owner answered, as the opt-in rule reads it (`opt-in.ts`): who raised it, what it asked, and how it was
- * answered. The adapter builds it from `AsksApi.get` and `AsksApi.answers` on the ferret's own ledger.
+ * answered. The adapter builds it from `AsksApiV2.show` (machine-wide `A12`).
  */
 export interface AnsweredAsk {
   readonly raisedBy: 'ferret' | 'daemon' | 'owner';

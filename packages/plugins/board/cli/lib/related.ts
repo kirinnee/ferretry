@@ -3,7 +3,7 @@
  * (nothing is made) and says how to go on; anything weaker, or no answer at all, lets the create through, because the
  * check must never be the reason work goes unfiled. The matches are Conversation's (`POST /v1/search/related`).
  */
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 import { refuse } from './errors.ts';
 
 /** The most weak matches a refusal lists beside the strong ones. */

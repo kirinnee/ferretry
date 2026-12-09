@@ -1,5 +1,4 @@
 import { describe, it } from 'bun:test';
-import type { AskDraft } from '@ferretry/core-asks/contract';
 import type { Task, TaskActionRequest, TaskId } from '../../../contract/index.ts';
 import should from 'should';
 import {
@@ -7,6 +6,7 @@ import {
   BoardService,
   type TaskObligations,
   type GateAnswer,
+  type GateAskDraft,
   type GateBoard,
   type GateTask,
   GateItems,
@@ -46,9 +46,7 @@ class AsksTurns {
 
 /** Asks' `task` source in memory: idempotent by entry, with the ledger id the real one would give. */
 class Obligations implements TaskObligations {
-  readonly raised: AskDraft[] = [];
-  /** How each raise was called: `true` when the caller said it had just read the entry is neither open nor answered. */
-  readonly raisedChecked: boolean[] = [];
+  readonly raised: GateAskDraft[] = [];
   private readonly state = new Map<string, 'open' | 'answered' | 'withdrawn'>();
   private readonly ledger = new Map<string, OpenTaskAskEntry>();
   failing = false;
@@ -66,19 +64,18 @@ class Obligations implements TaskObligations {
     return this.ledger.get(entry)?.ferret ?? '';
   }
 
-  async raise(draft: AskDraft, options?: { readonly checked: true }): Promise<boolean> {
+  async raise(draft: GateAskDraft): Promise<boolean> {
     if (this.failing) throw new Error('Asks is unwritable');
-    return await this.turn(draft.ferret as string, async () => {
-      const entry = String(draft.entry);
+    return await this.turn(draft.input.from as string, async () => {
+      const entry = draft.entry;
       if (this.state.has(entry)) return false;
       this.state.set(entry, 'open');
       this.raised.push(draft);
-      this.raisedChecked.push(options?.checked === true);
-      const taskId = (draft.ref as { card: TaskId }).card;
+      const taskId = (draft.input.about as { ref: TaskId }).ref;
       this.ledger.set(entry, {
         entry,
         ask: `A${String(this.raised.length)}`,
-        ferret: draft.ferret as string,
+        ferret: draft.input.from as string,
         cardId: taskId,
       });
       return true;
@@ -278,10 +275,10 @@ describe('a card at a gate has one obligation through Asks, never an ask of its 
     should(entry).match(/^gate:F1:tested:\d+$/u);
     should(w.obligations.raised).have.length(1);
     const [draft] = w.obligations.raised;
-    should(draft?.source).equal('card');
-    should(draft?.kind).equal('choice');
-    should((draft?.options ?? []).map(option => option.label)).containEql('Done');
-    should(String(draft?.context)).containEql('1. Open the Inbox');
+    should(draft?.input.about).eql({ kind: 'task', ref: 'F1' });
+    should(draft?.input.kind).equal('choice');
+    should((draft?.input.options ?? []).map(option => option.label)).containEql('Done');
+    should(String(draft?.input.context)).containEql('1. Open the Inbox');
   });
 
   it('should raise nothing more for a card whose ask is already open: the entry is the idempotency key', async () => {
@@ -380,9 +377,7 @@ describe('a card at a gate has one obligation through Asks, never an ask of its 
     const w = fixture([external({ laneId: 'todo' })]);
     await w.service.act('F1', { action: 'move', to: 'plan', reason: 'plan first' }, { kind: 'owner' });
 
-    should(w.obligations.raised.map(draft => String(draft.entry))).eql([
-      `gate:F1:plan:${w.stored().history.at(-1)?.seq ?? 0}`,
-    ]);
+    should(w.obligations.raised.map(draft => draft.entry)).eql([`gate:F1:plan:${w.stored().history.at(-1)?.seq ?? 0}`]);
   });
 
   it('should leave the card where it is and warn when Asks cannot be written', async () => {
@@ -588,16 +583,6 @@ describe('the boot backfill and the sweep', () => {
     should(turns).be.aboveOrEqual(7);
   });
 
-  it('should say each raise of a pass is checked, so Asks is not scanned again per raise (917k reads at 8,400 tasks)', async () => {
-    const tasks = Array.from({ length: 5 }, (_, i) => external({ id: `F${i + 1}`, laneId: 'tested' }));
-    const w = fixture(tasks);
-
-    const raised = await w.gates.backfill();
-
-    should(raised).equal(5);
-    should(w.obligations.raisedChecked).eql([true, true, true, true, true]);
-  });
-
   it('should write nothing on a second tick with nothing changed: no raise, no withdraw, one read of Asks per kind', async () => {
     const tasks = Array.from({ length: 5 }, (_, i) => external({ id: `F${i + 1}`, laneId: 'tested' }));
     const w = fixture(tasks);
@@ -758,12 +743,9 @@ describe('a gate that cannot reach its neighbours says so and goes on', () => {
   it('should withdraw the stale twin and keep the ask for the gate the card is at now', async () => {
     const { world: w, entry } = await atTest();
     await w.obligations.raise({
-      source: 'card',
-      kind: 'choice',
       entry: 'gate:F1:tested:0',
-      ferret: 'grandchild',
-      ref: { card: 'F1' },
-    } as unknown as AskDraft);
+      input: { kind: 'choice', from: 'grandchild', about: { kind: 'task', ref: 'F1' } },
+    } as unknown as GateAskDraft);
     should(w.obligations.openEntries()).containEql('gate:F1:tested:0');
 
     await w.gates.sweep();

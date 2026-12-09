@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  AskAboutSchema,
   AskIdSchema,
   askRefText,
   digestOf,
@@ -26,6 +27,12 @@ describe('v2 ids and inputs', () => {
     expect(AskIdSchema.safeParse('A0').success).toBe(false);
     expect(AskIdSchema.safeParse('F12').success).toBe(false);
     expect(askRefText(AskIdSchema.parse('A12'))).toBe('^A12');
+  });
+  test('an ask is about a task by its own id: a bug, a feature, an infra task or a chore', () => {
+    for (const ref of ['B12', 'F412', 'I3', 'C9'])
+      expect(AskAboutSchema.safeParse({ kind: 'task', ref }).success).toBe(true);
+    expect(AskAboutSchema.safeParse({ kind: 'task', ref: 'X1' }).success).toBe(false);
+    expect(AskAboutSchema.safeParse({ kind: 'task', ref: 'B0' }).success).toBe(false);
   });
   test('an agent raise names its ferret; a form names its fields', () => {
     const base = { kind: 'yesno', title: 't', why: 'w', raisedBy: 'agent' } as const;
