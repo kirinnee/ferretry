@@ -156,6 +156,10 @@ describe('the lane gateway', () => {
     );
     await new ClientLaneGateway(client).change(FERRETRY_ID as never, { action: 'propose', template: 'pr' } as never);
     await new ClientLaneGateway(client).setSwitch(FERRETRY_ID as never, false);
+    // The lane change is `idempotent`: it carries one request id of its own (the switch, a plain set, none).
+    const change = (calls[0] as { init: { headers?: Record<string, string> } }).init;
+    should(change.headers?.['x-fy-request-id']).be.a.String().and.not.empty();
+    delete change.headers;
     should(calls.map(call => [call.route, call.init])).eql([
       [
         'POST /v1/board/projects/:projectId/lanes',

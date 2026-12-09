@@ -34,7 +34,10 @@ describe('storage parity', () => {
   test('F-0362 F-0413 the sweep memory is state.json, format 1 first, written by a sweep', async () => {
     const { host } = await wardenHost();
 
-    const response = await host.request('POST', '/v1/warden/run', { as: owner() });
+    const response = await host.request('POST', '/v1/warden/run', {
+      as: owner(),
+      headers: { 'x-fy-request-id': crypto.randomUUID() },
+    });
 
     expect(response.status).toBe(200);
     const stored = JSON.parse(host.state('warden').raw(WARDEN_STATE) as string) as Record<string, unknown>;
