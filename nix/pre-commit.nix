@@ -177,9 +177,9 @@ pre-commit-lib.run {
       language = "system";
     };
 
-    # A change to what `bun install` reads, committed without refreshing `outputHash`, otherwise fails
+    # A change to what `bun install` reads, committed without a recorded dependency hash, otherwise fails
     # only ten minutes into Quick Checks' Nix build. This asks Nix for nix/ferretry.nix's own
-    # `installDigest` and compares it with the pin in nix/bun-deps.inputs. It needs `nix` and `jq` from
+    # `installDigest` and looks it up in nix/bun-deps.hashes. It needs `nix` and `jq` from
     # the devshell PATH (the same Nix that runs the build), which a bun-script entry keeps, and it runs
     # in seconds. The files regex is only a trigger, so it is deliberately broad: any manifest, the
     # lockfile, anything vendored, all of nix/.

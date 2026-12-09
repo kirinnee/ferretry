@@ -5,7 +5,7 @@
  * the whole switch: `ferretryHarness` takes it as the default of its `offered` dependency, so a test injects either value
  * without mutating anything.
  */
-export const FERRETRY_HARNESS_OFFERED = false;
+export const FERRETRY_HARNESS_OFFERED = true;
 
 /** The one sentence a person reads while the harness is built in but not yet offered. */
 export const FERRETRY_HARNESS_NOT_OFFERED =

@@ -5,8 +5,9 @@
  *
  * It opens the granted file with the kernel's own opener (`workerState`, so the format check, WAL, mode and the damage
  * path are the kernel's, never copied), builds the standard and the plugin's tables in an empty file (with a hash of
- * the schema, which a later open must match), then answers one message at a time. A file in another format or built
- * from another schema is reported, once, as `damaged`; nothing here wipes or migrates it.
+ * the schema), runs only the appended tail of an append-only schema in a file that has an older prefix of it, then answers
+ * one message at a time. A file in another format or built from another schema (an edited or reordered statement) is
+ * reported, once, as `damaged`; nothing here wipes or migrates it.
  */
 import type { SqliteHandle, StateFileDef } from '../contract/index.ts';
 import { workerState } from '../worker.ts';
@@ -18,7 +19,11 @@ export interface ServeOptions {
   readonly def: StateFileDef;
   /** The grant's member name, for a collection file. */
   readonly name?: string;
-  /** The plugin's own tables and indexes: built once, in an empty file, never altered. */
+  /**
+   * The plugin's own tables and indexes. APPEND-ONLY: add a table or index by appending its CREATE; never edit or reorder
+   * a statement. An existing file runs only the appended tail (CREATE TABLE / INDEX / VIEW / TRIGGER only), once, in the
+   * worker at open, so it never holds the daemon's main thread; an edit or a reorder is `damaged`.
+   */
   readonly schema?: readonly string[];
 }
 
