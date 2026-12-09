@@ -1,4 +1,5 @@
 /** What `fy gc` and `fy tidy` print. Copied from today's `lib/scratch/render.ts` and `lib/tidy/render.ts`, in 5.0's words. */
+import { askRefText } from '@ferretry/core-asks/contract/v2';
 import type { ScratchPlanView, ScratchSweepView, TidyPlan } from '../../contract/index.ts';
 
 /** Compact byte counts. */
@@ -56,7 +57,7 @@ export interface TidyResult {
 }
 
 const task = (id: string) => `&${id}`;
-const ask = (id: string) => `^${id}`;
+const ask = askRefText;
 
 function section(heading: string, rows: readonly string[]): string[] {
   return rows.length === 0 ? [] : ['', heading, ...rows.map(row => `  ${row}`)];
