@@ -16,12 +16,8 @@ const without = <Shape extends object>(value: Shape): Shape => {
   for (const field of AGENDA_SUMMARY_OMITS) delete row[field];
   return row as Shape;
 };
-const summaryRow = (item: AskItem): AskItem => ({
-  ...without(item),
-  ...(item.revisions === undefined
-    ? {}
-    : { revisions: item.revisions.map(revision => ({ ...revision, previous: without(revision.previous) })) }),
-});
+// A row-built item carries no revisions (a v2 row has none), so the summary is just the item without its long prose.
+const summaryRow = (item: AskItem): AskItem => without(item);
 
 /** The most items one ferret carries in a roll-up page (the wire schema's bound). */
 const MAX_PER_FERRET = 20;
