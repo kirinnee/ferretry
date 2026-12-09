@@ -328,15 +328,15 @@ describe('POST an app’s call', () => {
     const gauges = { sync: { big: 0, sliced: 0 }, sliced: { big: 0, sliced: 0 } };
     const old = await fixture({ redaction: standIn(gauges.sync, false), reply: reply('end') });
     const now = await fixture({ redaction: standIn(gauges.sliced, true), reply: reply('end') });
-    const before = await old.host.request('POST', post(HASH), { as: owner(), body: toolCall });
-    const after = await now.host.request('POST', post(HASH), { as: owner(), body: toolCall });
+    const before = await send(old.host, post(HASH), { as: owner(), body: toolCall });
+    const after = await send(now.host, post(HASH), { as: owner(), body: toolCall });
     expect(after.status).toBe(200);
     expect(after.json()).toEqual(before.json());
     expect(after.body).not.toContain(SECRET);
     expect(after.body).toContain(MASKED);
     expect(gauges.sliced.sliced).toBeGreaterThan(0);
     const large = await fixture({ redaction: standIn(gauges.sliced, true), reply: reply('y'.repeat(256 * 1024)) });
-    expect((await large.host.request('POST', post(HASH), { as: owner(), body: toolCall })).status).toBe(200);
+    expect((await send(large.host, post(HASH), { as: owner(), body: toolCall })).status).toBe(200);
     expect(gauges.sliced.big).toBe(0);
     for (const f of [old, now, large]) await f.host.stop();
   }, 60_000);
