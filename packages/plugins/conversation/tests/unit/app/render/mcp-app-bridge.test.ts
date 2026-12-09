@@ -15,11 +15,11 @@ import {
   jsonBytes,
   MCP_APP_LIMITS,
   type McpAppCallRequest,
-  type McpAppRef,
+  type AppRef,
   parseMcpAppShellMessage,
 } from '../../../../app/render/mcp-app-wire.ts';
 
-const APP: McpAppRef = {
+const APP: AppRef = {
   bytes: 10,
   resourceUri: 'ui://chart/view',
   server: 'chart',
