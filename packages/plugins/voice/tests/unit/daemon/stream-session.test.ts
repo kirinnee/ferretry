@@ -623,6 +623,31 @@ describe('the voice stream: when it sends, and when it must not', () => {
     expect(third.snapshot().error).toBeUndefined();
   });
 
+  test('RED→GREEN (before: End closed at once and threw away the audio queued ahead of it): End waits for every unit sent before it to be decoded and counted', async () => {
+    const codecs = fakeCodecs();
+    const r = await rig({ codecs });
+    r.start(chat);
+    await r.talk(400);
+    const held = codecs.holdDecodes();
+    await r.talk(400, { loud: true }); // ten units wait in the host
+    await r.talk(40, { control: 'end' });
+    expect(r.closes).toEqual([]); // the End is behind them
+    held.release();
+    await settle();
+    expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.ended);
+    expect(r.ended).toBe(1);
+  });
+
+  test('an End whose audio is all counted already closes at once, and units sent after it are never looked at', async () => {
+    const codecs = fakeCodecs();
+    const r = await rig({ codecs });
+    r.start(chat);
+    await r.talk(400);
+    await r.talk(80, { control: 'end' }); // the End unit and a unit behind it arrive in one go
+    expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.ended);
+    expect(r.closes.filter(close => close.code === STREAM_CLOSES.ended.code)).toHaveLength(1);
+  });
+
   test('with Conversation off, voice mode is refused out loud instead of listening to no purpose', async () => {
     const r = await rig({ send: undefined });
     r.start(chat);

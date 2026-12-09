@@ -42,12 +42,15 @@ export interface FakeCodecs extends CodecPort {
   failEncodes(): void;
   /** Makes decodes answer fewer samples than the packets hold. */
   shortDecodes(): void;
+  /** Holds every decode until `release` (a host that is busy), and answers them all then, in order. */
+  holdDecodes(): { release(): void };
 }
 
 export function fakeCodecs(): FakeCodecs {
   let decodeFails = false;
   let encodeFails = false;
   let decodeShort = false;
+  let held: Promise<void> | undefined;
   const opened: FakeCodecs['opened'] = [];
   return {
     opened,
@@ -60,11 +63,17 @@ export function fakeCodecs(): FakeCodecs {
     shortDecodes: () => {
       decodeShort = true;
     },
+    holdDecodes: () => {
+      let release: () => void = () => undefined;
+      held = new Promise<void>(resolve => (release = resolve));
+      return { release };
+    },
     open(linkClass): StreamCodec {
       const record = { linkClass, closed: false, encoded: [] as number[] };
       opened.push(record);
       return {
         async decode(packets) {
+          await held;
           if (decodeFails) throw new Error('the codec stopped');
           if (decodeShort) return new Int16Array(Math.max(0, packets.length * UNIT_SAMPLES - 1));
           const out = new Int16Array(packets.length * UNIT_SAMPLES);

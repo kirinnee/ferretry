@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import {
   CLASS_UNIT_SIZES,
   CONTROLS,
-  DOWNLINK_PACKETS_MAX,
   DownlinkPacketsSchema,
+  FRAMES_PER_TICK,
   KEPT_WORDS_MAX_BYTES,
   KeptFragmentSchema,
   KeptWordsSchema,
@@ -201,7 +201,7 @@ describe('the downlink unit', () => {
         encodeDownlinkUnit(
           linkClass,
           { ...base, audio: { id: 0, samples: 640 * 9, last: false } },
-          Array.from({ length: DOWNLINK_PACKETS_MAX + 1 }, () => packet(1)),
+          Array.from({ length: FRAMES_PER_TICK + 1 }, () => packet(1)),
         ),
       ).toThrow(StreamProtocolError);
       expect(() => encodeDownlinkUnit(linkClass, { ...base, audio: { id: 0, samples: 10, last: false } })).toThrow(
@@ -292,6 +292,15 @@ describe('the pieces of a snapshot', () => {
   test('packets, caption and kept words refuse what does not fit', () => {
     expect(DownlinkPacketsSchema.safeParse({ count: 1, lengths: [801] }).success).toBe(false);
     expect(DownlinkPacketsSchema.safeParse({ count: 9, lengths: [] }).success).toBe(false);
+  });
+
+  test('RED→GREEN (before: the cap was 8): a unit holds at most the five 40 ms frames of its 200 ms, and six packets are refused', () => {
+    const five = { count: 5, lengths: [1, 1, 1, 1, 1] };
+    expect(DownlinkPacketsSchema.safeParse(five).success).toBe(true);
+    expect(DownlinkPacketsSchema.safeParse({ count: 6, lengths: [1, 1, 1, 1, 1, 1] }).success).toBe(false);
+  });
+
+  test('caption and kept words refuse what does not fit', () => {
     expect(LineCaptionSchema.safeParse({ id: 0, offset: 0, total: 1, text: 'x'.repeat(257) }).success).toBe(false);
     expect(KeptWordsSchema.safeParse({ turn: 0, words: '', streamId: 's' }).success).toBe(false);
     expect(

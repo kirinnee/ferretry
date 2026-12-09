@@ -90,7 +90,7 @@ If the engine cannot listen at all (no dictation engine chosen yet, the micropho
 **The stream's class follows the link (V-2).** The panel opens the machine stream in the class the device's link reads as
 (`app/lib/voice-mode/link-switch.ts`; the thresholds are Connections', read through `currentLinkClass`, never copied here) and
 re-asks on a **fixed 10 s timer**: a worse link takes the stream down a class at the next boundary (the stream is reopened under the
-same session, so the ferret is not told again), a better one is believed after 60 s, and a turn in flight waits for the next boundary.
+same session, so the ferret is not told again), a better one is believed after 60 s, and a turn in flight waits for the next boundary. The class change itself drains first: the old stream is closed only once the machine has looked at every unit already sent and no line of its voice is playing (bounded like the slow-link handoff; past the bound it is deferred to the next boundary, never forced).
 A backlog (more than 2 s of audio sent and not yet looked at for 5 s, while the machine is idle) steps clean to A and A to the phone,
 with the same wait for a turn in flight as the slow-link handoff. **The way back:** a loop that went to the phone **because of the link** (not
 by choice, not because the machine was lost) returns to the machine after 60 s of a better link, keeping its session and Mute;

@@ -138,6 +138,7 @@ export class VoiceStream implements SocketHandler {
     codec: () => this.codec,
     stopped: () => this.ended,
     failed: () => this.refuse('codec_failed'),
+    ended: () => this.endWith(STREAM_CLOSES.ended),
     samples: this.samples,
     cap: SAMPLES_CAP,
   });
@@ -356,11 +357,9 @@ export class VoiceStream implements SocketHandler {
     this.lastUnitAt = now;
     const unit = decodeUplinkUnit(start.class, bytes);
     if (unit.echo !== undefined) this.nonces.echo(unit.echo);
-    if (unit.control === 'end') {
-      this.endWith(STREAM_CLOSES.ended);
-      return;
-    }
-    if (unit.packet.length === 0) throw new StreamProtocolError('an uplink unit holds no sound');
+    // An `end` waits in the uplink behind the audio sent before it (see {@link Uplink}); it ends the stream when its turn comes.
+    if (unit.control !== 'end' && unit.packet.length === 0)
+      throw new StreamProtocolError('an uplink unit holds no sound');
     this.uplink.push(unit);
   }
 

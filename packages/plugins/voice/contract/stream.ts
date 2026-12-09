@@ -13,7 +13,7 @@ import { z } from 'zod';
  *
  *  - UPLINK, every 40 ms: the Opus area (one 40 ms packet, zero padded to the class's size), then the control slot
  *    (`[control, 8 echo bytes, packet length (2 bytes), zero padding]`).
- *  - DOWNLINK, every 200 ms: the audio area (up to {@link DOWNLINK_PACKETS_MAX} packets back to back, zero padded), then the
+ *  - DOWNLINK, every 200 ms: the audio area (up to five 40 ms packets back to back, zero padded), then the
  *    snapshot slot (a 2-byte length, UTF-8 JSON, zero padding). How many packets there are, and how long each is, ride in the
  *    snapshot (`packets`). A packet that does not fit its area is a protocol error, never a bigger unit.
  *
@@ -83,8 +83,8 @@ export const downlinkUnitBytesOf = (linkClass: LinkClass): number =>
 /** The longest snapshot JSON a class's slot holds (its 2-byte length excluded). */
 export const snapshotJsonMaxOf = (linkClass: LinkClass): number => CLASS_UNIT_SIZES[linkClass].downSlotBytes - 2;
 
-/** An Opus frame is at most 120 ms, so one 200 ms downlink unit holds several packets. */
-export const DOWNLINK_PACKETS_MAX = 8;
+/** One 200 ms downlink unit holds at most this many 40 ms packets: its samples and its packet count must agree. */
+const DOWNLINK_PACKETS_MAX = FRAMES_PER_TICK;
 
 /** The one audio codec of a stream. */
 export const StreamCodecSchema = z.literal('opus');

@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { CLASS_UNIT_SIZES, type OpusNative, UNIT_SAMPLES } from '../../../contract/index.ts';
 import { createPacketDecoder } from '../../../app/lib/stream/opus-decoder.ts';
 import { createPacketEncoder } from '../../../app/lib/stream/opus-encoder.ts';
-import type { OpusEnvironment, WasmOpus } from '../../../app/lib/stream/opus-env.ts';
+import { type OpusEnvironment, PROBE_PACKET, type WasmOpus } from '../../../app/lib/stream/opus-env.ts';
 import { wasmWorker, type WasmAnswer, type WasmRequest } from '../../../app/lib/stream/opus-wasm.ts';
 
 /**
@@ -91,24 +91,35 @@ describe('the worker logic, with the real libopus', () => {
 });
 
 /** A WebCodecs stand-in whose encoder makes packets of `size` bytes, and whose decoder answers `frames` samples. */
-function webCodecs(options: { size: number; supported?: boolean; frames?: number; log?: string[] }) {
-  const { size, supported = true, frames = UNIT_SAMPLES, log = [] } = options;
+function webCodecs(options: {
+  size: number;
+  supported?: boolean;
+  frames?: number;
+  log?: string[];
+  /** The encoder and the decoder take their input and never answer (a browser that buffers). */
+  silent?: boolean;
+}) {
+  const { size, supported = true, frames = UNIT_SAMPLES, log = [], silent = false } = options;
   const api: NonNullable<OpusEnvironment['webCodecs']> = {
     isEncoderSupported: async () => supported,
     isDecoderSupported: async () => supported,
     createEncoder: init => ({
       configure: config => void log.push(JSON.stringify(config)),
-      encode: () => init.output({ byteLength: size, copyTo: destination => destination.fill(9) }),
+      encode: () => {
+        if (!silent) init.output({ byteLength: size, copyTo: destination => destination.fill(9) });
+      },
       close: () => void log.push('encoder closed'),
     }),
     createDecoder: init => ({
       configure: () => undefined,
-      decode: () =>
-        init.output({
-          numberOfFrames: frames,
-          copyTo: destination => destination.fill(0.5),
-          close: () => undefined,
-        }),
+      decode: () => {
+        if (!silent)
+          init.output({
+            numberOfFrames: frames,
+            copyTo: destination => destination.fill(0.5),
+            close: () => undefined,
+          });
+      },
       close: () => void log.push('decoder closed'),
     }),
     audioData: samples => samples,
@@ -145,17 +156,45 @@ describe('WebCodecs first, the worker when it will not do', () => {
     expect((await createPacketDecoder({ webCodecs: api, openWasm: realWasm() })).engine).toBe('wasm');
   });
 
-  test('a decoder that answers at another rate is refused rather than played; one that answers right is used', async () => {
+  test('RED→GREEN (before: the page decoder was never probed): a decoder that answers at another rate is closed at open and the worker takes over', async () => {
     const wrong = webCodecs({ size: 80, frames: 1_920 });
     const decoder = await createPacketDecoder({ webCodecs: wrong.api, openWasm: realWasm() });
-    expect(decoder.engine).toBe('webcodecs');
-    await expect(decoder.decode(new Uint8Array(80))).rejects.toThrow('did not answer');
+    expect(decoder.engine).toBe('wasm');
+    expect(wrong.log).toContain('decoder closed');
+    expect(await decoder.decode(PROBE_PACKET)).toHaveLength(UNIT_SAMPLES);
+  });
+
+  test('one that answers right is used (the probe packet is a real 40 ms packet), and a closed one refuses', async () => {
     const right = webCodecs({ size: 80 });
     const ok = await createPacketDecoder({ webCodecs: right.api, openWasm: realWasm() });
+    expect(ok.engine).toBe('webcodecs');
     expect(await ok.decode(new Uint8Array(80))).toHaveLength(UNIT_SAMPLES);
     ok.close();
     expect(right.log).toContain('decoder closed');
     await expect(ok.decode(new Uint8Array(80))).rejects.toThrow('closed');
+    // The packet the probe uses is a real one: the real libopus turns it into 40 ms.
+    expect(await (await createPacketDecoder(noWebCodecs)).decode(PROBE_PACKET)).toHaveLength(UNIT_SAMPLES);
+  });
+
+  test('RED→GREEN (before: the mic start hung): an encoder that holds its output is closed at the deadline and the worker is used', async () => {
+    const { api, log } = webCodecs({ size: 80, silent: true });
+    const encoder = await createPacketEncoder('a', { webCodecs: api, openWasm: realWasm() }, 20);
+    expect(encoder.engine).toBe('wasm');
+    expect(log).toContain('encoder closed');
+    expect(await encoder.encode(new Int16Array(UNIT_SAMPLES))).toHaveLength(80);
+  });
+
+  test('RED→GREEN: a decoder that never answers its probe is closed at the deadline and the worker is used', async () => {
+    const { api, log } = webCodecs({ size: 80, silent: true });
+    const decoder = await createPacketDecoder({ webCodecs: api, openWasm: realWasm() }, 20);
+    expect(decoder.engine).toBe('wasm');
+    expect(log).toContain('decoder closed');
+  });
+
+  test('a support check that never answers is also bounded by the deadline', async () => {
+    const { api } = webCodecs({ size: 80 });
+    const hung = { ...api, isEncoderSupported: () => new Promise<boolean>(() => undefined) };
+    expect((await createPacketEncoder('a', { webCodecs: hung, openWasm: realWasm() }, 20)).engine).toBe('wasm');
   });
 
   test('when neither works the open rejects, so the person is told the microphone could not start', async () => {
@@ -207,7 +246,8 @@ describe('a WebCodecs that breaks', () => {
         const real = api.createDecoder(init);
         return {
           ...real,
-          decode: () => {
+          decode: data => {
+            if (!armed) return real.decode(data);
             throw 'not an Error';
           },
           close: () => {
@@ -218,11 +258,12 @@ describe('a WebCodecs that breaks', () => {
     };
     const encoder = await createPacketEncoder('a', { webCodecs: breaking, openWasm: realWasm() });
     expect(encoder.engine).toBe('webcodecs');
+    const decoder = await createPacketDecoder({ webCodecs: breaking, openWasm: realWasm() });
+    expect(decoder.engine).toBe('webcodecs');
     armed = true;
     await expect(encoder.encode(new Int16Array(UNIT_SAMPLES))).rejects.toThrow('the encoder stopped');
     encoder.close();
     encoder.close();
-    const decoder = await createPacketDecoder({ webCodecs: breaking, openWasm: realWasm() });
     await expect(decoder.decode(new Uint8Array(80))).rejects.toThrow('the sound decoder failed');
     decoder.close();
     decoder.close();

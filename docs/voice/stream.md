@@ -33,7 +33,7 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
 - **Up: a constant unit every 40 ms** — the Opus area (one packet, zero padded), then the control slot: a control byte (`none`,
   `muted`, `unmuted`, `end`), the newest nonce echoed (8 bytes) and the packet's length. A mute or silence is the phone encoding
   zeros (the encoder runs in the microphone, so a muted sample never reaches it), and an empty packet that is not an `end` is a protocol error. More than
-  1.25× the nominal rate over 5 s is closed (1008).
+  1.25× the nominal rate over 5 s is closed (1008). **An `end` waits its turn:** it goes through the same line as the audio, so the machine ends the stream only after every unit sent before it has been decoded and counted (decoding is async, so an `end` that acted on arrival would throw away the audio queued ahead of it).
 - **The machine decodes in the voice host, never in `fyd`'s main thread.** Each stream has an `opus` channel of the Voice host
   ([host.md](host.md)), on its real-time lane, running the pinned libopus (opusscript 0.1.1, libopus 1.4, WebAssembly): the
   stream copies bytes and never decodes. A stream that never hears speech or a reply never starts it. A codec that stops ends the
@@ -53,7 +53,7 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
 - **Which class, and when it changes.** The class is the device's link class (the rule is Connections' RTT and slow-link mode,
   read through `currentLinkClass`; this feature adds no threshold of its own): clean → `clean`, A → `a`, B → the phone. A class changes
   **only on a fixed 10 s timer boundary** (never when a turn ends, so open and close times say nothing of when anyone stopped
-  talking), and a turn in flight at a boundary settles first (the change waits for the next one). Down is the next boundary, up needs
+  talking), and a turn in flight at a boundary settles first (the change waits for the next one). **A switch drains before it closes:** the boundary only decides; the old stream is ended and the new one opened once the machine has looked at every unit sent by the boundary (`scanned`), no turn is in flight and no line of its voice is playing, bounded by the hand-off wait (30 s), after which the switch is given up, never forced, and the next boundary asks again. Down is the next boundary, up needs
   **60 s** of a steadily better link, and a loop that went to the phone because of the link comes back the same way (B → A after 60 s
   reopens the machine stream, with the same session). **The backlog trigger**: units sent minus `scanned`, while the machine is
   idle, above 50 (2 s of audio) for 5 s means the link is not carrying the stream: clean steps down to A, A hands the loop to the phone.
@@ -119,8 +119,8 @@ you work, speak the result.`, with the stable id `voice-on:<session>`; every oth
 - **Never stored.** Audio lives in the stream's memory for the turn and is dropped when the turn ends.
 - **Declared gaps.** The browser cannot yet see the socket's back-pressure (`PluginSocket` has no credit signal), so it
   does not stop at "2 s of audio it has no credit to send" (the machine side does: above). **Opus on a real iPhone or Android
-  phone was not measured** (G): WebCodecs `AudioEncoder`/`AudioDecoder` is the first choice, checked when the encoder is made (it must
-  answer exactly the class's packet size, or the WebAssembly worker is used), and desktop Chromium 154 was measured to pass
+  phone was not measured** (G): WebCodecs `AudioEncoder`/`AudioDecoder` is the first choice, checked when it is made, within 500 ms (the encoder must
+  answer exactly the class's packet size, and the decoder must turn one known packet into 640 samples, or the WebAssembly worker is used), and desktop Chromium 154 was measured to pass
   that check end to end; Safari on iOS before 26 has no WebCodecs Opus and takes the worker. The nonce proof is stricter than the design's text (an echo issued after the pause, not any echo within
   1 s), so a phone dying within the last second can no longer send.
 

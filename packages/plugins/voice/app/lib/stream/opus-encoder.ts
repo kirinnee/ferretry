@@ -1,5 +1,5 @@
 import { CLASS_UNIT_SIZES, type LinkClass, UNIT_MS, UNIT_SAMPLES } from '../../../contract/index.ts';
-import { browserOpusEnvironment, encoderConfig, type OpusEnvironment } from './opus-env.ts';
+import { browserOpusEnvironment, encoderConfig, type OpusEnvironment, PROBE_DEADLINE_MS, within } from './opus-env.ts';
 
 /**
  * THE PHONE'S OPUS ENCODER: one 40 ms frame of 16 kHz samples in, one constant-length packet out, in order. WebCodecs first (it
@@ -21,28 +21,34 @@ const probeFrames = (): Int16Array[] => [
   Int16Array.from({ length: UNIT_SAMPLES }, (_, at) => ((at * 7_919) % 20_001) - 10_000),
 ];
 
-/** Opens the best encoder this browser has for the class. Rejects only when neither WebCodecs nor the worker works. */
+/**
+ * Opens the best encoder this browser has for the class. Rejects only when neither WebCodecs nor the worker works. WebCodecs gets
+ * `deadlineMs` (500 ms) in all to prove itself: an encoder that holds its output (lookahead, a frame it buffers) must not leave
+ * the microphone pending for good, so a late one is closed and the worker is used.
+ */
 export async function createPacketEncoder(
   linkClass: LinkClass,
   environment: OpusEnvironment = browserOpusEnvironment(),
+  deadlineMs: number = PROBE_DEADLINE_MS,
 ): Promise<PacketEncoder> {
   const wanted = CLASS_UNIT_SIZES[linkClass].upOpusBytes;
   const api = environment.webCodecs;
   if (api !== undefined) {
+    const tried: { candidate?: PacketEncoder } = {}; // a closure fills it, so the compiler cannot narrow it away
+    const prove = async (): Promise<PacketEncoder | undefined> => {
+      if (!(await api.isEncoderSupported(encoderConfig(linkClass)))) return undefined;
+      const candidate = openWebCodecsEncoder(api, linkClass);
+      tried.candidate = candidate;
+      for (const frame of probeFrames()) if ((await candidate.encode(frame)).length !== wanted) throw new Error('size');
+      return candidate;
+    };
     try {
-      if (await api.isEncoderSupported(encoderConfig(linkClass))) {
-        const webcodecs = openWebCodecsEncoder(api, linkClass);
-        try {
-          for (const frame of probeFrames())
-            if ((await webcodecs.encode(frame)).length !== wanted) throw new Error('size');
-          return webcodecs;
-        } catch {
-          webcodecs.close();
-        }
-      }
+      const proven = await within(prove(), deadlineMs);
+      if (proven !== undefined) return proven;
     } catch {
-      // This browser's WebCodecs will not do: the worker is the way.
+      // This browser's WebCodecs will not do, or was too slow to say: the worker is the way.
     }
+    tried.candidate?.close();
   }
   const wasm = await environment.openWasm(linkClass);
   return {

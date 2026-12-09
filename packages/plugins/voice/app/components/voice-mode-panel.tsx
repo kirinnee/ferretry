@@ -57,6 +57,7 @@ import {
   CLASS_SWITCH_MS,
   createLinkSwitch,
   currentPlace,
+  type StreamPlace,
   testClassOf,
 } from '../lib/voice-mode/link-switch.ts';
 import { createLiveLines } from '../lib/voice-mode/live-lines.ts';
@@ -132,7 +133,21 @@ export interface VoiceModeSlotProps {
   readonly renderPhone?: (props: PhoneSlotProps) => ReactNode;
   /** The most a slow-link handoff waits for a turn in flight to settle (a suite shortens it). */
   readonly handoffWaitMs?: number;
+  /** A suite shortens the class-switch timer and says where the link reads. */
+  readonly classSwitch?: ClassSwitchSource;
 }
+
+/** When a machine stream may change class, where the link says it should be, and the class it opens in: the page's own, which a suite replaces. */
+interface ClassSwitchSource {
+  readonly everyMs: number;
+  readonly place: () => StreamPlace;
+  readonly start: () => LinkClass;
+}
+const PAGE_CLASS_SWITCH: ClassSwitchSource = {
+  everyMs: CLASS_SWITCH_MS,
+  place: currentPlace,
+  start: () => testClassOf(),
+};
 
 /** What the page's phone-engine panel is handed. */
 export interface PhoneSlotProps {
@@ -153,6 +168,7 @@ export function VoiceModeSlot({
   createPlayer = createReplyPlayer,
   renderPhone,
   handoffWaitMs = HANDOFF_WAIT_MS,
+  classSwitch = PAGE_CLASS_SWITCH,
 }: VoiceModeSlotProps) {
   const state = useVoiceMode(store, ferretId);
   // Leaving the chat (or a question taking the composer's place) ends voice mode: it never resumes by itself on return.
@@ -165,14 +181,14 @@ export function VoiceModeSlot({
     const switcher = createLinkSwitch('phone');
     const timer = setInterval(() => {
       const decision = switcher.boundary(Date.now(), {
-        reading: currentPlace(),
+        reading: classSwitch.place(),
         turnInFlight: false,
         backlogged: false,
       });
       if (decision.kind === 'reopen') store.reopen(ferretId);
-    }, CLASS_SWITCH_MS);
+    }, classSwitch.everyMs);
     return () => clearInterval(timer);
-  }, [awayForLink, store, ferretId]);
+  }, [awayForLink, classSwitch, store, ferretId]);
   return (
     <>
       {state.notice === null ? null : (
@@ -188,6 +204,7 @@ export function VoiceModeSlot({
       ) : state.active ? (
         <VoiceModeSession
           canFallBack={renderPhone !== undefined}
+          classSwitch={classSwitch}
           client={client}
           createMic={createMic}
           createPlayer={createPlayer}
@@ -226,6 +243,7 @@ interface SessionProps {
   /** Whether a lost machine hands the loop to the phone's own engine (the page supplies one). */
   readonly canFallBack: boolean;
   readonly handoffWaitMs: number;
+  readonly classSwitch: ClassSwitchSource;
 }
 
 function VoiceModeSession({
@@ -240,6 +258,7 @@ function VoiceModeSession({
   turn,
   canFallBack,
   handoffWaitMs,
+  classSwitch,
 }: SessionProps) {
   const [state, setState] = useState<StreamState>('loading');
   const [heard, setHeard] = useState<Heard | null>(null);
@@ -259,7 +278,11 @@ function VoiceModeSession({
   const owed = useRef<number | null>(null);
   const handle = useRef<VoiceStreamHandle | null>(null);
   /** The class this machine stream is in: from the link when it opens, and changed only on the 10 s boundary (`link-switch.ts`). */
-  const [streamClass, setStreamClass] = useState<LinkClass>(() => testClassOf());
+  const [streamClass, setStreamClass] = useState<LinkClass>(classSwitch.start);
+  /** A class change the boundary decided on, waiting for the units already sent to be looked at (the same drain as the hand-off). */
+  const [pendingClass, setPendingClass] = useState<{ readonly to: LinkClass; readonly owed: number } | null>(null);
+  /** Counts the switches that gave up waiting, so the switcher forgets them and asks again at the next boundary. */
+  const [switchEpoch, setSwitchEpoch] = useState(0);
   const classNow = useRef({ inFlight: false, backlogged: false });
   /** The open stream, for the panel's slots (a ref cannot say it changed). */
   const [stream, setStream] = useState<VoiceStreamHandle | null>(null);
@@ -327,19 +350,42 @@ function VoiceModeSession({
   }, [leaveForPhone, settled, notSent, store, ferretId]);
 
   // The class changes only on a fixed timer boundary, and a turn in flight at it is settled first (the next boundary asks again).
+  // The boundary only DECIDES: the stream is closed and reopened once the machine has looked at every unit sent by then and no
+  // line of its voice is playing, because ending a stream drops audio the machine has not reached and cuts a line mid-word. That
+  // wait is bounded by `handoffWaitMs`; past it the switch is given up (never the audio) and the next boundary asks again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `switchEpoch` only restarts the switcher, so it forgets a switch that was given up.
   useEffect(() => {
     const switcher = createLinkSwitch(streamClass);
     const timer = setInterval(() => {
       const decision = switcher.boundary(Date.now(), {
-        reading: currentPlace(),
+        reading: classSwitch.place(),
         turnInFlight: classNow.current.inFlight,
         backlogged: classNow.current.backlogged,
       });
-      if (decision.kind === 'switch') setStreamClass(decision.to);
+      if (decision.kind === 'switch') setPendingClass({ to: decision.to, owed: handle.current?.unitsSent() ?? 0 });
       else if (decision.kind === 'phone') setLinkSaysPhone(true);
-    }, CLASS_SWITCH_MS);
+    }, classSwitch.everyMs);
     return () => clearInterval(timer);
-  }, [streamClass]);
+  }, [streamClass, switchEpoch, classSwitch]);
+  const switchDrained =
+    pendingClass !== null &&
+    (pendingClass.owed === 0 || (scanned !== undefined && scanned >= pendingClass.owed)) &&
+    !machineVoice &&
+    !inFlight;
+  useEffect(() => {
+    if (pendingClass === null || !switchDrained) return;
+    setStreamClass(pendingClass.to);
+    setPendingClass(null);
+  }, [pendingClass, switchDrained]);
+  const waitingToSwitch = pendingClass !== null;
+  useEffect(() => {
+    if (!waitingToSwitch) return undefined;
+    const timer = setTimeout(() => {
+      setPendingClass(null);
+      setSwitchEpoch(epoch => epoch + 1);
+    }, handoffWaitMs);
+    return () => clearTimeout(timer);
+  }, [waitingToSwitch, handoffWaitMs]);
 
   useEffect(() => {
     if (client.socket === undefined) {

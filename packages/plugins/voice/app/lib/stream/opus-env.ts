@@ -65,6 +65,33 @@ export interface OpusEnvironment {
   openWasm(linkClass: LinkClass): Promise<WasmOpus>;
 }
 
+/** How long a browser's WebCodecs gets to prove itself (the support check and the probe frames) before the worker is used instead. */
+export const PROBE_DEADLINE_MS = 500;
+
+/** The work's answer, or a rejection once `ms` has passed (the work itself is left to settle on its own: it is closed by its caller). */
+export async function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('the sound codec did not answer in time')), ms);
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * One real 40 ms Opus packet (class A, 80 bytes, a tone), made by the same libopus the machine runs: a WebCodecs decoder is trusted
+ * only if it turns this into the 640 samples a 40 ms packet holds at the stream's rate.
+ */
+export const PROBE_PACKET: Uint8Array = Uint8Array.from(
+  '534100d95ddc0296ecedf230153650df2d282e0fb8e44c818d8d1f86ca98e2b88509dec366a6d7d906d608dd213520f3521f270c561d6e73bafd06e82552608257e7092df3461a32cc66bf07c6b0f010'.match(
+    /../gu,
+  ) ?? [],
+  pair => Number.parseInt(pair, 16),
+);
+
 /** The WebCodecs encoder configuration of a class: constant bitrate, 40 ms frames, no DTX, tuned for speech. */
 export const encoderConfig = (linkClass: LinkClass): object => ({
   codec: 'opus',

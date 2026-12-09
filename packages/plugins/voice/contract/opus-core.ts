@@ -58,7 +58,11 @@ export function createOpusFrameCodec(native: OpusNative, bitrate: number): OpusF
   };
   check(encoder._encoder_ctl(CTL_SET_BITRATE, bitrate), 'bitrate');
   check(encoder._encoder_ctl(CTL_SET_VBR, 0), 'constant bitrate');
-  // The module's own buffer layout (as opusscript sets it up): the pointers are heap offsets and the views are taken the same way.
+  // The module's own buffer layout, copied from opusscript (`opusscript/index.js`, the constructor) QUIRK AND ALL: a pointer is a BYTE
+  // offset into the heap, but a `HEAPU16.subarray(pointer, …)` view addresses 16-bit elements, so it starts at byte 2 × pointer, which is
+  // OUTSIDE the malloc'd block. The code then hands the module that view's `.byteOffset`, and writes and reads through the very same
+  // view, so the two halves agree and the bytes land and come back where they were put. Fixing one half (a view at the pointer, or a
+  // pointer at the view's offset) without the other would corrupt the heap; leave both as they are, or change both together.
   const samplesLength = MAX_FRAME_SAMPLES * 2;
   const inSamplesPointer = native._malloc(samplesLength);
   const inSamples = native.HEAPU16.subarray(inSamplesPointer, inSamplesPointer + samplesLength);
