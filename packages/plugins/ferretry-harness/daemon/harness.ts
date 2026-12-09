@@ -3,6 +3,7 @@ import {
   LaunchRefusal,
   type Harness,
   type HarnessInstall,
+  type HarnessMissing,
   type HarnessRuntimeModels,
   type LaunchSpec,
   type Runner,
@@ -11,7 +12,14 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import type { AcpApi, AcpRecord } from '@ferretry/plugin-acp/contract';
 import { milliseconds, ok, type JsonValue } from '@ferretry/std';
-import { HARNESS_KEYS, SUBSCRIPTION_REFUSAL, type AgentMode, type ProviderPlan } from '../contract/index.ts';
+import {
+  FERRETRY_HARNESS_NOT_OFFERED,
+  FERRETRY_HARNESS_OFFERED,
+  HARNESS_KEYS,
+  SUBSCRIPTION_REFUSAL,
+  type AgentMode,
+  type ProviderPlan,
+} from '../contract/index.ts';
 import { agentCommand, SETTABLE_NAMES } from './lib/environment.ts';
 import { FERRETRY_FACTS, ferretryHomes } from './lib/home.ts';
 import { mcpServers } from './lib/mcp.ts';
@@ -42,6 +50,8 @@ export interface HarnessDeps {
   readonly version: () => string;
   /** The owner's choice of `ask` or `allow-once` for this harness; `undefined` takes the mode's own default. */
   readonly permissions: () => 'ask' | 'allow-once' | undefined;
+  /** Whether the harness is offered to a person: `FERRETRY_HARNESS_OFFERED` unless a test injects the other value. */
+  readonly offered?: boolean;
 }
 
 const FY_MISSING = 'The Ferretry agent program (the fy client beside the daemon) could not be found';
@@ -70,7 +80,10 @@ export function ferretryHarness(deps: HarnessDeps): Harness {
     return answer.plan;
   };
   const prepareHome = async (spec: LaunchSpec) => homes.prepareHome(spec, await planOf(spec));
-  const discover = async (): Promise<HarnessInstall> => {
+  const offered = deps.offered ?? FERRETRY_HARNESS_OFFERED;
+  const discover = async (): Promise<HarnessInstall | HarnessMissing> => {
+    // Not offered yet: say so, and let nothing list it. The launch below does not look at this.
+    if (!offered) return { found: false, reason: FERRETRY_HARNESS_NOT_OFFERED };
     // Built in: it is `fy` itself. Nothing is spawned to find out; the path is only looked up, and a daemon that cannot place it
     // still reports the harness found (the launch is what refuses, in one sentence).
     const fy = await deps.fy();

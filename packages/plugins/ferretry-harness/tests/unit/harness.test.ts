@@ -17,7 +17,12 @@ import {
 } from '@ferretry/core-ferrets/contract/testing';
 import type { AcpApi, AcpRecord, AcpSendOutcome } from '@ferretry/plugin-acp/contract';
 import daemon from '../../daemon/index.ts';
-import { PROVIDER_PLAN_FILE, SUBSCRIPTION_REFUSAL, type ProviderPlan } from '../../contract/index.ts';
+import {
+  FERRETRY_HARNESS_NOT_OFFERED,
+  PROVIDER_PLAN_FILE,
+  SUBSCRIPTION_REFUSAL,
+  type ProviderPlan,
+} from '../../contract/index.ts';
 
 const SESSION = 'session-b783495e-4400-4b67-8ea3-09c45e2b7e61';
 const FY = '/opt/ferretry/bin/fy';
@@ -212,16 +217,12 @@ for (const [key, mode, name, permissions] of [
       await f.host.stop();
     });
 
-    test('discovery is always found, is the build in, and starts nothing', async () => {
+    test('discovery follows the offered gate: not found while it is false, and it starts nothing', async () => {
       const f = await fixture();
       const { harness } = await f.open(key);
-      expect(await harness.discover()).toEqual({ found: true, binary: FY, version: VERSION, source: 'builtin' });
-      expect(await harness.runtime?.detect()).toMatchObject({ found: true, source: 'builtin' });
-      // Even where the client cannot be placed it is "found": the launch is what refuses.
-      const lost = await fixture({ noFy: true });
-      expect(await (await lost.open(key)).harness.discover()).toMatchObject({ found: true, source: 'builtin' });
+      expect(await harness.discover()).toEqual({ found: false, reason: FERRETRY_HARNESS_NOT_OFFERED });
+      expect(await harness.runtime?.detect()).toEqual({ found: false, reason: FERRETRY_HARNESS_NOT_OFFERED });
       await f.host.stop();
-      await lost.host.stop();
     });
 
     test('the runtime offers the login’s own listed models, plain ids only, and names a default only if listed', async () => {

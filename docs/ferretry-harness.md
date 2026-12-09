@@ -16,7 +16,7 @@ This page is the reader-facing summary. It owns no behaviour: when a contract mo
 
 Both spend API-key, proxy and endpoint logins through the Vault (use, never read). **A Claude Pro or Max sign-in is refused**
 (`SUBSCRIPTION_REFUSAL`: "Claude Pro and Max sign-ins only work in Claude Code (Anthropic's terms); pick an API key or another
-login."). Nothing is installed: discovery always finds it, as `builtin` (`HarnessInstallSource`).
+login."). Nothing is installed: once offered, discovery finds it as `builtin` (`HarnessInstallSource`). **It is not offered yet**: `FERRETRY_HARNESS_OFFERED` (`packages/plugins/ferretry-harness/contract/offered.ts`, one constant, `false`) makes `discover()` and `runtime.detect()` answer "not found" with a sentence, so no setup lists it; the launch path is unchanged and is tested by calling it directly. Flipping the constant to `true` is the whole switch.
 
 ## Two halves
 
