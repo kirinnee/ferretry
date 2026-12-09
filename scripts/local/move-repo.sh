@@ -8,8 +8,9 @@ set -euo pipefail
 #   GoReleaser's release and tap owner, `RELEASE_OWNER`, install commands in docs and the onboarding
 #   page, and the fixtures that mirror them. `cli-contracts.sh repo-owner-single-source` refuses a
 #   hand-written owner afterwards.
-#   The root manifest is also an input of the Nix dependency build, so --apply refreshes the install digest pinned in
-#   nix/bun-deps.inputs (Nix computes it offline); where Nix cannot, it ends INCOMPLETE (non-zero) naming the command.
+#   The root manifest is also an input of the Nix dependency build, so --apply records the new install digest in
+#   nix/bun-deps.hashes (Nix computes it offline, and the newest recorded hash is reused: no installed dependency
+#   changed); where Nix cannot, it ends INCOMPLETE (non-zero) naming the command.
 #
 # DRY RUN BY DEFAULT: it lists what it would change and writes nothing. Pass --apply to write.
 # It touches only this working tree: it never pushes, never calls `gh`, never edits another repository.
@@ -104,7 +105,7 @@ rewrite='
 )
 
 printf "  1\tpackage.json (repository)\n"
-[ "${apply}" = 0 ] && [ -f nix/bun-deps.inputs ] && printf "  1\tnix/bun-deps.inputs (install digest, recomputed by Nix)\n"
+[ "${apply}" = 0 ] && [ -f nix/bun-deps.hashes ] && printf "  1\tnix/bun-deps.hashes (install digest, recomputed by Nix)\n"
 if [ "${apply}" = 1 ]; then
   jq --arg slug "github:${new_slug}" '.repository = $slug' package.json >package.json.tmp
   mv package.json.tmp package.json
@@ -113,21 +114,28 @@ if [ "${apply}" = 1 ]; then
   "${root_dir}/scripts/validate/cli-contracts.sh" repo-owner-single-source ||
     { echo "❌ leftovers above: fix them by hand, then re-run the check" >&2 && exit 1; }
 
-  # The root manifest is an install input, so the move changes the Nix install digest pinned in nix/bun-deps.inputs
-  # (scripts/validate/bun-deps-hash.sh fails until it is refreshed). Nix computes it offline from the working tree; the
-  # dependency hash (`outputHash`) is untouched, because no installed dependency changed. Without Nix the move is
-  # INCOMPLETE and says exactly what to run.
-  pin="nix/bun-deps.inputs"
+  # The root manifest is an install input, so the move changes the Nix install digest that nix/bun-deps.hashes is
+  # looked up by (scripts/validate/bun-deps-hash.sh fails until the new digest has a line). Nix computes the digest
+  # offline from the working tree; the dependency hash is the newest one recorded, because no installed dependency
+  # changed. Without Nix the move is INCOMPLETE and says exactly what to run.
+  pin="nix/bun-deps.hashes"
   digest_attribute=".#packages.x86_64-linux.bunDeps.installDigest"
   if [ -f "${pin}" ]; then
     if digest="$(nix --extra-experimental-features 'nix-command flakes' eval --offline --raw "${digest_attribute}" 2>/dev/null)" &&
       [[ ${digest} =~ ^[0-9a-f]{64}$ ]]; then
-      printf '%s\n' "${digest}" >"${pin}"
+      if ! grep -q "^${digest} " "${pin}"; then
+        hash="$(grep -E '^[0-9a-f]{64} sha256-' "${pin}" | tail -n 1 | cut -d' ' -f2)"
+        if [ -z "${hash}" ]; then
+          echo "❌ incomplete: ${pin} records no dependency hash to reuse; run: scripts/validate/bun-deps-hash.sh --refresh" >&2
+          exit 1
+        fi
+        printf '%s %s\n' "${digest}" "${hash}" >>"${pin}"
+      fi
       printf "  1\t%s (install digest)\n" "${pin}"
     else
       echo "" >&2
       echo "❌ incomplete: the files moved, but the Nix install digest pin (${pin}) could not be refreshed here" >&2
-      echo "   next: digest=\"\$(nix eval --raw ${digest_attribute})\" && echo \"\${digest}\" > ${pin}" >&2
+      echo "   next: scripts/validate/bun-deps-hash.sh --refresh   (records the line for the new digest in ${pin})" >&2
       echo "   then: scripts/validate/bun-deps-hash.sh   (it must print ✅)" >&2
       exit 1
     fi

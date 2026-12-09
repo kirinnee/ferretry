@@ -305,15 +305,15 @@ describe('scripts/local/move-repo.sh', () => {
   test('a repository whose install digest cannot be recomputed ends INCOMPLETE and names the exact command to run', () => {
     // A pin with no flake beside it: nix cannot evaluate the digest, which is what a machine without nix looks like.
     const directory = checkout(p => {
-      mkdirSync(dirname(p('nix/bun-deps.inputs')), { recursive: true });
-      writeFileSync(p('nix/bun-deps.inputs'), `${'0'.repeat(64)}\n`);
+      mkdirSync(dirname(p('nix/bun-deps.hashes')), { recursive: true });
+      writeFileSync(p('nix/bun-deps.hashes'), `${'0'.repeat(64)} sha256-${'A'.repeat(43)}=\n`);
     });
     const result = run(directory, '--owner', DEST_OWNER, '--apply');
     expect(result.status).not.toBe(0);
     expect(result.out + result.err).toContain('incomplete');
     expect(result.err).toContain('next: ');
-    expect(result.err).toContain('nix eval --raw .#packages.x86_64-linux.bunDeps.installDigest');
-    expect(result.err).toContain('nix/bun-deps.inputs');
+    expect(result.err).toContain('scripts/validate/bun-deps-hash.sh --refresh');
+    expect(result.err).toContain('nix/bun-deps.hashes');
     expect(result.out + result.err).not.toContain('move complete');
     // The files themselves did move: the move is applied, only the pin is left to refresh.
     expect(JSON.parse(read(directory, 'package.json')).repository).toBe(`github:${DEST_OWNER_ONLY}`);

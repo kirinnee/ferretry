@@ -593,7 +593,7 @@ async function bootLocked(
   });
   let serving = false;
   const stopIoPressure = ioPressure?.start();
-  // Fast (10 ms) while booting or while a job or a route STARTED within BUSY_AGE_MS is in flight (a parked wait, a long poll or an open stream is not work); 100 ms otherwise.
+  // Fast (10 ms) while booting or while a job or a route STARTED within BUSY_AGE_MS is in flight (a parked wait, a long poll or an open stream is not work); 1,000 ms otherwise.
   if (adapters.loopHealth !== undefined)
     loopTicks = startLoopTicks({
       meter: loop,
