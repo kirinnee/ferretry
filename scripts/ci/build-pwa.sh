@@ -18,7 +18,7 @@ test -f packages/app/dist/_redirects
 # Assert they reached `dist` rather than trusting that chain: if generation ever
 # stops running, the deploy ships a 404 shell, every diagram and animation
 # degrades silently to its source text, and nothing else in this pipeline fails.
-for asset in fy-render-sandbox.html fy-render-mermaid.js fy-render-lottie.js fy-render-html.html; do
+for asset in fy-render-sandbox.html fy-render-mermaid.js fy-render-lottie.js fy-render-html.html mcp-app.html; do
   test -s "packages/app/dist/${asset}" || {
     echo "❌ packages/app/dist/${asset} is missing or empty; the fy-render shell was not generated" >&2
     exit 1

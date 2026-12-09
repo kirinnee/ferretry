@@ -1,4 +1,24 @@
 import type { RedactionScope } from '@ferretry/kernel/contract';
+import { scopeLines } from './scope-lines.ts';
+
+/** Characters of diff a pass reads before it hands the event loop a turn (a macrotask: `Bun.sleep(0)`, never `setImmediate`). */
+const YIELD_CHARS = 32 * 1024;
+
+/**
+ * A pacer for one read: `await pace(n)` after `n` characters of work hands the event loop a turn once `YIELD_CHARS` have
+ * gone by since the last one. Every line is its own small scope call and every look runs under the vault's work
+ * budget, so neither ever yields by itself; the diff's own loops do, by size.
+ */
+type Pace = (chars: number) => Promise<void>;
+function pacer(): Pace {
+  let since = 0;
+  return async chars => {
+    since += chars;
+    if (since < YIELD_CHARS) return;
+    since = 0;
+    await Bun.sleep(0);
+  };
+}
 
 /**
  * A UNIFIED DIFF AS IT LEAVES THE DAEMON, with every secret the read's scope knows replaced.
@@ -27,19 +47,20 @@ import type { RedactionScope } from '@ferretry/kernel/contract';
  * outside the BMP is two places, never one. A CRLF line is matched both as it is and without its `\r` (a value
  * stored with `\r` and one stored with LF are both found); the `\r` is kept in the output.
  */
-export function redactedDiffText(diff: string, scope: RedactionScope): string {
-  return redactedDiff(diff, scope).text;
+export async function redactedDiffText(diff: string, scope: RedactionScope): Promise<string> {
+  return (await redactedDiff(diff, scope)).text;
 }
 
 /**
  * The masked diff and whether the scope reported ANY coverage. The second answer is the one a refusal rests on: it
  * never depends on how the masked text compares to the original.
  */
-export function redactedDiff(
+export async function redactedDiff(
   diff: string,
   scope: RedactionScope,
-): { readonly text: string; readonly covered: boolean } {
+): Promise<{ readonly text: string; readonly covered: boolean }> {
   const out: string[] = [];
+  const pace = pacer();
   let covered = false;
   let inHunk = false;
   // The entries of the hunks that are looked at together, and of the hunk being read.
@@ -54,11 +75,11 @@ export function redactedDiff(
     hunk = [];
   };
 
-  const flushGroup = (): void => {
-    const rows = coverage(group, scope);
+  const flushGroup = async (): Promise<void> => {
+    const rows = await coverage(group, scope, pace);
     for (const [index, entry] of group.entries()) {
       if (entry.marker === '\\') {
-        const masked = maskLine(entry.line, scope);
+        const masked = await maskLine(entry.line, scope);
         if (masked !== entry.line) covered = true;
         out[entry.at] = masked;
         continue;
@@ -76,6 +97,9 @@ export function redactedDiff(
   };
 
   for (const line of diff.split('\n')) {
+    // The loop hands the event loop a turn itself, by size. The scope stays valid across it (`Redaction.read` holds it
+    // until this resolves).
+    await pace(line.length + 1);
     if (line.startsWith('diff --git')) inHunk = false;
     const lead = line.charAt(0);
     // An empty line inside a hunk is a blank context line (`diff.suppressBlankEmpty`), not the end of the run.
@@ -92,11 +116,11 @@ export function redactedDiff(
       continue;
     }
     closeHunk();
-    const masked = maskLine(line, scope);
+    const masked = await maskLine(line, scope);
     if (masked !== line) covered = true;
     out.push(masked);
     if (!line.startsWith('@@')) {
-      flushGroup();
+      await flushGroup();
       end = undefined;
       continue;
     }
@@ -109,7 +133,7 @@ export function redactedDiff(
     const gap = span !== undefined && end !== undefined ? span.start - end - 1 : 0;
     // Hidden lines sit between this hunk and the one before it. Join the two when the heading can sit in the gap.
     const joined = heading !== undefined && gap >= 1;
-    if (!joined) flushGroup();
+    if (!joined) await flushGroup();
     end = span?.end;
     if (heading === undefined) continue;
     const entry: Body = {
@@ -125,7 +149,7 @@ export function redactedDiff(
     hunk.push(entry);
   }
   closeHunk();
-  flushGroup();
+  await flushGroup();
   return { text: out.join('\n'), covered };
 }
 
@@ -162,8 +186,8 @@ function unionHeading(current: string, start: number, viaHunk: string): string {
 }
 
 /** One header line masked the way the body is: a positional `*` per covered character, same length. */
-function maskLine(line: string, scope: RedactionScope): string {
-  const [masked] = scope.lines([`${line}\n`]);
+async function maskLine(line: string, scope: RedactionScope): Promise<string> {
+  const [masked] = await scopeLines(scope, [`${line}\n`]);
   return masked === undefined ? line : masked.slice(0, line.length);
 }
 
@@ -194,27 +218,40 @@ function starred(text: string, row: readonly boolean[]): string {
  * its `\r` (a value stored with LF is found) and with a CRLF break (a value stored with CRLF, in an LF diff). Only the break differs between the looks, so positions
  * line up.
  */
-function look(entries: readonly number[], body: readonly Body[], scope: RedactionScope, covered: boolean[][]): void {
+async function look(
+  entries: readonly number[],
+  body: readonly Body[],
+  scope: RedactionScope,
+  covered: boolean[][],
+  pace: Pace,
+): Promise<void> {
   if (entries.length === 0) return;
   const raws = entries.map(at => `${body[at]?.text ?? ''}\n`);
   const stripped = raws.map(text => text.replace(/\r?\n$/, '\n'));
   const expanded = stripped.map(text => `${text.slice(0, -1)}\r\n`);
   for (const texts of [raws, stripped, expanded]) {
-    const masked = scope.lines(texts);
-    entries.forEach((at, position) => {
+    await pace(YIELD_CHARS);
+    const masked = await scopeLines(scope, texts);
+    await pace(YIELD_CHARS);
+    for (const [position, at] of entries.entries()) {
       const before = texts[position] ?? '';
       const after = masked[position] ?? before;
       const row = covered[at];
-      if (row === undefined) return;
+      if (row === undefined) continue;
       const content = (body[at]?.text ?? '').replace(/\r$/, '').length;
       for (let unit = 0; unit < content; unit++) if (after[unit] !== before[unit]) row[unit] = true;
-    });
+      await pace(content + 1);
+    }
   }
 }
 
 /** The coverage of a group of hunks, one row of booleans per entry. */
-function coverage(body: readonly Body[], scope: RedactionScope): boolean[][] {
-  const covered = body.map(entry => Array.from<boolean>({ length: entry.text.length }).fill(false));
+async function coverage(body: readonly Body[], scope: RedactionScope, pace: Pace): Promise<boolean[][]> {
+  const covered: boolean[][] = [];
+  for (const entry of body) {
+    covered.push(Array.from<boolean>({ length: entry.text.length }).fill(false));
+    await pace(entry.text.length + 1);
+  }
   if (body.length === 0) return covered;
   // The no-newline marker is not content: it takes no part in any look.
   const all = body.flatMap((entry, at) => (entry.marker === '\\' ? [] : [at]));
@@ -222,23 +259,25 @@ function coverage(body: readonly Body[], scope: RedactionScope): boolean[][] {
   let run: number[] = [];
   for (const at of all) {
     if (run.length > 0 && body[run[0] ?? 0]?.marker !== body[at]?.marker) {
-      look(run, body, scope, covered);
+      await look(run, body, scope, covered, pace);
       run = [];
     }
     run.push(at);
   }
-  look(run, body, scope, covered);
-  look(
+  await look(run, body, scope, covered, pace);
+  await look(
     all.filter(at => body[at]?.marker !== '+'),
     body,
     scope,
     covered,
+    pace,
   );
-  look(
+  await look(
     all.filter(at => body[at]?.marker !== '-'),
     body,
     scope,
     covered,
+    pace,
   );
   // The same text on both sides of a hunk is the same text: a removed line takes the coverage of an added line that
   // reads the same (and the other way round), so a partial copy never sits in clear beside its own mask.
@@ -249,11 +288,13 @@ function coverage(body: readonly Body[], scope: RedactionScope): boolean[][] {
     const peer = seen.get(entry.text);
     if (peer === undefined) seen.set(entry.text, row);
     else for (const [index, unit] of row.entries()) peer[index] = unit || peer[index] === true;
+    await pace(entry.text.length + 1);
   }
   for (const [at, entry] of body.entries()) {
     const row = covered[at];
     const peer = entry.marker === '+' || entry.marker === '-' ? seen.get(entry.text) : undefined;
     if (row !== undefined && peer !== undefined) for (const [index, unit] of peer.entries()) row[index] = unit;
+    await pace(entry.text.length + 1);
   }
   return covered;
 }

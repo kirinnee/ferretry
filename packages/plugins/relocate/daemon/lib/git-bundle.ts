@@ -8,7 +8,7 @@ import { inspectBinaryPatch } from './binary-patch.ts';
 /** What the snapshot asks of one working tree. Git runs only to list, diff and bundle; it never writes the tree. */
 export interface WorkingTree {
   /** Decompressed history objects, inspected inside the daemon before their pack may be exported. */
-  inspect(check: (path: string, bytes: Uint8Array) => void, changes?: Uint8Array): Promise<void>;
+  inspect(check: (path: string, bytes: Uint8Array) => void | Promise<void>, changes?: Uint8Array): Promise<void>;
   /** `HEAD`'s commit and the branch it is on (absent on a detached `HEAD`), or `undefined` for a folder that is no work tree. */
   head(): Promise<{ readonly head: string; readonly branch?: string } | undefined>;
   /** `origin`'s address in the one spelling two machines compare (`normalizeRemote`), or `undefined` when it has none or it is no network address. */
@@ -179,17 +179,17 @@ export function kernelWorkingTree(kernel: Pick<KernelPorts, 'roots' | 'spawn' | 
         const bytes = await ok(['cat-file', '-p', oid], 64 * 1024 * 1024, deadline);
         inspected += bytes.length;
         if (inspected > 500 * 1024 * 1024) throw new WorkingTreeError('the expanded history is too large to inspect');
-        check(split < 0 ? 'git history' : object.slice(split + 1), bytes);
+        await check(split < 0 ? 'git history' : object.slice(split + 1), bytes);
       }
       if (changes !== undefined)
         await inspectBinaryPatch(
           changes,
           async oid => await ok(['cat-file', 'blob', oid], 64 * 1024 * 1024, deadline),
-          (path, bytes) => {
+          async (path, bytes) => {
             inspected += bytes.length;
             if (inspected > 500 * 1024 * 1024 || kernel.clock.nowMs() >= deadline)
               throw new WorkingTreeError('the expanded move exceeded its inspection limits');
-            check(path, bytes);
+            await check(path, bytes);
           },
         );
     },

@@ -11,13 +11,13 @@ test('outbound byte inspection returns only names, handles binary/UTF-8 and revo
       ]),
   });
   let escaped: RedactionScope | undefined;
-  await redactor.read(scope => {
+  await redactor.read(async scope => {
     escaped = scope;
     const raw = new Uint8Array([255, ...new TextEncoder().encode('before fixture-私-key after'), 0]);
-    expect(scope.secretNamesIn?.(raw)).toEqual(['TOKEN']);
-    expect(scope.secretNamesIn?.(new TextEncoder().encode('ordinary transcript'))).toEqual([]);
+    expect(await scope.secretNamesIn?.(raw)).toEqual(['TOKEN']);
+    expect(await scope.secretNamesIn?.(new TextEncoder().encode('ordinary transcript'))).toEqual([]);
   });
-  expect(() => escaped?.secretNamesIn?.(new Uint8Array())).toThrow('after the read');
+  await expect(escaped?.secretNamesIn?.(new Uint8Array()) as Promise<unknown>).rejects.toThrow('after the read');
 });
 
 test('an unreadable vault refuses before any transfer inspection can run', async () => {

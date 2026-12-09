@@ -101,7 +101,7 @@ function fileName(header: string): string {
 export async function inspectBinaryPatch(
   patch: Uint8Array,
   blob: (oid: string) => Promise<Uint8Array>,
-  check: (path: string, bytes: Uint8Array) => void,
+  check: (path: string, bytes: Uint8Array) => void | Promise<void>,
 ): Promise<void> {
   const text = new TextDecoder('utf-8', { fatal: true }).decode(patch);
   for (const block of text.split(/(?=^diff --git )/mu)) {
@@ -125,7 +125,7 @@ export async function inspectBinaryPatch(
       while (pos < lines.length && lines[pos] !== '') data.push(lines[pos++] as string);
       const decoded = await unpack(data, Number(part[2]));
       base = part[1] === 'delta' ? applyDelta(decoded, base) : decoded;
-      check(path, base);
+      await check(path, base);
       pos++;
     }
     if (directions !== 2) return invalid();
