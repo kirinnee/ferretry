@@ -308,8 +308,9 @@ export interface UseDictationOptions {
   /** Every on-device model's voice. Read from the app store when omitted; `null` means none here. */
   readonly voices?: OnDeviceVoices | null;
   /**
-   * The paired machine's transcriber, for a device on which no on-device engine fits. Built from the shell's plugin client when omitted;
-   * `null` means there is none (nothing can reach the machine from here).
+   * The paired machine's transcriber, for a device on which no on-device engine fits. OPT-IN: omitted means `null` (never the machine,
+   * so no caller sends audio to it unasked, as voice mode's phone fallback would after "keep audio on this phone"). Only the dictation
+   * control passes one, from `useMachineVoice`.
    */
   readonly machine?: MachineVoice | null;
   /** `navigator.deviceMemory` in GB for the "does an engine fit" probe; read from the page when omitted, `null` when it does not say. */
@@ -389,6 +390,21 @@ const liveWordsFrom = (state: NearLiveState): LiveWords => ({
   paused: state.paused,
 });
 
+/**
+ * The paired machine's transcriber, built from the shell's plugin client; `null` outside a provider. A caller that wants dictation to
+ * fall back to the machine passes it as `useDictation({ machine })`; nothing else reaches the machine.
+ */
+export function useMachineVoice(daemonName: string | undefined): MachineVoice | null {
+  const voiceClient = useOptionalVoiceClient();
+  return useMemo(
+    () =>
+      voiceClient?.socket === undefined
+        ? null
+        : new MachineVoice({ client: voiceClient, machine: daemonName ?? 'this machine' }),
+    [voiceClient, daemonName],
+  );
+}
+
 export function useDictation(options: UseDictationOptions): DictationHandle {
   const disabled = Boolean(options.disabled || !options.settings.enabled);
   const ambientRecognition = useMemo(() => browserRecognitionProvider(), []);
@@ -411,16 +427,7 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
     : engine === 'parakeet' && options.parakeet !== undefined
       ? options.parakeet
       : (voices?.get(engine) ?? (engine === 'parakeet' ? contextVoice : null));
-  const voiceClient = useOptionalVoiceClient();
-  const daemonName = options.daemon.daemonName;
-  const ownMachine = useMemo(
-    () =>
-      voiceClient?.socket === undefined
-        ? null
-        : new MachineVoice({ client: voiceClient, machine: daemonName ?? 'this machine' }),
-    [voiceClient, daemonName],
-  );
-  const machine = options.machine === undefined ? ownMachine : options.machine;
+  const machine = options.machine ?? null;
   // Every on-device engine this device has (installed or not), Parakeet's service included once.
   const parakeetVoice = options.parakeet === undefined ? contextVoice : options.parakeet;
   const deviceVoices = [...(voices?.list() ?? []), ...(parakeetVoice === null ? [] : [parakeetVoice])].filter(
@@ -433,7 +440,7 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
       chosen: engine,
       voices: deviceVoices,
       deviceMemoryGb: options.deviceMemoryGb === undefined ? readDeviceMemoryGb() : options.deviceMemoryGb,
-      machineReady: true,
+      machineReady: machine !== null,
     });
   const dictatingOn = onMachine ? machine.label : null;
   // Unchosen counts as supported: the mic stays live so pressing it can ask the person to choose.
