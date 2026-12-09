@@ -4,7 +4,7 @@
  * The page's policy says `require-trusted-types-for 'script'` (`public/_headers`), and a speech worker
  * inherits it. With more than one thread ONNX Runtime Web builds its thread pool by constructing sub-workers
  * itself, and a plain URL string at `new Worker(…)` is refused: "This document requires 'TrustedScriptURL'
- * assignment". Measured (docs/voice.md › Speed): on an isolated page that error is the ONLY thing between
+ * assignment". Measured (docs/voice/dictation.md › Speed): on an isolated page that error is the ONLY thing between
  * the page policy and working threads — `worker-src 'self'` already allows the sub-workers, because ONNX
  * Runtime starts each one from the speech worker's OWN script, `/assets/parakeet-worker-<hash>.js`.
  *

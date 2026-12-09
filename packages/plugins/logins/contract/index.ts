@@ -51,6 +51,7 @@ import {
 export * from './wire.ts';
 export { ModelDiscoverySchema, type ModelDiscovery } from './model-discovery.ts';
 export * from './model-list.ts';
+export * from './notices-state.ts';
 export * from './slots.ts';
 export * from './env-import.ts';
 export { hasTokenShape, nameLooksLikeKey, storedEnvironmentIssue } from './secret-shape.ts';
@@ -394,6 +395,8 @@ export const LOGINS_AUDIT = {
   loginTest: 'secrets.used:login-test',
   changeStage: 'fleet.configured:propose',
   changeApply: 'fleet.configured:apply',
+  tokenStart: 'fleet.configured:token-start',
+  tokenCode: 'fleet.configured:token-code',
 } as const;
 
 export type { EndpointFile, LocalModels, ModelCatalogFile, ModelCatalogRefreshResult };

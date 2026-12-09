@@ -25,7 +25,7 @@ import { type ApiRequest, type ApiResponse, finalised, headersFrom, queryFrom } 
 import { BodyTooLargeError } from '../../../contract/body.ts';
 import type { CarrierKey } from '../../../contract/ids.ts';
 import type { SessionPrincipal } from '../../../contract/session.ts';
-import { fromBase64Url, toBase64Url, utf8Bytes, utf8Text } from './binary.ts';
+import { base64UrlLength, fromBase64Url, toBase64Url, utf8Bytes, utf8Text } from './binary.ts';
 import { MAX_PLAINTEXT_BYTES, type SessionCloseCode, SESSION_PROTOCOL_ID } from './constants.ts';
 import { MemberAuthRecordSchema, MemberJoinOptionsRecordSchema, MemberJoinRecordSchema } from './member.ts';
 import { AppSessionSchema, DeviceProofSchema } from './proofs.ts';
@@ -658,13 +658,10 @@ export function spellAnswer(id: number, answer: ApiResponse): SpelledAnswer {
         ? { [TUNNEL_TRANSFER_ENCODING_HEADER]: TUNNEL_BASE64URL_TRANSFER }
         : {}),
   };
-  const wireBody = compressed
-    ? toBase64Url(response.gzip as Uint8Array)
-    : binary
-      ? toBase64Url(response.bytes as Uint8Array)
-      : response.body;
-  const whole = { t: 'res', id, status: response.status, headers, body: wireBody } as const;
-  const bodyBytes = utf8Bytes(wireBody).byteLength;
+  // The refusal is decided from the SPELLED size, which a byte length fixes (ceil(bytes * 4 / 3)), so a file too big
+  // to carry is turned away before a character of it is encoded.
+  const raw = compressed ? response.gzip : binary ? response.bytes : undefined;
+  const bodyBytes = raw === undefined ? utf8Bytes(response.body).byteLength : base64UrlLength(raw.byteLength);
   if (bodyBytes > MAX_TUNNEL_BODY_BYTES)
     return {
       kind: 'refused',
@@ -681,6 +678,8 @@ export function spellAnswer(id: number, answer: ApiResponse): SpelledAnswer {
         }),
       },
     };
+  const wireBody = raw === undefined ? response.body : toBase64Url(raw);
+  const whole = { t: 'res', id, status: response.status, headers, body: wireBody } as const;
   return { kind: 'body', whole, body: wireBody, headBytes: recordBytes({ ...whole, body: '', more: true }) };
 }
 

@@ -3,11 +3,13 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { ENGINE_HOSTS, VoiceEngineError } from '../../../contract/index.ts';
 import { ENGINE_FILES, type EngineFile } from '../../../daemon/lib/engine/catalog.ts';
+import { FileProofs } from '../../../daemon/adapters/file-proofs.ts';
 import { StateEngineFiles } from '../../../daemon/adapters/state-engine-files.ts';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { DISK_MARGIN_BYTES, download, installFiles } from '../../../daemon/lib/engine/installer.ts';
 import type { EngineFilesPort, HttpPort } from '../../../daemon/lib/engine/ports.ts';
 import { SHERPA_RUNTIME } from '../../../app/lib/stt/sherpa-models.ts';
+import { putHeld, verifyHeld } from '../../support/daemon/engine-files.ts';
 
 const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const pin = (role: EngineFile['role'], bytes: Uint8Array, url = `https://huggingface.co/x/${role}`): EngineFile => ({
@@ -41,6 +43,12 @@ class Files implements EngineFilesPort {
   }
   async write(file: { role: string }, bytes: Uint8Array) {
     this.held.set(file.role, bytes);
+  }
+  async verify(wanted: readonly EngineFile[]) {
+    return verifyHeld(this.held, wanted);
+  }
+  async put(file: EngineFile, chunks: AsyncIterable<Uint8Array>) {
+    await putHeld(this.held, file, chunks);
   }
   async remove(file: { role: string }) {
     this.held.delete(file.role);
@@ -135,6 +143,20 @@ describe('download: only the pinned bytes are kept', () => {
     await expect(download(loop, file, () => undefined)).rejects.toBeInstanceOf(VoiceEngineError);
   });
 
+  test('a connection that drops part way through the body is download_failed, not a hash mismatch', async () => {
+    const dropping = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(GOOD.slice(0, 4));
+          controller.error(new Error('connection reset'));
+        },
+      }),
+    );
+    await expect(download({ request: async () => dropping }, file, () => undefined)).rejects.toMatchObject({
+      code: 'download_failed',
+    });
+  });
+
   test('redirects are followed by hand, hop by hop, relative ones resolved against the hop', async () => {
     const asked: string[] = [];
     const http: HttpPort = {
@@ -205,8 +227,8 @@ describe('installFiles', () => {
 
   test('a write that fails is write_failed', async () => {
     const files = new Files();
-    files.write = async () => {
-      throw new Error('disk full');
+    files.put = async () => {
+      throw new VoiceEngineError('write_failed', 'The file could not be saved on this machine.');
     };
     await expect(
       installFiles({ request: async () => stream(GOOD) }, files, () => undefined, [pin('encoder', GOOD)]),
@@ -254,43 +276,53 @@ describe('installFiles', () => {
   });
 });
 
+const NO_BULK = { put: async () => ({ device: '1', inode: '1' }) };
+const NO_PROOFS = new FileProofs({
+  bulk: { hash: async () => ({ matches: false }) },
+  store: { read: async () => [], write: async () => undefined },
+  identity: async () => undefined,
+  nowMs: () => 0,
+  sleep: async () => undefined,
+});
+
 describe('the engine files adapter reports free disk', () => {
   const state = (path: string) => ({ pathOf: () => path }) as unknown as StatePort;
 
   test('asks the nearest folder that exists (a first install has no models folder yet)', async () => {
     const asked: string[] = [];
-    const files = new StateEngineFiles(state('/home/x/state/voice/models/parakeet/encoder'), {
-      diskFreeBytes: async folder => {
-        asked.push(folder);
-        return folder === '/home/x/state/voice' ? 4_096_000 : undefined;
+    const files = new StateEngineFiles(
+      state('/home/x/state/voice/models/parakeet/encoder'),
+      {
+        diskFreeBytes: async folder => {
+          asked.push(folder);
+          return folder === '/home/x/state/voice' ? 4_096_000 : undefined;
+        },
       },
-    });
+      NO_BULK,
+      NO_PROOFS,
+    );
     expect(await files.freeBytes()).toBe(4_096_000);
     expect(asked).toEqual(['/home/x/state/voice/models/parakeet', '/home/x/state/voice/models', '/home/x/state/voice']);
   });
 
   test('a host that cannot say, or refuses, is "cannot say", never a refusal', async () => {
-    const silent = new StateEngineFiles(state('/a/b/encoder'), { diskFreeBytes: async () => undefined });
+    const silent = new StateEngineFiles(
+      state('/a/b/encoder'),
+      { diskFreeBytes: async () => undefined },
+      NO_BULK,
+      NO_PROOFS,
+    );
     expect(await silent.freeBytes()).toBeUndefined();
-    const refusing = new StateEngineFiles(state('/a/b/encoder'), {
-      diskFreeBytes: async () => {
-        throw new Error('did not declare permissions.hostFacts');
+    const refusing = new StateEngineFiles(
+      state('/a/b/encoder'),
+      {
+        diskFreeBytes: async () => {
+          throw new Error('did not declare permissions.hostFacts');
+        },
       },
-    });
+      NO_BULK,
+      NO_PROOFS,
+    );
     expect(await refusing.freeBytes()).toBeUndefined();
-  });
-});
-
-describe('the engine files adapter says which file it is', () => {
-  const versioned = (version: { size: number; etag: string; settled?: boolean } | undefined) =>
-    new StateEngineFiles({ version: async () => version } as unknown as StatePort, {
-      diskFreeBytes: async () => undefined,
-    });
-
-  test('only a settled etag is an identity: one that could hide a write in the same tick, or no file, is none', async () => {
-    expect(await versioned({ size: 8, etag: 'a:b:8', settled: true }).identity({ role: 'encoder' })).toBe('a:b:8');
-    expect(await versioned({ size: 8, etag: 'a:b:8', settled: false }).identity({ role: 'encoder' })).toBeUndefined();
-    expect(await versioned({ size: 8, etag: 'a:b:8' }).identity({ role: 'encoder' })).toBeUndefined();
-    expect(await versioned(undefined).identity({ role: 'encoder' })).toBeUndefined();
   });
 });

@@ -3,7 +3,6 @@ import type { AppComponent, PanelProps, PluginClient, ScreenProps, SettingsProps
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { agendaCommands } from './command-bar.ts';
-import { offlineCopy } from './features/offline-copy/offline-copy.ts';
 import { lazyComponent } from './lazy.ts';
 import type { RuntimeClient } from './lib/agenda-runtime.ts';
 import { inboxBadgeOf, needsYouOf } from './lib/agenda-nav-badge.ts';
@@ -135,16 +134,10 @@ export default provideToShell(half, {
   device: { 'deep-link': deepLinkView, 'notification-filter': filterBootView },
   background: { 'notification-watch': notificationWatchView, 'outbox-host': outboxHostView },
   // The person's own unpair: the answers still queued for that machine are not theirs to send any more (O2: never on a
-  // closed session, which a relay can forge).
-  // ...and neither is the offline copy of that machine's open items (`features/offline-copy`).
-  forget: daemon =>
-    Promise.all([
-      import('./lib/agenda-fleet.ts').then(({ fleetIn }) => fleetIn(fleet).agenda.outbox.wipe(daemon)),
-      offlineCopy().wipe(daemon),
-    ]).then(() => undefined),
-  // C1 (4403): the machine no longer accepts this device. The offline COPY goes; the answer outbox NEVER does (an answer the
-  // person gave is not lost on a refusal, which a relay can forge) — it waits for the person's own unpair (`forget`).
-  refused: daemon => offlineCopy().refuse(daemon),
+  // closed session, which a relay can forge). The roll-up this device holds of that machine is the shell's to wipe (the
+  // device's sealed held store goes on an unpair and on a `4403`), so nothing of it is dropped here; the answer outbox
+  // NEVER goes on a refusal (an answer the person gave is not lost to one, which a relay can forge).
+  forget: daemon => import('./lib/agenda-fleet.ts').then(({ fleetIn }) => fleetIn(fleet).agenda.outbox.wipe(daemon)),
   // Ferrets' list gathers the ferrets that wait on the owner (`ferrets.needs-you`); which they are is this half's fact.
   hooks: {
     'ferrets.needs-you': ({ client }) => needsYouOf(client),

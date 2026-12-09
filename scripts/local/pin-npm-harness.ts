@@ -82,6 +82,8 @@ export async function pin(
   name: string,
   version: string,
   request: HttpRequest = fetch,
+  /** Looks at the tarball's bytes AFTER the registry's SHA-512 matched; throws to refuse it. */
+  inspect?: (bytes: Uint8Array) => void,
 ): Promise<{ readonly url: string; readonly bytes: number; readonly sha256: string }> {
   const metaResponse = await request(`${REGISTRY}/${name.replace('/', '%2f')}/${version}`, { redirect: 'error' });
   if (!metaResponse.ok) throw new Error(`${name}@${version}: the registry answered ${metaResponse.status}`);
@@ -100,6 +102,7 @@ export async function pin(
   const bytes = new Uint8Array(await response.arrayBuffer());
   const sha512 = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
   if (sha512 !== integrity) throw new Error(`${name}@${version}: SHA-512 does not match the registry's dist.integrity`);
+  inspect?.(bytes);
   return { url, bytes: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex') };
 }
 
@@ -140,12 +143,98 @@ ${entries}
 `;
 }
 
+// ---- Codex: its platform packages are TREES (bin/codex, codex-code-mode-host, codex-path/rg, ...), not one program ----------
+// They are versions of the one `@openai/codex` package (`<x.y.z>-<target>`), and the tree's folder names the Rust triple.
+
+const CODEX_PACKAGE = '@openai/codex';
+const CODEX_TRIPLES: Readonly<Record<string, string>> = {
+  'linux-x64': 'x86_64-unknown-linux-musl',
+  'linux-arm64': 'aarch64-unknown-linux-musl',
+  'darwin-x64': 'x86_64-apple-darwin',
+  'darwin-arm64': 'aarch64-apple-darwin',
+};
+
+/** Refuses a tarball whose tree is not the layout the plugin unpacks: every entry a plain file under the triple, with `bin/codex` and `codex-path/rg` in it. */
+function inspectCodexTree(target: string, version: string): (bytes: Uint8Array) => void {
+  const triple = CODEX_TRIPLES[target] as string;
+  return bytes => {
+    const run = (flags: string) => Bun.spawnSync(['tar', flags, '-'], { stdin: bytes, stdout: 'pipe', stderr: 'pipe' });
+    const [names, details] = [run('-tzf'), run('-tvzf')];
+    if (names.exitCode !== 0 || details.exitCode !== 0)
+      throw new Error(`${CODEX_PACKAGE}@${version}: the tarball could not be listed`);
+    const entries = names.stdout.toString().split('\n').filter(Boolean);
+    const kinds = details.stdout
+      .toString()
+      .split('\n')
+      .filter(Boolean)
+      .map(line => line.slice(0, 1));
+    if (kinds.some(kind => kind !== '-' && kind !== 'd'))
+      throw new Error(`${CODEX_PACKAGE}@${version}: the tarball holds a link or a special file`);
+    for (const wanted of [`package/vendor/${triple}/bin/codex`, `package/vendor/${triple}/codex-path/rg`])
+      if (!entries.includes(wanted)) throw new Error(`${CODEX_PACKAGE}@${version}: the tarball has no ${wanted}`);
+  };
+}
+
+function renderCodex(version: string, rows: readonly Row[]): string {
+  const entries = rows
+    .map(
+      row => `  {
+    target: '${row.target}',
+    url: '${row.url}',
+    bytes: ${String(row.bytes).replace(/\B(?=(\d{3})+$)/gu, '_')},
+    sha256: '${row.sha256}',
+  },`,
+    )
+    .join('\n');
+  const triples = Object.entries(CODEX_TRIPLES)
+    .map(([target, triple]) => `  '${target}': '${triple}',`)
+    .join('\n');
+  return `// Written by scripts/local/pin-npm-harness.ts — run it to bump; never edit by hand.
+import type { PinnedRelease } from '@ferretry/core-ferrets/contract';
+
+/**
+ * The exact Codex release this plugin installs. Every platform tarball below was downloaded from the npm registry
+ * and its SHA-512 matched the registry's own \`dist.integrity\` before the size and SHA-256 here were taken; its tree was listed
+ * and holds only plain files, with \`bin/codex\` and \`codex-path/rg\` in it. The daemon checks the size and SHA-256 before
+ * \`tar\` starts; npm and Node never run.
+ */
+export const CODEX_VERSION = '${version}';
+
+/** The Rust target triple each machine kind's tree is named for (\`vendor/<triple>/\`). */
+export const CODEX_TRIPLES: Readonly<Record<string, string>> = {
+${triples}
+};
+
+export const CODEX_RELEASES: readonly PinnedRelease[] = [
+${entries}
+];
+`;
+}
+
+async function pinCodex(version: string): Promise<void> {
+  const rows: Row[] = [];
+  for (const target of Object.keys(CODEX_TRIPLES)) {
+    console.error(`pinning ${CODEX_PACKAGE}@${version}-${target} ...`);
+    rows.push({
+      target,
+      ...(await pin(CODEX_PACKAGE, `${version}-${target}`, fetch, inspectCodexTree(target, `${version}-${target}`))),
+    });
+  }
+  const out = join(import.meta.dir, '..', '..', 'packages', 'plugins', 'codex', 'daemon', 'lib', 'release.ts');
+  writeFileSync(out, renderCodex(version, rows));
+  console.error(`wrote ${out}`);
+}
+
 async function main(): Promise<void> {
   const [key, version] = process.argv.slice(2);
+  if (key === 'codex' && version !== undefined && /^\d+\.\d+\.\d+$/u.test(version)) {
+    await pinCodex(version);
+    return;
+  }
   const harness = key === undefined ? undefined : HARNESSES[key];
   if (harness === undefined || version === undefined || !/^\d+\.\d+\.\d+$/u.test(version)) {
     console.error(
-      `usage: bun scripts/local/pin-npm-harness.ts <${Object.keys(HARNESSES).join('|')}> <exact x.y.z version>`,
+      `usage: bun scripts/local/pin-npm-harness.ts <${[...Object.keys(HARNESSES), 'codex'].join('|')}> <exact x.y.z version>`,
     );
     process.exit(2);
   }

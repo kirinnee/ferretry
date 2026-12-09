@@ -27,6 +27,7 @@ describe('the files Logins stores', () => {
       'credentials',
       'models',
       'model-lists',
+      'notices',
       'passive-assignments',
     ]);
   });

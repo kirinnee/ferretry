@@ -96,15 +96,28 @@ const GREY = `(async (b64, w, h) => {
   return out;
 })`;
 
+/**
+ * Styles whose pack names no font draw with the DEVICE's own faces by design (`theme/fonts.ts`: `system-ui`, Lucida Grande, Roboto …),
+ * so a line breaks and sits differently on every machine: the same pair read 15.93 on a developer box and 14.90 on the CI image with no
+ * file changed. This test judges how two STYLES look, not which fonts a runner has installed, so those three are drawn in the bundled
+ * Inter (the face Studio ships) here; every other style already draws with its own bundled face.
+ */
+const DEVICE_FONT_STYLES = new Set(['lucid', 'raw', 'antiposh']);
+const PINNED_FACE = "'Inter var', Inter, sans-serif";
+
 const apply = async (tab: Page, style: string, mode: string): Promise<void> => {
   await tab.evaluate(
-    ([s, p, m]) => {
+    ([s, p, m, pinned, face]) => {
       const root = document.documentElement;
+      for (const name of ['--font-body', '--font-display']) {
+        if (pinned === '1') root.style.setProperty(name, face as string);
+        else root.style.removeProperty(name);
+      }
       root.setAttribute('data-style', s as string);
       root.setAttribute('data-palette', p as string);
       root.setAttribute('data-mode', m as string);
     },
-    [style, PALETTE, mode] as const,
+    [style, PALETTE, mode, DEVICE_FONT_STYLES.has(style) ? '1' : '0', PINNED_FACE] as const,
   );
   // A face that arrives late re-flows the text: measure after the new style's faces are in.
   await tab.evaluate(async () => {

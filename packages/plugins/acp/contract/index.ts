@@ -1,4 +1,5 @@
 import { definePort, defineState } from '@ferretry/kernel/contract';
+import type { Result } from '@ferretry/std';
 import { z } from 'zod';
 
 /** The plugin's id, and the key of its `runners` value. */
@@ -26,6 +27,8 @@ export const EOF_GRACE_MS = 1_000;
 export const MAX_COUNT = 2 ** 40;
 /** The most of one tool's input or output kept in the transcript, in characters. */
 export const MAX_TOOL_PAYLOAD = 16 * 1024;
+/** The largest MCP App HTML an agent may store and the daemon serve (the MCP Apps host's own bound; the harness plugin re-exports it). */
+export const MAX_APP_RESOURCE_BYTES = 2 * 1024 * 1024;
 
 // ─── the JSON-RPC frames an agent writes (zod at the boundary: the child is untrusted) ────────────────────────────
 
@@ -159,6 +162,33 @@ export const AcpLaunchSchema = z.strictObject({
 // ─── the transcript: Ferretry's own record of what an ACP ferret said and did (`acp-v1`) ──────────────────────────
 
 const At = z.string().refine(value => Number.isFinite(Date.parse(value)));
+/**
+ * The position an agent gave an event in its session (`_meta["ferretry.dev"].seq`): monotonic, 1-based, never reused. A record
+ * that carries one is identified by it, never by its content, so a re-sent event is dropped and never doubled. Optional on every
+ * kind: an agent that sends none (dsh, OpenCode) is read exactly as before.
+ */
+export const Seq = z.number().int().min(1).max(MAX_COUNT);
+
+/**
+ * An MCP App a tool result named: the `ui://` resource the agent fetched and stored by its hash. Never the HTML itself (that is
+ * served by the daemon on request, hash-checked), only what a chat needs to draw a frame and ask for the bytes. Owned here
+ * because the runner records it; the harness plugin's contract re-exports it.
+ */
+export const AppRefSchema = z.strictObject({
+  server: z.string().min(1).max(200),
+  tool: z.string().min(1).max(200),
+  resourceUri: z.string().min(1).max(2000).startsWith('ui://'),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/u),
+  bytes: z.number().int().min(0).max(MAX_APP_RESOURCE_BYTES),
+  csp: z
+    .strictObject({
+      connectDomains: z.array(z.string().min(1).max(300)).max(64).optional(),
+      resourceDomains: z.array(z.string().min(1).max(300)).max(64).optional(),
+    })
+    .optional(),
+  prefersBorder: z.boolean().optional(),
+});
+export type AppRef = z.infer<typeof AppRefSchema>;
 const Text = z.string().max(256 * 1024);
 const Count = z.number().min(0).max(MAX_COUNT);
 
@@ -168,13 +198,14 @@ const Count = z.number().min(0).max(MAX_COUNT);
  * written: the `session/new` parameters (MCP env), stderr, or any text of an error the agent sent.
  */
 export const AcpRecordSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ v: z.literal(1), at: At, kind: z.literal('user'), text: Text }),
-  z.strictObject({ v: z.literal(1), at: At, kind: z.literal('assistant'), text: Text }),
-  z.strictObject({ v: z.literal(1), at: At, kind: z.literal('thought'), text: Text }),
+  z.strictObject({ v: z.literal(1), at: At, kind: z.literal('user'), text: Text, seq: Seq.optional() }),
+  z.strictObject({ v: z.literal(1), at: At, kind: z.literal('assistant'), text: Text, seq: Seq.optional() }),
+  z.strictObject({ v: z.literal(1), at: At, kind: z.literal('thought'), text: Text, seq: Seq.optional() }),
   z.strictObject({
     v: z.literal(1),
     at: At,
     kind: z.literal('tool'),
+    seq: Seq.optional(),
     id: z.string(),
     title: z.string().optional(),
     tool: z.string().optional(),
@@ -188,6 +219,7 @@ export const AcpRecordSchema = z.discriminatedUnion('kind', [
     v: z.literal(1),
     at: At,
     kind: z.literal('tool-update'),
+    seq: Seq.optional(),
     id: z.string(),
     status: z.string().optional(),
     output: z
@@ -199,6 +231,7 @@ export const AcpRecordSchema = z.discriminatedUnion('kind', [
     v: z.literal(1),
     at: At,
     kind: z.literal('usage'),
+    seq: Seq.optional(),
     inputTokens: Count.optional(),
     outputTokens: Count.optional(),
     used: Count.optional(),
@@ -208,6 +241,7 @@ export const AcpRecordSchema = z.discriminatedUnion('kind', [
     v: z.literal(1),
     at: At,
     kind: z.literal('turn'),
+    seq: Seq.optional(),
     state: z.enum(['started', 'completed', 'aborted']),
     stopReason: z.string().optional(),
     cause: z.enum(['daemon-restart', 'agent-error', 'agent-exited']).optional(),
@@ -216,12 +250,38 @@ export const AcpRecordSchema = z.discriminatedUnion('kind', [
     v: z.literal(1),
     at: At,
     kind: z.literal('permission'),
+    seq: Seq.optional(),
     tool: z.string(),
     asked: z.array(z.string()),
     chose: z.string().optional(),
     auto: z.literal(true).optional(),
   }),
-  z.strictObject({ v: z.literal(1), at: At, kind: z.literal('error'), message: z.string().max(1000) }),
+  z.strictObject({
+    v: z.literal(1),
+    at: At,
+    kind: z.literal('error'),
+    message: z.string().max(1000),
+    seq: Seq.optional(),
+  }),
+  /** An MCP App a tool call produced (`_meta["ferretry.dev"].app` on its `tool_call_update`): `id` is the tool call's id. */
+  z.strictObject({
+    v: z.literal(1),
+    at: At,
+    kind: z.literal('app'),
+    id: z.string(),
+    app: AppRefSchema,
+    seq: Seq.optional(),
+  }),
+  /** The agent compacted its context (`_meta["ferretry.dev"].compaction`): why, and the context size either side when it knew. */
+  z.strictObject({
+    v: z.literal(1),
+    at: At,
+    kind: z.literal('compaction'),
+    trigger: z.enum(['auto', 'manual', 'overflow']),
+    tokensBefore: Count.optional(),
+    tokensAfter: Count.optional(),
+    seq: Seq.optional(),
+  }),
 ]);
 export type AcpRecord = z.infer<typeof AcpRecordSchema>;
 
@@ -249,6 +309,20 @@ export const ACP_PENDING = defineState({
 });
 
 /**
+ * `highseq/<transcript>.json`: the highest `seq` ever committed to a transcript, kept beside it so a resume never depends on the
+ * (bounded) tail of the transcript holding a numbered record: a tail made only of huge unnumbered records would read as 0 and the
+ * agent's re-sends would land twice.
+ */
+export const ACP_HIGH_SEQ = defineState({
+  name: 'high-seq',
+  path: 'highseq/*.json',
+  store: 'json',
+  format: 1,
+  schema: z.strictObject({ seq: Seq }),
+  onDamaged: { narrower: 'a damaged marker reads as no recorded seq; the transcript tail is read as well' },
+});
+
+/**
  * `children/<ferret>.json`: the agent child a ferret's runner started, as its process id and the start time that process had
  * (the pair tells it from a later process that was given the same id). Written at spawn and removed when the child is reaped; a
  * daemon killed with no chance to stop its children leaves it, and the next daemon's boot reads it to end what is left.
@@ -272,6 +346,15 @@ export const RESTART_CUT_OFF = 'the daemon restarted while this turn was running
 
 /** How a message is put to an ACP agent from outside the runner's own `deliver`: the seam `Harness.inject` is built on. */
 export type AcpSendOutcome = 'handed' | 'unavailable' | 'uncertain';
+
+/** Why an extension request got no answer: the agent's own JSON-RPC error, or the runner's (no live agent, a deadline, a closed child). */
+export interface RpcFailure {
+  readonly code: number;
+  readonly message: string;
+}
+
+/** The extension methods a harness may call on its agent: `_ferretry/<name>`, the namespace the agent reserves for them. */
+export type AcpExtensionMethod = `_ferretry/${string}`;
 
 export interface AcpApi {
   /**
@@ -297,5 +380,16 @@ export interface AcpApi {
   session(ferret: string): Promise<string | undefined>;
   /** The ferret's transcript records, oldest first, newest `limit` of them: for a harness to build its `TranscriptReader` from. */
   records(ferret: string, limit: number): Promise<readonly AcpRecord[]>;
+  /**
+   * One request to the ferret's live agent in an extension method (`_ferretry/…`), answered within `deadlineMs`. The method
+   * namespace is closed: a standard ACP method is never sent through here. Optional until the runner implements it (an agent that
+   * does not know the method answers `-32601`); a harness that needs it checks for the member.
+   */
+  request?(
+    ferret: string,
+    method: AcpExtensionMethod,
+    params: unknown,
+    deadlineMs: number,
+  ): Promise<Result<unknown, RpcFailure>>;
 }
 export const AcpPort = definePort<AcpApi>('acp');

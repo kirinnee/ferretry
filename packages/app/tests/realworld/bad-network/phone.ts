@@ -18,6 +18,12 @@ export const screenText = async (page: Page, limit = 140): Promise<string> => {
   return text.slice(0, limit) || 'a blank page';
 };
 
+/** Any agenda row on screen holds readable text: a live row, or a row the device holds that the machine has not yet confirmed. */
+const ANY_ROWS = (): boolean =>
+  [...document.querySelectorAll<HTMLElement>('[data-agenda-row], [data-agenda-held-item]')].some(
+    row => row.getBoundingClientRect().height > 0 && (row.textContent ?? '').trim().length > 10,
+  );
+
 /** An agenda row that holds readable text is on screen. */
 const READABLE = (): boolean => {
   const row = document.querySelector('[data-agenda-row]') as HTMLElement | null;
@@ -29,6 +35,8 @@ const READABLE = (): boolean => {
 export interface Opened {
   readonly ok: boolean;
   readonly ms: number;
+  /** The first moment any agenda text (a held row or a live one) was on screen, from the navigation; absent if none was. */
+  readonly firstRowsMs?: number;
   /** When it failed: what the page showed. */
   readonly reason: string;
 }
@@ -43,11 +51,20 @@ export const openAgenda = async (world: World, page: Page, capMs: number): Promi
   const started = performance.now();
   try {
     await page.goto(agendaUrl(world), { waitUntil: 'commit', timeout: capMs });
+    let firstRowsMs: number | undefined;
+    const firstRows = page
+      .waitForFunction(ANY_ROWS, null, { timeout: capMs, polling: 50 })
+      .then(() => {
+        firstRowsMs = performance.now() - started;
+      })
+      .catch(() => undefined);
     await page.waitForFunction(READABLE, null, {
       timeout: Math.max(1000, capMs - (performance.now() - started)),
       polling: 100,
     });
-    return { ok: true, ms: performance.now() - started, reason: '' };
+    await Promise.race([firstRows, sleep(0)]);
+    const ms = performance.now() - started;
+    return { ok: true, ms, reason: '', firstRowsMs: Math.min(firstRowsMs ?? ms, ms) };
   } catch (error) {
     const seen = await screenText(page);
     return {

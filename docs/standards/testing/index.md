@@ -102,7 +102,9 @@ measurement changes.
 no assertion dropped, if a FAST blocking file in `tests/integration/` still proves every distinct behaviour
 once, on one form factor, over the same scene. The shared rig lives in `tests/integration/support/`; the
 blocking file names what it dropped. The first one is `nav-cache` (Back, reload and the session cache):
-`tests/integration/shell/nav-cache.test.ts` blocks, `tests/realworld/shell/nav-cache.visual.test.ts` is the matrix.
+`tests/integration/shell/nav-cache.test.ts` blocks, `tests/realworld/shell/nav-cache.visual.test.ts` is the matrix. The same shape (the rig takes the part of
+the matrix a file runs, so both files assert the same things) holds `packages/app`'s `round-safe-settings` (blocking: Gen Z and Neumorphism, 390, light; ~1,690 s down to ~300 s) and
+`step-frame-centred` (blocking: 1440, light; ~700 s down to ~110 s), measured 2026-12-08 for the nightly's 60-minute cap.
 
 **A fixture never hands a daemon a port it guessed.** Probing a free port, closing it and passing the number
 on is a check-then-use race: a parallel test file or the kernel's outgoing-connection ports can take the
@@ -135,6 +137,16 @@ lines exist — a union of lines is always red, and an intersection, measured, h
 group's 100% is exactly what one serial run would conclude. If a file is only covered across
 groups, the job names it with each group's hit/found count; give it a test in the group that owns
 it. Locally, `task test` still runs each tier serially and judges it the same way.
+
+**A new plugin's integration tests need no edit to `config/test-groups.json`.** A file's group is decided by
+`scripts/ci/test-group-owners.ts`, the one answer both `scripts/ci/group-files.sh` (the runner) and
+`scripts/validate/test-tiers.sh` (the gate) read: (1) a **pin**, a group `prefixes` entry the file starts with
+(kept where measured test time balanced the shards); else (2) for an **int** file under `packages/core/<id>/` or
+`packages/plugins/<id>/`, the **folder's stable hash**: the first four bytes of `sha256("packages/plugins/<id>")`
+mod the number of groups that set `"folderDefault": true` (their names sorted, so file order never moves a folder).
+The whole plugin lands in one group, as the ledger needs. To put a folder somewhere on purpose, add a pin. A file
+no pin claims outside those folders (`packages/app`, `packages/std`, …) is in no group and the gate fails it, so
+does a file two pins claim.
 
 **A pull request into `rebuild/5.0-after` that only touches plugins runs a SCOPED unit tier** (the changed plugins, their dependents and
 every platform package; `scripts/ci/scope.ts`, [CI/CD](../ci-cd/index.md)). The ledger is then judged for the packages that ran and says
