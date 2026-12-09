@@ -13,9 +13,10 @@
 }
 
 /* The engine cards as a stacked list: one column, and a card sized for it: the name and line on top, the bars beside the
-   Install button underneath. The chips ("Live words", "On device") stay in the card's "i" text; the card is 108 px, so five fit
+   Install button underneath. The chips ("Live words", "On device") stay in the card's "i" text; the card is 108 px, so four fit
    in a laptop window with the footer. */
-.fy-voice-step .fy-engine-grid {
+.fy-voice-step .fy-engine-grid,
+.fy-voice-step .fy-engine-grid[data-count='4'] {
   grid-template-columns: minmax(0, 1fr);
 }
 .fy-voice-step .fy-engine-card {

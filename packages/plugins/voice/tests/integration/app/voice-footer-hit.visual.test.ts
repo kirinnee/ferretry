@@ -101,9 +101,9 @@ const sweep = (): Sweep => {
 
 describe('C59 follow-up: the Voice sticky footer is above every engine control (hit test)', () => {
   for (const theme of ['studio-light', 'studio-dark'] as const)
-    it(`scrolling the open engine list under the footer, the footer takes every hit (390, ${theme})`, async () => {
+    it(`scrolling the engine list under the footer (a short phone window), the footer takes every hit (390, ${theme})`, async () => {
       const context = await browser.newContext({
-        viewport: { width: 390, height: 844 },
+        viewport: { width: 390, height: 560 },
         deviceScaleFactor: 2,
         hasTouch: true,
         isMobile: true,

@@ -311,7 +311,7 @@ describe('the Voice first-run page', () => {
               nativeSelects: document.querySelectorAll('select').length,
             };
           });
-          expect(g.cards.length).toBe(5);
+          expect(g.cards.length).toBe(4);
           for (const card of g.cards) {
             expect(Math.abs(card.x - (g.cards[0]?.x ?? 0))).toBeLessThanOrEqual(1);
             expect(Math.abs(card.w - (g.cards[0]?.w ?? 0))).toBeLessThanOrEqual(1);
@@ -335,7 +335,7 @@ describe('the Voice first-run page', () => {
             expect(g.demo.h).toBeLessThanOrEqual(140);
             expect(g.demo.bottom).toBeLessThanOrEqual((g.cards[0]?.y ?? 0) + 1);
           } else {
-            // All five cards are in the window at once. (O8 item 8 adds "Test your audio" under them, so the footer is below the fold on a
+            // All four cards are in the window at once. (O8 item 8 adds "Test your audio" under them, so the footer is below the fold on a
             // 900 px window; the owner asked for the test on this page.) The footer's Next must stay within ONE SHORT SCROLL: its bottom
             // edge no more than SHORT_SCROLL (160 px; measured 107) below the fold, so a person never has to hunt for it.
             expect(
@@ -408,7 +408,7 @@ describe('the Voice first-run page', () => {
       await tab.locator('[data-step-next]').click();
       await tab.locator('[data-flow-commit-error]').waitFor({ state: 'visible' });
       expect(await tab.locator('[data-flow-commit-error]').innerText()).toContain('refused');
-      expect(await tab.locator(CARD).count()).toBe(5);
+      expect(await tab.locator(CARD).count()).toBe(4);
       await tab.locator('[data-step-next]').click();
       await tab.locator('[data-next-page]').waitFor({ state: 'visible' });
       expect(((await fakeOf(tab)) as Fake).writes).toEqual([{ enabled: false }]);
@@ -467,7 +467,7 @@ describe('the Voice first-run page', () => {
       await tab.locator('[data-flow-commit-error]').waitFor({ state: 'visible' });
       expect(await tab.locator('[data-flow-commit-error]').innerText()).toContain('would not keep');
       expect(await tab.locator('[data-next-page]').count()).toBe(0);
-      expect(await tab.locator(CARD).count()).toBe(5);
+      expect(await tab.locator(CARD).count()).toBe(4);
       // The tab already holds the pick, so "what is saved" now equals it: Next still has to write it again.
       await tab.locator('[data-step-next]').click();
       await tab.locator('[data-next-page]').waitFor({ state: 'visible' });
@@ -685,7 +685,10 @@ describe('r11-1b G3: the Voice and Speed-ups buttons and their focus ring', () =
           [VOICE, CARD],
           [SPEEDUPS, '[data-device-key]'],
         ] as const) {
-          const { tab, close } = await open(viewport, theme, query, waitFor);
+          // Four cards no longer fill a 900 px window, so the frame could not scroll a card to 2 px under its top: the Voice
+          // page is walked in a 600 px window on a wide screen, where it can.
+          const frame = query === VOICE && !viewport.phone ? { ...viewport, height: 600 } : viewport;
+          const { tab, close } = await open(frame, theme, query, waitFor);
           try {
             await tab.waitForTimeout(600);
             const walk = await walkFocusRings(tab);
@@ -787,11 +790,12 @@ describe('r11-1b G3: the Voice and Speed-ups buttons and their focus ring', () =
  *
  * The ASSERT, on computed geometry, the DOM and the fake device (never a snapshot): the wave sits above the radar at 1280 and
  * beside it, inside the frame's 140 px strip, at 390 (its labels 12 px or more, as text outside the drawing); the radar's vertices ARE the engine's numbers
- * (Sherpa reaches the top for speed and the full left for live words, Moonshine does not); permission is asked by a button
+ * (Parakeet 110M reaches 0.89 for speed and 0.2 for live words; the Google engine has no accuracy number, so no radar); permission is asked by a button
  * and never on arrival; a refusal names its remedy; a line is recorded with the picked engine and shows as words; a sample
  * reaches the speaker; no control sits outside its column or under the footer. Set `FY_VOICE_STEP_SHOTS_DIR` to keep the pictures.
  */
-const SHERPA = `${VOICE}&saved=sherpa`;
+const PICKED = `${VOICE}&saved=parakeet`;
+const GOOGLE = `${VOICE}&saved=google`;
 const TEST = '[data-voice-test]';
 const act = (tab: Tab, id: string) => tab.locator(`[data-test-action="${id}"]`);
 
@@ -799,7 +803,7 @@ describe('O8 item 8: the Voice picture', () => {
   for (const viewport of VIEWPORTS) {
     for (const theme of THEMES) {
       it(`the wave turns into text over the radar (${viewport.name}, ${theme})`, async () => {
-        const { tab, close } = await open(viewport, theme, SHERPA, '[data-voice-demo]');
+        const { tab, close } = await open(viewport, theme, PICKED, '[data-voice-demo]');
         try {
           await tab.waitForTimeout(400);
           const g = await tab.evaluate(() => {
@@ -848,10 +852,10 @@ describe('O8 item 8: the Voice picture', () => {
           expect(g.liveMore.right, 'and ends before the radar').toBeLessThanOrEqual(g.radar.x + 1);
           expect(g.hidden, 'the picture is decorative: the cards and the test carry the words').toBe(true);
           expect(g.scrollX).toBeLessThanOrEqual(0);
-          // The radar IS Sherpa's numbers: the top vertex is speed 0.97 of the radius (46) above the centre (120, 66), the left one is
-          // live words at the full radius (Sherpa streams).
-          expect(g.vertices[0]?.[1] ?? 0).toBeCloseTo(66 - 46 * 0.973, 0);
-          expect(g.vertices[3]?.[0] ?? 0).toBeCloseTo(120 - 46, 0);
+          // The radar IS Parakeet 110M's numbers: the top vertex is speed 0.887 of the radius (46) above the centre (120, 66), the left one is
+          // live words at 0.2 of the radius (it does not stream).
+          expect(g.vertices[0]?.[1] ?? 0).toBeCloseTo(66 - 46 * 0.887, 0);
+          expect(g.vertices[3]?.[0] ?? 0).toBeCloseTo(120 - 46 * 0.2, 0);
           if (viewport.phone) {
             expect(g.demo.h).toBeLessThanOrEqual(140);
             expect(g.wave.right, 'wave and words left of the radar').toBeLessThanOrEqual(g.radar.x + 1);
@@ -887,16 +891,16 @@ describe('O8 item 8: the Voice picture', () => {
     }
   }
 
-  it('the radar follows the pick: Parakeet 110M has no live words; the browser voice draws an empty frame (1280)', async () => {
-    const { tab, close } = await open(VIEWPORTS[0], 'studio-light', SHERPA, '[data-voice-demo]');
+  it('the radar follows the pick: Parakeet 110M has no live words; Google has live words and no numbers; the browser voice draws an empty frame (1280)', async () => {
+    const { tab, close } = await open(VIEWPORTS[0], 'studio-light', PICKED, '[data-voice-demo]');
     try {
       const left = () =>
         tab.evaluate(() => Number(document.querySelectorAll('.fy-wd__vertex')[3]?.getAttribute('cx') ?? 'NaN'));
-      expect(await left()).toBeCloseTo(74, 0);
-      await tab.locator('.fy-engine-card[data-engine="parakeet-tdt-110m"] input').click();
-      await tab.waitForFunction(() => document.querySelector('[data-voice-demo="after"]') !== null);
       expect(await left()).toBeCloseTo(120 - 46 * 0.2, 0);
       expect((await probeWave(tab)).kind).toBe('after');
+      await tab.locator('.fy-engine-card[data-engine="google-audio-transcriber"] input').click();
+      await tab.waitForFunction(() => document.querySelector('[data-voice-demo="live"]') !== null);
+      expect((await probeWave(tab)).kind).toBe('live');
       await tab.locator('.fy-engine-card[data-engine="browser"] input').click();
       await tab.waitForFunction(() => document.querySelector('[data-radar="none"]') !== null);
       expect(await tab.locator('.fy-wd__shape').count()).toBe(0);
@@ -938,7 +942,7 @@ describe('O8 item 8: test your audio', () => {
   for (const viewport of VIEWPORTS) {
     for (const theme of THEMES) {
       it(`asks for the microphone by a button, never on arrival; a yes unlocks recording (${viewport.name}, ${theme})`, async () => {
-        const { tab, close } = await open(viewport, theme, `${SHERPA}&mic=prompt`, TEST);
+        const { tab, close } = await open(viewport, theme, `${PICKED}&mic=prompt`, TEST);
         try {
           await tab.locator('[data-mic="prompt"]').waitFor({ state: 'visible' });
           expect(((await fakeOf(tab)) as unknown as { micRequests: number }).micRequests).toBe(0);
@@ -978,7 +982,7 @@ describe('O8 item 8: test your audio', () => {
       });
 
       it(`a refusal says what to do, offers Try again and keeps Record off (${viewport.name}, ${theme})`, async () => {
-        const { tab, close } = await open(viewport, theme, `${SHERPA}&mic=prompt-denies`, TEST);
+        const { tab, close } = await open(viewport, theme, `${PICKED}&mic=prompt-denies`, TEST);
         try {
           await act(tab, 'allow').click();
           await tab.locator('[data-mic="denied"]').waitFor({ state: 'visible' });
@@ -990,7 +994,7 @@ describe('O8 item 8: test your audio', () => {
           expect(((await fakeOf(tab)) as Fake).writes).toEqual([]);
           if (shotsDir !== '') {
             await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-o8-permission-denied.png`) });
-            await open(viewport, theme, `${SHERPA}&mic=insecure&speech=none`, TEST).then(async other => {
+            await open(viewport, theme, `${PICKED}&mic=insecure&speech=none`, TEST).then(async other => {
               await other.tab.locator('[data-mic="unavailable"]').waitFor({ state: 'visible' });
               await other.tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-o8-unavailable.png`) });
               await other.close();
@@ -1002,7 +1006,7 @@ describe('O8 item 8: test your audio', () => {
       });
 
       it(`records a line with the pick and shows the words; plays a sample to the speaker (${viewport.name}, ${theme})`, async () => {
-        const { tab, close } = await open(viewport, theme, `${SHERPA}&mic=granted&speech=hold`, TEST);
+        const { tab, close } = await open(viewport, theme, `${PICKED}&mic=granted&speech=hold`, TEST);
         try {
           await act(tab, 'record').click();
           await tab.locator('[data-test-part="record"] [role="status"]').waitFor({ state: 'visible' });
@@ -1030,7 +1034,7 @@ describe('O8 item 8: test your audio', () => {
   }
 
   it('nothing heard and a failed engine each say so; no voice to read aloud disables Hear a sample (1280)', async () => {
-    const quiet = await open(VIEWPORTS[0], 'studio-light', `${SHERPA}&mic=granted&take=silent`, TEST);
+    const quiet = await open(VIEWPORTS[0], 'studio-light', `${PICKED}&mic=granted&take=silent`, TEST);
     try {
       await act(quiet.tab, 'record').click();
       await quiet.tab
@@ -1042,7 +1046,7 @@ describe('O8 item 8: test your audio', () => {
     } finally {
       await quiet.close();
     }
-    const broken = await open(VIEWPORTS[0], 'studio-light', `${SHERPA}&mic=granted&take=fail&speech=none`, TEST);
+    const broken = await open(VIEWPORTS[0], 'studio-light', `${PICKED}&mic=granted&take=fail&speech=none`, TEST);
     try {
       await act(broken.tab, 'record').click();
       await broken.tab
@@ -1057,9 +1061,9 @@ describe('O8 item 8: test your audio', () => {
   });
 
   it('with a pick that cannot be tested it says why and offers no recording (1280)', async () => {
-    const { tab, close } = await open(VIEWPORTS[0], 'studio-light', `${VOICE}&mic=granted`, TEST);
+    const { tab, close } = await open(VIEWPORTS[0], 'studio-light', `${GOOGLE}&mic=granted`, TEST);
     try {
-      // Parakeet 110M is the arrival pick and is not installed in this fake: the test says to install it.
+      // The Google engine is the saved pick and is not installed in this fake: the test says to install it.
       await tab.waitForFunction(
         () => document.querySelector('[data-test-part="record"]')?.textContent?.includes('Install') === true,
       );
@@ -1141,7 +1145,7 @@ describe('the pinned Voice strip (O9)', () => {
 /**
  * O9 round 2 (jovanna's CHANGES on 746a92aaf9). 1: wherever the heading and the preview STACK (the frame under 900 px), the preview
  * is the compact one and sits whole inside its 140 px slot, at every width (it was cut at 650: the wide picture, 355 px tall, in a slot
- * that clips). 2: a screen under 560 px tall pins nothing on the wide layout either; at 900 tall the preview stays pinned.
+ * that clips). 2: a screen under 560 px tall pins nothing on the wide layout either; at 650 tall (the four cards no longer fill 900) the preview stays pinned.
  */
 describe('the Voice preview fits its slot and the height guard holds (O9 round 2)', () => {
   const tall = (width: number, height = 844) =>
@@ -1166,7 +1170,7 @@ describe('the Voice preview fits its slot and the height guard holds (O9 round 2
     }
   }
   const WIDE_SHORT = { name: '1440x559', width: 1_440, height: 559, phone: false } as const;
-  const WIDE = { name: '1440x900', width: 1_440, height: 900, phone: false } as const;
+  const WIDE = { name: '1440x650', width: 1_440, height: 650, phone: false } as const;
   for (const theme of THEMES) {
     it(`does not pin the preview on a 559 px tall wide screen (${theme})`, async () => {
       const { tab, close } = await open(WIDE_SHORT, theme, VOICE, CARD);
@@ -1184,7 +1188,7 @@ describe('the Voice preview fits its slot and the height guard holds (O9 round 2
         await close();
       }
     });
-    it(`keeps the preview pinned on a 900 px tall wide screen (${theme})`, async () => {
+    it(`keeps the preview pinned on a 650 px tall wide screen (${theme})`, async () => {
       const { tab, close } = await open(WIDE, theme, VOICE, CARD);
       try {
         await tab.waitForTimeout(300);
@@ -1193,7 +1197,7 @@ describe('the Voice preview fits its slot and the height guard holds (O9 round 2
         expect(scroll.position).toBe('sticky');
         expect(Math.abs(scroll.topAfter - 16), 'the preview stays 16 px from the top').toBeLessThanOrEqual(1);
         await standOnWords(tab);
-        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `1440x900-${theme}-voice-scrolled.png`) });
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `1440x650-${theme}-voice-scrolled.png`) });
       } finally {
         await close();
       }

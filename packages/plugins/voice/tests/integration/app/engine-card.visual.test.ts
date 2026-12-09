@@ -110,8 +110,8 @@ describe('the engine cards', () => {
             };
           }),
         );
-        expect(boxes.length).toBe(5);
-        expect(boxes.map(box => box.height)).toEqual([108, 108, 108, 58, 58]);
+        expect(boxes.length).toBe(4);
+        expect(boxes.map(box => box.height)).toEqual([108, 108, 58, 58]);
         // The first-run page is a stacked list (r11 O12): one card to a row, at every width.
         expect(boxes.filter(box => box.top === boxes[0]?.top).length).toBe(1);
         expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -137,7 +137,7 @@ describe('the engine cards', () => {
         );
         expect(disagree).toEqual([]);
         // The install button is a full 44 px tall (the box itself, not a hit area around a small one).
-        const first = 'parakeet-tdt-110m';
+        const first = 'google-audio-transcriber';
         const hit = await tab.locator(`.fy-engine-card[data-engine="${first}"] .fy-engine-mini`).evaluate(node => {
           const after = getComputedStyle(node, '::after');
           return {
@@ -171,7 +171,7 @@ describe('the engine cards', () => {
             .locator('.fy-engine-card')
             .evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().height)));
           expect(heights.filter(height => height !== 108 && height !== 58)).toEqual([]);
-          if (view === 'all') expect(heights.length).toBe(11);
+          if (view === 'all') expect(heights.length).toBe(4);
           if (shotsDir !== '') await shoot(tab, join(shotsDir, `after-${view}-${viewport.name}-${mode}.png`));
           await context.close();
         }

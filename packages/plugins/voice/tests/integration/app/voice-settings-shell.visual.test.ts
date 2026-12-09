@@ -152,8 +152,8 @@ describe('Voice settings in the real Settings shell', () => {
         const { page, problems, close } = await open(viewport, scheme, 'voice');
         try {
           await page.waitForSelector('.fy-engine-card');
-          // The list is short (the device's default, two more, the browser); every engine is one press away.
-          expect(await page.locator('.fy-engine-card').count()).toBe(4);
+          // The list is short (Parakeet 110M, the Google engine and the browser's voice); every engine is one press away.
+          expect(await page.locator('.fy-engine-card').count()).toBe(3);
           // The browser's own voice has nothing measured: no bars at all (not three empty tracks), a plain sentence instead.
           expect(await page.locator('.fy-engine-card[data-engine="browser"] [data-option-bar]').count()).toBe(0);
           expect(await page.locator('.fy-engine-card[data-engine="browser"] .fy-engine-none').innerText()).toContain(
@@ -171,7 +171,7 @@ describe('Voice settings in the real Settings shell', () => {
             ),
             'no empty bar',
           ).toEqual([]);
-          // The four cards fill the grid evenly: rows are all the same width, so no hole is left at the end of the last one.
+          // The three cards are one width wherever they wrap (three in a row, two and one, or one each): none is stretched or squeezed.
           const rows = await page.evaluate(() => {
             const byTop = new Map<number, number[]>();
             for (const node of document.querySelectorAll<HTMLElement>('.fy-engine-card')) {
@@ -180,11 +180,12 @@ describe('Voice settings in the real Settings shell', () => {
             }
             return [...byTop.entries()].sort((a, b) => a[0] - b[0]).map(([, widths]) => widths);
           });
+          const widths = rows.flat();
+          expect(widths.length).toBe(3);
           expect(
-            new Set(rows.map(row => row.length)).size,
-            `every row holds the same number of cards: ${JSON.stringify(rows)}`,
-          ).toBe(1);
-          expect(rows.length * (rows[0]?.length ?? 0)).toBe(4);
+            Math.max(...widths) - Math.min(...widths),
+            `every card is one width: ${JSON.stringify(rows)}`,
+          ).toBeLessThanOrEqual(1);
           await shoot(page, viewport, scheme, 'voice');
           await page.setViewportSize({ width: viewport.width, height: viewport.height });
           const panel = await rect(page, '.fy-settings-page');

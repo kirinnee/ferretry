@@ -6,7 +6,7 @@
  * What reached the "device" is recorded on `window.__fake` (never a key's text).
  *
  *   ?view=voice|speedups
- *   ?saved=none|browser|off   what this device already holds for the Voice page (none: nothing chosen yet)
+ *   ?saved=none|browser|off|parakeet|google   what this device already holds for the Voice page (none: nothing chosen yet)
  *   ?save=fail                the first commit is refused (the writer throws)
  *   ?save=denied              storage denies every write: like the real store, the change applies for this tab and
  *                             `persisted` reads false afterwards
@@ -113,7 +113,7 @@ class FakeStore implements ModelInstaller {
  *   ?mic=prompt|prompt-denies|granted|denied|insecure|missing   what the browser holds / answers (default: granted)
  *   ?take=ok|silent|fail      what a recorded line comes back as (default: ok, "Move the deploy to Friday.")
  *   ?speech=ok|none|fail|unavailable   the read-aloud voice (default: ok)
- *   ?pick=sherpa              the saved engine is the installed Sherpa one, so a line can be recorded with it
+ *   ?saved=parakeet          the saved engine is the installed Parakeet 110M, so a line can be recorded with it
  */
 const micMode = params.get('mic') ?? 'granted';
 const takeMode = params.get('take') ?? 'ok';
@@ -206,9 +206,11 @@ const initial: SttSettings =
     ? { ...DEFAULT_STT_SETTINGS, engine: 'browser' }
     : saved === 'off'
       ? { ...DEFAULT_STT_SETTINGS, enabled: false, engine: 'browser' }
-      : view === 'speedups' || saved === 'sherpa'
+      : view === 'speedups' || saved === 'google'
         ? { ...DEFAULT_STT_SETTINGS, engine: 'google-audio-transcriber' }
-        : DEFAULT_STT_SETTINGS;
+        : saved === 'parakeet'
+          ? { ...DEFAULT_STT_SETTINGS, engine: 'parakeet-tdt-110m' }
+          : DEFAULT_STT_SETTINGS;
 
 const memory = new Map<string, unknown>();
 const records: SpeedupKeyRecords = {
