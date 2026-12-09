@@ -27,9 +27,10 @@ describe('the agenda Settings tab', () => {
       root.querySelector<HTMLElement>('button[role="switch"]:last-of-type, button[role="switch"]'),
       'quiet hours',
     );
+    const quietWas = deviceFilterStore().get().quietHours.enabled;
     const switches = [...root.querySelectorAll<HTMLElement>('button[role="switch"]')];
     await interact(() => (switches.at(-1) ?? quiet).click());
-    expect(deviceFilterStore().get().quietHours.enabled).toBe(true);
+    expect(deviceFilterStore().get().quietHours.enabled).toBe(!quietWas);
     const start = must(root.querySelector<HTMLInputElement>('input[type="time"]'), 'start time');
     await typeInto(start, '21:30');
     expect(deviceFilterStore().get().quietHours.startMinute).toBe(21 * 60 + 30);
