@@ -1,6 +1,6 @@
 import { ApiError } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
-import type { FencedPath } from '@ferretry/kernel/contract';
+import type { FencedPath, FerretId, KernelPorts } from '@ferretry/kernel/contract';
 import type { Harness, HarnessFacts } from '@ferretry/core-ferrets/contract';
 import manifest from '../manifest.ts';
 import {
@@ -27,9 +27,21 @@ const FACTS: HarnessFacts = {
  * The day-1 stand-in for one harness key: declared, so the hook and the manifest agree, and honest — discovery says it is not
  * built, so nothing can start on it and no screen offers it. The daemon PR (G) replaces this whole file.
  */
-const unbuilt = (key: string): Harness => {
+const unbuilt = (key: string, kernel: Pick<KernelPorts, 'roots'>): Harness => {
   const refuse = async (): Promise<never> => {
     throw new Error(NOT_BUILT);
+  };
+  /**
+   * A home is still NAMED (never made) while nothing can start: Ferrets judges every harness's answer for every ferret
+   * before any start, and fails closed on one that throws, so a throwing stand-in refused every start of every harness.
+   * One folder per key (`<key>/<ferret>`), so the two keys never name one home for the same ferret.
+   */
+  const homeFor = async (ferret: FerretId): Promise<FencedPath> => {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(ferret))
+      throw new Error('The Ferretry harness needs a plain ferret ID');
+    const at = kernel.roots.root('agent-homes', { ferret, subfolder: `${key}/${ferret}` }).resolve('');
+    if (!at.ok) throw new Error(NOT_BUILT);
+    return at.value;
   };
   return {
     key,
@@ -38,7 +50,7 @@ const unbuilt = (key: string): Harness => {
     subscriptionRefusal: SUBSCRIPTION_REFUSAL,
     accepts: [...ACCEPTED_LOGINS],
     discover: async () => ({ found: false, reason: NOT_BUILT }),
-    homeFor: async (): Promise<FencedPath> => await refuse(),
+    homeFor,
     prepareHome: refuse,
     start: refuse,
     resume: refuse,
@@ -60,12 +72,12 @@ const unavailable = async (): Promise<never> => {
 };
 
 export default implementDaemon(manifest, {
-  build() {
+  build(ctx) {
     return {
       routes: { [APP_GET_ROUTE]: unavailable, [APP_CALL_ROUTE]: unavailable },
       hooks: {
-        'harnesses:ferretry-free': unbuilt(HARNESS_KEYS.free),
-        'harnesses:ferretry-strict': unbuilt(HARNESS_KEYS.strict),
+        'harnesses:ferretry-free': unbuilt(HARNESS_KEYS.free, ctx.kernel),
+        'harnesses:ferretry-strict': unbuilt(HARNESS_KEYS.strict, ctx.kernel),
         // Nothing is refused until the daemon half (G) decides what a start needs.
         'start.decide': async () => ({ allow: true }),
       },
