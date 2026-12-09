@@ -662,16 +662,31 @@ describe('the login-ended line (Claude Code 2.1.327 wording, read off real dead-
     }
   });
 
-  it('reads every wording of the ended login, bare or with its run-/login tail, wrapped or not', () => {
+  it('reads the seven real Claude Code 2.1.327 constants, wrapped or not, in any letter case', () => {
     const wordings = [
       '● Login reached its time limit · Please run /login',
       '● Login expired · Please run /login',
       '● OAuth token revoked · Please run /login',
-      '● OAuth token revoked',
-      '● Please run /login',
+      '● Not logged in · Please run /login',
+      '● Authentication required · Sign in again to continue',
+      '● Login expired · Run /login to sign in again, or re-authenticate your Anthropic profile',
+      '● Failed to authenticate: this login reached its time limit · Sign in again to continue',
     ];
     should(wordings.map(line => kindOf(frameOf('', line, '')))).deepEqual(wordings.map(() => 'login-ended'));
     should(kindOf(frameOf('', '● Login reached its time limit · Please run', '  /login', ''))).equal('login-ended');
+    should(kindOf(frameOf('', '● LOGIN EXPIRED · PLEASE RUN /LOGIN', ''))).equal('login-ended');
+  });
+
+  it('reads nothing from a bare form or a tail-less / punctuated near-miss that is no real constant', () => {
+    const bare = [
+      '● Login expired',
+      '● Login expired.',
+      '● OAuth token revoked',
+      '● Please run /login',
+      '● Login reached its time limit',
+      '● Login expired · Please run /login.',
+    ];
+    should(bare.map(line => kindOf(frameOf('', line, '')))).deepEqual(bare.map(() => undefined));
   });
 
   it('keeps one id however many times the line repeats, and a different id for a different wording', () => {
@@ -679,7 +694,7 @@ describe('the login-ended line (Claude Code 2.1.327 wording, read off real dead-
     const twice = parseHarnessDialog(
       frameOf('● Login expired · Please run /login', '', '● Login expired · Please run /login'),
     );
-    const other = parseHarnessDialog(frameOf('', '● OAuth token revoked'));
+    const other = parseHarnessDialog(frameOf('', '● OAuth token revoked · Please run /login'));
 
     should(twice?.id).equal(once?.id);
     should(other?.id).not.equal(once?.id);

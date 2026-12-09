@@ -352,14 +352,32 @@ export function parseHarnessDialog(pane: string): HarnessDialog | undefined {
 const namesOf = (dialog: HarnessDialog): string[] => [dialog.id, recordedDialogId(dialog)];
 
 /**
+ * The seven constants Claude Code 2.1.327 prints for an ended login, each matched WHOLE and case-insensitively (read
+ * (R) from the bundle `.claude-unwrapped` by their minified names; the first was also measured (M) on real dead-login
+ * panes). No optional tail and no bare form: a terse reply such as "Login expired." is prose, not this line.
+ */
+const LOGIN_ENDED_WORDINGS: ReadonlySet<string> = new Set(
+  [
+    'Login reached its time limit · Please run /login', // QQr (R, M)
+    'Login expired · Please run /login', // r$n (R)
+    'OAuth token revoked · Please run /login', // hUr (R)
+    'Not logged in · Please run /login', // M4n (R): a 401 whose source is claude.ai or a managed key
+    'Authentication required · Sign in again to continue', // zQr (R)
+    'Login expired · Run /login to sign in again, or re-authenticate your Anthropic profile', // iJr (R)
+    'Failed to authenticate: this login reached its time limit · Sign in again to continue', // tJr (R)
+  ].map(word => word.toLowerCase()),
+);
+const isLoginEndedMessage = (text: string): boolean => LOGIN_ENDED_WORDINGS.has(text.toLowerCase());
+
+/**
  * CLAUDE'S "THE LOGIN ENDED" LINE, read as the dialog kind `login-ended`. It is NOT a modal: Claude Code prints
  * `● Login reached its time limit · Please run /login` into the conversation, keeps the composer live, and answers every
  * message after it with the same line (read off four real dead-login ferret panes on this box, 2026-12-08;
  * the wording is Claude Code 2.1.327's — the snapshots do not record a version).
  *
  * A DIALOG HERE IS ONLY A HINT. Logins decides a login has ended from the login's own file, never from this frame; the
- * hint just makes it read that file now. Even so, free text is unsafe — two of four sessions whose screen said "reached
- * its time limit" were on a healthy login and were QUOTING it — so the frame must match all of:
+ * hint just makes it read that file now. Even so, free text is unsafe — a ferret that merely talks about the line (a log,
+ * a quote, a review) must never read as one — so the frame must match all of:
  *
  *   1. the message is the WHOLE of the newest conversation item (a `●` line holding nothing but the message, wrapped
  *      continuation lines joined): a sentence that merely contains the words is never it;
@@ -369,8 +387,6 @@ const namesOf = (dialog: HarnessDialog): string[] => [dialog.id, recordedDialogI
  *
  * PURE AND TOTAL: lines in, a frame or `undefined` out.
  */
-const LOGIN_ENDED_MESSAGE =
-  /^(?:login reached its time limit|login expired|oauth token revoked)(?: · please run \/login)?\.?$|^please run \/login$/iu;
 
 /** How many status-bar lines Claude draws under the composer (3 measured; room for a wrapped one). */
 const STATUS_LINES = 6;
@@ -405,7 +421,7 @@ function loginEndedFrame(lines: readonly string[]): HarnessDialogFrame | undefin
     .join(' ')
     .replace(/^●\s*/u, '')
     .replace(/\s+/gu, ' ');
-  if (!LOGIN_ENDED_MESSAGE.test(text)) return undefined;
+  if (!isLoginEndedMessage(text)) return undefined;
   // No row to choose and no modal to close: Esc on the live composer does nothing, and the schema wants a way out.
   const dialog = {
     harness: 'claude-code' as const,
