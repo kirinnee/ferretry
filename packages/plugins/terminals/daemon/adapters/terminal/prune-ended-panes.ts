@@ -11,10 +11,10 @@ export interface FerretChange {
 }
 
 /**
- * A ferret ended, as `ferrets.changed` tells it: its pane and ring leave `terminals.json`. A ferret that went away also
- * loses its launch scope; one that only stopped keeps it, so a later stop can still end helpers it left behind. A
- * stopped ferret is dropped only while it is STILL stopped when the write runs, so a resume that got there first
- * keeps its pane.
+ * A ferret ended, as `ferrets.changed` tells it: its pane leaves `terminals.json`. A ferret that went away loses its
+ * whole ring and its launch scope too; one that only stopped keeps its control history (the takeovers a restart
+ * replays; only the driving markers go) and its scope, so a later stop can still end helpers it left behind. A stopped
+ * ferret is dropped only while it is STILL stopped when the write runs, so a resume that got there first keeps its pane.
  */
 export function endedFerretOf(
   panes: Pick<StateTerminalPanes, 'forget'>,
@@ -22,7 +22,7 @@ export function endedFerretOf(
 ): (change: FerretChange) => Promise<void> {
   return async change => {
     if (change.gone === true) {
-      await panes.forget(change.ferret, { scope: ferretTmuxSession(change.ferret) });
+      await panes.forget(change.ferret, { scope: ferretTmuxSession(change.ferret), ring: 'drop' });
     } else if (change.state === 'stopped') {
       await panes.forget(change.ferret, {
         still: async () => (await summary(change.ferret))?.state === 'stopped',
@@ -32,9 +32,9 @@ export function endedFerretOf(
 }
 
 /**
- * The first reconcile: one `tmux list-sessions`, then every pane and ring whose session is not there is removed. A
- * server that is not running holds nothing, so everything goes; any other refusal proves nothing and removes nothing.
- * Answers how many ferrets were removed.
+ * The first reconcile: one `tmux list-sessions`, then every pane whose session is not there is removed and its ring is
+ * compacted (its control history stays). A server that is not running holds nothing, so every pane goes; any other
+ * refusal proves nothing and removes nothing. Answers how many ferrets were removed.
  */
 export async function pruneEndedPanes(options: {
   readonly panes: Pick<StateTerminalPanes, 'pruneUnlisted'>;

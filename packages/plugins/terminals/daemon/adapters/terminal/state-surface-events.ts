@@ -1,6 +1,7 @@
 import { SURFACE_EVENTS_KEPT_PER_FERRET, type TerminalsState } from '../../../contract/index.ts';
 import type { StateFileDef, StatePort } from '@ferretry/kernel/contract';
 import type { RecordedSurfaceEvent, SurfaceEventSink } from '../../lib/agent-tools/types.ts';
+import { SURFACE_EVENT_TYPES } from '../../lib/protocol/surface-control.ts';
 import type { RegisteredTerminalPane } from '../../lib/session/attach/identity.ts';
 import { scopeBelongsTo } from '../tmux/pane-process-host.ts';
 
@@ -19,24 +20,51 @@ const EMPTY: TerminalsState = { panes: {}, events: {} };
 /** How many ended ferrets one daemon remembers: the oldest are forgotten first (a ferret that ended long ago sends no more). */
 const ENDED_KEPT = 4_096;
 
+/** What a replay reads: every record but the driving markers, which lapse on their own and are never replayed. */
+const REPLAYED = (event: { readonly type: string }): boolean => event.type !== SURFACE_EVENT_TYPES.driving;
+
+type Rings = TerminalsState['events'];
+
+/** The rings without `ferret`'s: the same reference when it had none. */
+function withoutRing(events: Rings, ferret: string): Rings {
+  if (events[ferret] === undefined) return events;
+  const { [ferret]: _ring, ...rest } = events;
+  return rest;
+}
+
+/**
+ * The rings with `ferret`'s ring compacted to what a replay would read the same: its driving markers go, and an empty
+ * ring leaves its key. The same reference when nothing goes.
+ */
+function compacted(events: Rings, ferret: string): Rings {
+  const ring = events[ferret];
+  if (ring === undefined) return events;
+  const kept = ring.filter(REPLAYED);
+  if (kept.length === ring.length) return events;
+  return kept.length === 0 ? withoutRing(events, ferret) : { ...events, [ferret]: kept };
+}
+
 /**
  * The ferrets whose pane ENDED in this daemon, shared by the events and the panes of one `terminals.json`. A removal
  * and a late event for the same ferret run on one serialization chain, so whichever comes second must not undo the
- * first: an event for an ended ferret is declined (it never brings the ferret's entry back), and a new registration
- * (a start or a resume) lifts it. Memory only: a restart has nothing in flight to race, and the boot prune removes
- * what ended while the daemon was down.
+ * first. A ferret that only STOPPED declines its driving markers (an ended agent cannot drive) but still takes a
+ * person's takeover, hand-back and hand-over, which a restart replays; one that WENT AWAY declines every event, so
+ * its ring never comes back. A new registration (a start or a resume) lifts either. Memory only: a restart has nothing
+ * in flight to race, and the boot prune removes what ended while the daemon was down.
  */
 export class EndedPanes {
-  readonly #ended = new Set<string>();
+  readonly #ended = new Map<string, 'stopped' | 'gone'>();
 
-  has(ferret: string): boolean {
-    return this.#ended.has(ferret);
+  /** Whether an event of `type` for `ferret` is declined. */
+  declines(ferret: string, type: string): boolean {
+    const how = this.#ended.get(ferret);
+    return how === 'gone' || (how === 'stopped' && type === SURFACE_EVENT_TYPES.driving);
   }
 
-  mark(ferret: string): void {
+  mark(ferret: string, how: 'stopped' | 'gone'): void {
     this.#ended.delete(ferret);
-    this.#ended.add(ferret);
-    const oldest = this.#ended.values().next().value;
+    this.#ended.set(ferret, how);
+    const oldest = this.#ended.keys().next().value;
     if (this.#ended.size > ENDED_KEPT && oldest !== undefined) this.#ended.delete(oldest);
   }
 
@@ -55,8 +83,8 @@ export class StateSurfaceEvents implements SurfaceEventSink {
   async publish(sessionId: string, type: string, data: unknown): Promise<void> {
     const updated = await this.state.update(this.file, current => {
       const document = current ?? EMPTY;
-      // A late event for a pane that ended is declined (the same reference writes nothing): it must not bring it back.
-      if (this.ended.has(sessionId)) return document;
+      // A late event the ended ferret can no longer send is declined (the same reference writes nothing).
+      if (this.ended.declines(sessionId, type)) return document;
       const kept = [...(document.events[sessionId] ?? []), { type, data }].slice(-KEPT_PER_FERRET);
       return { ...document, events: { ...document.events, [sessionId]: kept } };
     });
@@ -92,24 +120,26 @@ export class StateTerminalPanes {
   }
 
   /**
-   * The ferret's pane ended: its registered pane and its ring leave `terminals.json` in ONE write (and its launch
-   * scope too when `scope` names it: only a stop that proved every helper gone clears that). Nothing is written when
-   * there is nothing to remove. `still` is asked INSIDE the write's chain, so a resume that registered the ferret
+   * The ferret's pane ended: its registered pane leaves `terminals.json` and its ring is compacted (the driving
+   * markers go, the control history a restart replays stays) in ONE write; `ring: 'drop'` (a ferret that went away
+   * for good) removes the ring whole. Its launch scope goes too when `scope` names it: only a stop that proved every
+   * helper gone clears that. Nothing is written when there is nothing to remove. `still` is asked INSIDE the write's chain, so a resume that registered the ferret
    * again first is never undone by a delayed end: a `false` leaves everything where it is.
    */
   async forget(
     ferret: string,
-    options: { readonly scope?: string; readonly still?: () => Promise<boolean> } = {},
+    options: { readonly scope?: string; readonly still?: () => Promise<boolean>; readonly ring?: 'drop' } = {},
   ): Promise<void> {
     const updated = await this.state.update(this.file, async current => {
       const document = current ?? EMPTY;
       if (options.still !== undefined && !(await options.still())) return document;
-      this.ended.mark(ferret);
+      this.ended.mark(ferret, options.ring === 'drop' ? 'gone' : 'stopped');
       const scopes = document.scopes;
       const dropScope = options.scope !== undefined && scopes?.[options.scope] !== undefined;
-      if (document.panes[ferret] === undefined && document.events[ferret] === undefined && !dropScope) return document;
+      const events =
+        options.ring === 'drop' ? withoutRing(document.events, ferret) : compacted(document.events, ferret);
+      if (document.panes[ferret] === undefined && events === document.events && !dropScope) return document;
       const { [ferret]: _pane, ...panes } = document.panes;
-      const { [ferret]: _ring, ...events } = document.events;
       const { [options.scope ?? '']: _scope, ...keptScopes } = scopes ?? {};
       return {
         ...document,
@@ -122,7 +152,8 @@ export class StateTerminalPanes {
   }
 
   /**
-   * The boot prune: removes the pane and ring of every ferret whose tmux session `liveSessions` does not list. The
+   * The boot prune: removes the pane and compacts the ring (the control history stays) of every ferret whose tmux
+   * session `liveSessions` does not list. The
    * document is read BEFORE tmux is asked and only what it held is removed, and only while its pane is still the one
    * that was read: a ferret registered again while tmux was being asked is never taken. `liveSessions` answering
    * `undefined` (tmux could not say) removes nothing. Answers how many ferrets it removed.
@@ -147,12 +178,16 @@ export class StateTerminalPanes {
       const gone = new Set(
         candidates.filter(c => JSON.stringify(document.panes[c.ferret]) === c.pane).map(c => c.ferret),
       );
-      removed = gone.size;
-      if (gone.size === 0) return document;
+      const events = [...gone].reduce(compacted, document.events);
+      const dropped = [...gone].filter(
+        ferret => document.panes[ferret] !== undefined || events[ferret] !== document.events[ferret],
+      );
+      removed = dropped.length;
+      if (removed === 0) return document;
       return {
         ...document,
         panes: Object.fromEntries(Object.entries(document.panes).filter(([ferret]) => !gone.has(ferret))),
-        events: Object.fromEntries(Object.entries(document.events).filter(([ferret]) => !gone.has(ferret))),
+        events,
       };
     });
     if (!updated.ok) throw new Error(updated.error.sentence);

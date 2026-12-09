@@ -131,6 +131,7 @@ import { JobRuntimeError, TmuxJobRuntime } from './adapters/jobs/tmux-job-runtim
 import { EMPTY_ATTACHMENTS } from './lib/jobs/attachments.ts';
 import type { AttachmentStore, JobFilesPort, JobRuntimePort } from './lib/jobs/contracts.ts';
 import { buildProcesses, type ProcessHostReads, type RunnerPane } from './processes.ts';
+import { LimitsPlacement } from './adapters/cgroups/index.ts';
 import { processIncarnationFor } from './adapters/session/processes/process-incarnation.ts';
 
 /** Today's idle timeout: a terminal nobody touched for an hour is closed. */
@@ -632,7 +633,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     : undefined;
   const runner = new TmuxRunner({
     scopes: panes,
-    // A stop that ended the session drops the pane and its ring from terminals.json (CORE-1c).
+    // A stop that ended the session drops the pane and compacts its ring in terminals.json (CORE-1c).
     ended: async ferret => await panes.forget(ferret),
     worktrees,
     tmux,
@@ -862,6 +863,9 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       await processes.look.still(ferret, browser).catch(() => ({ still: false as const, why: 'not-proved' as const })),
   };
 
+  /** The ferret limits as a port (docs/ferret-limits.md): the ACP runner puts its children in the ferret's own slice through it. */
+  const placement = new LimitsPlacement(processes.limits);
+
   const routes = terminalRouteHandlers(subsystem);
   return {
     routes: {
@@ -928,7 +932,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       terminal_ask_owner: tool('terminal_ask_owner'),
       terminal_request_input: tool('terminal_request_input'),
     },
-    provides: { terminals: provided },
+    provides: { terminals: provided, placement },
     // At boot, before listeners: a tmux server an earlier daemon started inside a ferret's pane may still hold that
     // ferret's identity. Best effort — a failure is never a boot failure, and no value is read or logged. Each client is
     // killed at its bound, and a server that does not answer one is asked nothing more (one line says so).
@@ -949,7 +953,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       } catch {
         log.warn('the tmux server identity scrub did not run');
       }
-      // The first reconcile (CORE-1c): a pane whose tmux session is gone leaves terminals.json with its ring. Bounded like
+      // The first reconcile (CORE-1c): a pane whose tmux session is gone leaves terminals.json and its ring is compacted. Bounded like
       // the scrub; a server that cannot be asked prunes nothing, and the next boot asks again.
       try {
         const pruned = await pruneEndedPanes({
@@ -984,7 +988,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       ],
     },
     subscribers: {
-      // A ferret that stopped or went away: its pane and ring leave terminals.json (CORE-1c).
+      // A ferret that stopped or went away: its pane leaves terminals.json, its ring is compacted or (gone) dropped (CORE-1c).
       'ferrets.changed': async (change: { readonly ferret: string; readonly state?: string; readonly gone?: true }) => {
         try {
           await endedFerretOf(panes, async ferret => await ferrets.get(ferret as FerretId))(change);

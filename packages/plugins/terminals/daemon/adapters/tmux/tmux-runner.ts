@@ -336,7 +336,7 @@ export interface TmuxRunnerOptions {
   readonly treeEnd?: { readonly stepMs: number; readonly pollMs: number };
   /** Where a refused launch is said. */
   readonly log?: Pick<Log, 'warn'>;
-  /** Told once a stop of `ferret` has ended its session: its pane and ring leave Terminals' state. A failure is only logged. */
+  /** Told once a stop of `ferret` has ended its session: its pane leaves Terminals' state and its ring is compacted. A failure is only logged. */
   readonly ended?: (ferret: string) => Promise<void>;
   /**
    * The turn watch's read (`Runner.look`, U4): every look is an act on the pane (`kernel.act(terminal %n, 'read')`, so a
@@ -1140,6 +1140,8 @@ export class TmuxRunner implements Runner {
     const names = spec.env.names.filter(name => ENVIRONMENT_NAME.test(name));
     if (names.length !== spec.env.names.length) return err('failed');
     const session = ferretTmuxSession(spec.ferret);
+    // Only names this launch carries, and only plain names (the same test as above): nothing else is ever removed.
+    const scrub = (spec.sessionScrub ?? []).filter(name => names.includes(name));
     try {
       await this.options.launchGuard?.check({
         session,
@@ -1220,6 +1222,8 @@ export class TmuxRunner implements Runner {
         program,
         ...args,
       ]),
+      // The pane has copied its environment at fork: what the spec says must not outlive that is removed from the SESSION now.
+      ...scrub.map(name => scriptLine(['set-environment', '-t', `=${session}`, '-u', name])),
       scriptLine(['set-option', '-g', 'update-environment', kept.join(' ')]),
       scriptLine(['set-option', '-s', 'exit-empty', exitEmpty]),
     ].join('');

@@ -12,9 +12,12 @@ import {
   type TerminalsStateFile,
 } from '../../../../daemon/adapters/terminal/state-surface-events.ts';
 import { endedFerretOf, pruneEndedPanes } from '../../../../daemon/adapters/terminal/prune-ended-panes.ts';
+import { SurfaceControl } from '../../../../daemon/lib/agent-tools/control.ts';
+import { SURFACE_EVENT_TYPES } from '../../../../daemon/lib/protocol/surface-control.ts';
 import manifest from '../../../../manifest.ts';
 
 const file = manifest.data.state[1] as TerminalsStateFile;
+const DRIVING = SURFACE_EVENT_TYPES.driving;
 const homes: string[] = [];
 
 afterEach(async () => {
@@ -50,8 +53,8 @@ const paneOf = (n: number) => ({
 /** One ferret's pane with a ring, as a launch and its first control changes leave it. */
 async function open(w: Awaited<ReturnType<typeof world>>, n: number): Promise<void> {
   await w.panes.register(`f${String(n)}`, paneOf(n));
-  await w.events.publish(`f${String(n)}`, 'surface.note', { note: 'x'.repeat(4_000) });
-  await w.events.publish(`f${String(n)}`, 'surface.note', { note: 'y' });
+  await w.events.publish(`f${String(n)}`, DRIVING, { note: 'x'.repeat(4_000) });
+  await w.events.publish(`f${String(n)}`, DRIVING, { note: 'y' });
 }
 
 describe('a pane that ends leaves terminals.json', () => {
@@ -88,24 +91,71 @@ describe('a pane that ends leaves terminals.json', () => {
     should(await w.events.history('f2')).have.length(2);
   });
 
-  it('should not bring the pane back when a late event arrives after the close', async () => {
+  it('should not bring the ring back when a late driving marker arrives after a stop', async () => {
     const w = await world();
     await open(w, 1);
     await w.panes.forget('f1');
 
-    await w.events.publish('f1', 'surface.late', {});
+    await w.events.publish('f1', DRIVING, {});
 
     should(await w.events.history('f1')).deepEqual([]);
     should(await w.panes.of('f1')).be.undefined();
   });
 
-  it('should not bring the pane back when the late event was already queued behind the close', async () => {
+  it('should not bring the ring back when any late event arrives after the ferret went away', async () => {
+    const w = await world();
+    await open(w, 1);
+    await w.panes.forget('f1', { ring: 'drop' });
+
+    await w.events.publish('f1', SURFACE_EVENT_TYPES.takeover, {});
+
+    should(await w.events.history('f1')).deepEqual([]);
+    should(await w.panes.of('f1')).be.undefined();
+  });
+
+  it('should not bring the ring back when the late event was already queued behind the end', async () => {
     const w = await world();
     await open(w, 1);
 
-    await Promise.all([w.panes.forget('f1'), w.events.publish('f1', 'surface.late', {})]);
+    await Promise.all([
+      w.panes.forget('f1', { ring: 'drop' }),
+      w.events.publish('f1', SURFACE_EVENT_TYPES.takeover, {}),
+    ]);
 
     should(await w.events.history('f1')).deepEqual([]);
+  });
+
+  it('should write a person’s takeover published after a stop', async () => {
+    const w = await world();
+    await open(w, 1);
+    await w.panes.forget('f1');
+
+    await w.events.publish('f1', SURFACE_EVENT_TYPES.takeover, { by: 'local' });
+
+    should(await w.events.history('f1')).deepEqual([{ type: SURFACE_EVENT_TYPES.takeover, data: { by: 'local' } }]);
+  });
+
+  it('should keep the control history (not the driving markers) when a runner stop forgets the pane', async () => {
+    const w = await world();
+    await open(w, 1);
+    await w.events.publish('f1', SURFACE_EVENT_TYPES.takeover, { by: 'local' });
+
+    await w.panes.forget('f1');
+
+    should(await w.panes.of('f1')).be.undefined();
+    should(await w.events.history('f1')).deepEqual([{ type: SURFACE_EVENT_TYPES.takeover, data: { by: 'local' } }]);
+  });
+
+  it('should still hold a person’s takeover after a stop and a restart', async () => {
+    const w = await world();
+    const surface = { surface: 'terminal', id: '%1', name: 'dev' } as const;
+    await w.panes.register('f1', paneOf(1));
+    await new SurfaceControl(w.events, { now: () => 1_000 }).takeover('f1', surface, { by: 'local' });
+
+    await w.panes.forget('f1');
+    const restarted = new SurfaceControl(w.events, { now: () => 2_000 });
+
+    should(await restarted.takeoverOf('f1', surface)).not.be.undefined();
   });
 
   it('should take events again once the ferret is started again', async () => {
@@ -160,7 +210,7 @@ describe('a ferret that ended is heard from its change', () => {
     should(await w.panes.scopeOf('fy-f1')).be.undefined();
   });
 
-  it('should drop a stopped ferret’s pane and ring but keep its scope for a later stop', async () => {
+  it('should drop a stopped ferret’s pane and driving markers but keep its scope for a later stop', async () => {
     const w = await world();
     await w.panes.recordScope('fy-f1', 'ferretry-agent-f1-1.scope');
     await open(w, 1);
@@ -219,9 +269,24 @@ describe('a pane that is gone at boot', () => {
     should(tmux.asked).deepEqual([['list-sessions', '-F', '#{session_name}']]);
   });
 
+  it('should keep a stopped ferret’s takeover through a boot prune', async () => {
+    const w = await world();
+    const surface = { surface: 'terminal', id: '%1', name: 'dev' } as const;
+    await w.panes.register('f1', paneOf(1));
+    await w.events.publish('f1', DRIVING, {});
+    await new SurfaceControl(w.events, { now: () => 1_000 }).takeover('f1', surface, { by: 'local' });
+
+    const pruned = await pruneEndedPanes({ panes: w.panes, tmux: tmuxWith([]) });
+
+    should(pruned).equal(1);
+    should(await w.panes.of('f1')).be.undefined();
+    should(await w.events.history('f1')).have.length(1);
+    should(await new SurfaceControl(w.events, { now: () => 2_000 }).takeoverOf('f1', surface)).not.be.undefined();
+  });
+
   it('should prune a ring that has no pane when its session is gone', async () => {
     const w = await world();
-    await w.events.publish('f1', 'surface.note', {});
+    await w.events.publish('f1', DRIVING, {});
 
     await pruneEndedPanes({ panes: w.panes, tmux: tmuxWith([]) });
 
