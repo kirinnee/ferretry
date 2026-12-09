@@ -108,6 +108,8 @@ export interface EventLoopView {
   readonly lagMs: number;
   /** The worst lateness since this process started. */
   readonly maxLagMs: number;
+  /** The 99th-percentile lateness of the last {@link LAG_WINDOW} ticks (about ten seconds at the default tick). */
+  readonly p99Ms: number;
   /** How many ticks were late by at least the stall threshold. */
   readonly stalls: number;
   readonly lastStall?: LoopStall;
@@ -122,9 +124,11 @@ export interface EventLoopView {
  */
 type LoopObserver = (lagMs: number, atMs: number, during: () => readonly string[]) => void;
 
-/** A tick every quarter second, and a stall at a quarter second late (the daemon's budget is no stall over 100 ms). */
-export const LOOP_INTERVAL_MS = 250;
-const LOOP_STALL_MS = 250;
+/** A tick every 10 ms, and a stall at 100 ms late: the daemon's budget is no main-thread slice over 100 ms. */
+export const LOOP_INTERVAL_MS = 10;
+const LOOP_STALL_MS = 100;
+/** How many ticks the p99 is read over: ten seconds of the default tick. */
+export const LAG_WINDOW = 1_024;
 
 export interface LoopMeter {
   /** One tick of the timer. */
@@ -157,6 +161,8 @@ export function createLoopMeter(options: {
   let stalls = 0;
   let lastStall: LoopStall | undefined;
   let worstStall: LoopStall | undefined;
+  const window = new Float64Array(LAG_WINDOW);
+  let heard = 0;
   const observers = new Set<LoopObserver>();
   return {
     observe(observer) {
@@ -169,6 +175,8 @@ export function createLoopMeter(options: {
       lastTickMs = now;
       maxLagMs = Math.max(maxLagMs, lagMs);
       blockedMs += lagMs;
+      window[heard % LAG_WINDOW] = lagMs;
+      heard += 1;
       for (const observer of observers) observer(lagMs, now, during);
       if (lagMs < stallMs) return;
       const reading = pressure();
@@ -194,6 +202,7 @@ export function createLoopMeter(options: {
       return {
         lagMs,
         maxLagMs,
+        p99Ms: percentile99(window.subarray(0, Math.min(heard, LAG_WINDOW))),
         stalls,
         ...(lastStall === undefined ? {} : { lastStall }),
         ...(worstStall === undefined ? {} : { worstStall }),
@@ -201,6 +210,13 @@ export function createLoopMeter(options: {
       };
     },
   };
+}
+
+/** The 99th percentile of these lags (0 for none), nearest-rank. */
+function percentile99(lags: Float64Array): number {
+  if (lags.length === 0) return 0;
+  const sorted = Float64Array.from(lags).sort();
+  return sorted[Math.max(0, Math.ceil(sorted.length * 0.99) - 1)] as number;
 }
 
 /** The line a stall writes to the log: how long, and the disk's part in it. */

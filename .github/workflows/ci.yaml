@@ -284,6 +284,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/install-nix
+      # The COUNTERS block on a pull request (sync writes, slices over 100 ms): a count is the same on a slow runner and a
+      # fast one, which a timing is not. Runs first so a broken count fails in seconds, before the 20-minute perf tier.
+      - name: Counter gates
+        run: ./scripts/ci/in-devshell.sh ./scripts/ci/counter-gates.sh
       - name: Run the perf tier
         env:
           FY_CI_PERF_PARALLEL: '2'

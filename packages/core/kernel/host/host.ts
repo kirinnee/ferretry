@@ -118,6 +118,7 @@ import {
   kernelTools,
 } from './kernel-half.ts';
 import { JobRunner } from './jobs.ts';
+import { createPacer, createSliceLog } from './pacer.ts';
 import type { ResponseCompressor } from './compression.ts';
 import { pluginsYamlLine, readAcceptedPlugins, writeAcceptedPlugins } from './accepted-plugins.ts';
 import { listenerPorts } from './listener-ports.ts';
@@ -560,6 +561,10 @@ async function bootLocked(
   const knownIds = new Set(manifests.map(manifest => manifest.id));
   const ioPressure = adapters.loopHealth?.ioPressure;
   const watchdog = adapters.loopHealth?.watchdog?.();
+  // Background work asks the Pacer before each run (a fifth of the main thread at most); a slice over 100 ms is logged
+  // with the job or route that held the loop, or `unattributed` when no timed slice accounts for the late tick.
+  const pacer = createPacer({ nowMs: () => clock.nowMs() });
+  const slices = createSliceLog({ nowMs: () => performance.now(), onLong: line => log.warn(line) });
   const loop = createLoopMeter({
     nowMs: () => clock.nowMs(),
     ...(ioPressure === undefined ? {} : { io: () => ioPressure.current() }),
@@ -567,6 +572,7 @@ async function bootLocked(
     during: () => (serving ? jobs.running() : [`boot: ${phases.current(knownIds)?.step ?? 'start'}`]),
     onStall: stall => log.warn(describeLoopStall(stall)),
   });
+  loop.observe(lagMs => slices.tick(lagMs));
   let serving = false;
   const stopIoPressure = ioPressure?.start();
   const stopTick =
@@ -830,12 +836,11 @@ async function bootLocked(
   if (stopConfigFeed !== undefined) own(stopConfigFeed);
   // A renamed machine: every open app re-reads the inventory, which carries the name.
   own(config.port('kernel').watch(HostConfigFile, () => events.publish(PluginsChanged, { generation: 1 })));
-  const jobs = new JobRunner(
-    clock,
-    log,
-    plugin => records.get(plugin)?.status === 'serving',
-    options.backgroundDelayMs === undefined ? {} : { backgroundDelayMs: options.backgroundDelayMs },
-  );
+  const jobs = new JobRunner(clock, log, plugin => records.get(plugin)?.status === 'serving', {
+    ...(options.backgroundDelayMs === undefined ? {} : { backgroundDelayMs: options.backgroundDelayMs }),
+    pacer,
+    slices,
+  });
   own(() => jobs.stop());
   const ids = new MintedIdRegistry(adapters.random);
   const bound: {
@@ -1511,6 +1516,7 @@ async function bootLocked(
     version: options.version,
     build: bootBuild(options.version, options.build),
     work,
+    slices,
     refused: (note: RefusalNote) => {
       const line = describeRefusal(note);
       refusalLog.warn(line.message, line.fields);

@@ -74,7 +74,7 @@ test('the watchdog is fed the boot step while the daemon starts, and nothing onc
     // A step that lets a quarter second pass: the tick fires while the boot is on it.
     build: () => ({
       beforeListen: async () => {
-        await setup.fixed.advance(250);
+        await setup.fixed.advance(10);
       },
     }),
   });
@@ -82,7 +82,7 @@ test('the watchdog is fed the boot step while the daemon starts, and nothing onc
   if (outcome.kind !== 'running') throw new Error(outcome.sentence);
   hosts.push(outcome.host);
   expect(setup.beats).toEqual([['boot: beforeListen:slow']]);
-  await setup.fixed.advance(250);
+  await setup.fixed.advance(10);
   expect(setup.beats).toEqual([['boot: beforeListen:slow'], []]);
 });
 
@@ -94,7 +94,7 @@ test('J-0039 a blocked loop is counted and told on /healthz, with the disk when 
   setup.reading.current = { some: { avg10: 50, avg60: 1, avg300: 1 }, full: { avg10: 20, avg60: 1, avg300: 1 } };
   // The loop was "blocked" for 700 ms: the next tick fires 700 ms late.
   setup.blocked.ms += 700;
-  await setup.fixed.advance(250);
+  await setup.fixed.advance(10);
   const answer = JSON.parse((await outcome.host.dispatch(request('GET', '/healthz', { local: true }))).body);
   expect(answer.eventLoop).toMatchObject({
     lagMs: 700,
@@ -153,7 +153,7 @@ test('a host with no disk reader and no watchdog still measures the loop', async
   const setup = rig();
   const host = await bootBare(setup, {});
   setup.blocked.ms += 400;
-  await setup.fixed.advance(250);
+  await setup.fixed.advance(10);
   const answer = JSON.parse((await host.dispatch(request('GET', '/healthz', { local: true }))).body);
   expect(answer.eventLoop).toMatchObject({ lagMs: 400, stalls: 1 });
   expect(answer.eventLoop).not.toHaveProperty('io');
@@ -164,9 +164,9 @@ test('a host whose composition root did not ask for loop health arms no tick: a 
   const bare = await bootBare(withNone, undefined);
   const timers = withNone.fixed.pending();
   withNone.blocked.ms += 700;
-  await withNone.fixed.advance(250);
+  await withNone.fixed.advance(10);
   const answer = JSON.parse((await bare.dispatch(request('GET', '/healthz', { local: true }))).body);
-  expect(answer.eventLoop).toEqual({ lagMs: 0, maxLagMs: 0, stalls: 0 });
+  expect(answer.eventLoop).toEqual({ lagMs: 0, maxLagMs: 0, p99Ms: 0, stalls: 0 });
   const looking = rig();
   await bootBare(looking, {});
   expect(looking.fixed.pending()).toBe(timers + 1);
@@ -187,12 +187,12 @@ test('J-0039 a plugin with no permission reads kernel.loop.blockedMs(): the mete
   const read = blockedMs as () => number;
   expect(read()).toBe(0);
   ticking.blocked.ms += 700;
-  // Counted at once, through now (less the quarter second a tick is due): the late tick has not fired yet.
-  expect(read()).toBe(450);
-  await ticking.fixed.advance(250);
+  // Counted at once, through now (less the 10 ms a tick is due): the late tick has not fired yet.
+  expect(read()).toBe(690);
+  await ticking.fixed.advance(10);
   expect(read()).toBe(700);
   ticking.blocked.ms += 100;
-  await ticking.fixed.advance(250);
+  await ticking.fixed.advance(10);
   expect(read()).toBe(800);
 
   // No loop health on this host: the meter is never ticked, so it reports no blocking rather than uptime.

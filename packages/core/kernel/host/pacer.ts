@@ -1,0 +1,115 @@
+import { type Duration, milliseconds } from '@ferretry/std';
+import type { Pacer, PacerGrant, PacerRequest, PacerShare, SliceRecord } from '../contract/pacer.ts';
+
+/**
+ * THE PACER AND THE SLICE LOG (CORE-2): how much of the daemon's one main thread background work may take, and who held
+ * it when something held it too long. Pure: the clock is passed in; the timer, the log line and the loop meter are the
+ * host's.
+ */
+
+/** A background job's share of the main thread when nobody says otherwise: a fifth. */
+const DEFAULT_PACER_SHARE: PacerShare = 0.2;
+/** A slice longer than this is logged with who held it (the daemon's budget is no main-thread slice over 100 ms). */
+const LONG_SLICE_MS = 100;
+
+/**
+ * The Pacer: every background slice is charged, and the next ask is refused until the slice's cost has been paid back
+ * so the jobs together hold at most `share` of the thread. A slice of `t` ms buys `t × (1 / share − 1)` ms of waiting,
+ * so a 2 s slice at the default share leaves the thread alone for the next 8 s. Route and unattributed slices are
+ * logged, never charged: a request is not background work and cannot be asked to wait.
+ */
+export function createPacer(options: { readonly nowMs: () => number; readonly share?: PacerShare }): Pacer {
+  const share = options.share ?? DEFAULT_PACER_SHARE;
+  if (!(share > 0 && share <= 1)) throw new RangeError(`a pacer share is above 0 and at most 1: ${share}`);
+  const payback = 1 / share - 1;
+  let notBeforeMs = Number.NEGATIVE_INFINITY;
+  return {
+    ask(_request: PacerRequest): PacerGrant {
+      const wait = notBeforeMs - options.nowMs();
+      return wait > 0 ? { run: false, wait: milliseconds(Math.ceil(wait)) } : { run: true };
+    },
+    done(record: SliceRecord): void {
+      if (record.attribution !== 'job') return;
+      // The debt starts where the slice ended, so a slice that ran while another was owed does not shorten it.
+      notBeforeMs = Math.max(notBeforeMs, options.nowMs()) + (record.took as number) * payback;
+    },
+  };
+}
+
+/** What the slice log has counted: deterministic numbers a CI step can gate on (timings are never one). */
+interface SliceCounters {
+  /** Every slice over {@link LONG_SLICE_MS}, however it was attributed. */
+  readonly longSlices: number;
+  readonly jobSlices: number;
+  readonly routeSlices: number;
+  /** Late loop ticks no timed slice accounts for. */
+  readonly unattributed: number;
+  readonly longestMs: number;
+}
+
+export interface SliceLog {
+  /** Runs `step` (a job step) and times its synchronous part. Returns what it returns; throws what it throws. */
+  job<T>(id: string, step: () => T): T;
+  /** Runs `prologue` (a route handler's call) and times its synchronous part. */
+  route<T>(id: string, prologue: () => T): T;
+  /** One loop tick, `lagMs` late: a long one no timed slice covers is logged `unattributed`. */
+  tick(lagMs: number): void;
+  counters(): SliceCounters;
+}
+
+/** The line a long slice writes to the log. */
+export function describeSlice(slice: SliceRecord): string {
+  const took = `slice=${Math.round(slice.took as number)}ms`;
+  if (slice.attribution === 'route') return `${took} route=${slice.route ?? 'unknown'}`;
+  if (slice.attribution === 'job') return `${took} job=${slice.job ?? 'unknown'}`;
+  return `${took} unattributed`;
+}
+
+export function createSliceLog(options: {
+  readonly nowMs: () => number;
+  /** Told each slice over the threshold, as the log line it writes. */
+  readonly onLong?: (line: string, slice: SliceRecord) => void;
+  readonly thresholdMs?: number;
+}): SliceLog {
+  const threshold = options.thresholdMs ?? LONG_SLICE_MS;
+  let longSlices = 0;
+  let jobSlices = 0;
+  let routeSlices = 0;
+  let unattributed = 0;
+  let longestMs = 0;
+  /** Long timed slices since the last tick: a late tick they account for is not "unattributed". */
+  let coveredSinceTick = 0;
+
+  const finish = (slice: SliceRecord): void => {
+    const took = slice.took as number;
+    if (took < threshold) return;
+    longSlices += 1;
+    longestMs = Math.max(longestMs, took);
+    if (slice.attribution === 'job') jobSlices += 1;
+    else if (slice.attribution === 'route') routeSlices += 1;
+    else unattributed += 1;
+    if (slice.attribution !== 'unattributed') coveredSinceTick += 1;
+    options.onLong?.(describeSlice(slice), slice);
+  };
+
+  const timed = <T>(slice: Pick<SliceRecord, 'job' | 'route' | 'attribution'>, step: () => T): T => {
+    const started = options.nowMs();
+    const end = (): void => finish({ ...slice, took: milliseconds(options.nowMs() - started) as Duration });
+    try {
+      return step();
+    } finally {
+      end();
+    }
+  };
+
+  return {
+    job: (id, step) => timed({ job: id, attribution: 'job' }, step),
+    route: (id, prologue) => timed({ route: id, attribution: 'route' }, prologue),
+    tick(lagMs) {
+      const covered = coveredSinceTick > 0;
+      coveredSinceTick = 0;
+      if (lagMs >= threshold && !covered) finish({ took: milliseconds(lagMs), attribution: 'unattributed' });
+    },
+    counters: () => ({ longSlices, jobSlices, routeSlices, unattributed, longestMs }),
+  };
+}
