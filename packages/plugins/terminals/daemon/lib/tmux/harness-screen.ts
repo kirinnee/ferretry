@@ -55,5 +55,5 @@ export function readHarnessPane(pane: PaneState, launch: RegisteredScreen | unde
 }
 
 export function harnessTurnLook(pane: PaneState, digest: FrameDigest, launch: RegisteredScreen | undefined) {
-  return turnLookOf(readHarnessPane(pane, launch), digest);
+  return turnLookOf(readHarnessPane(pane, launch), digest, launch?.key);
 }

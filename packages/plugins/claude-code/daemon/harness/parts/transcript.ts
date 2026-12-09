@@ -106,7 +106,9 @@ export async function resolveTranscriptFile(
 /** Read only the assigned id in its encoded cwd, including after a daemon restart. */
 export async function transcriptText(core: ClaudeCore, ferret: FerretId): Promise<string | undefined> {
   const found = await transcriptFile(core, ferret);
-  return found === undefined ? undefined : await found.home.readText(found.file, MAX_TRANSCRIPT_BYTES);
+  return found === undefined
+    ? undefined
+    : await found.home.readText(found.file, MAX_TRANSCRIPT_BYTES, { allowTruncated: true });
 }
 
 /**

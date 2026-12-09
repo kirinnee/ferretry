@@ -114,6 +114,26 @@ spilled to `<FY_AGENT_HOME>/tool-output` (mode `0600`).
 - A value shorter than 8 characters is never masked.
 - The 100 MiB spill cap and the process-group kill are best effort: they bound disk and stray processes, not what a command may do.
 
+## Free mode: one bash tool
+
+The free mode (`agent/modes/free`) is the Freehand port: ONE tool, `bash`, run as `bash -lc` in the session's folder with its output
+kept in `<session>/log/outputs/t<turn>_c<k>.txt`. The model reads and edits its own `transcript.json`.
+
+- **bash gets no credentials, and masks what it shows.** Its environment drops the provider's variables, the daemon `FY_TOKEN` AND every
+  name that looks like a credential (`*API_KEY`, `*_KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL`), exactly as strict mode's bash
+  does (one rule, `agent/tools/mask.ts`, shared by both modes). `FY_SESSION_TOKEN` stays, so `fy` works from a command. The agent
+  process still holds the provider key, and a command can read it (`env`, `/proc/$PPID/environ`), so the SAME masker replaces the VALUE of
+  every dropped variable and of the session token with `[redacted:NAME]` in the result, in the output file (a command’s stdout and stderr come back through
+  pipes and are masked as they are written, so a job it leaves running that writes later is masked too) and in every `fy-mcp` answer, before the journal, `transcript.json` or the chat see it. Declared gap:
+  masking stops ACCIDENTAL leaks only: a model that wants the key can still encode it (base64, split), because the agent must hold it to call the provider.
+- **`transcript.json` over 16 MiB is not loaded.** The size is read from the open file (fstat) and at most that many bytes are read; the last-good copy has the same cap and the anchor a 4 KiB one; a larger file would exhaust the agent's memory-capped slice
+  and a resume would crash-loop. The mode says so to the model (`[harness] transcript.json is N MB, over the 16 MB limit; not loaded,
+previous transcript used`) and uses the loop's history, which then rewrites the file.
+- **The agent core wires it.** `runAcpAgent` passes the shell environment and the names to mask as `shellEnv` / `secretVars` on the deps given to `freeMode`; an explicit option still wins.
+- **A work folder that does not exist is an error**, not a created folder: the command is not run and the result says so.
+- **`fy-mcp` calls are not asked for one by one.** A command's `fy-mcp <server> <tool>` calls reach the MCP servers without the per-call
+  permission ask the strict mode shows; what the person approves is the bash command itself.
+
 ## Upstream pins
 
 | Upstream                        | Pin                                        | Licence                                  |

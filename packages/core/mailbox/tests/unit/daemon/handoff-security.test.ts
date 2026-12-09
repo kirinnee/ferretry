@@ -36,7 +36,7 @@ async function handoffFixture() {
       const named = handle.resolve(attachment + '/' + filename);
       if (!named.ok) return undefined;
       try {
-        await handle.readBytes(named.value, 1);
+        await handle.readBytes(named.value, 1, { allowTruncated: true });
         return named.value;
       } catch {
         return undefined;

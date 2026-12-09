@@ -29,7 +29,7 @@ export async function readStoredApp(home: RootHandle, sha256: string): Promise<A
   const stat = await home.lstat(at.value);
   if (stat?.kind !== 'file') return { ok: false, refusal: 'missing' };
   if (stat.size > MAX_APP_BYTES) return { ok: false, refusal: 'too-large' };
-  const bytes = await home.readBytes(at.value, MAX_APP_BYTES + 1);
+  const bytes = await home.readBytes(at.value, MAX_APP_BYTES + 1, { allowTruncated: true });
   if (bytes.byteLength > MAX_APP_BYTES) return { ok: false, refusal: 'too-large' };
   if (createHash('sha256').update(bytes).digest('hex') !== sha256) return { ok: false, refusal: 'mismatch' };
   try {

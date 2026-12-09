@@ -41,6 +41,8 @@ export class KernelTmuxProcess implements TmuxCommandPort {
     // alongside the exit by the spawn port, so a tmux command that fills a pipe cannot deadlock.
     const result = await this.spawn.run(this.executable, command, {
       timeout: milliseconds(5_000),
+      // A full-scrollback `capture-pane -S -` is the one big answer: 8 MiB, not the 1 MiB default (CORE-1).
+      maxBytes: 8 * 1024 * 1024,
       ...(stdin === undefined ? {} : { stdin }),
     });
     return { code: result.exitCode ?? 1, stdout: result.stdout, stderr: result.stderr };
