@@ -25,8 +25,11 @@ const inventory = () => inventoryOf({ id: 'asks', contract: 'h-asks' }, { id: 'f
 const registry = () => registryOf(skeletonEntry(asksManifest, 'h-asks'), skeletonEntry(ferretsManifest, 'h-ferrets'));
 
 /** A daemon answering by method and path, so the order boards are read in does not matter. */
+/** An answer is a reply, an error to throw, or a function of the request (one that changes between sends). */
+type Answer = DaemonReply | Error | ((request: DaemonRequest) => DaemonReply);
+
 class RoutedTransport extends RecordingTransport {
-  constructor(private readonly answers: Record<string, DaemonReply | Error>) {
+  constructor(private readonly answers: Record<string, Answer>) {
     super();
   }
   override async send(request: DaemonRequest, options?: SendOptions): Promise<DaemonReply> {
@@ -34,6 +37,7 @@ class RoutedTransport extends RecordingTransport {
     this.options.push(options);
     const answer = this.answers[`${request.method} ${request.path}`];
     if (answer instanceof Error) throw answer;
+    if (typeof answer === 'function') return answer(request);
     return answer ?? { status: 404, body: { error: 'nothing here' } };
   }
 }
@@ -64,7 +68,7 @@ const archivedView = (id: string, name = id, teammate?: string) => ({
   directory: '/x',
 });
 
-const world = (answers: Record<string, DaemonReply | Error>, environment: Record<string, string> = {}) => {
+const world = (answers: Record<string, Answer>, environment: Record<string, string> = {}) => {
   const transport = new RoutedTransport({ [`GET ${ARCHIVED}`]: NONE_ARCHIVED, ...answers });
   return { ...fakeWorld({ registry: registry(), inventory: inventory(), transport, environment }), transport };
 };
@@ -169,6 +173,22 @@ describe('fy ask', () => {
       body: { action: 'resolve', id: 'A3', response: { kind: 'open-question', answer: 'yes please' } },
     });
     should(transport.sent[0]?.headers?.['x-fy-request-id']).be.a.String();
+    should(io.stdout()).equal('answered f1/A3\n');
+  });
+
+  it('should wait on a 409 in_flight and send the answer again under the SAME request id', async () => {
+    const posts: (string | undefined)[] = [];
+    const { world: w, io } = world({
+      'POST /v1/ferrets/f1/agenda': request => {
+        posts.push(request.headers?.['x-fy-request-id']);
+        return posts.length === 1
+          ? { status: 409, body: { error: 'still applying', code: 'in_flight' } }
+          : { status: 200, body: {} };
+      },
+    });
+    should(await runFy(['ask', 'answer', 'f1/A3', 'yes'], w)).equal(0);
+    should(posts).have.length(2);
+    should(posts[0]).equal(posts[1]);
     should(io.stdout()).equal('answered f1/A3\n');
   });
 
