@@ -81,6 +81,7 @@ const SESSION_TERMINAL_STATUS = {
   awaiting_user: false,
   interrupted: false,
   rate_limited: false,
+  login_ended: false,
   retrying: false,
   waiting: false,
   kill_failed: true,

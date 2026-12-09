@@ -80,7 +80,11 @@ export const DEFAULT_WARDEN_REVIVE = {
   waveGapSeconds: 10,
   breakerMinutes: 30,
 } as const;
-export const WARDEN_AUTO_MOVE_TRIGGERS = ['rate_limited', 'budget_exceeded'] as const;
+/**
+ * `login_ended` (the ferret's login expired, was revoked or rejected) is a trigger a config may name, and is in NO default
+ * list: nothing acts on it until the Warden PR that reads it lands.
+ */
+export const WARDEN_AUTO_MOVE_TRIGGERS = ['rate_limited', 'budget_exceeded', 'login_ended'] as const;
 export const WardenAutoMoveConfigSchema = z.strictObject({
   enabled: z.boolean(),
   when: z.array(z.enum(WARDEN_AUTO_MOVE_TRIGGERS)),
@@ -287,6 +291,7 @@ const movesOn = (config: WardenConfig): boolean => config.enabled && config.auto
 const AUTO_MOVE_TRIGGER_WORDS: Readonly<Record<(typeof WARDEN_AUTO_MOVE_TRIGGERS)[number], string>> = {
   rate_limited: 'whose login hit a usage limit',
   budget_exceeded: 'whose login passed its hard spend budget',
+  login_ended: 'whose login ended',
 };
 
 /**

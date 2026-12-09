@@ -20,3 +20,7 @@ export const ANTIGRAVITY_CONFIG = defineConfig({
   loosens,
 });
 export const ANTIGRAVITY_HOMES = defineState({ name: 'agentHomes', path: 'agent-homes/*', store: 'opaque', format: 1 });
+
+/** The one host the pinned release is fetched from, and the bucket path every pinned URL sits under (`scripts/local/pin-agy.ts` refuses any other). */
+export const ANTIGRAVITY_RELEASE_HOST = 'storage.googleapis.com';
+export const ANTIGRAVITY_RELEASE_BUCKET = 'antigravity-public/antigravity-cli';
