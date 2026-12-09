@@ -1,6 +1,7 @@
 // Ported from microsoft/FreeHand@ca0f28cb7691ce4b66a9777f1a4c14bb0c9e1d72:src/freehand/runtime/agent.py (tool_bash) — MIT, Copyright (c) Microsoft Corporation. Changes: TypeScript on node:child_process; no hooks.
 import { spawn } from 'node:child_process';
 import { closeSync, openSync, readSync, statSync, writeSync } from 'node:fs';
+import { StringDecoder } from 'node:string_decoder';
 import type { Masker } from '../../../tools/mask.ts';
 import { bigOutputMarker, BIG_OUTPUT_LIMIT, BIG_OUTPUT_PART } from '../lib/truncate.ts';
 import { withoutCommandEcho } from '../lib/bash-result.ts';
@@ -13,7 +14,7 @@ export interface BashRunInput {
   /** Where the merged stdout+stderr goes (`log/outputs/t<turn>_c<k>.txt`). */
   readonly outputPath: string;
   readonly env: Readonly<Record<string, string>>;
-  /** Replaces every secret value in the output file (and the command echoed at its top) once the command has ended. */
+  /** Replaces every secret value in the output as it is written (and in the command echoed at its top), also from a job that outlives the command. */
   readonly mask: Masker;
   readonly signal: AbortSignal;
   readonly now: () => number;
@@ -63,55 +64,106 @@ export const killGroup = (pid: number): void => {
   }
 };
 
+/** How long the output pipes get to run dry after bash itself has exited, before the result is read. */
+const DRAIN_MS = 250;
+
+interface Lane {
+  push(chunk: Buffer): void;
+  /** Writes what the masker was holding back (a value could still have been split across the next chunk). */
+  flush(): void;
+  /** The stream is over: also the bytes of a character the last chunk cut. */
+  end(): void;
+}
+
+/** One pipe's bytes, decoded and masked as they arrive (a value split across two chunks is caught), then appended to the file. */
+function lane(write: (text: string) => void, mask: Masker): Lane {
+  const decoder = new StringDecoder('utf8');
+  const stream = mask.stream();
+  return {
+    push: chunk => write(stream.push(decoder.write(chunk))),
+    flush: () => write(stream.flush()),
+    end: () => {
+      write(stream.push(decoder.end()));
+      write(stream.flush());
+    },
+  };
+}
+
 /**
- * One command in a fresh `bash -lc`, in its own process group, stdin closed, output merged into one file. The group is
- * killed (SIGKILL) when the timeout runs out or the signal aborts; a job the command left running with `nohup … &` is
- * not touched when the command ends by itself. A folder that does not exist is an error with a sentence, never created.
+ * One command in a fresh `bash -lc`, in its own process group, stdin closed. The command's stdout and stderr come back
+ * through pipes and are masked BEFORE they reach the output file, so a job the command left running (`nohup … &`) that
+ * writes later is masked too; the file is only ever written by this function. The group is killed (SIGKILL) when the
+ * timeout runs out or the signal aborts; a job the command left running is not touched when the command ends by itself.
+ * A folder that does not exist is an error with a sentence, never created.
  */
 export async function runBash(input: BashRunInput): Promise<BashRun> {
   if (!isDirectory(input.cwd)) throw new Error(`the working directory ${input.cwd} does not exist; no command was run`);
   const fd = openSync(input.outputPath, 'w');
-  try {
-    writeSync(fd, `$ ${input.command}\n`);
-    const started = input.now();
-    const child = spawn(Bun.which('bash') ?? Bun.which('sh') ?? 'bash', ['-lc', input.command], {
-      cwd: input.cwd,
-      env: input.env,
-      stdio: ['ignore', fd, fd],
-      detached: true,
-    });
-    const pid = child.pid;
-    let killed = false;
-    let cancelled = input.signal.aborted;
-    const onAbort = (): void => {
-      cancelled = true;
-      if (pid !== undefined) killGroup(pid);
-    };
-    if (cancelled) onAbort();
-    input.signal.addEventListener('abort', onAbort, { once: true });
-    const timer = setTimeout(() => {
-      killed = true;
-      if (pid !== undefined) killGroup(pid);
-    }, input.timeoutS * 1000);
-    const exitCode = await new Promise<number>(resolve => {
-      child.once('error', () => resolve(127));
-      child.once('exit', (code, sig) => resolve(code ?? (sig ? 128 + (signalNumber(sig) ?? 9) : 1)));
-    });
-    clearTimeout(timer);
-    input.signal.removeEventListener('abort', onAbort);
-    maskFile(input.outputPath, input.mask);
-    if (cancelled) return { cancelled: true };
-    const seconds = (input.now() - started) / 1000;
-    return {
-      cancelled: false,
-      text: withoutCommandEcho(readOutput(input.outputPath), input.mask.apply(input.command)),
-      exitCode,
-      killed,
-      seconds,
-    };
-  } finally {
-    closeSync(fd);
-  }
+  let open = true;
+  const write = (text: string): void => {
+    if (open && text !== '') writeSync(fd, text);
+  };
+  write(`$ ${input.mask.apply(input.command)}\n`);
+  const started = input.now();
+  // stderr joins stdout inside bash, so the two come back in the order they were written; bash's own start-up noise
+  // (a login profile) still arrives on the second pipe.
+  const child = spawn(Bun.which('bash') ?? Bun.which('sh') ?? 'bash', ['-lc', `exec 2>&1; ${input.command}`], {
+    cwd: input.cwd,
+    env: input.env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: true,
+  });
+  const lanes = [lane(write, input.mask), lane(write, input.mask)];
+  child.stdout?.on('data', (chunk: Buffer) => lanes[0]?.push(chunk));
+  child.stderr?.on('data', (chunk: Buffer) => lanes[1]?.push(chunk));
+  // `close` is when every pipe has ended: a job that kept them open delays it past the command's own exit.
+  const closed = new Promise<void>(resolve =>
+    child.once('close', () => {
+      for (const l of lanes) l.end();
+      open = false;
+      closeSync(fd);
+      resolve();
+    }),
+  );
+  const pid = child.pid;
+  let killed = false;
+  let cancelled = input.signal.aborted;
+  const onAbort = (): void => {
+    cancelled = true;
+    if (pid !== undefined) killGroup(pid);
+  };
+  if (cancelled) onAbort();
+  input.signal.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(() => {
+    killed = true;
+    if (pid !== undefined) killGroup(pid);
+  }, input.timeoutS * 1000);
+  const exitCode = await new Promise<number>(resolve => {
+    child.once('error', () => resolve(127));
+    child.once('exit', (code, sig) => resolve(code ?? (sig ? 128 + (signalNumber(sig) ?? 9) : 1)));
+  });
+  clearTimeout(timer);
+  input.signal.removeEventListener('abort', onAbort);
+  let patience: ReturnType<typeof setTimeout> | undefined;
+  const drained = await Promise.race([
+    closed.then(() => true),
+    new Promise<boolean>(resolve => {
+      patience = setTimeout(() => resolve(false), DRAIN_MS);
+    }),
+  ]);
+  clearTimeout(patience);
+  for (const l of lanes) l.flush();
+  // Nothing writes the file any more only when the pipes have ended; otherwise a left-over job is still appending (masked).
+  if (drained) maskFile(input.outputPath, input.mask);
+  if (cancelled) return { cancelled: true };
+  const seconds = (input.now() - started) / 1000;
+  return {
+    cancelled: false,
+    text: withoutCommandEcho(input.mask.apply(readOutput(input.outputPath)), input.mask.apply(input.command)),
+    exitCode,
+    killed,
+    seconds,
+  };
 }
 
 function isDirectory(path: string): boolean {

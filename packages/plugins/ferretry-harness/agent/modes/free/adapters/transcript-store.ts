@@ -1,5 +1,5 @@
 // Ported from microsoft/FreeHand@ca0f28cb7691ce4b66a9777f1a4c14bb0c9e1d72:src/freehand/runtime/agent.py (write_json, save_transcript) — MIT, Copyright (c) Microsoft Corporation. Changes: TypeScript.
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, fstatSync, mkdirSync, openSync, readSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ModelMessage } from '../../../../contract/index.ts';
 import { parseTranscript, serializeTranscript } from '../lib/transcript.ts';
@@ -25,6 +25,8 @@ export function ensureLayout(l: SessionLayout): void {
 
 /** A `transcript.json` above this is never read into memory: a file the model made enormous would exhaust the agent's slice. */
 const TRANSCRIPT_LIMIT_BYTES = 16 * 1024 * 1024;
+/** The anchor is one digest; a file past this is not one. */
+const ANCHOR_LIMIT_BYTES = 4096;
 
 /** What `transcript.json` is now: gone, its bytes, or too big to load (only its size is known). */
 export type RawTranscript =
@@ -32,16 +34,36 @@ export type RawTranscript =
   | { readonly kind: 'raw'; readonly raw: string }
   | { readonly kind: 'big'; readonly bytes: number };
 
-/** `transcript.json` as it is now. The size is looked at first; a file over the limit is not opened. */
-export function readRaw(l: SessionLayout): RawTranscript {
+const decoder = new TextDecoder('utf-8');
+
+/**
+ * A file's text, or why there is none. One open file is measured (fstat) and then read for AT MOST that many bytes, so a
+ * file that grows between the two steps (or never ends) cannot be loaded whole; a file over `limit` is not read at all.
+ */
+function readBounded(path: string, limit: number): RawTranscript {
   try {
-    const bytes = statSync(transcriptPath(l)).size;
-    if (bytes > TRANSCRIPT_LIMIT_BYTES) return { kind: 'big', bytes };
-    return { kind: 'raw', raw: readFileSync(transcriptPath(l), 'utf8') };
+    const fd = openSync(path, 'r');
+    try {
+      const bytes = fstatSync(fd).size;
+      if (bytes > limit) return { kind: 'big', bytes };
+      const buffer = Buffer.alloc(bytes);
+      let got = 0;
+      while (got < bytes) {
+        const n = readSync(fd, buffer, got, bytes - got, got);
+        if (n === 0) break;
+        got += n;
+      }
+      return { kind: 'raw', raw: decoder.decode(buffer.subarray(0, got)) };
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     return { kind: 'missing' };
   }
 }
+
+/** `transcript.json` as it is now. The size is looked at first; a file over the limit is not read. */
+export const readRaw = (l: SessionLayout): RawTranscript => readBounded(transcriptPath(l), TRANSCRIPT_LIMIT_BYTES);
 
 /** Write the history atomically (temp file, rename); with `good`, the file also becomes the last accepted copy. Returns the bytes written. */
 export function writeTranscript(l: SessionLayout, items: readonly ModelMessage[], good: boolean): string {
@@ -55,8 +77,9 @@ export function writeTranscript(l: SessionLayout, items: readonly ModelMessage[]
 }
 
 export function readLastGood(l: SessionLayout): readonly ModelMessage[] | null {
-  if (!existsSync(lastGoodPath(l))) return null;
-  const parsed = parseTranscript(readFileSync(lastGoodPath(l), 'utf8'));
+  const file = readBounded(lastGoodPath(l), TRANSCRIPT_LIMIT_BYTES);
+  if (file.kind !== 'raw') return null;
+  const parsed = parseTranscript(file.raw);
   return parsed.ok ? parsed.items : null;
 }
 
@@ -77,11 +100,8 @@ export function writeAnchor(l: SessionLayout, digest: string): void {
 }
 
 export function readAnchor(l: SessionLayout): string | null {
-  try {
-    return readFileSync(anchorPath(l), 'utf8').trim() || null;
-  } catch {
-    return null;
-  }
+  const file = readBounded(anchorPath(l), ANCHOR_LIMIT_BYTES);
+  return file.kind === 'raw' ? file.raw.trim() || null : null;
 }
 
 /** The history a provider accepted: what a later refusal of an edit goes back to. */

@@ -105,6 +105,32 @@ describe('secret values never reach the result or the output file', () => {
     expect(file).toContain('# [redacted:PROVIDER_API_KEY]');
   });
 
+  test('a job that outlives the command writes its secret later: the late write is masked too, and the result is masked', async () => {
+    const dir = scratch();
+    const out = join(dir, 'out.txt');
+    const r = await runBash({
+      command: `(sleep 1; echo late ${KEY}; echo end$((1+2))) & echo ${KEY} now`,
+      cwd: dir,
+      timeoutS: 20,
+      outputPath: out,
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin' },
+      mask: createMasker({ shellEnv: { PROVIDER_API_KEY: KEY } }),
+      signal: new AbortController().signal,
+      now: () => Date.now(),
+    });
+    expect(r.cancelled ? '' : r.text).toBe('[redacted:PROVIDER_API_KEY] now\n');
+    for (let i = 0; i < 60 && !readFileSync(out, 'utf8').includes('end3'); i++) await Bun.sleep(100);
+    const file = readFileSync(out, 'utf8');
+    expect(file).toContain('late [redacted:PROVIDER_API_KEY]\nend3\n');
+    expect(file).not.toContain(KEY);
+  });
+
+  test('a multi-byte character split across two writes survives the masking', async () => {
+    const dir = scratch();
+    const r = await run(dir, 'printf "\\303"; sleep 0.2; printf "\\251\\n"');
+    expect(r.cancelled ? '' : r.text).toBe('é\n');
+  });
+
   test('a cancelled command’s output file is masked too', async () => {
     const dir = scratch();
     const abort = new AbortController();

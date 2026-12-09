@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { maskFile } from '../../../agent/modes/free/adapters/mask-file.ts';
 import { createMasker } from '../../../agent/tools/mask.ts';
@@ -42,5 +42,12 @@ describe('a command output file is masked in place', () => {
     writeFileSync(path, '');
     maskFile(path, mask);
     expect(readFileSync(path, 'utf8')).toBe('');
+  });
+
+  test('only the bytes there when it was opened are read: a file that never ends cannot keep the loop going', () => {
+    const path = join(scratch(), 'endless');
+    symlinkSync('/dev/zero', path);
+    maskFile(path, mask);
+    expect(existsSync(`${path}.masked`)).toBe(false);
   });
 });
