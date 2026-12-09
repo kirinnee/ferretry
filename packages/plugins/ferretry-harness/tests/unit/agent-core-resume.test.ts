@@ -125,7 +125,7 @@ describe('session/resume', () => {
     should(w.updates().map(update => update.toolCallId ?? update.sessionUpdate)).eql(['c1', 'c2', 'c2']);
   });
 
-  it('gives the next prompt the full context, including the interrupted result, and numbers on from the journal', async () => {
+  it('gives the next prompt the full context, including the interrupted result, and numbers on above the runner last seq', async () => {
     const dir = home();
     crashedJournal(dir);
     const model = fakeModel([say('recovered')]);
@@ -153,8 +153,13 @@ describe('session/resume', () => {
       `tool:${NOT_RUN_RESULT}`,
       'user:continue',
     ]);
+    // The journal ends at 10 but the runner recorded up to 100: what is new is numbered above 100, never reusing a seq it holds.
     const all = readJournal(journalOf(dir)).events.map(event => event.seq);
-    should(all).eql(all.map((_, index) => index + 1));
+    const old = all.filter(seq => seq <= 100);
+    should(old).eql(old.map((_, index) => index + 1));
+    const fresh = all.filter(seq => seq > 100);
+    should(fresh.length).be.above(0);
+    should(fresh).eql(fresh.map((_, index) => 101 + index));
   });
 
   it('drops a torn last line, says so on stderr, and goes on from the last good event', async () => {

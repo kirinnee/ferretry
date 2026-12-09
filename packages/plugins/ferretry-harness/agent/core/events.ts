@@ -79,11 +79,15 @@ export const JournalEventSchema = z.discriminatedUnion('kind', [
     size: z.number().nonnegative().optional(),
     costUsd: z.number().nonnegative().optional(),
   }),
-  /** The model's view REPLACED by the mode (an adopted edit, a prune, a compaction): a resume restores exactly this. */
+  /**
+   * The model's view CHANGED by the mode (an adopted edit, a prune, a compaction), as a DIFF so the journal grows with what is new
+   * and not with the history: the first `keep` messages stay, the rest are replaced by `append`. A resume restores exactly this.
+   */
   z.object({
     ...base,
     kind: z.literal('history'),
-    messages: z.array(MessageSchema),
+    keep: z.number().int().nonnegative(),
+    append: z.array(MessageSchema),
     /** Set when the replacement was a compaction: the chat shows a divider. */
     compaction: z
       .object({

@@ -87,7 +87,7 @@ export class Conversation {
         return;
       }
       case 'history':
-        this.#messages = structuredClone(event.messages) as never;
+        this.#messages = [...this.#messages.slice(0, event.keep), ...(structuredClone(event.append) as never[])];
         return;
       case 'usage': {
         this.#lastUsage = {

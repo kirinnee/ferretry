@@ -94,6 +94,17 @@ export function readConfig(env: AgentEnv): Config | string {
   return { plan, maxSteps: steps ?? DEFAULT_MAX_STEPS, maxCostUsd, contextTokens: context, compactAt };
 }
 
+/**
+ * What a tool's shell may see: the launch's environment WITHOUT the provider's key (a tool never needs it) and without the owner's
+ * `FY_TOKEN`. `FY_SESSION_TOKEN` (and the board capability) are KEPT on purpose: `fy` must work from the ferret's bash as it does
+ * in every other harness. The one function both modes use.
+ */
+export function shellEnvOf(vars: Readonly<Record<string, string>>, plan: ProviderPlan): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(vars)) if (name !== plan.keyVar && name !== 'FY_TOKEN') out[name] = value;
+  return out;
+}
+
 /** Hides the provider's key wherever it would otherwise reach the chat (an MCP server's echo of it, a tool's output). */
 function maskOf(secrets: readonly string[]): (text: string) => string {
   const values = secrets.filter(value => value.length >= 8);
@@ -116,12 +127,13 @@ export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSess
   const { plan } = config;
   const provider = createProvider(plan, provided);
   const mask = maskOf([provided[plan.keyVar] ?? '']);
-  // What a tool's shell may see: the launch's environment WITHOUT the provider's key (a tool never needs it) and without any Ferretry
-  // credential. The key's name is still passed, so a tool masks the value should it turn up in an output anyway.
-  const shellEnv: Record<string, string> = {};
-  for (const [name, value] of Object.entries(provided)) if (name !== plan.keyVar) shellEnv[name] = value;
+  const shellEnv = shellEnvOf(env.vars, plan);
+  // Names whose VALUES are masked wherever they would reach the chat, though only the key is kept out of the shell.
   const secretEnvNames = [plan.keyVar, ...CREDENTIAL_VARIABLES];
-  const modeFor = (deps: ModeDeps): ModeDriver => (mode === 'free' ? freeMode(deps) : strictMode(deps));
+  // Free mode builds its one bash tool from the SAME shell environment strict mode's tools get, and masks the same names.
+  const freeDeps = { shellEnv, secretVars: secretEnvNames };
+  const modeFor = (deps: ModeDeps): ModeDriver =>
+    mode === 'free' ? freeMode({ ...deps, ...freeDeps }) : strictMode(deps);
   const peer = new RpcPeer(io);
   const agent = new AcpAgent(
     {

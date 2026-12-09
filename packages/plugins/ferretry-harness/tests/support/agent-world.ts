@@ -150,6 +150,8 @@ export function world(options: {
   readonly tools: ToolHost;
   readonly driver?: ModeDriver;
   readonly limits?: AgentDeps['limits'];
+  /** Replaces the default tool opening (a test that needs the `note` it is handed). */
+  readonly openTools?: AgentDeps['openTools'];
   /** Which option to pick when the agent asks; default allow. */
   readonly permission?: (frame: Frame) => 'allow_once' | 'reject_once' | 'hold';
 }): World {
@@ -168,7 +170,7 @@ export function world(options: {
       modelInfo: () => ({ providerId: 'test', limit: { context: 1000 } }),
       facts: async () => ({ skills: [], readableRoots: [home] }),
       instructions: async () => [],
-      openTools: async () => ({ host: options.tools, dispose: async () => undefined }),
+      openTools: options.openTools ?? (async () => ({ host: options.tools, dispose: async () => undefined })),
       limits: options.limits ?? { maxSteps: 20 },
       now: () => new Date(Date.UTC(2026, 11, 8, 12, 0, n++)),
       newId: () => 'sess-1',

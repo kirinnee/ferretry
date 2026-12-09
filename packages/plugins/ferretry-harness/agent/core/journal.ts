@@ -74,7 +74,11 @@ export class JournalWriter {
   }
 
   /** Opens (creating, 0600, in a 0700 folder) and cuts off a torn tail so the next line never glues onto it. */
-  static open(path: string, read: JournalRead, now: () => Date): JournalWriter {
+  /**
+   * `floor` is the highest seq the runner is known to have recorded (`_meta.lastSeq` of a resume): numbering starts above the larger of it
+   * and the journal's own last line, so a tail lost before it reached the disk can never make a new event reuse a seq the runner has.
+   */
+  static open(path: string, read: JournalRead, now: () => Date, floor = 0): JournalWriter {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     const fd = openSync(path, 'a+', 0o600);
     try {
@@ -83,7 +87,7 @@ export class JournalWriter {
       closeSync(fd);
       throw new Error('the journal could not be opened for writing');
     }
-    const last = read.events.at(-1)?.seq ?? 0;
+    const last = Math.max(read.events.at(-1)?.seq ?? 0, Number.isSafeInteger(floor) ? floor : 0);
     return new JournalWriter(fd, last, now);
   }
 

@@ -127,7 +127,7 @@ describe('what a journal adds up to', () => {
   it('restores the model view a mode replaced', () => {
     const conversation = build([
       { kind: 'user', text: 'old' },
-      { kind: 'history', messages: [{ role: 'user', content: 'summary' }] },
+      { kind: 'history', keep: 0, append: [{ role: 'user', content: 'summary' }] },
       { kind: 'user', text: 'new' },
     ]);
     should(conversation.messages).eql([

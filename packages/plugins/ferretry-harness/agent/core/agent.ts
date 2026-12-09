@@ -170,6 +170,11 @@ export class AcpAgent implements RpcHandlers {
     if (parsed.success) this.#sessions.get(parsed.data.sessionId)?.running?.abort.abort();
   }
 
+  /** Input closed: every running turn is told to stop at once, so none keeps calling the model while the others wind down. */
+  inputClosed(): void {
+    for (const session of this.#sessions.values()) session.running?.abort.abort();
+  }
+
   /** The runner closed our input (or the process is ending): stop every turn and release every session. */
   async shutdown(): Promise<void> {
     const live = [...this.#sessions.values()];
@@ -183,8 +188,16 @@ export class AcpAgent implements RpcHandlers {
   async #new(params: z.infer<typeof NewParams>): Promise<unknown> {
     const id = this.deps.newId();
     const read = readJournal(this.#journalPath(id));
-    const live = await this.#open(id, params.cwd, params.mcpServers, read, []);
+    const opened = await this.#open(id, params.cwd, params.mcpServers, read, [], 0);
+    const { live } = opened;
     this.#sessions.set(id, live);
+    // Anything a tool said while opening goes out AFTER this reply: the runner learns the session id from it.
+    live.ready = new Promise<void>(resolve => {
+      setTimeout(() => {
+        for (const event of opened.early) live.log.send(event);
+        resolve();
+      }, 0);
+    });
     return { sessionId: id };
   }
 
@@ -200,7 +213,7 @@ export class AcpAgent implements RpcHandlers {
       this.#replay(existing, lastSeq ?? existing.log.conversation.lastSeq, read.events);
       return {};
     }
-    const live = await this.#open(sessionId, params.cwd, params.mcpServers, read, read.events);
+    const { live } = await this.#open(sessionId, params.cwd, params.mcpServers, read, read.events, lastSeq ?? 0);
     this.#sessions.set(sessionId, live);
     // The runner only learns the session id from THIS response, so the replay goes out after it, before any prompt.
     const from = lastSeq ?? read.events.at(-1)?.seq ?? 0;
@@ -220,16 +233,20 @@ export class AcpAgent implements RpcHandlers {
     mcpServers: readonly unknown[],
     read: ReturnType<typeof readJournal>,
     events: readonly JournalEvent[],
-  ): Promise<Live> {
+    seqFloor: number,
+  ): Promise<{ readonly live: Live; readonly early: readonly JournalEvent[] }> {
     const conversation = new Conversation();
     for (const event of events) conversation.apply(event);
-    const writer = JournalWriter.open(this.#journalPath(id), read, this.deps.now);
+    const writer = JournalWriter.open(this.#journalPath(id), read, this.deps.now, seqFloor);
     const log = new SessionLog(id, writer, conversation, update =>
       this.peer.notify('session/update', { sessionId: id, update }),
     );
     for (const body of conversation.closing(call => titleOf(call.name, call.input))) log.record(body);
     const facts = await this.deps.facts(cwd).catch(() => ({ skills: [], readableRoots: [this.deps.home] }));
     const lifetime = new AbortController();
+    // Notes written while the tools open are journaled now and sent later (`early`): nothing may reach the runner before the reply.
+    const early: JournalEvent[] = [];
+    let opening = true;
     let tools: ToolSession;
     try {
       tools = await this.deps.openTools({
@@ -237,13 +254,18 @@ export class AcpAgent implements RpcHandlers {
         mcpServers,
         readableRoots: facts.readableRoots,
         signal: lifetime.signal,
-        note: text => void log.emit({ kind: 'note', text: text.slice(0, 500) }),
+        note: text => {
+          const body = { kind: 'note' as const, text: text.slice(0, 500) };
+          if (opening) early.push(log.record(body, false));
+          else log.emit(body);
+        },
       });
     } catch {
       log.close();
       throw new RpcError(INTERNAL, 'the tools could not be started');
     }
-    return {
+    opening = false;
+    const live: Live = {
       id,
       cwd,
       log,
@@ -256,6 +278,7 @@ export class AcpAgent implements RpcHandlers {
       running: undefined,
       ready: Promise.resolve(),
     };
+    return { live, early };
   }
 
   #replay(live: Live, after: number, events: readonly JournalEvent[]): void {

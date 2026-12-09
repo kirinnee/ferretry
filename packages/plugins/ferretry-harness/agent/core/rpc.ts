@@ -41,6 +41,8 @@ export interface RpcAnswer {
 export interface RpcHandlers {
   request(method: string, params: unknown): Promise<unknown>;
   notification(method: string, params: unknown): void;
+  /** The runner closed our input: called once, BEFORE waiting on the requests still running, so nothing keeps working for nobody. */
+  inputClosed?(): void;
 }
 
 export class RpcPeer {
@@ -119,6 +121,11 @@ export class RpcPeer {
       running.add(task);
     };
     for await (const text of this.io.lines) line(text);
+    try {
+      handlers.inputClosed?.();
+    } catch {
+      this.io.log('closing the sessions failed');
+    }
     // Input is closed: nothing can answer an ask any more.
     for (const resolve of [...this.#waiting.values()]) resolve({ error: { code: INTERNAL, message: 'closed' } });
     await Promise.allSettled([...running]);

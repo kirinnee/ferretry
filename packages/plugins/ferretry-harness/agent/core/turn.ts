@@ -6,6 +6,7 @@
  * Per tool: announce (`tool-call`) → ask the person when its kind can change something → `tool-start` (fsync) → run →
  * `tool-result` (fsync). A crash after `tool-start` leaves the tool's effect unknown; a resume says so and never runs it again.
  */
+import { historyBody } from './history-diff.ts';
 import { allowed, needsAsk, titleOf } from './permission.ts';
 import { boundInput } from './updates.ts';
 import type { ToolCall } from './conversation.ts';
@@ -140,23 +141,19 @@ async function modelStep(
   let offered = false;
   for (;;) {
     const input = log.conversation.messages;
-    const prepared = await driver.prepareCall({ messages: input, step, signal, ...counts(log) });
-    if (prepared.messages !== input || prepared.compaction !== undefined)
-      log.emit(
-        {
-          kind: 'history',
-          messages: structuredClone(prepared.messages) as never,
-          ...(prepared.compaction === undefined ? {} : { compaction: prepared.compaction }),
-        },
-        true,
-      );
-
     const buffer = new ChunkBuffer(log, deps.flushMs ?? FLUSH_MS);
     const seen = new Seen();
     let stopped: { readonly reason: ModelStop; readonly message: readonly AssistantPart[] } | undefined;
     let text = '';
-    const startedAt = log.nextSeq;
+    let startedAt = log.nextSeq;
     try {
+      // A mode that throws here ends the turn like a provider failure does: journaled `ended`, with its sentence.
+      const prepared = await driver.prepareCall({ messages: input, step, signal, ...counts(log) });
+      // Only what CHANGED is journaled: a mode hands back a fresh array every call, and writing it whole each step is quadratic.
+      const changed = historyBody(input, prepared.messages, prepared.compaction);
+      if (changed !== undefined) log.emit(changed, true);
+      // A retry is allowed only while nothing of THIS attempt reached the chat: the history line above is not part of it.
+      startedAt = log.nextSeq;
       const request = {
         system: prepared.system ?? (await driver.system(deps.env)),
         // A snapshot: the live view grows as the turn goes on, and a request already handed to a provider must not.
@@ -187,11 +184,7 @@ async function modelStep(
           const compacted = await driver.compactNow(signal).catch(() => undefined);
           if (compacted !== undefined) {
             log.emit(
-              {
-                kind: 'history',
-                messages: structuredClone(compacted.messages) as never,
-                compaction: compacted.compaction,
-              },
+              historyBody(log.conversation.messages, compacted.messages, compacted.compaction) as EventBody,
               true,
             );
             continue;
