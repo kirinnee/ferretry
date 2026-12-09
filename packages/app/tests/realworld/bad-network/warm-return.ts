@@ -39,7 +39,7 @@ import {
   talkOf,
 } from './chat.ts';
 import { describeRoutes, observeSockets, type RouteEntry, routeBytes, type SocketMark } from './phases.ts';
-import { prepareKeeper, screenText } from './phone.ts';
+import { prepareKeeper, readDropsSince, screenText } from './phone.ts';
 import { wordsOf } from './talk.ts';
 import type { World } from './world.ts';
 
@@ -284,6 +284,12 @@ export const warmReturn = async (chat: Chat, out: Out): Promise<void> => {
         cell(out, `warmQuietRoutesN${count}`, 'text').values.push(whole.routes);
         options.log(
           `warm return N=${count} run ${run}: held chat ${markerAt === undefined ? 'never' : `${markerAt - navigatedAt} ms`}, ${drawn.length}/${tokens.length} new shown${times.length === tokens.length ? ` at ${Math.max(...times) - navigatedAt} ms` : ''}, ${atShown.delivered} B delivered by then, ${whole.delivered} B when quiet`,
+        );
+        // What the app itself logged as an ACCEPTED session lost during this return (code, reason, purpose, seconds from the
+        // navigation), so a held session the browser's own keepalive closed is seen rather than inferred from the bytes.
+        const dropped = await readDropsSince(page, navigatedAt);
+        options.log(
+          `warm return N=${count} run ${run}: drop log ${JSON.stringify(dropped.map(drop => [drop.code, drop.reason, drop.purpose, Math.round((drop.at - navigatedAt) / 100) / 10]))}`,
         );
       } catch (error) {
         world.setProfile(target);
