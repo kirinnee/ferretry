@@ -11,6 +11,7 @@ import {
   registeredBackgroundViews,
   registeredConnect,
   registeredDevicePanels,
+  registeredPasskey,
 } from '../../../src/connect/provides.ts';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
@@ -18,6 +19,7 @@ import { directDial, type SocketLike } from '../../../src/session/direct-dial.ts
 import { WebCryptoRelayCrypto } from '../../../src/session/webcrypto.ts';
 import { toBase64Url } from '../../../src/session/wire/index.ts';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
+import type { HeldStores } from '../../../src/storage/held-store.ts';
 import { type KeyValueStore, memoryStore } from '../../../src/storage/records.ts';
 import { RecordingTransport } from './recording-transport.ts';
 
@@ -35,7 +37,15 @@ import { RecordingTransport } from './recording-transport.ts';
  * against a real listener (the first end-to-end proof of it on 5.0), not a fixture bug.
  */
 
+/** A device the daemon knows: its id and the key it proves each session with. */
+interface PairedDevice {
+  readonly deviceId: string;
+  readonly handle: ReturnType<WebCryptoRelayCrypto['deviceKeyHandle']>;
+}
+
 export interface AppSession {
+  /** The paired device this page runs as: a reload is `openApp(..., { continueFrom })` over it. */
+  readonly device: PairedDevice;
   readonly runtime: ShellRuntime;
   readonly daemons: DaemonList;
   readonly storage: KeyValueStore;
@@ -131,6 +141,15 @@ export async function openApp(
   app: Pick<Release, 'surfaces' | 'appVersion'>,
   options: {
     readonly grants: 'full' | 'limited';
+    /** A RELOAD: the same paired device and the same browser storage (the daemon list, the remembered shape), not a new pairing. */
+    readonly continueFrom?: AppSession;
+    /** The device's sealed held reads (IndexedDB in a page), which outlive a reload when the same stores are handed again. */
+    readonly held?: HeldStores;
+    /**
+     * The page carries Access's passkey prompt, as `main.tsx` builds it: without one a `401 unlock_required` is only a refusal, and
+     * the shell never learns the machine is locked. No ceremony is ever run (the fixture has no authenticator).
+     */
+    readonly passkey?: true;
     readonly production?: ProductionCarrier;
     /** The stamp this app says it was built with; omitted, this build's own (0 in a test). */
     readonly appBuild?: number;
@@ -154,55 +173,59 @@ export async function openApp(
       },
     });
 
-  const token = await daemon.adminToken();
-  const mint = await nativeFetch(`${daemon.url}/v1/pair/code`, {
-    method: 'POST',
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ grants: options.grants }),
-  });
-  // A refusal's body is its sentence and code (no credential); an answer's is the live code, never shown.
-  if (!mint.ok)
-    throw new Error(
-      `minting a pairing code answered HTTP ${mint.status}: ${(await mint.text()).slice(0, 400)}\n${daemon.diagnose()}`,
-    );
-  const text = await mint.text();
-  let code: unknown;
-  let mintedDaemonId: unknown;
-  try {
-    const minted = JSON.parse(text) as { code?: unknown; daemonId?: unknown };
-    code = minted.code;
-    mintedDaemonId = minted.daemonId;
-  } catch {
-    code = undefined;
-  }
-  // The body is shown only when it holds no code (so it is no credential): its type and first bytes name what answered.
-  if (typeof code !== 'string')
-    throw new Error(
-      `minting a pairing code answered HTTP ${mint.status} (${mint.headers.get('content-type')}) with no code: ${text.slice(0, 300)}\n${daemon.diagnose()}`,
-    );
-
   const daemonId = daemon.host.identity.daemonId;
-  // The QR carries the minted id; a session dialled with the kernel's id must be the same daemon (never print the code).
-  if (mintedDaemonId !== daemonId)
-    throw new Error(`the pairing code names daemon ${String(mintedDaemonId)} but the kernel answers as ${daemonId}`);
-  const device = await crypto.generateDeviceKey();
-  const handle = crypto.deviceKeyHandle(device.privateKey);
-  const outcome = await pairOverDirect(
-    crypto,
-    direct,
-  )({
-    address: daemon.url,
-    daemonId,
-    code,
-    key: {
-      deviceName: 'two-release fixture',
-      publicKey: toBase64Url(device.publicKeySpki),
-      key: handle,
-      save: async () => {},
-    },
-  });
-  const deviceId = (outcome.response as { deviceId?: unknown }).deviceId;
-  if (typeof deviceId !== 'string') throw new Error('the pairing answer named no device');
+  const pairNewDevice = async (): Promise<PairedDevice> => {
+    const token = await daemon.adminToken();
+    const mint = await nativeFetch(`${daemon.url}/v1/pair/code`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ grants: options.grants }),
+    });
+    // A refusal's body is its sentence and code (no credential); an answer's is the live code, never shown.
+    if (!mint.ok)
+      throw new Error(
+        `minting a pairing code answered HTTP ${mint.status}: ${(await mint.text()).slice(0, 400)}\n${daemon.diagnose()}`,
+      );
+    const text = await mint.text();
+    let code: unknown;
+    let mintedDaemonId: unknown;
+    try {
+      const minted = JSON.parse(text) as { code?: unknown; daemonId?: unknown };
+      code = minted.code;
+      mintedDaemonId = minted.daemonId;
+    } catch {
+      code = undefined;
+    }
+    // The body is shown only when it holds no code (so it is no credential): its type and first bytes name what answered.
+    if (typeof code !== 'string')
+      throw new Error(
+        `minting a pairing code answered HTTP ${mint.status} (${mint.headers.get('content-type')}) with no code: ${text.slice(0, 300)}\n${daemon.diagnose()}`,
+      );
+
+    // The QR carries the minted id; a session dialled with the kernel's id must be the same daemon (never print the code).
+    if (mintedDaemonId !== daemonId)
+      throw new Error(`the pairing code names daemon ${String(mintedDaemonId)} but the kernel answers as ${daemonId}`);
+    const device = await crypto.generateDeviceKey();
+    const handle = crypto.deviceKeyHandle(device.privateKey);
+    const outcome = await pairOverDirect(
+      crypto,
+      direct,
+    )({
+      address: daemon.url,
+      daemonId,
+      code,
+      key: {
+        deviceName: 'two-release fixture',
+        publicKey: toBase64Url(device.publicKeySpki),
+        key: handle,
+        save: async () => {},
+      },
+    });
+    const deviceId = (outcome.response as { deviceId?: unknown }).deviceId;
+    if (typeof deviceId !== 'string') throw new Error('the pairing answer named no device');
+    return { deviceId, handle };
+  };
+  const { deviceId, handle } = options.continueFrom?.device ?? (await pairNewDevice());
 
   const claims: DeviceClaims = {
     claim: async () => ({ deviceId, key: handle, appSession: toBase64Url(crypto.randomBytes(16)) }),
@@ -211,7 +234,7 @@ export async function openApp(
     },
     forget: async () => {},
   };
-  const storage = memoryStore();
+  const storage = options.continueFrom?.storage ?? memoryStore();
   const daemons = new DaemonList({ storage, now: () => 1 });
   daemons.add({
     daemon: daemonId,
@@ -288,11 +311,25 @@ export async function openApp(
   const closeAll = (): void => {
     for (const transport of [...opened]) transport.close?.();
   };
+  const passkey =
+    options.passkey === true
+      ? registeredPasskey(app.surfaces as readonly SurfaceEntry[], {
+          clientOf: (daemon, plugin) => runtime.client(daemon, plugin),
+          daemons,
+          origin: 'https://pwa.example.test',
+          credentials: {
+            create: () => Promise.reject(new Error('the fixture has no authenticator')),
+            get: () => Promise.reject(new Error('the fixture has no authenticator')),
+          },
+        })
+      : undefined;
   const runtime = new ShellRuntime({
     appVersion: app.appVersion,
     ...(options.appBuild === undefined ? {} : { appBuild: options.appBuild }),
     surfaces: app.surfaces,
     daemons,
+    ...(options.held === undefined ? {} : { held: options.held }),
+    ...(passkey === undefined ? {} : { passkey: () => passkey.passkey }),
     connect: async paired => {
       const transport: DaemonTransport | undefined = await connect(paired);
       if (transport === undefined) return undefined;
@@ -311,6 +348,7 @@ export async function openApp(
     daemons,
     storage,
     daemonId,
+    device: { deviceId, handle },
     close: () => {
       closed = true;
       daemons.remove(daemonId);

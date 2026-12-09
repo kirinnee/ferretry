@@ -1,5 +1,5 @@
 /**
- * Settings › This device › Voice › READ REPLIES ALOUD (F137 slice 2; `docs/voice.md` › Auto-read replies).
+ * Settings › This device › Voice › READ REPLIES ALOUD (F137 slice 2; `docs/voice/reply-voice.md` › Auto-read replies).
  *
  * The device's own choices for hearing a ferret's reply: whether a finished turn is read on its own
  * ("Auto-read replies", OFF until chosen), which voice, how fast, how long one reading may run, and
