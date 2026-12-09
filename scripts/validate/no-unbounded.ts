@@ -40,8 +40,23 @@
  * (`route`, `taskRoute`, `ferretRead`, `memberRoute`): every later call of the new name would be invisible to the count. A route that declares BOTH `idempotent` and `naturallyIdempotent` is refused too
  * (a route names one, never both): that is a contradiction, not a count, so no ledger line can allow it.
  *
- * THE LEDGER (`scripts/validate/unbounded-allowlist.txt`): `<count> <path>::<rule>  # <why>`, EXACT BOTH WAYS, like the
- * sync-IO ledger: more fails (a new unbounded read) and fewer fails too (lower the line), so the file is the true inventory.
+ * THE LEDGER: one file PER PACKAGE, `<package>/unbounded-ledger.txt` (a package's own folder, so a PR that touches its own
+ * package's ledger touches no shared file, and One Folder does not count it as an outside file). A line is
+ * `<count> <path>::<rule>  # <class>: <why it may stay>` and is EXACT BOTH WAYS, like the sync-IO ledger: more fails (a new
+ * unbounded read) and fewer fails too (lower the line), so the files together are the true inventory, which only ever
+ * shrinks. A line lives only in the ledger of the package that owns its path (`packages/core/<id>`, `packages/plugins/<id>`,
+ * `packages/<name>`): one in another file, or for a path no package owns, is refused with a sentence saying where it goes.
+ * Never raise a line to make CI pass: bound the read (an index and a cursor, a bounded tail, a LIMIT, a maxBytes) or say on
+ * its line why it cannot grow.
+ *
+ *   Classes (the word after `#`):
+ *   today    counted when the gate was built (CORE-8, 2026-12-08; unmarked-write: CORE-8b, 2026-12-09). Not reviewed per site; the
+ *            PR that bounds one lowers its line (Find CORE-9…18 and the ferret index CORE-21 retire most walks; CORE-1b's cap
+ *            retires json-state).
+ *   bounded  a read kept on purpose, with the bound named on its line.
+ *
+ * An `unmarked-write` line shrinks when its route gets `idempotent: { windowHours, reconcile }` (needs a receipt: CORE-6b) or
+ * `naturallyIdempotent: <reason>` (a repeat is harmless: say why). A NEW write route is never ledgered: it carries a mark.
  *
  * Usage: `bun scripts/validate/no-unbounded.ts <repo root> [--print]` (`--print` writes today's counts as ledger lines);
  * exits 0 clean, 1 a violation, 2 a broken gate.
@@ -51,7 +66,52 @@ import { posix, resolve } from 'node:path';
 import { parseSync } from 'oxc-parser';
 import { parseLedger } from './no-sync-io.ts';
 
-export const LEDGER = 'scripts/validate/unbounded-allowlist.txt';
+/** The ledger file's name; one sits in each package's own folder. */
+export const LEDGER_FILE = 'unbounded-ledger.txt';
+const LEDGER_SCOPE = ':(glob)packages/**/unbounded-ledger.txt';
+
+/** The package folder that owns a repo-relative path (`packages/core/<id>`, `packages/plugins/<id>`, `packages/<name>`); undefined outside every package. */
+export function packageOf(path: string): string | undefined {
+  const parts = path.split('/');
+  if (parts[0] !== 'packages') return undefined;
+  const depth = parts[1] === 'core' || parts[1] === 'plugins' ? 3 : 2;
+  return parts.length > depth ? parts.slice(0, depth).join('/') : undefined;
+}
+
+export interface LedgerFile {
+  /** Repo-relative path of the ledger file. */
+  readonly path: string;
+  readonly text: string;
+}
+
+/** Every package's ledger read together: the allowed counts, malformed lines, and each line filed under the wrong package. */
+export function readLedgers(files: readonly LedgerFile[]): {
+  readonly allowed: ReadonlyMap<string, number>;
+  readonly malformed: readonly string[];
+  readonly misfiled: readonly string[];
+} {
+  const allowed = new Map<string, number>();
+  const malformed: string[] = [];
+  const misfiled: string[] = [];
+  for (const file of files) {
+    const parsed = parseLedger(file.text);
+    malformed.push(...parsed.malformed.map(line => `${file.path} ${line}`));
+    for (const [key, count] of parsed.allowed) {
+      const path = key.split('::')[0] ?? '';
+      const owner = packageOf(path);
+      if (owner === undefined)
+        misfiled.push(
+          `  ${file.path}: ${key} belongs to no package, so no ledger can hold it (a ledger line names a file under packages/)`,
+        );
+      else if (`${owner}/${LEDGER_FILE}` !== file.path)
+        misfiled.push(
+          `  ${file.path}: ${key} belongs in ${owner}/${LEDGER_FILE}, the ledger of the package that owns that file`,
+        );
+      else allowed.set(key, (allowed.get(key) ?? 0) + count);
+    }
+  }
+  return { allowed, malformed, misfiled };
+}
 
 export type Rule = 'walk' | 'whole-read' | 'sqlite' | 'json-state' | 'unmarked-write';
 
@@ -582,7 +642,7 @@ export function scanSource(
   return { hits, aliases, bothMarks: rules.has('unmarked-write') ? bothMarks : [] };
 }
 
-function trackedFiles(root: string, scopes: readonly string[]): readonly string[] {
+function listTracked(root: string, scopes: readonly string[]): readonly string[] {
   const listed = Bun.spawnSync(['git', 'ls-files', '--', ...scopes], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
   if (listed.exitCode !== 0) {
     console.error(`❌ git ls-files failed: ${listed.stderr.toString()}`);
@@ -591,8 +651,12 @@ function trackedFiles(root: string, scopes: readonly string[]): readonly string[
   return listed.stdout
     .toString()
     .split('\n')
-    .filter(path => path.endsWith('.ts') && isProduct(path));
+    .filter(path => path !== '');
 }
+
+/** Tracked product TypeScript under the scopes. */
+const trackedFiles = (root: string, scopes: readonly string[]): readonly string[] =>
+  listTracked(root, scopes).filter(path => path.endsWith('.ts') && isProduct(path));
 
 /** `<path>::<rule>` → count, over the whole repository's scopes. Exits 2 on a file that will not parse. */
 export function countRepository(root: string): {
@@ -649,17 +713,22 @@ if (import.meta.main) {
     for (const key of [...counts.keys()].sort()) console.log(`${String(counts.get(key))} ${key}`);
     process.exit(0);
   }
-  let ledgerText: string;
-  try {
-    ledgerText = readFileSync(resolve(root, LEDGER), 'utf8');
-  } catch {
-    console.error(`❌ the unbounded-read ledger is missing: ${LEDGER}`);
+  const ledgerFiles: LedgerFile[] = [];
+  for (const path of listTracked(root, [LEDGER_SCOPE])) {
+    try {
+      ledgerFiles.push({ path, text: readFileSync(resolve(root, path), 'utf8') });
+    } catch {
+      continue; // Deleted in the working tree but still in the index: nothing there to read.
+    }
+  }
+  const { allowed, malformed, misfiled } = readLedgers(ledgerFiles);
+  if (malformed.length > 0) {
+    console.error(`❌ an unbounded-read ledger has malformed lines:\n${malformed.map(line => `  ${line}`).join('\n')}`);
     process.exit(2);
   }
-  const { allowed, malformed } = parseLedger(ledgerText);
-  if (malformed.length > 0) {
-    console.error(`❌ ${LEDGER} has malformed lines:\n${malformed.map(line => `  ${line}`).join('\n')}`);
-    process.exit(2);
+  if (misfiled.length > 0) {
+    console.error(`❌ unbounded-read ledger lines are in the wrong file:\n${misfiled.join('\n')}`);
+    process.exit(1);
   }
   if (aliases.length > 0) {
     console.error(
@@ -690,7 +759,9 @@ if (import.meta.main) {
     }
   }
   if (drift.length > 0) {
-    console.error(`❌ unbounded reads and unmarked write routes do not match ${LEDGER}:\n${drift.join('\n')}`);
+    console.error(
+      `❌ unbounded reads and unmarked write routes do not match their package ledgers (<package>/${LEDGER_FILE}):\n${drift.join('\n')}`,
+    );
     console.error(`
 The daemon's main thread answers every client, and a read that grows with history (a whole folder or collection,
 a whole file, a json document with no maxBytes, a query with no LIMIT) costs more every day. Read one page: an index,
