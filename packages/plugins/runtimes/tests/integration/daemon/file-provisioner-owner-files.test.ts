@@ -2,7 +2,7 @@
  * V-B28 / E-270: keep owner entries and refresh only entries proven written by Ferretry. All fixtures are synthetic.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { appendFile, mkdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, readdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FleetApplyFailureError, type FleetApplyPlan } from '../../../daemon/lib/provisioning.ts';
 import type { FleetDisk } from '../../../daemon/adapters/fleet-disk.ts';
@@ -90,6 +90,106 @@ describe('a copied folder in a runtime home', () => {
     const { outcome } = await applyHooks(world, 'new-guard');
     expect(await readFile(join(hooks, 'pre.sh'), 'utf8')).toBe(`${bytes}\nowner appendix\n`);
     expect(outcome.skipped?.map(entry => entry.path)).toContain(join(hooks, 'pre.sh'));
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    'keeps a folder inside a copy that it cannot read whole and names it, refreshing the rest',
+    async () => {
+      const world = await fleetWorld();
+      const { hooks } = await applyHooks(world, 'old-guard');
+      const nested = join(hooks, 'nested');
+      await mkdir(nested);
+      await writeFile(join(nested, 'mine.sh'), 'owner');
+      await chmod(nested, 0o000);
+      let outcome: Awaited<ReturnType<typeof applyHooks>>['outcome'];
+      try {
+        ({ outcome } = await applyHooks(world, 'new-guard'));
+      } finally {
+        await chmod(nested, 0o755);
+      }
+
+      expect(await readFile(join(hooks, 'pre.sh'), 'utf8')).toBe('new-guard');
+      expect(await readFile(join(nested, 'mine.sh'), 'utf8')).toBe('owner');
+      expect(outcome.skipped?.map(entry => entry.path)).toContain(nested);
+    },
+  );
+
+  it('keeps the person’s own value for a key the plan fills member by member when theirs is not a map, and says so', async () => {
+    const world = await fleetWorld();
+    const config = join(world.fleet, 'claude.json');
+    await writeFile(config, JSON.stringify({ mcpServers: 'written by hand, not a map', other: 1 }));
+
+    const result = await world.provisioner().apply({
+      manifest: manifest(),
+      manifestPath: join(world.fleet, 'manifest.json'),
+      operations: [
+        {
+          kind: 'settings',
+          path: config,
+          format: 'json',
+          mode: 0o600,
+          preserveExisting: true,
+          replaceKeys: ['mcpServers'],
+          layers: [{ from: 'inline', settings: { mcpServers: { github: { command: 'gh' } } } }],
+        },
+      ],
+    });
+
+    expect(JSON.parse(await readFile(config, 'utf8'))).toEqual({ mcpServers: 'written by hand, not a map', other: 1 });
+    expect(result.skipped).toContainEqual({
+      path: config,
+      reason: 'mcpServers is not what Ferretry writes there; Ferretry left it',
+    });
+  });
+
+  it('sweeps a directory the plan owns outright down to its keep list, leaving a name a batch reserves alone', async () => {
+    const world = await fleetWorld();
+    const skills = join(world.fleet, 'homes', 'one', 'skills');
+    await mkdir(join(skills, 'kept'), { recursive: true });
+    await mkdir(join(skills, 'stale-dir'), { recursive: true });
+    await writeFile(join(skills, 'stale-dir', 'SKILL.md'), 'old');
+    await writeFile(join(skills, 'stale-file'), 'old');
+    await writeFile(join(skills, '.fy-fleet-backup-reserved'), 'a batch’s own backup');
+
+    await world.provisioner().apply({
+      manifest: manifest(),
+      manifestPath: join(world.fleet, 'manifest.json'),
+      operations: [{ kind: 'prune-directory', path: skills, keep: ['kept'] }],
+    });
+
+    expect((await readdir(skills)).toSorted()).toEqual(['.fy-fleet-backup-reserved', 'kept']);
+  });
+
+  it('leaves a prune of a directory that is not there to do nothing', async () => {
+    const world = await fleetWorld();
+
+    const result = await world.provisioner().apply({
+      manifest: manifest(),
+      manifestPath: join(world.fleet, 'manifest.json'),
+      operations: [{ kind: 'prune-directory', path: join(world.fleet, 'homes', 'none', 'skills'), keep: [] }],
+    });
+
+    expect(result.operationCount).toBe(1);
+  });
+
+  it('does not prune a managed-looking wrapper too large to read, and reports it untouched', async () => {
+    const world = await fleetWorld();
+    const bin = join(world.fleet, 'bin');
+    await mkdir(bin, { recursive: true });
+    const big = join(bin, 'big');
+    await writeFile(big, `# ferretry-managed\n#${'x'.repeat(4 * 1024 * 1024)}\n`);
+
+    const result = await world.provisioner().apply({
+      manifest: manifest(),
+      manifestPath: join(world.fleet, 'manifest.json'),
+      operations: [{ kind: 'prune', path: bin, marker: 'ferretry-managed', keep: [] }],
+    });
+
+    expect(await readdir(bin)).toEqual(['big']);
+    expect(result.skipped).toContainEqual({
+      path: big,
+      reason: 'exceeds the read limit; Ferretry left it untouched',
+    });
   });
 
   it('MUST 2 keeps an oversized owner config.toml whole and reports it', async () => {

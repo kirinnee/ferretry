@@ -156,6 +156,8 @@ export interface SqliteTaskStoreOptions {
   readonly categoryOf: (task: Task) => Promise<LaneCategory | undefined>;
   /** This daemon's id: a ref to another machine's card is not a row this store can look up. */
   readonly machineId: () => string | undefined;
+  /** The time a restarted archive is stamped with (the kernel clock). */
+  readonly now: () => string;
 }
 
 interface Loaded {
@@ -550,8 +552,19 @@ export class SqliteTaskStore implements BoardStore {
             expectChanges: 1,
           }
         : {
-            sql: `UPDATE tasks SET ${UPDATE_COLUMNS}, version = version + 1 WHERE id = ? AND version = ?`,
-            params: [...cardParams(row).slice(1), task.id, loaded.version],
+            // A write that leaves the card OPEN brings it back from the archive (H1, as a session's archive does); a write
+            // to a card that stays closed and archived restarts the purge clock (N1): it stays archived, from now.
+            sql: `UPDATE tasks SET ${UPDATE_COLUMNS}${
+              row.closed_at === null
+                ? ', archived_at = NULL'
+                : ', archived_at = CASE WHEN archived_at IS NULL THEN NULL ELSE ? END'
+            }, version = version + 1 WHERE id = ? AND version = ?`,
+            params: [
+              ...cardParams(row).slice(1),
+              ...(row.closed_at === null ? [] : [this.options.now()]),
+              task.id,
+              loaded.version,
+            ],
             expectChanges: 1,
           },
     ];
@@ -758,7 +771,7 @@ const linkStatements = (id: string, rows: readonly LinkRow[]) => [
   })),
 ];
 
-function refusalOf(failure: DbFailure): Error {
+export function refusalOf(failure: DbFailure): Error {
   switch (failure.kind) {
     case 'stale':
       return staleError();

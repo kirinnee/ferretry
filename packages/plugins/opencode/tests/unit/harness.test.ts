@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
-import { definePort, type KernelPorts } from '@ferretry/kernel/contract';
+import { definePort, type KernelPorts, type Redaction } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost, fixedClock } from '@ferretry/kernel/testing';
 import { ModelCatalogSourcesSchema } from '@ferretry/plugin-logins/contract';
@@ -17,6 +17,7 @@ import {
   emptyChildEnvironment,
   harnessConformance,
 } from '@ferretry/core-ferrets/contract/testing';
+import { MASKED, SECRET, standIn } from '../support/masking-stand-in.ts';
 import daemon from '../../daemon/index.ts';
 import { OPENCODE_CONFIG, OPENCODE_SESSIONS } from '../../contract/index.ts';
 
@@ -55,11 +56,21 @@ const harnessOwner = implementDaemon(
   },
 );
 
-async function fixture(options: { version?: string; subscription?: boolean; exportFailure?: boolean } = {}) {
+async function fixture(
+  options: {
+    version?: string;
+    subscription?: boolean;
+    exportFailure?: boolean;
+    redaction?: Redaction;
+    /** The first user message's text in the exported session. */
+    userText?: string;
+  } = {},
+) {
   const calls: { program: string; args: readonly string[]; env: unknown; sealed?: boolean }[] = [];
   const raw = JSON.parse(await readFile(new URL('../fixtures/spike/export-after.json', import.meta.url), 'utf8'));
   const host = await testHost({
     plugins: [harnessOwner, daemon],
+    ...(options.redaction === undefined ? {} : { redaction: options.redaction }),
     clock: fixedClock('2026-11-26T08:00:00Z'),
     uses: {
       logins: {
@@ -110,7 +121,13 @@ async function fixture(options: { version?: string; subscription?: boolean; expo
         return {
           exitCode: options.exportFailure ? 1 : 0,
           signal: null,
-          stdout: JSON.stringify({ ...raw, info: { ...raw.info, id: args[2] } }),
+          stdout: JSON.stringify({
+            ...raw,
+            info: { ...raw.info, id: args[2] },
+            ...(options.userText === undefined
+              ? {}
+              : { messages: [{ ...raw.messages[0], text: options.userText }, ...raw.messages.slice(1)] }),
+          }),
           stderr: '',
         };
       }
@@ -131,6 +148,23 @@ async function fixture(options: { version?: string; subscription?: boolean; expo
 harnessConformance('registered OpenCode V2', async () => {
   const f = await fixture();
   return { harness: f.harness, runner: f.runner, spec: f.spec, deliveredCount: () => 0, deliversElsewhere: true };
+});
+
+describe('CORE-4c-3: OpenCode masks a session through textAsync', () => {
+  test('the transcript equals the sync text’s answer with a planted secret, and never asks the sync text for a large one (cap: 64 MiB export, session-store.ts)', async () => {
+    const gauges = { sync: { big: 0, sliced: 0 }, sliced: { big: 0, sliced: 0 } };
+    const old = await fixture({ redaction: standIn(gauges.sync, false), userText: `use ${SECRET} now` });
+    const now = await fixture({ redaction: standIn(gauges.sliced, true), userText: `use ${SECRET} now` });
+    for (const f of [old, now]) await f.harness.start(f.spec, f.runner, emptyChildEnvironment());
+    const before = await old.harness.transcript.read(old.spec.ferret);
+    const after = await now.harness.transcript.read(now.spec.ferret);
+    expect(after).toEqual(before);
+    expect(JSON.stringify(after)).not.toContain(SECRET);
+    expect(JSON.stringify(after)).toContain(MASKED);
+    expect(gauges.sliced.sliced).toBeGreaterThan(0);
+    expect(gauges.sliced.big).toBe(0);
+    for (const f of [old, now]) await f.host.stop();
+  }, 60_000);
 });
 
 describe('OpenCode private launches', () => {
@@ -269,7 +303,7 @@ describe('OpenCode private launches', () => {
     expect(
       OPENCODE_CONFIG.loosens({ permissionMode: 'skip' }, { permissionMode: 'skip', binary: '/other' }),
     ).toHaveLength(1);
-    expect(OPENCODE_SESSIONS.path).toBe('sessions/*.json');
+    expect(OPENCODE_SESSIONS.path).toBe('bindings/*.json');
     const f = await fixture();
     f.host.setConfig('harness-opencode.yaml', { binary: '/fake/opencode', permissionMode: 'auto' });
     let argv: readonly string[] = [];

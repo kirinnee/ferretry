@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { FerretId, Redaction, StatePort } from '@ferretry/kernel/contract';
 import { ACP_HIGH_SEQ, ACP_PENDING, type AcpRecord, ACP_TRANSCRIPTS } from '../../contract/index.ts';
-import { maskDeep } from '../lib/scrub.ts';
+import { maskDeepAsync, scopeText } from '../lib/scrub.ts';
 
 /** How much of the end of a transcript one read takes: a turn's records are near the end. */
 const TAIL_BYTES = 1024 * 1024;
@@ -33,7 +33,12 @@ export class TranscriptFiles {
     if (records.length === 0) return this.#chains.get(name) ?? Promise.resolve();
     const next = (this.#chains.get(name) ?? Promise.resolve()).then(async () => {
       const masked = await this.redaction
-        .read(scope => records.map(record => maskDeep(record, scope.text) as AcpRecord))
+        .read(async scope => {
+          const text = scopeText(scope);
+          const masked: AcpRecord[] = [];
+          for (const record of records) masked.push((await maskDeepAsync(record, text)) as AcpRecord);
+          return masked;
+        })
         .catch(() => undefined);
       let high = 0;
       let written = true;

@@ -154,5 +154,7 @@ export async function maskedScreen(
   // Last, over the whole screen: every value still standing whole (in a row, or across a real line break) gets its
   // marker. What the readings above covered is already `*` and cannot be matched again.
   await pause();
-  return scope.text(starred.join('\n'));
+  // The one text up to MAX_SCREEN_CHARS long: sliced by work when the scope can, so the loop gets turns inside it too.
+  const joined = starred.join('\n');
+  return scope.textAsync === undefined ? scope.text(joined) : await scope.textAsync(joined);
 }

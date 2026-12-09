@@ -122,6 +122,8 @@ export function transcriptEvidence(events: readonly TranscriptEvent[]): Transcri
       notificationsIn(event.text, taskExits);
     }
   }
+  // The scans above ran over UNMASKED results: reset the engine's `RegExp` statics so none keeps one (CORE-4c).
+  /(?:)/u.exec('');
   return { backgroundTaskIds, taskExits, commandResults };
 }
 

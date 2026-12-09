@@ -7,6 +7,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import type { Task } from '../../contract/index.ts';
 import { taskCategory, type LaneSets } from '../lib/board/index.ts';
+import { holdsFerretLive } from '../lib/steps/index.ts';
 
 /** What Board reads of itself to answer the archive: the open tasks as stored, with their boards' lanes (`snapshot`). */
 export interface BoardTaskSnapshot {
@@ -60,7 +61,8 @@ export const boardArchiveKeeps = (board: BoardTaskSnapshot): ArchiveKeepSource =
   cards: async () => {
     // A closed or dropped task holds no ferret, so a card that is not in the answer holds none either.
     const { cards: tasks, laneSets } = await board.snapshot('open');
-    const standings = tasks.flatMap(task => {
+    // A step never keeps its ferret live (PLAN §2.2): only a task a person asked for does.
+    const standings = tasks.filter(holdsFerretLive).flatMap(task => {
       const standing = taskStanding(task, laneSets);
       return standing === undefined ? [] : [standing];
     });

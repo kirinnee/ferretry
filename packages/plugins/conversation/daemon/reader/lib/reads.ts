@@ -40,6 +40,8 @@ import {
   parsePoint,
 } from './session/protocol.ts';
 import { markerMediaType, numberRecordImages, type RecordImage } from './transcript/images.ts';
+import { appMarkerOf, callMarkerOf } from './transcript/app-marker.ts';
+import { neutraliseAppMarkers } from '../../../contract/wire-app-marker.ts';
 import { isOwnerMessage } from './transcript/owner.ts';
 import { snippetAround } from './transcript/search.ts';
 import type { TranscriptEvent } from './transcript/types.ts';
@@ -60,8 +62,9 @@ import {
  * Structurally `lib/secrets`'s `Scrub`, declared here for the reason the redactor is.
  */
 interface TranscriptReadScrub {
-  text(text: string): string;
-  data(value: unknown): unknown;
+  /** Async: a transcript record can be up to 64 MiB, so the vault masks it sliced by work with the event loop handed back. */
+  text(text: string): Promise<string>;
+  data(value: unknown): Promise<unknown>;
 }
 
 /**
@@ -76,13 +79,13 @@ interface TranscriptReadScrub {
  */
 export interface TranscriptReadRedactor {
   redact(text: string): Promise<string>;
-  batch<T>(work: (scrub: TranscriptReadScrub) => T): Promise<T>;
+  batch<T>(work: (scrub: TranscriptReadScrub) => Promise<T>): Promise<T>;
 }
 
 /** A daemon with nothing to scrub. Its input is its output — a fact, not a fallback. */
 const UNREDACTED: TranscriptReadRedactor = {
   redact: async text => text,
-  batch: async work => work({ text: text => text, data: value => value }),
+  batch: async work => await work({ text: async text => text, data: async value => value }),
 };
 
 /** Why a read could not be answered. */
@@ -194,7 +197,7 @@ export interface SessionTranscriptPages {
 /** What a transcript search asks the file for: a needle the raw records must hold, and the test for an event. */
 interface TranscriptSearchQuery {
   readonly needle: string | undefined;
-  readonly accept: (event: TranscriptEvent) => boolean;
+  readonly accept: (event: TranscriptEvent) => Promise<boolean>;
   readonly limit: number;
 }
 
@@ -374,14 +377,22 @@ function body(event: TranscriptEvent, images: readonly RecordImage[] = [], mark:
     case 'message':
     case 'reasoning':
       return event.text;
-    case 'tool-call':
-      return `${event.call.name}(${JSON.stringify(event.call.input)})`;
+    case 'tool-call': {
+      const line = `${neutraliseAppMarkers(event.call.name)}(${neutraliseAppMarkers(JSON.stringify(event.call.input))})`;
+      const marker = callMarkerOf(event);
+      return marker === undefined ? line : `${line}\n${marker}`;
+    }
     case 'tool-result': {
       const prefix = event.result.isError ? 'error ' : '';
-      if (images.length === 0) return `${prefix}${event.result.text ?? JSON.stringify(event.result.content)}`;
-      return [`${prefix}${event.result.text ?? ''}`.trimEnd(), ...images.map(mark)]
-        .filter(line => line !== '')
-        .join('\n');
+      // A tool's own words can never spell the app marker (`wire-app-marker.ts`); the one this daemon writes comes last.
+      const marker = appMarkerOf(event) ?? callMarkerOf(event);
+      const said =
+        images.length === 0
+          ? `${prefix}${neutraliseAppMarkers(event.result.text ?? JSON.stringify(event.result.content))}`
+          : [`${prefix}${neutraliseAppMarkers(event.result.text ?? '')}`.trimEnd(), ...images.map(mark)]
+              .filter(line => line !== '')
+              .join('\n');
+      return marker === undefined ? said : `${said}\n${marker}`;
     }
     case 'attachment': {
       const marker = images[0];
@@ -410,33 +421,37 @@ function body(event: TranscriptEvent, images: readonly RecordImage[] = [], mark:
  * leaves nothing to escape. Rendering also indents the lines of a multi-line body, which breaks a literal match of a
  * secret that holds a newline the same way. Only what `body` prints is carried through.
  */
-function maskedEvent(event: TranscriptEvent, scrub: TranscriptReadScrub): TranscriptEvent {
+async function maskedEvent(event: TranscriptEvent, scrub: TranscriptReadScrub): Promise<TranscriptEvent> {
   switch (event.kind) {
     case 'message':
     case 'reasoning':
-      return { ...event, text: scrub.text(event.text) };
+      return { ...event, text: await scrub.text(event.text) };
     case 'tool-call':
       return {
         ...event,
-        call: { ...event.call, name: scrub.text(event.call.name), input: scrub.data(event.call.input) } as never,
+        call: {
+          ...event.call,
+          name: await scrub.text(event.call.name),
+          input: await scrub.data(event.call.input),
+        } as never,
       };
     case 'tool-result':
       return {
         ...event,
         result: {
           ...event.result,
-          content: scrub.data(event.result.content),
-          ...(event.result.text === undefined ? {} : { text: scrub.text(event.result.text) }),
+          content: await scrub.data(event.result.content),
+          ...(event.result.text === undefined ? {} : { text: await scrub.text(event.result.text) }),
         } as never,
       };
     case 'attachment':
       return event.attachment.kind === 'remote-control'
-        ? { ...event, attachment: { ...event.attachment, url: scrub.text(event.attachment.url) } }
+        ? { ...event, attachment: { ...event.attachment, url: await scrub.text(event.attachment.url) } }
         : event;
     case 'error':
-      return { ...event, error: { ...event.error, message: scrub.text(event.error.message) } };
+      return { ...event, error: { ...event.error, message: await scrub.text(event.error.message) } };
     case 'settings':
-      return { ...event, settings: scrub.data(event.settings) as never };
+      return { ...event, settings: (await scrub.data(event.settings)) as never };
     default:
       return event;
   }
@@ -597,9 +612,11 @@ export class TranscriptReadService {
         'transcript_unreadable',
         `session ${sessionId} has a proved transcript, but this daemon could not read it`,
       );
-    const events = await this.redactor.batch(scrub =>
-      result.events.flatMap((event): TranscriptEventView[] => eventView(event, scrub)),
-    );
+    const events = await this.redactor.batch(async scrub => {
+      const views: TranscriptEventView[] = [];
+      for (const event of result.events) views.push(...(await eventView(event, scrub)));
+      return views;
+    });
     return { v: 1, ferret: sessionId as FerretId, events };
   }
 
@@ -714,37 +731,34 @@ export class TranscriptReadService {
     // needle only chooses which records are worth scrubbing.
     const { result, matches } = await this.redactor.batch(async scrub => {
       const scrubbed = new Map<TranscriptEvent, string>();
-      const scrubbedBody = (event: TranscriptEvent): string => {
+      const scrubbedBody = async (event: TranscriptEvent): Promise<string> => {
         let held = scrubbed.get(event);
         if (held === undefined) {
-          held = scrub.text(body(maskedEvent(event, scrub)));
+          held = await scrub.text(body(await maskedEvent(event, scrub)));
           scrubbed.set(event, held);
         }
         return held;
       };
       const found = await this.search.search(sessionId, {
         needle: prefilterNeedle(text),
-        accept: event => shown(event) && scrubbedBody(event).toLowerCase().includes(needle),
+        accept: async event => shown(event) && (await scrubbedBody(event)).toLowerCase().includes(needle),
         limit,
       });
       if (found.kind !== 'read') return { result: found, matches: [] };
-      return {
-        result: found,
-        matches: found.events.flatMap((event): LogSearchMatch[] => {
-          const shownText = scrubbedBody(event);
-          const at = shownText.toLowerCase().indexOf(needle);
-          if (at < 0) return [];
-          return [
-            {
-              offset: event.byteOffset ?? 0,
-              role: event.role,
-              kind: event.kind,
-              snippet: snippetAround(shownText, at, needle.length),
-              ...(event.timestamp === undefined ? {} : { at: event.timestamp }),
-            },
-          ];
-        }),
-      };
+      const matches: LogSearchMatch[] = [];
+      for (const event of found.events) {
+        const shownText = await scrubbedBody(event);
+        const at = shownText.toLowerCase().indexOf(needle);
+        if (at < 0) continue;
+        matches.push({
+          offset: event.byteOffset ?? 0,
+          role: event.role,
+          kind: event.kind,
+          snippet: snippetAround(shownText, at, needle.length),
+          ...(event.timestamp === undefined ? {} : { at: event.timestamp }),
+        });
+      }
+      return { result: found, matches };
     });
     if (result.kind === 'unresolved')
       throw new TranscriptReadError(
@@ -783,20 +797,19 @@ export class TranscriptReadService {
     // ONE Vault read for the whole render: each event is masked while it is still structured (`maskedEvent`), the text
     // is rendered, and the rendered text is masked again for a value that only exists across the rendering (a header
     // and a body) — all through the SAME `scrub`, so the page opens the Vault once, not once per step.
-    const scrubbed = await this.redactor.batch(scrub =>
-      scrub.text(
-        renderTranscript(
-          events.map(event => maskedEvent(event, scrub)),
-          {
-            ...options,
-            mark: image => {
-              markers.push(imageMarker(image));
-              return `${NUL}fy-image-${spell(markers.length - 1)}${NUL}`;
-            },
+    const scrubbed = await this.redactor.batch(async scrub => {
+      const structured: TranscriptEvent[] = [];
+      for (const event of events) structured.push(await maskedEvent(event, scrub));
+      return await scrub.text(
+        renderTranscript(structured, {
+          ...options,
+          mark: image => {
+            markers.push(imageMarker(image));
+            return `${NUL}fy-image-${spell(markers.length - 1)}${NUL}`;
           },
-        ),
-      ),
-    );
+        }),
+      );
+    });
     if (markers.length === 0) return scrubbed;
     return scrubbed.replace(LIFTED_MARKER, (whole, index: string) => markers[unspell(index)] ?? whole);
   }
@@ -921,11 +934,12 @@ export class TranscriptReadService {
     const messages =
       bound.length === 0
         ? []
-        : await this.redactor.batch(scrub =>
-            bound.map(({ row, point, selectionBinding }) =>
-              servedRow(row, point, scrub.text(row.text), selectionBinding),
-            ),
-          );
+        : await this.redactor.batch(async scrub => {
+            const served: ReturnType<typeof servedRow>[] = [];
+            for (const { row, point, selectionBinding } of bound)
+              served.push(servedRow(row, point, await scrub.text(row.text), selectionBinding));
+            return served;
+          });
     return {
       v: 1,
       ferret: sessionId as FerretId,
@@ -1077,7 +1091,7 @@ function servedRow(
 }
 
 /** One transcript event as the tail carries it, scrubbed; `[]` for a kind the tail does not carry. */
-function eventView(event: TranscriptEvent, scrub: TranscriptReadScrub): TranscriptEventView[] {
+async function eventView(event: TranscriptEvent, scrub: TranscriptReadScrub): Promise<TranscriptEventView[]> {
   const stamped = event.timestamp === undefined ? {} : { timestamp: event.timestamp as Instant };
   switch (event.kind) {
     case 'message':
@@ -1085,7 +1099,7 @@ function eventView(event: TranscriptEvent, scrub: TranscriptReadScrub): Transcri
         {
           kind: 'message',
           role: event.role,
-          text: scrub.text(event.text),
+          text: await scrub.text(event.text),
           ...stamped,
           ...(event.inputSource === undefined ? {} : { inputSource: event.inputSource }),
         },
@@ -1098,8 +1112,8 @@ function eventView(event: TranscriptEvent, scrub: TranscriptReadScrub): Transcri
           ...stamped,
           call: {
             id: event.call.id,
-            name: scrub.text(event.call.name),
-            input: scrub.data(event.call.input) as JsonValue,
+            name: await scrub.text(event.call.name),
+            input: (await scrub.data(event.call.input)) as JsonValue,
           },
         },
       ];
@@ -1111,8 +1125,8 @@ function eventView(event: TranscriptEvent, scrub: TranscriptReadScrub): Transcri
           ...stamped,
           result: {
             callId: event.result.callId,
-            content: scrub.data(event.result.content) as JsonValue,
-            ...(event.result.text === undefined ? {} : { text: scrub.text(event.result.text) }),
+            content: (await scrub.data(event.result.content)) as JsonValue,
+            ...(event.result.text === undefined ? {} : { text: await scrub.text(event.result.text) }),
             isError: event.result.isError,
           },
         },

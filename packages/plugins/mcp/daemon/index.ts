@@ -1,6 +1,7 @@
 import type { ConfigCollectionDef, FerretId } from '@ferretry/kernel/contract';
 import { byRecordedHarnessKey, isRecordedHarnessKey, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
+import { maskedText } from './masked-text.ts';
 import { milliseconds } from '@ferretry/std';
 import type { CatalogMcpProvider, McpComponentRecord } from '@ferretry/plugin-catalogs/contract';
 import { mintedValueOf, type SecretName, type SecretSummary } from '@ferretry/core-vault/contract';
@@ -320,7 +321,7 @@ export default implementDaemon(manifest, {
         return sealed.ok ? { ok: true, env: sealed.value } : { ok: false, unknown: sealed.error.unknown };
       },
       credential: heldSignIn,
-      redactor: { redact: async text => await kernel.redaction.read(scope => scope.text(text)) },
+      redactor: { redact: maskedText(kernel.redaction) },
       now: () => kernel.clock.nowMs(),
     });
 
@@ -328,7 +329,7 @@ export default implementDaemon(manifest, {
     const approval = new McpProjectApproval({
       inventory,
       claude: () => claudeCode.current(),
-      redact: async text => await kernel.redaction.read(scope => scope.text(text)),
+      redact: maskedText(kernel.redaction),
     });
 
     // ── adding a server for one ferret ─────────────────────────────────────────────────────────────────────────────

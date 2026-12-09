@@ -5,7 +5,9 @@ import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost, fixedClock, owner, ferret, device } from '@ferretry/kernel/testing';
 import { Harnesses, StartDecide } from '@ferretry/core-ferrets/contract';
 import { cap } from '@ferretry/core-gate/contract';
+import type { Redaction } from '@ferretry/kernel/contract';
 import type { AcpApi, AcpRecord } from '@ferretry/plugin-acp/contract';
+import { MASKED, SECRET, standIn } from '../support/masking-stand-in.ts';
 import daemon from '../../daemon/index.ts';
 import manifest from '../../manifest.ts';
 import { MAX_APP_BYTES } from '../../contract/index.ts';
@@ -28,13 +30,20 @@ const harnessOwner = implementDaemon(
   { build: () => ({}) },
 );
 
-const appRecord = (hash: string, server = 'charts', seq = 1): AcpRecord => ({
+const appRecord = (hash: string, server = 'charts', seq = 1, serverDigest?: string): AcpRecord => ({
   v: 1,
   at: '2026-12-02T09:00:01.000Z',
   kind: 'app',
   id: 't1',
   seq,
-  app: { server, tool: 'plot', resourceUri: 'ui://charts/plot', sha256: hash, bytes: HTML.length },
+  app: {
+    server,
+    tool: 'plot',
+    resourceUri: 'ui://charts/plot',
+    sha256: hash,
+    bytes: HTML.length,
+    ...(serverDigest === undefined ? {} : { serverDigest }),
+  },
 });
 
 interface Sent {
@@ -50,6 +59,7 @@ async function fixture(
     reply?: Parameters<typeof ok>[0] | { error: { code: number; message: string } };
     noRequest?: boolean;
     secrets?: readonly string[];
+    redaction?: Redaction;
   } = {},
 ) {
   const sent: Sent[] = [];
@@ -76,6 +86,7 @@ async function fixture(
     plugins: [harnessOwner, daemon],
     clock: fixedClock('2026-12-02T09:00:00Z'),
     ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
+    ...(options.redaction === undefined ? {} : { redaction: options.redaction }),
     uses: {
       logins: {},
       acp: api,
@@ -98,6 +109,17 @@ async function fixture(
 
 const get = (hash: string, id = 'f1') => `/v1/ferrets/${id}/apps/${hash}`;
 const post = (hash: string, id = 'f1') => `/v1/ferrets/${id}/apps/${hash}/call`;
+type TestHost = Awaited<ReturnType<typeof fixture>>['host'];
+/** An idempotent route refuses a call without `x-fy-request-id`: every call is its own logical request unless a test names the id. */
+const ids = (function* () {
+  for (let next = 1; ; next += 1) yield `call-${next}`;
+})();
+const send = (
+  host: TestHost,
+  path: string,
+  init: Parameters<TestHost['request']>[2] = {},
+  id = String(ids.next().value),
+) => host.request('POST', path, { ...init, headers: { 'x-fy-request-id': id, ...(init.headers ?? {}) } });
 const toolCall = { method: 'tools/call', params: { name: 'plot', arguments: { n: 3 } } };
 
 describe('the declared routes', () => {
@@ -119,6 +141,15 @@ describe('the declared routes', () => {
     expect(routes[1]?.audit).toEqual({ record: expect.anything() });
     expect(routes[1]?.guard).toBe('secrets');
   });
+
+  test('the read is naturally idempotent by definition; the call is NOT, so it keeps a receipt and names the audit read', () => {
+    const routes = manifest.actions?.routes ?? [];
+    expect(routes[0]?.idempotent).toBeUndefined();
+    expect(routes[0]?.naturallyIdempotent).toBeUndefined();
+    expect(routes[1]?.naturallyIdempotent).toBeUndefined();
+    expect(routes[1]?.idempotent).toEqual({ reconcile: 'GET /v1/audit' });
+    expect(routes[1]?.idempotent?.reconcile.startsWith('GET ')).toBe(true);
+  });
 });
 
 describe('GET an app', () => {
@@ -132,6 +163,17 @@ describe('GET an app', () => {
     expect(answer.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
     expect(answer.headers.get('cache-control')).toBe('no-store');
     await host.stop();
+  });
+
+  test('carries the server digest of this ferret’s own record of the app, and none when the record has none', async () => {
+    const digest = 'f'.repeat(64);
+    const withDigest = await fixture({ records: { f1: [appRecord(HASH, 'charts', 1, digest)] } });
+    const answer = await withDigest.host.request('GET', get(HASH), { as: owner() });
+    expect(answer.json()).toEqual({ html: HTML, serverDigest: digest });
+    await withDigest.host.stop();
+    const without = await fixture();
+    expect((await without.host.request('GET', get(HASH), { as: owner() })).json()).toEqual({ html: HTML });
+    await without.host.stop();
   });
 
   test('a file whose bytes do not hash to its name is refused, and its bytes are not in the answer', async () => {
@@ -216,13 +258,47 @@ describe('GET an app', () => {
   });
 });
 
+describe('POST an app’s call, exactly once per request id', () => {
+  test('a repeat of the same id is answered from the receipt and never reaches the agent (the tool does not run twice)', async () => {
+    const { host, sent } = await fixture();
+    const first = await send(host, post(HASH), { as: owner(), body: toolCall }, 'one-id');
+    const again = await send(host, post(HASH), { as: owner(), body: toolCall }, 'one-id');
+    expect(first.status).toBe(200);
+    expect(again.status).toBe(200);
+    expect(again.json()).toEqual({ ...first.json<object>(), replayed: true });
+    expect(again.headers.get('x-fy-replayed')).toBe('true');
+    expect(sent).toHaveLength(1);
+    // A new id is a new call.
+    await send(host, post(HASH), { as: owner(), body: toolCall }, 'another-id');
+    expect(sent).toHaveLength(2);
+    await host.stop();
+  });
+
+  test('the same id with another body is refused and runs nothing; a call with no id is refused before the agent', async () => {
+    const { host, sent } = await fixture();
+    await send(host, post(HASH), { as: owner(), body: toolCall }, 'reused');
+    const other = await send(
+      host,
+      post(HASH),
+      { as: owner(), body: { method: 'resources/read', params: { uri: 'ui://x' } } },
+      'reused',
+    );
+    expect(other.status).toBe(422);
+    const bare = await host.request('POST', post(HASH), { as: owner(), body: toolCall });
+    expect(bare.status).toBe(400);
+    expect(bare.json<{ code?: string }>().code).toBe('missing_request_id');
+    expect(sent).toHaveLength(1);
+    await host.stop();
+  });
+});
+
 describe('POST an app’s call', () => {
   test('forwards one call to the ferret’s agent, naming the hash and the app record’s server, and answers the masked result', async () => {
     const { host, sent } = await fixture({
       reply: { content: [{ type: 'text', text: 'token hunter2 plotted' }], structuredContent: { hunter2: 'hunter2' } },
       secrets: ['hunter2'],
     });
-    const answer = await host.request('POST', post(HASH), { as: owner(), body: toolCall });
+    const answer = await send(host, post(HASH), { as: owner(), body: toolCall });
     expect(answer.status).toBe(200);
     expect(sent).toEqual([
       {
@@ -244,9 +320,30 @@ describe('POST an app’s call', () => {
     await host.stop();
   });
 
+  test('CORE-4c-3: the result is masked through textAsync with the sync text’s answer (keys too), and never asks the sync text for a large one (cap MAX_APP_CALL_BYTES 4 MiB, contract/ids.ts)', async () => {
+    const reply = (filler: string) => ({
+      content: [{ type: 'text', text: `token ${SECRET} ${filler}` }],
+      structuredContent: { [SECRET]: SECRET },
+    });
+    const gauges = { sync: { big: 0, sliced: 0 }, sliced: { big: 0, sliced: 0 } };
+    const old = await fixture({ redaction: standIn(gauges.sync, false), reply: reply('end') });
+    const now = await fixture({ redaction: standIn(gauges.sliced, true), reply: reply('end') });
+    const before = await send(old.host, post(HASH), { as: owner(), body: toolCall });
+    const after = await send(now.host, post(HASH), { as: owner(), body: toolCall });
+    expect(after.status).toBe(200);
+    expect(after.json()).toEqual(before.json());
+    expect(after.body).not.toContain(SECRET);
+    expect(after.body).toContain(MASKED);
+    expect(gauges.sliced.sliced).toBeGreaterThan(0);
+    const large = await fixture({ redaction: standIn(gauges.sliced, true), reply: reply('y'.repeat(256 * 1024)) });
+    expect((await send(large.host, post(HASH), { as: owner(), body: toolCall })).status).toBe(200);
+    expect(gauges.sliced.big).toBe(0);
+    for (const f of [old, now, large]) await f.host.stop();
+  }, 60_000);
+
   test('a resource read is ui:// only, and the caller can never name a server (strict body)', async () => {
     const { host, sent } = await fixture();
-    const read = await host.request('POST', post(HASH), {
+    const read = await send(host, post(HASH), {
       as: owner(),
       body: { method: 'resources/read', params: { uri: 'ui://charts/plot' } },
     });
@@ -254,8 +351,7 @@ describe('POST an app’s call', () => {
     expect(sent[0]?.params).toMatchObject({ sha256: HASH, method: 'resources/read' });
     for (const uri of ['file:///etc/passwd', 'https://example.com/x', 'UI://x', ' ui://x'])
       expect(
-        (await host.request('POST', post(HASH), { as: owner(), body: { method: 'resources/read', params: { uri } } }))
-          .status,
+        (await send(host, post(HASH), { as: owner(), body: { method: 'resources/read', params: { uri } } })).status,
       ).toBe(400);
     for (const body of [
       { ...toolCall, server: 'other' },
@@ -266,7 +362,7 @@ describe('POST an app’s call', () => {
       [],
       'text',
     ])
-      expect((await host.request('POST', post(HASH), { as: owner(), body })).status).toBe(400);
+      expect((await send(host, post(HASH), { as: owner(), body })).status).toBe(400);
     expect(sent).toHaveLength(1);
     await host.stop();
   });
@@ -275,12 +371,12 @@ describe('POST an app’s call', () => {
     const { host, sent } = await fixture({
       records: { f1: [appRecord(HASH, 'charts', 1), appRecord(HASH, 'maps', 2)] },
     });
-    const called = await host.request('POST', post(HASH), { as: owner(), body: toolCall });
+    const called = await send(host, post(HASH), { as: owner(), body: toolCall });
     expect(called.status).toBe(200);
     expect(sent[0]?.params).toMatchObject({ sha256: HASH, server: 'maps' });
     expect(called.json()).toMatchObject({ tool: 'plot' });
     expect(called.body).not.toContain('"n":3');
-    const read = await host.request('POST', post(HASH), {
+    const read = await send(host, post(HASH), {
       as: owner(),
       body: { method: 'resources/read', params: { uri: 'ui://maps/plot' } },
     });
@@ -291,30 +387,30 @@ describe('POST an app’s call', () => {
 
   test('an app that is not this ferret’s is refused before the agent hears of it', async () => {
     const { host, sent } = await fixture();
-    const wrong = await host.request('POST', post(OTHER, 'f1'), { as: owner(), body: toolCall });
+    const wrong = await send(host, post(OTHER, 'f1'), { as: owner(), body: toolCall });
     expect(wrong.status).toBe(404);
     expect(wrong.json()).toMatchObject({ code: 'app_not_found' });
-    expect((await host.request('POST', post(HASH, 'nobody'), { as: owner(), body: toolCall })).status).toBe(404);
+    expect((await send(host, post(HASH, 'nobody'), { as: owner(), body: toolCall })).status).toBe(404);
     // The hash is on disk in f1's home but f1's record never named it: not an app of f1's to call.
     host.putRoot('agent-homes', `ferretry-free/f1/apps/${OTHER}.html`, '<p>another ferret’s app</p>');
-    expect((await host.request('POST', post(OTHER, 'f1'), { as: owner(), body: toolCall })).status).toBe(404);
+    expect((await send(host, post(OTHER, 'f1'), { as: owner(), body: toolCall })).status).toBe(404);
     expect(sent).toEqual([]);
     // f2's own record does name it, and the call goes to f2.
-    expect((await host.request('POST', post(OTHER, 'f2'), { as: owner(), body: toolCall })).status).toBe(200);
+    expect((await send(host, post(OTHER, 'f2'), { as: owner(), body: toolCall })).status).toBe(200);
     expect(sent.map(call => call.ferret)).toEqual(['f2']);
     await host.stop();
   });
 
   test('an oversize call is refused before it is parsed, and so is an oversize answer', async () => {
     const { host, sent } = await fixture();
-    const big = await host.request('POST', post(HASH), {
+    const big = await send(host, post(HASH), {
       as: owner(),
       body: { method: 'tools/call', params: { name: 'plot', arguments: { blob: 'x'.repeat(1024 * 1024) } } },
     });
     expect(big.status).toBe(413);
     expect(sent).toEqual([]);
     const huge = await fixture({ reply: { text: 'y'.repeat(10 * 1024 * 1024 + 1) } });
-    const refused = await huge.host.request('POST', post(HASH), { as: owner(), body: toolCall });
+    const refused = await send(huge.host, post(HASH), { as: owner(), body: toolCall });
     expect(refused.status).toBe(502);
     expect(refused.json()).toMatchObject({ code: 'app_call_too_large' });
     expect(refused.body).not.toContain('yyyy');
@@ -324,10 +420,10 @@ describe('POST an app’s call', () => {
 
   test('non-text values of an answer pass through, and an answer that is not JSON is refused as one that cannot be passed on', async () => {
     const plain = await fixture({ reply: { n: 3, ok: true, none: null } });
-    const passed = await plain.host.request('POST', post(HASH), { as: owner(), body: toolCall });
+    const passed = await send(plain.host, post(HASH), { as: owner(), body: toolCall });
     expect(passed.json()).toMatchObject({ result: { n: 3, ok: true, none: null } });
     const odd = await fixture({ reply: { n: 1n } });
-    const refused = await odd.host.request('POST', post(HASH), { as: owner(), body: toolCall });
+    const refused = await send(odd.host, post(HASH), { as: owner(), body: toolCall });
     expect(refused.status).toBe(502);
     expect(refused.json()).toMatchObject({ code: 'app_call_too_large' });
     await plain.host.stop();
@@ -336,27 +432,23 @@ describe('POST an app’s call', () => {
 
   test('an agent’s failure is a fixed sentence, never the agent’s own words', async () => {
     const failed = await fixture({ reply: { error: { code: -32000, message: 'secret sk-live-123 leaked' } } });
-    const answer = await failed.host.request('POST', post(HASH), { as: owner(), body: toolCall });
+    const answer = await send(failed.host, post(HASH), { as: owner(), body: toolCall });
     expect(answer.status).toBe(502);
     expect(answer.json()).toMatchObject({ code: 'app_call_failed' });
     expect(answer.body).not.toContain('sk-live');
     const unknown = await fixture({ reply: { error: { code: -32601, message: 'Method not found' } } });
-    expect((await unknown.host.request('POST', post(HASH), { as: owner(), body: toolCall })).status).toBe(501);
+    expect((await send(unknown.host, post(HASH), { as: owner(), body: toolCall })).status).toBe(501);
     const none = await fixture({ noRequest: true });
-    expect((await none.host.request('POST', post(HASH), { as: owner(), body: toolCall })).status).toBe(503);
+    expect((await send(none.host, post(HASH), { as: owner(), body: toolCall })).status).toBe(503);
     for (const f of [failed, unknown, none]) await f.host.stop();
   });
 
   test('a ferret asking is refused, and a device needs the fleet grant', async () => {
     const { host, sent } = await fixture();
-    expect((await host.request('POST', post(HASH), { as: ferret('f1'), body: toolCall })).status).toBe(403);
-    expect((await host.request('POST', post(HASH), { as: device('phone', ['browser']), body: toolCall })).status).toBe(
-      403,
-    );
+    expect((await send(host, post(HASH), { as: ferret('f1'), body: toolCall })).status).toBe(403);
+    expect((await send(host, post(HASH), { as: device('phone', ['browser']), body: toolCall })).status).toBe(403);
     expect(sent).toEqual([]);
-    expect(
-      (await host.request('POST', post(HASH), { as: device('phone', ['fleet.use']), body: toolCall })).status,
-    ).toBe(200);
+    expect((await send(host, post(HASH), { as: device('phone', ['fleet.use']), body: toolCall })).status).toBe(200);
     await host.stop();
   });
 });

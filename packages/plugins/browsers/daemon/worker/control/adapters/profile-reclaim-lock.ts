@@ -10,15 +10,14 @@ function loadLock(platform: string): (fd: number) => boolean {
     [errnoName]: { args: [], returns: FFIType.ptr },
   });
   const errnoOf = symbols[errnoName] as () => Pointer | null;
+  // A non-blocking flock never waits, so it cannot be interrupted by a signal (EINTR is only returned while waiting
+  // for a lock): its only answers are the lock, "held by someone else" (EWOULDBLOCK) or a real fault.
   return fd => {
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      if (symbols.flock(fd, 2 | 4) === 0) return true; // LOCK_EX | LOCK_NB, Linux and macOS.
-      const at = errnoOf();
-      const errno = at === null ? 0 : read.i32(at, 0);
-      if (errno === constants.errno.EWOULDBLOCK) return false;
-      if (errno !== constants.errno.EINTR) throw Object.assign(new Error('browser reclaim mutex failed'), { errno });
-    }
-    return false;
+    if (symbols.flock(fd, 2 | 4) === 0) return true; // LOCK_EX | LOCK_NB, Linux and macOS.
+    const at = errnoOf();
+    const errno = at === null ? 0 : read.i32(at, 0);
+    if (errno === constants.errno.EWOULDBLOCK) return false;
+    throw Object.assign(new Error('browser reclaim mutex failed'), { errno });
   };
 }
 

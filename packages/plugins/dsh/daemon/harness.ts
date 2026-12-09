@@ -1,4 +1,4 @@
-import type { KernelPorts } from '@ferretry/kernel/contract';
+import type { KernelPorts, RedactionScope } from '@ferretry/kernel/contract';
 import {
   LaunchRefusal,
   type Harness,
@@ -24,13 +24,26 @@ const DSH_MISSING = `dsh ${DSH_VERSION} is not installed: install the pinned dsh
 
 const POLL = milliseconds(1000);
 
-const scrub = (value: JsonValue, mask: (text: string) => string): JsonValue => {
-  if (typeof value === 'string') return mask(value);
-  if (Array.isArray(value)) return value.map(item => scrub(item, mask));
-  if (typeof value === 'object' && value !== null)
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrub(item, mask)]));
+const scrub = async (value: JsonValue, mask: (text: string) => Promise<string>): Promise<JsonValue> => {
+  if (typeof value === 'string') return await mask(value);
+  if (Array.isArray(value)) {
+    const items: JsonValue[] = [];
+    for (const item of value) items.push(await scrub(item, mask));
+    return items;
+  }
+  if (typeof value === 'object' && value !== null) {
+    const fields: Array<[string, JsonValue]> = [];
+    for (const [key, item] of Object.entries(value)) fields.push([key, await scrub(item, mask)]);
+    return Object.fromEntries(fields);
+  }
   return value;
 };
+
+/** The scope's sliced `textAsync` when it has one (the event loop gets a turn between slices), else its `text`. */
+const asyncMask =
+  (scope: RedactionScope) =>
+  async (text: string): Promise<string> =>
+    scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text);
 
 /** The records one read of the transcript holds: the runner keeps them in a bounded tail, so this is its whole window. */
 const WINDOW = 5000;
@@ -89,13 +102,17 @@ export function dshHarness(kernel: KernelPorts, config: () => HarnessConfig, acp
   /** The ferret's entries, masked as they leave: the runner hides what it handed the agent, the kernel hides every other secret. */
   const entriesOf = async (ferret: string): Promise<readonly TranscriptEntry[]> => {
     const entries = transcriptEntries(await records(ferret));
-    return await kernel.redaction.read(scope =>
-      entries.map(entry => ({
-        ...entry,
-        ...(entry.text === undefined ? {} : { text: scope.text(entry.text) }),
-        ...(entry.data === undefined ? {} : { data: scrub(entry.data, value => scope.text(value)) }),
-      })),
-    );
+    return await kernel.redaction.read(async scope => {
+      const text = asyncMask(scope);
+      const masked: TranscriptEntry[] = [];
+      for (const entry of entries)
+        masked.push({
+          ...entry,
+          ...(entry.text === undefined ? {} : { text: await text(entry.text) }),
+          ...(entry.data === undefined ? {} : { data: await scrub(entry.data, text) }),
+        });
+      return masked;
+    });
   };
   return {
     key: 'dsh',

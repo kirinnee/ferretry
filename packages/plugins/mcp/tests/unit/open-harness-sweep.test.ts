@@ -33,6 +33,7 @@ describe('the sessions MCP lists, over the mounted route', () => {
       needs: { ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
       uses: {
         claudeCode: { current: () => undefined },
+        conversation: { current: () => undefined },
         logins: { current: () => undefined },
         projects: { current: () => undefined },
         runtimes: { current: () => undefined },
