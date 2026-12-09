@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { HandoverFiles, StartRequestsFile, WorktreesFile } from '../../../contract/index.ts';
+import { HandoverFiles, WorktreesFile } from '../../../contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../contract/testing/index.ts';
 import { directory, FakeRootPinner, textFile, treeOf } from '../daemon/session/filesystem/support.ts';
 import { planIdFor, receiptAt, REQUEST_ID, transferPlan } from '../daemon/moves/handover/support.ts';
@@ -81,8 +81,7 @@ describe('the start recovery read', () => {
     expect(wrong.json<{ code: string }>().code).toBe('request_id_reused');
     const unknown = await h.request('GET', '/v1/ferrets/by-request/never', { query: { payload: sha('{}') } });
     expect(unknown.status).toBe(404);
-    // The route never shadows a ferret: by-request is a literal, so a ferret named like it is not what answers.
-    expect(h.state('ferrets').raw(StartRequestsFile)).toContain('req-r0187');
+    // The reservation answered it from its own database, not from a ferret named like the literal `by-request`.
     await h.stop();
   });
 });

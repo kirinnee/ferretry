@@ -104,7 +104,7 @@ result of an app entry: `[fy-app <base64url of the AppRef JSON>]` (`contract/wir
    plain text. Even a surviving forgery could only name an app the daemon already holds for THAT ferret (the daemon checks the
    hash against that ferret's own records).
 
-The marker also appears in `fy logs` and in text search, as a line a person can ignore.
+The marker also appears in `fy logs` and in text search, as a line a person can ignore — a **known cosmetic gap**.
 
 ## Measured
 
@@ -154,7 +154,8 @@ A wrapper that guards `localStorage` in `try`/`catch` is enough for most real ap
 - **The run id is the page's own count of the ferret's runs, not a launch stamp.** The ferret summary the chat reads carries
   no launch time, so the chat page counts runs itself: a run ends when the ferret is _seen_ stopped, and a status of
   `starting` after a running one is a new launch. A stop and restart that both fall between two reads of the summary are not
-  seen, so a grant could live into the restarted run — but only inside this page's memory (grants are never stored). Putting
-  `launchedAt` on the summary would close it.
+  seen, so a grant could live into the restarted run — **a declared gap**: it is only inside this page's memory (grants are never
+  stored), and the host's own `ferretActive` clear is a second layer. Putting `launchedAt` on the ferret summary (a Ferrets
+  follow-up) would close it.
 - `AppRef.serverDigest` is optional on the shared schema and **nothing fills it yet** (the agent's MCP host does, later).
   Until then "Allow this tool until the ferret stops" is **not offered** and every call asks.

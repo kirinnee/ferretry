@@ -243,6 +243,10 @@ describe('the pane header stays whole at the Larger text size on a phone', () =>
             await tab.goto(`${served.origin}/?theme=${family}-light&text=larger&${query}`);
             await tab.waitForSelector('[data-browser-status-row]');
             if (state === 'loading') await labelIs(tab, 'Loading page…', 3_000);
+            // The label slot is sized in `ch`, so its words are measured against the face that will draw them: wait for the theme's
+            // fonts the way the other pane scenes do, not for a fixed pause that a loaded runner outruns (a CI run read the words
+            // of the loading label as cut in four of the eighteen cases).
+            await tab.evaluate(async () => await document.fonts.ready);
             await pause(200);
             expect(await cutWords(tab)).toEqual([]);
             // Speaking and falling silent leaves the bar and the row as tall as they were and the toolbar the same distance
