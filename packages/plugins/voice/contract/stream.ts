@@ -216,6 +216,28 @@ export const WordsFragmentSchema = z.strictObject({
 });
 export type WordsFragment = z.infer<typeof WordsFragmentSchema>;
 
+/** The most a kept turn's words hold: 4 KiB of UTF-8 BYTES (PLAN §3.5); one entry per (device, ferret), the newer replaces the older. */
+export const KEPT_WORDS_MAX_BYTES = 4_096;
+
+const utf8 = new TextEncoder();
+/** A string's length in UTF-8 bytes: what the kept-words cap counts (UTF-16 units would let CJK text through at 3× the cap). */
+export const utf8Bytes = (text: string): number => utf8.encode(text).byteLength;
+
+/**
+ * One piece of kept words, offered back in a snapshot. Like {@link WordsFragmentSchema}, the whole never rides in one slot:
+ * a transcript longer than a unit arrives over consecutive units at rising offsets. `total` counts characters (UTF-16 units),
+ * and the whole is at most {@link KEPT_WORDS_MAX_BYTES} bytes, so it is never more characters than that.
+ */
+export const KeptFragmentSchema = z.strictObject({
+  /** The stream that heard the words: Send and Drop name it with the turn, so words of another stream are never acted on. */
+  streamId: z.string().min(1).max(64),
+  turn: z.number().int().nonnegative(),
+  offset: z.number().int().nonnegative(),
+  total: z.number().int().positive().max(KEPT_WORDS_MAX_BYTES),
+  text: z.string(),
+});
+export type KeptFragment = z.infer<typeof KeptFragmentSchema>;
+
 /** How the last turn ended, kept in every unit until the next turn starts so a lost unit loses nothing. */
 export const TurnOutcomeSchema = z.strictObject({
   turn: z.number().int().nonnegative(),
@@ -250,6 +272,8 @@ export const StreamSnapshotSchema = z.strictObject({
   /** The turn in progress, or the next one to start. */
   turn: z.number().int().nonnegative(),
   words: WordsFragmentSchema.optional(),
+  /** Words the machine kept because this device went silent at a send (V-5), a fragment at a time, once words are not pending. */
+  kept: KeptFragmentSchema.optional(),
   last: TurnOutcomeSchema.optional(),
   /**
    * How many uplink units (40 ms each, muted zeros included) the machine has received AND looked at while NO turn was open.
@@ -385,6 +409,38 @@ export class WordsAssembler {
     if (this.text.length > this.total) throw new StreamProtocolError('a words revision is longer than its total');
     return this.text.length === this.total
       ? { turn: fragment.turn, rev: fragment.rev, text: this.text, final: fragment.final }
+      : undefined;
+  }
+}
+
+/**
+ * Puts the pieces of kept words back together on the phone. A new turn (or a replacement entry, which starts again at offset
+ * 0) replaces what was gathered; a piece that is not the next one, or a total that changed, is a protocol error. The machine
+ * offers an entry once per stream, so the whole arrives once; a phone that reconnects is offered it again.
+ */
+export class KeptAssembler {
+  private streamId: string | undefined;
+  private turn: number | undefined;
+  private text = '';
+  private total = 0;
+
+  /** The whole kept words once their last piece is in, else `undefined`. */
+  accept(
+    fragment: KeptFragment,
+  ): { readonly streamId: string; readonly turn: number; readonly words: string } | undefined {
+    if (fragment.offset === 0) {
+      this.streamId = fragment.streamId;
+      this.turn = fragment.turn;
+      this.text = '';
+      this.total = fragment.total;
+    } else if (fragment.streamId !== this.streamId || fragment.turn !== this.turn || fragment.total !== this.total) {
+      throw new StreamProtocolError('a kept-words piece does not belong to the words being gathered');
+    }
+    if (fragment.offset !== this.text.length) throw new StreamProtocolError('a kept-words piece is not the next one');
+    this.text += fragment.text;
+    if (this.text.length > this.total) throw new StreamProtocolError('kept words are longer than their total');
+    return this.text.length === this.total
+      ? { streamId: fragment.streamId, turn: fragment.turn, words: this.text }
       : undefined;
   }
 }
@@ -595,13 +651,13 @@ export const LineCaptionSchema = z.strictObject({
 });
 export type LineCaption = z.infer<typeof LineCaptionSchema>;
 
-/** The most a kept turn's words hold (4 KiB, PLAN §3.5): one entry per (device, ferret), the newer replaces the older. */
-export const KEPT_WORDS_MAX_BYTES = 4_096;
-
 /** Words of a turn the machine could not send because the phone went silent, offered back with Send / Drop (V-5). */
 export const KeptWordsSchema = z.strictObject({
   turn: z.number().int().nonnegative(),
-  words: z.string().min(1).max(KEPT_WORDS_MAX_BYTES),
+  words: z
+    .string()
+    .min(1)
+    .refine(words => utf8Bytes(words) <= KEPT_WORDS_MAX_BYTES, 'kept words are at most 4 KiB of UTF-8'),
   /** The stream that heard them: Send reuses `<streamId>:<turn>` as its id, so a repeat is one message. */
   streamId: z.string().min(1).max(64),
 });
@@ -641,7 +697,5 @@ export const StreamSnapshotV2Schema = StreamSnapshotSchema.extend({
   packets: DownlinkPacketsSchema.optional(),
   /** The line this unit's audio belongs to, with the next piece of its caption. */
   line: LineCaptionSchema.optional(),
-  /** Words kept because the phone went silent (V-5). */
-  kept: KeptWordsSchema.optional(),
 });
 export type StreamSnapshotV2 = z.infer<typeof StreamSnapshotV2Schema>;

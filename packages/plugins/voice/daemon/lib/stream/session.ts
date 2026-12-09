@@ -29,6 +29,7 @@ import { TurnUnavailable } from '../google/turns.ts';
 import { wasStopped } from '../native/stopped.ts';
 import { Deliverer, type SendMessage, type SendResult } from './deliver.ts';
 import { dictationDone, isDictation } from './dictate.ts';
+import { type KeptEntry, KeptOffer } from './kept.ts';
 import { ReplyOut } from './reply-out.ts';
 import { SampleBuffer, SECOND } from './samples.ts';
 import { MAX_BUFFERED, NonceLedger, type PendingWords, UplinkRate, newWords, packUnit } from './units.ts';
@@ -77,6 +78,14 @@ export interface StreamParts {
   readonly resolveFerret: (reference: string) => Promise<string | undefined>;
   /** Writes the audit record a typed send leaves, once per message handed over. */
   readonly recordSent: (ferretId: string) => void;
+  /** This device's kept words (V-5): keep a cancelled turn's, and read what is kept for a ferret. Without it (a suite) nothing is kept. */
+  readonly kept?: {
+    readonly keep: (
+      ferretId: string,
+      kept: { readonly streamId: string; readonly turn: number; readonly words: string },
+    ) => boolean;
+    readonly peek: (ferretId: string) => KeptEntry | undefined;
+  };
   /** Takes the one voice chat a ferret may have; `undefined` when another stream holds it. Returns the release. */
   readonly claimFerret: (ferretId: string) => (() => void) | undefined;
   /** Shared entry claim: only `enter: true` sends. Without a registry (a suite), every entry sends. */
@@ -119,6 +128,7 @@ export class VoiceStream implements SocketHandler {
   private readonly nonces = new NonceLedger();
   private readonly rate = new UplinkRate();
   private readonly deliverer: Deliverer;
+  private readonly keptOffer = new KeptOffer();
   private readonly replyOut: ReplyOut;
 
   private start: StreamStart | undefined;
@@ -487,6 +497,7 @@ export class VoiceStream implements SocketHandler {
     if (this.ended) return;
     if (!proved) {
       this.parts.log.info('voice.stream.cancelled', { stream: this.parts.streamId, turn, code: 'phone_silent' });
+      this.deliverer.keep(text, turn);
       return this.settle({ turn, outcome: 'cancelled', code: 'phone_silent' });
     }
     await this.deliverer.deliver(text, turn);
@@ -604,7 +615,11 @@ export class VoiceStream implements SocketHandler {
     };
     const reply =
       this.start?.reply === 'machine' ? { state: this.replyOut.state, sound: this.replyOut.nextSound() } : undefined;
-    this.parts.downstream.send(packUnit({ base, words: this.words, reply }));
+    const kept =
+      this.ferretId === undefined || this.parts.kept === undefined
+        ? undefined
+        : { offer: this.keptOffer, entry: this.parts.kept.peek(this.ferretId) };
+    this.parts.downstream.send(packUnit({ base, words: this.words, reply, kept }));
   }
 
   // ─── ending ────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -391,8 +391,7 @@ first-run Voice step. What is still open:
   off) are not measured; the numbers in these docs are from a desktop browser and the machine.
 - **Declared for the next voice round** (design: the voice plan of 2026-12-08): one voice host process for every engine
   (the WebAssembly fallbacks still run as threads inside the daemon, see [host.md](host.md)), Opus audio sized by link class
-  (the stream is PCM today, [stream.md](stream.md)), the machine speaking from the transcript itself, kept words when the
-  phone goes silent, and machine dictation for a device whose own engines do not fit.
+  (the stream is PCM today, [stream.md](stream.md)), the machine speaking from the transcript itself, and machine dictation for a device whose own engines do not fit.
 - ~~A machine-wide default chosen during onboarding~~ — done: New machine setup's Voice step renders
   `VoiceEngineChoice` and saves the choice as `voice.yaml`'s `defaultEngine`; a device that has not picked an
   engine dictates with it until it picks its own. Settings › Dictation still shows the device's own choice
