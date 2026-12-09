@@ -110,8 +110,10 @@ machine's panel draws them through its slots (`belowStatus`, `banner`), the phon
   without a wake lock, or one that refuses, gets nothing: the conversation works the same and the screen may sleep.
 - **Pocket view (D).** After `POCKET_AFTER_MS` = 10 s with no touch, click or key, a black full-screen layer replaces the panel: the machine's
   state in one large word (Starting, Listening, Hearing, Working, Muted) and one End button, at least 44 px and 31 % of the
-  screen's height. A tap anywhere else wakes the panel (and the ten seconds start again); a tap on End ends voice mode (it is
-  not counted as a wake, so the click is not lost). **Never on a desktop**: it is off when `(pointer: fine)` matches, and in a
+  screen's height. A tap anywhere else wakes the panel (and the ten seconds start again) from the view's own `click`, not from the
+  press: waking on `pointerdown` would remove the view before the tap's click and that click would land on whatever lies beneath it
+  (M: it hit a transcript line at 390 px). Activity inside the view is ignored by the idle watcher. A tap on End ends voice mode (it
+  is not a wake, so the click is not lost). The view's word follows the panel's own state, so "Working" shows while the panel says it. **Never on a desktop**: it is off when `(pointer: fine)` matches, and in a
   page that cannot tell. The colours are fixed (black, white, a dark red End), not the theme's, in light and dark alike.
 - **Data used (D).** "Data used: 12 MB" under the status line: the stream's `bytesSent() + bytesReceived()` (V-0's counters), read
   once a second, decimal units as a data plan counts. A reopened stream adds to the total, so it counts the voice-mode session. The

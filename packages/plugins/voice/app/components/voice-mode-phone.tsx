@@ -293,11 +293,31 @@ const POCKET_STYLE = {
 
 /**
  * THE POCKET VIEW: nothing but the state in one big word and one big End (at least 44 px and 30 % of the screen's height). A
- * tap anywhere else wakes the normal panel (the watcher in `usePocket` hears it); a tap on End ends voice mode.
+ * tap anywhere else wakes the normal panel from the view's own click (so the tap never lands on what lies beneath it); a tap on
+ * End ends voice mode.
  */
-function PocketView({ state, end }: { readonly state: StreamState; readonly end: () => void }) {
+function PocketView({
+  state,
+  end,
+  wake,
+}: {
+  readonly state: StreamState;
+  readonly end: () => void;
+  readonly wake: () => void;
+}) {
+  // A tap or a key anywhere but End wakes the panel; End keeps its own click (and Enter or Space on it).
+  const wakeUnlessEnd = (event: { readonly target: EventTarget }): void => {
+    if (!(event.target instanceof Element) || event.target.closest('[data-pocket-end]') === null) wake();
+  };
   return createPortal(
-    <div aria-label="Voice mode, screen dimmed" data-voice-mode-pocket="" role="dialog" style={POCKET_STYLE}>
+    <div
+      aria-label="Voice mode, screen dimmed"
+      data-voice-mode-pocket=""
+      onClick={wakeUnlessEnd}
+      onKeyDown={wakeUnlessEnd}
+      role="dialog"
+      style={POCKET_STYLE}
+    >
       <p style={{ color: '#a8a8a8', fontSize: '0.875rem', margin: 0, textAlign: 'center' }}>Tap anywhere to wake</p>
       <p
         aria-live="polite"
@@ -349,7 +369,7 @@ export interface HandsFreeProps {
 /** What makes voice mode work with the phone put down: the screen kept awake, "Data used", and the pocket view. */
 export function HandsFree({ state, stream, end, pocketAfterMs }: HandsFreeProps) {
   useScreenAwake();
-  const pocket = usePocket(pocketAfterMs);
+  const { pocket, wake } = usePocket(pocketAfterMs);
   const used = useDataUsed(stream);
   return (
     <>
@@ -358,7 +378,7 @@ export function HandsFree({ state, stream, end, pocketAfterMs }: HandsFreeProps)
           Data used: {formatDataUsed(used)}
         </p>
       )}
-      {pocket ? <PocketView end={end} state={state} /> : null}
+      {pocket ? <PocketView end={end} state={state} wake={wake} /> : null}
     </>
   );
 }

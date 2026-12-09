@@ -437,7 +437,8 @@ function VoiceModeSession({
           ? 'Working… you can keep talking.'
           : STATE_SENTENCE[shown](machine);
 
-  const slotProps = { ferretId, machine, state: shown, stream, end };
+  // The pocket view's word follows the panel's own `data-state`: working is shown as working, not as the listening under it.
+  const slotProps = { ferretId, machine, state: working ? ('working' as const) : shown, stream, end };
 
   return (
     <section

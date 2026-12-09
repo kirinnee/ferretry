@@ -167,9 +167,33 @@ describe('Voice mode, hands-free', () => {
           expect(look.wordSize).toBeGreaterThanOrEqual(40);
           expect(look.overflow).toBeLessThanOrEqual(0);
           await shot(tab, 'pocket');
-          // A tap anywhere but End wakes the panel; voice mode stays on and the screen lock stays held.
-          await tab.touchscreen.tap(viewport.width / 2, 60);
+          // A tap anywhere but End wakes the panel, and the tap's click does NOT land on what lies beneath the view: a button
+          // with a click counter sits under the tap point and stays at 0, and the one click the document hears is the pocket's.
+          await tab.evaluate(() => {
+            const w = window as unknown as { __under: number; __clicks: string[] };
+            w.__under = 0;
+            w.__clicks = [];
+            const under = document.createElement('button');
+            under.setAttribute('data-under-pocket', '');
+            under.style.cssText = 'position:fixed;left:100px;top:150px;width:200px;height:100px;z-index:1';
+            under.addEventListener('click', () => {
+              w.__under += 1;
+            });
+            document.body.append(under);
+            document.addEventListener(
+              'click',
+              event => {
+                w.__clicks.push((event.target as Element).closest('[data-voice-mode-pocket]') ? 'pocket' : 'other');
+              },
+              true,
+            );
+          });
+          await tab.touchscreen.tap(viewport.width / 2, 200);
           await pocket.waitFor({ state: 'detached' });
+          expect(await tab.evaluate(() => (window as unknown as { __under: number }).__under)).toBe(0);
+          expect(await tab.evaluate(() => (window as unknown as { __clicks: string[] }).__clicks)).toEqual(['pocket']);
+          await tab.evaluate(() => document.querySelector('[data-under-pocket]')?.remove());
+          // Voice mode stays on and the screen lock stays held.
           expect(await tab.locator('[data-voice-mode="on"]').isVisible()).toBe(true);
           expect((await wakeOf(tab)).held).toBe(1);
           // Quiet again, then End from the pocket ends voice mode and gives the composer back.

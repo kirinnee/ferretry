@@ -102,8 +102,15 @@ describe('HandsFree: the pocket view', () => {
     expect(document.querySelector('[data-voice-mode-pocket]')).not.toBeNull();
     expect(document.querySelector('[data-pocket-state]')?.textContent).toBe('Hearing');
     expect(document.querySelectorAll('[data-pocket-end]').length).toBe(1);
+    // The press itself does not dismiss it (the click that follows would land beneath); the view's own click does.
+    const view = document.querySelector('[data-voice-mode-pocket]') as HTMLElement;
     await interact(() => {
-      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      view.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      view.dispatchEvent(new Event('touchstart', { bubbles: true }));
+    });
+    expect(document.querySelector('[data-voice-mode-pocket]')).not.toBeNull();
+    await interact(() => {
+      view.click();
     });
     expect(document.querySelector('[data-voice-mode-pocket]')).toBeNull();
     // ...and it comes back after another quiet spell.

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StreamState } from '../../../contract/index.ts';
 import type { VoiceStreamHandle } from '../stream/voice-stream.ts';
 
@@ -102,7 +102,7 @@ export interface IdleWatch {
   readonly target: IdleTarget;
   readonly afterMs: number;
   readonly timers: IdleTimers;
-  /** A touch the watcher should not count (the pocket view's own End button, which must still get its click). */
+  /** A touch the watcher should not count: the pocket view itself (it wakes from its own click, so the tap's click never lands beneath it) and its End. */
   readonly ignore?: (event: { target?: unknown }) => boolean;
   /** `true` once `afterMs` has passed with no touch, `false` when a touch ends that. Called on a change only. */
   readonly onChange: (idle: boolean) => void;
@@ -111,7 +111,14 @@ export interface IdleWatch {
 /** What counts as the person being there: a touch, a click or a key. */
 const ACTIVITY = ['pointerdown', 'touchstart', 'keydown'] as const;
 
-export function watchIdle(watch: IdleWatch): () => void {
+export interface IdleHandle {
+  /** Removes every listener and timer. */
+  readonly stop: () => void;
+  /** Counts as a touch: ends idleness (if idle) and starts the quiet period again. */
+  readonly wake: () => void;
+}
+
+export function watchIdle(watch: IdleWatch): IdleHandle {
   let idle = false;
   let timer: unknown;
   const arm = (): void => {
@@ -123,20 +130,26 @@ export function watchIdle(watch: IdleWatch): () => void {
       watch.onChange(true);
     }, watch.afterMs);
   };
-  const onActivity = (event: { target?: unknown }): void => {
-    if (watch.ignore?.(event) === true) return;
+  const wake = (): void => {
     if (idle) {
       idle = false;
       watch.onChange(false);
     }
     arm();
   };
+  const onActivity = (event: { target?: unknown }): void => {
+    if (watch.ignore?.(event) === true) return;
+    wake();
+  };
   for (const type of ACTIVITY) watch.target.addEventListener(type, onActivity);
   arm();
-  return () => {
-    for (const type of ACTIVITY) watch.target.removeEventListener(type, onActivity);
-    if (timer !== undefined) watch.timers.clear(timer);
-    timer = undefined;
+  return {
+    wake,
+    stop: () => {
+      for (const type of ACTIVITY) watch.target.removeEventListener(type, onActivity);
+      if (timer !== undefined) watch.timers.clear(timer);
+      timer = undefined;
+    },
   };
 }
 
@@ -179,26 +192,39 @@ export function useScreenAwake(): void {
   }, []);
 }
 
-/** Whether the pocket view is on: ten seconds with no touch on a touch screen. Always false on a desktop. */
-export function usePocket(afterMs = POCKET_AFTER_MS): boolean {
+/**
+ * Whether the pocket view is on (ten seconds with no touch on a touch screen; always false on a desktop), and the call that wakes
+ * it. A tap on the pocket view does not wake it on `pointerdown`: the view would be gone before the tap's `click`, which would
+ * then land on whatever lies beneath. The view wakes itself from its own click.
+ */
+export function usePocket(afterMs = POCKET_AFTER_MS): { readonly pocket: boolean; readonly wake: () => void } {
   const [pocket, setPocket] = useState(false);
+  const watch = useRef<IdleHandle | null>(null);
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined' || finePointer(window)) return undefined;
-    return watchIdle({
+    const handle = watchIdle({
       target: document,
       afterMs,
       timers: { set: (run, ms) => setTimeout(run, ms), clear: id => clearTimeout(id as ReturnType<typeof setTimeout>) },
-      ignore: ignoreEnd,
+      ignore: inPocket,
       onChange: setPocket,
     });
+    watch.current = handle;
+    return () => {
+      watch.current = null;
+      handle.stop();
+    };
   }, [afterMs]);
-  return pocket;
+  const wake = useCallback(() => watch.current?.wake(), []);
+  return { pocket, wake };
 }
 
-/** A touch on the pocket view's End button: it is not "waking", it is the click that ends voice mode. */
-function ignoreEnd(event: { target?: unknown }): boolean {
+/** Activity on the pocket view (its End included) is not the watcher's to hear: the view wakes from its own click, and End's click must reach End. */
+function inPocket(event: { target?: unknown }): boolean {
   const target = event.target;
-  return typeof Element !== 'undefined' && target instanceof Element && target.closest('[data-pocket-end]') !== null;
+  return (
+    typeof Element !== 'undefined' && target instanceof Element && target.closest('[data-voice-mode-pocket]') !== null
+  );
 }
 
 /**

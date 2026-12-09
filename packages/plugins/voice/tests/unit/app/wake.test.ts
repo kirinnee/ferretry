@@ -257,10 +257,27 @@ describe('watchIdle: the pocket view', () => {
     expect(told).toEqual([true]);
   });
 
+  test('wake() ends idleness and starts the quiet period again', () => {
+    const clock = fakeTimers();
+    const page = fakeTouch();
+    const told: boolean[] = [];
+    const { wake } = watchIdle({
+      target: page.target,
+      afterMs: POCKET_AFTER_MS,
+      timers: clock.timers,
+      onChange: idle => told.push(idle),
+    });
+    clock.advance(POCKET_AFTER_MS);
+    wake();
+    expect(told).toEqual([true, false]);
+    clock.advance(POCKET_AFTER_MS);
+    expect(told).toEqual([true, false, true]);
+  });
+
   test('stopping removes every listener and timer', () => {
     const clock = fakeTimers();
     const page = fakeTouch();
-    const stop = watchIdle({
+    const { stop } = watchIdle({
       target: page.target,
       afterMs: POCKET_AFTER_MS,
       timers: clock.timers,
