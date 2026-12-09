@@ -466,6 +466,16 @@ describe('TmuxTerminalRuntime with no private server', () => {
     ).be.rejectedWith(/could not close terminal/u);
   });
 
+  it('should keep a socket it may not open as an error when reading the directories terminals hold, never as none', async () => {
+    // Arrange — destructive evidence (a worktree removal reads it): a refusal that proves no server is gone proves nothing.
+    const stderr = 'error connecting to /tmp/fy-home/tmux.sock (Permission denied)';
+
+    // Act + Assert
+    await should(
+      new TmuxTerminalRuntime(new FakeTmux([{ code: 1, stdout: '', stderr }]), Date.now, plainShell).roots(),
+    ).be.rejectedWith(/could not read live pane directories: error connecting to .*Permission denied/u);
+  });
+
   it('should list no terminals through the real tmux on a socket nothing has created', async () => {
     // Arrange — no fake: whatever this host's tmux prints for a missing server is what is read.
     const executable = Bun.which('tmux');
