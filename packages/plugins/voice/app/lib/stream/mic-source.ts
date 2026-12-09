@@ -89,7 +89,15 @@ export function browserMic(
       encoder = opened;
       // Silence encoded once: a muted unit is this, so no muted sample is ever encoded, and a unit that was captured before a mute
       // but finishes encoding after it is swapped for it (nothing the person said after pressing Mute leaves the device).
-      const silence = await opened.encode(new Int16Array(UNIT_SAMPLES));
+      let silence: Uint8Array;
+      try {
+        silence = await opened.encode(new Int16Array(UNIT_SAMPLES));
+      } catch (cause) {
+        // A stop closes the encoder, and a call it was making fails with it: that is the person leaving, not a failure.
+        if (wanted === generation) throw cause;
+        for (const track of granted.getTracks()) track.stop();
+        return;
+      }
       if (wanted !== generation) {
         opened.close();
         for (const track of granted.getTracks()) track.stop();

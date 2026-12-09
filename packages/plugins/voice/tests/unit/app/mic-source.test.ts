@@ -202,6 +202,34 @@ describe('the browser microphone', () => {
     expect(f.trackStops()).toBe(1);
   });
 
+  test('stopped while the silence packet is being made and the closed encoder fails that call: the person left, nothing failed', async () => {
+    const f = fake(16_000);
+    let fail!: (cause: Error) => void;
+    const mic = browserMic(f.environment, async () => ({
+      engine: 'wasm',
+      encode: () => new Promise<Uint8Array>((_, reject) => (fail = reject)),
+      close: () => undefined,
+    }));
+    const starting = mic.start(() => undefined, 'clean', FAILED);
+    await flush();
+    mic.stop();
+    fail(new Error('the sound encoder is closed'));
+    await starting; // resolves quietly
+    expect(f.trackStops()).toBe(1);
+  });
+
+  test('an encoder that fails on the silence packet while the microphone is wanted rejects start', async () => {
+    const f = fake(16_000);
+    const mic = browserMic(f.environment, async () => ({
+      engine: 'wasm',
+      encode: async () => {
+        throw new Error('no encoder');
+      },
+      close: () => undefined,
+    }));
+    await expect(mic.start(() => undefined, 'clean', FAILED)).rejects.toThrow('no encoder');
+  });
+
   test('a stop before the answer does not poison a microphone started afterwards', async () => {
     const f = fake(16_000);
     const mic = browserMic(f.environment, encoder);
