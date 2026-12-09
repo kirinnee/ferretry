@@ -1,5 +1,6 @@
 // Cases adapted from anomalyco/opencode@f4e363c:packages/opencode/test/tool/shell.test.ts — MIT, Copyright (c) 2025 opencode.
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { bashEnvironment } from '../../../agent/tools/bash.ts';
@@ -136,5 +137,35 @@ describe('the environment bash gets', () => {
     const out = await rig.call('bash', { command: 'env' });
     expect(out.text).not.toContain('sk-live');
     expect(out.text).not.toContain('PROVIDER_KEY');
+  });
+});
+
+describe('bash limits and fallbacks', () => {
+  test('output past 100 MiB stops being written to the file, and says so once', async () => {
+    const rig = makeRig();
+    const out = await rig.call('bash', { command: 'head -c 400000000 /dev/zero | tr "\\0" x' });
+    const file = /Full output saved to: (\S+)/.exec(out.text)?.[1] as string;
+    const written = readFileSync(file, 'utf8');
+    expect(written.split('[output file capped at 100 MiB]')).toHaveLength(2);
+    expect(written.length).toBeLessThan(105000000);
+  }, 120000);
+
+  test('when the group cannot be signalled and the child will not take the signal, the call still returns', async () => {
+    const rig = makeRig();
+    const group = spyOn(process, 'kill').mockImplementation(() => {
+      throw new Error('ESRCH');
+    });
+    const own = spyOn(ChildProcess.prototype, 'kill').mockImplementation(() => {
+      throw new Error('gone');
+    });
+    try {
+      const controller = new AbortController();
+      const pending = rig.host.call('bash', { command: 'sleep 1' }, controller.signal);
+      setTimeout(() => controller.abort(), 150);
+      expect((await pending).text).toContain('User aborted the command');
+    } finally {
+      group.mockRestore();
+      own.mockRestore();
+    }
   });
 });

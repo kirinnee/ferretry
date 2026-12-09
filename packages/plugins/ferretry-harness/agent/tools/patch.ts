@@ -62,15 +62,9 @@ function parseUpdateFileChunks(
       i++;
       const oldLines: string[] = [];
       const newLines: string[] = [];
-      let isEndOfFile = false;
 
       while (i < lines.length && !at(lines, i).startsWith('@@') && !at(lines, i).startsWith('***')) {
         const changeLine = at(lines, i);
-        if (changeLine === '*** End of File') {
-          isEndOfFile = true;
-          i++;
-          break;
-        }
         if (changeLine.startsWith(' ')) {
           const content = changeLine.substring(1); // keep line: in both
           oldLines.push(content);
@@ -87,7 +81,6 @@ function parseUpdateFileChunks(
         old_lines: oldLines,
         new_lines: newLines,
         change_context: contextLine || undefined,
-        is_end_of_file: isEndOfFile || undefined,
       });
     } else {
       i++;
@@ -141,12 +134,11 @@ export function parsePatch(patchText: string): { hunks: Hunk[] } {
     } else if (current.startsWith('*** Delete File:')) {
       hunks.push({ type: 'delete', path: header.filePath });
       i = header.nextIdx;
-    } else if (current.startsWith('*** Update File:')) {
+    } else {
+      // the only other header parsePatchHeader returns is an Update File one
       const { chunks, nextIdx } = parseUpdateFileChunks(lines, header.nextIdx);
       hunks.push({ type: 'update', path: header.filePath, move_path: header.movePath, chunks });
       i = nextIdx;
-    } else {
-      i++;
     }
   }
   return { hunks };

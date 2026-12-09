@@ -171,12 +171,9 @@ export const WhitespaceNormalizedReplacer: Replacer = function* (content, find) 
         const words = find.trim().split(/\s+/);
         if (words.length > 0) {
           const pattern = words.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
-          try {
-            const match = original.match(new RegExp(pattern));
-            if (match) yield match[0];
-          } catch {
-            // invalid regex pattern, skip
-          }
+          // every word is escaped above, so the pattern is always a valid expression
+          const match = original.match(new RegExp(pattern));
+          if (match) yield match[0];
         }
       }
     }
@@ -216,33 +213,22 @@ export const IndentationFlexibleReplacer: Replacer = function* (content, find) {
   }
 };
 
+const ESCAPES: Readonly<Record<string, string>> = {
+  n: '\n',
+  t: '\t',
+  r: '\r',
+  "'": "'",
+  '"': '"',
+  '`': '`',
+  '\\': '\\',
+  '\n': '\n',
+  $: '$',
+};
+
 /** 6. `\n`, `\t`, `\"` … written as escapes by the model match their real characters */
 export const EscapeNormalizedReplacer: Replacer = function* (content, find) {
   const unescapeString = (str: string): string =>
-    str.replace(/\\(n|t|r|'|"|`|\\|\n|\$)/g, (match, capturedChar: string) => {
-      switch (capturedChar) {
-        case 'n':
-          return '\n';
-        case 't':
-          return '\t';
-        case 'r':
-          return '\r';
-        case "'":
-          return "'";
-        case '"':
-          return '"';
-        case '`':
-          return '`';
-        case '\\':
-          return '\\';
-        case '\n':
-          return '\n';
-        case '$':
-          return '$';
-        default:
-          return match;
-      }
-    });
+    str.replace(/\\(n|t|r|'|"|`|\\|\n|\$)/g, (match, capturedChar: string) => ESCAPES[capturedChar] ?? match);
 
   const unescapedFind = unescapeString(find);
   if (content.includes(unescapedFind)) yield unescapedFind; // direct match with the unescaped find string

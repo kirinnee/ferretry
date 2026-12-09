@@ -11,7 +11,6 @@ import { StringDecoder } from 'node:string_decoder';
 import { z } from 'zod';
 import { renderBashDescription } from './bash-description';
 import { type Tool, defineTool } from './define';
-import { ToolError } from './errors';
 import type { Fence } from './fence';
 import { type Masker, isDroppedFromShell } from './mask';
 import { MAX_BYTES, MAX_LINES, type Spill } from './truncate';
@@ -256,9 +255,6 @@ export function bashTool(ctx: StrictToolContext, fence: Fence, spill: Spill, mas
         const cwd = params.workdir
           ? (await fence.resolveWrite(params.workdir)).real
           : (await fence.resolveWrite(fence.cwd)).real;
-        if (params.timeout !== undefined && params.timeout < 0) {
-          throw new ToolError(`Invalid timeout value: ${params.timeout}. Timeout must be a positive number.`);
-        }
         await mkdir(tmp, { recursive: true });
         return run(
           {
