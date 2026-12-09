@@ -7,6 +7,11 @@
  * belongs to, and the call's own record carries the same id on a line of its own (`[fy-call <base64url id>]`), so the browser
  * pairs the two by that id and never by guessing which call looks like it.
  *
+ * A Ferretry harness's tool RESULT carries the same `[fy-call …]` line, naming the call it answers: the browser attaches the result
+ * to the call with that id (a later result for the same id replaces an earlier one, so the `in_progress` update is superseded by
+ * the real output), looking across the whole loaded page so a row between call and result never separates them. An app entry carries
+ * only its own `[fy-app …]` line.
+ *
  * NOTHING A TOOL SAYS CAN WRITE EITHER LINE. Two rules close it, and both are here so they cannot drift:
  *  - the daemon NEUTRALISES any `[fy-app` / `[fy-call` already in a tool's text before it writes its own line, so output from a
  *    tool, an MCP server or a model can never spell a marker;

@@ -63,9 +63,13 @@ const REF = AppRefSchema.parse({
   tool: 'show_chart',
 });
 const CALL = `[10:00:00] tool/tool-call: chart__show_chart({"quarter":"Q3"})\n    ${formatCallMarker('c1')}`;
-const RESULT = '[10:00:01] tool/tool-result: The chart has three bars.';
+// What a real turn writes (`ferretry-harness/tests/unit/call-result-chain.test.ts`): a permission ask between the call and its
+// results, the `in_progress` update, then the real output, each result naming its call by id.
+const ASK = '[10:00:00] system/message: Asked to allow: chart: show_chart';
+const STARTED = `[10:00:01] tool/tool-result: in_progress\n    ${formatCallMarker('c1')}`;
+const RESULT = `[10:00:01] tool/tool-result: The chart has three bars.\n    ${formatCallMarker('c1')}`;
 const APP = `[10:00:01] tool/tool-result: App from chart: show_chart\n    ${formatAppMarker(REF, 'c1')}`;
-const LOG = [CALL, RESULT, APP].join('\n');
+const LOG = [CALL, ASK, STARTED, RESULT, APP].join('\n');
 
 const newPage = async (): Promise<Page> => {
   const page = await browser.newPage();

@@ -54,10 +54,18 @@ const dataOf = (entry: TranscriptEntry): Record<string, unknown> =>
     ? (entry.data as Record<string, unknown>)
     : {};
 
-/** The tool a call entry names: the harness's own `tool` field, else the line it printed. */
+/** One line of words that cannot be read as a call's brackets or break the log's line framing. */
+const oneLine = (text: string): string => text.replaceAll(/[()\r\n\s]+/gu, ' ').trim();
+
+/**
+ * What a call row is named: the title the harness printed (`chart: show`), else its own `tool` word. The `data.tool` word of a
+ * Ferretry harness entry is the ACP KIND (`other`, `execute`), which names nothing a person knows the call by.
+ */
 const toolName = (entry: TranscriptEntry): string => {
+  const title = oneLine(entry.text ?? '');
+  if (title !== '') return title;
   const tool = dataOf(entry).tool;
-  return typeof tool === 'string' && tool !== '' ? tool : (entry.text ?? 'tool');
+  return typeof tool === 'string' && oneLine(tool) !== '' ? oneLine(tool) : 'tool';
 };
 
 /** The input a call entry carries: the harness records it as the JSON text the agent sent, which is read back as the value it was; `{}` when it recorded none. */
@@ -96,11 +104,19 @@ const eventOf = (
       kind: 'tool-call',
       call: { id: call, name: toolName(entry), input: toolInput(entry) },
     } as TranscriptEvent;
+  // A Ferretry harness's result names the ACP call it answers (`tools.results`), and the chat pairs it with that call by the id,
+  // so its `callId` IS that id. Every other harness's result keeps the entry's own id.
+  const answers = entry.tools?.results?.[0];
   if (entry.role === 'tool')
     return {
       ...base,
       kind: 'tool-result',
-      result: { callId: entry.id, content: entry.data ?? entry.text ?? null, isError: false, text: entry.text ?? '' },
+      result: {
+        callId: answers !== undefined && isFerretryHarness(harness) ? answers : entry.id,
+        content: entry.data ?? entry.text ?? null,
+        isError: false,
+        text: entry.text ?? '',
+      },
     } as TranscriptEvent;
   return { ...base, kind: 'message', text: entry.text ?? '' } as TranscriptEvent;
 };

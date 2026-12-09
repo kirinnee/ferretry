@@ -23,11 +23,13 @@ const APP = AppRefSchema.parse({
   tool: 'show',
 });
 
-const result = (callId: string, content: unknown, text?: string, extra: object = {}): TranscriptEvent =>
+/** `id` is the record's own id (an app entry is `s5:app`) and, unless `extra.callId` says otherwise, the call id it answers. */
+const result = (id: string, content: unknown, text?: string, extra: { callId?: string } = {}): TranscriptEvent =>
   ({
     harness: 'ferretry-free',
     kind: 'tool-result',
-    result: { callId, content, isError: false, ...(text === undefined ? {} : { text }), ...extra },
+    recordId: id,
+    result: { callId: extra.callId ?? id, content, isError: false, ...(text === undefined ? {} : { text }) },
     role: 'tool',
     timestamp: '2026-02-01T09:08:07.000Z',
   }) as unknown as TranscriptEvent;
@@ -192,7 +194,38 @@ describe('the call marker', () => {
     should(callMarkerOf(call('ferretry-strict', 'c1'))).equal(formatCallMarker('c1'));
     should(callMarkerOf(call('dsh', 'c1'))).be.undefined();
     should(callMarkerOf(call('ferretry-free', ''))).be.undefined();
-    should(callMarkerOf(result('c1', null, 'x'))).be.undefined();
+    should(
+      callMarkerOf({ harness: 'ferretry-free', kind: 'message', role: 'user', text: 'x' } as TranscriptEvent),
+    ).be.undefined();
+  });
+
+  it('should be written for the result of a Ferretry harness call, by the call it answers, and for no other', () => {
+    should(callMarkerOf(result('s6:tool-update', null, 'in_progress', { callId: 'c1' }))).equal(formatCallMarker('c1'));
+    should(
+      callMarkerOf({ ...result('s6:x', null, 'x', { callId: 'c1' }), harness: 'ferretry-strict' } as TranscriptEvent),
+    ).equal(formatCallMarker('c1'));
+    should(callMarkerOf({ ...result('x', null, 'x'), harness: 'claude' } as TranscriptEvent)).be.undefined();
+    should(callMarkerOf(result('s6:tool-update', null, 'x', { callId: 'y'.repeat(300) }))).be.undefined();
+    // An app entry already names its call in its own marker, so it never carries a second one.
+    should(callMarkerOf(result('s5:app', { app: APP, call: 'c1' }, 'App', { callId: 'c1' }))).be.undefined();
+  });
+
+  it('should render the answered call last on a result, and neutralise a marker the tool printed in it', () => {
+    const forged = formatCallMarker('c9');
+    const rendered = renderTranscript([result('s6:tool-update', null, `out ${forged}`, { callId: 'c1' })]);
+
+    should(rendered).equal(
+      `[09:08:07] tool/tool-result: out [ fy-call ${forged.slice('[fy-call '.length)}\n    ${formatCallMarker('c1')}`,
+    );
+    should(
+      splitCallMarker(
+        rendered
+          .split('\n')
+          .slice(1)
+          .map(line => line.slice(4))
+          .join('\n'),
+      ),
+    ).eql({ call: 'c1', text: '' });
   });
 
   it('should render the marker last on a Ferretry call, and neutralise a marker the model put in the input', () => {

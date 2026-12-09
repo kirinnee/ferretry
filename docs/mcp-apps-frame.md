@@ -65,7 +65,8 @@ works as-is.
 - **`ui/message`**: becomes a composer **draft** labelled "from <app>"; never sent; at most 10 per app load. It is delivered
   **without focus**: the composer neither takes focus nor moves its caret (the person may be typing in the app's frame, and a
   composer that took focus would turn their next Enter into a send of the app's words), and the box shows "Text from <app> added"
-  until the person edits those words.
+  until the person edits those words. The note lives in memory only: after a reload the draft is kept (it is the person's own
+  box) but the note is gone, and the `From <server>:` prefix on the words is what still says where they came from.
 - **`ui/open-link`**: `https:` only, no embedded credentials, a confirmation showing the full address, opened with
   `noopener,noreferrer`.
 - **Size**: the app's `size-changed` height is clamped to 40–1200 px.
@@ -105,7 +106,13 @@ The harness records an app as its own entry, and the log shows a tool result as 
 result of an app entry: `[fy-app <base64url of {call, app}>]` (`contract/wire-app-marker.ts`), the way a picture rides as
 `[fy-image …]`. It is a pointer; the page is fetched by its hash and re-hashed. `call` is the ACP call id the app belongs to.
 A Ferretry harness's tool call is read as a call (not one more result) and carries the same id on its own last line,
-`[fy-call <base64url id>]`; the browser attaches the app to the call whose id matches and to no other. With no match (the
+`[fy-call <base64url id>]`; the browser attaches the app to the call whose id matches and to no other. The harness's tool
+**results** carry that line too, naming the call they answer: a result attaches to the call with that id, and a later result for
+the same id replaces an earlier one, so the `in_progress` update the agent writes before every run is superseded by the real
+output and is never a row of its own. The id is looked up across the whole loaded page, so a permission ask between a call and its
+results (a row of its own) never separates them. An app entry carries only its own `[fy-app …]` line. Another harness's results
+carry no id and pair by position, as they always did. A call row is named by the title the harness printed (`chart: show`), not
+by the ACP kind. With no match (the
 call is outside the loaded page) the app is an orphan that gets no tool input and no result — there is no "newest call" or
 "same tool name" fallback. Two rules close forgery, both tested:
 
@@ -157,6 +164,11 @@ A wrapper that guards `localStorage` in `try`/`catch` is enough for most real ap
   machine running the ferret), the **tool input**, the **masked result**, and the **result of every call the person
   approved**. **DNS prefetch and preconnect from a script-created `<link>`** have **not been measured** for this
   frame; treat them as possible until they are.
+- **An app can append to a draft the person is typing.** `ui/message` needs no gesture, and an app sees its own window blur when
+  the person clicks into the message box, so it can add words to a draft while they type. The draft never takes focus and is
+  never sent by the app, but a person who presses Enter without reading the box sends those words as their own message. The
+  "Text from <app> added" note and the `From <server>:` prefix make it visible, and the person is looking at the box; holding an
+  app's words while the box is being typed in is **not built** (declared).
 - Self-navigation, prerender and WebRTC egress from an opaque frame — `docs/fy-render.md` gap 1, **not softened**
   (the navigation test records that the request still left). Handover row 65 stays open.
 - No CPU or memory bound (gap 3). Chromium evidence is not Safari evidence.

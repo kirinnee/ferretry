@@ -20,7 +20,7 @@ export const isFerretryHarness = (harness: string): boolean =>
  * its content is exactly `{ app, call }` with an `app` the harness's strict schema accepts and the ACP `call` id it belongs to.
  */
 export function appMarkerOf(event: TranscriptEvent): string | undefined {
-  if (event.kind !== 'tool-result' || !isFerretryHarness(event.harness) || !APP_ENTRY_ID.test(event.result.callId))
+  if (event.kind !== 'tool-result' || !isFerretryHarness(event.harness) || !APP_ENTRY_ID.test(event.recordId ?? ''))
     return undefined;
   const content = event.result.content;
   if (typeof content !== 'object' || content === null || Array.isArray(content)) return undefined;
@@ -29,9 +29,14 @@ export function appMarkerOf(event: TranscriptEvent): string | undefined {
   return app.success && isMarkerCallId(call) ? formatAppMarker(app.data, call) : undefined;
 }
 
-/** The line that names a Ferretry harness's tool call by its ACP id, or `undefined` for any other call. */
+/**
+ * The line that names a Ferretry harness's tool call, or the call a result answers, by its ACP id; `undefined` for any other
+ * event, and for an app entry (its own marker already names the call).
+ */
 export function callMarkerOf(event: TranscriptEvent): string | undefined {
-  return event.kind === 'tool-call' && isFerretryHarness(event.harness) && isMarkerCallId(event.call.id)
-    ? formatCallMarker(event.call.id)
+  if (!isFerretryHarness(event.harness)) return undefined;
+  if (event.kind === 'tool-call') return isMarkerCallId(event.call.id) ? formatCallMarker(event.call.id) : undefined;
+  return event.kind === 'tool-result' && isMarkerCallId(event.result.callId) && appMarkerOf(event) === undefined
+    ? formatCallMarker(event.result.callId)
     : undefined;
 }

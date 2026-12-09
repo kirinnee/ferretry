@@ -384,7 +384,7 @@ function body(event: TranscriptEvent, images: readonly RecordImage[] = [], mark:
     case 'tool-result': {
       const prefix = event.result.isError ? 'error ' : '';
       // A tool's own words can never spell the app marker (`wire-app-marker.ts`); the one this daemon writes comes last.
-      const marker = appMarkerOf(event);
+      const marker = appMarkerOf(event) ?? callMarkerOf(event);
       const said =
         images.length === 0
           ? `${prefix}${neutraliseAppMarkers(event.result.text ?? JSON.stringify(event.result.content))}`

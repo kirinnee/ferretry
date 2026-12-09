@@ -164,16 +164,18 @@ const userEntryFor = (
 };
 
 /** `Read({"path":"src/App.tsx"})` — the daemon's rendering of one tool call. */
-const TOOL_CALL = /^([^\s(]+)\(([\s\S]*)\)$/u;
+const TOOL_CALL = /^([^\n(]+)\(([\s\S]*)\)$/u;
 
 const toolUse = (text: string): ToolUseData => {
   const match = TOOL_CALL.exec(text.trim());
   if (match === null) return { name: text.trim() || 'tool' };
   const raw = match[2] as string;
+  // A Ferretry harness names a call by its title (`chart: show`), which has spaces; Claude's and Codex's names have none.
+  const name = (match[1] as string).trim() || 'tool';
   try {
-    return { name: match[1] as string, input: JSON.parse(raw) as unknown };
+    return { name, input: JSON.parse(raw) as unknown };
   } catch {
-    return { name: match[1] as string, input: raw };
+    return { name, input: raw };
   }
 };
 
@@ -549,6 +551,12 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
     ...(copiedAt.get(current) ?? []),
   ];
   const entries: TranscriptEntry[] = [];
+  /**
+   * Every call a Ferretry harness named by its ACP id (`[fy-call …]`), whichever run it sits in. A result or an app pairs with the
+   * call whose id it names, so a row between them (a permission ask ends a run) never separates the two. The calls are the very
+   * objects their rows hold, so a pairing made after a row was written shows on that row.
+   */
+  const callsById = new Map<string, ToolRun['calls'][number]>();
   let run: ToolRun | null = null;
   const flush = (): void => {
     if (run !== null) entries.push(toolEntry(run));
@@ -576,12 +584,14 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
       if (record.kind === 'tool-call') {
         const at = instants[index];
         const named = splitCallMarker(text);
-        run.calls.push({
+        const made = {
           key,
           use: toolUse(named.text),
           ...(named.call === undefined ? {} : { callId: named.call }),
           ...(at === undefined ? {} : { ts: new Date(at).toISOString() }),
-        });
+        };
+        run.calls.push(made);
+        if (named.call !== undefined && !callsById.has(named.call)) callsById.set(named.call, made);
         return;
       }
       // It belongs to the call whose ACP id it names and to no other: with no such call in the run (the call is outside the loaded
@@ -589,9 +599,20 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
       const named = splitAppMarker(text, parseAppMarker);
       if (named.marked !== undefined) {
         const { call, app } = named.marked;
-        const owner = run.calls.find(candidate => candidate.callId === call && candidate.app === undefined);
-        if (owner === undefined) run.calls.push({ key, use: { name: 'result' }, app, orphanResult: true });
+        const owner = callsById.get(call);
+        if (owner === undefined || owner.app !== undefined)
+          run.calls.push({ key, use: { name: 'result' }, app, orphanResult: true });
         else owner.app = app;
+        return;
+      }
+      // A result that names its call (`[fy-call …]`) answers that call and no other, and a later result for the same call
+      // replaces an earlier one (the `in_progress` update is superseded by the real output). With no such call it is an orphan.
+      const answered = splitCallMarker(text);
+      if (answered.call !== undefined) {
+        const owner = callsById.get(answered.call);
+        if (owner === undefined)
+          run.calls.push({ key, use: { name: 'result' }, result: toolResult(answered.text), orphanResult: true });
+        else owner.result = toolResult(answered.text);
         return;
       }
       const waiting = run.calls.find(call => call.result === undefined && call.orphanResult !== true);
