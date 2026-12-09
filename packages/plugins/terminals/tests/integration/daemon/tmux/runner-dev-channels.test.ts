@@ -56,3 +56,16 @@ describe('answering the development-channels confirm at launch, through the guar
     expect(enters(world)).toBe(0);
   });
 });
+
+describe('answering the development-channels confirm when the pane cannot be answered', () => {
+  it('should throw, not say "absent", when tmux fails the write of the answer while the dialog is still the same', async () => {
+    const world = subject();
+    world.server.modalReplacesComposer = true;
+    world.server.modal = await dialog('claude-2.1.317-dev-channels.txt');
+    world.throwOn('if-shell');
+
+    await expect(world.runner.answerDevChannels(world.handle)).rejects.toThrow(/tmux if-shell failed/u);
+
+    expect(enters(world)).toBe(0);
+  });
+});
