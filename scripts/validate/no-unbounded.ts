@@ -8,9 +8,11 @@
  * so adding it is a decision a reviewer sees, never an accident.
  *
  * WHAT COUNTS (four rules, each a count per file in the ledger):
- *   walk        `readdir`, `readdirSync`, `opendir`, `opendirSync`, `glob`, `globSync`, `new Glob(…)` and `<state>.list(…)`:
- *               a whole folder or a whole collection of a store.
- *   whole-read  `readFile`, `readFileSync`, `<state>.records(…)` and `Bun.file(…).text()/.json()/.bytes()/.arrayBuffer()`:
+ *   walk        `readdir`, `readdirSync`, `opendir`, `opendirSync`, `glob`, `globSync`, `new Glob(…)`, `<state>.list(…)`
+ *               and `<state>.entries(…)`:
+ *               a whole folder, a whole collection (`list`) or a store's own directory listing (`entries`).
+ *   whole-read  `readFile`, `readFileSync`, `<state>.records(…)`, `<state>.lines(…)` (a whole journal streamed) and
+ *               `Bun.file(…).text()/.json()/.bytes()/.arrayBuffer()`, also through a name bound to `Bun.file(…)`:
  *               a file taken whole, whatever its size.
  *   sqlite      a `SELECT`/`WITH` written out as a string in `.query(…)` or `.prepare(…)` with no `LIMIT`. A lone-aggregate
  *               `SELECT count(*)` and a query that is straight away `.get()` (one row) are one row by shape and not counted.
@@ -21,7 +23,8 @@
  * non-test package file, because a state def lives in a contract, not in a daemon.
  *
  * WHAT IS REFUSED OUTRIGHT. Binding a counted function to ANOTHER NAME (`import { readdir as ls }`,
- * `const { readdir: ls } = fs`): every later call of the new name would be invisible to the count.
+ * `const { readdir: ls } = fs`, `const ls = readdir`, `const read = fs.readFile`): every later call of the new
+ * name would be invisible to the count.
  *
  * NOT YET: the "non-GET route without an idempotency mark" rule waits for the route mark (CORE-0 / CORE-6b); a rule
  * for a field that does not exist would count nothing and say it checked.
@@ -146,6 +149,38 @@ function lastName(node: unknown): string | undefined {
   return undefined;
 }
 
+/** Whether a node is `Bun.file(…)`. */
+function isBunFileCall(node: Node): boolean {
+  const callee = node.callee as Node | undefined;
+  return (
+    node.type === 'CallExpression' &&
+    callee?.type === 'MemberExpression' &&
+    lastName(callee.object) === 'Bun' &&
+    staticName(callee.property) === 'file'
+  );
+}
+
+/** Names bound to `Bun.file(…)` anywhere in the file: `const file = Bun.file(p)` — the exists-check-first idiom. */
+function bunFileNames(root: Node): ReadonlySet<string> {
+  const names = new Set<string>();
+  const walk = (node: Node): void => {
+    if (TYPE_ONLY.has(node.type)) return;
+    if (node.type === 'VariableDeclarator') {
+      const id = node.id as Node | undefined;
+      const init = node.init as Node | undefined;
+      if (id?.type === 'Identifier' && isNode(init) && isBunFileCall(init)) names.add(String(id.name));
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key === 'type' || key === 'start' || key === 'end') continue;
+      if (Array.isArray(value)) {
+        for (const item of value) if (isNode(item)) walk(item);
+      } else if (isNode(value)) walk(value);
+    }
+  };
+  walk(root);
+  return names;
+}
+
 /** Every counted use and every rebinding in one file's text. */
 export function scanSource(fileName: string, text: string, rules: ReadonlySet<Rule>): FileScan {
   const parsed = parseSync(fileName, text, { lang: 'ts', sourceType: 'module' });
@@ -167,6 +202,8 @@ export function scanSource(fileName: string, text: string, rules: ReadonlySet<Ru
   const aliases: { line: number; text: string }[] = [];
   /** Calls that are straight away `.get()`: one row, whatever the statement. */
   const oneRow = new Set<number>();
+  /** Names bound to `Bun.file(…)`, collected before the walk so every use of one is seen. */
+  let bunFiles: ReadonlySet<string> = new Set();
   const hit = (rule: Rule, node: Node): void => {
     if (rules.has(rule))
       hits.push({ rule, line: lineOf(node.start), text: text.slice(node.start, Math.min(node.end, node.start + 60)) });
@@ -190,19 +227,17 @@ export function scanSource(fileName: string, text: string, rules: ReadonlySet<Ru
     }
     const object = callee.object as Node | undefined;
     // A collection of a store read whole: `state.list(file)`, `kernel.state.records(file)`.
+    // `entries` is the store's directory listing; `lines` streams a whole journal.
     if (lastName(object) === 'state') {
-      if (name === 'list') hit('walk', node);
-      else if (name === 'records') hit('whole-read', node);
+      if (name === 'list' || name === 'entries') hit('walk', node);
+      else if (name === 'records' || name === 'lines') hit('whole-read', node);
     }
-    // `Bun.file(path).text()` and its siblings take the whole file.
+    // `Bun.file(path).text()` and its siblings take the whole file, also through a name bound to `Bun.file(path)`.
     if (
       name !== undefined &&
       FILE_BODY_METHODS.has(name) &&
       isNode(object) &&
-      object.type === 'CallExpression' &&
-      (object.callee as Node | undefined)?.type === 'MemberExpression' &&
-      lastName((object.callee as Node).object) === 'Bun' &&
-      staticName((object.callee as Node).property) === 'file'
+      (isBunFileCall(object) || (object.type === 'Identifier' && bunFiles.has(String(object.name))))
     )
       hit('whole-read', node);
     if (name !== undefined && SQL_METHODS.has(name)) {
@@ -230,6 +265,12 @@ export function scanSource(fileName: string, text: string, rules: ReadonlySet<Ru
       if (imported !== undefined && COUNTED_NAMES.has(imported) && staticName(node.local) !== imported) alias(node);
       return;
     }
+    if (node.type === 'VariableDeclarator') {
+      // `const ls = readdir`, `const read = fs.readFile`: the function itself, not a call, bound to a new name.
+      const init = node.init as Node | undefined;
+      const initName = isNode(init) && init.type !== 'CallExpression' ? lastName(init) : undefined;
+      if (initName !== undefined && COUNTED_NAMES.has(initName) && isNode(init)) alias(init);
+    }
     if (node.type === 'ObjectPattern') {
       for (const property of (node.properties as Node[] | undefined) ?? []) {
         if (property.type !== 'Property') continue;
@@ -249,6 +290,7 @@ export function scanSource(fileName: string, text: string, rules: ReadonlySet<Ru
       } else if (isNode(value)) visit(value);
     }
   };
+  bunFiles = bunFileNames(parsed.program as unknown as Node);
   visit(parsed.program as unknown as Node);
   return { hits, aliases };
 }

@@ -94,6 +94,14 @@ describe('the unbounded-read gate', () => {
     expect(result.stderr).toContain('bound to another name');
   });
 
+  test('binding a counted function by assignment is refused too', () => {
+    for (const bind of ['const ls = readdir;', 'const read = fs.readFile;']) {
+      const scan = scanSource('fixture.ts', bind, ALL);
+      expect(scan.aliases).toHaveLength(1);
+    }
+    expect(scanSource('fixture.ts', 'const all = await readdir(d);', ALL).aliases).toEqual([]);
+  });
+
   test('a file that will not parse breaks the gate instead of passing it', () => {
     expect(run({ [PLUGIN]: 'export const = ;\n' }).status).toBe(2);
   });
@@ -121,6 +129,22 @@ describe('what the counter reads', () => {
     expect(
       hits(`await state.tail(F, { maxBytes: 1 }); await Bun.file(p).slice(0, 10).text(); await state.read(F);`),
     ).toEqual([]);
+  });
+
+  test('kernel state: entries is a walk, lines a whole-read', () => {
+    expect(
+      hits(`await state.entries(F, n); for await (const l of state.lines(F)) {} kernel.state.entries(F, n);`),
+    ).toEqual(['walk', 'whole-read', 'walk']);
+  });
+
+  test('a name bound to Bun.file counts its whole-body reads; a slice of one does not', () => {
+    expect(
+      hits(
+        `async function f() { const file = Bun.file(p); if (!(await file.exists())) return; await file.json(); await file.bytes(); }`,
+      ),
+    ).toEqual(['whole-read', 'whole-read']);
+    expect(hits(`const handle = Bun.file(p); await handle.slice(0, 10).text(); await other.text();`)).toEqual([]);
+    expect(hits(`const file = somethingElse(p); await file.json();`)).toEqual([]);
   });
 
   test('a rule outside the file scope is not counted', () => {
