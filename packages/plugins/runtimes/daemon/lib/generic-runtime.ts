@@ -39,6 +39,9 @@ import {
 } from '../../contract/index.ts';
 import type { RuntimesAssembly } from '../index.ts';
 import { builtinProfileName } from './account/builtin-autonomous.ts';
+import { slugName } from './account/document.ts';
+import { freeName } from './account/import.ts';
+import { isRuntimeName } from './account/schema.ts';
 import { supportedKindOfKey, supportedKinds } from './harness-kind.ts';
 import type { createRuntimesApi } from './service/runtimes-api.ts';
 import { FleetProposalStore, type FleetProposalRecord } from './service/proposals.ts';
@@ -581,6 +584,11 @@ export class GenericRuntimes {
   private async propose(change: AccountChange): Promise<AccountChangeView> {
     if (change.kind !== 'runtime.put' && change.kind !== 'runtime.remove') return unsupported('This harness');
     const { config } = this.deps.kernel;
+    // A runtime's name is its file name: one outside the name grammar is refused in a sentence, as the other harnesses' runtimes are, never read as a file.
+    if (change.kind === 'runtime.put' && !isRuntimeName(change.name))
+      return refused(
+        `Use only letters, digits and dashes. Use ${freeName(slugName(change.name, 'runtime'), name => config.collection(runtimeItems).has(name))}?`,
+      );
     const current = this.file(change.name);
     const revision = await config.etag(runtimeItems, change.name);
     const dependencies: Staged['dependencies'][number][] = [];

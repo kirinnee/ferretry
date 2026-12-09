@@ -118,6 +118,7 @@ import {
   kernelTools,
 } from './kernel-half.ts';
 import { JobRunner } from './jobs.ts';
+import { createPacer, createSliceLog } from './pacer.ts';
 import type { ResponseCompressor } from './compression.ts';
 import { pluginsYamlLine, readAcceptedPlugins, writeAcceptedPlugins } from './accepted-plugins.ts';
 import { listenerPorts } from './listener-ports.ts';
@@ -280,12 +281,17 @@ export interface HostAdapters {
   /** `kernel.hostFacts` (`/proc`, `/sys`). Absent: every read refuses. */
   readonly hostFacts?: HostFactsPort;
   /**
-   * Turns the loop meter's 250 ms tick on (the daemon's composition root does; a suite that does not ask has no tick,
+   * Turns the loop meter's 10 ms tick on (the daemon's composition root does; a suite that does not ask has no tick,
    * so its driven clock has no extra timer, and `/healthz` reports a loop that never lagged). `ioPressure`: the
    * disk's reading for stalls and `/healthz` (absent on macOS or without PSI); `watchdog`: starts the thread that
    * ends a process whose loop has stopped (absent: none).
    */
   readonly loopHealth?: { readonly ioPressure?: IoPressureSource; readonly watchdog?: () => LoopWatchdogPort };
+  /**
+   * A monotonic millisecond clock: the Pacer, the loop meter's lateness and the job charges read it, so a laptop's sleep
+   * or a clock step is never work or a stall. Absent: `performance.now`. A suite with a driven clock passes that clock's.
+   */
+  readonly monoMs?: () => number;
   /** `kernel.selfCounters` (this process's `/proc/self/{io,stat}`). Absent: every read refuses. */
   readonly selfCounters?: SelfCountersPort;
   /** `kernel.fileEvents` (the directories the host polls instead of watching). Absent: none is polled. */
@@ -560,12 +566,26 @@ async function bootLocked(
   const knownIds = new Set(manifests.map(manifest => manifest.id));
   const ioPressure = adapters.loopHealth?.ioPressure;
   const watchdog = adapters.loopHealth?.watchdog?.();
+  // Background work asks the Pacer before each run (a fifth of the main thread at most); a slice over 100 ms is logged
+  // with the job or route that held the loop, or `unattributed` when no timed slice accounts for the late tick.
+  // Both read the MONOTONIC clock: a sleeping laptop or a clock step is neither a stall nor work to pay back.
+  const monoMs = adapters.monoMs ?? ((): number => performance.now());
+  const pacer = createPacer({ nowMs: monoMs });
+  const slices = createSliceLog({ nowMs: monoMs, onLong: line => log.warn(line) });
+  let sliceCoveredTick = false;
   const loop = createLoopMeter({
     nowMs: () => clock.nowMs(),
+    monoMs,
     ...(ioPressure === undefined ? {} : { io: () => ioPressure.current() }),
     // The suspects of a stall: the boot step while starting, the jobs still running once serving.
     during: () => (serving ? jobs.running() : [`boot: ${phases.current(knownIds)?.step ?? 'start'}`]),
-    onStall: stall => log.warn(describeLoopStall(stall)),
+    // A stall a timed slice already accounts for has its line (`slice=… job=…`): not a second one for the same tick.
+    onStall: stall => {
+      if (!sliceCoveredTick) log.warn(describeLoopStall(stall));
+    },
+  });
+  loop.observe((lagMs, _atMs, during) => {
+    sliceCoveredTick = slices.tick(lagMs, during) === 'covered';
   });
   let serving = false;
   const stopIoPressure = ioPressure?.start();
@@ -830,12 +850,14 @@ async function bootLocked(
   if (stopConfigFeed !== undefined) own(stopConfigFeed);
   // A renamed machine: every open app re-reads the inventory, which carries the name.
   own(config.port('kernel').watch(HostConfigFile, () => events.publish(PluginsChanged, { generation: 1 })));
-  const jobs = new JobRunner(
-    clock,
-    log,
-    plugin => records.get(plugin)?.status === 'serving',
-    options.backgroundDelayMs === undefined ? {} : { backgroundDelayMs: options.backgroundDelayMs },
-  );
+  const jobs = new JobRunner(clock, log, plugin => records.get(plugin)?.status === 'serving', {
+    ...(options.backgroundDelayMs === undefined ? {} : { backgroundDelayMs: options.backgroundDelayMs }),
+    pacer,
+    slices,
+    monoMs,
+    // The loop meter only ticks on a host that asked for loop health; without it a run is charged its whole time.
+    ...(adapters.loopHealth === undefined ? {} : { busyMs: () => loop.blockedMs() }),
+  });
   own(() => jobs.stop());
   const ids = new MintedIdRegistry(adapters.random);
   const bound: {
@@ -1511,6 +1533,7 @@ async function bootLocked(
     version: options.version,
     build: bootBuild(options.version, options.build),
     work,
+    slices,
     refused: (note: RefusalNote) => {
       const line = describeRefusal(note);
       refusalLog.warn(line.message, line.fields);

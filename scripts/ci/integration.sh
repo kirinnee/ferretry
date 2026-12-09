@@ -66,9 +66,15 @@ for group in "${groups[@]}"; do
 done
 bun scripts/ci/int-progress.ts coverage/ci/int "${FY_INT_HEARTBEAT_SECONDS:-300}" "${groups[@]}" &
 progress=$!
-# EVERY group at once: the limit is the number of groups (seven since 2026-12-09), so a group is never queued behind another one
-# (a pool of six with seven groups would start the seventh when the first ended and double the wall time).
-./scripts/ci/parallel.sh coverage/ci/int "${#groups[@]}" ./scripts/ci/test.sh int -- "${groups[@]}" || status=1
+# EVERY group at once, but never more than FY_INT_MAX_STREAMS (6) of them. One stream is a bun process plus its Chrome renderers
+# (~2-4 GB), and the 8x16 holds six: run 48268618789 ran SEVEN shards, fell to 233 MB of free memory ~50 minutes in, and the cgroup
+# OOM-killed shard-5 (exit 137); at six, free memory stayed above ~7.7 GB with oom_kill 0 (runs 2927, 48253609164). A pool smaller than the
+# group count would start the extra group when another ends and double the wall time, so scripts/validate/test-tiers.sh refuses a config with
+# more groups than FY_INT_MAX_STREAMS instead: raising it needs a bigger runner and a memory measurement, not a guess.
+streams="${FY_INT_MAX_STREAMS:-6}"
+pool="${#groups[@]}"
+if [[ ${pool} -gt ${streams} ]]; then pool="${streams}"; fi
+./scripts/ci/parallel.sh coverage/ci/int "${pool}" ./scripts/ci/test.sh int -- "${groups[@]}" || status=1
 # The follower ends on its own once every shard's exit file is read; it never holds the job past 30 s more.
 for _ in $(seq 1 30); do
   kill -0 "${progress}" 2>/dev/null || break

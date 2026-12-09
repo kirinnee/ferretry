@@ -147,14 +147,17 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   never started): it is not slow for its kind, it was last in an over-full shard. The first re-balance (moving `st`, `t`,
   `cli/`, `pulls/`) was still not enough: the next full run grew by the onboarding pages (`agents-step` 743 s, `sign-in-step` 412 s,
   `end-page-defaults` 306 s in `shard-6`, 3.4k and unfinished). The assignment now balances the state AFTER the red tests are
-  fixed and the two largest matrices (`round-safe-settings`, `step-frame-centred`) have moved to `tests/realworld`: there are now SEVEN shards of ~2.67k s each
-  (2026-12-09; `integration.sh` runs every group at once, so the pool limit is the group count). The cap is not the sum of the file seconds: E's
-  run 48253609164 (six shards packed to ~2.71k s from the unloaded sums) measured 2.8-3.2k s of WALL per shard, ~1.15x the sum, and shard-1 was
-  cancelled at the 60-minute cap (3,600 - ~390 s of setup = ~3.2k s a shard may use). The packing therefore uses the per-file seconds MEASURED
-  under that load (the larger of runs 2927, 48233824032 and 48253609164; total 18.7k s), longest unit first, and splits the two big visual
-  files out of their folders (`agents-step` 1.45k s, `sign-in-step` 0.85k s, `first-ferret-step` 1.27k s stay whole; the rest of `onboarding/` is listed
-  file prefix by file prefix, since a prefix claimed by two shards fails `test-tiers.sh`). Seven concurrent streams are the most an 8x16 holds in memory (~12 of
-  16 GB at six). The lever after this one is not an eighth shard but moving the matrices (`agents-step`, `first-ferret-step`) to `tests/realworld`. `app/tests/integration/s` is written as its letter pairs so `st` can move alone. The cap is not raised; the total is what leaves so little margin, so
+  fixed and the two largest matrices (`round-safe-settings`, `step-frame-centred`) have moved to `tests/realworld`: there are SIX shards of ~2.68k s each
+  (2026-12-09, from the per-file seconds MEASURED at six concurrent streams; total 16.1k s once the two matrices below left). The cap is not the sum of
+  the file seconds: run 48253609164 (six shards packed to ~2.71k s from unloaded sums) measured 2.8-3.2k s of WALL per shard, ~1.15x the sum, and shard-1
+  was cancelled at the 60-minute cap (3,600 - ~390 s of setup = ~3.2k s a shard may use). So the packing uses the larger of the per-file seconds of runs 2927,
+  48233824032 and 48253609164, longest unit first, and splits the big onboarding files out of their folder by file prefix (`agents-step`,
+  `sign-in-step`; a prefix claimed by two shards fails `test-tiers.sh`). `agents-step` (1,454 s) and `first-ferret-step` (1,274 s) are each ONE visual matrix and
+  moved to `tests/realworld` (the testing standard's "Moving a matrix"; the blocking file keeps every state at two looks, ~50 s). **Six concurrent streams
+  are the most an 8x16 holds.** A SEVEN-shard pool (run 48268618789) fell to 233 MB of free memory about 50 minutes in (bun 10.5 GB + Chrome 5-9 GB), the cgroup OOM-killed
+  shard-5 (exit 137) and every per-file time rose ~12% (the same files summed 21k s against 18.7k); at six, free memory never went below ~7.7 GB with `oom_kill` 0.
+  `integration.sh` starts every group at once (its pool limit is the group count, no longer a literal 6), so adding a shard adds a stream: do not add one without
+  measuring memory first, and prefer moving a matrix to `tests/realworld`. `app/tests/integration/s` is written as its letter pairs so `st` can move alone. The cap is not raised; the total is what leaves so little margin, so
   re-measure from the `integration-parts` artifact after each batch of new browser files rather than guessing.
 - **Why six unit groups (measured 2026-11-16, owner ask "speed it up significantly").** One `all` group ran 3,398
   files / 52,909 tests in ONE bun process: 794 s of Quick's 925 s step, on one core of an 8x16. By package: kernel

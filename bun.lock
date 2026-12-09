@@ -373,6 +373,23 @@
         "react-test-renderer": "^19.0.0",
       },
     },
+    "packages/plugins/chatgpt-signin": {
+      "name": "@ferretry/plugin-chatgpt-signin",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/core-gate": "workspace:*",
+        "@ferretry/core-vault": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-logins": "workspace:*",
+        "@ferretry/plugin-runtimes": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "zod": "4.4.3",
+      },
+      "devDependencies": {
+        "@ferretry/plugin-ferretry-harness": "workspace:*",
+      },
+    },
     "packages/plugins/claude-code": {
       "name": "@ferretry/plugin-claude-code",
       "version": "5.0.0",
@@ -693,6 +710,7 @@
         "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-ferretry-harness": "workspace:*",
         "@ferretry/plugin-logins": "workspace:*",
         "@ferretry/plugin-runtimes": "workspace:*",
         "@ferretry/std": "workspace:*",
@@ -1159,6 +1177,8 @@
     "@ferretry/plugin-browsers": ["@ferretry/plugin-browsers@workspace:packages/plugins/browsers"],
 
     "@ferretry/plugin-catalogs": ["@ferretry/plugin-catalogs@workspace:packages/plugins/catalogs"],
+
+    "@ferretry/plugin-chatgpt-signin": ["@ferretry/plugin-chatgpt-signin@workspace:packages/plugins/chatgpt-signin"],
 
     "@ferretry/plugin-claude-code": ["@ferretry/plugin-claude-code@workspace:packages/plugins/claude-code"],
 

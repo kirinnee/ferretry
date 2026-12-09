@@ -30,6 +30,7 @@ import {
   type LoginFile,
   LoginFileSchema,
   LoginIdSchema,
+  LoginEndedReasonSchema,
   type LoginChange,
   type LoginRuntimePreview,
   type LoginChangeOutcome,
@@ -327,6 +328,38 @@ export const LOGINS_PASSIVE_ASSIGNMENTS = defineState({
   store: 'json',
   format: 1,
   schema: PassiveAssignmentsStateSchema,
+});
+
+/**
+ * What the login health job last found for each login (`state/logins/health.json`): its sign-in COUNTER, whether it was last
+ * read alive, and the ended level while it holds. Ids, counters, words and instants only — no token, digest or path.
+ */
+export const LoginHealthStateSchema = z.strictObject({
+  format: z.literal(1),
+  logins: z.record(
+    z.string().min(1),
+    z.strictObject({
+      signIn: z.number().int().nonnegative(),
+      alive: z.boolean(),
+      ended: z
+        .strictObject({
+          signIn: z.number().int().nonnegative(),
+          reason: LoginEndedReasonSchema,
+          /** Epoch milliseconds the end was first seen. */
+          since: z.number().int().nonnegative(),
+        })
+        .optional(),
+    }),
+  ),
+});
+export type LoginHealthState = z.infer<typeof LoginHealthStateSchema>;
+
+export const LOGINS_HEALTH = defineState({
+  name: 'health',
+  path: 'health.json',
+  store: 'json',
+  format: 1,
+  schema: LoginHealthStateSchema,
 });
 
 // ─── config (§9.2, §7.2) ─────────────────────────────────────────────────────────────────────────────────────────
