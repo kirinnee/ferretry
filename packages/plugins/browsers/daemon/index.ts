@@ -13,6 +13,7 @@ import {
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { withAddressRuleKernel, withAddressRuleTools } from './address-rule.ts';
+import { pageMask } from './masked-text.ts';
 import { protectionWindows } from './protection/windows.ts';
 import { type BrowserSessionLauncher, BrowserSessionService } from './pages/service.ts';
 import { IdentityBrowsers } from './pages/identities.ts';
@@ -282,7 +283,7 @@ export function buildBrowsers(
   // The ONE gate every agent path to a page's words or pixels asks: the tools, the HTTP action route and the viewer socket.
   const gate = new SealedGate({
     sealed,
-    mask: async text => await kernel.redaction.read(scope => scope.text(text)),
+    mask: pageMask(kernel.redaction),
   });
   const stream: BrowserStreamOpener = async (sessionId, downstream, who) => {
     let viewer: BrowserViewerStream | undefined;

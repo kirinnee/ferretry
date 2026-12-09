@@ -634,4 +634,44 @@ export function agendaVersionStoreContract() {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it('closes the store a read opened and says why when its tables cannot be built', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agenda-version-read-build-'));
+    try {
+      // An empty file a crash left behind is listed, so a read opens it and tries to build its tables.
+      const directory = VERSIONS(root);
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, `${SESSION}~A1.sqlite`), '');
+      const real = asksStateAt(root);
+      let closed = 0;
+      const failing = {
+        list: real.list.bind(real),
+        sqlite: (...args: Parameters<typeof real.sqlite>) => {
+          const db = real.sqlite(...args);
+          return new Proxy(db, {
+            get(target, key) {
+              if (key === 'transaction')
+                return () => {
+                  throw new Error('disk full');
+                };
+              if (key === 'close')
+                return () => {
+                  closed += 1;
+                  target.close();
+                };
+              const value = Reflect.get(target, key);
+              return typeof value === 'function' ? value.bind(target) : value;
+            },
+          });
+        },
+      };
+      const store = new SqliteAgendaVersionStore(failing);
+
+      await should(store.list(SESSION, 'A1')).be.rejectedWith('disk full');
+
+      should(closed).equal(1);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 }

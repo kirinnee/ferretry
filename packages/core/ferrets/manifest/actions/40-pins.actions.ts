@@ -7,6 +7,7 @@ export default fragment({
     // Pins (today's mounts/session-pin.ts and mounts/pins.ts, renamed): the owner's sidebar pin is a person's act. It answers
     // the ferret's whole identity record and takes any ferret by name, so a device narrowed off fleet use is refused (c58-sec2).
     route('POST /v1/ferrets/:ferretId/pin', {
+      naturallyIdempotent: 'pinning a pinned ferret keeps its place and its instant',
       minimum: 'operator',
       caller: 'person',
       capability: FLEET_USE,
@@ -15,6 +16,7 @@ export default fragment({
       guard: { none: 'one ferret identity record with its pin instant' },
     }),
     route('POST /v1/ferrets/:ferretId/unpin', {
+      naturallyIdempotent: 'unpinning a ferret that is not pinned writes nothing',
       minimum: 'operator',
       caller: 'person',
       capability: FLEET_USE,
@@ -31,6 +33,8 @@ export default fragment({
     // `use`, not `configure`: a note pin changes no host behaviour, and `configure` would put a passkey step-up on the app's
     // ordinary pin button. A ferret's own credential is never grant-governed, so it keeps its own board.
     route('POST /v1/ferrets/:ferretId/pins', {
+      naturallyIdempotent:
+        'an add of the same note or message is deduplicated, an edit sets the text, a remove of an absent pin changes nothing',
       minimum: 'operator',
       caller: 'any',
       capability: FLEET_USE,

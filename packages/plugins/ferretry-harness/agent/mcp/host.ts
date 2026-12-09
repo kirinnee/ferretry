@@ -22,7 +22,7 @@ import { appCsp, prefersBorder, toolUi, type ToolUi } from './lib/ui-meta.ts';
 
 /** A server the host was asked to connect: connected, or the one sentence why not. */
 export type ServerSlot =
-  | { readonly name: string; readonly connection: ServerConnection }
+  | { readonly name: string; readonly connection: ServerConnection; readonly digest: string }
   | { readonly name: string; readonly failure: string };
 
 interface Entry {
@@ -38,6 +38,8 @@ interface Entry {
 
 interface Live {
   readonly connection: ServerConnection;
+  /** `serverDigest` of the config this server was started from: put on every app it serves. */
+  readonly digest: string;
   state: 'up' | 'down';
   reason?: string;
   /** EVERY tool the server listed, by its own name: the only table an app request is resolved in. */
@@ -91,7 +93,7 @@ export class Host implements McpHost {
         this.failed.push({ name: slot.name, problem: slot.failure });
         continue;
       }
-      const live: Live = { connection: slot.connection, state: 'up', tools: new Map() };
+      const live: Live = { connection: slot.connection, digest: slot.digest, state: 'up', tools: new Map() };
       this.live.set(slot.name, live);
       slot.connection.onClose(() => {
         if (this.closed) return;
@@ -250,6 +252,7 @@ export class Host implements McpHost {
         tool: entry.tool,
         resourceUri: uri,
         sha256: stored.sha256,
+        serverDigest: live.digest,
         bytes: stored.bytes,
         ...(csp === undefined ? {} : { csp }),
         ...(border === undefined ? {} : { prefersBorder: border }),

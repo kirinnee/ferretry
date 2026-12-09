@@ -56,6 +56,8 @@ export default definePlugin({
     routes: [
       // ── send, queue, ledger (session-send) ────────────────────────────────────────────────────
       route('POST /v1/ferrets/:ferretId/send', {
+        naturallyIdempotent:
+          'the handler requires x-fy-request-id and the send ledger is keyed on the send id: a repeat answers the first send',
         ...FERRET,
         ...FLEET_USE,
         audit: { record: MESSAGE_SENT_AUDIT },
@@ -92,12 +94,14 @@ export default definePlugin({
         ...SECRETS,
       }),
       route('PATCH /v1/ferrets/:ferretId/queue/:messageId', {
+        naturallyIdempotent: 'an edit sets the same words; once the message has gone to the pane it is refused',
         ...FERRET,
         ...FLEET_USE,
         audit: { record: QUEUE_EDITED_AUDIT },
         ...SECRETS,
       }),
       route('DELETE /v1/ferrets/:ferretId/queue/:messageId', {
+        naturallyIdempotent: 'taking back a message that is already gone is refused and changes nothing',
         ...FERRET,
         ...FLEET_USE,
         audit: { record: QUEUE_CANCELLED_AUDIT },
@@ -113,18 +117,24 @@ export default definePlugin({
         ...ACK,
       }),
       route('POST /v1/ferrets/:ferretId/sends/:sendId/cancel', {
+        naturallyIdempotent:
+          "it acts only while the composer holds exactly that send's text, so a repeat finds nothing to clear",
         ...FERRET,
         ...FLEET_USE,
         audit: { record: SEND_CANCELLED_AUDIT },
         ...ACK,
       }),
       route('POST /v1/ferrets/:ferretId/sends/:sendId/enter', {
+        naturallyIdempotent:
+          "it acts only while the composer holds exactly that send's text, so a repeat finds nothing to submit",
         ...FERRET,
         ...FLEET_USE,
         audit: { record: SEND_ENTERED_AUDIT },
         ...ACK,
       }),
       route('POST /v1/ferrets/:ferretId/composer', {
+        naturallyIdempotent:
+          'it acts only while the composer still holds exactly the draft named, so a repeat finds nothing to act on',
         ...PERSON,
         capability: cap('terminal', 'use'),
         audit: { record: COMPOSER_ACTED_AUDIT },

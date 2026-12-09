@@ -45,10 +45,12 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   such a row is believed (the forger writes the hostile file's own ctime into the row, so the ctime does not bound it), and such
   a program can already read the vault. The memo is not a signature.
 - **The Opus program (V-2).** `daemon/worker/opus.worker.ts` runs the pinned libopus (opusscript 0.1.1, WebAssembly; its `.wasm` is
-  embedded with the worker by `with { type: 'file' }`, a path no release build has used before, so a compiled `fyd` carrying it is **declared
-  unproven (G)** until a release is built) through `contract/opus-core.ts`, the same wrapper the phone's fallback worker uses, so the
+  embedded with the worker by `with { type: 'file' }` and read with `Bun.file`, because `node:fs` cannot open a compiled binary's own
+  files: **M** on bun 1.4.4 an `fs.open` of the embedded path fails with ENOENT under every flag, which is what a first build did) through `contract/opus-core.ts`, the same wrapper the phone's fallback worker uses, so the
   two ends cannot disagree about a packet. Constant bitrate (VBR off), 16 kHz mono, one 40 ms frame at a time. It is started by the first
-  call of a stream that has sound to decode or encode, and by nothing else.
+  call of a stream that has sound to decode or encode, and by nothing else. `fyd --check` probes it by loading the embedded `.wasm` (size and
+  SHA-256 checked) and turning one tone frame into a packet and back (`lib/host/opus-selftest.ts`), so a binary without the WebAssembly fails the
+  `workers` line on every install instead of at a first voice stream.
 - **Priority, and the slice.** On Linux and macOS the host lowers its own priority (`nice +10`). Placing it in
   `<product>_voice.slice` the way ferrets are placed in the fleet slice needs `systemd-run` (a kernel `SpawnOptions.slice`
   or the Terminals cgroup code), which the voice plugin may not spawn (`permissions.spawn: ['$daemon']`): **declared, waits for

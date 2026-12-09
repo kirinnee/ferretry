@@ -997,7 +997,7 @@ describe('TranscriptReadService.logs image markers', () => {
   const mask = (text: string): string => text.replace(/\d{4}/gu, '####');
   const masking: TranscriptReadRedactor = {
     redact: async text => mask(text),
-    batch: async work => work({ text: mask, data: value => value }),
+    batch: async work => work({ text: async value => mask(value), data: async value => value }),
   };
 
   it('should carry a marker through redaction untouched while the rest of the log is scrubbed', async () => {

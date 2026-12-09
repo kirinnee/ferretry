@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { createLiveLines, staleProgress, type WaitingLine } from '../../../app/lib/voice-mode/live-lines.ts';
+import { createLiveLines } from '../../../app/lib/voice-mode/live-lines.ts';
+import { staleProgress, type WaitingLine } from '../../../contract/index.ts';
 import type { ReplyPlayer, SpeechLineEvent } from '../../../app/lib/stream/voice-stream.ts';
 
 /**

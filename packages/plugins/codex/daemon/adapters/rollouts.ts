@@ -362,13 +362,12 @@ export class CodexRollouts {
     }
   }
 
-  /** Asked at every call, so a switch turned off stops the next read; a setting that cannot be read counts as off. */
+  /**
+   * Asked at every call, so a switch turned off stops the next read. The caller's function is total: a setting that cannot be
+   * read counts as off where it is built (`hostHistoryNow` in `harness/parts/context.ts`, the one place this class is made).
+   */
   private hostHistoryOn(): boolean {
-    try {
-      return this.hostHistory();
-    } catch {
-      return false;
-    }
+    return this.hostHistory();
   }
 
   private owner(ferret: FerretId): RootHandle {
