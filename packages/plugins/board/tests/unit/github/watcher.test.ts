@@ -24,6 +24,7 @@ import {
   OTHER_PROJECT,
   oldQuickLanes,
   PROJECT,
+  withHistory,
   world,
 } from '../board/support.ts';
 import { answer, prNode, prUrl, REPO, SHA } from './support.ts';
@@ -637,22 +638,19 @@ describe('GitHubWatcher: releases', () => {
   it('should leave a card the owner sent back after its PR merged where it was sent', async () => {
     const settled = link(940, { state: 'merged', mergedAt: '2026-10-30T09:00:00Z', mergeSha: SHA, polledAt: NOW });
     const base = withLinks([settled], { laneId: 'implement' });
-    const sentBack = {
-      ...base,
-      history: [
-        ...base.history,
-        {
-          seq: 2,
-          at: '2026-10-30T09:30:00Z',
-          actor: { kind: 'owner' as const },
-          type: 'moved' as const,
-          from: 'tested',
-          to: 'implement',
-          backward: true,
-          reason: 'not good',
-        },
-      ],
-    };
+    const sentBack = withHistory(base, [
+      ...base.history,
+      {
+        seq: 2,
+        at: '2026-10-30T09:30:00Z',
+        actor: { kind: 'owner' as const },
+        type: 'moved' as const,
+        from: 'tested',
+        to: 'implement',
+        backward: true,
+        reason: 'not good',
+      },
+    ]);
     const subject = rig({
       cards: [sentBack],
       gh: new FakeGh(repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED' }) }, releases: [] })),
@@ -1035,22 +1033,19 @@ describe('GitHubWatcher: forward only, on an edge (&F6753)', () => {
         laneId: 'implement',
       },
     );
-    const sentBack = {
-      ...base,
-      history: [
-        ...base.history,
-        {
-          seq: 2,
-          at: '2026-10-30T09:30:00Z',
-          actor: { kind: 'owner' as const },
-          type: 'moved' as const,
-          from: 'review',
-          to: 'implement',
-          backward: true,
-          reason: 'not ready',
-        },
-      ],
-    };
+    const sentBack = withHistory(base, [
+      ...base.history,
+      {
+        seq: 2,
+        at: '2026-10-30T09:30:00Z',
+        actor: { kind: 'owner' as const },
+        type: 'moved' as const,
+        from: 'review',
+        to: 'implement',
+        backward: true,
+        reason: 'not ready',
+      },
+    ]);
     const subject = rig({
       cards: [sentBack],
       gh: new FakeGh(repoAnswer({ prs: { 2546: prNode(2546) }, releases: [] })),

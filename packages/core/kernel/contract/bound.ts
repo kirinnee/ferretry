@@ -242,13 +242,14 @@ export const InputHoldsPort = defineBoundPort<InputHolds>('input-holds', 'vault'
 /** The composed redactor for one read (§7.3). */
 export interface RedactionScope {
   /** Daemon-only byte inspection for outbound transfers: names only, never matched values or digests. */
-  secretNamesIn?(bytes: Uint8Array): readonly string[];
+  secretNamesIn?(bytes: Uint8Array): Promise<readonly string[]>;
   /**
    * Whole-value file inspection in UTF-8, latin1 and UTF-16 LE/BE (either byte alignment), including LF/CRLF
    * spellings. Returns only a verdict; `wideOnly` inspects UTF-16 alone. The minimum filters each value first.
    * Absent on providers without this optimization: callers must retain their encoding-aware masking scan.
+   * Async because a large file is scanned in slices with the event loop handed back between them; await it inside the read.
    */
-  holdsEncodedValue?(bytes: Uint8Array, minimumValueLength?: number, wideOnly?: boolean): boolean;
+  holdsEncodedValue?(bytes: Uint8Array, minimumValueLength?: number, wideOnly?: boolean): Promise<boolean>;
   text(s: string): string;
   /** Same-width `*` over exactly the matched cells. */
   cells(grid: CellGrid): CellGrid;
@@ -257,6 +258,12 @@ export interface RedactionScope {
    * media may ignore incidental short values without mistaking adjacent short matches for a credential.
    */
   lines(lines: readonly string[], minimumValueLength?: number): readonly string[];
+  /**
+   * {@link lines} for text of any size. `lines` is synchronous and cannot hand the event loop back, so the vault's accepts
+   * at most 64 KiB of joined text and throws above that (`cells` is not bounded: a terminal capture carries its scrollback); a file or a diff (up to a mebibyte) is masked through this one, which
+   * is sliced by work. Absent on a provider without the optimization: its `lines` is then unbounded and the caller uses it.
+   */
+  linesAsync?(lines: readonly string[], minimumValueLength?: number): Promise<readonly string[]>;
   /**
    * A keyed digest of every value this scope would mask, in this daemon process only: equal exactly when the set of
    * values is equal, so a caller may keep a verdict about some bytes for as long as it is. It is not a value, cannot

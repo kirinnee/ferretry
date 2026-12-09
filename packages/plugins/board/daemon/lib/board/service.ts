@@ -375,15 +375,38 @@ export class BoardService {
     return { cards: tasks, laneSets: await this.laneSetsOf(tasks.map(task => task.projectId)) };
   }
 
-  /** The views a sweep reads (the open tasks, or one ferret's), with every board's lanes: see {@link sweepViews}. */
+  /**
+   * The tasks whose ids are named (those that exist), with the lanes of their boards: one indexed read per task, never a
+   * scan. What a caller that wants ONE task asks, instead of the whole board.
+   */
+  async snapshotOf(ids: readonly TaskId[]): Promise<{ readonly cards: readonly Task[]; readonly laneSets: LaneSets }> {
+    const cards = await this.ports.store.many(ids);
+    return { cards, laneSets: await this.laneSetsOf(cards.map(task => task.projectId)) };
+  }
+
+  /** A task with its ancestors, its live descendants and the tasks it depends on or that depend on it, and their lanes. */
+  async snapshotAround(id: TaskId): Promise<{ readonly cards: readonly Task[]; readonly laneSets: LaneSets }> {
+    const cards = await this.ports.store.neighbourhood(id);
+    return { cards, laneSets: await this.laneSetsOf(cards.map(task => task.projectId)) };
+  }
+
+  /** The lanes of these boards (those that have any): no task is read. */
+  async laneSetsFor(projects: readonly BoardProjectId[]): Promise<LaneSets> {
+    return await this.laneSetsOf(projects);
+  }
+
+  /**
+   * The views a sweep reads (the open tasks, or one ferret's), with every board's lanes: see {@link sweepViews}. The
+   * stored `cards` the views were derived from come with them, so a caller that needs both reads the board once.
+   */
   async sweepBoard(
     signal?: AbortSignal,
     scope: SweepScope = 'open',
-  ): Promise<{ readonly views: readonly TaskView[]; readonly laneSets: LaneSets }> {
+  ): Promise<{ readonly views: readonly TaskView[]; readonly laneSets: LaneSets; readonly cards: readonly Task[] }> {
     const { cards } = scope === 'open' ? await openWorking(this.ports.store) : await this.ports.store.read();
     const laneSets = await this.laneSetsOf(cards.map(task => task.projectId));
     const index = new BoardIndex(cards, this.ports.machineId() ?? '');
-    return { views: await sweepViews(cards, index, laneSets, scope, this.ports, signal), laneSets };
+    return { views: await sweepViews(cards, index, laneSets, scope, this.ports, signal), laneSets, cards };
   }
 
   /**
@@ -512,7 +535,7 @@ export class BoardService {
     return true;
   }
 
-  /** Every readable task id on this machine, closed and dropped included: one store read, nothing derived. */
+  /** Every readable task id on this machine, closed and dropped included (archived ones are not read): one store scan, nothing derived. */
   async ids(): Promise<BoardIdsResponse> {
     const { cards: tasks } = await this.ports.store.read();
     return { ids: tasks.map(task => task.id) };
@@ -523,7 +546,8 @@ export class BoardService {
    * the board: the tasks it could not read are named, since any of them might link the PR.
    */
   async mergeGate(pr: string): Promise<BoardMergeGateResponse> {
-    const snapshot = await this.ports.store.read();
+    // The open board and what it reaches: a task that shipped holds nothing, and a dropped one never held a merge.
+    const snapshot = await openWorking(this.ports.store);
     const laneSets = await this.laneSetsOf(snapshot.cards.map(task => task.projectId));
     const index = new BoardIndex(snapshot.cards, this.requireMachine());
     const unreadable = snapshot.quarantined.map(task => task.id);
@@ -801,6 +825,8 @@ export class BoardService {
       requestId === undefined
         ? undefined
         : writeStamp(caller, requestId, { id, request, expect }, () => (replayed = true));
+    // The effects of THIS write, delivered before it answers; the rest of the outbox is the sweep tick's.
+    let ownEffects = new Set<string>();
     const write = async (hold?: AdoptionHold) =>
       await this.write(
         id,
@@ -818,6 +844,7 @@ export class BoardService {
               : await this.outbox.effectsOf(caller, request, task, next, outcome, () =>
                   actorOf(caller, this.ports.names),
                 );
+          ownEffects = new Set(effects.map(effect => effect.effectId));
           return { task: next, result: { card: task, outcome }, effects };
         },
         stamp,
@@ -841,7 +868,7 @@ export class BoardService {
     }
     if (outcome.task !== null) {
       await this.afterWrite(caller, outcome.task, [...new Set([task.projectId, outcome.task.projectId])]);
-      await this.drainEffects();
+      if (ownEffects.size > 0) await this.outbox.drain(ownEffects);
     }
     return await this.view(id);
   }

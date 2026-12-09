@@ -1487,7 +1487,7 @@ describe('refiling a card', () => {
     const leaf = boardTask({ id: 'F11', owner: 'lead', assignee: 'child', parent: { id: 'F10' } });
     const { ports, service } = serviceWith([parent, leaf]);
     const surface = new AlertSurface({
-      snapshot: async () => await service.snapshot(),
+      around: async id => await service.snapshotAround(id),
       note: async (id, text) => {
         await service.act(id, action({ action: 'note', text }), daemon);
       },
@@ -1969,6 +1969,8 @@ describe('what follows a write', () => {
     await service.act('F1', action({ action: 'note', text: 'hi' }), lead);
     await service.act('F1', action({ action: 'move', to: 'implement', reason: 'not good' }), owner);
     await service.act('F1', action({ action: 'move', to: 'closed' }), owner);
+    // The older reopen message is another write's: it is retried behind this act's own, in the background.
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
 
     // Assert
     should(stored(ports).laneId).equal('closed');
@@ -1979,8 +1981,8 @@ describe('what follows a write', () => {
       // The messages ride the outbox: a delivery that fails is reported and tried again by the next drain.
       'could not deliver board-reopen-F1-3: nobody to tell',
       'could not publish board.changed for &F1: journal closed',
-      'could not deliver board-reopen-F1-3: nobody to tell',
       'could not deliver board-done-F1-4: nobody to tell',
+      'could not deliver board-reopen-F1-3: nobody to tell',
     ]);
   });
 

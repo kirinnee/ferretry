@@ -610,14 +610,34 @@ event that caused them (a watcher edge, a gate entry, a sweep tick and the task)
 write. The messages a write sends to a ferret (a reopen, a done) are outbox rows written in the same mutation and
 delivered after it, leased and retried, with the receiver's idempotency key as the effect id; **declared GAP:** the
 watcher's and the sweep's nudges and the gate asks are still sent inline (their routing and dedupe live outside this
-file until the asks train merges).
+file until the asks train merges). A message that runs out of its tries is said so once, in the daemon's log. A user's
+act delivers only its own messages before it answers; any other due message it leased is tried in the background.
 
-A task's history is **never read whole**. A read carries a window of it — the structural events (moves, links,
-dependencies, claims…) and the newest few — and the notes behind it are the task's child page (`card_events` by
-`seq`, at most 256 KiB a page); a task that cannot be read within the caps is quarantined for that read, never fatal
-for the board. The default board page reads the open set from its index, and counts the closed tasks it hides in SQL.
-The schema is frozen by its hash (no migrations): it already holds the columns and indexes the archive and the steps
-read by (`closed_at`, `ferret`, `(category, closed_at)`, `(ferret)`, `(parent)`).
+A task's history is **never read whole**. A read carries a window of it — the newest 60 structural events (moves,
+links, dependencies, claims… every kind except the bulk ones below) and the newest 5 events of any kind — and the rest
+is the task's child page (`card_events` by `seq`, at most 256 KiB a page); a task that cannot be read within the caps is
+quarantined for that read, never fatal for the board. The window is a cap, so a task with more than 60 structural
+events shows its newest 60 and a cursor, and a read that is too large for its page is read with half the window. The
+**bulk** kinds — `note`, `clarified` and `field-edited` (one per field `fy task patch` changes) — are never in the
+structural window, only in the newest 5. **No decision reads the window.** What a task needs to remember of its history
+is a **fact kept on the task**, written in the same mutation as the event that sets it (`contract/facts.ts`, one fold
+over the events a write adds): the lane the last landing put it in and that event's `seq` (the gate entry), when a person
+or a ferret last sent it back, whether a person put it on Unfiled, when each claimed file was claimed (`card_links`
+`file` rows, `state_at`), the waits a ferret released on purpose (`undepended` rows) and the dependencies the daemon
+wrote when a claim queued it (`depends` rows, `state = 'claim'`). The gate, the merge queue, the clash queue, the
+Unfiled refiler and the watcher read those, never the history. The default board page reads the open set from its
+index, and counts the closed tasks it hides in SQL. The schema is frozen by its hash (no migrations): it already holds
+the columns and indexes the archive and the steps read by (`closed_at`, `ferret`, `(category, closed_at)`,
+`(ferret)`, `(parent)`). The archive's "archived with its ferret" `UPDATE` uses `(ferret)`; the archive pass uses
+`(category, closed_at)`; the 30-day purge and the removal of an archived task's events use `archived_at` (`tasks_archived`,
+archived rows only). A scan of every task (`'all'`) never reads an archived row.
+
+**Declared GAPs** (the whole-board reads that still scan every unarchived task, none on a hot path): the search index
+(`work-source`, closed tasks are searchable), `GET /v1/board/ids`, the approval licence check (one Yes makes one task,
+whichever lane it is in now) and a lane relocation (it moves closed tasks too). The rest of the board reads one task
+by id, a neighbourhood, a lane page, the open set or only lanes. A create that committed and then died before its
+thread was linked is answered from its stamp on retry without linking the thread, and a caller that is neither an owner
+nor a ferret shares the `daemon` request namespace: neither has a caller today.
 Reads return the **view**, the stored fields plus the ones the daemon derives.
 
 | Field                   | Meaning                                                                          |

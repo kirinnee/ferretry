@@ -9,12 +9,17 @@
  *   largest value for an unordered card, so the lane index sorts it last. `visibility` is `public` (a card) or
  *   `private` (a step). `ferret` is the one doing it (`assignee ?? owner`): a step is archived with its ferret by one
  *   indexed UPDATE. `closed_at` is when the card entered a closed lane or was dropped, `NULL` while it is open: the
- *   archive sweep reads `(category, closed_at)`. `archived_at` is set by that sweep (B4).
+ *   archive sweep reads `(category, closed_at)`. `archived_at` is set by that sweep (B4), which finds its cards by
+ *   `tasks_archive`, archives a ferret's steps with ONE `UPDATE … WHERE ferret = ?` on `tasks_ferret`, and the 30-day purge
+ *   (`fy purge`) and the removal of an archived card's events find the archived rows by `tasks_archived`.
  * - `card_events` is the append-only history; `data` is the exact event, `text` its first 4 KiB for lists. `bulk` is 1
- *   for the free-text kinds that can pile up by the thousand (`note`, `clarified`): a list or snapshot read takes the
- *   structural events (`bulk = 0`) and the newest few, never the pile.
- * - `card_links` holds PRs, branches, commits, docs, dependency edges (`depends`, `ref` = the blocker's id) and file
- *   claims (`file`, `ref` = the path): everything another card is looked up BY.
+ *   for the kinds that can pile up by the thousand (`note`, `clarified`, `field-edited`): a list or snapshot read takes the
+ *   structural events (`bulk = 0`) and the newest few, never the pile. NO decision reads the window: what a card needs
+ *   to remember of its history is a fact kept on the card (see `contract/facts.ts`).
+ * - `card_links` holds PRs, branches, commits, docs, dependency edges (`depends`, `ref` = the blocker's id; `state` =
+ *   `claim` when the daemon wrote it as a claim landed), file claims (`file`, `ref` = the path, `state_at` = when it was
+ *   claimed) and the waits a ferret released on purpose (`undepended`, `ref` = the blocker's id): everything another
+ *   card is looked up BY, and three of the card's own facts.
  */
 export const BOARD_DB_SCHEMA: readonly string[] = [
   `CREATE TABLE tasks (
@@ -30,9 +35,12 @@ export const BOARD_DB_SCHEMA: readonly string[] = [
   "CREATE INDEX tasks_ferret ON tasks (ferret) WHERE visibility = 'private'",
   // A whole-board scan pages on `idk`: the open set, or every row.
   "CREATE INDEX tasks_open ON tasks (idk) WHERE archived_at IS NULL AND dropped = 0 AND (category IS NULL OR category <> 'closed')",
-  'CREATE INDEX tasks_idk ON tasks (idk)',
+  // A whole-board scan of every UNARCHIVED card (closed ones included) pages on `idk`; the open scan above is narrower.
+  'CREATE INDEX tasks_idk ON tasks (idk) WHERE archived_at IS NULL',
   // The archive sweep: closed cards by how long they have been closed.
   'CREATE INDEX tasks_archive ON tasks (category, closed_at) WHERE archived_at IS NULL',
+  // The purge and the archive's own clean-up: archived rows by when they were archived (the index above holds only live rows).
+  'CREATE INDEX tasks_archived ON tasks (archived_at) WHERE archived_at IS NOT NULL',
   `CREATE TABLE card_events (
      card_id TEXT NOT NULL, seq INTEGER NOT NULL, at TEXT NOT NULL, who TEXT NOT NULL, kind TEXT NOT NULL,
      bulk INTEGER NOT NULL, text TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (card_id, seq)) WITHOUT ROWID`,

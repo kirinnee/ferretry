@@ -13,7 +13,7 @@ import {
   samePr,
   tryItVerdict,
 } from '../../../daemon/lib/board/index.ts';
-import { boardTask, lanes, MemoryBoardStore, NOW, PROJECT, world } from './support.ts';
+import { boardTask, lanes, MemoryBoardStore, NOW, PROJECT, withHistory, world } from './support.ts';
 
 const TRY_IT: Pick<TaskGate, 'options'> = {
   options: [
@@ -296,9 +296,8 @@ describe('applyPrUpdate', () => {
 
   it('should not move a card on a merge that happened before a person moved it, and move it for a later one', () => {
     const base = withPr({ state: 'open', checks: 'passing', polledAt: NOW }, { laneId: 'implement' });
-    const sent = (at: string): Task => ({
-      ...base,
-      history: [
+    const sent = (at: string): Task =>
+      withHistory(base, [
         ...base.history,
         {
           seq: 2,
@@ -310,8 +309,7 @@ describe('applyPrUpdate', () => {
           backward: true,
           reason: null,
         },
-      ],
-    });
+      ]);
     should(apply(sent('2026-10-30T09:30:00Z'), { observed: [merged()] }).task?.laneId).equal('implement');
     should(apply(sent('2026-10-30T08:30:00Z'), { observed: [merged()] }).task?.laneId).equal('merged');
   });

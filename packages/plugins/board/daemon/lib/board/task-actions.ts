@@ -38,6 +38,9 @@ import {
   LANE_CATEGORIES,
   type Lane,
   type LaneSet,
+  applyEvent,
+  factsFromHistory,
+  factsOf,
   type LaneTrigger,
   laneForTrigger,
   laneOf,
@@ -121,13 +124,15 @@ export const OWNER_MOVE_SOURCE = 'owner (board move)';
 type NewEvent = TaskEvent extends infer E ? (E extends TaskEvent ? Omit<E, 'seq' | 'at' | 'actor'> : never) : never;
 
 /** The task with one more history event: next seq, this instant, this actor. */
-export const withEvent = (task: Task, event: NewEvent, context: Pick<TaskContext, 'now' | 'actor'>): Task => ({
-  ...task,
-  history: [
-    ...task.history,
-    { ...event, seq: (task.history.at(-1)?.seq ?? 0) + 1, at: context.now, actor: context.actor } as TaskEvent,
-  ],
-});
+export const withEvent = (task: Task, event: NewEvent, context: Pick<TaskContext, 'now' | 'actor'>): Task => {
+  const next = {
+    ...event,
+    seq: (task.history.at(-1)?.seq ?? 0) + 1,
+    at: context.now,
+    actor: context.actor,
+  } as TaskEvent;
+  return { ...task, history: [...task.history, next], facts: applyEvent(factsOf(task), next) };
+};
 
 export const requireStanding = (
   operation: BoardOperation,
@@ -1234,6 +1239,7 @@ export const newTask = (request: TaskCreateRequest, context: NewTaskContext): Ta
       ? entryLane(context.laneSet, request.workflow)
       : requireLane(context.laneSet, request.laneId);
   requireOwnerForClosed(lane, context.standing, { id: context.id });
+  const created: TaskEvent = { seq: 1, at: context.now, actor: context.actor, type: 'created', laneId: lane.id };
   for (const dependency of request.dependsOn) requireLocalTask(context.index, dependency.task, 'dependency');
   return {
     format: 1,
@@ -1264,6 +1270,7 @@ export const newTask = (request: TaskCreateRequest, context: NewTaskContext): Ta
     order: null,
     createdAt: context.now,
     createdBy: context.actor,
-    history: [{ seq: 1, at: context.now, actor: context.actor, type: 'created', laneId: lane.id }],
+    history: [created],
+    facts: factsFromHistory([created]),
   };
 };

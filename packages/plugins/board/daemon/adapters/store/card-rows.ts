@@ -4,7 +4,16 @@
  * history entry, and the `card_links` rows other cards are looked up by. Joining them again goes through `CardSchema`,
  * so a row that no longer parses is reported (quarantined) and never half-read.
  */
-import { type LaneCategory, CardSchema, type Task, type TaskEvent } from '../../../contract/index.ts';
+import {
+  type CardFacts,
+  type LaneCategory,
+  CardSchema,
+  CLAIM_WAIT_STATE,
+  factsOf,
+  NO_FACTS,
+  type Task,
+  type TaskEvent,
+} from '../../../contract/index.ts';
 import { taskVisibility } from '../../lib/board/visibility.ts';
 
 /** The most bytes of an event's text kept in its `text` column (the exact event is in `data`). */
@@ -92,7 +101,8 @@ export function cardRow(
   local: Locality,
   closedBefore: string | null = null,
 ): CardRow {
-  const { history: _history, ...rest } = task;
+  const { history: _history, facts, ...rest } = task;
+  const { landed, sentBackAt, unfiledOnPurpose } = facts ?? NO_FACTS;
   return {
     id: task.id,
     idk: idKey(task.id),
@@ -111,7 +121,8 @@ export function cardRow(
     created_at: task.createdAt,
     updated_at: instantOf(task),
     closed_at: isClosed(task, category) ? (closedBefore ?? task.dropped?.at ?? instantOf(task)) : null,
-    body: JSON.stringify(rest),
+    // The facts the body keeps; the rest of them are `card_links` rows (`linkRows`).
+    body: JSON.stringify({ ...rest, facts: { landed, sentBackAt, unfiledOnPurpose } }),
   };
 }
 
@@ -125,10 +136,11 @@ const textOf = (event: TaskEvent): string => {
 };
 
 /**
- * Event kinds that carry free text and can pile up by the thousand on one card. A list or snapshot read takes a card's
- * other events and only its newest few of these (`card_events.bulk`).
+ * Event kinds that can pile up by the thousand on one card: free text (`note`, `clarified`) and the one `field-edited`
+ * event `fy task patch` writes per changed field. A list or snapshot read takes a card's other events and only its
+ * newest few of these (`card_events.bulk`). No decision reads any of them: see `contract/facts.ts`.
  */
-const BULK_KINDS: ReadonlySet<string> = new Set(['note', 'clarified']);
+const BULK_KINDS: ReadonlySet<string> = new Set(['note', 'clarified', 'field-edited']);
 const isBulk = (event: TaskEvent): boolean => BULK_KINDS.has(event.type);
 
 /** One `card_events` row's parameters: `(card_id, seq, at, who, kind, bulk, text, data)`. */
@@ -146,27 +158,65 @@ export const eventParams = (id: string, event: TaskEvent): readonly unknown[] =>
 /** One `card_links` row: `(card_id, kind, ref, state, state_at)`. */
 export type LinkRow = readonly [string, string, string, string | null, string | null];
 
-/** Every row other cards are looked up by: PRs (with their state), branch, commits, docs, dependencies, file claims. */
+/**
+ * Every row other cards are looked up by: PRs (with their state), branch, commits, docs, dependencies (`state` =
+ * {@link CLAIM_WAIT_STATE} when the daemon wrote it as a claim landed), file claims (`state_at` = when it was claimed) and
+ * the waits a ferret released on purpose (`undepended`). Three of the card's facts live in these rows.
+ */
 export function linkRows(task: Task, local: Locality): readonly LinkRow[] {
+  const facts = factsOf(task);
+  const waits = new Set(facts.claimWaits.filter(wait => local(wait.machineId)).map(wait => wait.id));
   const rows: LinkRow[] = [];
   for (const pr of task.links.prs) rows.push([task.id, 'pr', pr.url, pr.state, pr.polledAt]);
   if (task.links.branch !== null) rows.push([task.id, 'branch', task.links.branch, null, null]);
   for (const commit of task.links.commits) rows.push([task.id, 'commit', commit, null, null]);
   for (const doc of task.links.docs) rows.push([task.id, 'doc', doc, null, null]);
   for (const dependency of task.dependsOn)
-    if (local(dependency.task.machineId)) rows.push([task.id, 'depends', dependency.task.id, null, null]);
-  for (const path of task.files) rows.push([task.id, 'file', path, null, null]);
+    if (local(dependency.task.machineId))
+      rows.push([
+        task.id,
+        'depends',
+        dependency.task.id,
+        waits.has(dependency.task.id) ? CLAIM_WAIT_STATE : null,
+        null,
+      ]);
+  for (const path of task.files) rows.push([task.id, 'file', path, null, facts.claims[path] ?? null]);
+  const released = new Set(facts.released.filter(ref => local(ref.machineId)).map(ref => ref.id));
+  for (const id of released) rows.push([task.id, 'undepended', id, null, null]);
   return rows;
 }
 
+/** The `card_links` rows that carry a fact: file claims, released waits and claim-time dependencies. */
+export interface FactLink {
+  readonly kind: string;
+  readonly ref: string;
+  readonly state: string | null;
+  readonly state_at: string | null;
+}
+
+/** The facts the links hold, over the ones the body keeps. */
+const factsWith = (body: CardFacts | undefined, links: readonly FactLink[]): CardFacts => {
+  const claims: Record<string, string> = {};
+  for (const link of links) if (link.kind === 'file' && link.state_at !== null) claims[link.ref] = link.state_at;
+  return {
+    ...(body ?? NO_FACTS),
+    claims,
+    released: links.filter(link => link.kind === 'undepended').map(link => ({ id: link.ref as Task['id'] })),
+    claimWaits: links
+      .filter(link => link.kind === 'depends' && link.state === CLAIM_WAIT_STATE)
+      .map(link => ({ id: link.ref as Task['id'] })),
+  };
+};
+
 /**
  * Joins a `tasks` body with the events read for it (a WINDOW of the history: its structural events and its newest few,
- * in `seq` order; never the pile) into the task, or says why it cannot.
+ * in `seq` order; never the pile) and the link rows that hold facts, into the task, or says why it cannot.
  */
 export function joinTask(
   id: string,
   body: string,
   events: readonly string[],
+  links: readonly FactLink[] = [],
 ): { readonly ok: true; readonly task: Task } | { readonly ok: false; readonly reason: string } {
   let parsed: unknown;
   try {
@@ -178,5 +228,5 @@ export function joinTask(
   if (!task.success)
     return { ok: false, reason: clipBytes(task.error.issues[0]?.message ?? 'the task does not parse', 240) };
   if (task.data.id !== id) return { ok: false, reason: 'the stored task names another task' };
-  return { ok: true, task: task.data };
+  return { ok: true, task: { ...task.data, facts: factsWith(task.data.facts, links) } };
 }

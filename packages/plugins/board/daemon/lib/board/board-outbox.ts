@@ -90,29 +90,52 @@ export class BoardOutbox {
   }
 
   /**
-   * Delivers the effects that are due. Called after a write and on every sweep tick. Never throws: what it could not do
-   * is reported and left for the next drain. Returns how many it delivered.
+   * Delivers the effects that are due. Called on every sweep tick, and after a write that caused effects. Never throws:
+   * what it could not do is reported and left for the next drain. Returns how many it delivered.
+   *
+   * `first` names the effects of the write that is waiting: only those are delivered before this returns, so a user's
+   * act never waits on another card's retries. Any other due effect it leased is delivered in the background (its
+   * result is the next drain's to report).
    */
-  async drain(): Promise<number> {
+  async drain(first?: ReadonlySet<string>): Promise<number> {
+    const { store, diagnostics } = this.ports;
+    const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+    try {
+      const claimed = await store.claimEffects(BATCH, LEASE_MS);
+      const now = first === undefined ? claimed : claimed.filter(effect => first.has(effect.effectId));
+      const later = first === undefined ? [] : claimed.filter(effect => !first.has(effect.effectId));
+      const delivered = await this.deliverAll(now);
+      if (later.length > 0) void this.deliverAll(later);
+      return delivered;
+    } catch (error) {
+      diagnostics.warn(`could not drain the board outbox: ${said(error)}`);
+      return 0;
+    }
+  }
+
+  private async deliverAll(effects: readonly LeasedBoardEffect[]): Promise<number> {
     const { store, diagnostics } = this.ports;
     const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
     let delivered = 0;
-    try {
-      for (const effect of await store.claimEffects(BATCH, LEASE_MS)) {
+    for (const effect of effects) {
+      try {
+        await this.deliver(effect);
+        await store.completeEffect(effect);
+        delivered += 1;
+      } catch (error) {
+        diagnostics.warn(`could not deliver ${effect.effectId}: ${said(error)}`);
+        const wait = Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** Math.max(0, effect.token - 1));
         try {
-          await this.deliver(effect);
-          await store.completeEffect(effect);
-          delivered += 1;
-        } catch (error) {
-          diagnostics.warn(`could not deliver ${effect.effectId}: ${said(error)}`);
-          const wait = Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** Math.max(0, effect.token - 1));
-          await store
-            .releaseEffect(effect, Date.parse(this.ports.clock.now()) + wait)
-            .catch((failure: unknown) => diagnostics.warn(`could not release ${effect.effectId}: ${said(failure)}`));
+          const released = await store.releaseEffect(effect, Date.parse(this.ports.clock.now()) + wait);
+          // Said ONCE: a release moves an effect to dead only the one time its tries run out.
+          if (released.dead)
+            diagnostics.warn(
+              `${effect.effectId} ran out of tries and is dead: the message it carried (${effect.kind}) will not be sent again`,
+            );
+        } catch (failure) {
+          diagnostics.warn(`could not release ${effect.effectId}: ${said(failure)}`);
         }
       }
-    } catch (error) {
-      diagnostics.warn(`could not drain the board outbox: ${said(error)}`);
     }
     return delivered;
   }

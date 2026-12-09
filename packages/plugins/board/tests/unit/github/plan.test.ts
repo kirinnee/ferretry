@@ -17,7 +17,7 @@ import {
   repoKey,
   unfiledOnPurpose,
 } from '../../../daemon/lib/github/index.ts';
-import { boardTask, lanes, NOW, PROJECT } from '../board/support.ts';
+import { boardTask, lanes, NOW, PROJECT, withHistory } from '../board/support.ts';
 
 const pr = (overrides: Partial<PrLink> = {}): PrLink => ({
   url: 'https://github.com/kirinnee/ferretry/pull/1',
@@ -104,22 +104,19 @@ describe('refileTargets', () => {
     });
   const refiledToUnfiled = (actor: TaskActor) => {
     const back = unfiled();
-    return {
-      ...back,
-      history: [
-        ...back.history,
-        {
-          seq: 2,
-          at: NOW,
-          actor,
-          type: 'refiled' as const,
-          fromProject: PROJECT,
-          toProject: UNFILED_PROJECT_ID,
-          toLane: 'todo',
-          reason: null,
-        },
-      ],
-    };
+    return withHistory(back, [
+      ...back.history,
+      {
+        seq: 2,
+        at: NOW,
+        actor,
+        type: 'refiled' as const,
+        fromProject: PROJECT,
+        toProject: UNFILED_PROJECT_ID,
+        toLane: 'todo',
+        reason: null,
+      },
+    ]);
   };
 
   it('should refile an Unfiled card to the project that owns its PR at once, however new it is', () => {

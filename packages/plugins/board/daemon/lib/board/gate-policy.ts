@@ -12,6 +12,7 @@ import {
   type TaskGateOption,
   type TaskRef,
   clipAtWord,
+  factsOf,
   formatTaskRef,
   type GateOption,
   type GateOutcomeError,
@@ -87,24 +88,12 @@ export const stageGateLanes: GateLanes = {
 
 /**
  * The history `seq` of the event that put the task in the lane it is in now: its creation, a move, a reopen or a
- * refile there. `undefined` when its history says nothing of that lane (a task whose lane was renamed under it).
+ * refile there. `undefined` when its history says nothing of that lane (a task whose lane was renamed under it). Read
+ * from the card's own `landed` fact, never from the history window.
  */
-export const gateEntry = (task: Pick<Task, 'history' | 'laneId'>): number | undefined => {
-  for (let index = task.history.length - 1; index >= 0; index -= 1) {
-    const event = task.history[index];
-    if (event === undefined) continue;
-    const landed =
-      event.type === 'created'
-        ? event.laneId
-        : event.type === 'moved' || event.type === 'reopened'
-          ? event.to
-          : event.type === 'refiled'
-            ? event.toLane
-            : undefined;
-    if (landed === undefined) continue;
-    return landed === task.laneId ? event.seq : undefined;
-  }
-  return undefined;
+export const gateEntry = (task: Pick<Task, 'facts' | 'laneId'>): number | undefined => {
+  const { landed } = factsOf(task);
+  return landed !== null && landed.laneId === task.laneId ? landed.seq : undefined;
 };
 
 /** A task as the gates read it: the task, its board's lanes and name, and who asked for it. */

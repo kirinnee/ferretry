@@ -46,6 +46,7 @@ import {
 } from './refs.ts';
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
 import { BoardInstantSchema as InstantSchema } from './refs.ts';
+import { CardFactsSchema } from './facts.ts';
 import {
   TASK_KIND_PREFIX,
   type TaskKind,
@@ -601,8 +602,11 @@ const refineTask = (value: TaskCoherence, context: z.RefinementCtx): void => {
   }
 };
 
-/** A task as the daemon stores it. */
-export const CardSchema = z.object(TaskShape).superRefine(refineTask);
+/**
+ * A task as the daemon stores it. `facts` is what the card keeps about its own history (`facts.ts`): the store writes it
+ * with the event that changes it, so no decision walks the history window. Never part of a view.
+ */
+export const CardSchema = z.object({ ...TaskShape, facts: CardFactsSchema.optional() }).superRefine(refineTask);
 export type Task = z.infer<typeof CardSchema>;
 
 /**

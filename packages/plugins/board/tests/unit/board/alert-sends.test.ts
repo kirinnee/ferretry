@@ -31,7 +31,7 @@ const alertWorld = (
   const withheld: string[] = [];
   const notes: string[] = [];
   const surface = new AlertSurface({
-    snapshot: async () => ({
+    around: async () => ({
       cards: options.cards ?? [],
       laneSets: new Map([[PROJECT, lanes()]]),
     }),

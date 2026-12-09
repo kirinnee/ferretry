@@ -11,6 +11,8 @@
  * dependency section, so two clashing claims are decided one after the other and cannot miss each other.
  */
 import {
+  applyEvent,
+  factsOf,
   type TaskActor,
   type Task,
   type TaskEvent,
@@ -82,7 +84,7 @@ const inQueue = (task: Task, laneSets: LaneSets): boolean => {
 
 /** Whether the task's ferret already took this task out of its queue on purpose (`fy task undepend`). */
 const releasedOnPurpose = (task: Task, other: TaskRef, index: BoardIndex): boolean =>
-  task.history.some(event => event.type === 'undepended' && event.task.id === other.id && index.isLocal(event.task));
+  factsOf(task).released.some(ref => ref.id === other.id && index.isLocal(ref));
 
 const firstClash = (claimed: readonly string[], theirs: readonly string[]): Omit<Clash, 'card'> | undefined => {
   for (const ours of claimed) {
@@ -207,10 +209,10 @@ const unqueuedNote = (clash: Clash & { readonly why: string }): string =>
 
 type NewEvent = TaskEvent extends infer E ? (E extends TaskEvent ? Omit<E, 'seq' | 'at' | 'actor'> : never) : never;
 
-const appended = (task: Task, event: NewEvent, at: string, actor: TaskActor): Task => ({
-  ...task,
-  history: [...task.history, { ...event, seq: (task.history.at(-1)?.seq ?? 0) + 1, at, actor } as TaskEvent],
-});
+const appended = (task: Task, event: NewEvent, at: string, actor: TaskActor): Task => {
+  const next = { ...event, seq: (task.history.at(-1)?.seq ?? 0) + 1, at, actor } as TaskEvent;
+  return { ...task, history: [...task.history, next], facts: applyEvent(factsOf(task), next) };
+};
 
 /** The facts a queue write needs: the board as read in the dependency section, and the time. */
 export interface ClashContext {

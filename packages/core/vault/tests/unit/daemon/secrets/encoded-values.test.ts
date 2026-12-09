@@ -8,22 +8,22 @@ test('encoded file verdict includes typed values, both alignments, newline varia
   values.hold('synthetic', credential, 'fixture', 600);
   values.hold('synthetic', 'y', 'short', 600);
   const redaction = new VaultRedaction({ values: async () => new Map() }, scrub => values.compose(scrub));
-  let escaped: (() => boolean | undefined) | undefined;
-  await redaction.read(scope => {
+  let escaped: (() => Promise<boolean> | undefined) | undefined;
+  await redaction.read(async scope => {
     escaped = () => scope.holdsEncodedValue?.(Buffer.from('innocent'));
-    expect(scope.holdsEncodedValue?.(Buffer.from('y'), 8)).toBe(false);
-    expect(scope.holdsEncodedValue?.(Buffer.from('y'))).toBe(true);
+    expect(await scope.holdsEncodedValue?.(Buffer.from('y'), 8)).toBe(false);
+    expect(await scope.holdsEncodedValue?.(Buffer.from('y'))).toBe(true);
     for (const encoding of ['utf8', 'utf16le', 'utf16be']) {
       const bytes = Buffer.from(credential, encoding === 'utf8' ? 'utf8' : 'utf16le');
       if (encoding === 'utf16be') bytes.swap16();
       for (const offset of [0, 1]) {
         const mixed = Buffer.concat([Buffer.alloc(offset, 0xff), bytes, Buffer.from([0xfe])]);
-        expect(scope.holdsEncodedValue?.(mixed, 8)).toBe(true);
-        expect(scope.holdsEncodedValue?.(mixed, 8, true)).toBe(encoding !== 'utf8');
+        expect(await scope.holdsEncodedValue?.(mixed, 8)).toBe(true);
+        expect(await scope.holdsEncodedValue?.(mixed, 8, true)).toBe(encoding !== 'utf8');
       }
     }
   });
-  expect(escaped).toThrow();
+  await expect(escaped?.() as Promise<unknown>).rejects.toThrow();
 });
 
 test('a multiline prefix without a line break is not the registered credential', async () => {

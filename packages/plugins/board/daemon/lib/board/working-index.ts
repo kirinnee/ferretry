@@ -175,8 +175,16 @@ export const closedScopeOf = (query: BoardQuery): ClosedCountScope => ({
   ...(query.visibility === 'public' || query.visibility === 'private' ? { visibility: query.visibility } : {}),
 });
 
-/** The view's cursor into the child page: the oldest `seq` of its newest `n` events, when older ones exist. */
+/**
+ * The view's cursor into the child page: the oldest `seq` of the newest `n` events, when older ones exist. The newest
+ * events a read carries are one unbroken run of `seq` (the tail it actually read, which a too-large read halves);
+ * beyond that run the window holds only structural events, with gaps between them. The cursor never reaches past the
+ * run, so every event between a gap and the tail is still reached through `historyBefore`.
+ */
 export const historyCursor = (task: Task, n: number): { readonly historyBefore?: number } => {
-  const oldest = task.history.length >= n ? task.history.at(-n)?.seq : task.history[0]?.seq;
+  const { history } = task;
+  let run = history.length - 1;
+  while (run > 0 && (history[run - 1]?.seq ?? 0) === (history[run]?.seq ?? 0) - 1) run -= 1;
+  const oldest = history[Math.max(run, history.length - n, 0)]?.seq;
   return oldest !== undefined && oldest > 1 ? { historyBefore: oldest } : {};
 };

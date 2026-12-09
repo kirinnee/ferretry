@@ -26,7 +26,10 @@ import {
   type LaneCategory,
   type BoardQuarantinedTask,
   CardEventSchema,
+  applyEvents,
   CardSchema,
+  factsFromHistory,
+  factsOf,
   type Task,
   type TaskEvent,
   type TaskId,
@@ -57,6 +60,7 @@ import {
   cardParams,
   cardRow,
   eventParams,
+  type FactLink,
   joinTask,
   type LinkRow,
   linkRows,
@@ -113,9 +117,13 @@ export const lanePageSql = (keyed: boolean, limit: number): string =>
       : ''
   } ORDER BY ord_key, updated_at DESC, idk LIMIT ${limit}`;
 
-/** A whole-board scan's statement: paged on an index (`tasks_open` for the open set, `tasks_idk` for every card). */
+/**
+ * A whole-board scan's statement: paged on an index (`tasks_open` for the open set, `tasks_idk` for the rest). `'all'` is
+ * every UNARCHIVED card, closed ones included: an archived row is never read by a scan.
+ */
 export const scanSql = (scope: BoardScope, limit: number): string =>
-  `${SELECT_CARD} WHERE ${scope === 'open' ? `${OPEN_WHERE} AND ` : ''}idk > ? ORDER BY idk LIMIT ${limit}`;
+  // Named, because both partial indexes can serve either scan and the planner must not walk the wider one for the open set.
+  `${SELECT_CARD} INDEXED BY ${scope === 'open' ? 'tasks_open' : 'tasks_idk'} WHERE ${scope === 'open' ? OPEN_WHERE : 'archived_at IS NULL'} AND idk > ? ORDER BY idk LIMIT ${limit}`;
 
 const marks = (count: number): string => Array.from({ length: count }, () => '?').join(', ');
 
@@ -196,7 +204,9 @@ export class SqliteTaskStore implements BoardStore {
       if (decision.task === null) throw new BoardUnavailableError(`a create of ${id} stored nothing`);
       if (decision.task.id !== id)
         throw new BoardUnavailableError(`a create of ${id} tried to store ${decision.task.id}`);
-      const task = CardSchema.parse(decision.task);
+      // The card's facts are folded from its history here, in the same transaction that stores the history.
+      const parsed = CardSchema.parse(decision.task);
+      const task: Task = { ...parsed, facts: factsFromHistory(parsed.history) };
       const category = await this.options.categoryOf(task);
       const request = stamp === undefined ? self(`create:${id}`) : stampOf(stamp, { id, version: 1 });
       const answer = this.unwrap(
@@ -351,13 +361,20 @@ export class SqliteTaskStore implements BoardStore {
       if (decision.task === null) return decision.result;
       if (decision.task.id !== id)
         throw new BoardUnavailableError(`a write to ${id} tried to store ${decision.task.id}`);
-      const task = CardSchema.parse(decision.task);
+      const parsed = CardSchema.parse(decision.task);
       const known = loaded?.task.history ?? [];
       if (
-        task.history.length < known.length ||
-        known.some((event, index) => JSON.stringify(event) !== JSON.stringify(task.history[index]))
+        parsed.history.length < known.length ||
+        known.some((event, index) => JSON.stringify(event) !== JSON.stringify(parsed.history[index]))
       )
         throw new BoardUnavailableError(`a write to ${id} rewrote history that was already stored`);
+      // The facts the card keeps move forward with the events this write adds, from the facts it was read with: never
+      // from a caller's copy, and never from the window.
+      const added = parsed.history.slice(known.length);
+      const task: Task = {
+        ...parsed,
+        facts: applyEvents(loaded === undefined ? factsFromHistory([]) : factsOf(loaded.task), added),
+      };
       const category = await this.options.categoryOf(task);
       const links = linkRows(task, this.local);
       const linksChanged =
@@ -370,7 +387,7 @@ export class SqliteTaskStore implements BoardStore {
           request,
           statements: [
             ...this.cardStatements(task, loaded, category),
-            ...task.history.slice(known.length).map(eventStatement(id)),
+            ...added.map(eventStatement(id)),
             ...(linksChanged ? linkStatements(id, links) : []),
           ],
           changes: [{ entity: 'card', id, tombstone: false }],
@@ -403,9 +420,12 @@ export class SqliteTaskStore implements BoardStore {
     if (!done.ok && done.error.kind !== 'lease-lost') this.unwrap(done);
   }
 
-  async releaseEffect(effect: LeasedBoardEffect, retryAtMs: number): Promise<void> {
+  async releaseEffect(effect: LeasedBoardEffect, retryAtMs: number): Promise<{ readonly dead: boolean }> {
     const released = await this.db.release(effect.effectId, effect.token, retryAtMs);
-    if (!released.ok && released.error.kind !== 'lease-lost') this.unwrap(released);
+    if (released.ok) return { dead: released.value.dead };
+    // `lease-lost`: another holder has it now; it is theirs to retry or to kill.
+    if (released.error.kind !== 'lease-lost') this.unwrap(released);
+    return { dead: false };
   }
 
   // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -611,6 +631,23 @@ export class SqliteTaskStore implements BoardStore {
     return found;
   }
 
+  /**
+   * The link rows that hold card facts (file claims with their time, released waits, claim-time dependencies) of these
+   * cards: one indexed read on the primary key, split when a page is too large.
+   */
+  private async factLinksOf(ids: readonly string[]): Promise<readonly (FactLink & { readonly card_id: string })[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.db.read<FactLink & { card_id: string }>(
+      `SELECT card_id, kind, ref, state, state_at FROM card_links WHERE card_id IN (${marks(ids.length)}) AND (kind IN ('file', 'undepended') OR (kind = 'depends' AND state IS NOT NULL))`,
+      ids,
+    );
+    if (!rows.ok && rows.error.kind === 'too-large' && ids.length > 1) {
+      const half = Math.ceil(ids.length / 2);
+      return [...(await this.factLinksOf(ids.slice(0, half))), ...(await this.factLinksOf(ids.slice(half)))];
+    }
+    return this.unwrap(rows);
+  }
+
   /** Reads the history window of these rows and joins each into its task; one that does not parse is reported, not thrown. */
   private async joinRows(
     rows: readonly StoredCard[],
@@ -624,6 +661,10 @@ export class SqliteTaskStore implements BoardStore {
         window,
       ))
         events.set(id, found);
+    const links = new Map<string, FactLink[]>();
+    for (let at = 0; at < rows.length; at += IN_CHUNK)
+      for (const link of await this.factLinksOf(rows.slice(at, at + IN_CHUNK).map(row => row.id)))
+        links.set(link.card_id, [...(links.get(link.card_id) ?? []), link]);
     const tasks: Task[] = [];
     const unreadable: BoardQuarantinedTask[] = [];
     for (const row of rows) {
@@ -631,7 +672,7 @@ export class SqliteTaskStore implements BoardStore {
       const joined =
         read === undefined
           ? ({ ok: false, reason: 'its history is too large to read' } as const)
-          : joinTask(row.id, row.body, read);
+          : joinTask(row.id, row.body, read, links.get(row.id) ?? []);
       if (joined.ok) tasks.push(joined.task);
       else {
         unreadable.push({ id: row.id as TaskId, reason: joined.reason });

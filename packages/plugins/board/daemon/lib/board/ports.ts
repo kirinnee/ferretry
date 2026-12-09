@@ -151,8 +151,11 @@ export interface BoardStore {
   claimEffects(limit: number, leaseMs: number): Promise<readonly LeasedBoardEffect[]>;
   /** The effect was delivered: forget it. */
   completeEffect(effect: LeasedBoardEffect): Promise<void>;
-  /** The delivery failed: claim it again at `retryAtMs` (it is dead after its tries run out). */
-  releaseEffect(effect: LeasedBoardEffect, retryAtMs: number): Promise<void>;
+  /**
+   * The delivery failed: claim it again at `retryAtMs`. `dead` is true the one time this release used up its tries: it
+   * is never claimed again, and the caller says so.
+   */
+  releaseEffect(effect: LeasedBoardEffect, retryAtMs: number): Promise<{ readonly dead: boolean }>;
 }
 
 // ---------------------------------------------------------------------------------------------------

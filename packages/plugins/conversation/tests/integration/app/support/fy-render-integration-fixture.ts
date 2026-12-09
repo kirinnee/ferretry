@@ -70,6 +70,7 @@ const EXPECTED_FILENAMES = {
   appCss: 'app.css',
   appJs: 'app.js',
   html: 'fy-render-html.html',
+  mcpApp: 'mcp-app.html',
   lottie: 'fy-render-lottie.js',
   mermaid: 'fy-render-mermaid.js',
   shell: 'fy-render-sandbox.html',

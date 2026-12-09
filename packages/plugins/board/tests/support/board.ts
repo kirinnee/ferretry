@@ -7,6 +7,7 @@ import {
   type Task,
   type TaskId,
   defaultLaneTargets,
+  factsFromHistory,
   LANE_TEMPLATES,
   type Lane,
   type LaneSet,
@@ -170,7 +171,7 @@ const ferret = ferretActor;
 export const boardTask = (overrides: Partial<Task> = {}): Task => {
   const id = overrides.id ?? 'F1';
   const laneId = overrides.laneId ?? 'todo';
-  return {
+  const built: Task = {
     format: 1,
     id,
     machineId: MACHINE,
@@ -201,7 +202,16 @@ export const boardTask = (overrides: Partial<Task> = {}): Task => {
     history: [{ seq: 1, at: NOW, actor: ferret('lead'), type: 'created', laneId }],
     ...overrides,
   };
+  // The card's facts are what its history gives, unless a test names them: the store keeps them with every event.
+  return { ...built, facts: overrides.facts ?? factsFromHistory(built.history) };
 };
+
+/** The task with this history and the facts that history gives (the store keeps them with every event it writes). */
+export const withHistory = (task: Task, history: Task['history']): Task => ({
+  ...task,
+  history,
+  facts: factsFromHistory(history),
+});
 
 /** A store in memory with the port's contract: per-id writes, quarantine refusals, a counter. */
 export class MemoryBoardStore implements BoardStore {
@@ -361,9 +371,15 @@ export class MemoryBoardStore implements BoardStore {
     if (at >= 0) this.outbox.splice(at, 1);
   }
 
-  async releaseEffect(effect: LeasedBoardEffect, retryAtMs: number): Promise<void> {
+  /** The tries an effect gets before a release kills it (the kernel's own cap, which a test can lower). */
+  maxAttempts = Number.POSITIVE_INFINITY;
+
+  async releaseEffect(effect: LeasedBoardEffect, retryAtMs: number): Promise<{ readonly dead: boolean }> {
     const entry = this.outbox.find(each => each.effect.effectId === effect.effectId && each.attempts === effect.token);
-    if (entry !== undefined) entry.dueAt = retryAtMs;
+    if (entry === undefined) return { dead: false };
+    entry.dueAt = retryAtMs;
+    entry.dead = entry.attempts >= this.maxAttempts;
+    return { dead: entry.dead };
   }
 
   async write<T>(
