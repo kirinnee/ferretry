@@ -22,3 +22,6 @@ export { ASK_REFERENCE_SIGIL, ASK_REFERENCE_SIGIL_CLASS } from '../snapshot/ask-
 export { parseAgendaMessage } from '../snapshot/agenda-message.ts';
 export * from './delivery.ts';
 export * from './owner-chat.ts';
+
+// A fact the v1 barrel owned and that outlives it (A1 deletes the barrel): the ferret-facing Warden notice sentences.
+export { FERRET_NOTICE_SENTENCES } from '../ferret-notice.ts';

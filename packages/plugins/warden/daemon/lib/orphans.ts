@@ -26,7 +26,7 @@
  * Pure: the board, the fleet and the memory arrive through the arguments.
  */
 import { type TaskId, type TaskView, formatTaskRef, type LaneSet } from '@ferretry/plugin-board/contract';
-import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract';
+import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract/v2';
 import { AGENDA_PUSH_BODY_LENGTH, clipAtWord } from './protocol.ts';
 import { inWardenLineage, type WardenAnomaly } from './detect.ts';
 import { wardenTeammateToken } from './prompt.ts';

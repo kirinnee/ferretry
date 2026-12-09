@@ -11,7 +11,7 @@
  * Every table is a TOTAL record over its enum, so a classification added later without a sentence is a compile error
  * rather than a silent hole. Pure: no inputs but the classification.
  */
-import { FERRET_NOTICE_SENTENCES } from '@ferretry/core-asks/contract';
+import { FERRET_NOTICE_SENTENCES } from '@ferretry/core-asks/contract/v2';
 import type { WardenActionKindSchema, WardenAnomalyKindSchema, WardenVerdictKindSchema } from '../../contract/index.ts';
 import type { z } from 'zod';
 
