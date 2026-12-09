@@ -25,6 +25,7 @@ import {
   Fragment,
   type KeyboardEvent,
   type ReactNode,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -132,16 +133,21 @@ interface PanelProps {
   readonly onPick: (value: string) => void;
   /** Tab leaves the list: the popover closes on it, the dialog traps it instead. */
   readonly onTab?: () => void;
+  /** Called in the commit that changes which rows show, before the paint: the popover re-places itself on it. */
+  readonly onRows?: () => void;
 }
 
 /** The search field and the listbox, the same in the popover and in the dialog. */
-function SelectPanel({ listId, label, options, value, search, seed, onPick, onTab }: PanelProps) {
+function SelectPanel({ listId, label, options, value, search, seed, onPick, onTab, onRows }: PanelProps) {
   const optionId = (index: number): string => `${listId}-o${index}`;
   const [query, setQuery] = useState(seed);
   const visible = useMemo(() => filterOptions(options, query), [options, query]);
   const [cursor, setCursor] = useState(() =>
     seed === '' ? startCursor(options, value) : firstEnabled(filterOptions(options, seed)),
   );
+  // A narrower list changes the popover's natural height, so where it fits: re-place it now, not when a ResizeObserver gets to it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `visible` is the trigger (the rows that show); the effect reads only `onRows`
+  useLayoutEffect(() => onRows?.(), [visible, onRows]);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
@@ -292,6 +298,8 @@ interface PopoverProps {
   readonly onClose: () => void;
   /** A click elsewhere: the focus stays where the click put it. */
   readonly onDismiss: () => void;
+  /** Filled with the popover's own placement, so the panel can ask for it to run when its rows change. */
+  readonly replace: { current: () => void };
   readonly children: ReactNode;
 }
 
@@ -304,7 +312,7 @@ interface Place {
 }
 
 /** The panel in a popover under (or above) its button, held inside the window and following it on scroll and resize. */
-function SelectPopover({ anchor, onClose, onDismiss, children }: PopoverProps) {
+function SelectPopover({ anchor, onClose, onDismiss, replace, children }: PopoverProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [place, setPlace] = useState<Place | null>(null);
   useDialogFocus(true, ref, onClose, { autoFocus: false });
@@ -347,7 +355,8 @@ function SelectPopover({ anchor, onClose, onDismiss, children }: PopoverProps) {
       );
     };
     measure();
-    // A filter that narrows the list changes the panel's natural height: where it fits (above or below the button) changes with it.
+    replace.current = measure;
+    // A resize the rows did not cause (the font loading, a wrapped hint) is the observer's.
     const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
     if (ref.current !== null) watch?.observe(ref.current);
     const onScroll = (event: Event): void => {
@@ -356,11 +365,12 @@ function SelectPopover({ anchor, onClose, onDismiss, children }: PopoverProps) {
     window.addEventListener('resize', measure);
     window.addEventListener('scroll', onScroll, true);
     return () => {
+      replace.current = () => {};
       watch?.disconnect();
       window.removeEventListener('resize', measure);
       window.removeEventListener('scroll', onScroll, true);
     };
-  }, [anchor]);
+  }, [anchor, replace]);
 
   useEffect(() => {
     const onDown = (event: PointerEvent): void => {
@@ -402,6 +412,8 @@ export function SelectBox({
   const [seed, setSeed] = useState('');
   const asDialog = useDialogMode(triggerRef);
   const giveFocusBack = useRef(false);
+  const replace = useRef<() => void>(() => {});
+  const onRows = useCallback(() => replace.current(), []);
   // In the centred dialog "auto" ALWAYS searches (a phone has no popover to type-ahead in; the owner's "like a combo box,
   // where people can type to search"); on a desktop it keeps the length threshold. "never" stays an explicit opt-out.
   const search = searchable === 'auto' && asDialog ? true : isSearchable(searchable, options.length);
@@ -432,6 +444,7 @@ export function SelectBox({
       label={label}
       listId={listId}
       onPick={pick}
+      onRows={onRows}
       onTab={asDialog ? undefined : () => close(true)}
       options={options}
       search={search}
@@ -497,7 +510,12 @@ export function SelectBox({
         </Dialog>
       ) : null}
       {open && !asDialog && triggerRef.current !== null ? (
-        <SelectPopover anchor={triggerRef.current} onClose={() => close(true)} onDismiss={() => close(false)}>
+        <SelectPopover
+          anchor={triggerRef.current}
+          onClose={() => close(true)}
+          onDismiss={() => close(false)}
+          replace={replace}
+        >
           {panel}
         </SelectPopover>
       ) : null}
