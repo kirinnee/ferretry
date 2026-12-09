@@ -1,10 +1,19 @@
 import type { VoiceSpan } from '../../../contract/index.ts';
 
 /**
- * What the main thread and the speech worker say to each other. Audio and model bytes move as transferred
- * ArrayBuffers, so a 650 MB encoder is never copied on the way in; the native engine reads the three big graphs from their
- * own paths and is sent no model bytes at all.
+ * What the daemon and the speech worker (in the voice host) say to each other. Audio moves as transferred buffers; model files
+ * are never sent at all: the worker is told each one's path and pin and reads it itself.
  */
+
+/**
+ * A file the worker reads ITSELF, by path, and hashes as it reads: the bytes it loads are exactly the bytes it checked (no gap
+ * between checking and loading), and the daemon never holds a model. A file that is not its pin is refused by the worker.
+ */
+export interface PinnedFile {
+  readonly path: string;
+  readonly bytes: number;
+  readonly sha256: string;
+}
 
 /** The files a WebAssembly load needs, by role: the two runtimes, Parakeet's three graphs and its vocabulary, and Silero. */
 export const LOAD_ROLES = ['sherpa-wasm', 'ort-wasm', 'encoder', 'decoder', 'joiner', 'tokens', 'vad'] as const;
@@ -27,7 +36,7 @@ export type SpeechRequest =
       readonly id: number;
       readonly kind: 'load';
       readonly engine: 'wasm';
-      readonly files: Readonly<Record<LoadRole, ArrayBuffer>>;
+      readonly files: Readonly<Record<LoadRole, PinnedFile>>;
     }
   | {
       readonly id: number;
@@ -37,14 +46,14 @@ export type SpeechRequest =
       readonly addon: string;
       readonly threads: number;
       readonly paths: SpeechPaths;
-      readonly files: Readonly<Record<NativeLoadRole, ArrayBuffer>>;
+      readonly files: Readonly<Record<NativeLoadRole, PinnedFile>>;
     }
   /** Loads voice detection alone (Silero): Google's engine decodes in a child of its own and only needs the pause found here. */
   | {
       readonly id: number;
       readonly kind: 'load';
       readonly engine: 'vad';
-      readonly files: Readonly<Record<NativeLoadRole, ArrayBuffer>>;
+      readonly files: Readonly<Record<NativeLoadRole, PinnedFile>>;
     }
   /** Loads the native addon alone, to learn whether this machine can run it, before the models are downloaded. */
   | { readonly id: number; readonly kind: 'probe'; readonly addon: string }

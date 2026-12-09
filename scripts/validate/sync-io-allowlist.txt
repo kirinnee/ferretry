@@ -40,4 +40,4 @@
 3 packages/plugins/browsers/daemon/adapters/host.ts  # gap: Chrome's lookup at each launch (existsSync, today's) and the worker program found beside the daemon at build (realpathSync/existsSync, today's boot lookup); move to async looks
 1 packages/plugins/browsers/daemon/worker/main.ts  # worker: the browser worker is its own process (lead decision, port-browsers r1); closes fd 3 of Chrome's pipe, never the daemon's loop
 1 packages/plugins/browsers/daemon/worker/control/adapters/profile-store.ts  # bracket: the orphan-Chrome identity read (procfs, memory-backed, never waits on a disk) and the kill that follows must not yield, or the pid could change hands between them; a pidfd would remove the need (Bun has none)
-1 packages/plugins/voice/daemon/worker/speech-host.ts  # worker: the speech host is its own child process (never the daemon's loop); it writes each answer whole to its frame pipe, fd 3, and waits out a full pipe
+1 packages/plugins/voice/daemon/worker/voice-host.ts  # worker: the voice host is its own child process (never the daemon's loop); it writes each answer whole to its frame pipe, fd 3, and waits out a full pipe

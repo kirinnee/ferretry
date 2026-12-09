@@ -2,9 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { REPLY_SPEAKER_ID, ReplyVoiceViewSchema, VoiceEngineError } from '../../../contract/index.ts';
 import { REPLY_FILES, REPLY_ROLES, type ReplyFile } from '../../../daemon/lib/reply/catalog.ts';
-import { REPLY_IDLE_UNLOAD, REPLY_LOAD_HEADROOM_BYTES, ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
+import { REPLY_IDLE_UNLOAD, ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
+import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import type { EnginePathsPort, ReplyThread } from '../../../daemon/lib/engine/ports.ts';
 import type { ReplyCall } from '../../../daemon/lib/reply/protocol.ts';
+import { putHeld, verifyHeld } from '../../support/daemon/engine-files.ts';
 
 const BODY = new TextEncoder().encode('voice file');
 const CATALOG: readonly ReplyFile[] = REPLY_ROLES.map(role => ({
@@ -38,6 +40,12 @@ class Files implements EnginePathsPort {
   }
   async write(file: { role: string }, bytes: Uint8Array) {
     this.held.set(file.role, bytes);
+  }
+  async verify(wanted: readonly EngineFile[]) {
+    return verifyHeld(this.held, wanted);
+  }
+  async put(file: EngineFile, chunks: AsyncIterable<Uint8Array>) {
+    await putHeld(this.held, file, chunks);
   }
   async remove(file: { role: string }) {
     this.held.delete(file.role);
@@ -87,14 +95,7 @@ class FakeThread implements ReplyThread {
 }
 
 function build(
-  options: {
-    fetchStatus?: number;
-    memory?: number | undefined;
-    tamper?: boolean;
-    freeDisk?: number;
-    failSpeak?: boolean;
-    failLoad?: boolean;
-  } = {},
+  options: { fetchStatus?: number; tamper?: boolean; freeDisk?: number; failSpeak?: boolean; failLoad?: boolean } = {},
 ) {
   const files = new Files();
   files.free = options.freeDisk;
@@ -125,7 +126,6 @@ function build(
       threads.push(thread);
       return thread;
     },
-    availableMemory: () => ('memory' in options ? options.memory : TOTAL + REPLY_LOAD_HEADROOM_BYTES + 1),
     log: { info: message => void logged.push(message), warn: message => void logged.push(message) },
     catalog: CATALOG,
   });
@@ -281,13 +281,6 @@ describe('the reply voice: use', () => {
     expect(threads).toHaveLength(3);
   });
 
-  test('refuses to load without the memory for it', async () => {
-    const built = build({ memory: 1_000 });
-    for (const file of CATALOG) built.files.held.set(file.role, BODY);
-    await expect(built.engine.speak('One.')).rejects.toMatchObject({ code: 'no_memory' });
-    expect(built.threads).toHaveLength(0);
-  });
-
   test('before install it is not_ready and starts no thread; a half-installed set is not ready either', async () => {
     const { engine, threads, files } = build();
     await expect(engine.speak('One.')).rejects.toMatchObject({ code: 'not_ready' });
@@ -305,11 +298,12 @@ describe('the reply voice: use', () => {
     expect(built.threads).toHaveLength(0);
   });
 
-  test('a runtime whose file vanished between the size check and the read is not_ready', async () => {
+  test('a runtime whose file vanished between the size check and the hash is not the pin: refused and deleted', async () => {
     const built = build();
     for (const file of CATALOG) built.files.held.set(file.role, BODY);
-    built.files.read = async () => undefined;
-    await expect(built.engine.warm()).rejects.toMatchObject({ code: 'not_ready' });
+    built.files.verify = async wanted => wanted.filter(file => file.role === 'runtime');
+    await expect(built.engine.warm()).rejects.toMatchObject({ code: 'hash_mismatch' });
+    expect(built.threads).toHaveLength(0);
   });
 
   test('a catalog with no runtime line is not_ready', async () => {
@@ -321,7 +315,6 @@ describe('the reply voice: use', () => {
       clock: { after: () => () => undefined },
       machine: () => 'm',
       start: () => new FakeThread(),
-      availableMemory: () => undefined,
       log: { info: () => undefined, warn: () => undefined },
       catalog: CATALOG.filter(file => file.role !== 'runtime'),
     });
@@ -392,14 +385,14 @@ describe('the reply voice: a load that is overtaken', () => {
     expect((await engine.view()).loaded).toBe(false);
   });
 
-  test('an unload before the runtime is even read stops that load without starting a worker', async () => {
+  test('an unload before the files are even hashed stops that load without starting a worker', async () => {
     const built = build();
     await built.engine.install();
     await built.engine.settled();
-    const real = built.files.read.bind(built.files);
-    built.files.read = async file => {
+    const real = built.files.verify.bind(built.files);
+    built.files.verify = async wanted => {
       await built.engine.unload();
-      return await real(file);
+      return await real(wanted);
     };
     await expect(built.engine.warm()).rejects.toMatchObject({ code: 'not_ready' });
     expect(built.threads).toHaveLength(1);

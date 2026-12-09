@@ -71,6 +71,7 @@ rule exists so a model cannot fabricate a destination by writing one.
 | `@path:line-end`          | A file line range       | `@src/api.ts:120-140`          | Inclusive; `end` must be ≥ `line`                                          |
 | `&ID`                     | A task                  | `&F12`, `&B7`, `&I3`, `&C1`    | Case-insensitive prefix, up to 9 digits; machine-wide                      |
 | `^AN`                     | An agenda item          | `^A3`                          | Always `A` + a positive number; session-scoped                             |
+| `~LN`                     | A loop                  | `~L12`                         | Always `L` + a positive number; machine-wide; inert until Loops proves it  |
 | `/name` or `$name`        | A skill                 | `/summary`, `$summary`         | **Lowercase only**; both sigils mean the same skill                        |
 | `%terminal:<key>`         | A live terminal         | `%terminal:dev`                | The terminal's name, or the daemon's id; session-scoped                    |
 | `%browser:<key>`          | A live browser page     | `%browser:app`                 | The page's name, or the worker's page id; session-scoped                   |
@@ -131,6 +132,21 @@ command** in Claude Code and Codex, and an agent that typed one there ran it. Th
   transcripts, agenda messages and notes already written carry it. It is never offered by a picker and
   never emitted, and it is read-only forever rather than "for one release".
 
+### The loop sigil is `~`
+
+A loop (repeating work toward one outcome, the Loops plugin) is `~LN`: `L` and a positive number of up to nine digits, no
+leading zero, upper case only (`~l12`, `~L0` and `~L012` are prose). `~` was already known to be free in the Claude Code and
+Codex composers (see above), and `~/path` is never a loop: a token starts at the beginning of the text or after the same
+boundary characters as every other kind, so `cd ~/L12` and `a~L12` stay prose.
+
+- **Machine-wide**, like `&task`: a loop id is minted by one counter on its machine, so no session or daemon travels in the
+  envelope. A run is `L12:r7`; it is an id, not a reference form, and is cited as `~L12`.
+- **Inert until proved.** The grammar parses `~L12` and gives it an envelope, identity and title, but `ReferenceResolvers.loop`
+  is supplied by nobody until the Loops plugin lands, so every surface renders the token as plain text. A proved loop has no
+  opener yet either (§8 step 4): the Loops screens add `onLoopOpen`.
+- **No picker.** `~` is not in `DIRECT_REFERENCE_SIGILS` yet; the composer offers it when the Loops screens exist.
+- `^A` keeps its meaning (an agenda item, session-scoped here). Its machine-wide move belongs to the asks work, not to this kind.
+
 ### What is NOT a reference
 
 - `#F12` and `?A3` — the pre-Ferretry sigils. Gone as output; use `&F12` and `^A3`. The CLI still
@@ -167,6 +183,7 @@ never rewritten.
 | `@file`      | A file tab in the session workspace, scrolled to the referenced line or range         |
 | `&task`      | The task detail on **this machine's board** (`/d/<daemon>/board/<id>`), in a chat too |
 | `^attention` | That item's view over this conversation (a full page on a phone), whatever its state  |
+| `~loop`      | Nothing yet: a proved loop has no opener until the Loops screens add one              |
 | `/skill`     | The Skills tab of this session's "This folder" context                                |
 | `%terminal:` | That exact terminal instance's workspace tab, opened if it is not open                |
 | `%browser:`  | That page's workspace tab, opened if it is not open, with the page in view            |
@@ -279,6 +296,7 @@ What "proved" means per kind:
 | `file`       | The session filesystem answers with a canonical, readable path                                                            |
 | `task`       | Any task on this machine's board, whatever its project, or the old id of one of this session's imported tasks (see below) |
 | `attention`  | The id is in this session's agenda ledger, open or resolved                                                               |
+| `loop`       | The Loops plugin knows the id (no resolver exists yet, so a `~L` token stays prose)                                       |
 | `skill`      | The name is in this session's skills catalog                                                                              |
 | `surface`    | The session's owner is holding that terminal or page right now                                                            |
 | `attachment` | Not proved yet: no resolver reads a session's stored files, so the token stays prose (see §2)                             |
