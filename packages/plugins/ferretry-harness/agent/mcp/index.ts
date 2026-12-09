@@ -3,6 +3,7 @@ import { fsAppStore } from './adapters/app-store.ts';
 import { connectServer, type ServerConnection } from './adapters/connection.ts';
 import { Host, type ServerSlot } from './host.ts';
 import { limitsOf } from './lib/limits.ts';
+import { serverDigest } from './lib/server-digest.ts';
 import type { McpLimits } from './lib/types.ts';
 
 /** Knobs for tests and for Settings › MCP; production uses the defaults. */
@@ -34,7 +35,11 @@ export async function connectMcp(
       if (seen.has(spec.name)) return { name: spec.name, failure: 'a second server has the same name' };
       seen.add(spec.name);
       try {
-        return { name: spec.name, connection: await connect(spec, AbortSignal.timeout(limits.connectTimeoutMs)) };
+        return {
+          name: spec.name,
+          connection: await connect(spec, AbortSignal.timeout(limits.connectTimeoutMs)),
+          digest: serverDigest(spec),
+        };
       } catch (failure) {
         const problem = ctx.mask(failure instanceof Error ? failure.message : String(failure)).slice(0, 300);
         ctx.note(`MCP server ${spec.name} did not connect: ${problem}`);

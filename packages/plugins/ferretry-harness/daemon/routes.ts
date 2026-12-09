@@ -113,7 +113,14 @@ export function appRoutes(deps: RouteDeps) {
         const refusal = REFUSALS[read.refusal];
         throw new ApiError(refusal.status, refusal.sentence, refusal.code);
       }
-      return jsonResponse({ html: read.html }, 200, DATA_HEADERS);
+      // The digest of the config of the server that served this app, from THIS ferret's own record of it (absent when the
+      // agent did not write one); a grant is keyed on it.
+      const { serverDigest } = appOf(await recordsOf(ferret), sha256) ?? {};
+      return jsonResponse(
+        serverDigest === undefined ? { html: read.html } : { html: read.html, serverDigest },
+        200,
+        DATA_HEADERS,
+      );
     },
     'POST /v1/ferrets/:ferretId/apps/:sha256/call': async (call: CallContext): Promise<PlainApiResponse> => {
       const { ferret, sha256 } = target(call);
