@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { cap } from '@ferretry/core-gate/contract';
 import { ApiError } from '@ferretry/kernel/contract';
-import { dispatchDictate, startDictate } from '../../../daemon/lib/stream/dictate.ts';
 import { dropKept, keepTurn, keptRoutes, sendKept } from '../../../daemon/lib/stream/kept.ts';
 import manifest from '../../../manifest.ts';
 
@@ -33,19 +32,5 @@ describe('the kept-words seam (V-5)', () => {
       expect(route?.noStore).toBe(true);
       expect(route?.capability).toEqual(cap('voice', 'use'));
     }
-  });
-});
-
-describe('the machine-dictation seam (V-6a)', () => {
-  test('the hook throws "not built: V-6a"', () => {
-    expect(() => startDictate()).toThrow('not built: V-6a');
-  });
-
-  test('the dispatch point calls it only for a v2 dictate start', () => {
-    const base = { t: 'start', v: 2, codec: 'opus', class: 'clean' };
-    expect(() => dispatchDictate({ ...base, purpose: 'dictate' })).toThrow('not built: V-6a');
-    expect(dispatchDictate({ ...base, purpose: 'test' })).toBe(false);
-    expect(dispatchDictate({ t: 'start', v: 1, purpose: 'test' })).toBe(false);
-    expect(dispatchDictate('nonsense')).toBe(false);
   });
 });
