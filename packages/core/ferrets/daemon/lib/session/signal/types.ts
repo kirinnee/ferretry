@@ -38,6 +38,7 @@ export const PROTECTED_SIGNAL_STATUSES: ReadonlySet<SessionStatus> = new Set([
   'stalled',
   'stopped',
   'kill_failed',
+  'login_ended',
 ]);
 
 /** A wait the session declared, exactly as the state document carries it. */

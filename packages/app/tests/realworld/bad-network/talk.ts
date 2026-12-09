@@ -62,7 +62,10 @@ export const plantTalk = async (home: string): Promise<void> => {
     })}\n`,
   );
   await put('state/ferrets/tokens.json', `${JSON.stringify({ format: 1, tokens: [] })}\n`);
-  await put('config/plugins.yaml', 'work: on\nplugins:\n  git-accounts: off\n  pulls: off\n  shells: off\n');
+  await put(
+    'config/plugins.yaml',
+    'work: on\nplugins:\n  git-accounts: off\n  pulls: off\n  shells: off\n  ferretry-harness: off\n',
+  );
   await put('config/runtimes.yaml', 'defaultRuntime: claude-default\nautoResume: false\n');
   await put('config/harness-claude-code.yaml', 'permissionMode: auto\nchannels: false\n');
   await put(

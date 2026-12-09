@@ -174,18 +174,21 @@ export default definePlugin({
         caller: 'person',
         capability: cap('voice', 'use'),
         noStore: true,
-        // Declared now, built in V-5: until then the handler answers 501 "not built: V-5" and does nothing.
-        audit: { skip: 'not built yet (501); V-5 records the send the way a typed send is recorded' },
-        guard: { none: 'a turn number in; a state out; the kept words are never returned' },
+        // The handler records the send itself, the way the stream records a turn it sends (a ferret id, never the words).
+        audit: {
+          skip: 'the handler writes the same agent.prompted record a typed send leaves: the ferret, never the words',
+        },
+        guard: {
+          none: 'a turn number, a stream id and a ferret name in; a state out; the kept words are never returned',
+        },
       }),
       route('POST /v1/voice/kept/:turn/drop', {
         minimum: 'operator',
         caller: 'person',
         capability: cap('voice', 'use'),
         noStore: true,
-        // Declared now, built in V-5: until then the handler answers 501 "not built: V-5" and does nothing.
-        audit: { skip: 'not built yet (501); V-5 records the send the way a typed send is recorded' },
-        guard: { none: 'a turn number in; a state out; no words' },
+        audit: { skip: 'forgets words held in memory for ten minutes; nothing is sent and nothing is read out' },
+        guard: { none: 'a turn number, a stream id and a ferret name in; a state out; no words' },
       }),
     ],
     sockets: [

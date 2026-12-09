@@ -23,6 +23,8 @@ import { agentControl, effectiveLimits, revokeToken, turnUsage } from './insight
 import { accountOf, repointRuntime, runtimeRecords, withRuntimeModel } from './runtime-records.ts';
 import { lastSnapshot, prompt, turnObserved, turns } from './turns.ts';
 import { endOfExit } from './exit-cause.ts';
+import { ENDED_ON_PURPOSE, FAILED_ENDS, endedOnPurpose, tellCarried } from './end-rules.ts';
+import { createLoginEnded, type LoginEnded } from './login-ended.ts';
 import { KeyedSerialExecutor } from './serial.ts';
 import { typePointer } from './pointer-retry.ts';
 import type { SerialExecutor } from '../ports.ts';
@@ -149,29 +151,6 @@ export { MEDIA_FOLDER_VARIABLE, QUESTION_FILE_VARIABLE } from './session-stores/
 
 /** The reason a stop records when its caller gave none (today's lifecycle `defaultStopReason`). */
 const DEFAULT_STOP_REASON = 'stopped by client';
-
-/**
- * The end causes of today's `failed` phase (the Warden's `FAILED_ENDS`, the same five): an end NOBODY CHOSE (the
- * terminal vanished, a signal, a non-zero exit) or a launch that never ran. Only the daemon itself writes one, never a
- * caller's stop, and the auto-resume and the Warden read the first four as a death still owed a revive. A stop of a
- * ferret stopped for one of these is written over it, as today's stop of a `failed` session went through.
- */
-const FAILED_ENDS: ReadonlySet<FerretEndCause['kind']> = new Set([
-  'tmux_crashed',
-  'terminal_gone',
-  'signal',
-  'agent_crashed',
-  'start_failed',
-]);
-
-/** Why a held (daemon-origin) launch will not revive a ferret that ended on purpose. */
-const ENDED_ON_PURPOSE =
-  'this ferret was stopped on purpose or finished its work, so only a deliberate resume revives it';
-
-/** An end somebody chose: the owner's stop, or the ferret's own `signal done`. A crash, a lost terminal and the rest were nobody's choice. */
-function endedOnPurpose(record: FerretRecord): boolean {
-  return record.state === 'stopped' && (record.cause?.kind === 'stopped' || record.cause?.kind === 'completed');
-}
 
 /** Everything the service reaches outside its own memory. The daemon half binds these to kernel ports. */
 export interface FerretsPorts {
@@ -367,6 +346,8 @@ export interface FerretsPorts {
    * credential and is never quoted). Unbound: no credential.
    */
   loginCredential?(login: string, harness: HarnessKey): Promise<LoginCredentialAnswer>;
+  /** Passes a harness's `login-ended` hint to the kind that holds the login (`LoginKind.hintEnded`). Never throws, never awaited. */
+  loginHint?(login: string): void;
   vault: Pick<VaultApi, 'childEnvironment'>;
   asks: Pick<AsksApi, 'open'>;
 }
@@ -480,6 +461,11 @@ export interface FerretSessionPort {
    */
   markStalled?(ferret: FerretId, stalled: boolean): Promise<boolean>;
   /**
+   * Sets (`ended`) or clears (`restored`) the `login_ended` status in the ferret's state document under the storage's
+   * locked read-modify-write, changing no other field. Answers whether the document changed.
+   */
+  markLogin?(ferret: FerretId, mark: 'ended' | 'restored'): Promise<boolean>;
+  /**
    * What the session config says about the runtime this ferret launched as (`agent`, `command[0]`), or `undefined` when
    * the document is missing or is not an object. Rejects when it cannot be read.
    */
@@ -575,18 +561,6 @@ function tellDecided(options: ServiceResumeOptions | undefined, disposition: 'ru
     options?.decided?.(disposition);
   } catch {
     // The caller's bookkeeping; the resume goes on as decided.
-  }
-}
-
-/** Tells a resume's caller what was typed for its message; a caller's own failure there never changes the resume. */
-function tellCarried(
-  carried: ResumeOptions['onCarried'],
-  typed: { readonly text: string; readonly turn: number; readonly file: string },
-): void {
-  try {
-    carried?.(typed);
-  } catch {
-    // The caller's bookkeeping; the pointer is typed all the same.
   }
 }
 
@@ -958,6 +932,20 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     }
     return found;
   }
+
+  /** Logins' ledger of ended logins and the marks it makes (`FerretsApi.markLoginEnded / Restored`, the `login-ended` hint): `login-ended.ts`. */
+  readonly loginEnded: LoginEnded = createLoginEnded({
+    liveFerrets: async () => {
+      await this.ports.ready?.();
+      return this.registry
+        .list()
+        .filter(ferret => ferret.state !== 'stopped')
+        .map(ferret => ({ id: ferret.id, login: this.registry.get(ferret.id)?.login }));
+    },
+    write: async (ferret, mark) => (await this.ports.session?.markLogin?.(ferret as FerretId, mark)) ?? false,
+    loginOf: ferret => this.registry.get(ferret as FerretId)?.login,
+    hint: login => this.ports.loginHint?.(login),
+  });
 
   /**
    * The Warden's stalled mark (`FerretsApi.markStalled`), on a ferret that is running only: a stopped or unknown one is a
@@ -1442,10 +1430,11 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     from: string,
     stillExited: () => Promise<boolean>,
   ) {
-    const end = endOfExit(exit);
     return await this.serial.run(ferret, async () => {
       await this.ports.ready?.();
       const record = this.registry.get(ferret);
+      // An end nobody chose on a login that has ended is `login_ended`, which outranks `failed`: nothing revives it in place.
+      const end = endOfExit(exit, { loginEnded: this.loginEnded.isEnded(record?.login) });
       if (record === undefined || (record.state !== 'working' && record.state !== 'idle') || record.handle !== handle)
         return false;
       if (!(await stillExited().catch(() => false))) return false;
@@ -1913,6 +1902,9 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
    * refuses a relaunch while the old harness still runs, never once it is stopped. Nothing with no login.
    */
   private async loginUsable(record: FerretRecord): Promise<Result<void, StartFailure>> {
+    // A login Logins has said ended is not usable, whatever its file still parses as: a revive or restart waits for a sign-in.
+    if (this.loginEnded.isEnded(record.login))
+      return failed('login_unavailable', `the login ${record.login} has ended; sign it in again`);
     for (const read of [
       async () => await this.loginEnvironment(record),
       async () => await this.loginLaunchEnvironment(record),
@@ -2286,6 +2278,9 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     if (harness === undefined) return failed('harness_unavailable', `${record.harness} is off`);
     const home = await this.home(record, harness);
     if (!home.ok) return home;
+    // Every launch (start, resume, restart, revive) passes here: a login Logins said ended is never launched on.
+    if (this.loginEnded.isEnded(record.login))
+      return failed('login_unavailable', `the login ${record.login} has ended; sign it in again`);
     const login = await this.loginEnvironment(record);
     if (!login.ok) return failed('login_unavailable', login.error);
     const signedIn = await this.loginLaunchEnvironment(record);

@@ -825,6 +825,11 @@ export class FakeLoginKind implements LoginKind {
   ) {
     if (answer !== undefined) this.credential = async () => answer;
   }
+  /** The logins a harness hinted ended, in order (`hintEnded`). */
+  readonly hinted: string[] = [];
+  hintEnded(login: string): void {
+    this.hinted.push(login);
+  }
   /** With no names given it holds every login, so a conformance run can ask about any name. */
   holds(login: string) {
     return this.names === undefined || this.names.includes(login);
