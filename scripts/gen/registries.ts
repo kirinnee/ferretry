@@ -33,7 +33,6 @@ import {
   importPath,
 } from './lib/folder-registry.ts';
 import { entryLines, entryList, explainStale } from './lib/entry-lines.ts';
-import { fileCacheFor } from './lib/file-cache.ts';
 import { buildGraph, hookOrder } from './lib/graph.ts';
 import type { StartGraph } from './lib/graph.ts';
 import {
@@ -103,18 +102,16 @@ export async function buildModel(root: string, precise = true): Promise<Model> {
   const scanned: ImportEdge[] = [];
   const edges: ImportEdge[] = [];
   const parseFailures: string[] = [];
-  const cache = fileCacheFor(root);
   for (const pkg of ws.packages)
     for (const file of sourceFiles(pkg)) {
       if (file.includes(`${sep}generated${sep}`)) continue;
       try {
-        scanned.push(...scannedImportsOf(ws, file, cache));
-        if (precise) edges.push(...importsOf(ws, file, cache));
+        scanned.push(...scannedImportsOf(ws, file));
+        if (precise) edges.push(...importsOf(ws, file));
       } catch (error) {
         parseFailures.push(error instanceof Error ? error.message : String(error));
       }
     }
-  cache.flush();
   const consumed = consumedBy(graph, scanned);
   const toJsonSchema = await loadToJsonSchema();
   const canonical = new Map<string, string>();

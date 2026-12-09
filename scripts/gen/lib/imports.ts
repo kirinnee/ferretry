@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, relative, resolve, sep } from 'node:path';
 import type { parseSync as ParseSync } from 'oxc-parser';
-import type { FileCache } from './file-cache.ts';
+import { type FileCache, fileCacheFor } from './file-cache.ts';
 import type { Workspace, WorkspacePackage } from './workspace.ts';
 
 /**
@@ -187,8 +187,24 @@ function withTypeMarkersRemoved(source: string): string {
     .replace(/([{,]\s*)type\s+(?=[A-Za-z_$][\w$]*\s*(?:as\s+[\w$]+\s*)?[,}])/g, '$1');
 }
 
+/**
+ * The per-file cache of this workspace's import records (file-cache.ts: keyed by the file's bytes, so a stale answer is
+ * unreachable; a pass-through in CI and without a `node_modules`). One per root, written when the process exits.
+ */
+const caches = new Map<string, FileCache>();
+function cacheOf(ws: Workspace): FileCache {
+  let cache = caches.get(ws.root);
+  if (cache === undefined) {
+    cache = fileCacheFor(ws.root);
+    caches.set(ws.root, cache);
+    const own = cache;
+    process.once('exit', () => own.flush());
+  }
+  return cache;
+}
+
 /** Every import edge of one file, from Bun's scanner. Throws with the file name on a parse error. */
-export function scannedImportsOf(ws: Workspace, file: string, cache?: FileCache): ImportEdge[] {
+export function scannedImportsOf(ws: Workspace, file: string): ImportEdge[] {
   const fromPkg = ws.ownerOf(file);
   if (fromPkg === undefined) return [];
   const loader = file.endsWith('.tsx') ? 'tsx' : 'ts';
@@ -208,7 +224,7 @@ export function scannedImportsOf(ws: Workspace, file: string, cache?: FileCache)
       throw new Error(`${file}: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
-  const found = cache === undefined ? scan() : cache.get('scan-imports', file, loader, scan);
+  const found = cacheOf(ws).get('scan-imports', file, loader, scan);
   const fromArea = areaOf(fromPkg, file);
   return found.map(entry => ({
     from: file,
@@ -233,8 +249,8 @@ export interface OpaqueImport {
 }
 
 /** Every import edge of one file. Throws with the file name on a parse error. */
-export function importsOf(ws: Workspace, file: string, cache?: FileCache): ImportEdge[] {
-  return importsAndOpaqueOf(ws, file, cache).edges;
+export function importsOf(ws: Workspace, file: string): ImportEdge[] {
+  return importsAndOpaqueOf(ws, file).edges;
 }
 
 /**
@@ -244,14 +260,12 @@ export function importsOf(ws: Workspace, file: string, cache?: FileCache): Impor
 export function importsAndOpaqueOf(
   ws: Workspace,
   file: string,
-  cache?: FileCache,
 ): { readonly edges: ImportEdge[]; readonly opaque: OpaqueImport[] } {
   const fromPkg = ws.ownerOf(file);
   if (fromPkg === undefined) return { edges: [], opaque: [] };
   // The module record of a file is a function of its bytes alone (cacheable); resolving each specifier to a package
   // and area depends on other files, so it is done fresh below, every run.
-  const record =
-    cache === undefined ? moduleRecordOf(file) : cache.get('module-record', file, '', () => moduleRecordOf(file));
+  const record = cacheOf(ws).get('module-record', file, '', () => moduleRecordOf(file));
   const fromArea = areaOf(fromPkg, file);
   const edges: ImportEdge[] = record.imports.map(entry => ({
     from: file,
