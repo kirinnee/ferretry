@@ -69,7 +69,6 @@ import { formAnswerProblems } from '../protocol/agenda-form.ts';
 import { parseGateFollowupReference, parseGateReference } from '../protocol/agenda-gate.ts';
 import { formatTaskRef, type TaskRef } from '../protocol/board-refs.ts';
 import { z } from 'zod';
-import { parseRequestReceipts, type RequestReceipts } from './request-receipts.ts';
 import {
   type AgendaArchiveCursor,
   AgendaArchiveCursorSchema,
@@ -153,8 +152,6 @@ export interface AgendaLedger {
   readonly conversations?: Readonly<Record<string, readonly AgendaConversationEntry[]>>;
   /** Entries whose bounded history/revisions had to move to make room for new metadata, kept for their versions. */
   readonly carriedEntries?: Readonly<Record<string, AgendaEntry>>;
-  /** The answers applied, by request id: written in the same write as the answer (`request-receipts.ts`). */
-  readonly requests?: RequestReceipts;
   readonly updatedAt: string;
   /**
    * The entries on disk that do not read as an item, exactly as they were read: kept so a write never drops
@@ -687,8 +684,7 @@ export function parseAgendaLedger(value: unknown, sessionId: string): AgendaLedg
   const entries: AgendaEntry[] = [];
   const pending = z.array(AgendaArchiveRecordSchema).safeParse(raw.archivePending ?? []);
   const cursor = AgendaArchiveCursorSchema.optional().safeParse(raw.archive);
-  const requests = parseRequestReceipts(raw.requests);
-  if (!pending.success || !cursor.success || requests === null) return null;
+  if (!pending.success || !cursor.success) return null;
   const archivePending: AgendaArchiveRecord[] = [...pending.data];
   const unreadable: unknown[] = [];
   const ids = new Set<string>();
@@ -734,7 +730,6 @@ export function parseAgendaLedger(value: unknown, sessionId: string): AgendaLedg
     ...(Object.keys(obligations.data).length === 0 ? {} : { raisedObligations: obligations.data }),
     ...(Object.keys(threads.data).length === 0 ? {} : { conversations: threads.data }),
     ...(Object.keys(carriedEntries).length === 0 ? {} : { carriedEntries }),
-    ...(requests === undefined ? {} : { requests }),
     updatedAt: raw.updatedAt,
     ...(cursor.data === undefined ? {} : { archive: cursor.data }),
     ...(archivePending.length === 0 ? {} : { archivePending }),
