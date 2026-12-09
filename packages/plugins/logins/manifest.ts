@@ -94,6 +94,8 @@ export default definePlugin({
         noStore: true,
         audit: audit(LOGINS_AUDIT.signInCancel),
         guard: { none: 'a flow state names a verification URL and a device code, which authorize nothing alone' },
+        naturallyIdempotent:
+          'cancel ends the flow; cancelling an ended flow answers the same ended flow and changes nothing',
       }),
 
       // The Claude 1-year token login (P2): `claude setup-token` on a private pty. The person starts it (a link comes back)
@@ -133,6 +135,7 @@ export default definePlugin({
         noStore: true,
         audit: { skip: 'not recorded today (docs/audit.md has no Check now row); it spends nothing' },
         guard: { none: 'status words and usage windows only' },
+        naturallyIdempotent: 'reads whether the login is signed in; repeating reads again and changes no setting',
       }),
       route('POST /v1/logins/:loginId/test', {
         minimum: 'operator',
@@ -168,6 +171,7 @@ export default definePlugin({
         noStore: true,
         audit: audit(LOGINS_AUDIT.changeApply),
         guard: { none: 'an outcome of writes; it carries no token, only a login as the list shows it' },
+        naturallyIdempotent: 'the first apply consumes the staged change; a repeat finds it gone and applies nothing',
       }),
       route('GET /v1/logins/presets', {
         minimum: 'operator',
@@ -197,6 +201,7 @@ export default definePlugin({
           skip: 'each read of the key writes its own secrets.used (the list read, docs/audit.md); a refresh spends nothing',
         },
         guard: { none: 'model ids only; no key, price or provider body has a field' },
+        naturallyIdempotent: 'refetches the model list of one login; repeating stores the same list',
       }),
       // "Refresh list": the same read at once. Configure, like the keyed Test, because it is the call that makes the
       // provider be asked whenever the caller likes (still held to the attempt cooldowns).
@@ -209,6 +214,7 @@ export default definePlugin({
           skip: 'each read of the key writes its own secrets.used (the list read, docs/audit.md); a refresh spends nothing',
         },
         guard: { none: 'model ids only; no key, price or provider body has a field' },
+        naturallyIdempotent: 'refetches the model list of one login now; repeating stores the same list',
       }),
       route('POST /v1/models/refresh', {
         minimum: 'operator',
@@ -217,6 +223,7 @@ export default definePlugin({
         noStore: true,
         audit: { skip: 'a refresh is a read that spends nothing (no rule today)' },
         guard: { none: 'labels, model ids and tiers only' },
+        naturallyIdempotent: 'rereads the model catalogs; repeating gives the same view',
       }),
       route('POST /v1/models/local/refresh', {
         minimum: 'operator',
@@ -225,6 +232,7 @@ export default definePlugin({
         noStore: true,
         audit: { skip: 'a read of this machine; it spends nothing (no rule today)' },
         guard: { none: 'model ids and sizes of a local server only' },
+        naturallyIdempotent: 'rereads the models installed on this machine; repeating gives the same view',
       }),
     ],
     cli: [
