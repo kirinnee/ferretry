@@ -2,7 +2,14 @@ import { type ConfigDef, defineConfig, defineState } from '@ferretry/kernel/cont
 import { STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { definePlugin, panel, renderer, route, settingsTab, socket, tool, verb } from '@ferretry/kernel/manifest';
 import { HoldsChanged, InputTargets, VaultPort } from '@ferretry/core-vault/contract';
-import { AgentControlPort, FerretsPort, JobKeeper, Runners, TerminalRoots } from '@ferretry/core-ferrets/contract';
+import {
+  AgentControlPort,
+  FerretsChanged,
+  FerretsPort,
+  JobKeeper,
+  Runners,
+  TerminalRoots,
+} from '@ferretry/core-ferrets/contract';
 import { ConversationPort, ReferenceCatalog } from '@ferretry/plugin-conversation/contract';
 import {
   AUDIT,
@@ -646,7 +653,7 @@ export default definePlugin({
     readModels: ['terminals', 'holders'],
     publishes: [TerminalChanged],
     /** A hold began or ended on a terminal: the viewer's frames built before it are not sent (§7.3). */
-    subscribes: [HoldsChanged],
+    subscribes: [HoldsChanged, FerretsChanged],
   },
 
   hooks: {
