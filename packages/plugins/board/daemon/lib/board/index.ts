@@ -5,6 +5,7 @@ export * from './authority.ts';
 export * from './task-actions.ts';
 export * from './task-title.ts';
 export * from './derive.ts';
+export * from './board-outbox.ts';
 export * from './done-delivery.ts';
 export * from './effect-ids.ts';
 export * from './duplicate-sweep.ts';

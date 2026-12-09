@@ -6,11 +6,20 @@
  *   chains reach. A closed card nothing here points at is not read.
  * - {@link writeStamp}, {@link namedByAction}, {@link namedByCreate}, {@link readsOpenBoard}: a request's stamp and what it names.
  */
-import type { TaskActionRequest, Task, TaskCreateRequest, TaskId } from '../../../contract/index.ts';
+import type {
+  AskRef,
+  BoardProjectId,
+  BoardQuery,
+  LaneSet,
+  Task,
+  TaskActionRequest,
+  TaskCreateRequest,
+  TaskId,
+} from '../../../contract/index.ts';
 import { requestDigest } from '@ferretry/kernel/worker-db';
 import type { BoardCaller } from './authority.ts';
 import { BoardIndex } from './graph.ts';
-import type { BoardSnapshot, BoardStore, WriteStamp } from './ports.ts';
+import type { BoardSnapshot, BoardStore, ClosedCountScope, WriteStamp } from './ports.ts';
 
 /** The cards a card's derivations name beyond itself: its parent and what it depends on. */
 const referencedBy = (tasks: Iterable<Task>): readonly TaskId[] => [
@@ -145,3 +154,29 @@ export const namedByCreate = (request: TaskCreateRequest): readonly TaskId[] => 
   ...(request.parent === null ? [] : [request.parent.id]),
   ...request.dependsOn.map(dependency => dependency.task.id),
 ];
+
+/** What a new task is made from besides the request. */
+export interface NewTaskFacts {
+  readonly machineId: string;
+  readonly caller: BoardCaller;
+  readonly owner: string;
+  readonly projectId: BoardProjectId;
+  readonly laneSet: LaneSet;
+  readonly index: BoardIndex;
+  /** The owner's Yes the task rests on, when that is what let a ferret make it. */
+  readonly approval?: AskRef;
+}
+
+/** The closed-card count the page's header shows: the cards its query scopes (state and activity aside). */
+export const closedScopeOf = (query: BoardQuery): ClosedCountScope => ({
+  ...(query.project === undefined ? {} : { project: query.project }),
+  ...(query.ferret === undefined ? {} : { ferret: query.ferret }),
+  ...(query.kind === undefined ? {} : { kind: query.kind }),
+  ...(query.visibility === 'public' || query.visibility === 'private' ? { visibility: query.visibility } : {}),
+});
+
+/** The view's cursor into the child page: the oldest `seq` of its newest `n` events, when older ones exist. */
+export const historyCursor = (task: Task, n: number): { readonly historyBefore?: number } => {
+  const oldest = task.history.length >= n ? task.history.at(-n)?.seq : task.history[0]?.seq;
+  return oldest !== undefined && oldest > 1 ? { historyBefore: oldest } : {};
+};

@@ -13,8 +13,6 @@
 import {
   ADMIN_TOKEN_ACTOR_WORDS,
   type TaskActor,
-  type BoardEditableField,
-  BoardEditableFieldSchema,
   type BoardIdsResponse,
   type BoardMergeGateResponse,
   type AskRef,
@@ -82,12 +80,9 @@ import type {
   BoardChangeSink,
   BoardClock,
   BoardDiagnostics,
-  BoardEffect,
-  BoardEventsPage,
   BoardOptIn,
   BoardScope,
   BoardStore,
-  LeasedBoardEffect,
   WriteStamp,
   BoardThreads,
   BoardWrite,
@@ -109,7 +104,10 @@ import { helperCloseReason } from './sub-task-close.ts';
 import { defaultVisibility, visibilityVerdict } from './visibility.ts';
 import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
 import {
+  closedScopeOf,
   daemonStamp,
+  historyCursor,
+  type NewTaskFacts,
   namedByAction,
   namedByCreate,
   openWorking,
@@ -117,7 +115,8 @@ import {
   workingIndex,
   writeStamp,
 } from './working-index.ts';
-import { doneEffectId, reopenEffectId } from './effect-ids.ts';
+import { BoardOutbox } from './board-outbox.ts';
+import { holderOnly, subFerretDoing, subFerretMay } from './sub-ferret-rules.ts';
 
 /** Runs work one at a time per key; work under different keys runs together (the kernel's keyed serial). */
 interface BoardSerial {
@@ -225,30 +224,8 @@ export interface SignalDoneOutcome {
 /** The serial key every dependency write shares. */
 export const DEPENDENCY_SECTION = 'board:dependencies';
 
-/** What a new task is made from besides the request. */
-interface NewTaskFacts {
-  readonly machineId: string;
-  readonly caller: BoardCaller;
-  readonly owner: string;
-  readonly projectId: BoardProjectId;
-  readonly laneSet: LaneSet;
-  readonly index: BoardIndex;
-  /** The owner's Yes the task rests on, when that is what let a ferret make it. */
-  readonly approval?: AskRef;
-}
-
 /** How many of a card's newest events its view carries; the rest are the child page. */
 const VIEW_EVENTS = 50;
-const REOPEN_EFFECT = 'board.reopen';
-const DONE_EFFECT = 'board.done';
-/** Effects one drain leases. */
-const EFFECT_BATCH = 25;
-/** How long a leased effect is held before another drain may take it. */
-const EFFECT_LEASE_MS = 60_000;
-/** The first retry of a failed effect; it doubles per try up to {@link EFFECT_RETRY_MAX_MS}. */
-const EFFECT_RETRY_MS = 5_000;
-const EFFECT_RETRY_MAX_MS = 15 * 60_000;
-
 /** The line a reopened task's ferret is told (§2.9): a plain sentence, with no tag around it. */
 export const reopenMessage = (task: Pick<Task, 'id'>, by: TaskActor, reason: string): string =>
   `${formatTaskRef(task)} was reopened by ${reopenerWords(by)}: ${reason}`;
@@ -305,71 +282,16 @@ const requireValidTask = (task: Task): Task => {
   );
 };
 
-/**
- * What a helper may still write: a note on its own task, a PR or branch link, so the PR's facts move the
- * task on their own, and an external trigger it saw happen (a deploy) on the task it is doing, so the task
- * moves as a fact would move it. Authority still decides WHICH task; everything else is its lead's to do.
- */
-const subFerretMay = (request: TaskActionRequest): boolean =>
-  request.action === 'note' ||
-  request.action === 'claim' ||
-  request.action === 'trigger' ||
-  (request.action === 'link' && (request.pr !== undefined || request.branch !== undefined));
-
-/** The fields a helper may write on a task it holds: where the work stands and how the owner checks it. */
-const HOLDER_FIELDS: readonly BoardEditableField[] = ['progress', 'howToTest'];
-
-/**
- * An edit that names only the task's status and/or How to test (and at least one of them): the one edit a helper
- * may make, on a task it holds. Any other field, or a visibility, in the same edit makes it the lead's alone.
- */
-const isHolderFieldEdit = (request: TaskActionRequest): boolean =>
-  request.action === 'edit' &&
-  request.visibility === undefined &&
-  BoardEditableFieldSchema.options.every(field => HOLDER_FIELDS.includes(field) || request[field] === undefined) &&
-  HOLDER_FIELDS.some(field => request[field] !== undefined);
-
-/**
- * What a helper may do on a task it HOLDS (its assignee, else its owner) and no other: move it, change its focus to
- * it, claim or release the files it will touch (docs/design/clash-queue.md), link a commit or doc to it, set its status and How to test (an edit that names ONLY those: any other field is refused whole). Judged in {@link BoardService.decide}, where the task is in hand; claiming a task its
- * lead holds is what makes it the holder, so these are also the only refusals that point at `claim`.
- */
-const holderOnly = (request: TaskActionRequest): boolean =>
-  request.action === 'move' ||
-  request.action === 'file' ||
-  request.action === 'focus' ||
-  isHolderFieldEdit(request) ||
-  (request.action === 'link' && request.pr === undefined && request.branch === undefined);
-
-const SUB_FERRET_DOING: Readonly<Record<TaskActionRequest['action'], string>> = {
-  move: 'move tasks',
-  focus: 'change which task they work on',
-  block: 'block tasks',
-  unblock: 'unblock tasks',
-  depend: 'add dependencies to tasks',
-  undepend: 'remove dependencies from tasks',
-  drop: 'drop a task outside your own subtree',
-  reopen: 'reopen tasks',
-  clarify: 'clarify tasks',
-  link: 'link a commit or doc to tasks',
-  assign: 'reassign a task outside your own subtree',
-  claim: 'claim tasks',
-  adopt: 'adopt tasks',
-  note: 'note on tasks',
-  edit: 'edit tasks',
-  file: 'claim files on tasks',
-  order: 'reorder tasks',
-  reparent: 'move tasks under another task',
-  refile: 'refile tasks',
-  snooze: 'snooze tasks',
-  visibility: 'make tasks public or private',
-  trigger: 'report events on tasks',
-};
-
-const subFerretDoing = (request: TaskActionRequest): string => SUB_FERRET_DOING[request.action];
-
 export class BoardService {
-  constructor(private readonly ports: BoardServiceDependencies) {}
+  private readonly outbox: BoardOutbox;
+
+  constructor(private readonly ports: BoardServiceDependencies) {
+    this.outbox = new BoardOutbox(ports, projects => this.laneSetsOf(projects));
+  }
+
+  async drainEffects(): Promise<number> {
+    return await this.outbox.drain();
+  }
 
   /**
    * THE one write of a task: the store's read-decide-write, with `card.moving` asked of any lane change inside it (a
@@ -413,8 +335,6 @@ export class BoardService {
 
   /** One page of a board, or of every board. Closed and dropped tasks only when the query asks. */
   async board(query: BoardQuery): Promise<BoardResponse> {
-    // The default page (state `open`) reads the open set from its index, with the closed children and dependencies the
-    // views derive from, and counts the closed cards it hides in SQL; any other state reads every card.
     const open = query.state === 'open' && query.query === undefined;
     const snapshot = open ? await openWorking(this.ports.store) : await this.ports.store.read();
     const laneSets = await this.laneSetsOf([
@@ -438,14 +358,7 @@ export class BoardService {
       counts: open
         ? {
             ...counts,
-            closedHidden: await this.ports.store.closedCount({
-              ...(query.project === undefined ? {} : { project: query.project }),
-              ...(query.ferret === undefined ? {} : { ferret: query.ferret }),
-              ...(query.kind === undefined ? {} : { kind: query.kind }),
-              ...(query.visibility === 'public' || query.visibility === 'private'
-                ? { visibility: query.visibility }
-                : {}),
-            }),
+            closedHidden: await this.ports.store.closedCount(closedScopeOf(query)),
           }
         : counts,
       nextCursor: page.nextCursor,
@@ -467,7 +380,6 @@ export class BoardService {
     signal?: AbortSignal,
     scope: SweepScope = 'open',
   ): Promise<{ readonly views: readonly TaskView[]; readonly laneSets: LaneSets }> {
-    // A sweep of the open set reads it from its index (with what its views derive from); one ferret's cards read every card.
     const { cards } = scope === 'open' ? await openWorking(this.ports.store) : await this.ports.store.read();
     const laneSets = await this.laneSetsOf(cards.map(task => task.projectId));
     const index = new BoardIndex(cards, this.ports.machineId() ?? '');
@@ -495,7 +407,6 @@ export class BoardService {
    */
   async closeEndedHelper(id: TaskId, cause?: string): Promise<boolean> {
     const caller: BoardCaller = { kind: 'daemon' };
-    // `cause` (the sweep tick) names the write, so the same tick closing the same helper twice is one close.
     const closed = await this.daemonWrite(
       id,
       cause === undefined ? undefined : `ended-helper:${id}:${cause}`,
@@ -528,7 +439,6 @@ export class BoardService {
     reason: string,
   ): Promise<boolean> {
     const caller: BoardCaller = { kind: 'daemon' };
-    // Named by the gate entry it closes: the same entry, closed twice, is one close.
     const closed = await this.daemonWrite(
       id,
       `nothing-to-try:${id}:${expect.laneId}:${expect.entry}`,
@@ -627,13 +537,6 @@ export class BoardService {
     return await this.view(id);
   }
 
-  /** A card's history, newest first, `before` a `seq`: the child page behind the window its view carries. */
-  async cardEvents(id: TaskId, page: { readonly before?: number; readonly limit: number }): Promise<BoardEventsPage> {
-    if ((await this.ports.store.get(id)) === undefined)
-      throw new BoardError('not-found', `there is no task &${id} on this machine`);
-    return await this.ports.store.cardEvents(id, page);
-  }
-
   // -------------------------------------------------------------------------------------------------
   // Writes
   // -------------------------------------------------------------------------------------------------
@@ -677,8 +580,7 @@ export class BoardService {
       cards: async () => (await this.ports.store.read()).cards,
     });
     const thread = await this.requireThread(caller, request.thread);
-    // The counter and the insert are ONE mutation under the request's stamp, so a retry makes no second task and burns
-    // no second id. A task born with file claims queues behind the clashes inside the dependency section.
+    // The counter and the insert are ONE mutation under the stamp (no second task, no second id on a retry).
     const build = async () =>
       await this.ports.store.create(
         request.kind,
@@ -893,8 +795,7 @@ export class BoardService {
     if (request.action === 'focus' && caller.kind !== 'ferret') {
       throw new BoardError('invalid', 'focus is for a ferret: it names the task its session works on');
     }
-    // A retried request (the same id and body) is answered from the first write: nothing is decided or written twice,
-    // and none of what follows a write is done twice either.
+    // A retried request (same id and body) is answered from the first write: nothing is decided or done twice.
     let replayed = false;
     const stamp =
       requestId === undefined
@@ -910,9 +811,13 @@ export class BoardService {
           }
           const outcome = await this.decide(task, request, caller, hold);
           const next = outcome.task === null ? null : requireValidTask(outcome.task);
-          // What the write tells a ferret is written WITH it (the outbox) and delivered after: a crash between the
-          // two loses nothing, and the effect id is the receiver's idempotency key.
-          const effects = next === null ? [] : await this.effectsOf(caller, request, task, next, outcome);
+          // What the write tells a ferret is written WITH it (the outbox) and delivered after.
+          const effects =
+            next === null
+              ? []
+              : await this.outbox.effectsOf(caller, request, task, next, outcome, () =>
+                  actorOf(caller, this.ports.names),
+                );
           return { task: next, result: { card: task, outcome }, effects };
         },
         stamp,
@@ -992,8 +897,7 @@ export class BoardService {
    */
   async recordPullRequests(id: TaskId, update: PrUpdate, seen?: number): Promise<PrUpdateOutcome> {
     const caller: BoardCaller = { kind: 'daemon' };
-    // The edge is the update the watcher built from the task as it read it (`seen`: that task's revision): the same
-    // update from the same read, applied twice, is one write.
+    // Named by the edge: the update built from the task as read (`seen` = its revision), applied twice, is one write.
     const outcome = await this.daemonWrite(
       id,
       seen === undefined ? undefined : `pr-update:${id}:r${seen}`,
@@ -1116,8 +1020,7 @@ export class BoardService {
       });
       return ready;
     };
-    // A task born with claims is queued behind the open tasks whose claims clash (docs/design/clash-queue.md), judged
-    // and stored inside the dependency section, so a claim landing meanwhile is seen.
+    // A task born with claims queues behind clashes (docs/design/clash-queue.md), inside the dependency section.
     return request.files.length === 0 ? await persist() : await this.ports.serial.run(DEPENDENCY_SECTION, persist);
   }
 
@@ -1156,7 +1059,6 @@ export class BoardService {
       ...(facts.approval === undefined ? {} : { approval: facts.approval }),
     });
     if (task.files.length === 0) return task;
-    // The open board is read here, under the caller's dependency section, so a claim landing meanwhile is seen.
     const open = new BoardIndex((await this.ports.store.read('open')).cards, facts.machineId);
     const laneSets: LaneSets = new Map([[facts.projectId, facts.laneSet]]);
     return requireValidTask(queueBehindClashes(task, task.files, { index: open, laneSets, now: task.createdAt }));
@@ -1631,21 +1533,14 @@ export class BoardService {
   }
 
   private async view(id: TaskId): Promise<TaskResponse> {
-    // One indexed read of the card and what its view derives from; never the whole board.
     const around = await this.ports.store.neighbourhood(id, { tail: VIEW_EVENTS });
     const task = around.find(candidate => candidate.id === id);
     if (task === undefined) throw new BoardError('not-found', `there is no task &${id} on this machine`);
     const laneSets = await this.laneSetsOf(around.map(entry => entry.projectId));
     const index = new BoardIndex(around, this.ports.machineId() ?? '');
-    // One task derives only what its view reads, never the whole board.
     const derivation = await gatherDerivation(neighbourhoodOf(task, index), index, laneSets, this.ports);
-    // The view carries the card's newest events and the cursor of the rest, never the whole history.
-    const oldest = task.history.length >= VIEW_EVENTS ? task.history.at(-VIEW_EVENTS)?.seq : task.history[0]?.seq;
     return {
-      card: {
-        ...deriveView(task, derivation),
-        ...(oldest !== undefined && oldest > 1 ? { historyBefore: oldest } : {}),
-      },
+      card: { ...deriveView(task, derivation), ...historyCursor(task, VIEW_EVENTS) },
       laneSet: laneSets.get(task.projectId) ?? null,
     };
   }
@@ -1677,102 +1572,7 @@ export class BoardService {
       .catch((error: unknown) => this.warn(`could not bring the gate item of ${formatTaskRef(task)} in line`, error));
   }
 
-  /**
-   * The messages a write sends to ferrets, as outbox effects: a task sent back with words is told to its ferret (unless
-   * the ferret doing it is who sent it), and the owner's move into a closed lane from an open one tells its ferret it is
-   * done. Each effect's id is the key the receiver dedupes on (`board-reopen-<id>-<seq>`, `board-done-<id>-<seq>`).
-   */
-  private async effectsOf(
-    caller: BoardCaller,
-    request: TaskActionRequest,
-    before: Task,
-    after: Task,
-    outcome: TaskOutcome,
-  ): Promise<readonly BoardEffect[]> {
-    const seq = after.history.at(-1)?.seq ?? 0;
-    const effects: BoardEffect[] = [];
-    const reopened = outcome.reopened;
-    if (reopened !== undefined && !(caller.kind === 'ferret' && caller.ferret === effectiveAssignee(after))) {
-      effects.push({
-        effectId: reopenEffectId(after.id, seq),
-        kind: REOPEN_EFFECT,
-        payload: { id: after.id, seq, ...reopened, by: await actorOf(caller, this.ports.names) },
-      });
-    }
-    if (caller.kind === 'owner' && request.action === 'move') {
-      const laneSets = await this.laneSetsOf([after.projectId]);
-      if (taskCategory(after, laneSets) === 'closed' && taskCategory(before, laneSets) !== 'closed') {
-        effects.push({
-          effectId: doneEffectId([{ task: after.id, seq }]),
-          kind: DONE_EFFECT,
-          payload: { id: after.id, seq, by: caller.via === 'admin-token' ? 'admin-token' : 'owner' },
-        });
-      }
-    }
-    return effects;
-  }
-
-  /**
-   * Delivers the effects that are due: each is leased, handed to its receiver and completed, or released to be tried
-   * again later (backing off) when the receiver threw. One in flight per effect id (the lease), and the receiver
-   * dedupes on the id, so a crash, a lost lease or a second drain never tells a ferret twice. Called after a write and
-   * on every sweep tick. Never throws: what it could not do is reported and left for the next drain.
-   */
-  async drainEffects(): Promise<number> {
-    let delivered = 0;
-    try {
-      for (const effect of await this.ports.store.claimEffects(EFFECT_BATCH, EFFECT_LEASE_MS)) {
-        try {
-          await this.deliverEffect(effect);
-          await this.ports.store.completeEffect(effect);
-          delivered += 1;
-        } catch (error) {
-          this.warn(`could not deliver ${effect.effectId}`, error);
-          const wait = Math.min(EFFECT_RETRY_MAX_MS, EFFECT_RETRY_MS * 2 ** Math.max(0, effect.token - 1));
-          await this.ports.store
-            .releaseEffect(effect, Date.parse(this.ports.clock.now()) + wait)
-            .catch((failure: unknown) => this.warn(`could not release ${effect.effectId}`, failure));
-        }
-      }
-    } catch (error) {
-      this.warn('could not drain the board outbox', error);
-    }
-    return delivered;
-  }
-
-  private async deliverEffect(effect: LeasedBoardEffect): Promise<void> {
-    const payload = effect.payload as {
-      readonly id: TaskId;
-      readonly seq: number;
-      readonly from?: string;
-      readonly to?: string;
-      readonly reason?: string;
-      readonly by: TaskActor | 'owner' | 'admin-token';
-      readonly attachments?: BoardReopenAttachments;
-    };
-    // The task as it is now: a receiver names its ferrets from the holder at delivery time; the key stays the write's.
-    const task = await this.ports.store.get(payload.id);
-    if (task === undefined) return;
-    if (effect.kind === REOPEN_EFFECT) {
-      await this.ports.reopen.reopened({
-        task,
-        seq: payload.seq,
-        from: payload.from ?? '',
-        to: payload.to ?? '',
-        reason: payload.reason ?? '',
-        by: payload.by as TaskActor,
-        ...(payload.attachments === undefined ? {} : { attachments: payload.attachments }),
-      });
-    } else if (effect.kind === DONE_EFFECT) {
-      await this.ports.done.done([{ task, seq: payload.seq, by: payload.by as 'owner' | 'admin-token' }]);
-    } else throw new Error(`an effect of an unknown kind: ${effect.kind}`);
-  }
-
-  /**
-   * A write the daemon makes on its own. With a `key` (named by the event that caused it) the same event applied twice is
-   * ONE write: the second answers `ifReplayed` ("nothing changed") and decides nothing. Without
-   * one the write is the daemon's own and stamped by the store with the card and the version it moves from.
-   */
+  /** A daemon write named by its cause `key`: the same event twice is ONE write (the second answers `ifReplayed`). */
   private async daemonWrite<T>(
     id: TaskId,
     key: string | undefined,
