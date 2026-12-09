@@ -73,7 +73,7 @@ describe('stream v2 declarations', () => {
       v: 2,
       packets: { count: 2, lengths: [160, 160] },
       line: { id: 4, offset: 0, total: 11, text: 'hello there' },
-      kept: { turn: 2, offset: 0, total: 15, text: 'check the build' },
+      kept: { streamId: 's1', turn: 2, offset: 0, total: 15, text: 'check the build' },
     });
     expect(v2.packets?.lengths).toEqual([160, 160]);
     expect(v2.line?.text).toBe('hello there');
@@ -94,7 +94,8 @@ describe('stream v2 declarations', () => {
     expect(KeptWordsSchema.safeParse({ turn: 0, words: '漢'.repeat(1_366), streamId: 's' }).success).toBe(false);
     expect(KeptWordsSchema.safeParse({ turn: 0, words: '漢'.repeat(1_365), streamId: 's' }).success).toBe(true);
     expect(
-      KeptFragmentSchema.safeParse({ turn: 0, offset: 0, total: KEPT_WORDS_MAX_BYTES + 1, text: 'x' }).success,
+      KeptFragmentSchema.safeParse({ streamId: 's1', turn: 0, offset: 0, total: KEPT_WORDS_MAX_BYTES + 1, text: 'x' })
+        .success,
     ).toBe(false);
   });
 });

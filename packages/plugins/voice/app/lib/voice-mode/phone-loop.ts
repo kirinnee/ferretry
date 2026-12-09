@@ -54,8 +54,9 @@ export const slowLinkBanner = "Slow connection: using this phone's speech";
 export const slowLinkUnconfirmedBanner =
   "Slow connection: switched to this phone's speech; your last words may not have been sent";
 
-/** What the phone says when the stream closed with a turn open and no outcome: a restart took that turn, and nothing has it. */
-export const RESTART_SENTENCE = 'The machine restarted — that turn was lost. Say it again.';
+/** What the phone says when the stream closed with a turn open and no outcome: the machine may have kept it (offered back as "Not sent") or not. */
+export const RESTART_SENTENCE =
+  'The connection dropped — that turn may not have been sent. If it is offered back as "Not sent", tap Send; if not, say it again.';
 
 /**
  * Whether a stream that ended LOST a turn: one was open (heard or being finished: `turnInFlight` of the last snapshot) and the

@@ -111,8 +111,12 @@ function rig(overrides: Partial<KeptDeps> & { refuse?: boolean; granted?: boolea
       params: new Map([['turn', turn]]),
       request: { text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) },
     }) as unknown as CallContext;
-  const post = async (verb: 'send' | 'drop', turn: string, body: unknown = { ferretId: 'desk' }, device = 'd1') =>
-    await routes[`POST /v1/voice/kept/:turn/${verb}`](call(turn, body, device));
+  const post = async (
+    verb: 'send' | 'drop',
+    turn: string,
+    body: unknown = { ferretId: 'desk', streamId: 'abc123' },
+    device = 'd1',
+  ) => await routes[`POST /v1/voice/kept/:turn/${verb}`](call(turn, body, device));
   return {
     registry,
     sent,
@@ -171,15 +175,14 @@ describe('POST /v1/voice/kept/:turn/send and /drop', () => {
     expect(r.registry.kept.peek('d1', 'id-of-desk', r.now())?.state).toBe('kept');
   });
 
-  test('it is this device’s words only: another device, another turn, an expired entry and a stranger ferret find nothing', async () => {
+  test('it is this device’s words only: another device, an expired entry and a stranger ferret find nothing', async () => {
     const r = rig();
     r.keepFor();
-    await expect(r.post('send', '1', { ferretId: 'desk' }, 'd2')).rejects.toMatchObject({
+    await expect(r.post('send', '1', { ferretId: 'desk', streamId: 'abc123' }, 'd2')).rejects.toMatchObject({
       status: 404,
       code: 'nothing_kept',
     });
-    await expect(r.post('send', '2')).rejects.toMatchObject({ status: 404, code: 'nothing_kept' });
-    await expect(r.post('send', '1', { ferretId: 'nobody' })).rejects.toMatchObject({
+    await expect(r.post('send', '1', { ferretId: 'nobody', streamId: 'abc123' })).rejects.toMatchObject({
       status: 404,
       code: 'ferret_unknown',
     });
@@ -195,7 +198,26 @@ describe('POST /v1/voice/kept/:turn/send and /drop', () => {
     await expect(r.post('send', '-1')).rejects.toMatchObject({ status: 400 });
     await expect(r.post('send', '1', 'not json')).rejects.toMatchObject({ status: 400 });
     await expect(r.post('send', '1', {})).rejects.toMatchObject({ status: 400 });
+    await expect(r.post('send', '1', { ferretId: 'desk' })).rejects.toMatchObject({ status: 400 }); // no stream named
     expect(r.sent).toEqual([]);
+  });
+
+  test('M1: Send and Drop name (stream, turn): words of ANOTHER stream with the same turn number are never sent or dropped', async () => {
+    const r = rig();
+    // Stream X kept turn 1 ("A") and the phone shows it; stream Y then kept ITS turn 1 ("B"), replacing A.
+    r.registry.kept.keep('d1', 'id-of-desk', { streamId: 'streamY', turn: 1, words: 'B' }, r.now());
+    const heldA = { ferretId: 'desk', streamId: 'streamX' };
+    await expect(r.post('send', '1', heldA)).rejects.toMatchObject({ status: 409, code: 'kept_changed' });
+    expect(r.sent).toEqual([]);
+    expect(r.audited).toEqual([]);
+    expect(bodyOf(await r.post('drop', '1', heldA))).toEqual({ state: 'dropped' });
+    expect(r.registry.kept.peek('d1', 'id-of-desk', r.now())?.words).toBe('B'); // Y's words survive X's Drop
+    // A different TURN of the same stream is no match either.
+    await expect(r.post('send', '2', { ferretId: 'desk', streamId: 'streamY' })).rejects.toMatchObject({ status: 409 });
+    expect(r.sent).toEqual([]);
+    // The matching pair sends, under Y's own id.
+    expect(bodyOf(await r.post('send', '1', { ferretId: 'desk', streamId: 'streamY' }))).toEqual({ state: 'sent' });
+    expect(r.sent).toEqual([{ ferretId: 'id-of-desk', message: '(voice) B', sendId: 'streamY:1' }]);
   });
 
   test('Drop deletes the words, is idempotent, and only the named turn', async () => {

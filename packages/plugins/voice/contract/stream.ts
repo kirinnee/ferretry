@@ -229,6 +229,8 @@ export const utf8Bytes = (text: string): number => utf8.encode(text).byteLength;
  * and the whole is at most {@link KEPT_WORDS_MAX_BYTES} bytes, so it is never more characters than that.
  */
 export const KeptFragmentSchema = z.strictObject({
+  /** The stream that heard the words: Send and Drop name it with the turn, so words of another stream are never acted on. */
+  streamId: z.string().min(1).max(64),
   turn: z.number().int().nonnegative(),
   offset: z.number().int().nonnegative(),
   total: z.number().int().positive().max(KEPT_WORDS_MAX_BYTES),
@@ -417,23 +419,29 @@ export class WordsAssembler {
  * offers an entry once per stream, so the whole arrives once; a phone that reconnects is offered it again.
  */
 export class KeptAssembler {
+  private streamId: string | undefined;
   private turn: number | undefined;
   private text = '';
   private total = 0;
 
   /** The whole kept words once their last piece is in, else `undefined`. */
-  accept(fragment: KeptFragment): { readonly turn: number; readonly words: string } | undefined {
+  accept(
+    fragment: KeptFragment,
+  ): { readonly streamId: string; readonly turn: number; readonly words: string } | undefined {
     if (fragment.offset === 0) {
+      this.streamId = fragment.streamId;
       this.turn = fragment.turn;
       this.text = '';
       this.total = fragment.total;
-    } else if (fragment.turn !== this.turn || fragment.total !== this.total) {
+    } else if (fragment.streamId !== this.streamId || fragment.turn !== this.turn || fragment.total !== this.total) {
       throw new StreamProtocolError('a kept-words piece does not belong to the words being gathered');
     }
     if (fragment.offset !== this.text.length) throw new StreamProtocolError('a kept-words piece is not the next one');
     this.text += fragment.text;
     if (this.text.length > this.total) throw new StreamProtocolError('kept words are longer than their total');
-    return this.text.length === this.total ? { turn: fragment.turn, words: this.text } : undefined;
+    return this.text.length === this.total
+      ? { streamId: fragment.streamId, turn: fragment.turn, words: this.text }
+      : undefined;
   }
 }
 

@@ -67,13 +67,13 @@ you work, speak the result.`, with the stable id `voice-on:<session>`; every oth
     (never whole in one slot, and only in a unit that carries no piece of the words), once per stream, to the same device and
     ferret. A restart loses it (declared). It is never sent by the machine.
   - **Send / Drop.** The phone shows "Not sent: “…” · Send · Drop" (`app/components/kept-words.tsx`, in the panel's
-    `belowStatus` slot). `POST /v1/voice/kept/:turn/send` and `…/drop` take `{ferretId}`; they are a person's, behind `voice.use`,
+    `belowStatus` slot). `POST /v1/voice/kept/:turn/send` and `…/drop` take `{ferretId, streamId}` (the stream that offered the words: turn numbers restart on every stream, so a `(streamId, turn)` that is not the held entry answers 409 `kept_changed` and sends nothing); they are a person's, behind `voice.use`,
     and Send asks `fleet.use` again at that moment. Send delivers `(voice) <words>` under the turn's **original** id
     `<streamId>:<turn>`, so a double tap or a retry is one message (the Mailbox ledger); the second tap answers `sent` (the entry
     stays, marked sent, until it expires) and does not send or audit again. A refusal (`send_refused`, 502) keeps the words kept.
     Drop is idempotent. Neither route returns the words.
   - **A restart is said.** A stream that closes abnormally (no code, 1001, 1006, 1012…) with a turn open and no outcome loses
-    that turn; the phone's banner adds "The machine restarted — that turn was lost. Say it again." (`lostATurn`, `phone-loop.ts`).
+    that turn; the phone's banner adds "The connection dropped — that turn may not have been sent. If it is offered back as “Not sent”, tap Send; if not, say it again." (it cannot know whether the machine kept the turn, so it never says it was lost) (`lostATurn`, `phone-loop.ts`).
   - **The phone's own engine sends through Conversation's durable outbox.** `conversation.enqueue-send(ferret, text, sendId)`
     (the same outbox writer `instant-send.ts` uses; one writer) stores the message on the device first and retries it, under id
     `phone-<loopKey>:<n>` with a random key per loop instance, so a reload resends the same id and a new loop never reuses an old

@@ -58,7 +58,7 @@ describe('the kept-words line', () => {
     const r = rig();
     mounted = await mount(r.tree());
     expect(q('[data-voice-mode-kept]')).toBeNull();
-    await r.offer(snapshot({ kept: { turn: 1, offset: 0, total: 15, text: 'check the build' } }));
+    await r.offer(snapshot({ kept: { streamId: 's1', turn: 1, offset: 0, total: 15, text: 'check the build' } }));
     expect(q('[data-voice-mode-kept]')?.textContent).toContain('Not sent: “check the build”');
     expect(button('Send')).toBeDefined();
     expect(button('Drop')).toBeDefined();
@@ -67,20 +67,24 @@ describe('the kept-words line', () => {
   test('pieces put together: nothing shows until the last piece is in', async () => {
     const r = rig();
     mounted = await mount(r.tree());
-    await r.offer(snapshot({ kept: { turn: 1, offset: 0, total: 15, text: 'check ' } }));
+    await r.offer(snapshot({ kept: { streamId: 's1', turn: 1, offset: 0, total: 15, text: 'check ' } }));
     expect(q('[data-voice-mode-kept]')).toBeNull();
-    await r.offer(snapshot({ kept: { turn: 1, offset: 6, total: 15, text: 'the build' } }));
+    await r.offer(snapshot({ kept: { streamId: 's1', turn: 1, offset: 6, total: 15, text: 'the build' } }));
     expect(q('[data-voice-mode-kept]')?.textContent).toContain('check the build');
   });
 
   test('Send asks the machine for THIS turn and ferret, then the line goes; the words never leave this component', async () => {
     const r = rig();
     mounted = await mount(r.tree());
-    await r.offer(snapshot({ kept: { turn: 1, offset: 0, total: 5, text: 'hello' } }));
+    await r.offer(snapshot({ kept: { streamId: 's1', turn: 1, offset: 0, total: 5, text: 'hello' } }));
     await interact(() => button('Send').click());
     await interact(() => Promise.resolve());
     expect(r.calls).toEqual([
-      { route: 'POST /v1/voice/kept/:turn/send', params: { turn: '1' }, body: { ferretId: 'ferret-1' } },
+      {
+        route: 'POST /v1/voice/kept/:turn/send',
+        params: { turn: '1' },
+        body: { ferretId: 'ferret-1', streamId: 's1' },
+      },
     ]);
     expect(q('[data-voice-mode-kept]')).toBeNull();
   });
@@ -88,7 +92,7 @@ describe('the kept-words line', () => {
   test('Drop asks the machine to forget them, and the line goes', async () => {
     const r = rig(() => ({ state: 'dropped' }));
     mounted = await mount(r.tree());
-    await r.offer(snapshot({ kept: { turn: 3, offset: 0, total: 5, text: 'hello' } }));
+    await r.offer(snapshot({ kept: { streamId: 's1', turn: 3, offset: 0, total: 5, text: 'hello' } }));
     await interact(() => button('Drop').click());
     await interact(() => Promise.resolve());
     expect(r.calls.map(c => c.route)).toEqual(['POST /v1/voice/kept/:turn/drop']);
@@ -100,7 +104,7 @@ describe('the kept-words line', () => {
       throw Object.assign(new Error('The machine could not hand that message to the ferret.'), { status: 502 });
     });
     mounted = await mount(r.tree());
-    await r.offer(snapshot({ kept: { turn: 1, offset: 0, total: 5, text: 'hello' } }));
+    await r.offer(snapshot({ kept: { streamId: 's1', turn: 1, offset: 0, total: 5, text: 'hello' } }));
     await interact(() => button('Send').click());
     await interact(() => Promise.resolve());
     expect(q('[data-voice-mode-kept-problem]')?.textContent).toContain('could not hand that message');
@@ -112,10 +116,36 @@ describe('the kept-words line', () => {
       throw Object.assign(new Error('Nothing is kept for that turn any more.'), { status: 404 });
     });
     mounted = await mount(r.tree());
-    await r.offer(snapshot({ kept: { turn: 1, offset: 0, total: 5, text: 'hello' } }));
+    await r.offer(snapshot({ kept: { streamId: 's1', turn: 1, offset: 0, total: 5, text: 'hello' } }));
     await interact(() => button('Send').click());
     await interact(() => Promise.resolve());
     expect(q('[data-voice-mode-kept]')).toBeNull();
+  });
+
+  test('M1: Send names the stream that offered the words, and a "kept_changed" 409 clears the stale line', async () => {
+    const r = rig(() => {
+      throw Object.assign(new Error('Those words are not the ones that were offered.'), {
+        status: 409,
+        code: 'kept_changed',
+      });
+    });
+    mounted = await mount(r.tree());
+    await r.offer(snapshot({ kept: { streamId: 'streamX', turn: 1, offset: 0, total: 1, text: 'A' } }));
+    await interact(() => button('Send').click());
+    await interact(() => Promise.resolve());
+    expect(r.calls[0]?.body).toEqual({ ferretId: 'ferret-1', streamId: 'streamX' });
+    expect(q('[data-voice-mode-kept]')).toBeNull();
+  });
+
+  test('a send that is merely in progress (409, another code) keeps the line', async () => {
+    const r = rig(() => {
+      throw Object.assign(new Error('That message is being sent.'), { status: 409, code: 'send_in_progress' });
+    });
+    mounted = await mount(r.tree());
+    await r.offer(snapshot({ kept: { streamId: 'streamX', turn: 1, offset: 0, total: 1, text: 'A' } }));
+    await interact(() => button('Send').click());
+    await interact(() => Promise.resolve());
+    expect(q('[data-voice-mode-kept]')?.textContent).toContain('A');
   });
 
   test('a long line is cut for display at a word, with an ellipsis; Send still sends all of it', () => {

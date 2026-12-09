@@ -73,6 +73,7 @@ async function rig(
     mayChat?: StreamParts['mayChat'];
     resolveFerret?: StreamParts['resolveFerret'];
     registry?: StreamRegistry;
+    streamId?: string;
     buffered?: number;
   } = {},
 ): Promise<Rig> {
@@ -114,7 +115,7 @@ async function rig(
     },
     clock,
     downstream,
-    streamId: 'abc123',
+    streamId: overrides.streamId ?? 'abc123',
     nonce: () => `${(counter++).toString(16).padStart(16, '0')}`.replace(/^0{16}$/u, '0000000000000001'),
     send:
       'send' in overrides
@@ -504,6 +505,31 @@ describe('the voice stream: when it sends, and when it must not', () => {
       await r.talk(3_000, { dead: true });
       const entry = r.registry.kept.peek('device:d1', 'fer-1', r.clock.nowMs());
       expect(entry?.turn).toBe(2);
+    });
+
+    test('M2: reopen after a kept turn, speak 2 turns: both arrive once under the NEW stream’s ids, the kept entry stays offered and unsent', async () => {
+      const registry = new StreamRegistry();
+      const first = await rig({ registry });
+      first.start(chat);
+      await speakThenPause(first, { dead: true });
+      expect(first.sent).toEqual([]);
+      first.stream.close();
+      const second = await rig({ registry, streamId: 'xyz789' });
+      second.start(chat);
+      await speakThenPause(second);
+      await second.talk(2_500, { loud: true });
+      await second.talk(3_000);
+      expect(second.sent.map(item => item.sendId)).toEqual(['xyz789:1', 'xyz789:2']);
+      // The earlier stream's words are still kept (never auto-sent), offered by the new stream under their OWN stream id.
+      expect(registry.kept.peek('device:d1', 'fer-1', second.clock.nowMs())).toMatchObject({
+        streamId: 'abc123',
+        turn: 1,
+        state: 'kept',
+      });
+      expect(second.snapshots().find(snapshot => snapshot.kept !== undefined)?.kept).toMatchObject({
+        streamId: 'abc123',
+        turn: 1,
+      });
     });
 
     test('a test stream keeps nothing, and a turn that was sent keeps nothing', async () => {

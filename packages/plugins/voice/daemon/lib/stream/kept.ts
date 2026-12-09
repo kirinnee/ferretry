@@ -89,6 +89,7 @@ export class KeptOffer {
     const rest = entry.words.length - this.offset;
     if (rest <= 0) return undefined;
     const piece = (length: number): KeptFragment => ({
+      streamId: entry.streamId,
       turn: entry.turn,
       offset: this.offset,
       total: entry.words.length,
@@ -130,16 +131,22 @@ export interface KeptDeps {
 /** A kept-words ask names the ferret (its callsign or id): nothing near this size is a real one. */
 const BODY_MAX_BYTES = 1_024;
 
-async function ferretOf(call: CallContext, deps: KeptDeps): Promise<string> {
+/** The ferret (resolved) and the stream a kept-words ask names: the words offered by THAT stream are the ones it acts on. */
+async function askOf(call: CallContext, deps: KeptDeps): Promise<{ ferretId: string; streamId: string }> {
   let reference: unknown;
+  let streamId: unknown;
   try {
-    reference = (JSON.parse(await call.request.text(BODY_MAX_BYTES)) as { ferretId?: unknown }).ferretId;
+    const body = JSON.parse(await call.request.text(BODY_MAX_BYTES)) as { ferretId?: unknown; streamId?: unknown };
+    reference = body.ferretId;
+    streamId = body.streamId;
   } catch (error) {
     if (error instanceof ApiError && error.status === 413) throw error;
     reference = undefined;
   }
   if (typeof reference !== 'string' || reference === '' || reference.length > 128)
     throw new ApiError(400, 'Name the ferret the words were for.', 'bad_request');
+  if (typeof streamId !== 'string' || streamId === '' || streamId.length > 64)
+    throw new ApiError(400, 'Name the stream that offered the words.', 'bad_request');
   let id: string | undefined;
   try {
     id = await deps.resolveFerret(reference);
@@ -147,7 +154,7 @@ async function ferretOf(call: CallContext, deps: KeptDeps): Promise<string> {
     id = undefined;
   }
   if (id === undefined) throw new ApiError(404, 'No ferret here answers to that name.', 'ferret_unknown');
-  return id;
+  return { ferretId: id, streamId };
 }
 
 function turnOf(call: CallContext): number {
@@ -157,6 +164,10 @@ function turnOf(call: CallContext): number {
 }
 
 const NOTHING_KEPT = (): ApiError => new ApiError(404, 'Nothing is kept for that turn any more.', 'nothing_kept');
+
+/** Turn numbers restart at 1 on every stream, so words are named by (stream, turn): a different pair is not what was offered. */
+const KEPT_CHANGED = (): ApiError =>
+  new ApiError(409, 'Those words are not the ones that were offered; they were replaced.', 'kept_changed');
 
 /**
  * `POST /v1/voice/kept/:turn/send`. Delivers the kept words under the turn's ORIGINAL send id (`<streamId>:<turn>`), so the
@@ -168,10 +179,11 @@ function sendKeptRoute(deps: KeptDeps): RouteHandler {
     const turn = turnOf(call);
     if (!deps.mayChat(call))
       throw new ApiError(403, 'Voice chat needs permission to use the fleet on this machine.', 'fleet_not_granted');
-    const ferretId = await ferretOf(call, deps);
+    const { ferretId, streamId } = await askOf(call, deps);
     const device = deps.deviceOf(call);
     const entry = deps.registry.kept.peek(device, ferretId, deps.clock.nowMs());
-    if (entry === undefined || entry.turn !== turn) throw NOTHING_KEPT();
+    if (entry === undefined) throw NOTHING_KEPT();
+    if (entry.streamId !== streamId || entry.turn !== turn) throw KEPT_CHANGED();
     if (entry.state === 'sent') return jsonResponse({ state: 'sent' satisfies KeptOutcome });
     const send = deps.send();
     if (send === undefined)
@@ -201,11 +213,12 @@ function sendKeptRoute(deps: KeptDeps): RouteHandler {
 function dropKeptRoute(deps: KeptDeps): RouteHandler {
   return async call => {
     const turn = turnOf(call);
-    const ferretId = await ferretOf(call, deps);
+    const { ferretId, streamId } = await askOf(call, deps);
     const device = deps.deviceOf(call);
     const now = deps.clock.nowMs();
     const entry = deps.registry.kept.peek(device, ferretId, now);
-    if (entry?.turn === turn && entry.state !== 'sending') deps.registry.kept.drop(device, ferretId, now);
+    if (entry?.streamId === streamId && entry.turn === turn && entry.state !== 'sending')
+      deps.registry.kept.drop(device, ferretId, now);
     return jsonResponse({ state: 'dropped' satisfies KeptOutcome });
   };
 }

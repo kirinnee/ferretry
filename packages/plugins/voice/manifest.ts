@@ -175,7 +175,9 @@ export default definePlugin({
         audit: {
           skip: 'the handler writes the same agent.prompted record a typed send leaves: the ferret, never the words',
         },
-        guard: { none: 'a turn number and a ferret name in; a state out; the kept words are never returned' },
+        guard: {
+          none: 'a turn number, a stream id and a ferret name in; a state out; the kept words are never returned',
+        },
       }),
       route('POST /v1/voice/kept/:turn/drop', {
         minimum: 'operator',
@@ -183,7 +185,7 @@ export default definePlugin({
         capability: cap('voice', 'use'),
         noStore: true,
         audit: { skip: 'forgets words held in memory for ten minutes; nothing is sent and nothing is read out' },
-        guard: { none: 'a turn number and a ferret name in; a state out; no words' },
+        guard: { none: 'a turn number, a stream id and a ferret name in; a state out; no words' },
       }),
     ],
     sockets: [

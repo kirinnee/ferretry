@@ -58,6 +58,7 @@ import { SlotOutlet, voiceModeSlots } from '../lib/voice-mode/slots.tsx';
 import { shareStream } from '../lib/voice-mode/shared-stream.ts';
 import {
   HANDOFF_WAIT_MS,
+  RESTART_SENTENCE,
   lostATurn,
   lostBanner,
   shouldFallBack,
@@ -382,7 +383,7 @@ function VoiceModeSession({
           else if (ended.sentence !== undefined) store.end(ferretId, ended.sentence);
           else if (ended.code !== 1000 && ended.code !== undefined)
             store.end(ferretId, withRestartNote(refusalSentence(ended.code, machine), lost));
-          else store.end(ferretId);
+          else store.end(ferretId, lost ? RESTART_SENTENCE : undefined);
         },
         onMicFailed: () => {
           if (!disposed)

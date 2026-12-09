@@ -17,6 +17,7 @@ import { Button, useOptionalVoiceClient } from '../shell-voice.ts';
 const SHOWN_CHARS = 160;
 
 interface Held {
+  readonly streamId: string;
   readonly turn: number;
   readonly words: string;
 }
@@ -59,7 +60,7 @@ export function KeptWords({ ferretId, stream }: PanelSlotProps) {
       try {
         const whole = assembler.accept(snapshot.kept);
         if (whole === undefined) return;
-        setHeld({ turn: whole.turn, words: whole.words });
+        setHeld({ streamId: whole.streamId, turn: whole.turn, words: whole.words });
         setProblem(null);
       } catch {
         // A piece that does not follow its predecessor is dropped: the next entry starts again at the first piece.
@@ -74,12 +75,14 @@ export function KeptWords({ ferretId, stream }: PanelSlotProps) {
     setBusy(true);
     setProblem(null);
     try {
-      await client.call(route, { params: { turn: String(held.turn) }, body: { ferretId } });
+      await client.call(route, { params: { turn: String(held.turn) }, body: { ferretId, streamId: held.streamId } });
       if (alive.current) setHeld(null);
     } catch (error) {
-      // A 404 says the machine no longer has them (ten minutes, or a restart): nothing is left to offer.
+      // A 404 says the machine no longer has them (ten minutes, or a restart); a `kept_changed` 409 says what it holds now is
+      // another stream's or turn's words. Either way these are not on offer any more (a newer offer arrives in its own stream).
       if (alive.current) {
-        if ((error as { status?: unknown } | null)?.status === 404) setHeld(null);
+        const refusal = error as { status?: unknown; code?: unknown } | null;
+        if (refusal?.status === 404 || refusal?.code === 'kept_changed') setHeld(null);
         else setProblem(sentenceOf(error));
       }
     } finally {
