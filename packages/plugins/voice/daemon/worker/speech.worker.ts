@@ -1,5 +1,5 @@
 /**
- * THE SPEECH WORKER — the machine half of voice mode. One thread per daemon, started on the first use and ended after
+ * THE SPEECH WORKER — the machine half of voice mode. One thread in the voice host, opened on the first use and ended after
  * ten idle minutes (`daemon/lib/engine/engine.ts`), so its memory is the OS's again the moment it is not needed.
  *
  * Parakeet TDT 0.6B v3 (int8) is decoded by one of two engines, whichever the main thread asks for:
@@ -10,11 +10,11 @@
  * Silero VAD v5 runs on onnxruntime-web in both: it costs about 10 ms per second of audio, a native one would save a
  * tenth of that, and its per-chunk probabilities (which the pause decision reads) are not exposed by sherpa's detector.
  *
- * NO NETWORK. The WebAssembly path takes every byte from the main thread as a transferred ArrayBuffer (it read them from
- * its own state folder, after checking each against its pinned hash): the sherpa glue is handed its binary instead of
- * fetching it, and the model files go into the module's in-memory file system and are deleted from it as soon as the
- * graphs are built, which halves the resident memory (the graphs keep their own copy). The native path is sent paths
- * (the main thread verified the library against its pinned hashes first) and only the small Silero files as bytes.
+ * NO NETWORK. The WebAssembly path is told each file's path and pin and reads it itself, hashing the very bytes it loads
+ * (`pinned.ts`): the sherpa glue is handed its binary instead of fetching it, and the model files go into the module's in-memory
+ * file system and are deleted from it as soon as the graphs are built, which halves the resident memory (the graphs keep their
+ * own copy). The native path is sent paths (the daemon had the bulk lane hash the library against its pin first) and reads the
+ * small Silero files the same way as the WebAssembly one.
  */
 import { pathToFileURL } from 'node:url';
 import { OfflineRecognizer } from '@sherpaw/asr';
@@ -25,6 +25,7 @@ import ORT_LOADER_PATH from 'onnxruntime-web/ort-wasm-simd-threaded.mjs' with { 
 // The Emscripten loader of @sherpaw/asr 0.3.0, which its exports map does not name (same file `app/vite-voice.ts` aliases).
 import initSherpaUntyped from './sherpa-glue.js';
 import { type SpeechReply, type SpeechRequest, SPEECH_SAMPLE_RATE } from '../lib/engine/protocol.ts';
+import { readPinned } from './pinned.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../lib/engine/spans.ts';
 import { collectNative, type Handle, loadAddon, type NativeAddon, track } from './native-addon.ts';
 
@@ -71,18 +72,18 @@ let heapBytes = 0;
 const memoryMb = (): number => Math.round(heapBytes / MEMORY_UNIT);
 
 /** Silero, on onnxruntime-web, from the two small files both engines are sent. */
-async function loadVad(ortWasm: ArrayBuffer, vadModel: ArrayBuffer): Promise<void> {
+async function loadVad(ortWasm: Uint8Array, vadModel: Uint8Array): Promise<void> {
   ort.env.wasm.numThreads = 1;
-  ort.env.wasm.wasmBinary = new Uint8Array(ortWasm);
+  ort.env.wasm.wasmBinary = ortWasm;
   ort.env.wasm.wasmPaths = { mjs: pathToFileURL(ORT_LOADER_PATH).href };
-  vad = await ort.InferenceSession.create(new Uint8Array(vadModel), { executionProviders: ['wasm'] });
+  vad = await ort.InferenceSession.create(vadModel, { executionProviders: ['wasm'] });
 }
 
 async function loadWasm(request: Extract<SpeechRequest, { kind: 'load'; engine: 'wasm' }>): Promise<number> {
   const started = performance.now();
   const files = request.files;
   const module = await initSherpa({
-    wasmBinary: new Uint8Array(files['sherpa-wasm']),
+    wasmBinary: await readPinned(files['sherpa-wasm']),
     locateFile: (file: string) => file,
     print: () => undefined,
     printErr: () => undefined,
@@ -95,7 +96,7 @@ async function loadWasm(request: Extract<SpeechRequest, { kind: 'load'; engine: 
     tokens: 'tokens.txt',
   };
   for (const [role, name] of Object.entries(names))
-    module.FS_createDataFile(MODEL_DIR, name, new Uint8Array(files[role as keyof typeof names]), true, false, true);
+    module.FS_createDataFile(MODEL_DIR, name, await readPinned(files[role as keyof typeof names]), true, false, true);
   const path = (name: string): string => `${MODEL_DIR}/${name}`;
   const recognizer = new OfflineRecognizer(
     {
@@ -125,13 +126,13 @@ async function loadWasm(request: Extract<SpeechRequest, { kind: 'load'; engine: 
       stream.free();
     }
   };
-  await loadVad(files['ort-wasm'], files.vad);
+  await loadVad(await readPinned(files['ort-wasm']), await readPinned(files.vad));
   return performance.now() - started;
 }
 
 async function loadVadOnly(request: Extract<SpeechRequest, { kind: 'load'; engine: 'vad' }>): Promise<number> {
   const started = performance.now();
-  await loadVad(request.files['ort-wasm'], request.files.vad);
+  await loadVad(await readPinned(request.files['ort-wasm']), await readPinned(request.files.vad));
   return performance.now() - started;
 }
 
@@ -159,7 +160,7 @@ async function loadNative(request: Extract<SpeechRequest, { kind: 'load'; engine
     addon.decodeOfflineStream(recognizer, stream);
     return String((JSON.parse(addon.getOfflineStreamResultAsJson(stream)) as { text?: unknown }).text ?? '');
   };
-  await loadVad(request.files['ort-wasm'], request.files.vad);
+  await loadVad(await readPinned(request.files['ort-wasm']), await readPinned(request.files.vad));
   // The native engine's memory is the process's growth while it loaded (a worker shares its process's resident size).
   heapBytes = Math.max(0, process.memoryUsage().rss - before);
   return performance.now() - started;

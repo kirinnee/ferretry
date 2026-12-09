@@ -15,19 +15,11 @@ import { ensureRoom, installFiles, missingOf } from '../engine/installer.ts';
 import type { EnginePathsPort, HttpPort, ReplyThread } from '../engine/ports.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { asUnavailable, installNativeFirst, NativeUnavailable, reasonOf, type RuntimeKind } from '../native/install.ts';
-import { isPinned, unverified } from '../native/verify.ts';
 import { MAX_CONSECUTIVE_STOPS, StopLedger, wasStopped } from '../native/stopped.ts';
 import { REPLY_FILES, REPLY_LABEL, REPLY_NATIVE_MODEL, REPLY_SHARED_ROLES, type ReplyFile } from './catalog.ts';
 
 /** The voice leaves memory this long after the last use. */
 export const REPLY_IDLE_UNLOAD = minutes(10);
-
-/**
- * What loading needs free beyond the files: the model's graph, the runtime's heap and its working memory. Measured: the
- * native engine peaks at about 780 MB for the whole process (bun's own 90 MB included) and the WebAssembly one at about
- * 600 MB, so one figure covers both.
- */
-export const REPLY_LOAD_HEADROOM_BYTES = 800_000_000;
 
 /** How long the native engine is given to let go of its models before its thread is ended regardless. */
 const RELEASE_WAIT = seconds(8);
@@ -43,8 +35,6 @@ export interface ReplyEngineParts {
   readonly machine: () => string;
   /** Starts one reply thread. */
   readonly start: (kind: RuntimeKind) => ReplyThread;
-  /** Memory the machine could give a new process, in bytes. `undefined` when it cannot say (no check is made). */
-  readonly availableMemory: () => number | undefined;
   readonly log: {
     info(message: string, fields?: Readonly<Record<string, string | number | boolean | null | undefined>>): void;
     warn(message: string, fields?: Readonly<Record<string, string | number | boolean | null | undefined>>): void;
@@ -297,7 +287,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
 
   /** Loads the native library alone in a worker of its own: whether this machine can run it, before the model is fetched. */
   private async probeNative(): Promise<void> {
-    const bad = await unverified(this.parts.files, this.nativeAddonFiles);
+    const bad = await this.parts.files.verify(this.nativeAddonFiles);
     if (bad.length > 0) {
       for (const file of bad) await this.parts.files.remove(file);
       throw new VoiceEngineError('hash_mismatch', SENTENCES.hash_mismatch);
@@ -443,12 +433,6 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
 
   private async load(): Promise<Loaded> {
     const generation = this.generation;
-    const available = this.parts.availableMemory();
-    if (
-      available !== undefined &&
-      available < REPLY_LOAD_HEADROOM_BYTES + this.catalog.reduce((n, f) => n + f.bytes, 0)
-    )
-      throw new VoiceEngineError('no_memory', SENTENCES.no_memory);
     const notInstalled = (): VoiceEngineError =>
       new VoiceEngineError('not_ready', 'The reply voice is not installed on this machine yet.');
     const native = this.nativeFailure === undefined && (await this.has(this.nativeSet));
@@ -488,7 +472,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     if (kind === 'native') {
       // EVERY native load re-hashes the addon and both shared libraries (about 0.1 s next to the model load): the files sit
       // in a folder other programs of this user can write, and what is hashed here is what is loaded next.
-      const bad = await unverified(files, this.nativeSet);
+      const bad = await files.verify(this.nativeSet);
       if (bad.length > 0) {
         // Not the pinned bytes: not loaded, and deleted, so the next Install fetches them again.
         for (const file of bad) await files.remove(file);
@@ -506,27 +490,21 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       ];
     } else {
       const runtimeFile = role('runtime');
-      const runtime = await files.read(runtimeFile);
-      if (runtime === undefined)
-        throw new VoiceEngineError('not_ready', 'The reply voice is not installed on this machine yet.');
-      // The model, voices and lexicon are read by path inside the worker, the runtime is sent as bytes: every file of the plan
-      // is hashed as it stands before any of it is used.
-      const bad = [
-        ...(isPinned(runtime, runtimeFile) ? [] : [runtimeFile]),
-        ...(await unverified(
-          files,
-          this.catalog.filter(file => file.role !== runtimeFile.role),
-        )),
-      ];
+      // The worker reads the runtime itself (hashing the bytes it loads); the model, voices and lexicon are read by path inside
+      // it. Every file of the plan is hashed before any of it is used.
+      const bad = await files.verify(this.catalog);
       if (bad.length > 0) {
         for (const file of bad) await files.remove(file);
         throw new VoiceEngineError('hash_mismatch', SENTENCES.hash_mismatch);
       }
-      const bytes =
-        runtime.byteOffset === 0 && runtime.byteLength === runtime.buffer.byteLength
-          ? (runtime.buffer as ArrayBuffer)
-          : (runtime.buffer.slice(runtime.byteOffset, runtime.byteOffset + runtime.byteLength) as ArrayBuffer);
-      call = [{ kind: 'load', engine: 'wasm', runtime: bytes, paths }, [bytes]];
+      call = [
+        {
+          kind: 'load',
+          engine: 'wasm',
+          runtime: { path: files.pathOf(runtimeFile), bytes: runtimeFile.bytes, sha256: runtimeFile.sha256 },
+          paths,
+        },
+      ];
     }
     if (generation !== this.generation) throw new VoiceEngineError('not_ready', SUPERSEDED);
     const thread = this.parts.start(kind);
