@@ -14,24 +14,44 @@ export interface Limit {
   readonly setBy: LimitLevel;
 }
 
-/** What the runner enforces for one loop. Every field always has a value (a loop with no budget still has minutes). */
+/**
+ * What the runner enforces for one loop. Every field always has a value (a loop with no budget still has minutes).
+ * Each field is compared against ONE count, named on it: THIS LOOP's, THIS PROJECT's, or THE WHOLE MACHINE's (every
+ * project together). The runner admits a run only when every count is under its field; a screen shows the field as is
+ * (the per-loop day values are already the smallest of loop, project and machine).
+ */
 export interface EffectiveLimits {
   /** `deadline_at = now + runMinutes`. */
   readonly runMinutes: Limit;
+  /** Compared against this run's spend. */
   readonly runUsd: Limit;
+  /** Compared against this loop's spend in the day (already capped by the project's and the machine's). */
   readonly loopUsdPerDay: Limit;
+  /** Compared against this loop's runs started in the day (already capped likewise). */
   readonly loopRunsPerDay: Limit;
-  /** Rounds per trigger key. */
+  /** Compared against this loop's rounds for one trigger key. */
   readonly maxRuns: Limit;
-  /** Runs of this loop alive at once. */
+  /** Compared against this loop's runs alive at once. */
   readonly loopConcurrent: Limit;
+  /** Compared against this loop's runs failing with the same class in a row. */
   readonly haltAfter: Limit;
-  /** This project's runs alive at once. */
+  /** Compared against this PROJECT's runs alive at once (every loop of it). */
   readonly projectConcurrentRuns: Limit;
+  /** Compared against this PROJECT's spend in the day. */
   readonly projectUsdPerDay: Limit;
+  /** Compared against this PROJECT's runs started in the day. */
   readonly projectRunsPerDay: Limit;
+  /** Compared against the WHOLE MACHINE's runs alive at once, all projects summed. Always `setBy: 'machine'`. */
+  readonly machineConcurrentRuns: Limit;
+  /** Compared against the WHOLE MACHINE's spend in the day, all projects summed. Always `setBy: 'machine'`. */
+  readonly machineUsdPerDay: Limit;
+  /** Compared against the WHOLE MACHINE's runs started in the day, all projects summed. Always `setBy: 'machine'`. */
+  readonly machineRunsPerDay: Limit;
+  /** Compared against the WHOLE MACHINE's ferret starts in the last minute (a count of every loop). */
   readonly startsPerMinute: Limit;
+  /** Compared against THIS LOOP's queued runs. */
   readonly queueMax: Limit;
+  /** Compared against loops of this PROJECT halting with one class within an hour. */
   readonly selfHalt: Limit;
 }
 
@@ -54,14 +74,27 @@ export const effectiveLimits = (
 ): EffectiveLimits => ({
   runMinutes: tightest(['project', project.run.minutes], ['loop', loop.budget.minutes]),
   runUsd: tightest(['project', project.run.usd], ['loop', loop.budget.usdPerRun]),
-  loopUsdPerDay: tightest(['project', project.perLoop.usdPerDay], ['loop', loop.budget.usdPerDay]),
-  loopRunsPerDay: tightest(['project', project.perLoop.runsPerDay], ['loop', loop.budget.runsPerDay]),
+  loopUsdPerDay: tightest(
+    ['machine', machine.usdPerDay],
+    ['project', project.usdPerDay],
+    ['project', project.perLoop.usdPerDay],
+    ['loop', loop.budget.usdPerDay],
+  ),
+  loopRunsPerDay: tightest(
+    ['machine', machine.runsPerDay],
+    ['project', project.runsPerDay],
+    ['project', project.perLoop.runsPerDay],
+    ['loop', loop.budget.runsPerDay],
+  ),
   maxRuns: tightest(['project', project.perLoop.maxRuns], ['loop', loop.stop.maxRuns]),
   loopConcurrent: tightest(['project', project.perLoop.concurrent], ['loop', loop.budget.concurrent]),
   haltAfter: tightest(['project', project.haltAfter], ['loop', loop.stop.haltAfter]),
   projectConcurrentRuns: tightest(['machine', machine.concurrentRuns], ['project', project.concurrentRuns]),
   projectUsdPerDay: tightest(['machine', machine.usdPerDay], ['project', project.usdPerDay]),
   projectRunsPerDay: tightest(['machine', machine.runsPerDay], ['project', project.runsPerDay]),
+  machineConcurrentRuns: { value: machine.concurrentRuns, setBy: 'machine' },
+  machineUsdPerDay: { value: machine.usdPerDay, setBy: 'machine' },
+  machineRunsPerDay: { value: machine.runsPerDay, setBy: 'machine' },
   // (project-wide values are optional: absent, only the machine ceiling holds)
   startsPerMinute: tightest(['machine', machine.startsPerMinute]),
   queueMax: tightest(['machine', machine.queueMax]),

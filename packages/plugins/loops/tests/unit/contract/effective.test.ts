@@ -75,4 +75,25 @@ describe('effectiveLimits', () => {
     should(tighter.projectUsdPerDay).eql({ value: 12, setBy: 'project' });
     should(tighter.projectRunsPerDay).eql({ value: 20, setBy: 'project' });
   });
+
+  test('the machine totals are fields: two projects on defaults are bounded together by the machine ceiling', () => {
+    const [a, b] = ['A', 'B'].map(() =>
+      effectiveLimits(loopFile(), DEFAULT_PROJECT_LOOP_SETTINGS, DEFAULT_MACHINE_LOOP_CEILING),
+    );
+    // each project alone may run 4, so two of them together could reach 8 + more: only the machine field bounds the sum
+    should(a?.projectConcurrentRuns.value).equal(4);
+    should(b?.projectConcurrentRuns.value).equal(4);
+    should(a?.machineConcurrentRuns).eql({ value: 8, setBy: 'machine' });
+    should(a?.machineUsdPerDay).eql({ value: 40, setBy: 'machine' });
+    should(a?.machineRunsPerDay).eql({ value: 150, setBy: 'machine' });
+    should(a?.machineConcurrentRuns).eql(b?.machineConcurrentRuns);
+  });
+
+  test('a loop day value is never wider than the project or the machine', () => {
+    const machine = MachineLoopCeilingSchema.parse({ usdPerDay: 40 });
+    const project = ProjectLoopSettingsSchema.parse({ perLoop: { usdPerDay: 100, runsPerDay: 100 }, runsPerDay: 20 });
+    const limits = effectiveLimits(loopFile(), project, machine);
+    should(limits.loopUsdPerDay).eql({ value: 40, setBy: 'machine' });
+    should(limits.loopRunsPerDay).eql({ value: 20, setBy: 'project' });
+  });
 });
