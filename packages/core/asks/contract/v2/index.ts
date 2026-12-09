@@ -12,7 +12,20 @@ export * from './page.ts';
 export * from './receipts.ts';
 export * from './sources.ts';
 
-// Non-API definitions the consumers still read (the v1 barrel goes in A1). Re-exported from the files OUTSIDE the barrel, never copied.
+// Snapshot-folder constants plugins still need (A1 decides whether they survive). Re-exported, never copied.
+export {
+  AgendaFormFieldSchema,
+  agendaFormProblems,
+  type AgendaFormField,
+} from '../snapshot/agenda.ts';
+export { parseAgendaMessage } from '../snapshot/agenda-message.ts';
+export * from './delivery.ts';
+export * from './owner-chat.ts';
+
+/**
+ * Non-API symbols a consumer still reads (the reference grammar, the agenda-context hook, the list snapshot). They live in
+ * files A1 keeps; re-exported here so a v2 consumer imports nothing from the v1 barrel, which goes in A1. Never copy them.
+ */
 export {
   ASK_REFERENCE_SIGIL,
   ASK_REFERENCE_SIGIL_CLASS,
@@ -21,7 +34,6 @@ export {
 } from '../snapshot/ask-reference.ts';
 export { type AgendaBoardContext, AgendaContext } from '../context.ts';
 export { ownerAsks } from '../owner-asks.ts';
-export { parseAgendaMessage } from '../snapshot/agenda-message.ts';
 export {
   MISSING_REQUEST_ID,
   REQUEST_ID_HEADER,

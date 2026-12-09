@@ -1,4 +1,4 @@
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 import type { WorkHit, WorkKind, WorkSearchResponse } from '../../../contract/index.ts';
 
 /**

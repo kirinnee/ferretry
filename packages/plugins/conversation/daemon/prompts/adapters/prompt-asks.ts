@@ -1,4 +1,5 @@
-import { type AskRef, type AsksApi, AskIdSchema, EntryIdSchema, type SourceKey } from '@ferretry/core-asks/contract';
+import { createHash } from 'node:crypto';
+import { type AsksApiV2, AskIdSchema } from '@ferretry/core-asks/contract/v2';
 import type { PromptWaitRecord } from '../../../contract/wire-prompt.ts';
 import {
   promptEntry,
@@ -9,17 +10,19 @@ import {
   type PromptRead,
 } from '../lib/prompt-wait.ts';
 
-/** The ask source Conversation registers (`ask.sources:prompt`). */
-const PROMPT_SOURCE = 'prompt' as SourceKey;
+/** A prompt card's raise key: one card per wait occurrence, for life (a wait that comes back is a new occurrence). */
+const promptKeyOf = (entry: string): string => `conversation.prompt:${entry}`;
+/** A request id is the act it is: one close of one card is one request. */
+const closeRequest = (id: string): string => `p-close-${id}`;
 
 /** The most words a task carries as context (Asks' own bound is far larger; a prompt is never near it). */
 const MAX_CONTEXT = 8_000;
 
 /**
- * What the prompt obligations need of Asks: raise (idempotent by source and entry) and close. `open` (by source and
- * entry) is asked only to find a task whose ref was never saved: never on a steady tick.
+ * What the prompt obligations need of Asks: raise (idempotent by raise key) and close. `find` (by raise key) is asked
+ * only to find a task whose id was never saved: never on a steady tick.
  */
-export type PromptAsksPort = Pick<AsksApi, 'raise' | 'close' | 'open'>;
+export type PromptAsksPort = Pick<AsksApiV2, 'raise' | 'close' | 'find'>;
 
 /** Conversation's own memory of each ferret's waits, one record per ferret, replaced whole (`PROMPT_WAIT_STATE`). */
 export interface PromptRecords {
@@ -159,21 +162,23 @@ export class PromptAsks {
       await this.#save(id, record);
     }
     if (record.ask !== undefined) return true;
-    const entry = EntryIdSchema.parse(promptEntry(id, ref, record.occurrence));
-    const raised = await this.asks.raise({
-      source: PROMPT_SOURCE,
-      ref,
-      entry,
-      kind: 'task',
-      subject: promptSubject(id, ref),
+    const entry = promptEntry(id, ref, record.occurrence);
+    const raise = {
+      kind: 'task' as const,
+      title: promptSubject(id, ref),
       why: `${id} is waiting on a prompt only you can answer.`,
       howToResolve: 'Answer it in the ferret’s console; this ask closes by itself when the wait ends.',
-      context: words.slice(0, MAX_CONTEXT),
-      raisedBy: { kind: 'daemon' },
-      ferret: id,
-      blocking: true,
+      ...(words.trim() === '' ? {} : { context: words.slice(0, MAX_CONTEXT) }),
+      urgency: 2,
+      about: { kind: 'ferret' as const, ref: id },
+      from: id,
+      raisedBy: 'daemon' as const,
+    };
+    const raised = await this.asks.raise(raise, {
+      requestId: `p-raise-${entry}-${createHash('sha256').update(JSON.stringify(raise)).digest('hex').slice(0, 16)}`,
+      raiseKey: promptKeyOf(entry),
     });
-    await this.#save(id, { ...record, ask: { ferret: raised.ferret, id: raised.id, entry } });
+    await this.#save(id, { ...record, ask: { id: raised, entry } });
     return true;
   }
 
@@ -193,22 +198,22 @@ export class PromptAsks {
 
   /**
    * Closes the task of a record's occurrence before the record is cleared, replaced or removed. The saved ref names it;
-   * with none saved but the wait recorded, a raise may have succeeded whose ref was never written, so the task is found
-   * by its durable `(source, entry)` (the entry is deterministic) wherever Asks put it, and every one open is closed.
+   * with none saved but the wait recorded, a raise may have succeeded whose id was never written, so the task is found
+   * by its durable raise key (the entry is deterministic), and every one open is closed.
    */
   async #withdraw(id: string, record: PromptWaitRecord): Promise<void> {
     if (record.ask !== undefined) return await this.#close(record.ask);
     if (!record.waiting) return;
     const ref = promptRefOfKey(record.key);
     if (ref === undefined) return;
-    const entry = EntryIdSchema.parse(promptEntry(id, ref, record.occurrence));
-    for (const task of await this.asks.open({ source: PROMPT_SOURCE, entry }))
-      await this.asks.close({ ferret: task.ferret ?? id, id: task.id }, 'withdrawn', entry);
+    const key = promptKeyOf(promptEntry(id, ref, record.occurrence));
+    for (const task of (await this.asks.find({ key, state: ['open'] })).rows)
+      await this.asks.close(task.id, { reason: 'withdrawn' }, { requestId: closeRequest(task.id) });
   }
 
   async #close(ask: NonNullable<PromptWaitRecord['ask']>): Promise<void> {
-    const ref: AskRef = { ferret: ask.ferret, id: AskIdSchema.parse(ask.id) };
-    await this.asks.close(ref, 'withdrawn', EntryIdSchema.parse(ask.entry));
+    const id = AskIdSchema.parse(ask.id);
+    await this.asks.close(id, { reason: 'withdrawn' }, { requestId: closeRequest(id) });
   }
 
   async #save(id: string, record: PromptWaitRecord): Promise<void> {

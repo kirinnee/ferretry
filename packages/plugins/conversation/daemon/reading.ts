@@ -1,4 +1,4 @@
-import type { AsksApi } from '@ferretry/core-asks/contract';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { ConversationStageSource, FerretId, FerretsApi, HarnessKey } from '@ferretry/core-ferrets/contract';
 import { ApiError, type KernelPorts, type RouteHandler } from '@ferretry/kernel/contract';
 import type { ToolHandler } from '@ferretry/kernel/manifest';
@@ -155,7 +155,7 @@ export interface ReadingHalf {
 export function buildReading(deps: {
   readonly kernel: KernelPorts;
   readonly ferrets: FerretsApi;
-  readonly asks: Pick<AsksApi, 'open'> & Partial<Pick<AsksApi, 'snapshots'>>;
+  readonly asks: Pick<AsksApiV2, 'find' | 'show'>;
   readonly onKept: (ferret: FerretId, link: string) => void;
   /** The work other plugins hand the work search through `search.sources` (Board's cards), asked on every use. */
   readonly workSources?: () => readonly WorkSource[];

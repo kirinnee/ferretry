@@ -107,6 +107,20 @@ export const QUESTION_ANSWERED_STATE = defineState({
   format: 1,
   schema: QuestionAnsweredSchema,
 });
+/**
+ * Where Conversation has read its own answers to (the cursor of `asks.answers`): ONE record for the machine. Without it
+ * an answer given while Conversation was off, or that the store committed without `apply`, would be lost; with it each
+ * answer is handed to the form once, by its `answerId`, across restarts.
+ */
+export const AnswerCursorSchema = z.strictObject({ format: z.literal(1), cursor: z.string().min(1) });
+export type AnswerCursor = z.infer<typeof AnswerCursorSchema>;
+export const ANSWER_CURSOR_STATE = defineState({
+  name: 'answer-cursor',
+  path: 'answer-cursor.json',
+  store: 'json',
+  format: 1,
+  schema: AnswerCursorSchema,
+});
 /** Where a ferret is in its waits on a permission prompt or a dialog, and the card held for it (`PromptWaitRecordSchema`). */
 export const PROMPT_WAIT_STATE = defineState({
   name: 'prompt-wait',
@@ -227,6 +241,7 @@ export const CONVERSATION_STATE = [
   ...STUCK_FRAME_STATES,
   QUESTION_STATE,
   QUESTION_ANSWERED_STATE,
+  ANSWER_CURSOR_STATE,
   PROMPT_WAIT_STATE,
   HYPERMEDIA_STATE,
   DRAFTS_STATE,
