@@ -11,15 +11,12 @@ const WHY: Readonly<Record<LoginEndedReason, string>> = {
   rejected: 'The provider refused this sign-in. It has to be signed in again.',
 };
 
-/** "claude-4 needs signing in again — 5 moved to claude-2, claude-3; 2 waiting". */
-export function endedSubject(row: LoginNoticeRow): string {
-  const parts: string[] = [];
-  const moved = row.moved;
-  if (moved !== undefined && moved.count > 0)
-    parts.push(`${moved.count} moved${moved.targets.length > 0 ? ` to ${moved.targets.join(', ')}` : ''}`);
-  if (row.waiting !== undefined && row.waiting > 0) parts.push(`${row.waiting} waiting`);
+const ferrets = (count: number): string => `${count} ${count === 1 ? 'ferret' : 'ferrets'}`;
+
+/** "claude-4 needs signing in again · 2 ferrets waiting". */
+export function endedSubject(row: Pick<LoginNoticeRow, 'id' | 'label' | 'waiting'>): string {
   const head = `${name(row)} needs signing in again`;
-  return parts.length === 0 ? head : `${head} — ${parts.join('; ')}`;
+  return row.waiting !== undefined && row.waiting > 0 ? `${head} · ${ferrets(row.waiting)} waiting` : head;
 }
 
 export function endedWhy(reason: LoginEndedReason): string {
@@ -29,10 +26,10 @@ export function endedWhy(reason: LoginEndedReason): string {
 export const ENDED_HOW_TO_RESOLVE =
   'Sign it in again from Settings › Sign-ins. Ferrets parked on it resume on their own.';
 
-/** What the item says as it closes: "claude-4 is signed in again — 2 resumed". */
+/** What the item says as it closes: "claude-4 is signed in again · 2 ferrets resumed". */
 export function restoredSubject(row: Pick<LoginNoticeRow, 'id' | 'label'>, resumed: number | undefined): string {
   const head = `${name(row)} is signed in again`;
-  return resumed !== undefined && resumed > 0 ? `${head} — ${resumed} resumed` : head;
+  return resumed !== undefined && resumed > 0 ? `${head} · ${ferrets(resumed)} resumed` : head;
 }
 
 /** A date for the owner, always Pacific time. */

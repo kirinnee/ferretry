@@ -1,22 +1,19 @@
 import type { Instant } from '@ferretry/std';
-import type { LoginEnded } from '../../../contract/index.ts';
-
-/** Where ferrets of an ended login went, and how many are still parked. Supplied by whoever knows (Warden, Ferrets). */
-interface LoginNoticeFacts {
-  /** How many ferrets moved off the login, and the logins they moved to (names only). */
-  readonly moved?: { readonly count: number; readonly targets: readonly string[] };
-  /** How many ferrets are still parked on it as `login_ended`. */
-  readonly waiting?: number;
-}
+import type { LoginEnded, NoticesState } from '../../../contract/index.ts';
 
 /** One login, as the notice pass reads it: the level (`ended`), the counter, and the dates the reminders count from. */
-export interface LoginNoticeRow extends LoginNoticeFacts {
+export interface LoginNoticeRow {
   readonly id: string;
   /** The person's own label, shown instead of the id when there is one. */
   readonly label?: string;
   readonly signInCounter?: number;
   readonly ended?: LoginEnded;
-  /** When the current sign-in happened. The reader sets it ONLY for a Claude subscription login (the one kind whose sign-in has a time limit); absent: no subscription reminder. */
+  /** How many live ferrets on this login are parked as `login_ended`. Absent (no Ferrets) reads as none. */
+  readonly waiting?: number;
+  /**
+   * When the current sign-in happened, for a Claude subscription login only. NO source sets it today (measure M-1 has not
+   * said what the subscription's life is), so the subscription reminder is off and this stays absent.
+   */
   readonly signedInAt?: Instant;
   /** When a 1-year token was made (a token login). Absent: no token reminder. */
   readonly tokenIssuedAt?: Instant;
@@ -25,4 +22,10 @@ export interface LoginNoticeRow extends LoginNoticeFacts {
 /** The notice pass's one input. A read of Logins' own state; it never returns a credential. */
 export interface LoginNoticeReader {
   rows(): Promise<readonly LoginNoticeRow[]>;
+}
+
+/** What the notices remember between passes, in Logins' own state. */
+export interface NoticeMemoryStore {
+  read(): Promise<NoticesState>;
+  write(next: NoticesState): Promise<void>;
 }

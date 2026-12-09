@@ -6,7 +6,13 @@ import { describe, expect, it } from 'bun:test';
 import type { AsksApi, AskSummary, EntryId, SourceKey } from '@ferretry/core-asks/contract';
 import { FakeAsks } from '@ferretry/core-asks/contract/testing';
 import type { Instant } from '@ferretry/std';
-import { LoginNotices, type LoginNoticeRow, endedEntry } from '../../../../daemon/lib/notices/index.ts';
+import type { NoticesState } from '../../../../contract/index.ts';
+import {
+  LoginNotices,
+  type LoginNoticeRow,
+  type NoticeMemoryStore,
+  endedEntry,
+} from '../../../../daemon/lib/notices/index.ts';
 
 const DAY = 86_400_000;
 const T0 = Date.parse('2026-12-08T17:14:00.000Z');
@@ -17,7 +23,6 @@ const dead = (over: Partial<LoginNoticeRow> = {}): LoginNoticeRow => ({
   id: 'claude-4',
   signInCounter: 3,
   ended: { signIn: 3, reason: 'time_limit', since: iso(T0) },
-  moved: { count: 5, targets: ['claude-2', 'claude-3'] },
   waiting: 2,
   ...over,
 });
@@ -27,13 +32,29 @@ const alive = (over: Partial<LoginNoticeRow> = {}): LoginNoticeRow => ({
   ...over,
 });
 
-function world(initial: readonly LoginNoticeRow[], asks: AsksApi | null = new FakeAsks()) {
+class FakeMemory implements NoticeMemoryStore {
+  state: NoticesState = { format: 1, raised: {}, tokenReminded: {}, subscriptionReminded: {} };
+  async read() {
+    return this.state;
+  }
+  async write(next: NoticesState) {
+    this.state = next;
+  }
+}
+
+function world(
+  initial: readonly LoginNoticeRow[],
+  asks: AsksApi | null = new FakeAsks(),
+  options: { memory?: NoticeMemoryStore; subscriptionReminders?: boolean } = {},
+) {
   let rows = initial;
   let now = T0;
   const warnings: string[] = [];
   const notices = new LoginNotices({
     asks: () => asks ?? undefined,
     reader: { rows: async () => rows },
+    memory: options.memory ?? new FakeMemory(),
+    subscriptionReminders: options.subscriptionReminders ?? true,
     nowMs: () => now,
     warn: message => warnings.push(message),
   });
@@ -59,19 +80,19 @@ describe('the ended notice', () => {
     await w.notices.reconcile();
     const items = await w.items();
     expect(items).toHaveLength(1);
-    expect(items[0]?.subject).toBe('claude-4 needs signing in again — 5 moved to claude-2, claude-3; 2 waiting');
+    expect(items[0]?.subject).toBe('claude-4 needs signing in again · 2 ferrets waiting');
     expect(items[0]?.entry).toBe(endedEntry('claude-4', 3) as EntryId);
     expect(items[0]?.blocking).toBe(true);
   });
 
   it('is edited in place when the counts change, never duplicated', async () => {
-    const w = world([dead({ waiting: 4, moved: { count: 3, targets: ['claude-2'] } })]);
+    const w = world([dead({ waiting: 4 })]);
     await w.notices.reconcile();
-    w.set([dead({ waiting: 2, moved: { count: 5, targets: ['claude-2', 'claude-3'] } })]);
+    w.set([dead({ waiting: 2 })]);
     await w.notices.reconcile();
     const items = await w.items();
     expect(items).toHaveLength(1);
-    expect(items[0]?.subject).toBe('claude-4 needs signing in again — 5 moved to claude-2, claude-3; 2 waiting');
+    expect(items[0]?.subject).toBe('claude-4 needs signing in again · 2 ferrets waiting');
   });
 
   it('writes nothing when a pass changes nothing', async () => {
@@ -83,14 +104,14 @@ describe('the ended notice', () => {
     expect(asks.boardWrites).toBe(before);
   });
 
-  it('says no counts when none moved and none wait', async () => {
-    const w = world([dead({ moved: undefined, waiting: undefined })]);
+  it('says no count when none wait', async () => {
+    const w = world([dead({ waiting: undefined })]);
     await w.notices.reconcile();
     expect((await w.items())[0]?.subject).toBe('claude-4 needs signing in again');
   });
 
   it('uses the label when the login has one', async () => {
-    const w = world([dead({ label: 'Work Claude', moved: undefined, waiting: undefined })]);
+    const w = world([dead({ label: 'Work Claude', waiting: undefined })]);
     await w.notices.reconcile();
     expect((await w.items())[0]?.subject).toBe('Work Claude needs signing in again');
   });
@@ -105,7 +126,7 @@ describe('the ended notice', () => {
     expect(await w.items()).toHaveLength(0);
     const closed = await w.items('closed');
     expect(closed).toHaveLength(1);
-    expect(closed[0]?.subject).toBe('claude-4 is signed in again — 2 resumed');
+    expect(closed[0]?.subject).toBe('claude-4 is signed in again · 2 ferrets resumed');
   });
 
   it('a second death after a restore is a new sign-in number and so a new item', async () => {
@@ -216,5 +237,128 @@ describe('the reminders', () => {
     const w = world([alive()]);
     w.at(T0 + 40 * DAY);
     expect((await w.notices.reconcile()).reminded).toBe(0);
+  });
+});
+
+/** An agenda that, like the real one, keeps only the newest `cap` closed items per board. */
+class CappedAsks extends FakeAsks {
+  constructor(private readonly cap: number) {
+    super();
+  }
+  override async open(filter: Parameters<AsksApi['open']>[0]): Promise<readonly AskSummary[]> {
+    const items = await super.open(filter);
+    return filter.state === 'closed' ? items.slice(-this.cap) : items;
+  }
+}
+
+describe('review 1 fixes', () => {
+  it('H1: a dismissed notice stays dismissed after the agenda has dropped the closed item', async () => {
+    const asks = new CappedAsks(2);
+    const w = world([dead()], asks);
+    await w.notices.reconcile();
+    await dismiss(asks, (await w.items())[0]);
+    // Three other items come and close: the dismissed one falls off the closed list.
+    for (const n of [1, 2, 3]) {
+      const ref = await asks.notify({
+        source: SOURCE,
+        ref: {},
+        entry: `other:${n}` as EntryId,
+        subject: `other ${n}`,
+        why: 'x',
+        raisedBy: { kind: 'daemon' },
+        ferret: 'machine-agenda',
+      });
+      await asks.close(ref, 'withdrawn');
+    }
+    expect(
+      (await asks.open({ source: SOURCE, state: 'closed' })).some(item => item.entry === endedEntry('claude-4', 3)),
+    ).toBe(false);
+    await w.notices.reconcile();
+    await w.notices.reconcile();
+    expect(await w.items()).toHaveLength(0);
+  });
+
+  it('H1: the memory is checked before any board read of the key (a fresh board and a held record raises nothing)', async () => {
+    const memory = new FakeMemory();
+    memory.state = { ...memory.state, raised: { 'claude-4': 3 } };
+    const w = world([dead()], new FakeAsks(), { memory });
+    expect((await w.notices.reconcile()).raised).toBe(0);
+    expect(await w.items()).toHaveLength(0);
+  });
+
+  it('H1: a later sign-in still raises after an earlier one was dismissed', async () => {
+    const memory = new FakeMemory();
+    memory.state = { ...memory.state, raised: { 'claude-4': 3 } };
+    const w = world(
+      [dead({ signInCounter: 4, ended: { signIn: 4, reason: 'revoked', since: iso(T0) } })],
+      new FakeAsks(),
+      { memory },
+    );
+    await w.notices.reconcile();
+    expect((await w.items())[0]?.entry).toBe(endedEntry('claude-4', 4) as EntryId);
+  });
+
+  it('M1: a pass reads only the machine agenda, twice, however many logins there are', async () => {
+    const asks = new FakeAsks();
+    const filters: Array<Parameters<AsksApi['open']>[0]> = [];
+    const real = asks.open.bind(asks);
+    asks.open = async filter => {
+      filters.push(filter);
+      return await real(filter);
+    };
+    const rows = ['a', 'b', 'c', 'd'].map(id => dead({ id, ended: { signIn: 1, reason: 'revoked', since: iso(T0) } }));
+    const w = world(rows, asks);
+    await w.notices.reconcile();
+    expect(filters).toHaveLength(2);
+    expect(filters.every(filter => filter.ferret === 'machine-agenda')).toBe(true);
+    expect(filters.map(filter => filter.state).sort()).toEqual(['closed', 'open']);
+  });
+
+  it('M2: the subscription reminder is off unless switched on; the token reminder is not affected', async () => {
+    const off = world([alive({ signedInAt: iso(T0) })], new FakeAsks(), { subscriptionReminders: false });
+    off.at(T0 + 25 * DAY);
+    expect((await off.notices.reconcile()).reminded).toBe(0);
+    const token = world([alive({ tokenIssuedAt: iso(T0) })], new FakeAsks(), { subscriptionReminders: false });
+    token.at(T0 + 360 * DAY);
+    expect((await token.notices.reconcile()).reminded).toBe(1);
+  });
+
+  it('M2: the reminder is keyed by the sign-in time, so a re-sign-in with an unchanged counter earns a new one', async () => {
+    const w = world([alive({ signInCounter: 4, signedInAt: iso(T0) })]);
+    w.at(T0 + 25 * DAY);
+    await w.notices.reconcile();
+    w.set([alive({ signInCounter: 4, signedInAt: iso(T0 + 26 * DAY) })]);
+    w.at(T0 + 52 * DAY);
+    expect((await w.notices.reconcile()).reminded).toBe(1);
+  });
+
+  it('L1: a reminder is closed once its cause is gone (a new sign-in, or the login ended)', async () => {
+    const w = world([alive({ signedInAt: iso(T0) })]);
+    w.at(T0 + 25 * DAY);
+    await w.notices.reconcile();
+    expect(await w.items()).toHaveLength(1);
+    w.set([alive({ signedInAt: iso(T0 + 24 * DAY) })]);
+    await w.notices.reconcile();
+    expect(await w.items()).toHaveLength(0);
+
+    const ended = world([alive({ tokenIssuedAt: iso(T0) })]);
+    ended.at(T0 + 360 * DAY);
+    await ended.notices.reconcile();
+    expect(await ended.items()).toHaveLength(1);
+    ended.set([dead({ tokenIssuedAt: iso(T0) })]);
+    await ended.notices.reconcile();
+    expect((await ended.items()).map(item => item.entry)).toEqual([endedEntry('claude-4', 3) as EntryId]);
+  });
+
+  it('L3: a board that refuses the notice is warned about once, not every pass', async () => {
+    const asks = new FakeAsks();
+    asks.standing = async () => {
+      throw new Error('full');
+    };
+    const w = world([dead()], asks);
+    await w.notices.reconcile();
+    await w.notices.reconcile();
+    await w.notices.reconcile();
+    expect(w.warnings).toHaveLength(1);
   });
 });
