@@ -5,7 +5,7 @@ import { bunSpawn, bunWorkers } from './adapters/process.ts';
 import { nodeTempDirs } from './adapters/temp-dir.ts';
 import { createNodeHostFs } from './state/host-fs.ts';
 import { PRODUCT_BINARIES } from './binaries.ts';
-import { checkHost, processAlive, tcpProbe } from './check.ts';
+import { checkHost, EXIT_CHECK_FAILED, processAlive, tcpProbe } from './check.ts';
 import { inEffectConfigReader } from './check-config.ts';
 import { checkDeadlineMs, loadRegistry, runPluginChecks } from './check-plugins.ts';
 import { receiptFileProblem } from './receipts/store.ts';
@@ -71,10 +71,12 @@ export async function runCheck(run: CheckRun): Promise<number> {
       const receipts = receiptFileProblem(join(home, 'state', 'kernel', 'receipts.sqlite'));
       if (receipts !== undefined) say(`receipts     ! ${receipts}`);
       // Armed BEFORE the plugins are imported or asked anything, so `--check` can never hang on one of them.
+      // A check that did not finish failed: its exit is the home and address verdict, or EXIT_CHECK_FAILED over a 0.
+      const failedExit = verdict === 0 ? EXIT_CHECK_FAILED : verdict;
       const stopLoading = stopAt(
         REGISTRY_LOAD_DEADLINE_MS,
-        verdict,
-        'plugins      ! the plugin registry did not load in time — the home and address verdict above stands',
+        failedExit,
+        'plugins      ! the plugin registry did not load in time',
         say,
       );
       const implementations = await loadRegistry(run.loadImplementations, say);
@@ -82,8 +84,8 @@ export async function runCheck(run: CheckRun): Promise<number> {
       if (implementations === undefined) return;
       stopAt(
         checkDeadlineMs(implementations),
-        verdict,
-        'plugins      ! the plugin checks did not finish in time — the home and address verdict above stands',
+        failedExit,
+        'plugins      ! the plugin checks did not finish in time',
         say,
       );
       await runPluginChecks(
