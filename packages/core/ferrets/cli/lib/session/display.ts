@@ -56,6 +56,8 @@ function endedWhy(view: FerretSummary): string | undefined {
       return `the agent exited with code ${cause.exitCode}`;
     case 'clean_exit':
       return 'the agent exited on its own (exit code 0)';
+    case 'login_ended':
+      return 'its login ended, so the agent could not go on';
     default:
       return undefined;
   }
@@ -87,6 +89,8 @@ function stateCell(view: FerretSummary): string {
       return `${view.state} (exit ${cause.exitCode})`;
     case 'clean_exit':
       return `${view.state} (exited)`;
+    case 'login_ended':
+      return `${view.state} (login ended)`;
     case 'tmux_crashed':
       return `${view.state} (terminal crashed)`;
     default:

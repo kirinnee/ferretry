@@ -178,6 +178,8 @@ function causeWords(kind: NonNullable<FerretSummary['cause']>['kind']): string {
     case 'terminal_gone':
     case 'tmux_crashed':
       return 'its terminal went away';
+    case 'login_ended':
+      return 'its login ended';
   }
 }
 
