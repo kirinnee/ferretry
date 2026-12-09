@@ -81,6 +81,13 @@ unconfined with a loud warning in the daemon log, the status says why and the ho
 30 s) — it never becomes a pane that dies before the harness ran. Only a manager that dies in the milliseconds
 between that proof and the real start can still catch one launch; the next launch's proof then reports it.
 
+**An ACP agent runs in the ferret's slice too.** The ACP runner (dsh, OpenCode and the Ferretry harness are ACP agents) starts its
+one child per ferret through Terminals' **Placement** port (`PlacementPort`, `packages/plugins/terminals/contract/port.ts`), which answers with
+the same wrapper a tmux pane gets: `systemd-run --user --scope` in the ferret's own `<product>_fleet-<escaped-session-id>.slice` behind `ionice`
+on Linux, `taskpolicy -c utility nice -n 10` on macOS, and the command unchanged when limits are off, the ferret is exempt or the host cannot
+enforce them. The wrapper execs in place, so the runner's pid, process group and child ledger are the agent's own; the agent's
+`/proc/<pid>/cgroup` names the ferret slice. An owner's `enabled: true` that the host cannot honour refuses the start (nothing is spawned).
+
 **A terminal an agent opens shares the opener's allowance.** The harness and every terminal opened by that
 session credential run in separate scopes below the **same per-ferret slice**. Memory and task caps and any
 CPU quota apply to their combined usage, so opening six terminals still gives one allowance. The session id
