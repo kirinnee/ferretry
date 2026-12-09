@@ -8,13 +8,13 @@ import { identityJourneyExemption } from './identity-journey-exemption.ts';
 import { createSpendExemption } from './create-spend-exemption.ts';
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
 import { boardPerfExemption } from './board-perf-exemption.ts';
+import { acpSeamExemption } from './acp-seam-exemption.ts';
 /** The packages whose tests drive Onboarding's real setup flow (see the second exemption in `refusal`). */
 const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
   '@ferretry/plugin-claude-code',
   '@ferretry/plugin-codex',
   '@ferretry/plugin-warden',
 ]);
-
 const CONTRACT_EXTERNALS = new Set(['zod']);
 const MANIFEST_EXTERNALS = new Set(['zod']);
 
@@ -141,18 +141,6 @@ export function refusal(edge: ImportEdge): string | undefined {
     FLOW_DRIVING_TESTS.has(edge.fromPkg.name) &&
     toPkg.name === '@ferretry/plugin-onboarding' &&
     (to === 'app' || to === 'manifest')
-  )
-    return undefined;
-
-  // NAMED SEAM — `fy acp`: the Ferretry harness's agent is a program, not a registry entry, and its slim root (`packages/cli/bin/acp.ts`,
-  // like `bin/mcp-serve.ts`) loads nothing else of the CLI. That one file may import the harness's agent entry and its contract (to
-  // read the launch), and nothing else of the harness: no daemon half, no app half, no other path of the agent.
-  if (
-    edge.fromPkg.name === 'fy' &&
-    /\/bin\/acp\.ts$/u.test(edge.from) &&
-    toPkg.name === '@ferretry/plugin-ferretry-harness' &&
-    (edge.specifier === '@ferretry/plugin-ferretry-harness/agent' ||
-      edge.specifier === '@ferretry/plugin-ferretry-harness/contract')
   )
     return undefined;
 
@@ -290,7 +278,7 @@ export function refusal(edge: ImportEdge): string | undefined {
     return undefined;
   if (isMoveRelayFixtureImport(edge)) return undefined;
   if (copilotDeliveryExemption(edge)) return undefined; // the eleventh exemption, named in its own file
-  if (kiroLoginExemption(edge)) return undefined; // Kiro's launch SIT adds its login through the CLI verb
+  if (kiroLoginExemption(edge) || acpSeamExemption(edge)) return undefined; // Kiro's launch SIT login; the fy acp slim root's seam
   if (boardPerfExemption(edge)) return undefined; // Board's perf tests boot Asks' real daemon half, named in its own file
   // Another package.
   switch (to) {
