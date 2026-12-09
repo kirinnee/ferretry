@@ -267,6 +267,15 @@ describe('the file body', () => {
     await view.unmount();
   });
 
+  it('shows a masked Markdown file as plain source, never as Markdown', async () => {
+    const view = await mount(
+      <FileBody file={file({ content: 'key: ****\n****\n', redacted: true })} path="README.md" />,
+    );
+    expect(view.container.querySelector('.kt-fs-md')).toBeNull();
+    expect(must(view.container.querySelector('pre'), 'the source').textContent).toBe('key: ****\n****\n');
+    await view.unmount();
+  });
+
   it('highlights recognised code, and shows it as escaped plain text when raw', async () => {
     const view = await mount(<FileBody file={file()} path="src/a.ts" />);
     expect(view.container.querySelector('code.hljs.language-typescript')).not.toBeNull();
