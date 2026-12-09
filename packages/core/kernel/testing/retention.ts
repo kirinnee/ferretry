@@ -1,4 +1,4 @@
-import type { Instant } from '@ferretry/std';
+import { epochMs, instantFromEpochMs, type Instant } from '@ferretry/std';
 import type {
   Archivable,
   RetentionAction,
@@ -44,10 +44,33 @@ export class FakeRetention {
   async due(
     kind: string,
     action: RetentionAction,
-    now: Instant,
+    cutoff: Instant,
     limit: number,
   ): Promise<readonly RetentionCandidate[]> {
-    return await this.offered(kind).due(action, now, limit);
+    return await this.offered(kind).due(action, cutoff, limit);
+  }
+
+  /**
+   * Conformance of one kind's `due`: the time is a CUTOFF, not now. `itemTime` is the own time (closed, ended, last-seen)
+   * of an item the plugin holds. Asks with a cutoff just BEFORE it and requires that item NOT to come back (a plugin
+   * that treated the cutoff as now would hand over everything at once); asks at it and requires every candidate to be
+   * <= the cutoff, ordered by time, within `limit`, and that item to be there. Throws a sentence on the first break.
+   */
+  async dueHolds(kind: string, action: RetentionAction, itemTime: Instant, limit = 100): Promise<void> {
+    const before = instantFromEpochMs(epochMs(itemTime) - 1);
+    const early = await this.due(kind, action, before, limit);
+    if (early.some(item => epochMs(item.due) > epochMs(before)))
+      throw new Error(` returned an item whose own time is after the cutoff : due takes a cutoff, not now`);
+    const at = await this.due(kind, action, itemTime, limit);
+    if (at.length > limit) throw new Error(` returned  items for a limit of `);
+    for (const [index, item] of at.entries()) {
+      if (epochMs(item.due) > epochMs(itemTime)) throw new Error(` returned , whose own time  is after the cutoff `);
+      const previous = at[index - 1];
+      if (previous !== undefined && epochMs(previous.due) > epochMs(item.due))
+        throw new Error(` returned its items out of time order at `);
+    }
+    if (!at.some(item => epochMs(item.due) === epochMs(itemTime)))
+      throw new Error(` did not return the item at its own time  for a cutoff equal to it`);
   }
 
   async archive(kind: string, id: string): Promise<RetentionOutcome> {

@@ -1,14 +1,15 @@
 import { describe, expect, test } from 'bun:test';
+import type { Instant } from '@ferretry/std';
 import type { Archivable, RetentionOutcome } from '../../../contract/index.ts';
 import { RetentionRegistry } from '../../../host/retention.ts';
 import { FakeRetention } from '../../../testing/index.ts';
 
-const at = (iso: string): never => iso as never;
+const at = (iso: string): Instant => iso as Instant;
 const done: RetentionOutcome = { done: true };
 
 const archivable = (kind: string, log: string[] = []): Archivable => ({
   kind,
-  due: async (action, _now, limit) => {
+  due: async (action, _cutoff, limit) => {
     log.push(`due:${action}:${limit}`);
     return [{ id: `${kind}-1`, due: at('2026-12-01T00:00:00Z') }];
   },
@@ -95,5 +96,50 @@ describe('FakeRetention drives an offered Archivable by kind', () => {
     const fake = new FakeRetention();
     fake.portFor('a').offer(archivable('ferret'));
     expect(() => fake.portFor('b').offer(archivable('ferret'))).toThrow(/a.*b|b.*a/u);
+  });
+});
+
+describe('FakeRetention.dueHolds: the due time is a cutoff, not now', () => {
+  const items = [
+    { id: 'a', due: at('2026-12-01T00:00:00.000Z') },
+    { id: 'b', due: at('2026-12-02T00:00:00.000Z') },
+    { id: 'c', due: at('2026-12-03T00:00:00.000Z') },
+  ];
+  const honest = (): Archivable => ({
+    ...archivable('ferret'),
+    due: async (_action, cutoff, limit) =>
+      items.filter(item => (item.due as string) <= (cutoff as string)).slice(0, limit),
+  });
+
+  test('a plugin that honours the cutoff passes', async () => {
+    const fake = new FakeRetention();
+    fake.portFor('ferrets').offer(honest());
+    await fake.dueHolds('ferret', 'archive', at('2026-12-02T00:00:00.000Z'));
+  });
+
+  test('a cutoff before an item returns nothing of it', async () => {
+    const fake = new FakeRetention();
+    fake.portFor('ferrets').offer(honest());
+    expect(await fake.due('ferret', 'archive', at('2026-11-30T00:00:00.000Z'), 10)).toEqual([]);
+  });
+
+  test('a plugin that treats the cutoff as now (returns everything) is caught', async () => {
+    const fake = new FakeRetention();
+    fake.portFor('ferrets').offer({ ...archivable('ferret'), due: async () => items });
+    await expect(fake.dueHolds('ferret', 'archive', at('2026-12-02T00:00:00.000Z'))).rejects.toThrow(/cutoff/u);
+  });
+
+  test('out of order, or missing the item at the cutoff, is caught', async () => {
+    const unordered = new FakeRetention();
+    unordered.portFor('ferrets').offer({
+      ...archivable('ferret'),
+      due: async (_a, cutoff) => items.filter(item => (item.due as string) <= (cutoff as string)).reverse(),
+    });
+    await expect(unordered.dueHolds('ferret', 'archive', at('2026-12-03T00:00:00.000Z'))).rejects.toThrow(/order/u);
+    const silent = new FakeRetention();
+    silent.portFor('ferrets').offer({ ...archivable('ferret'), due: async () => [] });
+    await expect(silent.dueHolds('ferret', 'archive', at('2026-12-02T00:00:00.000Z'))).rejects.toThrow(
+      /did not return/u,
+    );
   });
 });
