@@ -94,6 +94,13 @@ const named = (root: RootHandle, relative: string): FencedPath => {
   return path.value;
 };
 
+/**
+ * A test that writes thousands of real files before it looks. It takes 0.5-4 s on a shared CI runner (measured over 9
+ * runs) and timed out at the default 5 s under load, after which its cleanup removed the home under a read still in
+ * flight. The bound being tested is the index budget, not the disk: give the fill an honest ceiling.
+ */
+const SCALE_TEST_MS = 30_000;
+
 const refusal = async (run: () => Promise<unknown>): Promise<string> => {
   try {
     await run();
@@ -104,24 +111,28 @@ const refusal = async (run: () => Promise<unknown>): Promise<string> => {
 };
 
 describe('PF-budget every declared place has its own budget, so thousands of sessions cannot starve a credential', () => {
-  test('PF-budget 4200 ferret sessions and one login: the login’s sign-in file is pinned, not truncated, and a bound alias of it is fenced', async () => {
-    const l = await home();
-    await fill(`${l.home}/state/ferrets/sessions`, 4200, n => `s${n}/environment.json`);
-    await mkdir(`${l.home}/state/logins/credentials/L1`, { recursive: true });
-    const auth = `${l.home}/state/logins/credentials/L1/auth.json`;
-    await writeFile(auth, 'private-auth');
-    const real = await realpath(l.home);
-    const snapshot = await privateIndexOf(REAL, real, { pins: () => [], private: LIST }, { wall: LATER }).snapshot();
-    const paths = new Set(snapshot.places.map(place => place.path));
-    expect(snapshot.truncated).toEqual([]);
-    expect(paths.has(`${real}/state/logins/credentials/L1/auth.json`)).toBe(true);
-    expect(paths.has(`${real}/state/ferrets/sessions/s4199/environment.json`)).toBe(true);
-    const decoy = `${l.agentHome}/${DECOY}`;
-    await writeFile(decoy, 'decoy');
-    const root = agentHomeRoot(bound(REAL, decoy, auth), l.home, LIST, 0);
-    expect(await refusal(() => root.readText(named(root, DECOY)))).toBe('refused:fenced');
-    expect(await root.readText(named(root, 'own.txt'))).toBe('mine');
-  });
+  test(
+    'PF-budget 4200 ferret sessions and one login: the login’s sign-in file is pinned, not truncated, and a bound alias of it is fenced',
+    async () => {
+      const l = await home();
+      await fill(`${l.home}/state/ferrets/sessions`, 4200, n => `s${n}/environment.json`);
+      await mkdir(`${l.home}/state/logins/credentials/L1`, { recursive: true });
+      const auth = `${l.home}/state/logins/credentials/L1/auth.json`;
+      await writeFile(auth, 'private-auth');
+      const real = await realpath(l.home);
+      const snapshot = await privateIndexOf(REAL, real, { pins: () => [], private: LIST }, { wall: LATER }).snapshot();
+      const paths = new Set(snapshot.places.map(place => place.path));
+      expect(snapshot.truncated).toEqual([]);
+      expect(paths.has(`${real}/state/logins/credentials/L1/auth.json`)).toBe(true);
+      expect(paths.has(`${real}/state/ferrets/sessions/s4199/environment.json`)).toBe(true);
+      const decoy = `${l.agentHome}/${DECOY}`;
+      await writeFile(decoy, 'decoy');
+      const root = agentHomeRoot(bound(REAL, decoy, auth), l.home, LIST, 0);
+      expect(await refusal(() => root.readText(named(root, DECOY)))).toBe('refused:fenced');
+      expect(await root.readText(named(root, 'own.txt'))).toBe('mine');
+    },
+    SCALE_TEST_MS,
+  );
 
   test('PF-budget a place that fills its budget does not take the next place’s: each is counted on its own', async () => {
     const l = await home();
@@ -139,71 +150,83 @@ describe('PF-budget every declared place has its own budget, so thousands of ses
 });
 
 describe('PF-budget the real bound fails closed: a place past its budget is truncated, and what is not proven public is refused', () => {
-  test('PF-budget past the real 4096 places the tree is truncated and the guard refuses an entry on its device, owner roots included', async () => {
-    const l = await home();
-    await fill(`${l.home}/state/browsers/data/P1`, 4100, n => `f${n}`);
-    const real = await realpath(l.home);
-    const snapshot = await privateIndexOf(REAL, real, { pins: () => [], private: LIST }, { wall: LATER }).snapshot();
-    expect(snapshot.truncated).toEqual([`${real}/state/browsers/data`]);
-    expect(snapshot.closed.map(tree => tree.path)).toEqual([`${real}/state/browsers/data`]);
-    const root = agentHomeRoot(REAL, l.home, LIST, 0);
-    expect(await refusal(() => root.readText(named(root, 'own.txt')))).toBe('refused:fenced');
-    // `entries` shows no entry that is held (its size and times are facts about it): nothing of the agent home is left.
-    expect(await root.entries(named(root, '.'))).toEqual([]);
-    // An owner's root is judged by the fence: an entry on the closed tree's device is refused there too.
-    const fence = await fenceOf(REAL, l.home, LIST);
-    // The closed devices are exactly those the tree's indexed places answer with: one device on a disk that gives a file
-    // its folder's device, a folder's and a file's on a disk that does not (the CI runner's overlay), and never a device
-    // a place outside the tree answers with.
-    const head = snapshot.closed[0];
-    const inTree = snapshot.places.filter(
-      place => place.path === head?.path || place.path.startsWith(`${head?.path}/`),
-    );
-    const expected = new Set(inTree.map(place => place.device));
-    expect(expected.size).toBeGreaterThan(0);
-    expect(head?.devices).toEqual(expected);
-    expect(fence.closed).toEqual(expected);
-    await mkdir(`${l.parent}/work`, { recursive: true });
-    await writeFile(`${l.parent}/work/notes.md`, 'hello');
-    expect(await fencedReal(REAL, fence, `${l.parent}/work/notes.md`)).toBe(true);
-  });
+  test(
+    'PF-budget past the real 4096 places the tree is truncated and the guard refuses an entry on its device, owner roots included',
+    async () => {
+      const l = await home();
+      await fill(`${l.home}/state/browsers/data/P1`, 4100, n => `f${n}`);
+      const real = await realpath(l.home);
+      const snapshot = await privateIndexOf(REAL, real, { pins: () => [], private: LIST }, { wall: LATER }).snapshot();
+      expect(snapshot.truncated).toEqual([`${real}/state/browsers/data`]);
+      expect(snapshot.closed.map(tree => tree.path)).toEqual([`${real}/state/browsers/data`]);
+      const root = agentHomeRoot(REAL, l.home, LIST, 0);
+      expect(await refusal(() => root.readText(named(root, 'own.txt')))).toBe('refused:fenced');
+      // `entries` shows no entry that is held (its size and times are facts about it): nothing of the agent home is left.
+      expect(await root.entries(named(root, '.'))).toEqual([]);
+      // An owner's root is judged by the fence: an entry on the closed tree's device is refused there too.
+      const fence = await fenceOf(REAL, l.home, LIST);
+      // The closed devices are exactly those the tree's indexed places answer with: one device on a disk that gives a file
+      // its folder's device, a folder's and a file's on a disk that does not (the CI runner's overlay), and never a device
+      // a place outside the tree answers with.
+      const head = snapshot.closed[0];
+      const inTree = snapshot.places.filter(
+        place => place.path === head?.path || place.path.startsWith(`${head?.path}/`),
+      );
+      const expected = new Set(inTree.map(place => place.device));
+      expect(expected.size).toBeGreaterThan(0);
+      expect(head?.devices).toEqual(expected);
+      expect(fence.closed).toEqual(expected);
+      await mkdir(`${l.parent}/work`, { recursive: true });
+      await writeFile(`${l.parent}/work/notes.md`, 'hello');
+      expect(await fencedReal(REAL, fence, `${l.parent}/work/notes.md`)).toBe(true);
+    },
+    SCALE_TEST_MS,
+  );
 
-  test('PF-budget on a disk that gives a file a device of its own (an overlay) the truncated tree is closed on the file device too, owner roots included', async () => {
-    const l = await home();
-    await fill(`${l.home}/state/browsers/data/P1`, 4100, n => `f${n}`);
-    await mkdir(`${l.parent}/work`, { recursive: true });
-    await writeFile(`${l.parent}/work/notes.md`, 'hello');
-    const disk = overlayDisk(REAL);
-    const real = await realpath(l.home);
-    const snapshot = await privateIndexOf(disk, real, { pins: () => [], private: LIST }, { wall: LATER }).snapshot();
-    expect(snapshot.truncated).toEqual([`${real}/state/browsers/data`]);
-    const folder = (await disk.identity(`${real}/state/browsers/data`))?.device as bigint;
-    const file = (await disk.identity(`${l.agentHome}/own.txt`))?.device as bigint;
-    // The folder and the file answer with two devices, and an alias of an unindexed member keeps the file's.
-    expect(file).not.toBe(folder);
-    expect(snapshot.closed[0]?.devices).toEqual(new Set([folder, file]));
-    const root = agentHomeRoot(disk, l.home, LIST, 0);
-    expect(await refusal(() => root.readText(named(root, 'own.txt')))).toBe('refused:fenced');
-    const fence = await fenceOf(disk, l.home, LIST);
-    expect(fence.closed).toEqual(new Set([folder, file]));
-    expect(await fencedReal(disk, fence, `${l.parent}/work/notes.md`)).toBe(true);
-  });
+  test(
+    'PF-budget on a disk that gives a file a device of its own (an overlay) the truncated tree is closed on the file device too, owner roots included',
+    async () => {
+      const l = await home();
+      await fill(`${l.home}/state/browsers/data/P1`, 4100, n => `f${n}`);
+      await mkdir(`${l.parent}/work`, { recursive: true });
+      await writeFile(`${l.parent}/work/notes.md`, 'hello');
+      const disk = overlayDisk(REAL);
+      const real = await realpath(l.home);
+      const snapshot = await privateIndexOf(disk, real, { pins: () => [], private: LIST }, { wall: LATER }).snapshot();
+      expect(snapshot.truncated).toEqual([`${real}/state/browsers/data`]);
+      const folder = (await disk.identity(`${real}/state/browsers/data`))?.device as bigint;
+      const file = (await disk.identity(`${l.agentHome}/own.txt`))?.device as bigint;
+      // The folder and the file answer with two devices, and an alias of an unindexed member keeps the file's.
+      expect(file).not.toBe(folder);
+      expect(snapshot.closed[0]?.devices).toEqual(new Set([folder, file]));
+      const root = agentHomeRoot(disk, l.home, LIST, 0);
+      expect(await refusal(() => root.readText(named(root, 'own.txt')))).toBe('refused:fenced');
+      const fence = await fenceOf(disk, l.home, LIST);
+      expect(fence.closed).toEqual(new Set([folder, file]));
+      expect(await fencedReal(disk, fence, `${l.parent}/work/notes.md`)).toBe(true);
+    },
+    SCALE_TEST_MS,
+  );
 
-  test('PF-budget under the real budget nothing is truncated: the last of 3000 members is pinned and an ordinary file is read', async () => {
-    const l = await home();
-    await fill(`${l.home}/state/browsers/data/P1`, 3000, n => `f${n}`);
-    const real = await realpath(l.home);
-    const snapshot = await privateIndexOf(REAL, real, { pins: () => [], private: LIST }, { wall: LATER }).snapshot();
-    expect(snapshot.truncated).toEqual([]);
-    expect(snapshot.closed).toEqual([]);
-    expect(snapshot.places.some(place => place.path.endsWith('P1/f2999'))).toBe(true);
-    const root = agentHomeRoot(REAL, l.home, LIST, 0);
-    expect(await root.readText(named(root, 'own.txt'))).toBe('mine');
-    const fence = await fenceOf(REAL, l.home, LIST);
-    await mkdir(`${l.parent}/work`, { recursive: true });
-    await writeFile(`${l.parent}/work/notes.md`, 'hello');
-    expect(await fencedReal(REAL, fence, `${l.parent}/work/notes.md`)).toBe(false);
-  });
+  test(
+    'PF-budget under the real budget nothing is truncated: the last of 3000 members is pinned and an ordinary file is read',
+    async () => {
+      const l = await home();
+      await fill(`${l.home}/state/browsers/data/P1`, 3000, n => `f${n}`);
+      const real = await realpath(l.home);
+      const snapshot = await privateIndexOf(REAL, real, { pins: () => [], private: LIST }, { wall: LATER }).snapshot();
+      expect(snapshot.truncated).toEqual([]);
+      expect(snapshot.closed).toEqual([]);
+      expect(snapshot.places.some(place => place.path.endsWith('P1/f2999'))).toBe(true);
+      const root = agentHomeRoot(REAL, l.home, LIST, 0);
+      expect(await root.readText(named(root, 'own.txt'))).toBe('mine');
+      const fence = await fenceOf(REAL, l.home, LIST);
+      await mkdir(`${l.parent}/work`, { recursive: true });
+      await writeFile(`${l.parent}/work/notes.md`, 'hello');
+      expect(await fencedReal(REAL, fence, `${l.parent}/work/notes.md`)).toBe(false);
+    },
+    SCALE_TEST_MS,
+  );
 
   // The root's own truncated tree is tested where the root and the index share the real bound (private-files-flat.test.ts).
 });

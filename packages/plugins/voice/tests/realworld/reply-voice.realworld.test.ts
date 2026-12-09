@@ -12,7 +12,7 @@ import {
   REPLY_AUDIO_SAMPLES,
   type StreamSnapshot,
   UNIT_SAMPLES,
-  decodeReplyDownlinkUnit,
+  decodeDownlinkUnit,
   encodeSpeakFrame,
   encodeUplinkUnit,
 } from '../../contract/index.ts';
@@ -21,6 +21,7 @@ import { REPLY_FILES, replyNativeThreads } from '../../daemon/lib/reply/catalog.
 import { ReplyVoiceEngine } from '../../daemon/lib/reply/engine.ts';
 import type { EnginePathsPort } from '../../daemon/lib/engine/ports.ts';
 import { VoiceStream } from '../../daemon/lib/stream/session.ts';
+import { openRealCodec, realCodecs } from '../support/daemon/stream-codec.ts';
 
 /**
  * The red/green proof of the reply voice, through its own entry points (install → load in the worker → speak), and then
@@ -193,6 +194,7 @@ describe.skipIf(!ASKED)('the reply voice, with the real model', () => {
         },
         reply: engine,
         clock: realClock,
+        codecs: realCodecs(),
         downstream,
         streamId: 'real',
         nonce: () =>
@@ -206,21 +208,29 @@ describe.skipIf(!ASKED)('the reply voice, with the real model', () => {
         log: { info: () => undefined },
       });
       await stream.open();
-      stream.fromClient(JSON.stringify({ t: 'start', v: 1, purpose: 'test', reply: 'machine' }));
+      stream.fromClient(
+        JSON.stringify({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test', reply: 'machine' }),
+      );
       const heard: Int16Array[] = [];
       let first: number | undefined;
       let sentAt = 0;
       let consumed = 0;
       let lastSeen = false;
+      const phone = openRealCodec('clean');
+      const silence = phone.encode(new Int16Array(UNIT_SAMPLES));
       const microphone = setInterval(() => {
-        stream.fromClient(encodeUplinkUnit({ pcm: new Int16Array(UNIT_SAMPLES), control: 'none', echo }));
+        stream.fromClient(encodeUplinkUnit('clean', { packet: silence, control: 'none', echo }));
       }, 40);
       const deadline = performance.now() + 60_000;
       let spoke = false;
       while (!lastSeen && performance.now() < deadline) {
         await Bun.sleep(20);
         for (; consumed < frames.length; consumed += 1) {
-          const { snapshot, pcm } = decodeReplyDownlinkUnit(frames[consumed] as Uint8Array);
+          const { snapshot, packets } = decodeDownlinkUnit('clean', frames[consumed] as Uint8Array);
+          // The phone's decoder: every packet of the unit, in order, trimmed to the samples the snapshot says are sound.
+          const pcm = Int16Array.from(
+            packets.flatMap(packet => [...phone.decode(packet)]).slice(0, snapshot.audio?.samples ?? 0),
+          );
           echo = (snapshot as StreamSnapshot).nonce;
           if (snapshot.reply === 'ready' && !spoke) {
             spoke = true;

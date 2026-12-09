@@ -3,30 +3,37 @@ import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manif
 import {
   REPLY_AUDIO_SAMPLES,
   SPEAK_FRAME_BYTES,
+  UNIT_SAMPLES,
   STREAM_CLOSES,
   type StreamSnapshot,
   decodeLineFrame,
   decodeSpeakFrame,
   encodeDropFrame,
-  encodeReplyDownlinkUnit,
-  encodeDownlinkUnit,
+  framesFor,
 } from '../../../contract/index.ts';
 import { silentMic } from '../../../app/lib/stream/mic-source.ts';
+import { downUnit, micUnit } from '../../support/app/stream-wire.ts';
 import {
   type MicSource,
+  type MicUnit,
   openVoiceStream,
   type ReplyPlayer,
   type SpeechLineEvent,
 } from '../../../app/lib/stream/voice-stream.ts';
 
 const NONCE = 'bbbbbbbbbbbbbbbb';
-const unit = (patch: Partial<StreamSnapshot>, pcm = new Int16Array(0)): Uint8Array =>
-  encodeReplyDownlinkUnit({ v: 1, state: 'listening', nonce: NONCE, turn: 0, ...patch }, pcm);
+/** One downlink unit: the audio its snapshot names is that many samples, as one 160-byte packet per 40 ms frame. */
+const unit = (patch: Partial<StreamSnapshot>): Uint8Array =>
+  downUnit(
+    { nonce: NONCE, ...patch },
+    Array.from({ length: framesFor(patch.audio?.samples ?? 0) }, () => new Uint8Array(160).fill(5)),
+  );
 
 function rig(options: { reply?: boolean } = {}) {
   const sent: (string | Uint8Array)[] = [];
   let listeners!: PluginSocketListeners;
-  const played: Int16Array[] = [];
+  /** How many samples each play call was told are sound. */
+  const played: number[] = [];
   const playedFor: number[] = [];
   let heardAt: { id: number; samples: number } | undefined;
   let playerStops = 0;
@@ -38,11 +45,11 @@ function rig(options: { reply?: boolean } = {}) {
       return socket;
     },
   };
-  const mic: MicSource = { start: async () => undefined, stop: () => undefined };
+  const mic: MicSource = { start: async () => undefined, setMuted: () => undefined, stop: () => undefined };
   const player: ReplyPlayer = {
     position: () => heardAt,
-    play: (pcm, line) => {
-      played.push(pcm);
+    play: (_packets, samples, line) => {
+      played.push(samples);
       playedFor.push(line);
     },
     stop: () => {
@@ -60,8 +67,8 @@ function rig(options: { reply?: boolean } = {}) {
   const handle = openVoiceStream(
     client,
     options.reply === false
-      ? { t: 'start', v: 1, purpose: 'test' }
-      : { t: 'start', v: 1, purpose: 'test', reply: 'machine' },
+      ? { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' }
+      : { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test', reply: 'machine' },
     mic,
     {
       onSnapshot: () => undefined,
@@ -95,12 +102,17 @@ describe('the browser end of the reply voice', () => {
   test('a stream that asks for it needs a player', () => {
     const client = { socket: () => ({ send: () => undefined, close: () => undefined }) };
     expect(() =>
-      openVoiceStream(client, { t: 'start', v: 1, purpose: 'test', reply: 'machine' }, silentMic(), {
-        onSnapshot: () => undefined,
-        onWords: () => undefined,
-        onEnded: () => undefined,
-        onMicFailed: () => undefined,
-      }),
+      openVoiceStream(
+        client,
+        { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test', reply: 'machine' },
+        silentMic(),
+        {
+          onSnapshot: () => undefined,
+          onWords: () => undefined,
+          onEnded: () => undefined,
+          onMicFailed: () => undefined,
+        },
+      ),
     ).toThrow('needs a player');
   });
 
@@ -133,9 +145,7 @@ describe('the browser end of the reply voice', () => {
     expect(JSON.parse(r.sent[0] as string)).toMatchObject({ t: 'start', reply: 'machine' });
     expect(decodeSpeakFrame(r.sent[1] as string)).toEqual({ t: 'speak', id: 0, text: 'Let me check the build.' });
     r.advance(900);
-    r.listeners().onFrame?.(
-      unit({ reply: 'ready', audio: { id: 0, samples: 100, last: false } }, new Int16Array(100).fill(5)),
-    );
+    r.listeners().onFrame?.(unit({ reply: 'ready', audio: { id: 0, samples: 100, last: false } }));
     expect(r.events.lines).toEqual([{ id: 0, event: 'started', firstSoundMs: 900 }]);
   });
 
@@ -161,9 +171,7 @@ describe('the browser end of the reply voice', () => {
     expect(frames.map(frame => decodeLineFrame(frame)).at(-1)).toEqual({ t: 'drop', id: 1 });
     expect(frames.at(-1)).toBe(encodeDropFrame(1));
     // The machine may have made it already: its sound is ignored, and no event says it was heard.
-    r.listeners().onFrame?.(
-      unit({ reply: 'ready', audio: { id: 1, samples: 10, last: true } }, new Int16Array(10).fill(1)),
-    );
+    r.listeners().onFrame?.(unit({ reply: 'ready', audio: { id: 1, samples: 10, last: true } }));
     expect(r.played).toHaveLength(0);
     expect(r.events.lines).toEqual([]);
   });
@@ -175,9 +183,7 @@ describe('the browser end of the reply voice', () => {
     r.listeners().onOpen?.();
     expect(r.sent).toHaveLength(1); // only the start record
     r.handle.speak('Heard.');
-    r.listeners().onFrame?.(
-      unit({ reply: 'ready', audio: { id: 1, samples: 10, last: false } }, new Int16Array(10).fill(1)),
-    );
+    r.listeners().onFrame?.(unit({ reply: 'ready', audio: { id: 1, samples: 10, last: false } }));
     const before = r.sent.length;
     r.handle.drop([1]);
     expect(r.sent).toHaveLength(before);
@@ -197,12 +203,9 @@ describe('the browser end of the reply voice', () => {
     expect(r.events.replies).toEqual(['loading', 'ready']);
     r.handle.speak('Hello.');
     r.advance(1_800);
-    const pcm = new Int16Array(REPLY_AUDIO_SAMPLES).fill(7);
-    r.listeners().onFrame?.(unit({ reply: 'ready', audio: { id: 0, samples: REPLY_AUDIO_SAMPLES, last: false } }, pcm));
-    r.listeners().onFrame?.(
-      unit({ reply: 'ready', audio: { id: 0, samples: 100, last: true } }, new Int16Array(100).fill(3)),
-    );
-    expect(r.played.map(part => part.length)).toEqual([REPLY_AUDIO_SAMPLES, 100]);
+    r.listeners().onFrame?.(unit({ reply: 'ready', audio: { id: 0, samples: REPLY_AUDIO_SAMPLES, last: false } }));
+    r.listeners().onFrame?.(unit({ reply: 'ready', audio: { id: 0, samples: 100, last: true } }));
+    expect(r.played).toEqual([REPLY_AUDIO_SAMPLES, 100]);
     expect(r.events.lines).toEqual([
       { id: 0, event: 'started', firstSoundMs: 1_800 },
       { id: 0, event: 'finished' },
@@ -223,7 +226,7 @@ describe('the browser end of the reply voice', () => {
   test('a sound for a line this browser never sent still plays and is reported, without a first-sound time', () => {
     const r = rig();
     r.listeners().onOpen?.();
-    r.listeners().onFrame?.(unit({ audio: { id: 9, samples: 10, last: true } }, new Int16Array(10).fill(1)));
+    r.listeners().onFrame?.(unit({ audio: { id: 9, samples: 10, last: true } }));
     expect(r.events.lines).toEqual([
       { id: 9, event: 'started' },
       { id: 9, event: 'finished' },
@@ -233,7 +236,7 @@ describe('the browser end of the reply voice', () => {
   test('a unit of the small size on a stream that asked for the larger is a protocol error that ends the stream', () => {
     const r = rig();
     r.listeners().onOpen?.();
-    r.listeners().onFrame?.(encodeDownlinkUnit({ v: 1, state: 'listening', nonce: NONCE, turn: 0 }));
+    r.listeners().onFrame?.(downUnit({ nonce: NONCE }));
     // A short unit is held until the rest of a unit arrives: it is the size, not the content, that is the contract.
     expect(r.events.ended).toHaveLength(0);
     r.listeners().onFrame?.(new Uint8Array(REPLY_AUDIO_SAMPLES * 2 + 1_024).fill(255));
@@ -257,9 +260,7 @@ describe('hush (barge-in) on the browser end', () => {
     r.listeners().onOpen?.();
     r.handle.speak('First.');
     r.handle.speak('Second.');
-    r.listeners().onFrame?.(
-      unit({ reply: 'ready', audio: { id: 0, samples: 100, last: false } }, new Int16Array(100).fill(5)),
-    );
+    r.listeners().onFrame?.(unit({ reply: 'ready', audio: { id: 0, samples: 100, last: false } }));
     expect(r.played).toHaveLength(1);
     r.handle.hush();
     expect(r.stops()).toBe(1);
@@ -269,20 +270,14 @@ describe('hush (barge-in) on the browser end', () => {
     expect(decodeLineFrame(frames.at(-1) ?? '')).toEqual({ t: 'hush' });
     // Sound already on the wire for lines 0 and 1 is dropped, with no event for it.
     const events = r.events.lines.length;
-    r.listeners().onFrame?.(
-      unit({ reply: 'ready', audio: { id: 0, samples: 100, last: true } }, new Int16Array(100).fill(5)),
-    );
-    r.listeners().onFrame?.(
-      unit({ reply: 'ready', audio: { id: 1, samples: 100, last: true } }, new Int16Array(100).fill(5)),
-    );
+    r.listeners().onFrame?.(unit({ reply: 'ready', audio: { id: 0, samples: 100, last: true } }));
+    r.listeners().onFrame?.(unit({ reply: 'ready', audio: { id: 1, samples: 100, last: true } }));
     expect(r.played).toHaveLength(1);
     expect(r.events.lines).toHaveLength(events);
     // A line sent after the hush is heard as usual.
     const next = r.handle.speak('After.');
     expect(next).toEqual([{ id: 2, text: 'After.' }]);
-    r.listeners().onFrame?.(
-      unit({ reply: 'ready', audio: { id: 2, samples: 100, last: true } }, new Int16Array(100).fill(5)),
-    );
+    r.listeners().onFrame?.(unit({ reply: 'ready', audio: { id: 2, samples: 100, last: true } }));
     expect(r.played).toHaveLength(2);
   });
 
@@ -290,9 +285,7 @@ describe('hush (barge-in) on the browser end', () => {
     const r = rig();
     r.listeners().onOpen?.();
     r.handle.speak('First.');
-    r.listeners().onFrame?.(
-      unit({ reply: 'ready', audio: { id: 0, samples: 100, last: true } }, new Int16Array(100).fill(5)),
-    );
+    r.listeners().onFrame?.(unit({ reply: 'ready', audio: { id: 0, samples: 100, last: true } }));
     expect(r.playedFor).toEqual([0]);
   });
 
@@ -330,10 +323,10 @@ describe('hush (barge-in) on the browser end', () => {
 });
 
 describe('what barge-in hears of the microphone', () => {
-  test('every unit as it is sent, and zeros while muted', async () => {
+  test('every unit as it is sent, exactly as the microphone made it (the microphone makes the silence of a mute)', async () => {
     const sent: (string | Uint8Array)[] = [];
     let listeners!: PluginSocketListeners;
-    let feed!: (pcm: Int16Array) => void;
+    let feed!: (unit: MicUnit) => void;
     const heard: Int16Array[] = [];
     const client = {
       socket: (_route: string, _params: unknown, given: PluginSocketListeners) => {
@@ -345,11 +338,12 @@ describe('what barge-in hears of the microphone', () => {
       start: async next => {
         feed = next;
       },
+      setMuted: () => undefined,
       stop: () => undefined,
     };
     const handle = openVoiceStream(
       client,
-      { t: 'start', v: 1, purpose: 'chat', ferretId: 'f', session: 'vm-test-session' },
+      { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'chat', ferretId: 'f', session: 'vm-test-session' },
       mic,
       {
         onSnapshot: () => undefined,
@@ -357,28 +351,41 @@ describe('what barge-in hears of the microphone', () => {
         onEnded: () => undefined,
         onMicFailed: () => undefined,
       },
-      { onMicUnit: pcm => void heard.push(pcm) },
+      { onMicUnit: samples => void heard.push(samples) },
     );
     listeners.onOpen?.();
     await Promise.resolve();
-    feed(new Int16Array(640).fill(9));
+    feed(micUnit(9));
     handle.setMuted(true);
-    feed(new Int16Array(640).fill(9));
-    expect(heard.map(pcm => pcm[0])).toEqual([9, 0]);
+    feed({ samples: new Int16Array(UNIT_SAMPLES), packet: micUnit(0).packet });
+    expect(heard.map(samples => samples[0])).toEqual([9, 0]);
   });
 });
 
 describe('the silent microphone', () => {
   test('sends a unit of zeros every 40 ms and stops when told', async () => {
-    const units: Int16Array[] = [];
-    const mic = silentMic();
-    await mic.start(pcm => void units.push(pcm));
+    const units: MicUnit[] = [];
+    // The one packet is silence encoded once, by whatever encoder the class has.
+    const mic = silentMic(async () => ({
+      engine: 'wasm',
+      encode: async () => Uint8Array.of(7, 7, 7),
+      close: () => undefined,
+    }));
+    await mic.start(
+      unit => void units.push(unit),
+      'clean',
+      () => undefined,
+    );
     await Bun.sleep(130);
     mic.stop();
     mic.stop();
     const count = units.length;
     expect(count).toBeGreaterThanOrEqual(2);
-    expect(units.every(pcm => pcm.length === 640 && pcm.every(sample => sample === 0))).toBe(true);
+    expect(
+      units.every(
+        each => each.samples.length === 640 && each.samples.every(sample => sample === 0) && each.packet[0] === 7,
+      ),
+    ).toBe(true);
     await Bun.sleep(100);
     expect(units).toHaveLength(count);
   });

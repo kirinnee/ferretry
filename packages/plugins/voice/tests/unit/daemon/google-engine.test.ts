@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { ENGINE_HOSTS, VoiceEngineViewSchema } from '../../../contract/index.ts';
+import { fakeCodecs } from '../../support/daemon/stream-codec.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
 import type { EnginePathsPort, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
@@ -844,6 +845,7 @@ describe('V-U2-r4 RED→GREEN: the advertised native upgrade fetches native, not
 async function admits(engine: SpeechEngine): Promise<boolean> {
   const accept = voiceStreamAccept({
     engine,
+    codecs: fakeCodecs(),
     clock: fixedClock(),
     send: () => undefined,
     resolveFerret: async reference => reference,

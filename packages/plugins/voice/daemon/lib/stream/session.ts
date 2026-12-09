@@ -14,8 +14,10 @@ import {
   TICK_MS,
   TURN_MAX_MS,
   type TurnOutcome,
-  UPLINK_UNIT_BYTES,
   UnitAssembler,
+  CLASS_UNIT_SIZES,
+  backlogLimitBytesOf,
+  uplinkUnitBytesOf,
   ENTRY_RENEW_MS,
   VOICE_ENTRY_MESSAGE,
   WORDS_MAX_CHARS,
@@ -31,7 +33,9 @@ import { Deliverer, type SendMessage, type SendResult } from './deliver.ts';
 import { dictationDone, isDictation } from './dictate.ts';
 import { type KeptEntry, KeptOffer } from './kept.ts';
 import { ReplyOut } from './reply-out.ts';
+import type { CodecPort, StreamCodec } from './opus.ts';
 import { SampleBuffer, SECOND } from './samples.ts';
+import { Uplink } from './uplink.ts';
 import { MAX_BUFFERED, NonceLedger, type PendingWords, UplinkRate, newWords, packUnit } from './units.ts';
 
 /** Sentences a person reads, one per refusal code. None carries a transcript. */
@@ -45,6 +49,7 @@ const SENTENCES: Readonly<Record<string, string>> = {
   voice_busy: 'Another voice chat already holds this ferret.',
   voice_unavailable: 'Voice chat cannot send messages on this machine right now.',
   engine_failed: 'Speech could not start on this machine.',
+  codec_failed: 'The sound codec stopped on this machine, so the voice stream ended.',
   send_refused: 'The machine could not hand that message to the ferret.',
   phone_silent: 'The device stopped answering, so that message was not sent.',
   no_words: 'No words were heard.',
@@ -62,6 +67,8 @@ const sentenceOf = (code: string): string => SENTENCES[code] ?? 'Something went 
 
 /** What the stream needs from the rest of the daemon. Everything outside the audio is a port, so each is faked in tests. */
 export interface StreamParts {
+  /** The sound codec of a stream (Opus, in the voice host): opened at the start record, closed when the stream ends. */
+  readonly codecs: CodecPort;
   /** The engine's PUBLIC API only: it loads on first use and unloads itself when idle. */
   readonly engine: Pick<VoiceEngineApi, 'openTurn' | 'detectSpeech'>;
   readonly clock: Pick<Clock, 'nowMs' | 'every' | 'after'>;
@@ -122,8 +129,19 @@ type Phase = 'loading' | 'idle' | 'hearing' | 'working';
  * A send needs an echo of a nonce issued AFTER the pause (O1). Gate rechecks `voice.use`; chat also watches `fleet.use`.
  */
 export class VoiceStream implements SocketHandler {
-  private readonly assembler = new UnitAssembler(UPLINK_UNIT_BYTES);
+  /** Cuts the uplink into this class's units; known once the start record has named the class. */
+  private assembler: UnitAssembler | undefined;
+  private codec: StreamCodec | undefined;
   private readonly samples = new SampleBuffer();
+  /** Uplink units waiting for their sound to be decoded in the voice host; it also holds the mute and the count. */
+  private readonly uplink = new Uplink({
+    codec: () => this.codec,
+    stopped: () => this.ended,
+    failed: () => this.refuse('codec_failed'),
+    ended: () => this.endWith(STREAM_CLOSES.ended),
+    samples: this.samples,
+    cap: SAMPLES_CAP,
+  });
   private readonly cancels: (() => void)[] = [];
   private readonly nonces = new NonceLedger();
   private readonly rate = new UplinkRate();
@@ -135,11 +153,9 @@ export class VoiceStream implements SocketHandler {
   private releaseFerret: (() => void) | undefined;
   private ferretId: string | undefined;
   private phase: Phase = 'loading';
-  private muted = false;
   private ended = false;
   private stepping = false;
-  /** Uplink units received, and how many of them an idle pass has looked at (never advanced while a turn is open). */
-  private unitsIn = 0;
+  /** How many uplink units an idle pass has looked at (never advanced while a turn is open); the count received is `uplink.unitsIn`. */
   private unitsScanned = 0;
   private fatal: { code: string; message: string } | undefined;
   private openedAt = 0;
@@ -167,6 +183,14 @@ export class VoiceStream implements SocketHandler {
       ended: () => this.ended,
       noteSoon: ms => this.deliverer.noteSoon(ms),
       pauseMs: () => (this.pauseSamples / SECOND) * 1000,
+      encode: async samples => {
+        const codec = this.codec;
+        if (codec === undefined) throw new Error('no codec');
+        return await codec.encode(samples);
+      },
+      backlogBytes: () => this.parts.downstream.bufferedBytes(),
+      backlogLimitBytes: () => (this.start === undefined ? 0 : backlogLimitBytesOf(this.start.class)),
+      areaBytes: () => CLASS_UNIT_SIZES[this.start?.class ?? 'clean'].downOpusBytes,
     });
     this.deliverer = new Deliverer({
       parts,
@@ -231,6 +255,8 @@ export class VoiceStream implements SocketHandler {
     const start = StreamStartSchema.safeParse(parsed);
     if (!start.success) throw new StreamProtocolError('the start record is not one the stream defines');
     this.start = start.data;
+    this.assembler = new UnitAssembler(uplinkUnitBytesOf(start.data.class));
+    this.codec = this.parts.codecs.open(start.data.class);
     this.pauseSamples = Math.round((PAUSE_STYLES[start.data.style ?? 'normal'] / 1000) * SECOND);
     if (start.data.reply === 'machine') this.replyOut.begin();
     // The first snapshot a client reads: it carries the first nonce, and says what the machine is doing from here on.
@@ -314,35 +340,28 @@ export class VoiceStream implements SocketHandler {
       frame instanceof ArrayBuffer
         ? new Uint8Array(frame)
         : new Uint8Array(frame.buffer, frame.byteOffset, frame.byteLength);
-    for (const unit of this.assembler.push(bytes)) {
+    for (const unit of this.assembler?.push(bytes) ?? []) {
       if (this.ended) return;
       this.onUnit(unit);
     }
   }
 
   private onUnit(bytes: Uint8Array): void {
+    const start = this.start;
+    if (start === undefined) throw new StreamProtocolError('the start record comes first');
     const now = this.parts.clock.nowMs();
     if (!this.rate.admit(now)) {
       this.endWith(STREAM_CLOSES.tooFast);
       return;
     }
     this.lastUnitAt = now;
-    const unit = decodeUplinkUnit(bytes);
-    this.unitsIn += 1;
+    const unit = decodeUplinkUnit(start.class, bytes);
     if (unit.echo !== undefined) this.nonces.echo(unit.echo);
-    if (unit.control === 'end') {
-      this.endWith(STREAM_CLOSES.ended);
-      return;
-    }
-    if (unit.control === 'muted') this.muted = true;
-    if (unit.control === 'unmuted') this.muted = false;
-    // Muted time is zero samples by contract, so it is dropped here rather than listened to.
-    // The buffer is capped, so a stuck engine call cannot grow memory without bound: the excess is dropped.
-    if (!this.muted && unit.control !== 'muted') {
-      const room = SAMPLES_CAP - this.samples.length;
-      if (room >= unit.pcm.length) this.samples.append(unit.pcm);
-      else if (room > 0) this.samples.append(unit.pcm.subarray(0, room));
-    }
+    // An `end` waits in the uplink behind the audio sent before it (see {@link Uplink}); it ends the stream when its turn comes,
+    // unless the peer's close (which the phone sends right after it) finishes the stream first.
+    if (unit.control !== 'end' && unit.packet.length === 0)
+      throw new StreamProtocolError('an uplink unit holds no sound');
+    this.uplink.push(unit);
   }
 
   // ─── the loop ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -379,12 +398,12 @@ export class VoiceStream implements SocketHandler {
   private async step(): Promise<void> {
     if (this.stepping) return;
     this.stepping = true;
-    const mutedBefore = this.muted;
+    const mutedBefore = this.uplink.muted;
     try {
       // Muting ends an open utterance; audio buffered before the mute is looked at before it is acknowledged.
-      if (this.phase === 'hearing') await this.hear(this.muted);
+      if (this.phase === 'hearing') await this.hear(this.uplink.muted);
       else if (this.phase === 'idle') {
-        if (this.muted && this.samples.length <= this.seenLength) this.unitsScanned = this.unitsIn;
+        if (this.uplink.muted && this.samples.length <= this.seenLength) this.unitsScanned = this.uplink.unitsIn;
         else await this.scanIdle();
         // A dictation that was already muted when this pass began has had everything it sent looked at: no voice means no words.
         if (this.phase === 'idle' && mutedBefore && isDictation(this.start) && this.last === undefined)
@@ -399,7 +418,7 @@ export class VoiceStream implements SocketHandler {
 
   /** An idle pass: what arrived before it read the buffer is seen (an opened turn's outcome is its acknowledgment). */
   private async scanIdle(): Promise<void> {
-    const mark = this.unitsIn;
+    const mark = this.uplink.unitsIn;
     await this.listen();
     if (this.phase === 'idle') this.unitsScanned = mark;
   }
@@ -587,7 +606,7 @@ export class VoiceStream implements SocketHandler {
 
   private state(): StreamState {
     if (this.phase === 'loading') return 'loading';
-    if (this.muted) return 'muted';
+    if (this.uplink.muted) return 'muted';
     return this.phase === 'idle' ? 'listening' : this.phase;
   }
 
@@ -605,7 +624,7 @@ export class VoiceStream implements SocketHandler {
     const nonce = this.parts.nonce();
     this.nonces.issue(nonce);
     const base: StreamSnapshot = {
-      v: 1,
+      v: 2,
       state: this.state(),
       nonce,
       turn: this.turn,
@@ -619,7 +638,9 @@ export class VoiceStream implements SocketHandler {
       this.ferretId === undefined || this.parts.kept === undefined
         ? undefined
         : { offer: this.keptOffer, entry: this.parts.kept.peek(this.ferretId) };
-    this.parts.downstream.send(packUnit({ base, words: this.words, reply, kept }));
+    this.parts.downstream.send(
+      packUnit({ linkClass: this.start?.class ?? 'clean', base, words: this.words, reply, kept }),
+    );
   }
 
   // ─── ending ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -649,6 +670,8 @@ export class VoiceStream implements SocketHandler {
     this.nonces.release();
     this.releaseFerret?.();
     this.releaseFerret = undefined;
+    this.codec?.close();
+    this.codec = undefined;
     this.parts.onEnd();
   }
 }

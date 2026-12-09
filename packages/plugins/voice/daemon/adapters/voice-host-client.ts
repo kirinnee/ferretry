@@ -22,6 +22,8 @@ export const GOOGLE_WORKER_URL = new URL('../worker/google.worker.ts', import.me
 /** The reply voice's own program, so listening never waits for speaking. */
 export const REPLY_WORKER_URL = new URL('../worker/reply.worker.ts', import.meta.url);
 /** The bulk lane's program (hashing and writing model files). */
+/** The sound codec's program (Opus, one thread per stream): held by the voice host. */
+export const OPUS_WORKER_URL = new URL('../worker/opus.worker.ts', import.meta.url);
 export const BULK_WORKER_URL = new URL('../worker/bulk.worker.ts', import.meta.url);
 /** The voice host's program: the same module a compiled `fyd` embeds beside its entry as `voice-host.js`. */
 export const VOICE_HOST_URL = new URL('../worker/voice-host.ts', import.meta.url);
@@ -64,6 +66,10 @@ const DEADLINES_MS: Readonly<Record<string, number>> = {
   speak: 60_000,
   'host.open': 15_000,
   'host.close': 15_000,
+  // Real-time: one packet to a few frames; a call that has not answered in this long is stuck.
+  'opus.open': 15_000,
+  'opus.decode': 5_000,
+  'opus.encode': 5_000,
   'bulk.hash': 900_000,
   'bulk.put.begin': 30_000,
   'bulk.put.chunk': 60_000,

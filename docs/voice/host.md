@@ -31,7 +31,7 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   program of the same user could still swap one between that check and the load (such a program can already read the vault,
   `docs/secrets.md`): the WebAssembly engine closes that gap, because its worker hashes the very bytes it loads.
 - **Two lanes inside the host.** The **real-time lane** is the host's main thread (it only relays frames) plus one worker
-  thread per engine (voice detection, a decode, a spoken line), each deadline-bound. The **bulk lane** is a thread of its own
+  thread per engine (voice detection, a decode, a spoken line, and the stream's **Opus codec**: one `opus` channel per stream, 5 s deadline per decode or encode, 15 s to open, run sequentially so a stream's packets are decoded in order), each deadline-bound. The **bulk lane** is a thread of its own
   (`daemon/worker/bulk.worker.ts`) that **hashes** a file 64 KiB at a time and **writes** a download piece by piece (to a
   `.part-*` file, `0600`, renamed onto its name only when its size and SHA-256 are the pin's, **every write tracked until it settles**: a write that fails or comes up short fails the file, so a file with a hole is never renamed or remembered). A host that died mid-download leaves a `<name>.part-<12 hex>` file; the lane **sweeps** the ones older than itself from a folder at its first download there (once per lane, at most 1024 entries looked at). An open download keeps the host from ending as idle while the daemon waits on the network, and while one is open the third late real-time call ends its channel only, not the host. Bulk work never counts as a real-time miss, and a real-time
   call never waits behind it: they share no queue. While an install runs the engine view says "installing".
@@ -41,8 +41,14 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   is believed only while ALL of that still holds: a file that was written, replaced or touched has another ctime (no program can set it back) and is hashed
   again; a pin that moved is a miss; a row is **never trusted for a different identity**; a proof older than **7 days** is not believed; a file whose
   change time is within the last second is not remembered at all (a later write in the same tick would hide). A memo that cannot be read is an empty one. Declared GAP: the memo is a file of this user, so a program of
-  this user that can write the models folder can also write a row for a file it just swapped; the week's limit and the ctime
-  bound how long and how cheaply, and such a program can already read the vault. The memo is not a signature.
+  this user that can write the models folder can also write a row for a file it just swapped; only the 7-day age limit bounds how long
+  such a row is believed (the forger writes the hostile file's own ctime into the row, so the ctime does not bound it), and such
+  a program can already read the vault. The memo is not a signature.
+- **The Opus program (V-2).** `daemon/worker/opus.worker.ts` runs the pinned libopus (opusscript 0.1.1, WebAssembly; its `.wasm` is
+  embedded with the worker by `with { type: 'file' }`, a path no release build has used before, so a compiled `fyd` carrying it is **declared
+  unproven (G)** until a release is built) through `contract/opus-core.ts`, the same wrapper the phone's fallback worker uses, so the
+  two ends cannot disagree about a packet. Constant bitrate (VBR off), 16 kHz mono, one 40 ms frame at a time. It is started by the first
+  call of a stream that has sound to decode or encode, and by nothing else.
 - **Priority, and the slice.** On Linux and macOS the host lowers its own priority (`nice +10`). Placing it in
   `<product>_voice.slice` the way ferrets are placed in the fleet slice needs `systemd-run` (a kernel `SpawnOptions.slice`
   or the Terminals cgroup code), which the voice plugin may not spawn (`permissions.spawn: ['$daemon']`): **declared, waits for
