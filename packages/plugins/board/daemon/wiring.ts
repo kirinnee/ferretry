@@ -166,7 +166,7 @@ export interface BoardWorld {
   /** The owner's answer to an ask the board raised (a gate, a lane proposal): applied once by its answer id, however often it arrives. */
   readonly applyAnswer: (answer: ApplyingAnswer) => Promise<'applied' | { readonly refused: string }>;
   /** Reads the owner's answers after the durable cursor and applies each once; run at boot, on `asks.v2.answered` and in each sweep. */
-  readonly drainAnswers: (signal?: AbortSignal) => Promise<number>;
+  readonly drainAnswers: (signal?: AbortSignal) => Promise<void>;
   readonly sweepTick: (signal?: AbortSignal) => Promise<void>;
   readonly lines: (ferret: string) => Promise<readonly SitrepLine[]>;
   readonly heldBy: (ferret: string) => Promise<readonly TaskView[]>;
@@ -697,6 +697,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       await gates.recorded(entryOfKey(answer.raiseKey ?? ''));
     },
     diagnostics,
+    () => kernel.clock.nowMs(),
+    // The board gave up on the owner's answer: a gate asks them again (a lane proposal is asked from the Board).
+    async answer => {
+      await gates.askAgain(entryOfKey(answer.raiseKey ?? ''));
+    },
   );
 
   /**
@@ -737,7 +742,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       await gates.backfill(signal);
     },
     applyAnswer,
-    drainAnswers: async signal => await answerFeed.drain(signal),
+    drainAnswers: async signal => await drainWithoutHalting(signal),
     sweepTick: async signal => {
       await sweep.tick(signal);
       await drainWithoutHalting(signal);

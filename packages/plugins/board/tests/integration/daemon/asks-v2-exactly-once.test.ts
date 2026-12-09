@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { AskAnsweredV2, AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { CardMoved } from '../../../contract/index.ts';
-import { MAX_ANSWER_TRIES } from '../../../daemon/adapters/answer-feed.ts';
+import { MAX_ANSWER_AGE_MS, MAX_ANSWER_TRIES } from '../../../daemon/adapters/answer-feed.ts';
 import { as, boot, makeTask } from './harness.ts';
 
 /**
@@ -266,7 +266,7 @@ describe('the board on Asks v2 applies an owner answer once', () => {
     expect(Object.keys(file.answered)).toEqual([second.made.id]);
   }, 60000);
 
-  test('C1b fix1 H1: an answer whose write keeps failing is retried a bounded number of times, then passed; the sweep still runs every time', async () => {
+  test('C1b fix1 H1/N1: an answer whose write keeps failing is retried for a bounded TIME, then passed, and the owner is asked again; the sweep still runs every time', async () => {
     const world = await boot();
     const first = await atTryIt(world);
     const second = await atTryIt(world, 'Badge shape');
@@ -287,12 +287,20 @@ describe('the board on Asks v2 applies an owner answer once', () => {
       await world.jobs.get('board-sweep')?.run(AbortSignal.timeout(5000));
       await restarted.host.settle();
     };
-    // Every tick completes (a failed drain never takes the sweep down), and the second answer waits behind the first only
-    // for as long as the bound.
-    for (let attempt = 1; attempt < MAX_ANSWER_TRIES; attempt += 1) {
+    const retryAsksOf = (id: string) =>
+      world
+        .everyAsk()
+        .filter(each => String(each.raiseKey).includes(`:${id}:`) && String(each.raiseKey).includes(':retry'));
+    // Every tick completes (a failed drain never takes the sweep down). Well past the number of tries, but inside one
+    // moment, the answer is still being retried: the second answer waits, and the owner is not asked again.
+    for (let attempt = 1; attempt <= MAX_ANSWER_TRIES + 2; attempt += 1) {
       await tick();
       expect(await laneOf(restarted, second.made.id)).toBe('to-test');
     }
+    expect(retryAsksOf(first.made.id)).toHaveLength(0);
+
+    // Once the time has passed too it is given up on: the next answer is applied and the owner is asked again, under a new key.
+    await restarted.host.clock.advance(MAX_ANSWER_AGE_MS);
     await tick();
     expect(await laneOf(restarted, first.made.id)).toBe('to-test');
     expect(await laneOf(restarted, second.made.id)).not.toBe('to-test');
@@ -300,6 +308,18 @@ describe('the board on Asks v2 applies an owner answer once', () => {
       retrying: unknown;
     };
     expect(file.retrying).toBeNull();
+    const [again, ...more] = retryAsksOf(first.made.id);
+    expect(more).toHaveLength(0);
+    expect(again?.state).toBe('open');
+    expect(String(again?.raiseKey)).toMatch(/:retry1$/u);
+
+    // The sweep does not ask a third time, and when the board can write again the owner's new answer moves the task.
+    await tick();
+    expect(retryAsksOf(first.made.id)).toHaveLength(1);
+    files.set = set;
+    await world.ownerAnswer(again!.id, 'Not good', 'clipped');
+    await restarted.host.settle();
+    expect(await laneOf(restarted, first.made.id)).not.toBe('to-test');
   }, 120000);
 
   test('C1b fix1 M1: a lane proposal’s Accept is applied only when the write happened, and a failed one is applied when it is asked again', async () => {

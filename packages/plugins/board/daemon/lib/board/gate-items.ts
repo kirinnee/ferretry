@@ -72,6 +72,11 @@ export interface OpenTaskAskEntry {
 export interface TaskObligations {
   /** Raises the ask; `true` when it is new, `false` when that entry was already raised (open or answered). */
   raise(draft: GateAskDraft): Promise<boolean>;
+  /**
+   * Asks the owner once more about an answered entry whose answer the board gave up applying (a fresh ask under a new
+   * raise key); `false` when one is waiting already. A gate never answered is raised as usual.
+   */
+  askAgain(draft: GateAskDraft): Promise<boolean>;
   /** Withdraws the open ask of `entry`; nothing when it is not open. */
   withdraw(entry: string, reason: 'withdrawn' | 'superseded'): Promise<void>;
   /** Every open `task` ask, or the open ones of one task. A read that fails THROWS: "not asking" would let a second ask through. */
@@ -297,6 +302,23 @@ export class GateItems implements TaskWriteObserver {
       }
     }
     return raised;
+  }
+
+  /**
+   * The board gave up applying the owner's answer to `entry`: if the task is still at that gate, the owner is asked again
+   * (a new ask under a new raise key), so their choice is not lost silently. `false` when there is nothing to ask.
+   */
+  async askAgain(entry: string): Promise<boolean> {
+    const reference = parseGateReference(entry);
+    if (reference === undefined) return false;
+    return await serially(this.passes, reference.cardId, async () => {
+      const boardTask = await this.ports.board.card(reference.cardId);
+      const gate = boardTask === undefined ? undefined : gateOf(boardTask, this.ports.lanes);
+      if (boardTask === undefined || gate === undefined || gateReference(gate) !== entry) return false;
+      const { task } = boardTask;
+      const ferret = (await this.askersOf(task))[0] ?? task.owner;
+      return await this.ports.obligations.askAgain(taskAskDraft(gate, task, ferret, this.ports.product));
+    });
   }
 
   /**

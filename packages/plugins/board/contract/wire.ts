@@ -1257,14 +1257,15 @@ export type CardProgressToolInput = z.infer<typeof CardProgressToolInputSchema>;
  * `state/board/answers.json`: how far the board has read Asks' answers feed (`cursor`, an `answerCursor`), and which gate
  * entries of each task the owner has answered (asked for good), so the sweep reads them here and not from every answered ask.
  * `retrying` is the one answer (always the first one the cursor has not passed) whose apply failed in a way that may clear
- * by itself, and how many times it has been tried: it bounds the retry, so no answer can hold the cursor for good.
+ * by itself, how many times it has been tried and when it was first (`firstTriedAt`, epoch ms): together they bound the
+ * retry, so no answer can hold the cursor for good, and a short blip cannot use the bound up.
  */
 export const AnswersFileSchema = z.strictObject({
   format: z.literal(1),
   cursor: z.string().nullable(),
   answered: z.record(z.string(), z.array(z.string())),
   retrying: z
-    .strictObject({ answerId: z.string(), tries: z.number().int().min(1) })
+    .strictObject({ answerId: z.string(), tries: z.number().int().min(1), firstTriedAt: z.number().int().min(0) })
     .nullable()
     .default(null),
 });

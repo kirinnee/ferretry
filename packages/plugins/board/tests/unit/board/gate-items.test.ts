@@ -84,6 +84,14 @@ class Obligations implements TaskObligations {
     });
   }
 
+  /** Asked again after the owner's answer could not be applied: a fresh ask for an answered entry, none while one waits. */
+  readonly askedAgain: GateAskDraft[] = [];
+  async askAgain(draft: GateAskDraft): Promise<boolean> {
+    if (this.state.get(draft.entry) === 'open') return false;
+    this.askedAgain.push(draft);
+    return true;
+  }
+
   async withdraw(entry: string): Promise<void> {
     if (this.withdrawFails) throw new Error('Asks cannot withdraw');
     await this.turn(this.ferretOf(entry), async () => {
@@ -904,5 +912,27 @@ describe('the files a Not good brings', () => {
 
     should(outcome).eql({ handled: true, applied: true });
     should(w.stored().laneId).not.equal('tested');
+  });
+});
+
+describe('asking the owner again when the board gave up applying their answer', () => {
+  it('should raise a fresh ask for the gate the card is still at', async () => {
+    const { world: w, entry } = await atTest();
+    w.obligations.markAnswered(entry);
+
+    const asked = await w.gates.askAgain(entry);
+
+    should(asked).be.true();
+    should(w.obligations.askedAgain.map(draft => draft.entry)).eql([entry]);
+  });
+
+  it('should ask nothing for a card that has moved on, a card that is gone, or an entry that is no gate’s', async () => {
+    const { world: w, entry } = await atTest();
+    await w.service.act('F1', { action: 'move', to: 'closed', reason: 'closed' }, OWNER);
+
+    should(await w.gates.askAgain(entry)).be.false();
+    should(await w.gates.askAgain('gate:F99:tested:1')).be.false();
+    should(await w.gates.askAgain('lanes:p:1')).be.false();
+    should(w.obligations.askedAgain).eql([]);
   });
 });

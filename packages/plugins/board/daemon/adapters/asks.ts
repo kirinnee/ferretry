@@ -31,8 +31,13 @@ const EVERY_STATE: readonly AskState[] = ['open', 'answered', ...CLOSED];
 /** The walk over a gate's generations is bounded: each one needs a withdraw, so a few hundred is a loop, not a board. */
 const MAX_GENERATIONS = 256;
 
-/** A gate asked again after it was withdrawn is `key:r2`, `key:r3`…: a plain raise key names ONE ask for life. */
-const GENERATION = /:r[1-9][0-9]*$/u;
+/**
+ * A gate asked again after it was withdrawn is `key:r2`, `key:r3`…: a plain raise key names ONE ask for life. A gate whose
+ * answer the board gave up applying is asked again as `key:retry1`, `key:retry2`…
+ */
+const GENERATION = /(?::r[1-9][0-9]*)?(?::retry[1-9][0-9]*)?$/u;
+/** An answer the board could not apply is asked again under `<key>:retry<n>`: a few, never a loop. */
+const MAX_RETRY_ASKS = 16;
 /** Every raise key the board makes starts with its plugin id; the board reads and closes only keys in its own namespace. */
 const BOARD_KEY_NAMESPACE = 'board.';
 /**
@@ -99,16 +104,32 @@ export class AsksTaskObligations implements TaskObligations {
   private async stand(
     entry: string,
   ): Promise<
-    | { readonly state: 'open' | 'answered'; readonly row: AskRow }
+    | { readonly state: 'open' | 'answered'; readonly row: AskRow; readonly generation: number }
     | { readonly state: 'none'; readonly generation: number }
   > {
     for (let generation = 1; generation <= MAX_GENERATIONS; generation += 1) {
       const found = await this.asks.find({ key: keyOf(entry, generation), state: [...EVERY_STATE], limit: 1 });
       const row = found.rows[0];
       if (row === undefined) return { state: 'none', generation };
-      if (row.state === 'open' || row.state === 'answered') return { state: row.state, row };
+      if (row.state === 'answered') return await this.answeredStand(entry, generation, row);
+      if (row.state === 'open') return { state: 'open', row, generation };
     }
     throw new Error(`the gate ${entry} was asked and withdrawn ${String(MAX_GENERATIONS)} times`);
+  }
+
+  /** An answered gate stands answered, unless the owner was asked again after the board gave up on their answer: then it waits. */
+  private async answeredStand(entry: string, generation: number, row: AskRow) {
+    for (let again = 1; again <= MAX_RETRY_ASKS; again += 1) {
+      const found = await this.asks.find({
+        key: `${keyOf(entry, generation)}:retry${String(again)}`,
+        state: [...EVERY_STATE],
+        limit: 1,
+      });
+      const asked = found.rows[0];
+      if (asked === undefined) break;
+      if (asked.state === 'open') return { state: 'open' as const, row: asked, generation };
+    }
+    return { state: 'answered' as const, row, generation };
   }
 
   private async keyOfAsk(id: AskId): Promise<string | undefined> {
@@ -147,6 +168,23 @@ export class AsksTaskObligations implements TaskObligations {
       raiseKey: key,
     });
     return true;
+  }
+
+  async askAgain(draft: GateAskDraft): Promise<boolean> {
+    const stand = await this.stand(draft.entry);
+    if (stand.state === 'none') return await this.raise(draft);
+    if (stand.state === 'open') return false;
+    for (let again = 1; again <= MAX_RETRY_ASKS; again += 1) {
+      const key = `${keyOf(draft.entry, stand.generation)}:retry${String(again)}`;
+      const found = await this.asks.find({ key, state: [...EVERY_STATE], limit: 1 });
+      if (found.rows[0] !== undefined) continue;
+      await this.asks.raise(draft.input, {
+        requestId: requestIdOf('raise', key, JSON.stringify(draft.input)),
+        raiseKey: key,
+      });
+      return true;
+    }
+    return false;
   }
 
   async withdraw(entry: string, reason: 'withdrawn' | 'superseded'): Promise<void> {

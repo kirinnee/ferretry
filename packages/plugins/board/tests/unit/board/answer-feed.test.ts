@@ -2,7 +2,12 @@ import { describe, it } from 'bun:test';
 import type { AskAnswerV2, AskId } from '@ferretry/core-asks/contract/v2';
 import should from 'should';
 import type { AnswersFile } from '../../../contract/index.ts';
-import { AnswerFeed, type FeedOutcome, MAX_ANSWER_TRIES } from '../../../daemon/adapters/answer-feed.ts';
+import {
+  AnswerFeed,
+  type FeedOutcome,
+  MAX_ANSWER_AGE_MS,
+  MAX_ANSWER_TRIES,
+} from '../../../daemon/adapters/answer-feed.ts';
 
 /**
  * C1b: the board's answers-feed drain records an answer as handled ONLY when it was applied (or there was nothing left to
@@ -62,6 +67,9 @@ const build = (
   log = logOf(),
 ) => {
   const warnings: string[] = [];
+  /** The kernel clock, which the test moves; and the answers the owner was asked about again. */
+  const clock = { ms: 1_000_000 };
+  const askedAgain: string[] = [];
   const feed = feedOf(pages);
   const recorded: string[] = [];
   return {
@@ -69,6 +77,8 @@ const build = (
     ...log,
     warnings,
     recorded,
+    clock,
+    askedAgain,
     drain: async () =>
       await new AnswerFeed(
         feed.asks,
@@ -78,6 +88,10 @@ const build = (
           recorded.push(each.answerId);
         },
         { warn: message => warnings.push(message) },
+        () => clock.ms,
+        async each => {
+          askedAgain.push(each.answerId);
+        },
       ).drain(),
     feed: () =>
       new AnswerFeed(
@@ -88,6 +102,10 @@ const build = (
           recorded.push(each.answerId);
         },
         { warn: message => warnings.push(message) },
+        () => clock.ms,
+        async each => {
+          askedAgain.push(each.answerId);
+        },
       ),
   };
 };
@@ -128,30 +146,69 @@ describe('AnswerFeed drain (C1b)', () => {
     should(world.box.value.answered[CARD]).eql([ENTRY]);
   });
 
-  it('a transient refusal is counted in the file, retried within the bound, then given up on loudly and passed', async () => {
+  it('a transient refusal is counted in the file and retried; five drains within a second never give up', async () => {
     let calls = 0;
     const world = build([{ rows: [answer(1), answer(2)], next: null }], async each => {
       calls += 1;
       return each.answerId.endsWith('1') ? { refused: 'the disk is full', retry: true } : 'applied';
     });
-    for (let drain = 1; drain < MAX_ANSWER_TRIES; drain += 1) {
+    // Far more tries than the bound, all inside one second (a blip, with a drain on every wake): never given up on.
+    for (let drain = 1; drain <= MAX_ANSWER_TRIES * 2; drain += 1) {
       await world.drain().then(
         () => should.fail(undefined, undefined, 'the drain should have thrown'),
         (error: unknown) => should(String(error)).containEql('the disk is full'),
       );
+      world.clock.ms += 100;
       should(world.box.value.cursor).be.null();
-      should(world.box.value.retrying).eql({ answerId: answer(1).answerId, tries: drain });
+      should(world.box.value.retrying).eql({ answerId: answer(1).answerId, tries: drain, firstTriedAt: 1_000_000 });
     }
     should(world.warnings).eql([]);
+    should(world.askedAgain).eql([]);
+    should(calls).equal(MAX_ANSWER_TRIES * 2);
+  });
 
-    // The last try is the bound: the answer is warned about loudly, the cursor moves past it and the next answer is applied.
+  it('after the age AND the tries it is given up on loudly, the owner is asked again, and the cursor passes it', async () => {
+    let calls = 0;
+    const world = build([{ rows: [answer(1), answer(2)], next: null }], async each => {
+      calls += 1;
+      return each.answerId.endsWith('1') ? { refused: 'the disk is full', retry: true } : 'applied';
+    });
+    for (let drain = 1; drain < MAX_ANSWER_TRIES; drain += 1) await world.drain().catch(() => undefined);
+    // Enough tries, but not enough time: still retried.
+    await world.drain().catch(() => undefined);
+    should(world.warnings).eql([]);
+
+    world.clock.ms += MAX_ANSWER_AGE_MS;
     should(await world.drain()).equal(2);
-    should(calls).equal(MAX_ANSWER_TRIES + 1);
+    should(calls).equal(MAX_ANSWER_TRIES + 2);
     should(world.warnings).have.length(1);
-    should(world.warnings[0]).containEql(`given up on after ${String(MAX_ANSWER_TRIES)} tries`);
+    should(world.warnings[0]).containEql('given up on after');
+    should(world.askedAgain).eql([answer(1).answerId]);
     should(world.box.value.cursor).be.a.String();
     should(world.box.value.retrying).be.null();
     should(world.box.value.answered).eql({ [CARD]: [ENTRY] });
+  });
+
+  it('an owner who cannot be asked again is warned about, and the drain still passes the answer', async () => {
+    const world = build([{ rows: [answer(1)], next: null }], async () => ({ refused: 'busy', retry: true }));
+    const feed = new AnswerFeed(
+      feedOf([{ rows: [answer(1)], next: null }]).asks,
+      logOf({
+        format: 1,
+        cursor: null,
+        answered: {},
+        retrying: { answerId: answer(1).answerId, tries: MAX_ANSWER_TRIES, firstTriedAt: 0 },
+      }).log,
+      async () => ({ refused: 'busy', retry: true }),
+      async () => {},
+      { warn: message => world.warnings.push(message) },
+      () => MAX_ANSWER_AGE_MS,
+      async () => {
+        throw new Error('Asks is unwritable');
+      },
+    );
+    should(await feed.drain()).equal(1);
+    should(world.warnings.some(warning => warning.includes('could not be asked again'))).be.true();
   });
 
   it('a retry count belongs to its own answer: a different answer starts again from one', async () => {
@@ -159,7 +216,7 @@ describe('AnswerFeed drain (C1b)', () => {
       format: 1,
       cursor: null,
       answered: {},
-      retrying: { answerId: 'an_another', tries: MAX_ANSWER_TRIES - 1 },
+      retrying: { answerId: 'an_another', tries: MAX_ANSWER_TRIES - 1, firstTriedAt: 0 },
     };
     const world = build(
       [{ rows: [answer(1)], next: null }],
@@ -167,7 +224,7 @@ describe('AnswerFeed drain (C1b)', () => {
       logOf(start),
     );
     await world.drain().catch(() => undefined);
-    should(world.box.value.retrying).eql({ answerId: answer(1).answerId, tries: 1 });
+    should(world.box.value.retrying).eql({ answerId: answer(1).answerId, tries: 1, firstTriedAt: 1_000_000 });
   });
 
   it('any other refusal warns once, moves the cursor on and does not count the gate as answered', async () => {
@@ -257,6 +314,8 @@ describe('AnswerFeed drain (C1b)', () => {
         throw new Error('asks read failed');
       },
       { warn: message => warnings.push(message) },
+      () => 0,
+      async () => {},
     );
     should(await feed.drain()).equal(1);
     should(warnings[0]).containEql('asks read failed');
@@ -270,6 +329,8 @@ describe('AnswerFeed drain (C1b)', () => {
       async () => 'applied',
       async () => {},
       { warn: () => {} },
+      () => 0,
+      async () => {},
     );
     should([...((await feed.answered()).get(CARD as never) ?? [])]).eql([ENTRY]);
   });
