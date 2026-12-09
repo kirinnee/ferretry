@@ -21,6 +21,9 @@ import { parseRenameBody, parseResumeBody, parseStartBody, parseStopBody } from 
 import { callerFerret, resumeActorOf } from './caller.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
+/** Who asked, as Gate stamped it (device, ferret or admin): a request id is a namespace per principal. */
+const principalOf = (call: CallContext): string => `http:${call.actor}`;
+
 function register(f: FerretsContext): FeatureContribution | undefined {
   const {
     registry,
@@ -126,7 +129,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
           },
           // Who the start is FOR is the admitted credential's, as the state-home check above judged it.
           launchOriginOf(call),
-          { requestId, digest: payloadDigest(text) },
+          { principal: principalOf(call), requestId, digest: payloadDigest(text) },
         );
         if (!gated.ok) {
           if (gated.error.code === 'digest-mismatch')
@@ -153,7 +156,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
             'a recovery read must carry ?payload=<sha-256 of the start body>: without it any caller could ask which session a request id produced',
             'missing_payload_digest',
           );
-        const held = await reservations.peek(id);
+        const held = await reservations.peek(principalOf(call), id);
         if (!held.ok) throw new ApiError(503, held.error.reason, held.error.code);
         if (held.value !== undefined && held.value.digest !== digest)
           throw new ApiError(409, `request id ${JSON.stringify(id)} started a different ferret`, 'request_id_reused');

@@ -1028,7 +1028,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       const fallback = request.options?.teammateFallback === true;
       // The ledger already holds running names through `nameClaims`; with the fallback on it decides, not this sentence.
       const holder = fallback ? undefined : this.registry.nameHolder(requested);
-      if (holder !== undefined) return failed('refused', `the name ${requested} is held by running ferret ${holder}`);
+      if (holder !== undefined && holder !== id)
+        return failed('refused', `the name ${requested} is held by running ferret ${holder}`);
       if (this.ports.claims === undefined) return ok(requested);
       const claim = await claimStartName(
         this.ports.claims,

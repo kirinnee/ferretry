@@ -6,6 +6,7 @@ import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
 import {
   FerretFiles,
+  type FerretId,
   type FerretRecord,
   FerretsPort,
   Harnesses,
@@ -134,5 +135,74 @@ test('F0 kill -9 after the pane exists but before its handle is in ferret.json: 
   expect(await host.provided(FerretsPort, 'board').get(ferret)).toMatchObject({ id: ferret, state: 'working' });
   expect(await host.provided(FerretsPort, 'board').list()).toHaveLength(1);
   expect(pane).toBeDefined();
+  await host.stop();
+});
+
+/** A runner whose `start` really creates the pane and then never answers: the daemon dies with the pane up and no handle kept. */
+class HangsAfterPane extends FakeRunner {
+  hangs = true;
+  override async start(spec: Parameters<FakeRunner['start']>[0]) {
+    const started = await super.start(spec);
+    if (this.hangs) await new Promise<never>(() => undefined);
+    return started;
+  }
+}
+
+const until = async (done: () => boolean): Promise<void> => {
+  for (let waited = 0; !done() && waited < 5_000; waited += 20) await new Promise(resolve => setTimeout(resolve, 20));
+};
+
+test('F0 a REAL start that created its pane and never answered, then a restart: the replay attaches, ONE ferret', async () => {
+  const runner = new HangsAfterPane();
+  const first = await boot(runner);
+  const lost = first.provided(FerretsPort, 'board').start(REQUEST, PERSON_ORIGIN, { requestId: 'loop-4:r1' });
+  void lost.catch(() => undefined);
+  await until(() => runner.starts > 0);
+  expect(runner.starts).toBe(1);
+  const listed = await first.provided(FerretsPort, 'board').list();
+  expect(listed).toHaveLength(1);
+  const ferret = listed[0]?.id as FerretId;
+
+  runner.hangs = false;
+  const host = await first.restart();
+  const board = host.provided(FerretsPort, 'board');
+  const replay = await board.start(REQUEST, PERSON_ORIGIN, { requestId: 'loop-4:r1' });
+
+  expect(replay.ok && replay.value).toBe(ferret);
+  expect(runner.starts).toBe(1);
+  expect(await board.list()).toHaveLength(1);
+  expect(await board.get(ferret)).toMatchObject({ state: 'working' });
+  await host.stop();
+});
+
+test('F0 a replayed start of a NAMED ferret whose pane never came up starts it under its own name, not "held by itself"', async () => {
+  const runner = new FakeRunner();
+  const first = await boot(runner);
+  const named: StartRequest = { ...REQUEST, name: 'loop-runner' };
+  // A first start that finished, so the daemon has a credential file (a replay that launches issues a token).
+  await first.provided(FerretsPort, 'board').start(REQUEST, PERSON_ORIGIN, { requestId: 'loop-5:warm' });
+  const warmStarts = runner.starts;
+  const reserved = await first.provided(FerretsPort, 'board').reserve('loop-5:r1', D1);
+  if (!reserved.ok) throw new Error('reserve failed');
+  const ferret = reserved.value;
+  const record: FerretRecord = {
+    format: 1,
+    id: ferret,
+    name: 'loop-runner',
+    role: 'lead',
+    harness: 'claude-code',
+    runner: 'tmux',
+    folder: '/work/loop',
+    state: 'starting',
+    createdAt: T0,
+    stateAt: T0,
+  };
+  first.state('ferrets').plant(FerretFiles, JSON.stringify(record), ferret);
+
+  const host = await first.restart();
+  const replay = await host.provided(FerretsPort, 'board').start(named, PERSON_ORIGIN, { requestId: 'loop-5:r1' });
+
+  expect(replay.ok && replay.value).toBe(ferret);
+  expect(runner.starts).toBe(warmStarts + 1);
   await host.stop();
 });

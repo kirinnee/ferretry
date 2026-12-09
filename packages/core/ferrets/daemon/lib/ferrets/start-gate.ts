@@ -39,90 +39,132 @@ interface GatedStart {
 }
 
 export interface StartGate {
-  /** `LifecycleApi.reserve`: the id this request id WILL start, kept before anything is spawned. */
-  reserve(requestId: string, digest: string): Promise<Result<FerretId, ReserveFailure>>;
-  /** A start under a request id: reserved, one at a time per id, and a replay adopts what the first run left. */
+  /** `LifecycleApi.reserve`: the id this principal's request id WILL start, kept before anything is spawned. */
+  reserve(principal: string, requestId: string, digest: string): Promise<Result<FerretId, ReserveFailure>>;
+  /** A start under a request id: reserved, one at a time per (principal, id), and a replay adopts what the first run left. */
   start(
     request: StartRequest,
     origin: LaunchOrigin,
-    call: { readonly requestId: string; readonly digest?: string },
+    call: StartGateCall,
     admission?: StartAdmission,
   ): Promise<Result<GatedStart, ReserveFailure>>;
 }
 
+/**
+ * `principal`: who asked, as the DAEMON decided it (`http:<device | ferret | admin>`, `plugin:<consumer>`), never a request value:
+ * a request id is a namespace per principal, so no other caller can take over or squat it. `digest`: only what the caller's own
+ * reservation or recovery read holds the request id under; it never decides which start this is (the daemon digests that itself).
+ */
+interface StartGateCall {
+  readonly principal: string;
+  readonly requestId: string;
+  readonly digest?: string;
+}
+
 const UNSURE =
-  'this request id started a ferret whose terminal could not be checked, so nothing was started again: try again in a moment';
+  'this request id started a ferret whose terminal could not be checked, so nothing was started: try again in a moment';
+const GONE =
+  'this request id already started a ferret that is gone, so nothing was started again: use a new request id to start another';
+const NEVER_RAN =
+  'this request id started a ferret whose launch was cut short and never ran, so nothing was started again: use a new request id to start another';
 
 /**
- * The digest of a start request made in-process: its canonical JSON without the request-only `allowScratch` override
- * (which decides whether a start is let through, never WHICH start it is). The HTTP route digests the bytes it received.
+ * The digest of THE start a request id names, computed here from the final request (parent and `by` included) and who it is
+ * for (the origin, which decides its birth), without the request-only `allowScratch` override (it decides whether a start is let
+ * through, never WHICH start it is). A caller's digest is never adopted in its place.
  */
-function startDigest(request: StartRequest): string {
+function startDigest(request: StartRequest, origin: LaunchOrigin): string {
   const { options, ...rest } = request;
   const { allowScratch: _override, ...kept } = options ?? {};
-  return requestDigest({ ...rest, ...(options === undefined ? {} : { options: kept }) });
+  return requestDigest({ request: { ...rest, ...(options === undefined ? {} : { options: kept }) }, origin });
 }
 
 /**
  * EVERY START THAT CARRIES A REQUEST ID goes through here, the HTTP route and an in-process caller (a loop) alike:
  *
- *  1. one at a time per request id: a retry racing its original waits and then finds what the original left;
- *  2. the id's ferret is RESERVED before anything is spawned (durable; same id and digest → the same ferret, another
- *     digest → `digest-mismatch`);
- *  3. a replay ADOPTS what the first run left: a ferret that already started is answered as it is; one recorded `starting`
- *     with no handle is looked for in the runner BY ITS PRE-MINTED ID: a live pane found → `attach`, proved not there →
- *     start again under the same id, and if the runner cannot tell, nothing is spawned (never a blind second spawn).
+ *  1. one at a time per (principal, request id): a retry racing its original waits and then finds what the original left;
+ *  2. the id's ferret is RESERVED before anything is spawned (durable; same id → the same ferret), and bound to the digest the
+ *     daemon computes over the final request AND its origin: another start under the same id is `digest-mismatch`, so a replay
+ *     never changes who a ferret was started for;
+ *  3. a replay ADOPTS what the first run left: a ferret that already started is answered as it is (one removed since is
+ *     refused, not started again); one recorded `starting` with no handle that THIS process is launching is answered as in flight;
+ *     one a previous process left is looked for in the runner BY ITS PRE-MINTED ID: a live pane found → `attach`, proved not
+ *     there → start again under the same id, and if the runner cannot tell, nothing is spawned (never a blind second spawn).
  */
 export function createStartGate(deps: StartGateDeps): StartGate {
   const inFlight = new Map<string, Promise<unknown>>();
-  const oneAtATime = async <T>(requestId: string, work: () => Promise<T>): Promise<T> => {
-    const before = inFlight.get(requestId) ?? Promise.resolve();
+  const oneAtATime = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
+    const before = inFlight.get(key) ?? Promise.resolve();
     const run = before.then(work, work);
     const settled = run.catch(() => undefined);
-    inFlight.set(requestId, settled);
+    inFlight.set(key, settled);
     try {
       return await run;
     } finally {
-      if (inFlight.get(requestId) === settled) inFlight.delete(requestId);
+      if (inFlight.get(key) === settled) inFlight.delete(key);
     }
   };
+  /** The ferrets THIS process has begun spawning: a `starting` record with no handle among them is a launch under way, not a dead one's. */
+  const launchedHere = new Set<FerretId>();
   const fresh = (): FerretId => deps.newId();
 
   return {
-    reserve: async (requestId, digest) => await deps.reservations.reserve(requestId, digest, fresh),
+    reserve: async (principal, requestId, digest) =>
+      await deps.reservations.reserve(principal, requestId, digest, fresh),
     start: async (request, origin, call, admission = {}) =>
-      await oneAtATime(call.requestId, async (): Promise<Result<GatedStart, ReserveFailure>> => {
-        const held = await deps.reservations.peek(call.requestId);
-        if (!held.ok) return held;
-        let digest = call.digest ?? held.value?.digest;
-        if (digest === undefined) {
+      await oneAtATime(
+        `${call.principal}\u0000${call.requestId}`,
+        async (): Promise<Result<GatedStart, ReserveFailure>> => {
+          const { principal, requestId } = call;
+          let computed: string;
           try {
-            digest = startDigest(request);
+            computed = startDigest(request, origin);
           } catch {
             return err({
               code: 'refused',
               reason: 'this start request cannot be digested, so it cannot be made idempotent',
             });
           }
-        }
-        const reserved = await deps.reservations.reserve(call.requestId, digest, fresh);
-        if (!reserved.ok) return reserved;
-        const ferret = reserved.value;
-        const record = deps.record(ferret);
-        const spawn = async (replayed: boolean) => {
-          const started = await deps.service.start(request, origin, { ...admission, ferret });
-          return started.ok ? ok({ ferret: started.value, replayed }) : started;
-        };
-        if (record === undefined) return await spawn(false);
-        // Already past its launch (working, stopped, failed), or its handle is kept: this id has its ferret.
-        if (record.state !== 'starting' || record.handle !== undefined) return ok({ ferret, replayed: true });
-        // Recorded `starting`, no handle: the first run died between the pane and the handle. Ask the runner by name.
-        const runner = deps.runnerOf(ferret);
-        const pane = runner?.paneOf === undefined ? 'gone' : await runner.paneOf(ferret);
-        if (pane === undefined) return err({ code: 'failed', reason: UNSURE });
-        if (pane === 'gone') return await spawn(true);
-        const adopted = await deps.service.attach(ferret, pane, origin);
-        return adopted.ok ? ok({ ferret, replayed: true }) : adopted;
-      }),
+          const held = await deps.reservations.peek(principal, requestId);
+          if (!held.ok) return held;
+          if (held.value !== undefined && call.digest !== undefined && held.value.digest !== call.digest)
+            return err({ code: 'digest-mismatch' });
+          const reserved =
+            held.value !== undefined
+              ? ok(held.value.ferret)
+              : await deps.reservations.reserve(principal, requestId, call.digest ?? computed, fresh);
+          if (!reserved.ok) return reserved;
+          const bound = await deps.reservations.bind(principal, requestId, computed);
+          if (!bound.ok) return bound;
+          const ferret = reserved.value;
+          const spawned = held.value?.spawned === true;
+          const spawn = async (replayed: boolean) => {
+            launchedHere.add(ferret);
+            const started = await deps.service.start(request, origin, { ...admission, ferret });
+            if (deps.record(ferret) === undefined) launchedHere.delete(ferret);
+            else await deps.reservations.markSpawned(principal, requestId);
+            return started.ok ? ok({ ferret: started.value, replayed }) : started;
+          };
+          const record = deps.record(ferret);
+          if (record === undefined) return spawned ? err({ code: 'refused', reason: GONE }) : await spawn(false);
+          if (!spawned) await deps.reservations.markSpawned(principal, requestId);
+          const unlaunched = record.state === 'starting' && record.handle === undefined;
+          if (!unlaunched) launchedHere.delete(ferret);
+          // Ended `start_failed` with no handle: its launch never ran. A replay says so, never "started".
+          if (record.state === 'stopped' && record.cause?.kind === 'start_failed' && record.handle === undefined)
+            return err({ code: 'failed', reason: NEVER_RAN });
+          // Past its launch (working, stopped), or its handle is kept: this id has its ferret.
+          if (!unlaunched) return ok({ ferret, replayed: true });
+          // This process is launching it right now (a detached start answers once recorded): never probe, never spawn again.
+          if (launchedHere.has(ferret)) return ok({ ferret, replayed: true });
+          // A previous process left it `starting` with no handle: it died between the pane and the handle. Ask the runner by name.
+          const runner = deps.runnerOf(ferret);
+          const pane = runner?.paneOf === undefined ? 'gone' : await runner.paneOf(ferret);
+          if (pane === undefined) return err({ code: 'failed', reason: UNSURE });
+          if (pane === 'gone') return await spawn(true);
+          const adopted = await deps.service.attach(ferret, pane, origin);
+          return adopted.ok ? ok({ ferret, replayed: true }) : adopted;
+        },
+      ),
   };
 }

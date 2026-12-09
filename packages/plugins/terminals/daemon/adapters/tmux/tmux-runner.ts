@@ -455,7 +455,9 @@ export class TmuxRunner implements Runner {
   /**
    * The live pane of the ferret's own session (`Runner.paneOf`): asked by the session name, every target the exact `=name`.
    * A server or session that is proved not there, or one that holds only dead panes, is `'gone'`; any refusal that proves
-   * nothing (a socket this daemon may not open, a server that went away mid-request) is `undefined`. Only asks.
+   * nothing (a socket this daemon may not open, a server that went away mid-request) is `undefined`. Only asks. It trusts
+   * the session name alone: ids carry random bytes, and only a process on the daemon's own tmux socket could pre-create `fy-<id>`,
+   * which could already drive every pane there.
    */
   async paneOf(ferret: FerretId): Promise<RunnerHandle | 'gone' | undefined> {
     let session: string;

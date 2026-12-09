@@ -3,27 +3,43 @@ import { type WorkerDb, openWorkerDb } from '@ferretry/kernel/worker-db';
 import { type Result, err, ok } from '@ferretry/std';
 import { type FerretId, FerretIdSchema, ReservationsFile, type StartFailure } from '../../../contract/index.ts';
 
-/** The one caller name of every reservation: a request id is only meaningful per caller (`requests` is keyed on both). */
-const CALLER = 'ferrets';
+/**
+ * A request id is only meaningful per PRINCIPAL (who asked: `http:<device | ferret | admin>` for the route, `plugin:<consumer>`
+ * for the port): `requests` is keyed on (caller, request id) and the principal is the caller. Two more rows per request live
+ * under caller names no principal can have (they hold a NUL): the daemon's own binding of the final start (`BIND`) and the mark
+ * that its ferret was recorded (`SPAWNED`).
+ */
+const BIND = '\u0000bind';
+const SPAWNED = '\u0000spawned';
 
 export type ReserveFailure = { readonly code: 'digest-mismatch' } | StartFailure;
 
-/** What a request id already says: the id it was given and the digest it was given for. */
+/** What a request id already says: the id it was given, the digest it was given for, and whether its ferret was ever recorded. */
 export interface Reservation {
   readonly ferret: FerretId;
   readonly digest: string;
+  readonly spawned: boolean;
 }
 
 /**
- * The durable reservations: the ferret id a start WILL have, kept before anything is spawned. Same request id and digest
- * answers the same id (also after a crash); another digest is refused. Every call is deadline-bound and answers a typed
+ * The durable reservations: the ferret id a start WILL have, kept before anything is spawned. Same principal, request id and
+ * digest answers the same id (also after a crash); another digest is refused. Every call is deadline-bound and answers a typed
  * failure, never a stall (`kernel/worker-db`).
  */
 export interface ReservationStore {
-  /** The id for `requestId`: the reserved one on a replay, else `mint()` kept before this resolves. */
-  reserve(requestId: string, digest: string, mint: () => FerretId): Promise<Result<FerretId, ReserveFailure>>;
-  /** What `requestId` holds, `undefined` when nothing; an unreadable store answers a failure (never "nothing"). */
-  peek(requestId: string): Promise<Result<Reservation | undefined, StartFailure>>;
+  /** The id for (`principal`, `requestId`): the reserved one on a replay, else `mint()` kept before this resolves. */
+  reserve(
+    principal: string,
+    requestId: string,
+    digest: string,
+    mint: () => FerretId,
+  ): Promise<Result<FerretId, ReserveFailure>>;
+  /** What the principal's `requestId` holds, `undefined` when nothing; an unreadable store answers a failure (never "nothing"). */
+  peek(principal: string, requestId: string): Promise<Result<Reservation | undefined, StartFailure>>;
+  /** Binds the request id to the DAEMON's digest of the final start (request, origin, parent): another digest is `digest-mismatch`. */
+  bind(principal: string, requestId: string, digest: string): Promise<Result<undefined, ReserveFailure>>;
+  /** Marks that this request id's ferret has a record (idempotent): a replay with no record then means it was removed. */
+  markSpawned(principal: string, requestId: string): Promise<Result<undefined, StartFailure>>;
 }
 
 const unavailable = (): StartFailure => ({
@@ -43,27 +59,35 @@ const ferretOf = (stored: string): FerretId | undefined => {
 
 /** The store over a worker-db database (`reservations.worker.ts`). */
 function workerReservations(db: WorkerDb): ReservationStore {
+  const stamp = async (caller: string, requestId: string, digest: string, result: string) =>
+    await db.mutate({ request: { caller, requestId, digest, result }, statements: [] });
   return {
-    reserve: async (requestId, digest, mint) => {
-      const candidate = mint();
-      const answered = await db.mutate({
-        request: { caller: CALLER, requestId, digest, result: JSON.stringify({ ferret: candidate }) },
-        statements: [],
-      });
+    reserve: async (principal, requestId, digest, mint) => {
+      const answered = await stamp(principal, requestId, digest, JSON.stringify({ ferret: mint() }));
       if (!answered.ok)
         return err(answered.error.kind === 'conflict' ? { code: 'digest-mismatch' as const } : unavailable());
       const ferret = ferretOf(answered.value.result);
       return ferret === undefined ? err(unavailable()) : ok(ferret);
     },
-    peek: async requestId => {
-      const rows = await db.read<{ readonly digest: string; readonly result: string }>(
-        'SELECT digest, result FROM requests WHERE caller = ? AND request_id = ? LIMIT 1',
-        [CALLER, requestId],
+    peek: async (principal, requestId) => {
+      const rows = await db.read<{ readonly caller: string; readonly digest: string; readonly result: string }>(
+        'SELECT caller, digest, result FROM requests WHERE request_id = ? AND caller IN (?, ?) LIMIT 2',
+        [requestId, principal, principal + SPAWNED],
       );
       if (!rows.ok) return err(unavailable());
-      const row = rows.value[0];
+      const row = rows.value.find(each => each.caller === principal);
       const ferret = row === undefined ? undefined : ferretOf(row.result);
-      return ok(row === undefined || ferret === undefined ? undefined : { ferret, digest: row.digest });
+      if (row === undefined || ferret === undefined) return ok(undefined);
+      return ok({ ferret, digest: row.digest, spawned: rows.value.some(each => each.caller === principal + SPAWNED) });
+    },
+    bind: async (principal, requestId, digest) => {
+      const answered = await stamp(principal + BIND, requestId, digest, '{}');
+      if (answered.ok) return ok(undefined);
+      return err(answered.error.kind === 'conflict' ? { code: 'digest-mismatch' as const } : unavailable());
+    },
+    markSpawned: async (principal, requestId) => {
+      const answered = await stamp(principal + SPAWNED, requestId, 'spawned', '{}');
+      return answered.ok ? ok(undefined) : err(unavailable());
     },
   };
 }
@@ -99,9 +123,13 @@ export function lazyReservations(
     }
   };
   return {
-    reserve: async (requestId, digest, mint) => await through(store => store.reserve(requestId, digest, mint)),
-    peek: async requestId =>
-      (await through(store => store.peek(requestId))) as Result<Reservation | undefined, StartFailure>,
+    reserve: async (principal, requestId, digest, mint) =>
+      await through(store => store.reserve(principal, requestId, digest, mint)),
+    peek: async (principal, requestId) =>
+      (await through(store => store.peek(principal, requestId))) as Result<Reservation | undefined, StartFailure>,
+    bind: async (principal, requestId, digest) => await through(store => store.bind(principal, requestId, digest)),
+    markSpawned: async (principal, requestId) =>
+      (await through(store => store.markSpawned(principal, requestId))) as Result<undefined, StartFailure>,
     sweep: async () => {
       await (await open()).db.sweep();
     },

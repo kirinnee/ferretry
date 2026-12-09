@@ -98,6 +98,8 @@ async function inWardenTree(service: FerretsService, ferret: FerretId): Promise<
 }
 
 const RESERVATIONS_OFF = { code: 'failed', reason: 'this daemon keeps no start reservations' } as const;
+/** Who asked, for the reservations: a request id is a namespace per plugin, whatever the plugin passes. */
+const principalOf = (consumer: string): string => `plugin:${consumer}`;
 const REQUEST_ID_REUSED = 'this request id already started a different ferret';
 
 /**
@@ -133,6 +135,7 @@ const REQUEST_ID_REUSED = 'this request id already started a different ferret';
  * answers `limits.yaml` as in effect, read fresh on every call.
  */
 export function ferretsPort(service: FerretsService, consumer: string, gate?: StartGate): FerretsApi {
+  const principal = principalOf(consumer);
   const warden = consumer === WARDEN_PLUGIN;
   const refused = (reason: string): Result<never, { readonly code: 'refused'; readonly reason: string }> =>
     err({ code: 'refused', reason });
@@ -199,14 +202,14 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
       const gated = await gate.start(
         request,
         origin,
-        { requestId, ...(digest === undefined ? {} : { digest }) },
+        { principal, requestId, ...(digest === undefined ? {} : { digest }) },
         admission,
       );
       if (gated.ok) return ok(gated.value.ferret);
       return err(gated.error.code === 'digest-mismatch' ? { code: 'refused', reason: REQUEST_ID_REUSED } : gated.error);
     },
     reserve: async (requestId, digest) =>
-      gate === undefined ? err(RESERVATIONS_OFF) : await gate.reserve(requestId, digest),
+      gate === undefined ? err(RESERVATIONS_OFF) : await gate.reserve(principal, requestId, digest),
     stop: (ferret, how, reason) => service.stop(ferret, how, reason),
     resume: async (ferret, message, options) => {
       // Read once, as the rest of the options are: the check and the forward see the same origin.
