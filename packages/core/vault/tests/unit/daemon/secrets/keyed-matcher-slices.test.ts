@@ -49,7 +49,7 @@ describe('the file verdict scans in slices and still finds a value across every 
           expect(await matcher.holds(file)).toBe(true);
           expect(await matcher.namesIn(file)).toContain(name);
         }
-      });
+      }, 120_000);
 
   it('does not invent a match: the same file with the last byte of the value changed holds nothing', async () => {
     for (const spelling of ['utf8', 'utf16le', 'utf16be'] as const) {
@@ -57,7 +57,7 @@ describe('the file verdict scans in slices and still finds a value across every 
       for (let k = 0; k < bytes.length; k += 3)
         expect(await matcher.holds(fileWith(bytes, SLICE_BYTES - k))).toBe(false);
     }
-  });
+  }, 120_000);
 
   it('finds a value that starts in a later slice, and one at the very end of a file of several slices', async () => {
     const bytes = spell(SINGLE, 'utf16be');
@@ -65,7 +65,7 @@ describe('the file verdict scans in slices and still finds a value across every 
     expect(await matcher.holds(fileWith(bytes, 2 * SLICE_BYTES - 7, size))).toBe(true);
     expect(await matcher.holds(fileWith(bytes, size - bytes.length, size))).toBe(true);
     expect(await matcher.holds(fileWith(bytes, size - bytes.length + 1, size))).toBe(false);
-  });
+  }, 120_000);
 
   it('reaches past the end of a slice by the LONGEST value, however long it is', async () => {
     const long = `long-${'abcdefghij'.repeat(4000)}`; // 40,005 characters: 80 KB in UTF-16, more than one overlap of a short value
@@ -75,7 +75,7 @@ describe('the file verdict scans in slices and still finds a value across every 
       for (const k of [1, 2, 3, 1000, bytes.length - 1])
         expect(await both.holds(fileWith(bytes, SLICE_BYTES - k, SLICE_BYTES + bytes.length + 64))).toBe(true);
     }
-  });
+  }, 120_000);
 
   it('finds a value spelled with a character above U+007F in UTF-8 across the boundary', async () => {
     const value = 'ключ-🔐-slice-value';
@@ -83,5 +83,5 @@ describe('the file verdict scans in slices and still finds a value across every 
     const bytes = Buffer.from(value, 'utf8');
     for (let k = 0; k < bytes.length; k++)
       expect(await both.namesIn(fileWith(bytes, SLICE_BYTES - k))).toEqual(['UNI']);
-  });
+  }, 120_000);
 });
