@@ -47,7 +47,7 @@ const nameOf = (id: string, day = '2026/11/27') =>
   `sessions/${day}/rollout-${day.replaceAll('/', '-')}T09-00-00-${id}.jsonl`;
 const INTO = { folder: '/work/forked-worktree' };
 
-async function world(pooled = true) {
+async function world(pooled = true, hasPool = true) {
   const parent = await mkdtemp(join(tmpdir(), 'ferretry-codex-fork-'));
   parents.push(parent);
   const home = join(parent, 'fy');
@@ -73,7 +73,7 @@ async function world(pooled = true) {
     { home, plugin: 'codex', worktrees: join(parent, 'worktrees') },
     ['agent-homes', 'harness-history'],
     () => undefined,
-    { hardLinkRoots: [], ...pooling },
+    { hardLinkRoots: [], ...(hasPool ? pooling : {}) },
   );
   const listing: { after?: (path: string) => void } = {};
   const roots: typeof nativeRoots = {
@@ -313,6 +313,54 @@ describe('forking a Codex conversation', () => {
     };
     await expect(w.rollouts.fork('f1' as FerretId, { turn: 1 }, INTO)).rejects.toThrow();
     expect(await w.everything()).toEqual(before);
+  });
+
+  test('MUST 3: a home holding more rollouts than one walk may open proves nothing for a fork, and writes nothing', async () => {
+    const w = await world();
+    await w.source(marker => conversation(A, marker, 2));
+    // The same conversation forks while the walk can see every rollout.
+    await expect(w.rollouts.fork('f1' as FerretId, { turn: 1 }, INTO)).resolves.toBeDefined();
+    const day = w.pool('sessions/2026/11/27');
+    await mkdir(day, { recursive: true });
+    // More than the walk's 4,000-rollout allowance of other conversations, none of them this ferret's (no correlation marker); only the cap makes the walk incomplete.
+    const others = Array.from({ length: 4_001 }, (_, index) => index);
+    for (let from = 0; from < others.length; from += 250)
+      await Promise.all(
+        others.slice(from, from + 250).map(async index => {
+          const id = `019fab95-0000-7000-8000-${String(index).padStart(12, '0')}`;
+          await writeFile(join(day, `rollout-2026-11-27T09-00-00-${id}.jsonl`), header(id, '/somewhere/else'));
+        }),
+      );
+    const before = await w.everything();
+
+    await expect(w.rollouts.fork('f1' as FerretId, { turn: 1 }, INTO)).rejects.toThrow(/nothing to fork/u);
+
+    expect(await w.everything()).toEqual(before);
+  }, 600_000);
+
+  test('a Codex with no shared history cannot hold a fork: it refuses and writes nothing', async () => {
+    const w = await world(false, false);
+    const file = await w.source(marker => conversation(A, marker, 2));
+    const before = await readFile(file, 'utf8');
+
+    await expect(w.rollouts.fork('f1' as FerretId, { turn: 1 }, INTO)).rejects.toThrow(/keeps no shared history/u);
+
+    expect(await readFile(file, 'utf8')).toBe(before);
+  });
+
+  test('MUST 3: a source rewritten in place after its proof, under the same descriptor, no longer matches and forks nothing', async () => {
+    const w = await world();
+    const file = await w.source(marker => conversation(A, marker, 2));
+    const before = await w.everything();
+    // The same file (same inode, so the held descriptor still names it), now another conversation.
+    w.time.onNow = () => writeFileSync(file, conversation('019fab95-0000-7000-8000-000000000b0b', w.agent('f1'), 2));
+
+    await expect(w.rollouts.fork('f1' as FerretId, { turn: 1 }, INTO)).rejects.toThrow(
+      /no longer matches its proved header/u,
+    );
+
+    const after = await w.everything();
+    expect(Object.keys(after)).toEqual(Object.keys(before));
   });
 
   test('MUST 5: a dependent subagent cut refuses before any pool write; a cut before it works', async () => {

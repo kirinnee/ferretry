@@ -1,0 +1,12 @@
+# Descriptor-parity changes for packages/plugins/projects. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	DELETE /v1/projects/:id	added	new in 5.0: no counterpart in today's table (design §3.3)
+route	GET /v1/projects/folders	added	new in r9 (B6): the folder explorer behind the project picker; names under the home only, never a private folder
+route	POST /v1/projects/folders	added	new in r9 (B6): makes one owner-only folder for the project picker; filesystem configure
+route	GET /v1/projects/:id/repos	added	new in r9 (B5): the git repositories found inside a registered project folder; filesystem use
+route	PUT /v1/projects/:id/accounts	added	new in r9 (B5): which git accounts a project uses (ids only); filesystem configure
+route	GET /v1/projects/:id/files	added	new in &F6061 U5: the project file finder, names only and searched on the daemon; a person's filesystem use, never file content
+route	GET /v1/projects/:id/files/status	added	new in &F6061 U5: the coverage block of a project's file index (counts and folder names) for a badge; filesystem use
+route	POST /v1/projects/:id/files/rescan	added	new in &F6061 U5: starts a rebuild of an in-memory file index; reads the folder and writes nothing on the host, so filesystem use
+route	POST /v1/projects/:id/repos	added	new in F-101: clone another repository into an existing project; filesystem configure, a person's act

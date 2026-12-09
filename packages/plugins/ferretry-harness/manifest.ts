@@ -58,6 +58,12 @@ export default definePlugin({
         ...FLEET_USE,
         audit: { record: FERRETRY_APP_CALLED_AUDIT },
         guard: 'secrets',
+        // NOT naturally idempotent: a repeat would run the MCP tool a second time. The kernel keeps a receipt for the (caller, route,
+        // request id) key (CORE-6b): a repeat of the same id is answered from it and never reaches the agent again, and after a crash
+        // between the call and its answer a repeat is `409 outcome_unknown`. The client then reads the audit log, whose
+        // `ferretry-harness.app-called` row (names only) is the one durable trace that this ferret's call was made, instead of sending
+        // a new id. The client must send `x-fy-request-id` (an idempotent route refuses a call without one).
+        idempotent: { reconcile: 'GET /v1/audit' },
       }),
     ],
   },

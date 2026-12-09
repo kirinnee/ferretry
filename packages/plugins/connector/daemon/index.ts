@@ -7,6 +7,7 @@ import { ConnectorMcpEndpoint } from './adapters/mcp/mcp-endpoint.ts';
 import { GateConnectorAudit } from './lib/audit.ts';
 import { KernelConnectorCallsLog } from './lib/mcp/calls-log.ts';
 import { ConnectorTextGuard } from './lib/mcp/redaction.ts';
+import { storedSecretMask } from './lib/mcp/stored-secret-mask.ts';
 import { ConnectorToolbox } from './lib/mcp/toolbox.ts';
 import { ConnectorService } from './lib/service.ts';
 
@@ -35,7 +36,7 @@ export default implementDaemon(manifest, {
           delegate: kernel.delegate,
           toolbox: new ConnectorToolbox({
             daemonGrants: () => ctx.needs.gate.policy()?.grants,
-            guard: new ConnectorTextGuard(async text => await kernel.redaction.read(scope => scope.text(text))),
+            guard: new ConnectorTextGuard(storedSecretMask(kernel.redaction)),
             callsLog: new KernelConnectorCallsLog(kernel.state),
             audit,
             now: clock.now,

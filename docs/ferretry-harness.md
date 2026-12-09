@@ -63,6 +63,15 @@ content-addressed (`apps/<sha256>.html`, at most 2 MiB) and emits an `AppRef`; t
 Audit: `ferretry-harness.app-called`, naming the ferret and the tool, never the arguments or the result ([audit.md](audit.md)). Both
 routes answer `503` until the daemon half is built.
 
+**A call runs a tool, so it runs once per request id.** The call route is `idempotent` (CORE-6b): the caller sends
+`x-fy-request-id` (one fresh id per app call; a retry of that call reuses it, and a call without one is `400 missing_request_id`).
+A repeat of the same id is answered from the kept receipt and never reaches the agent, so the tool does not run twice. If the
+daemon went away between the call and its answer, the repeat is `409 outcome_unknown` and the route is never run again. The
+route's reconcile read is `GET /v1/audit` (the `ferretry-harness.app-called` row is the one durable trace of a call), which needs
+`pairing.configure`: **a device holding only `fleet.use` cannot run it**, so after a `409 outcome_unknown` that caller is told the
+outcome is unknown and must not retry on its own; the person decides whether to ask again, under a new id. No call log of its
+own exists yet.
+
 ### What binds a call, and what does not
 
 - **The server is bound twice.** The daemon looks the app up in THAT ferret's own record and sends that record's `server` with the
