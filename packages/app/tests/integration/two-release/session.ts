@@ -56,7 +56,8 @@ export interface AppSession {
   /** How many sockets this session has dialled that are still connecting or open: what a stop of the daemon would wait on. */
   openSockets(): number;
   /** Reads the connection to the daemon once its first inventory answer is in. */
-  ready(): Promise<void>;
+  /** `daemonVersion`: also wait for the daemon's version (its health read lands on its own; a link that cannot reach health never gets one). */
+  ready(options?: { readonly daemonVersion?: boolean }): Promise<void>;
   /** Drops the pairing (stopping the client) and closes the sealed session, so nothing outlives the test. */
   close(): void;
   /** With {@link ProductionCarrier}: every socket URL the registered Connections router dialled, in order. */
@@ -391,13 +392,25 @@ export async function openApp(
       if (latest === undefined) throw new Error('the runtime has not connected yet');
       return latest;
     },
-    ready: async () => {
-      // `connection` opens the session on the first ask; the client's bootstrap read then fills the inventory.
-      await poll(() => {
-        const connection = runtime.connection(daemonId);
-        if (connection.kind === 'unreachable') throw new Error('the app could not open a session to the daemon');
-        return connection.kind === 'connected' && connection.client.inventory !== undefined ? true : undefined;
-      }, 'the app to read the daemon’s plugin inventory');
+    ready: async options => {
+      // `connection` opens the session on the first ask; the client's bootstrap read then fills the inventory. The health read
+      // (the daemon's version and build stamp) is started beside it and lands when it answers, never gating a call (70f1aadbe4):
+      // the sentences say which side is older only once it has, so a scenario that reads them asks for it (`daemonVersion`); a
+      // scenario whose link cannot reach health (a relay only, blocked) never gets one and must not wait for it.
+      await poll(
+        () => {
+          const connection = runtime.connection(daemonId);
+          if (connection.kind === 'unreachable') throw new Error('the app could not open a session to the daemon');
+          return connection.kind === 'connected' &&
+            connection.client.inventory !== undefined &&
+            (options?.daemonVersion !== true || connection.client.daemonVersion !== undefined)
+            ? true
+            : undefined;
+        },
+        options?.daemonVersion === true
+          ? 'the app to read the daemon’s plugin inventory and its version'
+          : 'the app to read the daemon’s plugin inventory',
+      );
     },
   };
 }

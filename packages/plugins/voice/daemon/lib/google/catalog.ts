@@ -136,12 +136,6 @@ export const GOOGLE_SMALL_MODEL: EngineFile = {
 };
 
 /**
- * What the small model needs free to load: its measured peak resident memory, 405 to 440 MiB (native MediaPipe 1.2.3, 30 clips, measured
- * on the build box), rounded up to the top of that range. The larger model's check (`LOAD_HEADROOM_BYTES` plus its files) is not used for it.
- */
-export const GOOGLE_SMALL_MEMORY_BYTES = 440 * 1024 * 1024;
-
-/**
  * The one line each choice shows in Settings. Every number is one measured on the build box (the release notes, same 30-clip bench):
  * the downloads are the pinned sizes; the word errors on technical speech are 27.9% for the small model and 12.6% for the larger one.
  */
@@ -175,8 +169,8 @@ export interface GoogleParts {
   readonly target: GoogleTarget | undefined;
   /** The model it reads (the shipped one; a suite names a tiny one). */
   readonly model: EngineFile;
-  /** The smaller model a person can choose, and what loading it needs free. Absent: this engine has the one model only. */
-  readonly small?: { readonly model: EngineFile; readonly memoryBytes: number };
+  /** The smaller model a person can choose. Absent: this engine has the one model only. */
+  readonly small?: { readonly model: EngineFile };
   /** This machine's `<platform>-<arch>`, for the sentence that says why there is no Google engine. */
   readonly platform: string;
 }

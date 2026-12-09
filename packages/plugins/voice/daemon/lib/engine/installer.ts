@@ -21,16 +21,8 @@ async function get(http: HttpPort, url: string): Promise<Response> {
   throw new VoiceEngineError('download_failed', 'A speech file kept redirecting; the download was stopped.');
 }
 
-/**
- * Downloads ONE pinned file into memory, hashing as it arrives. The buffer is allocated at the pinned size, so a
- * server that sends more is refused as soon as it overruns and the file never needs a second copy. Only bytes whose
- * size AND SHA-256 equal the pin are returned.
- */
-export async function download(
-  http: HttpPort,
-  file: EngineFile,
-  onBytes: (received: number) => void,
-): Promise<Uint8Array> {
+/** The response for one pinned file, or the sentence that says why there is none. */
+async function open(http: HttpPort, file: EngineFile): Promise<Response & { readonly body: ReadableStream }> {
   let response: Response;
   try {
     response = await get(http, file.url);
@@ -43,6 +35,53 @@ export async function download(
       'download_failed',
       `${file.label} could not be downloaded (the server said ${response.status}).`,
     );
+  return response as Response & { readonly body: ReadableStream };
+}
+
+/**
+ * The chunks of ONE pinned file as they arrive, never held: a server that sends more than the pinned size is refused as soon as
+ * it overruns, and `onBytes` is told each chunk's size. Their size and SHA-256 are checked where they are written (the bulk
+ * lane), so a file that is not the pin is never kept.
+ */
+async function chunksOf(
+  http: HttpPort,
+  file: EngineFile,
+  onBytes: (received: number) => void,
+): Promise<AsyncIterable<Uint8Array>> {
+  // The connection is made BEFORE anything is saved: a server that is down or refuses is a failed download, said as one.
+  const response = await open(http, file);
+  return (async function* () {
+    let received = 0;
+    try {
+      for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+        if (received + chunk.byteLength > file.bytes)
+          throw new VoiceEngineError(
+            'hash_mismatch',
+            `${file.label} is not the file this version expects, so it was thrown away.`,
+          );
+        received += chunk.byteLength;
+        onBytes(chunk.byteLength);
+        yield chunk;
+      }
+    } catch (error) {
+      if (error instanceof VoiceEngineError) throw error;
+      throw new VoiceEngineError('download_failed', `${file.label} stopped downloading part way.`, { cause: error });
+    }
+  })();
+}
+
+/**
+ * Downloads ONE pinned file into memory, hashing as it arrives (only for a file that is not a model: Google's wheel, which is
+ * unzipped in memory). The buffer is allocated at the pinned size, so a
+ * server that sends more is refused as soon as it overruns and the file never needs a second copy. Only bytes whose
+ * size AND SHA-256 equal the pin are returned.
+ */
+export async function download(
+  http: HttpPort,
+  file: EngineFile,
+  onBytes: (received: number) => void,
+): Promise<Uint8Array> {
+  const response = await open(http, file);
   const bytes = new Uint8Array(file.bytes);
   const hash = createHash('sha256');
   let received = 0;
@@ -101,8 +140,9 @@ export async function ensureRoom(files: EngineFilesPort, missing: readonly Engin
 }
 
 /**
- * Installs every missing file, one at a time (peak memory is the largest file, 652 MB), writing each only after it
- * verified. A file already present at its pinned size is kept: it was verified when written. Before anything is
+ * Installs every missing file, one at a time, each streamed to the voice host's bulk lane as it arrives (no file is ever held in
+ * the daemon) and put on its name only when it is exactly the pin. A file already present at its pinned size is kept: it was
+ * verified when written. Before anything is
  * downloaded the models folder must have room for the MISSING files plus {@link DISK_MARGIN_BYTES}, or the install
  * refuses with `no_disk` and a sentence that says how much is needed and how much is free. `onBytes` is called with
  * each chunk's size for the progress bar.
@@ -118,11 +158,6 @@ export async function installFiles(
   if (missing.length === 0) return;
   await ensureRoom(files, missing);
   for (const file of missing) {
-    const bytes = await download(http, file, onBytes);
-    try {
-      await files.write(file, bytes);
-    } catch (error) {
-      throw new VoiceEngineError('write_failed', `${file.label} could not be saved on this machine.`, { cause: error });
-    }
+    await files.put(file, await chunksOf(http, file, onBytes));
   }
 }
