@@ -525,6 +525,7 @@ import {
   BoardGateCheck,
   BoardService,
   BoardSweep,
+  staleNudgePrefix,
   type BoardThreads,
   BoardTurnCheck,
   CardStartRefused,
@@ -10610,6 +10611,15 @@ export function buildWorld(overrides: RunOverrides, seams: WorldSeams): DaemonWo
         guard: boardSessions,
         memory: new FileSweepMemory(join(paths.state, 'board'), stateFiles, boardDiagnostics),
         nudges: {
+          // A stale nudge for this card still `queued` for that ferret: see `BoardNudgeSender.waiting`.
+          waiting: async (sessionId, taskId) => {
+            const id = tryParseSessionId(sessionId);
+            if (id === undefined) return false;
+            const prefix = staleNudgePrefix({ id: taskId });
+            return (await sessionQueue.list(id)).some(
+              message => message.state === 'queued' && message.sender === 'daemon' && message.text.startsWith(prefix),
+            );
+          },
           // A stale nudge was routed by the plan (assignee, else nearest live lead, else owner); a go-ahead still
           // goes to the assignee's lead when the assignee is a sub-ferret.
           send: async (sessionId, message, kind) => {

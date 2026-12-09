@@ -1292,7 +1292,7 @@ never keeps its parent from being `orphaned`; an assigned or started child does.
 
 The **sweep** (`packages/daemon/src/lib/board/sweep.ts`) ticks on its own and does three things. It closes a helper whose ferret ended and hands any other card of an ended ferret back to its lead ([above](#a-finished-helpers-card-goes-back-to-its-lead)). It nudges the ferret
 of a stale card ([who a board alert is for](#who-a-board-alert-is-for)), at most once per card per `staleAfter`
-however the recipient changes, never one that declared a wait, never for a card that is blocked or whose ask is open.
+however the recipient changes, never one that declared a wait, never for a card that is blocked or whose ask is open, never for a card in a shipped (Merged) lane, and never while an earlier nudge about the same card is still queued, undelivered, for that ferret (a stuck queue holds one, not one per threshold).
 It also queues quiet events: a child's move, block, drop or new blocking ask goes to its lead, and `&F20 unblocked`
 goes to a dependent's assignee. Quiet events ride the next message and never start a turn
 ([ferret-messages.md](ferret-messages.md#board-events-that-ride-the-next-message)). The first sight of a card is a

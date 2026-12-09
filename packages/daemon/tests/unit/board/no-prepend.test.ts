@@ -222,7 +222,10 @@ describe('board news', () => {
       sessions: new FakeSessions(),
       guard: new FakeSessions(),
       memory: { read: async () => memory, write: async () => undefined },
-      nudges: { send: async (sessionId, message) => void sent.push(`${sessionId}: ${message}`) },
+      nudges: {
+        send: async (sessionId, message) => void sent.push(`${sessionId}: ${message}`),
+        waiting: async () => false,
+      },
       clock: { now: () => NOW },
       diagnostics: { warn: () => undefined },
     });

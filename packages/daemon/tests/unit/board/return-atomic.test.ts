@@ -151,7 +151,7 @@ const harness = (sessions: LanedSessions) => {
     sessions: roster,
     guard: roster,
     memory: { read: async () => EMPTY_SWEEP_MEMORY, write: async () => undefined },
-    nudges: { send: async () => undefined },
+    nudges: { send: async () => undefined, waiting: async () => false },
     clock: { now: () => NOW },
     diagnostics: { warn: () => undefined },
   });

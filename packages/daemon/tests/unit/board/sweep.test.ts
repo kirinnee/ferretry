@@ -212,6 +212,17 @@ describe('the sweep plan: nudges', () => {
     should(plan.nudges).eql([]);
   });
 
+  it('should nudge nobody for a card whose work shipped: a Merged card has nothing left for its ferret to do', () => {
+    // Arrange
+    const merged = staleCard({ id: 'F1', laneId: 'merged' }, { lastTouchedAt: ago(4 * 24 * HOUR) });
+
+    // Act
+    const plan = planSweep(EMPTY_SWEEP_MEMORY, board(merged), everyone, NOW);
+
+    // Assert
+    should(plan.nudges).eql([]);
+  });
+
   it('should forget closed, dropped and vanished cards, and keep what it saw of the open ones', () => {
     // Arrange
     const memory: SweepMemory = {
@@ -376,6 +387,7 @@ const tickWorld = (swept: SweepBoard, memory: SweepMemory, failing: ReadonlySet<
         if (failing.has(sessionId)) throw new Error('composer busy');
         sent.push({ sessionId, message });
       },
+      waiting: async () => false,
     },
     clock: { now: () => NOW },
     diagnostics: { warn: message => warnings.push(message) },
@@ -460,5 +472,49 @@ describe('the board sweep tick', () => {
     should(second).eql({ nudged: [], unblocked: [], closed: [], returned: [] });
     should(third).eql({ nudged: [], unblocked: [], closed: [], returned: [] });
     should(world.store.written).have.length(2);
+  });
+});
+
+describe('the board sweep tick: no pile-up on a stuck queue', () => {
+  const stuck = view(
+    { id: 'F7', assignee: 'lead', laneId: 'implement' },
+    { activity: 'stale', lastTouchedAt: ago(3 * HOUR) },
+  );
+
+  it('should queue exactly one waiting stale nudge for a card while the first is still undelivered', async () => {
+    // Arrange: a ferret whose queue is blocked, so nothing it was sent is ever delivered.
+    const waitingQueue: { sessionId: string; message: string }[] = [];
+    let now = NOW;
+    const store = new MemoryStore(EMPTY_SWEEP_MEMORY);
+    const ports: BoardSweepPorts = {
+      board: {
+        sweepBoard: async () => board(stuck),
+        closeEndedHelper: async () => false,
+        returnToLead: async () => false,
+      },
+      sessions: new FakeSessions(everyone),
+      guard: new FakeSessions(everyone),
+      memory: store,
+      nudges: {
+        send: async (sessionId, message) => void waitingQueue.push({ sessionId, message }),
+        waiting: async (sessionId, taskId) =>
+          waitingQueue.some(
+            item => item.sessionId === sessionId && item.message.startsWith(`&${taskId} has had no activity`),
+          ),
+      },
+      clock: { now: () => now },
+      diagnostics: { warn: () => undefined },
+    };
+    const sweep = new BoardSweep(ports);
+
+    // Act: two staleness ticks, each past the lane's threshold.
+    const first = await sweep.tick();
+    now = new Date(NOW_MS + 3 * HOUR).toISOString();
+    const second = await sweep.tick();
+
+    // Assert
+    should(first.nudged).eql(['F7']);
+    should(second.nudged).eql([]);
+    should(waitingQueue).have.length(1);
   });
 });

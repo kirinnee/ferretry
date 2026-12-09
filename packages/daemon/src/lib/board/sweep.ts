@@ -13,7 +13,8 @@
  *    card's OWNER (its creator) only when nobody in that line is left, and an interactive session last of all
  *    ({@link noticeRecipient}). At most once per card per its lane's `staleAfter` whoever it goes to; never
  *    to a session that declared a wait; never for a waiting card (a waiting card is not stale, by
- *    derivation).
+ *    derivation), never for a shipped (Merged) card, and never while an earlier nudge about the same card is still
+ *    waiting in that session's queue (a stuck queue must not pile them up).
  * 2. **A dependent card's assignee is told it can go ahead** once its last blocker ships:
  *    `&F20 can go ahead: &F18 merged.` Nobody else is.
  *
@@ -130,9 +131,13 @@ export const formatIdle = (ms: number): string => {
   return hours < 48 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 };
 
+/** How every stale nudge about a card begins: what tells a queued one from any other message. */
+export const staleNudgePrefix = (card: Pick<BoardTaskView, 'id'>): string =>
+  `${formatTaskRef(card)} has had no activity for `;
+
 /** The nudge a stale card's ferret is sent. */
 export const nudgeMessage = (card: Pick<BoardTaskView, 'id'>, idleMs: number, lane: string): string =>
-  `${formatTaskRef(card)} has had no activity for ${formatIdle(idleMs)} in ${lane}. Move it, note why, block it, or drop it.`;
+  `${staleNudgePrefix(card)}${formatIdle(idleMs)} in ${lane}. Move it, note why, block it, or drop it.`;
 
 /** What a dependent card's assignee is told once its last blocker ships: `&F20 can go ahead: &F18 merged.` */
 const unblockedMessage = (card: Pick<BoardTaskView, 'id'>, shipped: readonly string[]): string =>
@@ -241,7 +246,8 @@ export const planSweep = (memory: SweepMemory, board: SweepBoard, roster: Sessio
     seen[view.id] = { blockedBy: view.blockedBy.map(refKey) };
     const last = memory.nudged[view.id];
     if (last !== undefined) nudged[view.id] = last;
-    if (view.activity !== 'stale') continue;
+    // A shipped (Merged) card has nothing left for its ferret to do: it waits on a release, not on a nudge.
+    if (view.activity !== 'stale' || cardCategory(view, board.laneSets) === 'shipped') continue;
     const staleAfter = cardStaleAfterMs(view, board);
     if (staleAfter === null || (last !== undefined && nowMs - Date.parse(last) < staleAfter)) continue;
     const sessionId = nudgeRecipient(view, roster);
@@ -272,6 +278,11 @@ export interface SweepMemoryStore {
 interface BoardNudgeSender {
   /** `kind` lets a sender treat a stale nudge (already routed to its recipient) apart from a go-ahead. */
   send(sessionId: string, message: string, kind: BoardNudge['kind']): Promise<void>;
+  /**
+   * Whether an earlier stale nudge about this card is still waiting, undelivered, in the session's queue. A stuck
+   * queue (a dialog nobody answers) otherwise takes one every threshold: 62 piled up over 5 days.
+   */
+  waiting(sessionId: string, taskId: BoardTaskId): Promise<boolean>;
 }
 
 export interface BoardSweepPorts {
@@ -339,6 +350,9 @@ export class BoardSweep {
     const unblocked: BoardTaskId[] = [];
     const seen = { ...plan.memory.seen };
     for (const nudge of plan.nudges) {
+      // Skipped, not recorded: the next tick asks again, and nudges once the waiting one has been delivered.
+      if (nudge.kind === 'stale' && (await this.ports.nudges.waiting(nudge.sessionId, nudge.taskId).catch(() => false)))
+        continue;
       await this.ports.nudges.send(nudge.sessionId, nudge.message, nudge.kind).then(
         () => (nudge.kind === 'stale' ? nudged : unblocked).push(nudge.taskId),
         (error: unknown) => {

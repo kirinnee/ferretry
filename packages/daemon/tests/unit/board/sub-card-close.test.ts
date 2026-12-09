@@ -306,7 +306,7 @@ describe('closing a helper whose ferret ended', () => {
       sessions: new FakeSessions(gone),
       guard: new FakeSessions(gone),
       memory: { read: async () => EMPTY_SWEEP_MEMORY, write: async () => undefined },
-      nudges: { send: async () => undefined },
+      nudges: { send: async () => undefined, waiting: async () => false },
       clock: { now: () => NOW },
       diagnostics: { warn: message => warnings.push(message) },
     });
@@ -335,7 +335,7 @@ describe('closing a helper whose ferret ended', () => {
       sessions: new FakeSessions(gone),
       guard: new FakeSessions(gone),
       memory: { read: async () => EMPTY_SWEEP_MEMORY, write: async () => undefined },
-      nudges: { send: async () => undefined },
+      nudges: { send: async () => undefined, waiting: async () => false },
       clock: { now: () => NOW },
       diagnostics: { warn: message => warnings.push(message) },
     });

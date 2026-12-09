@@ -252,7 +252,7 @@ describe('the sweep returning an ended ferret’s card', () => {
       sessions: new FakeSessions(rosterWithEnded('completed')),
       guard: new FakeSessions(rosterWithEnded('completed')),
       memory: { read: async () => EMPTY_SWEEP_MEMORY, write: async () => undefined },
-      nudges: { send: async () => undefined },
+      nudges: { send: async () => undefined, waiting: async () => false },
       clock: { now: () => NOW },
       diagnostics: { warn: () => undefined },
     });
@@ -288,7 +288,7 @@ describe('the sweep returning an ended ferret’s card', () => {
       sessions: new FakeSessions(rosterWithEnded('completed')),
       guard: new FakeSessions(rosterWithEnded('completed')),
       memory: { read: async () => EMPTY_SWEEP_MEMORY, write: async () => undefined },
-      nudges: { send: async () => undefined },
+      nudges: { send: async () => undefined, waiting: async () => false },
       clock: { now: () => NOW },
       diagnostics: { warn: message => warnings.push(message) },
     });
@@ -376,7 +376,7 @@ const tickWithRosterChange = async (options: {
     sessions,
     guard: sessions,
     memory: { read: async () => EMPTY_SWEEP_MEMORY, write: async () => undefined },
-    nudges: { send: async () => undefined },
+    nudges: { send: async () => undefined, waiting: async () => false },
     clock: { now: () => NOW },
     diagnostics: { warn: () => undefined },
   });
