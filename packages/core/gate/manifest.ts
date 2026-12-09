@@ -101,6 +101,7 @@ export default definePlugin({
       }),
       // Tighten from anywhere, loosen only at the machine (G111–G116).
       route('PATCH /v1/security', {
+        naturallyIdempotent: 'it sets the named settings to the values given; the same values again change nothing',
         minimum: 'operator',
         caller: 'person',
         capability: cap('pairing', 'configure'),
@@ -129,6 +130,7 @@ export default definePlugin({
       }),
       // Not route-gated: may this caller change X is asked per capability in the patch (G122, G123).
       route('PATCH /v1/grants', {
+        naturallyIdempotent: 'it sets the named grants to the values given; the same values again change nothing',
         minimum: 'operator',
         caller: 'person',
         noStore: true,
