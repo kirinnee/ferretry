@@ -10,6 +10,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import { err, ok, type Result } from '@ferretry/std';
 import { buildCodexLaunchArgv, codexCompactPrompt, codexExecChain } from '../../lib/index.ts';
+import { pinnedLaunchPrefix } from '../../lib/pinned.ts';
 import { settingsFlags } from '../../lib/settings.ts';
 import { CODEX_LAUNCH_SETTINGS, type HarnessConfig } from '../../../contract/index.ts';
 import { CODEX_QUESTIONS_OFF, codexFixedArguments, codexPermissionArguments } from '../../lib/fixed-layer.ts';
@@ -52,6 +53,8 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
       'env',
       `CODEX_HOME=${spec.home}`,
       ...(sqliteHome === undefined ? [] : [`CODEX_SQLITE_HOME=${sqliteHome}`]),
+      // Ferretry's own copy needs its `codex-path` (rg, ...) first on PATH, as Codex's npm launcher puts it; no other copy does.
+      ...pinnedLaunchPrefix(executable),
       ...buildCodexLaunchArgv({
         executable,
         settingsFlags: settingsFlags(items),

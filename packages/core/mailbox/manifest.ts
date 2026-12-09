@@ -71,8 +71,26 @@ export default definePlugin({
         audit: { record: TURN_INTERRUPTED_AUDIT },
         ...ACK,
       }),
-      route('GET /v1/ferrets/:ferretId/sends', { ...FERRET, ...FLEET_USE, ...READ, ...SECRETS }),
-      route('GET /v1/ferrets/:ferretId/queue', { ...FERRET, ...FLEET_USE, ...READ, ...SECRETS }),
+      // HELD ON THE DEVICE (`keep`, perf PR 5): the chat draws its last ledger and queue before the daemon answers.
+      // At rest: the same redacted rows a live read returns (one `Redaction.read`; the person's own sent and queued
+      // words, never a secret value), in the device's sealed per-daemon store, wiped on unpair, 4403 and a narrowed
+      // standing. DISPLAY ONLY there: the outbox is the only sender. `noStore` is dropped because a held route cannot be.
+      route('GET /v1/ferrets/:ferretId/sends', {
+        ...FERRET,
+        noStore: false,
+        keep: true,
+        ...FLEET_USE,
+        ...READ,
+        ...SECRETS,
+      }),
+      route('GET /v1/ferrets/:ferretId/queue', {
+        ...FERRET,
+        noStore: false,
+        keep: true,
+        ...FLEET_USE,
+        ...READ,
+        ...SECRETS,
+      }),
       route('PATCH /v1/ferrets/:ferretId/queue/:messageId', {
         ...FERRET,
         ...FLEET_USE,

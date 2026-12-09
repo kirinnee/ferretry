@@ -5,7 +5,9 @@
  * Every style x its default palette x light + dark, at 390 / 768 / 1440 / 1860, for three states of the page:
  *   - `ready`    both tools signed in (the page was shown, then both signed in): every row Ready, nothing to press but Next;
  *   - `one`      Claude is Ready, Codex needs a sign-in: its row is open with Sign in and Use an API key;
- *   - `signing`  Sign in pressed on Codex: its OWN flow (the real Logins panel) shows its link inside the row's detail.
+ *   - `signing`  Sign in pressed on Codex: its OWN flow (the real Logins panel) shows its link inside the row's detail;
+ *   - `personal` / `work`  as `one`, but every login file already names that pool (the Personal / Work choice shows it chosen).
+ * Every state draws ONE two-way Personal / Work choice per login that exists (here both tools': two), nothing chosen unless a file names it.
  * Each look runs: the O1 frame geometry (block centred, actions 32px under the content, or stuck in view on a long page), no sideways
  * overflow, every row 44-88px tall, ONE pill per row, text contrast >= 4.5:1 (a LOUD style's contrast is a warning), the keyboard
  * focus ring on every stop, and ONE primary (while a flow is open its own "Finish sign-in" form answer is the second, declared). Then every palette on one style at 390 and 1440.
@@ -100,7 +102,7 @@ interface Row {
 const rows: Row[] = [];
 
 const WIDTHS = [390, 768, 1_440, 1_860] as const;
-const SCENES = ['ready', 'one', 'signing'] as const;
+const SCENES = ['ready', 'one', 'signing', 'personal', 'work'] as const;
 type SceneName = (typeof SCENES)[number];
 
 const isPhone = (width: number): boolean => width < 600;
@@ -131,9 +133,10 @@ const load = async (
   mode: 'light' | 'dark',
 ): Promise<void> => {
   await tab.goto(
-    `${server?.url.origin ?? ''}/?state=${scene === 'signing' ? 'signing' : scene}&style=${style}&palette=${palette}&mode=${mode}&motion=reduced`,
+    `${server?.url.origin ?? ''}/?state=${scene === 'personal' || scene === 'work' ? `one&pool=${scene}` : scene}&style=${style}&palette=${palette}&mode=${mode}&motion=reduced`,
   );
   await tab.waitForSelector('[data-choice="claude-code"]');
+  await tab.waitForSelector('[data-pool-choice="codex-main"]');
   if (scene === 'ready') {
     // Both tools were signed out when the page was shown; a moment later the machine says both are signed in.
     await tab.waitForSelector('[data-choice="codex"] .fy-cl__pill[data-status="ready"]');
@@ -164,6 +167,20 @@ const read = async (tab: Page) =>
     ways: [...document.querySelectorAll('[data-sign-in-way]')].map(way => way.getAttribute('data-sign-in-way')),
     flows: document.querySelectorAll('[data-sign-in-detail] [data-sign-in-steps]').length,
     label: document.querySelector('[data-step-progress]')?.textContent ?? '',
+    pools: [...document.querySelectorAll<HTMLElement>('[data-pool-choice]')].map(group => {
+      const box = group.getBoundingClientRect();
+      return {
+        id: group.getAttribute('data-pool-choice') ?? '',
+        words: [...group.querySelectorAll('[role="radio"]')].map(radio => radio.textContent ?? ''),
+        checked: [...group.querySelectorAll('[aria-checked="true"]')].map(
+          radio => radio.getAttribute('data-segment') ?? '',
+        ),
+        segmentHeight: Math.min(
+          ...[...group.querySelectorAll('[role="radio"]')].map(radio => radio.getBoundingClientRect().height),
+        ),
+        inside: box.left >= 0 && box.right <= document.documentElement.clientWidth,
+      };
+    }),
   }));
 
 /** One look through every hard and soft check. */
@@ -211,6 +228,15 @@ const measureLook = async (
     if (row.pills.length !== 1) fails.push(`${row.id} has ${row.pills.length} pills`);
   }
   if (!page.label.includes('Sign in')) fails.push(`the step bar is not named: ${page.label}`);
+  if (page.pools.length !== 2) fails.push(`${page.pools.length} Personal / Work choices, not one per login (2)`);
+  const pooled = scene === 'personal' || scene === 'work' ? scene : undefined;
+  for (const pool of page.pools) {
+    if (pool.words.join('/') !== 'Personal/Work') fails.push(`${pool.id} offers ${pool.words.join('/')}`);
+    if (pool.checked.join(',') !== (pooled ?? ''))
+      fails.push(`${pool.id} shows ${pool.checked.join(',') || 'nothing'} chosen`);
+    if (pool.segmentHeight < 44) fails.push(`${pool.id} segments are ${pool.segmentHeight}px tall`);
+    if (!pool.inside) fails.push(`${pool.id} runs off the screen`);
+  }
   const statusOf = (id: string) => page.rows.find(row => row.id === id)?.status;
   if (scene === 'ready') {
     if (statusOf('claude-code') !== 'ready' || statusOf('codex') !== 'ready') fails.push('a row is not Ready');
@@ -220,7 +246,7 @@ const measureLook = async (
     if (statusOf('codex') !== 'needs-sign-in')
       fails.push(`Codex is ${statusOf('codex') ?? 'missing'}, not needing a sign-in`);
   }
-  if (scene === 'one' && page.ways.join(',') !== 'sign-in,key')
+  if ((scene === 'one' || pooled !== undefined) && page.ways.join(',') !== 'sign-in,key')
     fails.push(`the open row offers ${page.ways.join(',')}`);
   if (scene === 'signing' && page.flows !== 1) fails.push(`${page.flows} flows open, not Codex's one`);
 
@@ -331,7 +357,9 @@ const measureAgy = async (
   const centre = await blockCentred(tab);
   const attached = await actionsAttached(tab);
   if (!centre.overflows) {
-    if (centre.share < 0.3 || centre.share > 0.52) fails.push(`centred ${centre.share.toFixed(3)}`);
+    // Beside Codex (its login carries a Personal / Work choice) the page is taller and the share drifts further toward the middle.
+    const highest = scene.startsWith('codex') ? 0.6 : 0.52;
+    if (centre.share < 0.3 || centre.share > highest) fails.push(`centred ${centre.share.toFixed(3)}`);
     if (Math.abs(centre.offset) > 2) fails.push(`offset ${centre.offset.toFixed(1)}`);
     if (Math.abs(attached.gap - 32) > 2) fails.push(`actions gap ${attached.gap.toFixed(1)}`);
   } else if (!attached.inViewport) fails.push('the actions are not in view on a long page');
@@ -377,6 +405,7 @@ const measureAgy = async (
           ? false
           : copy.getBoundingClientRect().left >= codeBox.right - 1 && copy.getBoundingClientRect().right <= innerWidth,
       check: document.querySelector('[data-sign-in-check]') !== null,
+      pools: [...document.querySelectorAll('[data-pool-choice]')].map(group => group.getAttribute('data-pool-choice')),
       terminalSentence: (document.querySelector('[data-sign-in-machine]')?.textContent ?? '').includes(
         'terminal on this machine',
       ),
@@ -392,6 +421,9 @@ const measureAgy = async (
     if (agy.height < 44 || agy.height > 400) fails.push(`the row is ${agy.height}px tall`);
   }
   if (page.ways.includes('key')) fails.push('the Antigravity row offers an API key');
+  // Antigravity holds no login of ours: it has no Personal / Work choice; only a login that exists (Codex's, beside it) gets one.
+  if (page.pools.join(',') !== (scene.startsWith('codex') ? 'codex-main' : ''))
+    fails.push(`Personal / Work choices: ${page.pools.join(',') || 'none'}`);
   const pressed = scene === 'pressed' || scene === 'long' || scene === 'codex-pressed';
   if (pressed) {
     const expected = scene === 'long' ? AGY_LONG_PATH : AGY_PATH;

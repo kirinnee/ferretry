@@ -1,0 +1,363 @@
+/**
+ * The main thread's end: one database worker per plugin store. The main thread only posts a message and decodes the
+ * answer; it never opens the file, never runs a statement and never waits without a bound.
+ *
+ *   - Every call has a deadline (2 s): a miss answers `timeout`. A deadline does NOT free the worker (bun:sqlite is
+ *     synchronous), so the call keeps its place in the queue until the worker really answers.
+ *   - At most 64 calls are in flight per database; the 65th answers `busy` at once.
+ *   - A sweep is chunked (500 rows per transaction) and yields to the event loop between chunks.
+ *   - The worker is supervised. When its thread exits, or its oldest unanswered call is 5× its deadline old (the worker
+ *     answers in order, so it is stuck), it is terminated and opened again with a backoff; the file is WAL, so killing
+ *     it mid-transaction loses nothing that was committed. Calls it held answer `timeout` (the outcome is unknown: retry
+ *     with the same request id). A call made while the worker is being reopened waits, bounded by its own deadline.
+ */
+import { type Result, err, milliseconds, ok } from '@ferretry/std';
+import type { Cancel, Clock, StateFileDef, WorkerHandle, WorkersPort } from '../contract/index.ts';
+import { StoreDamagedError } from '../host/state/errors.ts';
+import {
+  type ChangesAnswer,
+  type ClaimAnswer,
+  DB_LIMITS,
+  type DbFailure,
+  type DbRequest,
+  type DbResult,
+  type Mutation,
+  type MutationAnswer,
+  type ReleaseAnswer,
+  type SweepAnswer,
+  type WireReply,
+  sharedClockMs,
+  type WorkerHealth,
+} from './protocol.ts';
+
+/** How long the main thread spent on one message: the encode and post, or the decode of an answer. */
+export interface MainSlice {
+  readonly phase: 'post' | 'reply';
+  readonly ms: number;
+}
+
+export interface OpenWorkerDbOptions {
+  readonly workers: WorkersPort;
+  /** The plugin's worker module (one `serveWorkerDb` call). */
+  readonly url: URL;
+  /** Must be `store: 'sqlite'`: a `sqlite-cache` file is wiped on a format change, which would lose the request log. */
+  readonly def: StateFileDef;
+  /** The grant's member name, for a collection file. */
+  readonly name?: string;
+  /** `nowMs` stamps rows; the worker keeps no clock of its own. */
+  readonly clock: Pick<Clock, 'nowMs' | 'after' | 'sleep'>;
+  readonly deadlineMs?: number;
+  readonly queueMax?: number;
+  /** The oldest unanswered call this many deadlines old restarts the worker (default 5). */
+  readonly watchdogDeadlines?: number;
+  /** Tries an outbox effect gets before it is `dead` (default 10). */
+  readonly maxAttempts?: number;
+  /** Told how long each post and each reply took on this thread (the never-block measure). */
+  readonly observe?: (slice: MainSlice) => void;
+}
+
+export interface CallOptions {
+  readonly deadlineMs?: number;
+}
+
+export interface WorkerDb {
+  /** A point read: ≤ 1 MiB of JSON back. */
+  read<Row>(sql: string, params?: readonly unknown[], options?: CallOptions): Promise<DbResult<readonly Row[]>>;
+  /** A list read: the statement must carry a LIMIT; ≤ 256 KiB of JSON back. */
+  page<Row>(sql: string, params?: readonly unknown[], options?: CallOptions): Promise<DbResult<readonly Row[]>>;
+  /** One transaction: replay check, statements (guarded ones too), change marks, request row, outbox effects. */
+  mutate(mutation: Mutation, options?: CallOptions): Promise<DbResult<MutationAnswer>>;
+  /** Leases effects that are due, as many as fit the answer cap; each carries the lease token `complete`/`release` need. */
+  claim(limit: number, leaseMs: number, options?: CallOptions): Promise<DbResult<ClaimAnswer>>;
+  /** The effect was delivered: forget it. `lease-lost` when this holder's lease ran out and another claimed it. */
+  complete(effectId: string, leaseToken: number, options?: CallOptions): Promise<DbResult<null>>;
+  /** The delivery failed: claim it again at `retryAt`, or move it to `dead` when its tries are used up. */
+  release(
+    effectId: string,
+    leaseToken: number,
+    retryAt: number,
+    options?: CallOptions,
+  ): Promise<DbResult<ReleaseAnswer>>;
+  changesSince(since: number, limit: number, options?: CallOptions): Promise<DbResult<ChangesAnswer>>;
+  /** The whole 7-day sweep, chunk by chunk; the rows removed. */
+  sweep(): Promise<DbResult<number>>;
+  /** Calls posted (or waiting for a restart) and not yet answered; an expired posted call still counts. */
+  inflight(): number;
+  health(): WorkerHealth;
+  close(): Promise<void>;
+}
+
+interface Waiting {
+  settled: boolean;
+  readonly settle: (result: DbResult<unknown>) => void;
+  cancel: Cancel;
+  readonly request: DbRequest;
+  readonly at: number;
+  readonly startedAt: number;
+  readonly deadlineMs: number;
+}
+
+interface Running {
+  readonly handle: WorkerHandle;
+  readonly cancels: Cancel[];
+  torn: boolean;
+}
+
+const failed = (message: string): DbFailure => ({ kind: 'failed', message });
+
+/** Opens the store's worker. A damaged file throws the kernel's `StoreDamagedError`; nothing is wiped or migrated. */
+export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<WorkerDb> {
+  if (options.def.store !== 'sqlite')
+    throw new Error(
+      `worker-db needs a \`store: 'sqlite'\` file, not '${options.def.store}': a cache file is wiped on a format change, which would lose the request log and the outbox`,
+    );
+  const { clock, observe } = options;
+  const deadlineMs = options.deadlineMs ?? DB_LIMITS.deadlineMs;
+  const queueMax = options.queueMax ?? DB_LIMITS.queueMax;
+  const maxAttempts = options.maxAttempts ?? DB_LIMITS.maxAttempts;
+  const watchdogDeadlines = options.watchdogDeadlines ?? DB_LIMITS.watchdogDeadlines;
+  const waiting = new Map<number, Waiting>();
+  const parked: Waiting[] = [];
+  let sequence = 0;
+  let generation = 0;
+  let state: WorkerHealth['state'] = 'restarting';
+  let restarts = 0;
+  let lastError: string | undefined;
+  let deadEffects = 0;
+  let current: Running | undefined;
+  let watchdog: Cancel | undefined;
+  let backoff: (() => void) | undefined;
+
+  const teardown = async (running: Running | undefined): Promise<void> => {
+    if (running === undefined || running.torn) return;
+    running.torn = true;
+    for (const cancel of running.cancels) cancel();
+    await running.handle.terminate().catch(() => undefined);
+  };
+
+  const disarm = (): void => {
+    watchdog?.();
+    watchdog = undefined;
+  };
+
+  const settleAll = (list: Iterable<Waiting>, failure: DbFailure): void => {
+    for (const wait of [...list]) {
+      wait.cancel();
+      if (!wait.settled) wait.settle(err(failure));
+    }
+  };
+
+  /** Starts a worker and waits for it to be ready: the error that stopped it, or nothing. */
+  async function launch(): Promise<Error | undefined> {
+    const mine = ++generation;
+    const handle = options.workers.start(options.url, {
+      state: [options.name === undefined ? options.def : { def: options.def, name: options.name }],
+    });
+    const running: Running = { handle, cancels: [], torn: false };
+    current = running;
+    let onReady: ((reply: Extract<WireReply, { kind: 'ready' }>) => void) | undefined;
+    const opened = new Promise<Extract<WireReply, { kind: 'ready' }> | undefined>(resolve => {
+      const stop = clock.after(milliseconds(DB_LIMITS.openDeadlineMs), () => resolve(undefined));
+      running.cancels.push(stop);
+      onReady = reply => {
+        stop();
+        resolve(reply);
+      };
+      running.cancels.push(
+        handle.onExit(() => {
+          stop();
+          resolve(undefined);
+        }),
+      );
+    });
+    running.cancels.push(
+      handle.onMessage(message => {
+        if (mine !== generation) return;
+        const started = performance.now();
+        const reply = message as WireReply;
+        if (reply.kind === 'ready') onReady?.(reply);
+        else {
+          const wait = waiting.get(reply.id);
+          if (wait !== undefined) {
+            waiting.delete(reply.id);
+            wait.cancel();
+            if (!wait.settled) wait.settle(reply.ok ? ok(reply.value) : err(reply.failure));
+          }
+          arm(); // progress: the head's clock starts again
+        }
+        observe?.({ phase: 'reply', ms: performance.now() - started });
+      }),
+      handle.onExit(exit => {
+        if (mine !== generation || state !== 'up') return; // an open that failed reports itself
+        void restart(
+          `the database worker ended (code ${exit.code}${exit.reason === undefined ? '' : `: ${exit.reason}`})`,
+        );
+      }),
+    );
+    const ready = await opened;
+    if (ready === undefined) {
+      await teardown(running);
+      return new Error('the database worker did not open its file in time');
+    }
+    if (ready.failure !== undefined) {
+      await teardown(running);
+      return ready.failure.kind === 'damaged'
+        ? new StoreDamagedError(ready.failure.damage)
+        : new Error(ready.failure.kind === 'failed' ? ready.failure.message : ready.failure.kind);
+    }
+    return undefined;
+  }
+
+  /** Terminates the worker, fails what it held (`timeout`: the outcome is unknown) and opens a new one with a backoff. */
+  async function restart(reason: string): Promise<void> {
+    if (state !== 'up') return;
+    state = 'restarting';
+    lastError = reason;
+    disarm();
+    settleAll(waiting.values(), { kind: 'timeout' });
+    waiting.clear();
+    await teardown(current);
+    for (let attempt = 0; ; attempt++) {
+      if (attempt > 0)
+        await new Promise<void>(resolve => {
+          const cancel = clock.after(
+            milliseconds(Math.min(DB_LIMITS.restartBackoffMaxMs, 250 * 2 ** (attempt - 1))),
+            resolve,
+          );
+          backoff = () => {
+            cancel();
+            resolve();
+          };
+        });
+      backoff = undefined;
+      if (state !== 'restarting') return; // closed meanwhile
+      const failure = await launch();
+      if (state !== 'restarting') {
+        await teardown(current);
+        return;
+      }
+      if (failure === undefined) {
+        restarts += 1;
+        state = 'up';
+        for (const wait of parked.splice(0)) if (!wait.settled) post(wait);
+        return;
+      }
+      lastError = failure.message;
+      if (failure instanceof StoreDamagedError) {
+        state = 'down';
+        settleAll(parked.splice(0), failed(failure.message));
+        return;
+      }
+    }
+  }
+
+  /** The worker answers in order: if the oldest call has gone 5× its deadline with no answer at all, it is stuck. */
+  function arm(): void {
+    disarm();
+    const head = waiting.values().next().value;
+    if (head === undefined || state !== 'up') return;
+    const after = watchdogDeadlines * head.deadlineMs;
+    watchdog = clock.after(milliseconds(after), () => {
+      void restart(`the database worker gave no answer for ${after} ms`);
+    });
+  }
+
+  function post(wait: Waiting): void {
+    const started = performance.now();
+    const id = ++sequence;
+    waiting.set(id, wait);
+    current?.handle.post({
+      ...wait.request,
+      id,
+      at: wait.at,
+      startedAt: wait.startedAt,
+      deadlineMs: wait.deadlineMs,
+    });
+    if (waiting.size === 1) arm();
+    observe?.({ phase: 'post', ms: performance.now() - started });
+  }
+
+  const first = await launch();
+  if (first !== undefined) {
+    state = 'closed';
+    throw first;
+  }
+  state = 'up';
+
+  function call<T>(request: DbRequest, callOptions: CallOptions = {}): Promise<DbResult<T>> {
+    if (state === 'closed') return Promise.resolve(err(failed('the database is closed')));
+    if (state === 'down') return Promise.resolve(err(failed(lastError ?? 'the database worker is down')));
+    if (waiting.size + parked.length >= queueMax) return Promise.resolve(err({ kind: 'busy' }));
+    const own = callOptions.deadlineMs ?? deadlineMs;
+    return new Promise(resolve => {
+      const wait: Waiting = {
+        settled: false,
+        settle: result => {
+          wait.settled = true;
+          resolve(result as DbResult<T>);
+        },
+        cancel: clock.after(milliseconds(own), () => {
+          if (wait.settled) return;
+          const at = parked.indexOf(wait);
+          if (at >= 0) parked.splice(at, 1); // never posted: nothing holds its place
+          wait.settle(err({ kind: 'timeout' }));
+        }),
+        request,
+        at: clock.nowMs(),
+        startedAt: sharedClockMs(),
+        deadlineMs: own,
+      };
+      if (state === 'up') post(wait);
+      else parked.push(wait);
+    });
+  }
+
+  async function sweep(): Promise<DbResult<number>> {
+    let total = 0;
+    for (;;) {
+      const chunk: Result<SweepAnswer, DbFailure> = await call<SweepAnswer>(
+        { op: 'sweep' },
+        { deadlineMs: 5 * deadlineMs },
+      );
+      if (!chunk.ok) return chunk;
+      total += chunk.value.deleted;
+      if (!chunk.value.more) return ok(total);
+      await clock.sleep(milliseconds(1));
+    }
+  }
+
+  return {
+    read: (sql, params = [], o) => call({ op: 'read', sql, params, shape: 'point' }, o),
+    page: (sql, params = [], o) => call({ op: 'read', sql, params, shape: 'page' }, o),
+    mutate: (mutation, o) => call({ op: 'mutate', mutation }, o),
+    claim: async (limit, leaseMs, o) => {
+      const answer = await call<ClaimAnswer>({ op: 'claim', limit, leaseMs, maxAttempts }, o);
+      if (answer.ok) deadEffects = answer.value.dead;
+      return answer;
+    },
+    complete: (effectId, leaseToken, o) => call({ op: 'complete', effectId, leaseToken }, o),
+    release: async (effectId, leaseToken, retryAt, o) => {
+      const answer = await call<ReleaseAnswer>({ op: 'release', effectId, leaseToken, retryAt, maxAttempts }, o);
+      if (answer.ok) deadEffects = answer.value.deadTotal;
+      return answer;
+    },
+    changesSince: (since, limit, o) => call({ op: 'changes', since, limit }, o),
+    sweep,
+    inflight: () => waiting.size + parked.length,
+    health: () => ({
+      state,
+      restarts,
+      deadEffects,
+      ...(lastError === undefined ? {} : { lastError }),
+    }),
+    close: async () => {
+      if (state === 'closed') return;
+      state = 'closed';
+      disarm();
+      backoff?.();
+      settleAll([...waiting.values(), ...parked.splice(0)], failed('the database is closed'));
+      waiting.clear();
+      await teardown(current);
+    },
+  };
+}

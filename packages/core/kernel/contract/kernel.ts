@@ -111,6 +111,64 @@ export const MachineNameSchema = z
 export const PluginInventorySchema = z.strictObject({
   protocol: z.literal(PROTOCOL),
   daemonName: z.string().optional(),
+  /**
+   * The wire version this daemon speaks (CORE-44): a client that does not speak it shows one sentence and "Update this
+   * machine", and no older wire is spoken. Optional until the PR that sets it; a reader treats absent as "not yet named".
+   */
+  wireVersion: z.number().int().positive().optional(),
   plugins: z.array(z.strictObject({ id: z.string(), on: z.boolean(), contract: z.string() })),
 });
 export type PluginInventory = z.infer<typeof PluginInventorySchema>;
+
+// ─── manifest declarations the kernel will read instead of hard-coded lists (CORE-56) ─────────────────────────────
+
+/**
+ * `agentReach`: the configuration files an AGENT may name for this plugin, replacing the kernel's own list
+ * (`host/config/agent-reach.ts`). Each entry names a file or a folder under `config/` and the sentence for what it holds.
+ */
+export interface AgentReachDecl {
+  /** A file (`warden.yaml`) or a named-file folder (`logins/`), relative to `config/`. */
+  readonly path: string;
+  readonly holds: string;
+}
+
+/** `itemKinds`: the kinds of item this plugin owns (a card, an ask), so the kernel names none of them. */
+export interface ItemKindDecl {
+  readonly kind: string;
+  readonly noun: { readonly singular: string; readonly plural: string };
+}
+
+/** `workSwitch`: the one setting that turns this plugin's background work on or off, so the kernel names no plugin. */
+export interface WorkSwitchDecl {
+  /** The config file (relative to `config/`) and the key in it. */
+  readonly file: string;
+  readonly key: string;
+}
+
+/** `signer`: this plugin may ask the daemon to sign a named kind of record with its identity (never a raw payload). */
+export interface SignerDecl {
+  readonly records: readonly string[];
+}
+
+/**
+ * The 4 optional manifest fields CORE-56 makes the kernel read. They are grouped here so the manifest takes one
+ * `Pick` and the kernel reads one shape; nothing reads them in CORE-0.
+ */
+export interface ManifestKernelFields {
+  readonly agentReach?: readonly AgentReachDecl[];
+  readonly itemKinds?: readonly ItemKindDecl[];
+  readonly workSwitch?: WorkSwitchDecl;
+  readonly signer?: SignerDecl;
+}
+
+/**
+ * A plugin's `tail` half (ferret tails, CORE-30/31): the Tail host composes it from a generated registry and hands it
+ * only roots (read), masks and its own state. Generic over the translator the plugin supplies; the ferrets contract
+ * names that type, so this leaf names none of its vocabulary.
+ */
+export interface TailImplementation<Translator = unknown> {
+  readonly half: 'tail';
+  /** The plugin's id, as its manifest names it. */
+  readonly plugin: string;
+  readonly translator: Translator;
+}

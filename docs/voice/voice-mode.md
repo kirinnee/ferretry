@@ -98,6 +98,41 @@ with this phone's own speech."), the machine's microphone is released, a scripte
 from the microphone level and `(voice) Please check the build` is sent once. A machine unreachable on press starts on the phone
 with no stream opened. At 390 and 1440 px, light and dark: no sideways scroll, 44 px controls.
 
+### Hands-free on the phone (V-7)
+
+Voice mode is for a phone that is put down, so the panel does four things around the conversation. All of it is in
+`app/components/voice-mode-phone.tsx` (the pieces `HandsFree` and `KeepOpenBanner`) and `app/lib/voice-mode/wake.ts`; the
+machine's panel draws them through its slots (`belowStatus`, `banner`), the phone-engine panel draws them directly. Labels:
+**D** read in code, **M** measured, **G** guess.
+
+- **Screen Wake Lock (D).** Held while voice mode is on (`navigator.wakeLock.request('screen')`), asked for again when the page
+  is visible again (a browser lets go of it whenever the page is hidden), released on End or when the panel goes. A browser
+  without a wake lock, or one that refuses, gets nothing: the conversation works the same and the screen may sleep.
+- **Pocket view (D).** After `POCKET_AFTER_MS` = 10 s with no touch, click or key, a black full-screen layer replaces the panel: the machine's
+  state in one large word (Starting, Listening, Hearing, Working, Muted) and one End button, at least 44 px and 31 % of the
+  screen's height. A tap anywhere else wakes the panel (and the ten seconds start again) from the view's own `click`, not from the
+  press: waking on `pointerdown` would remove the view before the tap's click and that click would land on whatever lies beneath it
+  (M: it hit a transcript line at 390 px). Activity inside the view is ignored by the idle watcher. A tap on End ends voice mode (it
+  is not a wake, so the click is not lost). The view's word follows the panel's own state, so "Working" shows while the panel says it. **Never on a desktop**: it is off when `(pointer: fine)` matches, and in a
+  page that cannot tell. The colours are fixed (black, white, a dark red End), not the theme's, in light and dark alike.
+- **Data used (D).** "Data used: 12 MB" under the status line: the stream's `bytesSent() + bytesReceived()` (V-0's counters), read
+  once a second, decimal units as a data plan counts. A reopened stream adds to the total, so it counts the voice-mode session. The
+  counters are the frames handed to / read from the socket; the shell's own sealing and framing are not in it (so the real radio
+  total is a little higher). **Up-bytes are offered, not delivered (D):** the plugin's socket (`PluginSocket`: `send`, `close`) exposes no buffered amount, so on a saturated link
+  what is still queued in the socket is counted as sent and the number can run ahead of the radio. (Received bytes are exact.) The phone engine moves text only and shows none.
+- **Keep Ferretry open (G).** Once the page has been hidden since voice mode started, the panel says "Keep Ferretry open while
+  talking" until it is dismissed. iOS Safari stops the microphone when a web app goes to the background (G, the owner's phone
+  is to verify); this declares it, it does not work around it.
+
+**Measured here (2026-12-08, real Chrome, fake `navigator.wakeLock`, fake clock).**
+`tests/integration/app/voice-mode-handsfree.visual.test.ts`: at 390 and 1440 px, light and dark, the lock is requested once and
+held while voice mode is on and released after End; "Data used" is never below the bytes of the units the page really sent;
+at 390 px the pocket view appears after 10 s (not at 9 s), is black, shows the state word at ≥ 40 px, one End of ≥ 44 px and
+≥ 30 % of the height inside the screen, a tap wakes it, End from it ends voice mode and releases the lock; at 1440 px it never
+appears; hiding the page shows the banner with no sideways scroll. Unit tests (`wake.test.ts`, `voice-mode-handsfree.test.tsx`)
+cover the lock being asked for again, no stacked lock, a lock granted after End being released, an unsupported or refusing
+browser, the idle watcher, the byte formatting, and the counter across a reopened stream.
+
 ### Barge-in: talking over a reply
 
 While the **machine's** voice speaks, the microphone stays open and the page listens for the person: **300 ms of speech**
@@ -179,6 +214,15 @@ none in Settings): at the limit it ends the stream, tells the machine, and says 
 Proof: `tests/integration/app/voice-mode-setup.visual.test.ts` over a fake machine (`fixtures/fake-machine.ts`) at 390 and
 1440 px, light and dark: install is one call and ends Ready, the reply voice installs and Hear it speaks, the device is
 written nothing and Next's commit is unchanged, the test stops itself in about 10 s, no sideways scroll, 44 px controls.
+
+### Sounds: "I heard you" and "it is speaking"
+
+Two short, quiet sounds make voice mode feel instant (V-4). Both are made in WebAudio on this device (no file), at most **once per turn** each, and never while Mute is on:
+
+- **Heard** (880 Hz, 120 ms, about -18 dBFS): the first snapshot whose state turns `working` for the turn. The machine sets that at the pause, before it decodes, so the tick arrives about one downlink unit after the pause rather than after the send (D).
+- **Speaking** (1175 Hz): the first sound of the first reply line of the turn.
+
+The sounds come from one audio context made inside the tap that starts voice mode (`unlockEarconContext`, called by the Voice button), because a browser, iOS above all, lets sound start only from a gesture. Settings › Voice › Voice mode › **Sounds** turns both off for this device (on by default; `voiceModeSounds` in the device's live-voice settings). The code is `app/lib/voice-mode/earcon.ts` (the sounds) and `app/features/settings/earcon-row.tsx` (the switch and the listener, registered into V-0's `banner` and settings-row slots). Not yet measured: last word to earcon on the V-8 rig (target: pause + 0.3 s on a clean link).
 
 ## Pause detection (the end of a spoken turn)
 
@@ -347,8 +391,7 @@ first-run Voice step. What is still open:
   off) are not measured; the numbers in these docs are from a desktop browser and the machine.
 - **Declared for the next voice round** (design: the voice plan of 2026-12-08): one voice host process for every engine
   (the WebAssembly fallbacks still run as threads inside the daemon, see [host.md](host.md)), Opus audio sized by link class
-  (the stream is PCM today, [stream.md](stream.md)), the machine speaking from the transcript itself, kept words when the
-  phone goes silent, and machine dictation for a device whose own engines do not fit.
+  (the stream is PCM today, [stream.md](stream.md)), the machine speaking from the transcript itself, and machine dictation for a device whose own engines do not fit.
 - ~~A machine-wide default chosen during onboarding~~ — done: New machine setup's Voice step renders
   `VoiceEngineChoice` and saves the choice as `voice.yaml`'s `defaultEngine`; a device that has not picked an
   engine dictates with it until it picks its own. Settings › Dictation still shows the device's own choice

@@ -79,3 +79,16 @@ describe('the command cache', () => {
     expect(cache.which('claude')).toBe('/bin/claude');
   });
 });
+
+describe('the command cache bound', () => {
+  it('keeps at most 256 lookups and forgets the least recently used one', async () => {
+    const cache = new CommandCache({ which: async name => `/bin/${name}` }, () => 0);
+    const names = Array.from({ length: 257 }, (_, i) => `tool${i}`);
+    await cache.prime(names.slice(0, 256));
+    expect(cache.which('tool0')).toBe('/bin/tool0'); // tool0 becomes the newest
+    await cache.prime([names[256] as string]); // the 257th lookup evicts tool1
+    expect(cache.which('tool1')).toBeUndefined();
+    expect(cache.which('tool0')).toBe('/bin/tool0');
+    expect(cache.which('tool256')).toBe('/bin/tool256');
+  });
+});

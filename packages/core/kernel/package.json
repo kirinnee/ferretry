@@ -24,6 +24,7 @@
     "./wire": "./wire.ts",
     "./session": "./session.ts",
     "./worker": "./worker.ts",
+    "./worker-db": "./worker-db/index.ts",
     "./app": "./app/index.ts"
   },
   "dependencies": {
