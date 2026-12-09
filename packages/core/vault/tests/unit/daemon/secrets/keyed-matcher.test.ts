@@ -226,6 +226,48 @@ describe('KeyedMatcher', () => {
     expect(lines.holds(Buffer.from('line-one-of-key!line-two-of-key'))).toBe(false);
   });
 
+  it('reads an ASCII, a latin1 and a multi-line value in every spelling, at both byte alignments', () => {
+    const ascii = 'plain-ascii-secret-value';
+    const latin = 'café-secret-value-1';
+    const lines = 'a\r\nb-line-two-of-the-key\nc-line-three\n';
+    const both = KeyedMatcher.build(
+      new Map([
+        ['ASCII', ascii],
+        ['LATIN', latin],
+        ['LINES', lines],
+      ]),
+    );
+    const spelled = (text: string, encoding: 'utf8' | 'latin1' | 'utf16le' | 'utf16be'): Buffer =>
+      encoding === 'utf16be' ? Buffer.from(text, 'utf16le').swap16() : Buffer.from(text, encoding);
+    const cases: [string, string, 'utf8' | 'latin1' | 'utf16le' | 'utf16be'][] = [
+      ['ASCII', ascii, 'utf8'],
+      ['ASCII', ascii, 'utf16le'],
+      ['ASCII', ascii, 'utf16be'],
+      ['LATIN', latin, 'latin1'],
+      ['LATIN', latin, 'utf8'],
+      ['LATIN', latin, 'utf16be'],
+      // A break inside the first 12 characters: the LF-only and no-trailing-break forms have their own anchor.
+      ['LINES', 'a\nb-line-two-of-the-key\nc-line-three\n', 'utf16le'],
+      ['LINES', 'a\r\nb-line-two-of-the-key\r\nc-line-three', 'utf8'],
+      ['LINES', 'a\nb-line-two-of-the-key\nc-line-three', 'utf16be'],
+    ];
+    for (const [name, text, encoding] of cases)
+      for (const offset of [0, 1])
+        expect(
+          both.namesIn(Buffer.concat([Buffer.alloc(offset, 0x41), spelled(text, encoding), Buffer.from([0x7e])])),
+        ).toContain(name);
+    expect(both.holds(Buffer.from('plain-ascii-secret-valuX'))).toBe(false);
+    expect(both.holds(spelled('plain-ascii-secret-valuX', 'utf16le'))).toBe(false);
+  });
+
+  it('names a cut tail by the head digest: only a value whose first 12 characters survive is named', () => {
+    const named = KeyedMatcher.build(new Map([['A', 'abcdefghijkl-first-value-tail']]));
+    expect(named.cut('xx abcdefghijkl-first')?.name).toBe('A');
+    expect(named.cut('xx abcdefghijkX-first')).toBeUndefined();
+    // A value that is already whole in the cut output is the business of `matches`, not of a cut.
+    expect(named.cut('xx abcdefghijkl-first-value-tail')).toBeUndefined();
+  });
+
   it('names the secrets spelled in bytes', () => {
     expect([...matcher.namesIn(Buffer.from('a pin-4321 b'))].sort()).toEqual(['SHORT', 'TWIN']);
   });

@@ -26,8 +26,9 @@ import { ANCHOR_CHARS, fingerprintOfValues, type KeyedMatcher } from './keyed-ma
 
 /**
  * What a CUT output loses at its end: the last characters, replaced by a visible marker. A value the cut split leaves a
- * prefix of itself at the end; a prefix of 12 or more characters is recognised by the vault's matcher, a shorter one
- * cannot be (a short hash of it is brute-forceable), so the last 11 are blanked whatever they are — no knowledge of any
+ * prefix of itself at the end; a prefix of 12 or more characters is recognised by the vault's matcher (a keyed digest of a
+ * value's first 12), a shorter one cannot be (a short hash of it is brute-forceable), so the last 11 are blanked
+ * whatever they are — no knowledge of any
  * value needed. The cost is up to 11 real characters at a cut. (This code serves a finished, capped child output only;
  * it has no chunk boundary to hold characters back across.)
  */

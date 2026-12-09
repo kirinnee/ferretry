@@ -92,18 +92,27 @@ A vault the daemon cannot open **refuses** those reads rather than serving unscr
 cannot scrub is text it must not serve.
 
 Masking does not open the vault per read. The vault is decrypted **once per vault version** into a keyed matcher
-(`KeyedMatcher`): a random per-boot key, HMAC-SHA256 digests of each value and its byte spellings, rolling-hash
-numbers, lengths and secret names — **no plaintext is kept**. A rotation, a new secret or a delete builds the next
+(`KeyedMatcher`): a random per-boot key, HMAC-SHA256 digests of each value (and of its LF/CRLF forms), one 32-bit
+rolling number per value over its first 12 characters, one keyed digest of those 12 characters, lengths and secret
+names — **no plaintext is kept**. A rotation, a new secret or a delete builds the next
 matcher before the next read masks, and a whole page of a journal or a transcript is scrubbed against it
 (`SecretRedactor.batch`). A launch still decrypts per use. Values that are not the vault's (saved logins, 2FA seeds,
 typed input, injected values) are still opened for one read and let go when it returns.
 
 What this costs, declared: someone who can read the daemon's whole memory holds the key too, so a value of fewer than
-12 characters or of low entropy (a PIN) can be recovered from its digest by brute force; a long high-entropy token
-cannot. A **cut** (truncated) child output loses its last 11 characters, replaced by `…[cut]`, whatever they are: the
-matcher keeps no hash of a short prefix of a value (one extends character by character), so a value the cut split is
-hidden without knowing any value; the cost is up to 11 real characters at a cut. A vault value's file verdict does not
-cover a mixed LF/CRLF spelling or one containing U+FFFD. Nothing a
+12 characters or of low entropy (a PIN) can be recovered from its digest by brute force. A longer value leaves that
+person **one 32-bit equation on its first 12 characters** (about 95^12 / 2^32 candidates: narrowed, not named), so
+**only the characters after the 12th keep a value out of reach** — a 16-character random password is not safe from
+a heap dump; a long token is. The matcher keeps no per-length prefix hash (a chain of them is the plaintext, one
+character at a time), and nothing it holds depends on a value's characters past the 12th except its full digests.
+Equations added beyond that one, declared: a value with a character above U+007F also holds an anchor on its first 12
+UTF-8 bytes; a multi-line value's LF-only, CRLF-only and no-trailing-break forms hold their own anchor where a line break
+falls inside the first 12 characters; a value or form shorter than 12 characters is one whole-value anchor. A **cut**
+(truncated) child output loses its last 11 characters, replaced by `…[cut]`, whatever they are, so a value the cut split
+is hidden without knowing any value; a surviving prefix of 12 or more characters is named whole from one keyed digest
+of the value's first 12 characters (and a value's first 12 characters appearing again later in a cut output hide the
+rest of it); the cost is up to 11 real characters at a cut. A vault value's file verdict does not cover a value with
+U+FFFD in it, nor a multi-line value (a PEM key) in a file that mixes LF and CRLF endings. Nothing a
 log, route or event carries holds a digest or the key.
 
 ### Browser captures

@@ -3,25 +3,34 @@
  *
  * THE RULE THIS FILE KEEPS (it replaces "nothing is retained" for the VAULT, owner decision Q1): after
  * {@link KeyedMatcher.build} returns, nothing it holds can be read back as a value. It holds a random per-boot key,
- * keyed HMAC-SHA256 digests of each value (and of its byte spellings), short rolling-hash numbers, lengths and secret
- * NAMES. The plaintext map the build was given is the caller's, and the caller lets it go.
+ * keyed HMAC-SHA256 digests, ONE 32-bit rolling number per value (or per spelling, below), lengths and secret NAMES.
+ * The plaintext map the build was given is the caller's, and the caller lets it go.
  *
  * HOW A MATCH IS FOUND, in two steps so the cheap one runs everywhere and the strong one almost nowhere:
  *   1. a rolling hash over the first min(length, 12) units of each value is slid across the text, one multiply per
  *      unit, and looked up in a bitset. That says "a value MIGHT start here", with a ~1/2^22 false alarm per position.
  *   2. only on a hit is the whole window hashed with HMAC-SHA256 and compared to the stored digest. A hash collision
  *      costs one HMAC; it can never mask text that is not a value, because the digest decides.
+ * Bytes are scanned with the SAME text anchors: UTF-8 and latin1 read each byte as a unit, UTF-16 reads 16-bit units
+ * (little and big endian, both byte alignments), and a hit is verified by an HMAC of the window as the value's text.
  *
  * WHAT A HEAP-HOLDER LEARNS, named here so nobody describes this as more than it is. Someone who reads the daemon's
  * whole memory holds the key too, so they can test a guess against a digest: a value of fewer than 12 characters, or of
- * low entropy (a PIN), falls to that by brute force, and no storage choice prevents it. A value of 12 or more
- * high-entropy characters does not (95^12 guesses). The 32-bit anchor and prefix hashes cover at most the first 12
- * characters of a value (at most 12 BYTES of a file spelling: 6 characters of a UTF-16 one), and a 32-bit number
- * cannot name that many characters: it narrows, it does not reveal. No prefix hash of fewer than 12
- * characters is held (it would extend character by character): a cut output hides a split value by blanking its last 11
- * characters instead (`redaction.ts`). What a LOG READER learns is nothing: no log, route or event carries a digest, a
- * hash or a key. Today's masking kept plaintext only while one read ran; this keeps none at all, at that cost. The
- * launch path still decrypts per use, and typed or contributed values (not the vault) still live for one read only.
+ * low entropy (a PIN), falls to that by brute force, and no storage choice prevents it. For a longer value they hold
+ * ONE 32-bit equation on its first 12 characters (the anchor): that leaves about 95^12 / 2^32 candidates, so those 12
+ * characters are narrowed, not named, and only the characters after the 12th keep the value out of reach (a
+ * 16-character password has ~4 characters of real protection past that equation: do not describe it as 12+ is safe).
+ * Nothing else depends on the characters of a value: no per-length prefix hash exists (a chain of them would be the
+ * plaintext, character by character), and a regression test pins that two values differing only after the 12th
+ * character differ only in their full digests. The equations that are still added, declared: (a) a value with a
+ * character above U+007F gets one more anchor over its first 12 UTF-8 BYTES; (b) a multi-line value's LF-only,
+ * CRLF-only and no-trailing-break forms get their own anchor where a line break falls inside the first 12 characters;
+ * (c) a form or value shorter than 12 characters is one whole-value anchor (brute-forceable anyway). A cut output is
+ * handled without any prefix hash: `head`, ONE keyed digest of a value's first 12 characters, lets a surviving prefix of
+ * 12 or more be named whole; the 11 characters before the cut are blanked by the caller (`redaction.ts`). What a LOG
+ * READER learns is nothing: no log, route or event carries a digest, a hash or a key. Today's masking kept plaintext
+ * only while one read ran; this keeps none at all, at that cost. The launch path still decrypts per use, and typed or
+ * contributed values (not the vault) still live for one read only.
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -29,9 +38,8 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 /** Fresh for every process: a digest means nothing outside the daemon that made it and cannot be tabulated. */
 const KEY = randomBytes(32);
 
-/** Two odd multipliers above 2^16, random per boot, so the rolling numbers cannot be predicted or flooded. */
-const BASE_A = (randomBytes(4).readUInt32LE() | 0x10001) >>> 0;
-const BASE_B = (randomBytes(4).readUInt32LE() | 0x10001) >>> 0;
+/** An odd multiplier above 2^16, random per boot, so the rolling number cannot be predicted or flooded. */
+const BASE = (randomBytes(4).readUInt32LE() | 0x10001) >>> 0;
 
 /** The bitset that makes the common "no value starts here" answer cost one load: 2^22 bits. */
 const FILTER_BITS = 22;
@@ -41,7 +49,7 @@ function digestOfText(value: string): Buffer {
   return createHmac('sha256', KEY).update(value, 'utf16le').digest();
 }
 
-/** Keyed digest of bytes (a spelling of a value in one encoding). */
+/** Keyed digest of bytes. Over the UTF-16LE bytes of a text it equals {@link digestOfText} of that text. */
 function digestOfBytes(bytes: Uint8Array): Buffer {
   return createHmac('sha256', KEY).update(bytes).digest();
 }
@@ -65,30 +73,24 @@ export interface KeyedMatch {
   readonly name: string;
 }
 
-/** A value, or one spelling of it, as the matcher knows it. */
+/** A value, or one other spelling of it, as the matcher knows it. */
 interface Entry {
-  /** Length in scanned units: UTF-16 code units for text, bytes for a spelling. */
+  /** Length in scanned units: UTF-16 code units for a text entry, bytes for a UTF-8 one. */
   readonly length: number;
   /** The value's length in characters, for the caller's minimum-length filter. */
   readonly chars: number;
   readonly digest: Buffer;
-  /** Spelled as UTF-16 (either order), the only spelling a `wideOnly` scan inspects. */
-  readonly wide: boolean;
-  readonly names: string[];
-}
-
-/** Hashes of a proper prefix of a value, for a value that a cut left at the very end of text. */
-interface Prefix {
-  readonly second: number;
-  readonly length: number;
+  /** Keyed digest of the first {@link ANCHOR_CHARS} characters of a value longer than that; what a cut tail is named by. */
+  readonly head: Buffer | undefined;
+  /** An LF-only, CRLF-only or no-trailing-break form of a value: found in bytes, never in text. */
+  readonly form: boolean;
   readonly names: string[];
 }
 
 /**
- * How many characters of a value an anchor or prefix hash covers at most. A 32-bit hash of the first 12 characters
- * cannot be inverted (about 95^12 / 2^32 candidates fit it), whereas one of the first 4 would fall to ~81M guesses by
- * anyone holding the heap, key included. A value SHORTER than this is brute-forceable from a heap dump whatever is
- * stored — its own digest is — and that is a declared residual, not something this file can fix.
+ * How many characters of a value an anchor covers at most. One 32-bit hash of the first 12 characters cannot be
+ * inverted by itself (about 95^12 / 2^32 candidates fit it). A value SHORTER than this is brute-forceable from a heap
+ * dump whatever is stored — its own digest is — and that is a declared residual, not something this file can fix.
  */
 export const ANCHOR_CHARS = 12;
 
@@ -100,7 +102,7 @@ class Anchors {
   readonly drop: number;
 
   constructor(readonly window: number) {
-    this.drop = power(BASE_A, window - 1);
+    this.drop = power(BASE, window - 1);
   }
 
   add(anchor: number, entry: Entry): void {
@@ -122,7 +124,7 @@ class Anchors {
   }
 }
 
-/** The anchors of one scanning domain (text units or bytes), one `Anchors` per distinct window width. */
+/** The anchors of one scanning domain, one `Anchors` per distinct window width. */
 class Domain {
   private readonly widths = new Map<number, Anchors>();
 
@@ -147,38 +149,112 @@ function power(base: number, exponent: number): number {
 /** The rolling hash of the first `window` units a reader hands back. */
 function rolling(read: (index: number) => number, window: number): number {
   let hash = 0;
-  for (let index = 0; index < window; index++) hash = (Math.imul(hash, BASE_A) + read(index)) | 0;
+  for (let index = 0; index < window; index++) hash = (Math.imul(hash, BASE) + read(index)) | 0;
   return hash >>> 0;
 }
 
-/** The pieces of one value's byte spellings the file verdict inspects. */
-function spellings(value: string): { readonly bytes: Buffer; readonly wide: boolean }[] {
+/** The other texts a multi-line value may rest as in a file: LF-only, CRLF-only, each with and without its last break. */
+function formsOf(value: string): string[] {
+  if (!/[\r\n]/u.test(value)) return [];
   const content = value.replace(/\r?\n$|\r$/u, '');
   const lf = (text: string): string => text.replace(/\r\n/gu, '\n');
   const crlf = (text: string): string => lf(text).replace(/\n/gu, '\r\n');
-  const forms = new Set<string>([value, lf(value), crlf(value)]);
+  const forms = new Set<string>([lf(value), crlf(value)]);
   if (content !== '' && content !== value) for (const text of [content, lf(content), crlf(content)]) forms.add(text);
-  const found: { bytes: Buffer; wide: boolean }[] = [];
-  for (const text of forms) {
-    if (text === '') continue;
-    found.push({ bytes: Buffer.from(text, 'utf8'), wide: false });
-    // Buffer's latin1 encoder truncates Unicode: only inspect lossless spellings.
-    if (![...text].some(char => char.charCodeAt(0) > 255))
-      found.push({ bytes: Buffer.from(text, 'latin1'), wide: false });
-    const little = Buffer.from(text, 'utf16le');
-    found.push({ bytes: little, wide: true }, { bytes: Buffer.from(little).swap16(), wide: true });
+  forms.delete(value);
+  forms.delete('');
+  return [...forms];
+}
+
+/** Whether `bytes` read as latin1 are `entry`'s text: one HMAC, spent only on an anchor hit. */
+function spellsText(window: Uint8Array, entry: Entry): boolean {
+  const text = Buffer.from(window.buffer, window.byteOffset, window.byteLength).toString('latin1');
+  return timingSafeEqual(digestOfText(text), entry.digest);
+}
+
+/**
+ * The hot loop of a 32 MiB first-file scan, one byte per unit: one multiply and one load per byte, no call, no
+ * allocation. `visit` runs only where the bitset says an entry may start.
+ */
+function scanUnits(bytes: Uint8Array, anchors: Anchors, visit: (at: number, entry: Entry) => boolean): boolean {
+  const { window, drop, filter } = anchors;
+  if (bytes.length < window) return false;
+  let hash = rolling(index => bytes[index] ?? 0, window);
+  const last = bytes.length - window;
+  for (let at = 0; at <= last; at++) {
+    const bit = hash >>> (32 - FILTER_BITS);
+    if (((filter[bit >>> 5] as number) & (1 << (bit & 31))) !== 0)
+      for (const entry of anchors.candidates(hash)) if (visit(at, entry)) return true;
+    if (at === last) break;
+    hash = (Math.imul((hash - Math.imul(bytes[at] as number, drop)) | 0, BASE) + (bytes[at + window] as number)) >>> 0;
   }
-  return found;
+  return false;
+}
+
+const HOST_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+
+/**
+ * The 16-bit little-endian units of `bytes` from byte `align`, as a typed view (one load per unit in the hot loop).
+ * A view needs an even byte offset, so an odd one is copied; a big-endian host swaps the copy.
+ */
+function wideUnits(bytes: Uint8Array, align: number): Uint16Array {
+  const units = (bytes.length - align) >> 1;
+  if (units <= 0) return new Uint16Array(0);
+  const from = bytes.byteOffset + align;
+  if (from % 2 === 0 && HOST_LITTLE_ENDIAN) return new Uint16Array(bytes.buffer, from, units);
+  const copy = Buffer.from(bytes.subarray(align, align + 2 * units));
+  return new Uint16Array((HOST_LITTLE_ENDIAN ? copy : copy.swap16()).buffer, copy.byteOffset, units);
+}
+
+/**
+ * The same scan over 16-bit units, little- and big-endian at once (two rolling hashes over the same load). `visit` gets
+ * the UNIT index of the window and whether it was the big-endian reading that hit.
+ */
+function scanWideUnits(
+  units: Uint16Array,
+  anchors: Anchors,
+  visit: (unitAt: number, entry: Entry, bigEndian: boolean) => boolean,
+): boolean {
+  const { window, drop, filter } = anchors;
+  if (units.length < window) return false;
+  let little = 0;
+  let big = 0;
+  for (let index = 0; index < window; index++) {
+    const unit = units[index] as number;
+    little = (Math.imul(little, BASE) + unit) | 0;
+    big = (Math.imul(big, BASE) + (((unit & 0xff) << 8) | (unit >> 8))) | 0;
+  }
+  little >>>= 0;
+  big >>>= 0;
+  const last = units.length - window;
+  for (let at = 0; at <= last; at++) {
+    const littleBit = little >>> (32 - FILTER_BITS);
+    if (((filter[littleBit >>> 5] as number) & (1 << (littleBit & 31))) !== 0)
+      for (const entry of anchors.candidates(little)) if (visit(at, entry, false)) return true;
+    const bigBit = big >>> (32 - FILTER_BITS);
+    if (((filter[bigBit >>> 5] as number) & (1 << (bigBit & 31))) !== 0)
+      for (const entry of anchors.candidates(big)) if (visit(at, entry, true)) return true;
+    if (at === last) break;
+    const out = units[at] as number;
+    const into = units[at + window] as number;
+    little = (Math.imul((little - Math.imul(out, drop)) | 0, BASE) + into) >>> 0;
+    big =
+      (Math.imul((big - Math.imul(((out & 0xff) << 8) | (out >> 8), drop)) | 0, BASE) +
+        (((into & 0xff) << 8) | (into >> 8))) >>>
+      0;
+  }
+  return false;
 }
 
 export class KeyedMatcher {
   private constructor(
+    /** Every value and form, by the anchor of its first min(length, 12) characters: text matching and UTF-16 scans. */
     private readonly text: Domain,
-    private readonly bytes: Domain,
-    private readonly prefixes: ReadonlyMap<number, readonly Prefix[]>,
+    /** The subset whose characters all fit in one byte: read byte by byte, it is the UTF-8 (ASCII) and latin1 spelling. */
+    private readonly narrow: Domain,
+    /** UTF-8 spellings of texts with a character above U+007F, anchored on their first 12 BYTES. */
+    private readonly utf8: Domain,
     private readonly longest: number,
-    private readonly powersA: Uint32Array,
-    private readonly powersB: Uint32Array,
     private readonly digests: readonly string[],
   ) {}
 
@@ -188,82 +264,67 @@ export class KeyedMatcher {
    */
   static build(values: ReadonlyMap<string, string>): KeyedMatcher {
     const text = new Domain();
-    const bytes = new Domain();
-    const textEntries = new Map<string, Entry>();
-    const byteEntries = new Map<string, Entry>();
-    const prefixes = new Map<number, Prefix[]>();
+    const narrow = new Domain();
+    const utf8 = new Domain();
+    const entries = new Map<string, Entry>();
+    const bases = new Set<string>();
     let longest = 0;
-    for (const [name, value] of values) {
-      if (value === '') continue;
-      longest = Math.max(longest, value.length);
-      const digest = digestOfText(value);
-      const id = digest.toString('hex');
-      const held = textEntries.get(id);
+    const add = (name: string, source: string, form: boolean, value: string): void => {
+      const digest = digestOfText(source);
+      const id = `${form ? 'f' : 'b'}:${digest.toString('hex')}`;
+      const held = entries.get(id);
       if (held !== undefined) {
         if (!held.names.includes(name)) held.names.push(name);
       } else {
-        const entry: Entry = { length: value.length, chars: value.length, digest, wide: false, names: [name] };
-        textEntries.set(id, entry);
-        const window = Math.min(value.length, ANCHOR_CHARS);
-        text.add(
-          window,
-          rolling(index => value.charCodeAt(index), window),
-          entry,
-        );
-      }
-      // Prefix hashes, only from the anchor width up, so no hash held says anything about fewer than 12 of a value's
-      // characters (a short hash extends character by character and would recover the rest cheaply). A cut that leaves
-      // fewer than 12 is handled without any knowledge of a value: its last 11 characters are blanked (`redaction.ts`).
-      let first = 0;
-      let second = 0;
-      for (let index = 0; index < value.length - 1; index++) {
-        const unit = value.charCodeAt(index);
-        first = (Math.imul(first, BASE_A) + unit) | 0;
-        second = (Math.imul(second, BASE_B) + unit) | 0;
-        const length = index + 1;
-        if (length < ANCHOR_CHARS) continue;
-        const bucket = prefixes.get(first >>> 0);
-        const found = bucket?.find(item => item.second === second >>> 0 && item.length === length);
-        if (found !== undefined) {
-          if (!found.names.includes(name)) found.names.push(name);
-        } else if (bucket === undefined) prefixes.set(first >>> 0, [{ second: second >>> 0, length, names: [name] }]);
-        else bucket.push({ second: second >>> 0, length, names: [name] });
-      }
-      for (const spelling of spellings(value)) {
-        const spelledDigest = digestOfBytes(spelling.bytes);
-        const key = `${spelling.wide ? 'w' : 'n'}:${spelledDigest.toString('hex')}`;
-        const spelled = byteEntries.get(key);
-        if (spelled !== undefined) {
-          if (!spelled.names.includes(name)) spelled.names.push(name);
-          continue;
-        }
-        const spelledEntry: Entry = {
-          length: spelling.bytes.length,
+        const window = Math.min(source.length, ANCHOR_CHARS);
+        const entry: Entry = {
+          length: source.length,
           chars: value.length,
-          digest: spelledDigest,
-          wide: spelling.wide,
+          digest,
+          head: !form && source.length > ANCHOR_CHARS ? digestOfText(source.slice(0, ANCHOR_CHARS)) : undefined,
+          form,
           names: [name],
         };
-        byteEntries.set(key, spelledEntry);
-        // ONE window width in bytes for every spelling, so a scan of a large file is one pass, not one per encoding. A wide
-        // spelling's 12 bytes are 6 characters, whose 32-bit hash several hundred billion strings share: it narrows, never names.
-        const spelledWindow = Math.min(spelling.bytes.length, ANCHOR_CHARS);
-        bytes.add(
-          spelledWindow,
-          rolling(index => spelling.bytes[index] ?? 0, spelledWindow),
+        entries.set(id, entry);
+        const anchor = rolling(index => source.charCodeAt(index), window);
+        text.add(window, anchor, entry);
+        if (!/[\u0100-\uffff]/.test(source)) narrow.add(window, anchor, entry);
+        if (!form) bases.add(digest.toString('hex'));
+      }
+      // The UTF-8 bytes of a text with a character above U+007F are not its code units: their own (declared) anchor.
+      if (/[\u0080-\uffff]/.test(source)) {
+        const bytes = Buffer.from(source, 'utf8');
+        const byteDigest = digestOfBytes(bytes);
+        const key = `u:${byteDigest.toString('hex')}`;
+        const spelled = entries.get(key);
+        if (spelled !== undefined) {
+          if (!spelled.names.includes(name)) spelled.names.push(name);
+          return;
+        }
+        const spelledEntry: Entry = {
+          length: bytes.length,
+          chars: value.length,
+          digest: byteDigest,
+          head: undefined,
+          form: true,
+          names: [name],
+        };
+        entries.set(key, spelledEntry);
+        const window = Math.min(bytes.length, ANCHOR_CHARS);
+        utf8.add(
+          window,
+          rolling(index => bytes[index] ?? 0, window),
           spelledEntry,
         );
       }
+    };
+    for (const [name, value] of values) {
+      if (value === '') continue;
+      longest = Math.max(longest, value.length);
+      add(name, value, false, value);
+      for (const form of formsOf(value)) add(name, form, true, value);
     }
-    const powersA = new Uint32Array(longest + 1);
-    const powersB = new Uint32Array(longest + 1);
-    powersA[0] = 1;
-    powersB[0] = 1;
-    for (let index = 1; index <= longest; index++) {
-      powersA[index] = Math.imul(powersA[index - 1] ?? 1, BASE_A) >>> 0;
-      powersB[index] = Math.imul(powersB[index - 1] ?? 1, BASE_B) >>> 0;
-    }
-    return new KeyedMatcher(text, bytes, prefixes, longest, powersA, powersB, [...textEntries.keys()].sort());
+    return new KeyedMatcher(text, narrow, utf8, longest, [...bases].sort());
   }
 
   /** The keyed digest of every distinct value held, for a set fingerprint. Never a value. */
@@ -281,7 +342,7 @@ export class KeyedMatcher {
       for (let at = 0; ; at++) {
         if (anchors.maybe(hash))
           for (const entry of anchors.candidates(hash)) {
-            if (entry.chars < minimumLength || at + entry.length > text.length) continue;
+            if (entry.form || entry.chars < minimumLength || at + entry.length > text.length) continue;
             const actual = createHmac('sha256', KEY)
               .update(text.slice(at, at + entry.length), 'utf16le')
               .digest();
@@ -290,36 +351,43 @@ export class KeyedMatcher {
           }
         if (at + window >= text.length) break;
         hash =
-          (Math.imul((hash - Math.imul(text.charCodeAt(at), drop)) | 0, BASE_A) + text.charCodeAt(at + window)) >>> 0;
+          (Math.imul((hash - Math.imul(text.charCodeAt(at), drop)) | 0, BASE) + text.charCodeAt(at + window)) >>> 0;
       }
     }
     return found;
   }
 
   /**
-   * The longest proper prefix of a value, of at least {@link ANCHOR_CHARS} characters, that ends `text`, as a cut left it
-   * (trailing U+FFFD from a split character is set aside first, so one cannot shield the prefix in front of it). It
-   * reports the span to the END of `text`. A shorter surviving prefix is not recognised here: the caller blanks the
-   * last ANCHOR_CHARS - 1 characters of any cut output, which needs no hash of a short prefix.
+   * The earliest place in the last `longest - 1` characters of `text` where a value's first {@link ANCHOR_CHARS}
+   * characters begin (anchor hit, then the keyed `head` digest decides), as a cut left it: that is the longest surviving
+   * prefix. Trailing U+FFFD from a split character is set aside first, so one cannot shield the prefix in front of it.
+   * It reports the span to the END of `text`; when a value's first 12 characters also occur later in a cut output the
+   * whole tail is hidden, which is acceptable for a cut. A shorter surviving prefix is not recognised here: the caller
+   * blanks the last ANCHOR_CHARS - 1 characters of any cut output, which needs no hash of a short prefix.
    */
   cut(text: string): KeyedMatch | undefined {
-    if (this.longest < 2) return undefined;
     let end = text.length;
     while (end > 0 && text.charCodeAt(end - 1) === 0xfffd) end--;
-    const reach = Math.min(this.longest - 1, end);
-    let first = 0;
-    let second = 0;
-    let best: { readonly length: number; readonly name: string } | undefined;
-    for (let length = 1; length <= reach; length++) {
-      const unit = text.charCodeAt(end - length);
-      first = (first + Math.imul(unit, this.powersA[length - 1] ?? 1)) | 0;
-      second = (second + Math.imul(unit, this.powersB[length - 1] ?? 1)) | 0;
-      if (length < ANCHOR_CHARS) continue;
-      const hit = this.prefixes.get(first >>> 0)?.find(item => item.length === length && item.second === second >>> 0);
-      const name = hit?.names[0];
-      if (name !== undefined) best = { length, name };
+    const from = Math.max(0, end - (this.longest - 1));
+    if (end - from < ANCHOR_CHARS) return undefined;
+    for (const anchors of this.text.all) {
+      if (anchors.window !== ANCHOR_CHARS) continue;
+      let hash = rolling(index => text.charCodeAt(from + index), ANCHOR_CHARS);
+      for (let at = from; ; at++) {
+        if (anchors.maybe(hash))
+          for (const entry of anchors.candidates(hash)) {
+            if (entry.head === undefined || end - at >= entry.length) continue;
+            if (timingSafeEqual(digestOfText(text.slice(at, at + ANCHOR_CHARS)), entry.head))
+              return { start: at, end: text.length, name: entry.names[0] as string };
+          }
+        if (at + ANCHOR_CHARS >= end) break;
+        hash =
+          (Math.imul((hash - Math.imul(text.charCodeAt(at), anchors.drop)) | 0, BASE) +
+            text.charCodeAt(at + ANCHOR_CHARS)) >>>
+          0;
+      }
     }
-    return best === undefined ? undefined : { start: end - best.length, end: text.length, name: best.name };
+    return undefined;
   }
 
   /**
@@ -347,26 +415,43 @@ export class KeyedMatcher {
     wideOnly: boolean,
     stopAt: (entry: Entry) => boolean,
   ): boolean {
-    for (const anchors of this.bytes.all) {
-      const { window, drop, filter } = anchors;
-      if (bytes.length < window) continue;
-      let hash = rolling(index => bytes[index] ?? 0, window);
-      // The hot loop of a 32 MiB first-file scan: one multiply and one load per byte, no call, no allocation.
-      const last = bytes.length - window;
-      for (let at = 0; at <= last; at++) {
-        const bit = hash >>> (32 - FILTER_BITS);
-        if (((filter[bit >>> 5] as number) & (1 << (bit & 31))) !== 0)
-          for (const entry of anchors.candidates(hash)) {
-            if (entry.chars < minimumLength || (wideOnly && !entry.wide) || at + entry.length > bytes.length) continue;
-            const actual = createHmac('sha256', KEY)
-              .update(bytes.subarray(at, at + entry.length))
-              .digest();
-            if (timingSafeEqual(actual, entry.digest) && stopAt(entry)) return true;
-          }
-        if (at === last) break;
-        hash =
-          (Math.imul((hash - Math.imul(bytes[at] as number, drop)) | 0, BASE_A) + (bytes[at + window] as number)) >>> 0;
-      }
+    if (!wideOnly) {
+      // UTF-8 (ASCII) and latin1: the text anchors read a byte at a time, the HMAC is of the window decoded as latin1.
+      for (const anchors of this.narrow.all)
+        if (
+          scanUnits(bytes, anchors, (at, entry) => {
+            if (entry.chars < minimumLength || at + entry.length > bytes.length) return false;
+            return spellsText(bytes.subarray(at, at + entry.length), entry) && stopAt(entry);
+          })
+        )
+          return true;
+      // UTF-8 of a text with a character above U+007F: its own anchor over the bytes, the HMAC is of the bytes.
+      for (const anchors of this.utf8.all)
+        if (
+          scanUnits(bytes, anchors, (at, entry) => {
+            if (entry.chars < minimumLength || at + entry.length > bytes.length) return false;
+            const actual = digestOfBytes(bytes.subarray(at, at + entry.length));
+            return timingSafeEqual(actual, entry.digest) && stopAt(entry);
+          })
+        )
+          return true;
+    }
+    // UTF-16, little and big endian, at both byte alignments: the same text anchors over 16-bit units.
+    for (const align of [0, 1]) {
+      const units = wideUnits(bytes, align);
+      for (const anchors of this.text.all)
+        if (
+          scanWideUnits(units, anchors, (unitAt, entry, bigEndian) => {
+            const byteAt = align + 2 * unitAt;
+            const size = 2 * entry.length;
+            if (entry.chars < minimumLength || byteAt + size > bytes.length) return false;
+            const window = bytes.subarray(byteAt, byteAt + size);
+            // A text digest is an HMAC of the text's UTF-16LE bytes, so a big-endian window is swapped on a copy first.
+            const actual = digestOfBytes(bigEndian ? Buffer.from(window).swap16() : window);
+            return timingSafeEqual(actual, entry.digest) && stopAt(entry);
+          })
+        )
+          return true;
     }
     return false;
   }
